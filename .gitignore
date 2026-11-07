@@ -1,0 +1,13 @@
+.superpowers/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+DerivedData/
+*.xcuserdata/
+*.xcuserdatad/
+xcuserdata/
+.build/
+result
+.DS_Store
