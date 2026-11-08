@@ -31,9 +31,11 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response({"device": device})
 
     async def reset_breaker(request: web.Request) -> web.Response:
-        """C3.6: clear a tripped breaker; the kill switch is never cleared from a device (§13.10). The body is `{}`."""
+        """C3.6: clear a tripped breaker, in the signing device's name; the kill switch is never cleared from a device
+        (§13.10). The body is `{}`."""
         json_body(request)  # an object, whose keys say nothing here (CC-3)
-        return json_response({"breaker": ctx.switches.reset_breaker(ctx.clock.now())})
+        breaker = ctx.switches.reset_breaker(ctx.clock.now(), by=request[DEVICE]["device_id"])
+        return json_response({"breaker": breaker})
 
     return [web.post("/v1/pair", pair),
             web.post("/v1/devices/{device_id}/approve", approve),

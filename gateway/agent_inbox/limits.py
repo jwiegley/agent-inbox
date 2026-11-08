@@ -14,6 +14,7 @@ import sqlite3
 from collections import deque
 from collections.abc import Callable
 
+from agent_inbox import ids
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.config import Config
@@ -154,16 +155,19 @@ class Switches:
         value = meta_get(self.db, "breaker")
         return dict(UNTRIPPED) if value is None else json.loads(value)
 
-    def reset_breaker(self, now: float) -> dict:
+    def reset_breaker(self, now: float, *, by: str) -> dict:
         """Clear the tripped breaker, as an enrolled device does with its `roster` key (C3.6), and return it as it
-        then is. The counts behind it start again, so the operations that tripped it do not trip it at once again.
-        A breaker that is not tripped is `breaker_not_tripped`. The kill switch is never touched here: no device
-        clears it (§13.10)."""
+        then is. `by` is who cleared it, which its record names: the device's id, or `terminal`; any other is a
+        ValueError (the coordinator's ruling on Task 11). The counts behind it start again, so the operations that
+        tripped it do not trip it at once again. A breaker that is not tripped is `breaker_not_tripped`. The kill
+        switch is never touched here: no device clears it (§13.10)."""
+        if by != "terminal" and not ids.DEVICE_ID.fullmatch(by):
+            raise ValueError(f"a breaker is reset by the terminal or by a device's id, not {by!r}")
         with txn(self.db):
             if not self.breaker()["tripped"]:
                 raise GatewayError("breaker_not_tripped")
             meta_set(self.db, "breaker", _json(UNTRIPPED))
-            append_audit(self.db, audit_body("breaker", now, tripped=False), now)
+            append_audit(self.db, audit_body("breaker", now, tripped=False, by=by), now)
         for latest in (self._minute, self._hour, self._roster, self._digest):
             latest.clear()
         return self.breaker()

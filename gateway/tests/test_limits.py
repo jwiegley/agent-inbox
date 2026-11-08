@@ -28,9 +28,9 @@ def make(tmp_path, store):
     cfg = load_config("dev", state_dir=tmp_path)
     return Switches(store, cfg), cfg
 
-def refused(fn, *a):
+def refused(fn, *a, **kw):  # amended for the coordinator's ruling on Task 11: reset_breaker takes `by`
     with pytest.raises(GatewayError) as e:
-        fn(*a)
+        fn(*a, **kw)
     return e.value.code
 
 def test_bucket_15_a_minute_bursts_of_5():
@@ -53,8 +53,9 @@ def test_breaker_over_30_a_minute_and_reset(tmp_path, store):
         s.take_typed(f"{i:012x}", False, T0)
     assert s.breaker()["tripped"] is True and tripped == ["rate-minute"]
     assert refused(s.check_writes, T0) == "breaker_tripped"
-    assert s.reset_breaker(T0 + 1) == {"tripped": False, "since": None, "cause": None}
-    assert refused(s.reset_breaker, T0 + 2) == "breaker_not_tripped"
+    # Amended for the coordinator's ruling on Task 11: a reset names who cleared the breaker.
+    assert s.reset_breaker(T0 + 1, by=BY) == {"tripped": False, "since": None, "cause": None}
+    assert refused(s.reset_breaker, T0 + 2, by=BY) == "breaker_not_tripped"
 
 def test_three_digest_mismatches_in_ten_minutes(tmp_path, store):
     s, _ = make(tmp_path, store)
@@ -81,6 +82,7 @@ def test_kill_switch_paths_and_targets(tmp_path, store):
 # The brief's five tests end here. The ones below cover the rest of the switches' interface.
 
 SESSION, OTHER_SESSION = "48d63b54-1793914207", "c3d4e5f6-1794010000"
+BY = "7c1e2b9a40d3"  # the device that clears the breaker, which its record names
 ARGV = ["--env", "dev"]
 
 
@@ -272,10 +274,27 @@ def test_a_trip_and_a_reset_are_audited(tmp_path, store):
     s, _ = make(tmp_path, store)
     for t in (T0, T0 + 300, T0 + 599):
         s.note_digest_mismatch(t)
-    s.reset_breaker(T0 + 700)
+    s.reset_breaker(T0 + 700, by=BY)
     assert audit_bodies(store) == [{"op": "breaker", "at": ts(T0 + 599), "tripped": True, "cause": "digest", "seq": 1},
-                                   {"op": "breaker", "at": ts(T0 + 700), "tripped": False, "seq": 2}]
+                                   {"op": "breaker", "at": ts(T0 + 700), "tripped": False, "by": BY, "seq": 2}]
     assert verify_chain(store) == (True, None, 2)
+
+
+def test_a_resets_record_names_the_device_that_cleared_the_breaker_or_the_terminal(tmp_path, store):
+    # The coordinator's ruling on Task 11 (switches' records): a reset nobody can attribute is no record of it.
+    s, _ = make(tmp_path, store)
+    trip_by_roster(s)
+    s.reset_breaker(T0 + 3, by="7c1e2b9a40d3")
+    trip_by_roster(s, T0 + 4)
+    s.reset_breaker(T0 + 7, by="terminal")
+    assert [(body["at"], body.get("by")) for body in audit_bodies(store) if body["tripped"] is False] == [
+        (ts(T0 + 3), "7c1e2b9a40d3"), (ts(T0 + 7), "terminal")]
+    trip_by_roster(s, T0 + 8)
+    written = audit_bodies(store)
+    for by in ("device:7c1e2b9a40d3", "7C1E2B9A40D3", "7c1e2b9a40d", "Terminal", ""):  # neither a device's id nor it
+        with pytest.raises(ValueError):
+            s.reset_breaker(T0 + 11, by=by)
+    assert s.breaker()["tripped"] is True and audit_bodies(store) == written
 
 
 def test_a_trip_whose_record_fails_is_neither_kept_nor_told(tmp_path, store, monkeypatch):
@@ -299,7 +318,7 @@ def test_the_breaker_holds_across_a_restart(tmp_path, store):
         again = Switches(db, cfg)  # a gateway started afresh, with no counts in memory
         assert again.breaker() == {"tripped": True, "since": ts(T0 + 2), "cause": "roster"}
         assert refused(again.check_writes, T0 + 3) == "breaker_tripped"
-        assert again.reset_breaker(T0 + 4) == {"tripped": False, "since": None, "cause": None}
+        assert again.reset_breaker(T0 + 4, by=BY) == {"tripped": False, "since": None, "cause": None}
     assert s.breaker()["tripped"] is False
 
 
@@ -309,7 +328,7 @@ def test_a_reset_starts_the_counts_again(tmp_path, store):
         s.take_typed(f"{i:012x}", False, T0)
     for t in (T0, T0 + 1):
         s.note_roster_failure(t); s.note_digest_mismatch(t)
-    s.reset_breaker(T0 + 2)
+    s.reset_breaker(T0 + 2, by=BY)
     s.take_typed("ffffffffffff", False, T0 + 3)  # the 32nd within the minute, but the first since the reset
     s.note_roster_failure(T0 + 3); s.note_digest_mismatch(T0 + 3)  # and the third of each, the first since it
     for i in range(29):
@@ -321,7 +340,7 @@ def test_a_reset_starts_the_counts_again(tmp_path, store):
 
 def test_a_reset_of_an_untripped_breaker_writes_nothing(tmp_path, store):
     s, _ = make(tmp_path, store)
-    assert refused(s.reset_breaker, T0) == "breaker_not_tripped"
+    assert refused(s.reset_breaker, T0, by=BY) == "breaker_not_tripped"
     assert (audit_bodies(store), meta_get(store, "breaker")) == ([], None)
 
 
@@ -329,7 +348,7 @@ def test_a_reset_leaves_the_kill_switch_set(tmp_path, store):
     s, cfg = make(tmp_path, store)
     trip_by_roster(s)
     make_kill_switch(cfg)
-    s.reset_breaker(T0 + 4)
+    s.reset_breaker(T0 + 4, by=BY)
     assert s.kill_switch_on() and refused(s.check_writes, T0 + 5) == "writes_disabled"
 
 
@@ -344,7 +363,7 @@ def test_the_switches_refuse_in_their_order(tmp_path, store):
     assert refused(s.check_writes, T0 + 3, "router") == "writes_disabled"
     cfg.kill_switch_path.unlink()
     assert refused(s.check_writes, T0 + 3, "router") == "breaker_tripped"
-    s.reset_breaker(T0 + 3)
+    s.reset_breaker(T0 + 3, by=BY)
     assert refused(s.check_writes, T0 + 3, "router") == "router_drift"
     s.check_writes(T0 + 3)  # a write on none of the paths is not held by a paused one
 
@@ -353,13 +372,13 @@ def test_each_refusal_takes_its_line(tmp_path, store):
     s, cfg = make(tmp_path, store)
     lines = []
 
-    def line_of(fn, *a):
+    def line_of(fn, *a, **kw):
         with pytest.raises(GatewayError) as e:
-            fn(*a)
+            fn(*a, **kw)
         status, body = error_body(e.value, "America/Los_Angeles")
         lines.append((status, body["error"]["code"], body["error"]["reason"], body["error"]["args"]))
 
-    line_of(s.reset_breaker, T0)
+    line_of(s.reset_breaker, T0, by=BY)
     for _ in range(5):
         s.take_typed("7c1e2b9a40d3", False, T0)
     line_of(s.take_typed, "7c1e2b9a40d3", False, T0)
