@@ -10,6 +10,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "agent_inbox_refresh.py"
 _spec = importlib.util.spec_from_file_location("agent_inbox_refresh", SCRIPT)
@@ -20,11 +21,26 @@ NOW = datetime(2026, 11, 8, 11, 30, tzinfo=timezone.utc)
 COMMIT = "f2a6152a425ce760d7972b61b791453e3ea785be"
 
 
-def kill_group(group):
-    try:
-        os.killpg(group, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+def kill_all(leader, *pids):
+    """SIGKILL to the leader's group and to each process, whichever still exists."""
+    for kill, target in ((os.killpg, leader), (os.kill, leader), *((os.kill, pid) for pid in pids)):
+        try:
+            kill(target, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def gone(probe, seconds=5.0):
+    """Whether probe() raises ProcessLookupError within seconds: what it signals no longer exists."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            probe()
+        except ProcessLookupError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 class RefreshRuleTests(unittest.TestCase):
@@ -144,20 +160,32 @@ class RefreshRuleTests(unittest.TestCase):
     def test_run_command_kills_the_whole_group_on_timeout(self):
         # Final review I3: a tool that outlives its time is killed with every process it started.
         started = time.monotonic()
-        code, output = r.run_command(["/bin/sh", "-c", "echo $$; sleep 30 & sleep 30"], 1)
+        code, output = r.run_command(["/bin/sh", "-c", "sleep 30 & echo $$ $!; exec sleep 30"], 1)
         self.assertLess(time.monotonic() - started, 10)
         self.assertIsNone(code)
-        group = int(output.split()[0])
-        self.addCleanup(kill_group, group)  # nothing outlives the test, even when it fails
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            try:
-                os.killpg(group, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.05)
-        with self.assertRaises(ProcessLookupError):
-            os.killpg(group, 0)
+        leader, background = map(int, output.split())
+        self.addCleanup(kill_all, leader, background)  # nothing outlives the test, even when it fails
+        self.assertTrue(gone(lambda: os.killpg(leader, 0)))
+        # The re-review's N2: the background sleep too, so that a kill of the leader alone fails here.
+        self.assertTrue(gone(lambda: os.kill(background, 0)))
+
+    def test_run_kills_the_whole_group_when_interrupted(self):
+        # The re-review's N1: Ctrl-C, or the SIGTERM or SIGHUP that main raises, ends the running tool too.
+        with tempfile.TemporaryDirectory() as tmp:
+            pids = Path(tmp) / "pids"
+
+            def interrupted(process, *args, **kwargs):
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and len(pids.read_text().split() if pids.exists() else ()) < 2:
+                    time.sleep(0.02)
+                raise KeyboardInterrupt
+
+            with mock.patch.object(r.subprocess.Popen, "communicate", interrupted), self.assertRaises(KeyboardInterrupt):
+                r._run(["/bin/sh", "-c", 'sleep 30 & echo $$ $! > "$0"; exec sleep 30', str(pids)], 30)
+            leader, background = map(int, pids.read_text().split())
+        self.addCleanup(kill_all, leader, background)
+        self.assertTrue(gone(lambda: os.killpg(leader, 0)))
+        self.assertTrue(gone(lambda: os.kill(background, 0)))
 
     def test_scrub_masks_an_unterminated_pem_block_to_the_end(self):
         # A block cut off before its END line: its short last line is under the 40-character rule.

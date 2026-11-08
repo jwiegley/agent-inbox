@@ -256,22 +256,32 @@ def timed_out(limit: int) -> str:
     return f"timed out after {limit} s"
 
 
+def _kill(process: subprocess.Popen) -> None:
+    """Kill a tool's whole process group, then the tool itself, so that Popen's exit never waits on a live tool."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
+
+
 def _run(argv: list[str], timeout: int, env: Mapping[str, str] | None = None,
          stderr: int = subprocess.STDOUT) -> tuple[int | None, bytes, bytes]:
     """Run argv, never through a shell, in a session of its own: its exit status (None when it ran past timeout, its
-    whole process group then killed), its stdout, and its stderr (empty when stderr joins stdout)."""
+    whole process group then killed), its stdout, and its stderr (empty when stderr joins stdout). An interrupt kills
+    the group as well, since a tool in a session of its own outlives the script otherwise."""
     with subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr,
                           start_new_session=True) as process:
         try:
             out, err = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+            _kill(process)
             try:
                 out, err = process.communicate(timeout=REAP_TIMEOUT_S)
             except subprocess.TimeoutExpired as again:  # a process outside the group still holds the pipe
                 out, err = again.output, again.stderr
             return None, out or b"", err or b""
+        except BaseException:  # Ctrl-C, or the SIGTERM or SIGHUP that main raises
+            _kill(process)
+            raise
     return process.returncode, out or b"", err or b""
 
 
@@ -528,6 +538,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _raise_exit(signum: int, frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
 def main(argv: list[str] | None = None) -> int:
     """One refresh run: 0 after a run, 2 when refused, 1 after an unexpected error (design §14.3)."""
     args = build_parser().parse_args(argv)
@@ -536,6 +550,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"agent_inbox_refresh: refused ({reason}): "
               "run it from John's GUI login session, never as root or over SSH", file=sys.stderr)
         return 2
+    # SIGTERM (a bootout or a logout) and SIGHUP (a closed Terminal) unwind the run as SystemExit does: _run kills the
+    # running tool's group, and then the pass removes its work directory.
+    previous = {signum: signal.signal(signum, _raise_exit) for signum in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        return locked_run(args)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def locked_run(args: argparse.Namespace) -> int:
+    """The run's steps after the refusal: the directories, the lock, devices.json, then the passes."""
     refresh_dir = args.state_dir / "refresh"
     for directory in (refresh_dir, refresh_dir / "results", refresh_dir / "work"):
         directory.mkdir(mode=0o700, exist_ok=True)
