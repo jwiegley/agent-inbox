@@ -1,0 +1,521 @@
+# gateway/tests/test_limits.py
+import stat
+import pytest
+from agent_inbox.config import load_config
+from agent_inbox.store import open_store
+from agent_inbox.limits import Switches, TokenBucket
+from agent_inbox.vocab import GatewayError
+from agent_inbox.cli import main
+import json, os, sqlite3
+from contextlib import closing
+from agent_inbox import cli, limits
+from agent_inbox.audit import verify_chain
+from agent_inbox.clock import ts
+from agent_inbox.limits import AddressLimiter, set_kill_switch
+from agent_inbox.store import meta_get
+from agent_inbox.vocab import error_body
+
+T0 = 1794090000.0
+
+def make(tmp_path, store):
+    # The coordinator's ruling on Task 10c: the store is the `store` fixture's, at cfg.store_path, closed when the
+    # test ends, rather than one opened here and left to the garbage collector under -W error.
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    return Switches(store, cfg), cfg
+
+def refused(fn, *a):
+    with pytest.raises(GatewayError) as e:
+        fn(*a)
+    return e.value.code
+
+def test_bucket_15_a_minute_bursts_of_5():
+    b = TokenBucket(15, 5)
+    assert all(b.take(T0) for _ in range(5)) and not b.take(T0) and b.take(T0 + 4)
+
+def test_device_and_risky_limits(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for _ in range(5):
+        s.take_typed("7c1e2b9a40d3", False, T0)
+    assert refused(s.take_typed, "7c1e2b9a40d3", False, T0) == "device_rate"
+    s.take_typed("aaaaaaaaaaaa", True, T0); s.take_typed("aaaaaaaaaaaa", True, T0)
+    assert refused(s.take_typed, "aaaaaaaaaaaa", True, T0 + 1) == "device_rate"
+
+def test_breaker_over_30_a_minute_and_reset(tmp_path, store):
+    tripped = []
+    s, _ = make(tmp_path, store)
+    s.on_trip = lambda cause, now: tripped.append(cause)
+    for i in range(31):
+        s.take_typed(f"{i:012x}", False, T0)
+    assert s.breaker()["tripped"] is True and tripped == ["rate-minute"]
+    assert refused(s.check_writes, T0) == "breaker_tripped"
+    assert s.reset_breaker(T0 + 1) == {"tripped": False, "since": None, "cause": None}
+    assert refused(s.reset_breaker, T0 + 2) == "breaker_not_tripped"
+
+def test_three_digest_mismatches_in_ten_minutes(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    s.note_digest_mismatch(T0); s.note_digest_mismatch(T0 + 300)
+    assert not s.breaker()["tripped"]
+    s.note_digest_mismatch(T0 + 599)
+    assert s.breaker()["cause"] == "digest"
+
+def test_kill_switch_paths_and_targets(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "disable"]) == 0
+    assert stat.S_IMODE(cfg.kill_switch_path.stat().st_mode) == 0o600
+    assert refused(s.check_writes, T0) == "writes_disabled"
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "enable"]) == 0
+    s.pause_path("router", "router_drift", T0)
+    assert refused(s.check_writes, T0, "router") == "router_drift"
+    s.check_writes(T0, "conductor")
+    for t in (T0, T0 + 60, T0 + 120):
+        s.note_refusal("48d63b54-1793914207", t)
+    assert s.target_paused("48d63b54-1793914207", T0 + 121)
+    assert not s.target_paused("48d63b54-1793914207", T0 + 721)
+
+
+# The brief's five tests end here. The ones below cover the rest of the switches' interface.
+
+SESSION, OTHER_SESSION = "48d63b54-1793914207", "c3d4e5f6-1794010000"
+ARGV = ["--env", "dev"]
+
+
+def no_audit(db, body, now):
+    raise sqlite3.OperationalError("disk I/O error")
+
+
+def audit_bodies(db):
+    return [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit ORDER BY seq")]
+
+
+def trip_by_roster(s, at=T0):
+    for t in (at, at + 1, at + 2):
+        s.note_roster_failure(t)
+
+
+# The buckets
+
+def test_a_bucket_holds_at_most_its_burst():
+    b = TokenBucket(15, 5)
+    assert all(b.take(T0) for _ in range(5)) and not b.take(T0)
+    assert all(b.take(T0 + 3600) for _ in range(5)) and not b.take(T0 + 3600)  # an idle hour earns only the burst
+
+
+def test_a_bucket_earns_a_token_every_60_over_per_minute_seconds():
+    b = TokenBucket(2, 2)
+    assert b.take(T0) and b.take(T0)
+    assert not b.take(T0 + 29.999) and b.take(T0 + 30) and not b.take(T0 + 30)
+
+
+def test_a_refused_take_spends_nothing():
+    b = TokenBucket(15, 5)
+    for _ in range(5):
+        b.take(T0)
+    assert not any(b.take(T0 + 3.999) for _ in range(10)) and b.take(T0 + 4)
+
+
+def test_a_clock_that_steps_back_neither_earns_nor_costs():
+    b = TokenBucket(15, 5)
+    for _ in range(5):
+        b.take(T0)
+    assert not b.take(T0 - 3600)  # an hour back: nothing earned for it
+    assert b.take(T0 - 3596)      # and nothing owed: a token 4 s on
+
+
+def test_addresses_have_a_bucket_each_of_300_a_minute_bursts_of_60():
+    a = AddressLimiter()
+    assert all(a.take("192.168.1.30", T0) for _ in range(60)) and not a.take("192.168.1.30", T0)
+    assert a.take("10.6.0.2", T0)
+    assert not a.take("192.168.1.30", T0 + 0.199) and a.take("192.168.1.30", T0 + 0.2)
+
+
+# The device limits
+
+def test_a_risky_answer_refused_spends_no_typed_token(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    s.take_typed("7c1e2b9a40d3", True, T0); s.take_typed("7c1e2b9a40d3", True, T0)  # 2 of the 5, and both risky
+    assert refused(s.take_typed, "7c1e2b9a40d3", True, T0) == "device_rate"
+    for _ in range(3):
+        s.take_typed("7c1e2b9a40d3", False, T0)  # the other 3 typed tokens, all still there
+    assert refused(s.take_typed, "7c1e2b9a40d3", False, T0) == "device_rate"
+
+
+def test_a_typed_refusal_spends_no_risky_token(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for _ in range(5):
+        s.take_typed("7c1e2b9a40d3", False, T0)
+    assert refused(s.take_typed, "7c1e2b9a40d3", True, T0) == "device_rate"
+    s.take_typed("7c1e2b9a40d3", True, T0 + 4)  # a typed token earned, and a risky one of the two
+    s.take_typed("7c1e2b9a40d3", True, T0 + 8)  # and the other, which the refusal left
+    assert refused(s.take_typed, "7c1e2b9a40d3", True, T0 + 12) == "device_rate"
+
+
+def test_a_device_earns_a_typed_token_every_4_s_and_a_risky_one_every_30_s(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for _ in range(5):
+        s.take_typed("7c1e2b9a40d3", False, T0)
+    assert refused(s.take_typed, "7c1e2b9a40d3", False, T0 + 3.999) == "device_rate"
+    s.take_typed("7c1e2b9a40d3", False, T0 + 4)
+    s.take_typed("aaaaaaaaaaaa", True, T0); s.take_typed("aaaaaaaaaaaa", True, T0)
+    assert refused(s.take_typed, "aaaaaaaaaaaa", True, T0 + 29.999) == "device_rate"
+    s.take_typed("aaaaaaaaaaaa", True, T0 + 30)
+
+
+def test_a_refused_operation_does_not_count_toward_the_breaker(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for _ in range(40):  # 5 taken, 35 refused
+        try:
+            s.take_typed("7c1e2b9a40d3", False, T0)
+        except GatewayError:
+            pass
+    for i in range(25):
+        s.take_typed(f"{i:012x}", False, T0)
+    assert s.breaker()["tripped"] is False
+    s.take_typed("ffffffffffff", False, T0)  # the 31st taken
+    assert s.breaker()["cause"] == "rate-minute"
+
+
+def test_a_risky_answer_counts_once_toward_the_breaker(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for i in range(30):
+        s.take_typed(f"{i:012x}", True, T0)
+    assert s.breaker()["tripped"] is False
+
+
+# The breaker
+
+@pytest.mark.parametrize("later, tripped", [(59.999, True), (60, False)])
+def test_the_minute_is_any_60_s(tmp_path, store, later, tripped):
+    s, _ = make(tmp_path, store)
+    for i in range(30):
+        s.take_typed(f"{i:012x}", False, T0)
+    assert s.breaker()["tripped"] is False
+    s.take_typed("ffffffffffff", False, T0 + later)
+    assert s.breaker()["tripped"] is tripped
+
+
+def test_more_than_300_in_an_hour_trip_the_breaker(tmp_path, store):
+    told = []
+    s, _ = make(tmp_path, store)
+    s.on_trip = lambda cause, now: told.append((cause, now))
+    for i in range(300):  # one every 10 s: never more than 6 in a minute
+        s.take_typed(f"{i:012x}", False, T0 + 10 * i)
+    assert s.breaker()["tripped"] is False
+    s.take_typed("ffffffffffff", False, T0 + 3000)
+    assert s.breaker() == {"tripped": True, "since": ts(T0 + 3000), "cause": "rate-hour"}
+    assert told == [("rate-hour", T0 + 3000)]
+
+
+def test_the_hour_is_any_3600_s(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for i in range(300):
+        s.take_typed(f"{i:012x}", False, T0 + 10 * i)
+    s.take_typed("ffffffffffff", False, T0 + 3600)  # the first has left the hour: 300 within it
+    assert s.breaker()["tripped"] is False
+    s.take_typed("fffffffffffe", False, T0 + 3600)  # the second has not: 301
+    assert s.breaker()["cause"] == "rate-hour"
+
+
+def test_roster_failures_trip_the_breaker_at_the_third_within_600_s(tmp_path, store):
+    told = []
+    s, _ = make(tmp_path, store)
+    s.on_trip = lambda cause, now: told.append((cause, now))
+    for t in (T0, T0 + 300, T0 + 600):  # the first and the third are 600 s apart
+        s.note_roster_failure(t)
+    assert s.breaker()["tripped"] is False
+    s.note_roster_failure(T0 + 899.999)
+    assert s.breaker() == {"tripped": True, "since": ts(T0 + 899.999), "cause": "roster"}
+    assert told == [("roster", T0 + 899.999)]
+
+
+def test_roster_failures_and_digest_mismatches_are_counted_apart(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    s.note_roster_failure(T0); s.note_roster_failure(T0 + 1)
+    s.note_digest_mismatch(T0 + 2); s.note_digest_mismatch(T0 + 3)
+    assert s.breaker()["tripped"] is False
+
+
+def test_digest_mismatches_600_s_apart_leave_the_breaker_alone(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for t in (T0, T0 + 300, T0 + 600):
+        s.note_digest_mismatch(t)
+    assert s.breaker() == {"tripped": False, "since": None, "cause": None}
+
+
+def test_a_tripped_breaker_keeps_its_first_cause_and_is_told_once(tmp_path, store):
+    told = []
+    s, _ = make(tmp_path, store)
+    s.on_trip = lambda cause, now: told.append(cause)
+    for t in (T0, T0 + 1, T0 + 2):
+        s.note_digest_mismatch(t)
+    trip_by_roster(s, T0 + 3)
+    for i in range(40):
+        s.take_typed(f"{i:012x}", False, T0 + 6)
+    assert s.breaker() == {"tripped": True, "since": ts(T0 + 2), "cause": "digest"} and told == ["digest"]
+    assert [body.get("cause") for body in audit_bodies(store)] == ["digest"]
+
+
+def test_on_trip_is_told_once_the_trip_is_committed(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    with closing(open_store(cfg.store_path)) as other:  # it reads only what is committed
+        seen = []
+        s.on_trip = lambda cause, now: seen.append(Switches(other, cfg).breaker())
+        trip_by_roster(s)
+    assert seen == [{"tripped": True, "since": ts(T0 + 2), "cause": "roster"}]
+
+
+def test_a_trip_and_a_reset_are_audited(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for t in (T0, T0 + 300, T0 + 599):
+        s.note_digest_mismatch(t)
+    s.reset_breaker(T0 + 700)
+    assert audit_bodies(store) == [{"op": "breaker", "at": ts(T0 + 599), "tripped": True, "cause": "digest", "seq": 1},
+                                   {"op": "breaker", "at": ts(T0 + 700), "tripped": False, "seq": 2}]
+    assert verify_chain(store) == (True, None, 2)
+
+
+def test_a_trip_whose_record_fails_is_neither_kept_nor_told(tmp_path, store, monkeypatch):
+    told = []
+    s, _ = make(tmp_path, store)
+    s.on_trip = lambda cause, now: told.append(cause)
+    monkeypatch.setattr(limits, "append_audit", no_audit)
+    s.note_digest_mismatch(T0); s.note_digest_mismatch(T0 + 1)
+    with pytest.raises(sqlite3.OperationalError):
+        s.note_digest_mismatch(T0 + 2)
+    assert (s.breaker()["tripped"], told, meta_get(store, "breaker"), store.in_transaction) == (False, [], None, False)
+    monkeypatch.undo()
+    s.note_digest_mismatch(T0 + 3)  # three within 600 s still: it trips once its record can be written
+    assert (s.breaker()["cause"], told) == ("digest", ["digest"])
+
+
+def test_the_breaker_holds_across_a_restart(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    trip_by_roster(s)
+    with closing(open_store(cfg.store_path)) as db:
+        again = Switches(db, cfg)  # a gateway started afresh, with no counts in memory
+        assert again.breaker() == {"tripped": True, "since": ts(T0 + 2), "cause": "roster"}
+        assert refused(again.check_writes, T0 + 3) == "breaker_tripped"
+        assert again.reset_breaker(T0 + 4) == {"tripped": False, "since": None, "cause": None}
+    assert s.breaker()["tripped"] is False
+
+
+def test_a_reset_starts_the_counts_again(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for i in range(31):
+        s.take_typed(f"{i:012x}", False, T0)
+    for t in (T0, T0 + 1):
+        s.note_roster_failure(t); s.note_digest_mismatch(t)
+    s.reset_breaker(T0 + 2)
+    s.take_typed("ffffffffffff", False, T0 + 3)  # the 32nd within the minute, but the first since the reset
+    s.note_roster_failure(T0 + 3); s.note_digest_mismatch(T0 + 3)  # and the third of each, the first since it
+    for i in range(29):
+        s.take_typed(f"{i + 100:012x}", False, T0 + 4)
+    assert s.breaker()["tripped"] is False
+    s.take_typed("fffffffffffe", False, T0 + 4)  # the 31st since the reset
+    assert s.breaker()["cause"] == "rate-minute"
+
+
+def test_a_reset_of_an_untripped_breaker_writes_nothing(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    assert refused(s.reset_breaker, T0) == "breaker_not_tripped"
+    assert (audit_bodies(store), meta_get(store, "breaker")) == ([], None)
+
+
+def test_a_reset_leaves_the_kill_switch_set(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    trip_by_roster(s)
+    set_kill_switch(store, cfg, True, T0 + 3)
+    s.reset_breaker(T0 + 4)
+    assert s.kill_switch_on() and refused(s.check_writes, T0 + 5) == "writes_disabled"
+
+
+# The order of the switches, and the lines they refuse with
+
+def test_the_switches_refuse_in_their_order(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    s.check_writes(T0, "router")
+    s.pause_path("router", "router_drift", T0)
+    trip_by_roster(s)
+    cfg.kill_switch_path.write_text("")
+    assert refused(s.check_writes, T0 + 3, "router") == "writes_disabled"
+    cfg.kill_switch_path.unlink()
+    assert refused(s.check_writes, T0 + 3, "router") == "breaker_tripped"
+    s.reset_breaker(T0 + 3)
+    assert refused(s.check_writes, T0 + 3, "router") == "router_drift"
+    s.check_writes(T0 + 3)  # a write on none of the paths is not held by a paused one
+
+
+def test_each_refusal_takes_its_line(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    lines = []
+
+    def line_of(fn, *a):
+        with pytest.raises(GatewayError) as e:
+            fn(*a)
+        status, body = error_body(e.value, "America/Los_Angeles")
+        lines.append((status, body["error"]["code"], body["error"]["reason"], body["error"]["args"]))
+
+    line_of(s.reset_breaker, T0)
+    for _ in range(5):
+        s.take_typed("7c1e2b9a40d3", False, T0)
+    line_of(s.take_typed, "7c1e2b9a40d3", False, T0)
+    s.pause_path("discussion", "router_drift", T0)
+    line_of(s.check_writes, T0, "discussion")
+    trip_by_roster(s)
+    line_of(s.check_writes, T0 + 3)
+    cfg.kill_switch_path.write_text("")
+    line_of(s.check_writes, T0 + 3)
+    assert lines == [
+        (409, "breaker_not_tripped", "The breaker is not tripped.", {}),
+        (429, "device_rate", "Too many answers in a minute: wait a moment.", {}),
+        (503, "router_drift", "Answers paused on discussion until you approve the refresh.", {"path": "discussion"}),
+        (503, "breaker_tripped", "Answers paused: too many in a short time. Clear it with Face ID.", {}),
+        (503, "writes_disabled", "Answers paused on hera.", {})]
+
+
+# The paused paths
+
+def test_paused_paths_take_c10_1s_shape_and_order_and_hold_across_a_restart(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    assert s.paused() == []
+    s.pause_path("conductor", "router_drift", T0)
+    s.pause_path("router", "router_drift", T0 + 1)
+    s.pause_path("conductor", "router_drift", T0 + 2)  # paused already: its pause began at T0
+    assert s.paused() == [{"path": "router", "cause": "router_drift", "since": ts(T0 + 1)},
+                          {"path": "conductor", "cause": "router_drift", "since": ts(T0)}]
+    with closing(open_store(cfg.store_path)) as db:
+        assert Switches(db, cfg).paused() == s.paused()
+    s.resume_path("router"); s.resume_path("discussion")  # one not paused stays as it is
+    assert s.paused() == [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}]
+    s.check_writes(T0 + 3, "router")
+    assert refused(s.check_writes, T0 + 3, "conductor") == "router_drift"
+
+
+@pytest.mark.parametrize("call", [
+    lambda s: s.pause_path("routers", "router_drift", T0),
+    lambda s: s.pause_path("router", "drift", T0),
+    lambda s: s.resume_path("Router"),
+    lambda s: s.check_writes(T0, "chat"),
+])
+def test_a_path_or_a_cause_c10_1_does_not_name_is_a_value_error(tmp_path, store, call):
+    s, _ = make(tmp_path, store)
+    with pytest.raises(ValueError):
+        call(s)
+    assert s.paused() == []
+
+
+# The sessions paused after refusals
+
+def test_three_refusals_within_600_s_pause_answers_to_that_session_alone(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    s.note_refusal(SESSION, T0); s.note_refusal(SESSION, T0 + 60)
+    s.note_refusal(OTHER_SESSION, T0 + 60)
+    assert not s.target_paused(SESSION, T0 + 61)
+    s.note_refusal(SESSION, T0 + 120)
+    assert s.target_paused(SESSION, T0 + 120) and s.target_paused(SESSION, T0 + 719.999)
+    assert not s.target_paused(SESSION, T0 + 720) and not s.target_paused(OTHER_SESSION, T0 + 121)
+
+
+def test_refusals_600_s_apart_pause_nothing(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for t in (T0, T0 + 300, T0 + 600):
+        s.note_refusal(SESSION, t)
+    assert not s.target_paused(SESSION, T0 + 600)
+
+
+def test_a_refusal_that_makes_three_again_pauses_from_itself_and_one_that_does_not_cuts_nothing_short(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    for t in (T0, T0 + 60, T0 + 120):  # paused until T0 + 720
+        s.note_refusal(SESSION, t)
+    s.note_refusal(SESSION, T0 + 700)  # with T0 + 60 and T0 + 120, not three within 600 s
+    assert s.target_paused(SESSION, T0 + 719) and not s.target_paused(SESSION, T0 + 720)
+    s.note_refusal(SESSION, T0 + 710)  # T0 + 120, T0 + 700 and T0 + 710 are
+    assert s.target_paused(SESSION, T0 + 1309) and not s.target_paused(SESSION, T0 + 1310)
+
+
+# The kill switch
+
+def test_the_kill_switch_is_anything_at_its_path_looked_at_afresh(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    assert not s.kill_switch_on()
+    cfg.kill_switch_path.write_text("")  # set by hand
+    assert s.kill_switch_on()
+    cfg.kill_switch_path.unlink()
+    assert not s.kill_switch_on()
+    os.symlink(tmp_path / "nowhere", cfg.kill_switch_path)  # a link to nothing counts too
+    assert s.kill_switch_on()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root looks into any directory")
+def test_a_kill_switch_that_cannot_be_looked_at_counts_as_set(tmp_path, store):
+    s, _ = make(tmp_path, store)
+    tmp_path.chmod(0o600)  # the state directory cannot be searched
+    try:
+        assert s.kill_switch_on()
+    finally:
+        tmp_path.chmod(0o700)
+
+
+def test_disable_and_enable_record_each_change_and_only_a_change(tmp_path, store, capsys):
+    s, _ = make(tmp_path, store)
+    argv = [*ARGV, "--state-dir", str(tmp_path)]
+    assert main([*argv, "disable"]) == 0 and main([*argv, "disable"]) == 0
+    assert s.kill_switch_on()
+    assert main([*argv, "enable"]) == 0 and main([*argv, "enable"]) == 0
+    assert not s.kill_switch_on()
+    assert capsys.readouterr() == ("kill switch on: every write is refused until agent-inbox enable\n"
+                                   "the kill switch was already on\nkill switch off\n"
+                                   "the kill switch was already off\n", "")
+    assert [(body["op"], body["on"]) for body in audit_bodies(store)] == [("kill-switch", True), ("kill-switch", False)]
+    assert verify_chain(store) == (True, None, 2)
+
+
+def test_the_kill_switch_is_made_0600_whatever_the_umask(tmp_path, store):
+    s, cfg = make(tmp_path, store)
+    old = os.umask(0o277)
+    try:
+        assert set_kill_switch(store, cfg, True, T0) is True
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(cfg.kill_switch_path.stat().st_mode) == 0o600
+    assert audit_bodies(store) == [{"op": "kill-switch", "at": ts(T0), "on": True, "seq": 1}]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_kill_switch_change_whose_record_fails_is_not_made(tmp_path, store, monkeypatch, on):
+    s, cfg = make(tmp_path, store)
+    if not on:
+        set_kill_switch(store, cfg, True, T0)
+    monkeypatch.setattr(limits, "append_audit", no_audit)
+    with pytest.raises(sqlite3.OperationalError):
+        set_kill_switch(store, cfg, on, T0 + 1)
+    assert s.kill_switch_on() is not on and len(audit_bodies(store)) == (0 if on else 1)
+
+
+def test_enable_that_cannot_clear_the_switch_says_so_and_records_nothing(tmp_path, store, capsys):
+    s, cfg = make(tmp_path, store)
+    cfg.kill_switch_path.mkdir()  # something enable cannot remove
+    assert main([*ARGV, "--state-dir", str(tmp_path), "enable"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("cannot clear the kill switch: ")
+    assert s.kill_switch_on() and audit_bodies(store) == []
+
+
+def test_disable_and_enable_close_the_store_they_open(tmp_path, monkeypatch, capsys):
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    opened = []
+
+    def open_and_note(path):
+        opened.append(open_store(path))
+        return opened[-1]
+
+    monkeypatch.setattr(cli, "open_store", open_and_note)
+    argv = [*ARGV, "--state-dir", str(tmp_path)]
+    assert main([*argv, "disable"]) == 0
+    (tmp_path / "WRITES-DISABLED").unlink()
+    (tmp_path / "WRITES-DISABLED").mkdir()
+    assert main([*argv, "enable"]) == 1
+    assert len(opened) == 2
+    for db in opened:  # closed, whichever way the command went
+        with pytest.raises(sqlite3.ProgrammingError):
+            db.execute("SELECT 1")

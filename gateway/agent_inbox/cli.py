@@ -11,6 +11,7 @@ from pathlib import Path
 from agent_inbox.audit import verify_chain
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.factor import factor_for, install_helper
+from agent_inbox.limits import set_kill_switch
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.store import open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
@@ -211,4 +212,37 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     finally:
         db.close()
     print(f"revoked {device['device_id']}")
+    return 0
+
+
+@command("disable", "set the kill switch: every write is refused, answers and messages alike, until enable")
+def disable(args: argparse.Namespace, cfg: Config) -> int:
+    """Set the kill switch (§13.10), which only the terminal sets or clears. Return 0 once it is set, or 1 when it
+    cannot be."""
+    return _kill_switch(cfg, True)
+
+
+@command("enable", "clear the kill switch that disable set")
+def enable(args: argparse.Namespace, cfg: Config) -> int:
+    """Clear the kill switch. Return 0 once it is clear, or 1 when it cannot be. The breaker and the paused paths
+    stay as they are."""
+    return _kill_switch(cfg, False)
+
+
+def _kill_switch(cfg: Config, on: bool) -> int:
+    db = open_store(cfg.store_path)
+    try:
+        changed = set_kill_switch(db, cfg, on, time.time())
+    except OSError as err:
+        print(f"cannot {'set' if on else 'clear'} the kill switch: {err.strerror or type(err).__name__}",
+              file=sys.stderr)
+        return 1
+    finally:
+        db.close()
+    if not changed:
+        print(f"the kill switch was already {'on' if on else 'off'}")
+    elif on:
+        print("kill switch on: every write is refused until agent-inbox enable")
+    else:
+        print("kill switch off")
     return 0
