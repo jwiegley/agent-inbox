@@ -14,6 +14,7 @@ import re
 import secrets
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -45,20 +46,27 @@ class LocalAuthFactor:
     John approves. `reason` is the text of the prompt on hera's screen. `sha256` is the helper's SHA-256 as
     `agent-inbox factor install` recorded it, or None while none is recorded. Before each run the helper's bytes
     must hash to it; a helper that does not, or that cannot be read, is refused unrun, with `factor_helper_mismatch`
-    logged and a line on stderr for the terminal that asked."""
+    logged, a line on stderr for the terminal that asked, and `on_mismatch`, when given, told what was found: the
+    helper's SHA-256, or None when it cannot be read. `agent-inbox pair` records that in the audit (the coordinator's
+    ruling on Task 10d); `on_mismatch` must not raise, so that `confirm` never does."""
 
     name = "localauth"
 
-    def __init__(self, helper: Path, sha256: str | None = None, run=subprocess.run) -> None:
+    def __init__(self, helper: Path, sha256: str | None = None, run=subprocess.run,
+                 on_mismatch: Callable[[str | None], None] | None = None) -> None:
         self.helper = helper
         self.sha256 = sha256
         self._run = run
+        self.on_mismatch = on_mismatch
 
     def confirm(self, reason: str) -> bool:
-        if not self._installed():
+        found = self._found()
+        if self.sha256 is None or found != self.sha256:
             log_event("factor_helper_mismatch")
             print(f"{self.helper} does not match {HELPER_SHA256_KEY} in gateway.toml: install it with "
                   "agent-inbox factor install", file=sys.stderr)
+            if self.on_mismatch is not None:
+                self.on_mismatch(found)
             return False
         try:
             done = self._run([str(self.helper), reason], timeout=LOCALAUTH_TIMEOUT_S)
@@ -66,12 +74,12 @@ class LocalAuthFactor:
             return False
         return done.returncode == 0
 
-    def _installed(self) -> bool:
-        """Whether the helper is the one whose SHA-256 was recorded."""
+    def _found(self) -> str | None:
+        """The SHA-256 of the helper's bytes, or None when they cannot be read."""
         try:
-            return self.sha256 is not None and sha256_hex(self.helper.read_bytes()) == self.sha256
+            return sha256_hex(self.helper.read_bytes())
         except OSError:  # missing, a directory, or unreadable
-            return False
+            return None
 
 
 class YubiKeyFactor:
@@ -116,12 +124,12 @@ def install_helper(data: bytes, bin_dir: Path) -> tuple[Path, str]:
     return helper, sha256_hex(data)
 
 
-def factor_for(cfg: Config) -> HeraFactor:
+def factor_for(cfg: Config, on_mismatch: Callable[[str | None], None] | None = None) -> HeraFactor:
     """The factor `cfg.factor` names. A name this does not know is an error, never `NoFactor`, and so is `none` on
     any gateway but the development one (`load_config` already refuses it in production). `localauth` checks its
-    helper against `cfg.factor_helper_sha256`."""
+    helper against `cfg.factor_helper_sha256`, and tells `on_mismatch` of a helper it refuses for that."""
     if cfg.factor == "localauth":
-        return LocalAuthFactor(cfg.bin_dir / HELPER, cfg.factor_helper_sha256)
+        return LocalAuthFactor(cfg.bin_dir / HELPER, cfg.factor_helper_sha256, on_mismatch=on_mismatch)
     if cfg.factor == "yubikey":
         return YubiKeyFactor()
     if cfg.factor == "none" and cfg.env == "dev":

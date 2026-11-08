@@ -667,7 +667,8 @@ def at_hera(tmp_path, monkeypatch, capsys, argv, factor, typed="", device=None, 
             device(next(line for line in seen[0].out.splitlines() if line.startswith("agentinbox://")), clock.now())
         clock.advance(seconds)
 
-    monkeypatch.setattr(cli, "factor_for", lambda cfg: factor)
+    # Amended for the coordinator's ruling on Task 10d: `pair` hands factor_for the recorder of a refused helper.
+    monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: factor)
     monkeypatch.setattr(cli, "time", types.SimpleNamespace(time=clock.now, sleep=sleep))
     monkeypatch.setattr(sys, "stdin", io.StringIO(typed) if isinstance(typed, str) else typed)
     status = main(["--state-dir", str(tmp_path), *argv])

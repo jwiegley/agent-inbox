@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from agent_inbox.audit import append_audit, audit_body, verify_chain
@@ -121,7 +122,8 @@ def pair(args: argparse.Namespace, cfg: Config) -> int:
     """Pair a device, or rekey one (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for
     the device's request until the code expires, then the comparison code, which John confirms at the terminal and
     with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
-    factor is asked for when its device is not active."""
+    factor is asked for when its device is not active. A factor helper refused for its SHA-256 is recorded in the
+    audit as `factor-mismatch`."""
     db = open_store(cfg.store_path)
     try:
         return _pair(db, cfg, args.name, args.rekey)
@@ -133,7 +135,8 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
     if rekey is not None and not any(d["device_id"] == rekey and d["state"] == "active" for d in roster(db)):
         print(f"no active device {rekey} to rekey", file=sys.stderr)
         return 1
-    factor, reason = factor_for(cfg), f"Pair {name} with the agent inbox"
+    factor = factor_for(cfg, on_mismatch=partial(_record_factor_mismatch, db, cfg))
+    reason = f"Pair {name} with the agent inbox"
     if not factor.confirm(reason):
         print("hera's factor was not given: nothing paired", file=sys.stderr)
         return 1
@@ -169,6 +172,19 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
     else:
         print(f"confirmed {device_id}: approve it from an enrolled device")
     return 0
+
+
+def _record_factor_mismatch(db: sqlite3.Connection, cfg: Config, found: str | None) -> None:
+    """Append `factor-mismatch` to the audit when hera's factor refuses its helper for its SHA-256, beside the
+    factor's line on stderr, so that the refusal outlives the terminal (the coordinator's ruling on Task 10d): the
+    SHA-256 of the helper found, or None when it could not be read, and the one gateway.toml records, or None. A
+    record that cannot be written is said on stderr, and the factor refuses all the same."""
+    now = time.time()
+    try:
+        append_audit(db, audit_body("factor-mismatch", now, helper_sha256=found,
+                                    recorded_sha256=cfg.factor_helper_sha256), now)
+    except sqlite3.Error as err:  # the store busy past its timeout, or unwritable
+        print(f"the refusal could not be recorded in {cfg.store_path}: {_why(err)}", file=sys.stderr)
 
 
 def _show_link(url: str) -> None:

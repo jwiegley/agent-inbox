@@ -1,7 +1,7 @@
 # gateway/tests/test_factor.py
 from agent_inbox.config import load_config
 from agent_inbox.factor import LocalAuthFactor, YubiKeyFactor, NoFactor, factor_for
-import dataclasses, re, shutil, subprocess, sys
+import dataclasses, re, shutil, sqlite3, subprocess, sys
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -9,8 +9,11 @@ import hashlib
 import json
 import logging
 import stat
+from contextlib import closing
+from agent_inbox import cli
 from agent_inbox.cli import main
 from agent_inbox.config import replace_file
+from agent_inbox.store import open_store
 
 def test_localauth_runs_the_helper_with_the_reason(tmp_path):
     helper = tmp_path / "hera-factor"
@@ -219,6 +222,62 @@ def test_localauth_runs_the_helper_only_while_its_sha256_is_the_one_recorded(tmp
     line = f"{helper} does not match factor_helper_sha256 in gateway.toml: install it with agent-inbox factor install\n"
     assert capsys.readouterr() == ("", line * 3)
     assert LocalAuthFactor(helper, recorded(helper)).confirm("x") is True and ran.read_text() == "ran\nran\n"
+
+
+# The coordinator's ruling on Task 10d: `agent-inbox pair` sets up no log handler, so the refusal of a helper that does
+# not match is written to the audit as `factor-mismatch`, beside the line on stderr, and outlives the terminal.
+
+T0 = 1794090000.0
+
+
+def newest_record(tmp_path):
+    """The body of the newest audit record in the store of the state directory `tmp_path`."""
+    with closing(open_store(tmp_path / "inbox.sqlite3")) as db:
+        row = db.execute("SELECT body FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+    return None if row is None else json.loads(row["body"])
+
+
+@pytest.mark.parametrize("case", ["another helper", "nothing recorded", "no helper", "neither"])
+def test_pair_records_a_helper_it_refused_in_the_audit(tmp_path, monkeypatch, capsys, case):
+    (tmp_path / "bin").mkdir()
+    helper = script(tmp_path / "bin" / "hera-factor", "exit 0\n")  # a helper that would confirm, were it run
+    found, helper_sha256 = recorded(helper), None if case in ("nothing recorded", "neither") else "0" * 64
+    if case in ("no helper", "neither"):
+        helper.unlink()
+        found = None
+    config(tmp_path, helper_sha256=helper_sha256)
+    monkeypatch.setattr(cli, "time", SimpleNamespace(time=lambda: T0))
+    assert main(["--state-dir", str(tmp_path), "pair", "--name", "iPhone"]) == 1
+    assert capsys.readouterr() == ("", f"{helper} does not match factor_helper_sha256 in gateway.toml: install it "
+                                       "with agent-inbox factor install\nhera's factor was not given: nothing paired\n")
+    assert newest_record(tmp_path) == {"op": "factor-mismatch", "at": "2026-11-07T22:20:00.000Z", "seq": 1,
+                                       "helper_sha256": found, "recorded_sha256": helper_sha256}
+
+
+def test_pair_records_no_mismatch_when_the_helper_matches_and_john_refuses(tmp_path, capsys):
+    (tmp_path / "bin").mkdir()
+    helper = script(tmp_path / "bin" / "hera-factor", "exit 1\n")  # the helper as installed, and John's Cancel
+    config(tmp_path, helper_sha256=recorded(helper))
+    assert main(["--state-dir", str(tmp_path), "pair", "--name", "iPhone"]) == 1
+    assert capsys.readouterr() == ("", "hera's factor was not given: nothing paired\n")
+    assert newest_record(tmp_path) is None
+
+
+def test_pair_still_refuses_a_helper_whose_refusal_cannot_be_recorded_and_says_so(tmp_path, monkeypatch, capsys):
+    (tmp_path / "bin").mkdir()
+    helper = script(tmp_path / "bin" / "hera-factor", "exit 0\n")
+    config(tmp_path, helper_sha256="0" * 64)
+
+    def locked(db, body, now):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(cli, "append_audit", locked)
+    assert main(["--state-dir", str(tmp_path), "pair", "--name", "iPhone"]) == 1
+    assert capsys.readouterr().err == (
+        f"{helper} does not match factor_helper_sha256 in gateway.toml: install it with agent-inbox factor install\n"
+        f"the refusal could not be recorded in {tmp_path / 'inbox.sqlite3'}: database is locked\n"
+        "hera's factor was not given: nothing paired\n")
+    assert newest_record(tmp_path) is None
 
 
 def test_gateway_toml_records_the_helpers_sha256_in_lowercase_hex_or_nothing(tmp_path):
