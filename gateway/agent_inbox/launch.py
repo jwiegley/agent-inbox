@@ -1,0 +1,46 @@
+"""Calling the launcher (C8.7; design §12.1): `launcher.py` runs R1, R2, a transcript read or the schema probe from the
+approved copy of the director's modules, under the conductor venv's interpreter, against the live director's data."""
+import json
+import os
+from pathlib import Path
+
+from agent_inbox.config import Config
+from agent_inbox.readers.run import RunResult, run_json
+
+LAUNCHER = Path(__file__).resolve().parents[1] / "launcher.py"
+
+
+def data_dir(cfg: Config) -> Path:
+    """The director directory whose data files the copy reads and writes (C8.7): the conductor's own in production,
+    the development fleet's under the state directory in development."""
+    if cfg.env == "prod":
+        return cfg.conductor_dir / "director"
+    return cfg.state_dir / "fleet" / "director"
+
+
+def launcher_argv(cfg: Config, copy_dir: Path, sub: str) -> list[str]:
+    """C8.7's command line for the launcher's subcommand `sub`, its code the `director/` of the copy at `copy_dir`."""
+    return [str(cfg.conductor_python), "-I", str(LAUNCHER), "--code", str(copy_dir / "director"),
+            "--data", str(data_dir(cfg)), sub]
+
+
+def _development_path(cfg: Config) -> str:
+    """The gateway's own PATH with the directory of `cfg.agent_deck`, the development fleet's stand-in, ahead of it,
+    so that the copy's own calls to `agent-deck` by name reach the stand-in, as the gateway's do. A stand-in named
+    without a directory adds none."""
+    stand_in = Path(cfg.agent_deck)
+    ahead = [str(stand_in.parent)] if stand_in.is_absolute() else []
+    return os.pathsep.join([*ahead, os.environ.get("PATH", os.defpath)])
+
+
+async def call_launcher(cfg: Config, copy_dir: Path, sub: str, payload: dict | None, timeout: float,
+                        run=run_json) -> RunResult:
+    """Run the launcher's `sub` from the copy at `copy_dir`, with `payload` as JSON on its stdin (an empty stdin when
+    None), waiting at most `timeout` seconds. In development (`cfg.tmux_tmpdir` set), the copy's code gets
+    `TMUX_TMPDIR` and the development PATH, so that its tmux and agent-deck calls reach the fixture fleet and never
+    the live one."""
+    env = None
+    if cfg.tmux_tmpdir is not None:
+        env = {"TMUX_TMPDIR": str(cfg.tmux_tmpdir), "PATH": _development_path(cfg)}
+    return await run(launcher_argv(cfg, copy_dir, sub), stdin=None if payload is None else json.dumps(payload),
+                     timeout=timeout, env=env)

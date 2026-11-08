@@ -1,0 +1,94 @@
+"""The launcher (C8.7; design §12.1): runs the approved copy of the director's modules against the live director's data.
+
+    <conductor>/venv/bin/python3 -I launcher.py --code <copy>/director --data <conductor>/director <subcommand>
+
+It runs under the conductor venv's interpreter in isolated mode, so it imports only the standard library and the
+copy's modules. `--code` goes first on `sys.path`, so `monitor_sessions`, `discord_qna` and `direct_threads` are the
+copy's own. C8.7's data constants are then pointed into `--data`, and every `ROOT` and `CWD` stays at the copy, where
+the modules find the code they read beside themselves (`thread_transcript.py`, `pi_goal_context.py`).
+
+Subcommands, each with at most one JSON object on stdin and one on stdout:
+- `router`: R1, `discord_qna.main()`.
+- `discussion-submit`: R2, `direct_threads.submit_main()`.
+- `transcript`: stdin `{"identity", "request"}`; `direct_threads.transcript(identity, request)`, or a held result with
+  the first 300 characters of the reason when it raises ValueError.
+- `schema`: the tables and columns of both stores as the copy's own `connect()` makes them, in scratch stores in a
+  fresh temporary directory, so that no CREATE TABLE runs on a live store and nothing is created under `--data`."""
+import argparse
+import json
+import sqlite3
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+REASON_CHARS = 300  # of a transcript read's held reason
+
+
+def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads) -> None:
+    """Point C8.7's data constants into `data`, leaving every ROOT and CWD at the copy."""
+    monitor_sessions.STATE = data / "state.json"
+    monitor_sessions.LOG = data / "task-log.md"
+    discord_qna.DB = data / "discord-qna.sqlite3"
+    discord_qna.TASK_LOG = data / "task-log.md"  # R1's constant, set whether or not the copy defines it yet
+    direct_threads.DB = data / "direct-threads.sqlite3"
+
+
+def run_router(monitor_sessions, discord_qna, direct_threads) -> None:
+    discord_qna.main()
+
+
+def run_discussion_submit(monitor_sessions, discord_qna, direct_threads) -> None:
+    direct_threads.submit_main()
+
+
+def run_transcript(monitor_sessions, discord_qna, direct_threads) -> None:
+    event = json.load(sys.stdin)
+    try:
+        result = direct_threads.transcript(event["identity"], event["request"])
+    except ValueError as error:  # the copy's word that the conversation changed or its evidence is unavailable
+        result = {"outcome": "held", "reason": str(error)[:REASON_CHARS]}
+    print(json.dumps(result))
+
+
+def table_columns(db: sqlite3.Connection) -> dict[str, list[list[str]]]:
+    """Each table of `db` but SQLite's own `sqlite_` tables, by name, with its columns in order as [name, declared
+    type], from PRAGMA table_info: the shape of `readers.routerstore.table_columns`, so that the two compare."""
+    tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+              if not row[0].startswith("sqlite_")]
+    return {table: [[row[0], row[1]] for row in
+                    db.execute("SELECT name, type FROM pragma_table_info(?) ORDER BY cid", (table,))]
+            for table in tables}
+
+
+def run_schema(monitor_sessions, discord_qna, direct_threads) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        # every data constant, so that no connect() reaches a live file; direct_threads.connect() takes no path
+        point_data_at(scratch, monitor_sessions, discord_qna, direct_threads)
+        with closing(discord_qna.connect(scratch / "discord-qna.sqlite3")) as db:
+            router = table_columns(db)
+        with closing(direct_threads.connect()) as db:
+            discussion = table_columns(db)
+    print(json.dumps({"router": router, "discussion": discussion}))
+
+
+SUBCOMMANDS = {"router": run_router, "discussion-submit": run_discussion_submit, "transcript": run_transcript,
+               "schema": run_schema}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="launcher.py", description="Run the approved router copy on live data.")
+    parser.add_argument("--code", type=Path, required=True, help="the copy's director directory")
+    parser.add_argument("--data", type=Path, required=True, help="the director directory the copy's data lives in")
+    parser.add_argument("subcommand", choices=SUBCOMMANDS)
+    args = parser.parse_args(argv)
+    sys.path.insert(0, str(args.code))
+    import monitor_sessions, discord_qna, direct_threads  # the copy's, from --code
+    point_data_at(args.data, monitor_sessions, discord_qna, direct_threads)
+    SUBCOMMANDS[args.subcommand](monitor_sessions, discord_qna, direct_threads)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

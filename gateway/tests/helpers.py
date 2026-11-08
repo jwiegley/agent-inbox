@@ -2,9 +2,10 @@
 import asyncio
 import base64
 import copy
+import hashlib
 import json
 import sqlite3
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
 from agent_inbox.ids import new_token
+from agent_inbox.launch import LAUNCHER
+from agent_inbox.readers.run import RunResult
 from agent_inbox.sigs import content_digest, signature_base
 
 
@@ -177,3 +180,26 @@ def _insert(db: sqlite3.Connection, table: str, columns: dict) -> None:
     """One row of `table` with `columns` named, every other column NULL."""
     db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
                tuple(columns.values()))
+
+
+def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult]]:
+    """An async stand-in for `run_json` that appends each call to `calls` as `(argv, stdin)` and answers it as a
+    program that exits 0 and prints its reply as JSON, `data` a fresh copy each time. A call to the launcher is
+    answered by `replies[<its subcommand>]`, the last word of its command line; any other, to agent-deck, by the
+    longest key of `replies` that is a prefix of the tuple of its words after the program that do not begin with `-`,
+    so `("session", "output")` answers any session. A call that no key answers is a KeyError: the test's mistake,
+    never a program's failure."""
+    async def fake(argv: list[str], *, stdin: str | None = None, timeout: float,
+                   env: dict[str, str] | None = None) -> RunResult:
+        calls.append((list(argv), stdin))
+        if str(LAUNCHER) in argv:
+            key = argv[-1]
+        else:
+            words = tuple(word for word in argv[1:] if not word.startswith("-"))
+            prefixes = [prefix for prefix in replies if isinstance(prefix, tuple) and words[:len(prefix)] == prefix]
+            if not prefixes:
+                raise KeyError(words)
+            key = max(prefixes, key=len)
+        stdout = json.dumps(replies[key]).encode("utf-8")
+        return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+    return fake

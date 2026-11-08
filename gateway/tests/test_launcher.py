@@ -1,0 +1,377 @@
+# gateway/tests/test_launcher.py
+import json, subprocess, sys
+from pathlib import Path
+from agent_inbox.config import load_config
+from agent_inbox.launch import launcher_argv, data_dir
+from agent_inbox.readers.transcripts import Transcripts, expected_identity
+from tests.helpers import run, fake_runner
+
+LAUNCHER = Path(__file__).parents[1] / "launcher.py"
+STUBS = {
+    "monitor_sessions.py": "from pathlib import Path\nCWD = Path(__file__).resolve().parent\nSTATE = CWD / 'state.json'\nLOG = CWD / 'task-log.md'\n",
+    "discord_qna.py": ("import json, sqlite3, sys\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parent\nDB = ROOT / 'q.sqlite3'\n"
+                       "def connect(path=None):\n    db = sqlite3.connect(path or DB)\n    db.execute('CREATE TABLE IF NOT EXISTS questions (id TEXT, reply TEXT)')\n    return db\n"
+                       "def main():\n    import monitor_sessions as m\n    print(json.dumps({'db': str(DB), 'log': str(TASK_LOG), 'root': str(ROOT), 'state': str(m.STATE), 'in': json.load(sys.stdin)}))\n"),
+    "direct_threads.py": ("import json, sqlite3\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parent\nDB = ROOT / 'd.sqlite3'\n"
+                          "def connect():\n    db = sqlite3.connect(DB)\n    db.execute('CREATE TABLE IF NOT EXISTS turns (event TEXT, wait TEXT)')\n    return db\n"
+                          "def transcript(identity, request):\n    if request.get('op') == 'fail':\n        raise ValueError('Conversation changed')\n    return {'outcome': 'pending', 'tool': identity['tool']}\n"),
+}
+
+def launch(tmp_path, sub, payload):
+    code = tmp_path / "copy" / "director"; code.mkdir(parents=True)
+    for name, text in STUBS.items():
+        (code / name).write_text(text)
+    data = tmp_path / "live"; data.mkdir()
+    out = subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(data), sub],
+                         input=json.dumps(payload), capture_output=True, text=True, timeout=30)
+    return json.loads(out.stdout), code, data
+
+def test_router_runs_the_copy_against_live_data(tmp_path):
+    got, code, data = launch(tmp_path, "router", {"principal": "app"})
+    assert got["db"] == str(data / "discord-qna.sqlite3") and got["log"] == str(data / "task-log.md")
+    assert got["state"] == str(data / "state.json") and got["root"] == str(code) and got["in"] == {"principal": "app"}
+
+def test_transcript_and_schema(tmp_path):
+    got, _, _ = launch(tmp_path, "transcript", {"identity": {"tool": "claude"}, "request": {"op": "fail"}})
+    assert got == {"outcome": "held", "reason": "Conversation changed"}
+    got, _, data = launch(tmp_path / "b", "schema", None)
+    assert got == {"router": {"questions": [["id", "TEXT"], ["reply", "TEXT"]]}, "discussion": {"turns": [["event", "TEXT"], ["wait", "TEXT"]]}}
+    assert list(data.iterdir()) == []
+
+def test_argv_and_identity(tmp_path):
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    assert launcher_argv(cfg, tmp_path / "router/abc", "router") == [
+        str(cfg.conductor_python), "-I", str(LAUNCHER), "--code", str(tmp_path / "router/abc/director"),
+        "--data", str(cfg.conductor_dir / "director"), "router"]
+    assert data_dir(load_config("dev", state_dir=tmp_path)) == tmp_path / "fleet" / "director"
+    assert expected_identity({"session": "s"}, None)["tool"] == "claude"
+    calls = []
+    t = Transcripts(cfg, lambda: tmp_path, run=fake_runner({"transcript": {"outcome": "pending"}}, calls))
+    assert run(t.question({"session": "s", "thread": "x"}, "claude")) == {"outcome": "pending"}
+    sent = json.loads(calls[0][1])
+    assert sent["request"] == {"op": "question"} and sent["identity"]["tool"] == "claude"
+
+
+# Everything below goes beyond the three tests above: what the brief states for the launcher, launch.py, the transcript
+# reader and fake_runner and does not test there.
+import ast, dataclasses, hashlib, os, sqlite3, textwrap
+from contextlib import closing
+import pytest
+from agent_inbox.launch import call_launcher
+from agent_inbox.readers.run import RunResult
+
+TOML = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+HELD = {"outcome": "held", "reason": "launcher_failed"}
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+# R1 and R2 as the launcher meets them: discord_qna defines TASK_LOG beside itself, as R1 does, and direct_threads has
+# submit_main. Each prints the paths it would use, so that a test sees where the launcher pointed them.
+R_STUBS = {
+    "monitor_sessions.py": STUBS["monitor_sessions.py"],
+    "discord_qna.py": textwrap.dedent("""\
+        import json, sys
+        from pathlib import Path
+        import monitor_sessions as m
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "q.sqlite3"
+        TASK_LOG = ROOT / "task-log.md"
+        def main():
+            print(json.dumps({"db": str(DB), "task_log": str(TASK_LOG), "root": str(ROOT), "cwd": str(m.CWD),
+                              "state": str(m.STATE), "log": str(m.LOG), "in": json.load(sys.stdin)}))
+        """),
+    "direct_threads.py": textwrap.dedent("""\
+        import json, os, shutil, sys
+        from pathlib import Path
+        import discord_qna as q
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "d.sqlite3"
+        def submit_main():
+            print(json.dumps({"db": str(DB), "router_db": str(q.DB), "root": str(ROOT), "in": json.load(sys.stdin)}))
+        def transcript(identity, request):
+            if request.get("mode") == "continuation":
+                raise ValueError("é" * 299 + "xyz")
+            if request.get("prompt") == "crash":
+                raise RuntimeError("not the copy's word on the conversation")
+            return {"outcome": "pending", "identity": identity, "request": request,
+                    "tmux": os.environ.get("TMUX_TMPDIR"), "agent_deck": shutil.which("agent-deck")}
+        """),
+}
+# Stores made the way the live connect() functions make them (row_factory sqlite3.Row; an index; R2's added column),
+# each connect() noting the path it opened beside the copy.
+SCHEMA_STUBS = {
+    "monitor_sessions.py": STUBS["monitor_sessions.py"],
+    "discord_qna.py": textwrap.dedent('''\
+        import sqlite3
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "q.sqlite3"
+        def connect(path=None):
+            path = Path(path or DB)
+            with open(ROOT / "opened.txt", "a") as f:
+                f.write(f"{path}\\n")
+            db = sqlite3.connect(path)
+            db.row_factory = sqlite3.Row
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS questions (id TEXT PRIMARY KEY, created REAL, n);
+                CREATE TABLE IF NOT EXISTS seq (k INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT);
+                CREATE INDEX IF NOT EXISTS by_created ON questions(created);""")
+            return db
+        '''),
+    "direct_threads.py": textwrap.dedent('''\
+        import sqlite3
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "d.sqlite3"
+        def connect():
+            with open(ROOT / "opened.txt", "a") as f:
+                f.write(f"{DB}\\n")
+            db = sqlite3.connect(DB)
+            db.row_factory = sqlite3.Row
+            db.execute("CREATE TABLE IF NOT EXISTS turns (event TEXT PRIMARY KEY, body TEXT)")
+            if "wait_at" not in [row["name"] for row in db.execute("PRAGMA table_info(turns)")]:
+                db.execute("ALTER TABLE turns ADD COLUMN wait_at REAL")
+            return db
+        '''),
+}
+# A copy whose direct_threads.connect() also reaches the router's store by its DB, and both task logs, as a later
+# copy might.
+REACHING_STUBS = {**SCHEMA_STUBS, "direct_threads.py": textwrap.dedent('''\
+    import sqlite3
+    from pathlib import Path
+    import discord_qna, monitor_sessions
+    ROOT = Path(__file__).resolve().parent
+    DB = ROOT / "d.sqlite3"
+    def connect():
+        discord_qna.connect().close()
+        for log in (discord_qna.TASK_LOG, monitor_sessions.LOG):
+            with open(log, "a") as f:
+                f.write("connected\\n")
+        return sqlite3.connect(DB)
+    ''')}
+# Runs the launcher with a decoy directory at the head of sys.path, still in isolated mode.
+DECOY_FIRST = ("import runpy, sys\nsys.path.insert(0, sys.argv[1])\nsys.argv = sys.argv[2:]\n"
+               "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+
+
+def make_copy(root: Path, stubs: dict) -> Path:
+    """A copy laid out as Task 18 lays one out, the modules in `root / "director"`; returns `root`."""
+    (root / "director").mkdir(parents=True)
+    for name, text in stubs.items():
+        (root / "director" / name).write_text(text)
+    return root
+
+
+def code_and_data(tmp_path: Path, stubs: dict) -> tuple[Path, Path]:
+    """A copy's director directory made of `stubs`, and an empty directory for the live data."""
+    data = tmp_path / "live"; data.mkdir()
+    return make_copy(tmp_path / "copy", stubs) / "director", data
+
+
+def launcher(code: Path, data: Path, sub: str, payload=None, prefix=(sys.executable, "-I", str(LAUNCHER))):
+    return subprocess.run([*prefix, "--code", str(code), "--data", str(data), sub], input=json.dumps(payload),
+                          capture_output=True, text=True, timeout=30)
+
+
+def prod_config(tmp_path: Path):
+    """A production configuration whose conductor, and so whose live data, is a directory under `tmp_path`."""
+    (tmp_path / "gateway.toml").write_text(TOML + f'conductor_dir = "{tmp_path / "conductor"}"\n')
+    return load_config("prod", state_dir=tmp_path)
+
+
+def recorder(result=RunResult(0, {"outcome": "pending"}, 22, "0" * 64, False)):
+    """A runner that records each call's arguments whole and answers every one with `result`."""
+    seen = []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        seen.append({"argv": argv, "stdin": stdin, "timeout": timeout, "env": env})
+        return result
+    return seen, runner
+
+
+def test_router_points_every_data_constant_into_data_and_no_root_or_cwd(tmp_path):
+    code, data = code_and_data(tmp_path, R_STUBS)
+    out = launcher(code, data, "router", {"principal": "app"})
+    assert out.returncode == 0 and json.loads(out.stdout) == {
+        "db": str(data / "discord-qna.sqlite3"), "task_log": str(data / "task-log.md"), "root": str(code),
+        "cwd": str(code), "state": str(data / "state.json"), "log": str(data / "task-log.md"),
+        "in": {"principal": "app"}}
+
+
+def test_discussion_submit_runs_the_copy_s_submit_main_on_stdin(tmp_path):
+    code, data = code_and_data(tmp_path, R_STUBS)
+    payload = {"discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f", "body": "Append speed most.",
+               "event_id": "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"}
+    out = launcher(code, data, "discussion-submit", payload)
+    assert out.returncode == 0 and json.loads(out.stdout) == {
+        "db": str(data / "direct-threads.sqlite3"), "router_db": str(data / "discord-qna.sqlite3"), "root": str(code),
+        "in": payload}
+
+
+def test_code_goes_first_on_sys_path(tmp_path):
+    code, data = code_and_data(tmp_path, R_STUBS)
+    decoy = tmp_path / "decoy"; decoy.mkdir()
+    (decoy / "discord_qna.py").write_text("import json\ndef main():\n    print(json.dumps({'decoy': True}))\n")
+    out = launcher(code, data, "router", {},
+                   prefix=(sys.executable, "-I", "-c", DECOY_FIRST, str(decoy), str(LAUNCHER)))
+    assert out.returncode == 0 and json.loads(out.stdout).get("root") == str(code)
+
+
+def test_transcript_holds_only_on_a_value_error_with_its_first_300_characters(tmp_path):
+    code, data = code_and_data(tmp_path, R_STUBS)
+    identity = {"session": "s", "tool": "codex"}
+    out = launcher(code, data, "transcript", {"identity": identity, "request": {"op": "question"}})
+    got = json.loads(out.stdout)
+    assert out.returncode == 0 and (got["outcome"], got["identity"], got["request"]) == (
+        "pending", identity, {"op": "question"})
+    request = {"op": "snapshot", "mode": "continuation"}
+    out = launcher(code, data, "transcript", {"identity": identity, "request": request})
+    assert out.returncode == 0 and json.loads(out.stdout) == {"outcome": "held", "reason": "é" * 299 + "x"}
+    out = launcher(code, data, "transcript", {"identity": identity, "request": {"op": "poll", "prompt": "crash"}})
+    assert out.returncode != 0 and out.stdout == ""
+
+
+def test_schema_reads_scratch_stores_and_leaves_the_live_ones_alone(tmp_path):
+    code, data = code_and_data(tmp_path, SCHEMA_STUBS)
+    for name, table in (("discord-qna.sqlite3", "live_questions"), ("direct-threads.sqlite3", "live_turns")):
+        with closing(sqlite3.connect(data / name)) as db, db:
+            db.execute(f"CREATE TABLE {table} (x TEXT)")
+    before = {path.name: path.read_bytes() for path in data.iterdir()}
+    out = launcher(code, data, "schema")
+    assert out.returncode == 0 and json.loads(out.stdout) == {
+        "router": {"questions": [["id", "TEXT"], ["created", "REAL"], ["n", ""]],
+                   "seq": [["k", "INTEGER"], ["v", "TEXT"]]},
+        "discussion": {"turns": [["event", "TEXT"], ["body", "TEXT"], ["wait_at", "REAL"]]}}
+    assert {path.name: path.read_bytes() for path in data.iterdir()} == before
+    opened = [Path(line) for line in (code / "opened.txt").read_text().splitlines()]
+    assert [path.name for path in opened] == ["discord-qna.sqlite3", "direct-threads.sqlite3"]
+    assert opened[0].parent == opened[1].parent and not opened[0].parent.exists()
+    assert not opened[0].is_relative_to(data) and not list(code.glob("*.sqlite3"))
+
+
+def test_schema_points_every_data_constant_into_its_scratch_directory(tmp_path):
+    code, data = code_and_data(tmp_path, REACHING_STUBS)
+    out = launcher(code, data, "schema")
+    assert out.returncode == 0 and json.loads(out.stdout)["discussion"] == {} and list(data.iterdir()) == []
+    assert [Path(line).name for line in (code / "opened.txt").read_text().splitlines()] == [
+        "discord-qna.sqlite3", "discord-qna.sqlite3"]
+
+
+def test_launcher_imports_only_the_standard_library_and_the_copy():
+    nodes = list(ast.walk(ast.parse(LAUNCHER.read_text())))
+    names = {alias.name.split(".")[0] for node in nodes if isinstance(node, ast.Import) for alias in node.names}
+    names |= {node.module.split(".")[0] for node in nodes if isinstance(node, ast.ImportFrom)}
+    assert names - sys.stdlib_module_names == {"monitor_sessions", "discord_qna", "direct_threads"}
+
+
+def test_call_launcher_sends_json_on_stdin_and_adds_no_environment_in_production(tmp_path):
+    cfg = prod_config(tmp_path); copy = tmp_path / "router/abc"; seen, runner = recorder()
+    got = run(call_launcher(cfg, copy, "router", {"principal": "app", "text": "1"}, 90, run=runner))
+    assert got.data == {"outcome": "pending"} and json.loads(seen[0]["stdin"]) == {"principal": "app", "text": "1"}
+    assert (seen[0]["argv"], seen[0]["timeout"], seen[0]["env"]) == (launcher_argv(cfg, copy, "router"), 90, None)
+    assert seen[0]["argv"][-2] == str(tmp_path / "conductor" / "director")
+    run(call_launcher(cfg, copy, "schema", None, 30, run=runner))
+    assert (seen[1]["argv"][-1], seen[1]["stdin"]) == ("schema", None)
+
+
+def test_call_launcher_in_development_reaches_the_fixture_fleet(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    (tmp_path / "gateway.toml").write_text(TOML)
+    cfg = dataclasses.replace(load_config("dev", state_dir=tmp_path), agent_deck=str(tmp_path / "devbin/agent-deck"),
+                              tmux_tmpdir=tmp_path / "tmux")
+    copy = tmp_path / "router/abc"; seen, runner = recorder()
+    run(call_launcher(cfg, copy, "transcript", {}, 30, run=runner))
+    assert seen[0]["env"] == {"TMUX_TMPDIR": str(tmp_path / "tmux"),
+                              "PATH": f"{tmp_path / 'devbin'}{os.pathsep}/usr/bin:/bin"}
+    assert seen[0]["argv"][-2] == str(tmp_path / "fleet" / "director")
+    run(call_launcher(dataclasses.replace(cfg, agent_deck="agent-deck"), copy, "transcript", {}, 30, run=runner))
+    assert seen[1]["env"] == {"TMUX_TMPDIR": str(tmp_path / "tmux"), "PATH": "/usr/bin:/bin"}
+
+
+def test_reads_send_the_worker_s_requests_with_a_30_s_timeout(tmp_path):
+    seen, runner = recorder()
+    t = Transcripts(prod_config(tmp_path), lambda: tmp_path / "router/abc", run=runner)
+    identity = {"session": "s", "tool": "codex", "pane": "%1:4242:$1"}
+    run(t.snapshot(identity, None)); run(t.snapshot(identity, None, "continuation"))
+    run(t.poll(identity, None, {"cursor": 1}, "Ship it?")); run(t.poll(identity, None, {"cursor": 2}, None))
+    assert [json.loads(call["stdin"]) for call in seen] == [
+        {"identity": identity, "request": {"op": "snapshot", "mode": "prompt"}},
+        {"identity": identity, "request": {"op": "snapshot", "mode": "continuation"}},
+        {"identity": identity, "request": {"op": "poll", "state": {"cursor": 1}, "prompt": "Ship it?"}},
+        {"identity": identity, "request": {"op": "poll", "state": {"cursor": 2}}}]
+    assert {(call["argv"][4], call["argv"][-1], call["timeout"]) for call in seen} == {
+        (str(tmp_path / "router/abc/director"), "transcript", 30)}
+
+
+@pytest.mark.parametrize("result", [
+    RunResult(1, None, 0, EMPTY_SHA256, False),  # a traceback: the copy would not import, or raised
+    RunResult(None, None, 0, EMPTY_SHA256, True),  # past its 30 s
+    RunResult(None, None, 0, EMPTY_SHA256, False),  # the conductor's interpreter would not start
+    RunResult(0, None, 5, "0" * 64, False),  # not JSON
+    RunResult(0, ["pending"], 11, "0" * 64, False),  # JSON, but no object
+    RunResult(2, {"outcome": "pending"}, 21, "0" * 64, False)])  # an object, from a launcher that failed
+def test_a_failed_launcher_is_held_as_launcher_failed(tmp_path, result):
+    t = Transcripts(prod_config(tmp_path), lambda: tmp_path, run=recorder(result)[1])
+    got = run(t.question({"session": "s"}, "claude"))
+    assert got == HELD
+    got["reason"] = "changed by its caller"
+    assert run(t.question({"session": "s"}, "claude")) == HELD
+
+
+def test_each_read_takes_the_copy_named_when_it_is_made(tmp_path):
+    copies = iter([tmp_path / "router/a", tmp_path / "router/b"]); seen, runner = recorder()
+    t = Transcripts(prod_config(tmp_path), lambda: next(copies), run=runner)
+    run(t.question({"session": "s"}, None)); run(t.question({"session": "s"}, None))
+    assert [call["argv"][4] for call in seen] == [str(tmp_path / "router/a/director"),
+                                                  str(tmp_path / "router/b/director")]
+
+
+def test_expected_identity_adds_a_tool_and_keeps_the_identity_s_own():
+    router = {"session": "0a1b2c3d-1794000000", "target": "ares-pipeline", "thread": "x", "host": None,
+              "remote": "local", "pane": "%1:4242:$1"}
+    assert expected_identity(router, "claude") == {**router, "tool": "claude"} and "tool" not in router
+    assert expected_identity({**router, "tool": None}, "codex")["tool"] == "codex"
+    pi = {**router, "tool": "pi", "runtime": {"pi_session_id": "p"}}
+    assert expected_identity(pi, "claude") == pi and expected_identity(pi, None) == pi
+
+
+def test_transcripts_through_the_real_launcher(tmp_path):
+    copy = make_copy(tmp_path / "router/abc", R_STUBS)
+    t = Transcripts(dataclasses.replace(prod_config(tmp_path), conductor_python=Path(sys.executable)), lambda: copy)
+    got = run(t.question({"session": "s", "thread": "x"}, None))
+    assert (got["outcome"], got["identity"], got["request"]) == (
+        "pending", {"session": "s", "thread": "x", "tool": "claude"}, {"op": "question"})
+    assert run(t.snapshot({"session": "s"}, "claude", "continuation")) == {"outcome": "held", "reason": "é" * 299 + "x"}
+    assert run(t.poll({"session": "s"}, "claude", {"cursor": 1}, "crash")) == HELD
+
+
+def test_in_development_the_copy_s_tmux_and_agent_deck_are_the_fixture_fleet_s(tmp_path):
+    copy = make_copy(tmp_path / "router/abc", R_STUBS)
+    devbin = tmp_path / "devbin"; devbin.mkdir()
+    (devbin / "agent-deck").write_text("#!/bin/sh\nexit 2\n"); (devbin / "agent-deck").chmod(0o755)
+    (tmp_path / "gateway.toml").write_text(TOML)
+    cfg = dataclasses.replace(load_config("dev", state_dir=tmp_path), conductor_python=Path(sys.executable),
+                              agent_deck=str(devbin / "agent-deck"), tmux_tmpdir=tmp_path / "tmux")
+    got = run(Transcripts(cfg, lambda: copy).question({"session": "s"}, None))
+    assert (got["tmux"], got["agent_deck"]) == (str(tmp_path / "tmux"), str(devbin / "agent-deck"))
+
+
+def test_fake_runner_keys_the_launcher_by_subcommand_and_agent_deck_by_its_longest_prefix(tmp_path):
+    cfg = prod_config(tmp_path); calls = []
+    fake = fake_runner({"transcript": {"outcome": "pending"}, ("session",): {"session": True},
+                        ("session", "output"): {"output": True}}, calls)
+    stdout = json.dumps({"outcome": "pending"}).encode()
+    assert run(fake(launcher_argv(cfg, tmp_path, "transcript"), stdin="{}", timeout=30)) == RunResult(
+        0, {"outcome": "pending"}, len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+    output = ["agent-deck", "session", "output", "--pane", "--json", "0a1b2c3d-1794000000"]
+    send = ["agent-deck", "session", "send", "--json", "--", "0a1b2c3d-1794000000"]
+    first = run(fake(output, timeout=15)).data
+    first["output"] = False
+    assert run(fake(output, timeout=15)).data == {"output": True}
+    assert run(fake(send, stdin="nix-4 A", timeout=15)).data == {"session": True}
+    assert calls == [(launcher_argv(cfg, tmp_path, "transcript"), "{}"), (output, None), (output, None),
+                     (send, "nix-4 A")]
+    with pytest.raises(KeyError):
+        run(fake(["agent-deck", "list", "--json"], timeout=15))
+    with pytest.raises(KeyError):
+        run(fake(launcher_argv(cfg, tmp_path, "router"), stdin="{}", timeout=90))
+    with pytest.raises(TypeError):
+        fake(output)  # run_json takes no call without its timeout
