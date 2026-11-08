@@ -1,5 +1,6 @@
 # gateway/tests/test_sanitize.py
 import random
+import string
 import pytest
 from agent_inbox.sanitize import sanitize, mask_credentials, strip_ansi, outbound, looks_like_command
 from agent_inbox.vocab import GatewayError, error_body
@@ -232,6 +233,11 @@ def test_bearer_masks_the_value_after_it():
     # and an @ together with a # or a ?, when the # or ? comes first: one value, one mask
     ("postgres://admin:Xk9#mP2@vL7q@db/app", "postgres://admin:⟨masked 12⟩@db/app"),  # a #, then an @
     ("postgres://admin:ab?cd@ef@db/app", "postgres://admin:⟨masked 8⟩@db/app"),  # a ?, then an @
+    # what follows the first @ could be a host name (letters, digits, dot, hyphen, underscore): one value, one mask
+    ("postgres://app:P@ss_word@db/x", "postgres://app:⟨masked 9⟩@db/x"),
+    ("postgres://app:P@ss.word@db/x", "postgres://app:⟨masked 9⟩@db/x"),
+    ("postgres://app:P@ss-word@db/x", "postgres://app:⟨masked 9⟩@db/x"),
+    ("postgres://app:Zq7@Vw9@db/x", "postgres://app:⟨masked 7⟩@db/x"),
 ])
 def test_a_password_in_a_url_is_masked(url, masked):
     once = mask_credentials(url)
@@ -240,12 +246,13 @@ def test_a_password_in_a_url_is_masked(url, masked):
 
 
 @pytest.mark.parametrize("url,masked", [
-    # A password may hold an @, so the userinfo runs to the last @ before a path. Where a query or a fragment follows
-    # the host at once, with no path, and holds an @ of its own, that run takes in the host and the start of the query
-    # too, and a mask of all of it would show the first four characters of what it covers: a short password's own. So
-    # a ? or # after the first @ splits the run there. The password up to that @ is masked as the value it is (its
-    # first and last four show only from 16 characters), and what follows it, the host or the rest of a password that
-    # holds an @, is masked whole with no ends.
+    # A password may hold an @, so the userinfo runs to the last @ before a path. Where something follows the host at
+    # once, with no path (a query or a fragment, or an address glued on with a comma), and holds an @ of its own, that
+    # run takes in the host and the start of what follows, and a mask of all of it would show the first four
+    # characters of what it covers: a short password's own. So when more than a host name comes after the run's first
+    # @, the run is split there. The password up to that @ is masked as the value it is (its first and last four show
+    # only from 16 characters), and what follows it, the host or the rest of a password that holds an @, is masked
+    # whole with no ends.
     ("mailtos://john:hunter2pw@smtp.gmail.com?to=alerts@example.com",
      "mailtos://john:⟨masked 9⟩@⟨masked 24⟩@example.com"),
     ("mailtos://userid:Tr0ub4dor@server.com?smtp=smtp.server.com&from=noreply@server.com&to=me@server.com",
@@ -265,8 +272,15 @@ def test_a_password_in_a_url_is_masked(url, masked):
     ("postgres://app:P@ss#w0rd@db/x", "postgres://app:⟨masked 1⟩@⟨masked 7⟩@db/x"),  # an @, then a #
     ("postgres://admin:ab@cd?ef@db/app", "postgres://admin:⟨masked 2⟩@⟨masked 5⟩@db/app"),  # an @, then a ?
     ("https://u:Zq7@Vw9@host.example.com?to=me@x.test", "https://u:⟨masked 3⟩@⟨masked 26⟩@x.test"),  # two @
+    # more than a host name after the first @ is not only a query or a fragment
+    ("https://u:pw@host.example.com,me@x.test", "https://u:⟨masked 2⟩@⟨masked 19⟩@x.test"),
+    ("url=https://u:hunter2@host.example.com;notify=me@x.test", "url=https://u:⟨masked 7⟩@⟨masked 26⟩@x.test"),
+    ("(https://u:pw@host.example.com)me@x.test", "(https://u:⟨masked 2⟩@⟨masked 19⟩@x.test"),
+    ("postgres://app:P@ssw0rd!@db/x", "postgres://app:⟨masked 1⟩@⟨masked 7⟩@db/x"),  # a common style of password
+    ("postgres://app:P@ss:word@db/x", "postgres://app:⟨masked 1⟩@⟨masked 7⟩@db/x"),  # a colon is not in a host name
+    ("https://u:P@ss#w0rd-long-enough-xyz@db/x", "https://u:⟨masked 1⟩@⟨masked 23⟩@db/x"),  # a long one: no ends
 ])
-def test_a_password_before_a_query_or_fragment_with_an_at_shows_nothing(url, masked):
+def test_a_password_followed_by_more_than_a_host_name_is_masked_apart_from_it(url, masked):
     once = mask_credentials(url)
     assert once == masked
     assert mask_credentials(once) == once
@@ -301,12 +315,27 @@ BEFORE_QUERY = [
     "mailtos://john:{}@smtp.gmail.com?to=alerts@example.com",
     "postgres://app:{}@db:5432?sslmode=require&contact=me@x.test",
     "https://u:{}@h?x=y@z",
+    "https://u:{}@host.example.com,me@x.test",
+    "url=https://u:{}@host.example.com;notify=me@x.test",
+    "(https://u:{}@host.example.com)me@x.test",
 ]
+
+
+# not glue: what ends a run (the / and the quotes), the @ that a second address brings of its own, and the host name's
+# own characters; every other punctuation character is
+GLUE = [c for c in string.punctuation if c not in "/\"'@.-_"]
+
+
+@pytest.mark.parametrize("glue", GLUE)
+def test_whatever_glues_an_address_to_a_host_the_short_password_stays_hidden(glue):
+    once = mask_credentials(f"https://u:Zq7Vw9@host.example.com{glue}me@x.test")
+    assert once == "https://u:⟨masked 6⟩@⟨masked 19⟩@x.test"
+    assert mask_credentials(once) == once
 
 
 @pytest.mark.parametrize("template", BEFORE_QUERY)
 @pytest.mark.parametrize("secret", [SECRET, WITH_AT, WITH_SYMBOLS])
-def test_no_part_of_a_short_url_password_shows_before_a_query_with_an_at(template, secret):
+def test_no_part_of_a_short_url_password_shows_before_more_than_a_host_with_an_at(template, secret):
     for length in range(1, 16):  # every length from 1 to 15, which a mask hides whole
         password = secret[:length]
         once = mask_credentials(template.format(password))
@@ -348,7 +377,7 @@ def test_a_url_without_a_password_is_left_alone(text):
     ("@bcdefghijklmnopqrstu", "@bcd⟨masked 21⟩rstu"),
     ("ab@defghijklmnopqrst", "ab@d⟨masked 20⟩qrst"),
     ("abc@efghijklmnopqrst", "abc@⟨masked 20⟩qrst"),
-    ("a@b@defghijklmnopqrs", "a@b@⟨masked 20⟩pqrs"),
+    ("a@b@defghijklmnopqrs", "⟨masked 1⟩@⟨masked 18⟩"),  # a second @ is not in a host name: the run splits
     ("a:b@defghijklmnopqrstu", "a:b@⟨masked 22⟩rstu"),  # a colon as well as an @
     ("abcdefghijklmnopq@rs", "abcd⟨masked 20⟩q@rs"),
     ("abcdefghijklmnopqrs@", "abcd⟨masked 20⟩qrs@"),
