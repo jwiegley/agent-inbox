@@ -1,0 +1,389 @@
+# gateway/tests/test_sanitize.py
+import random
+import pytest
+from agent_inbox.sanitize import sanitize, mask_credentials, strip_ansi, outbound, looks_like_command
+from agent_inbox.vocab import GatewayError, error_body
+
+FORBIDDEN = [0x00, 0x08, 0x0B, 0x0C, 0x0D, 0x1F, 0x7F, 0x85, 0x9F, 0x061C, 0x200B, 0x200D, 0x200F,
+             0x202A, 0x202E, 0x2060, 0x2066, 0x2069, 0xFEFF]
+
+@pytest.mark.parametrize("cp", FORBIDDEN)
+def test_forbidden_code_points_are_removed(cp):
+    assert sanitize("a" + chr(cp) + "b") == ("a\nb" if cp == 0x0D else "ab")
+
+def test_tab_lf_crlf_and_surrogates():
+    assert sanitize("a\tb\r\nc\rd\n") == "a\tb\nc\nd\n"
+    assert sanitize("a\ud800b") == "a�b"
+    assert sanitize("café — 𝔸") == "café — 𝔸"
+
+@pytest.mark.parametrize("secret,masked", [
+    ("ghp_" + "A1b2C3d4" * 5, "ghp_⟨masked 44⟩C3d4"),
+    ("sk-ant-api03-" + "x" * 40, "sk-a⟨masked 53⟩xxxx"),
+    ("AKIAIOSFODNN7EXAMPLE", "AKIA⟨masked 20⟩MPLE"),
+])
+def test_tokens_keep_start_end_and_length(secret, masked):
+    assert mask_credentials(f"use {secret} now") == f"use {masked} now"
+
+def test_key_value_and_bearer_and_url_credentials():
+    assert mask_credentials("password=hunter2hunter2") == "password=⟨masked 14⟩"
+    assert mask_credentials("Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345") == \
+        "Authorization: Bearer abcd⟨masked 32⟩2345"
+    assert mask_credentials("https://john:s3cretpass@example.com/x") == "https://john:⟨masked 10⟩@example.com/x"
+    block = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----"
+    assert "AAAA" not in mask_credentials(block)
+
+def test_sanitize_is_idempotent():
+    text = "ghp_" + "A1b2C3d4" * 5 + " password=abcdefghijklmnopqrst \x1b x‮y Bearer " + "z" * 30
+    once = sanitize(text)
+    assert sanitize(once) == once
+
+def test_strip_ansi():
+    assert strip_ansi("\x1b[1;31mred\x1b[0m \x1b]0;title\x07ok") == "red ok"
+
+def test_outbound_limits_and_commands():
+    assert outbound("Append speed most.​") == "Append speed most."
+    with pytest.raises(GatewayError) as e:
+        outbound(" \n\t")
+    assert e.value.code == "empty_text"
+    with pytest.raises(GatewayError) as e:
+        outbound("é" * 4001)
+    assert e.value.code == "text_too_long"
+    assert looks_like_command("  /compact") and looks_like_command("!ls") and not looks_like_command("a/b")
+
+
+# The tests above are the plan's (Task 4, Step 1). What follows adds each rule of Step 3 on its own, the order the
+# rules apply in, and the properties the plan states for the whole: C0.4's set exactly, and a second pass that changes
+# nothing on text whose credentials are set apart as they are in real text.
+
+TZ = "America/Los_Angeles"
+
+# Written as escapes, so that no invisible character hides in the tests below.
+ZWSP = "\U0000200b"
+WORD_JOINER = "\U00002060"
+RLO = "\U0000202e"
+BOM = "\U0000feff"
+REPLACEMENT = "\U0000fffd"
+IDEOGRAPHIC_SPACE = "\U00003000"
+LINE_SEPARATOR, PARAGRAPH_SEPARATOR = "\U00002028", "\U00002029"
+ASTRAL = "\U0001d538"  # 8,000 UTF-16 units and 16,000 UTF-8 bytes in 4,000 of it, but 4,000 code points
+
+# C0.4's ranges as the contracts print them, as (first, last) pairs; TAB and LF are the only controls left out.
+C04_RANGES = [(0x00, 0x08), (0x0B, 0x1F), (0x7F, 0x9F), (0x061C, 0x061C), (0x200B, 0x200F), (0x202A, 0x202E),
+              (0x2060, 0x2060), (0x2066, 0x2069), (0xFEFF, 0xFEFF)]
+
+# One credential of each token family and its mask, counted by hand: four characters, "⟨masked n⟩", four characters.
+TOKENS = [
+    ("sk-abcdefghij0123456789", "sk-a⟨masked 23⟩6789"),
+    ("sk-proj-" + "q9" * 20, "sk-p⟨masked 48⟩q9q9"),
+    ("gho_0123456789abcdefghijklmnopqrstuvwxyz", "gho_⟨masked 40⟩wxyz"),
+    ("ghs_0123456789abcdefghijklmnopqrstuvwxyz", "ghs_⟨masked 40⟩wxyz"),
+    ("ghu_0123456789abcdefghijklmnopqrstuvwxyz", "ghu_⟨masked 40⟩wxyz"),
+    ("ghr_0123456789abcdefghijklmnopqrstuvwxyz", "ghr_⟨masked 40⟩wxyz"),
+    ("github_pat_abcdefghijklmnopqrstuv", "gith⟨masked 33⟩stuv"),
+    ("xoxa-123456789012-abcdefghij", "xoxa⟨masked 28⟩ghij"),
+    ("xoxb-123456789012-abcdefghij", "xoxb⟨masked 28⟩ghij"),
+    ("xoxp-123456789012-abcdefghij", "xoxp⟨masked 28⟩ghij"),
+    ("xoxr-123456789012-abcdefghij", "xoxr⟨masked 28⟩ghij"),
+    ("xoxs-123456789012-abcdefghij", "xoxs⟨masked 28⟩ghij"),
+    ("xoxb-1234567890", "⟨masked 15⟩"),  # the least a Slack token has after its prefix is 10
+    ("ASIAIOSFODNN7EXAMPLE", "ASIA⟨masked 20⟩MPLE"),
+    ("AIza0123456789abcdefghij0123456789ABCDE", "AIza⟨masked 39⟩BCDE"),
+    ("eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJlMTIzNDU2", "eyJh⟨masked 60⟩NDU2"),
+    ("eyJabcdefghij.eyJabcdefghij.abcdefghij", "eyJa⟨masked 38⟩ghij"),  # the least of each of a JWT's three parts
+    ("MA1b2C3d4E5f6G7h8I9j0K1l.Xy12Zq.abcdefghijklmnopqrstuvwxyz0", "MA1b⟨masked 59⟩xyz0"),
+    ("NA1b2C3d4E5f6G7h8I9j0K1l2X.Xy12Zq.abcdefghijklmnopqrstuvwxyz0", "NA1b⟨masked 61⟩xyz0"),  # 25 after the N
+]
+
+PEM_LABELS = ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "OPENSSH PRIVATE KEY", "ENCRYPTED PRIVATE KEY",
+              "PGP PRIVATE KEY BLOCK"]
+
+ORDINARY = [
+    "Write the migration for file (2) only, or both?",
+    "Both files — one migration",
+    "Neither: leave café as is",
+    "Should I run `git push --force-with-lease origin main`?",
+    "See https://github.com/org/repo/pull/12#issuecomment-345 or ssh://git@github.com/org/repo.git",
+    "Edit gateway/agent_inbox/sanitize.py:42, then run .venv/bin/python -m pytest tests/test_sanitize.py -v",
+    "digest 3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a, "
+    "commit f9db77c4d2244dba4b75ee694852310b3eff449b",
+    "Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n",
+    "A token is needed here, and a password: ask John.",
+]
+
+
+def test_the_forbidden_set_is_c0_4s_ranges_exactly():
+    forbidden = {cp for first, last in C04_RANGES for cp in range(first, last + 1)}
+    # every code point but the surrogates (the next test) and CR (it becomes LF, as the first tests show), in one string
+    everything = [cp for cp in range(0x110000) if not 0xD800 <= cp <= 0xDFFF and cp != 0x0D]
+    kept = [cp for cp in everything if cp not in forbidden]
+    assert sanitize("".join(map(chr, everything))) == "".join(map(chr, kept))
+    assert {0x09, 0x0A, 0x20, 0xA0, 0x2028, 0x2029, 0xFFFD} <= set(kept)
+
+
+def test_every_surrogate_code_point_becomes_one_replacement_character():
+    surrogates = "".join(chr(cp) for cp in range(0xD800, 0xE000))
+    assert sanitize(surrogates) == REPLACEMENT * 0x800
+    # a string holds code points: the two halves of a pair that was never joined are each lone, and UTF-8 has no
+    # bytes for either
+    assert sanitize(chr(0xD83D) + chr(0xDE00)) == REPLACEMENT * 2
+    assert sanitize("\U0001f600") == "\U0001f600"
+
+
+def test_carriage_returns_become_line_feeds_and_the_unicode_separators_stay():
+    assert sanitize("\r\r\n\n\r") == "\n\n\n\n"
+    # C0.4 lists neither the line separator nor the paragraph separator, so they stay; NEL is a C1 control and goes
+    assert sanitize(f"a{LINE_SEPARATOR}b{PARAGRAPH_SEPARATOR}c\x85d") == f"a{LINE_SEPARATOR}b{PARAGRAPH_SEPARATOR}cd"
+
+
+def test_ordinary_text_passes_through_byte_for_byte():
+    for text in ORDINARY:
+        assert sanitize(text) == text
+
+
+@pytest.mark.parametrize("secret,masked", TOKENS)
+def test_each_token_family_is_masked(secret, masked):
+    assert mask_credentials(secret) == masked
+    assert mask_credentials(f'key="{secret}"\nnext: {secret}.') == f'key="{masked}"\nnext: {masked}.'
+
+
+@pytest.mark.parametrize("near_miss", [
+    "sk-abcdefghij012345678",  # 19 characters after sk-, not 20
+    "gho_0123456789abcdefghijklmnopqrstuvwxy",  # 35 after the prefix, not 36
+    "github_pat_abcdefghijklmnopqrstu",  # 21, not 22
+    "xoxb-123456789",  # 9, not 10
+    "AKIAIOSFODNN7EXAMPL",  # 15, not 16
+    "AIza0123456789abcdefghij0123456789ABCD",  # 34, not 35
+    "eyJabcdefghi.eyJabcdefghij.abcdefghij",  # a header of 9 after its eyJ, not 10
+    "eyJabcdefghij.eyJabcdefghi.abcdefghij",  # a payload of 9
+    "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0d",  # a signature of 9
+    "MA1b2C3d4E5f6G7h8I9j0K1.Xy12Zq.abcdefghijklmnopqrstuvwxyz0",  # 22 characters before the dot, not 23
+    "MA1b2C3d4E5f6G7h8I9j0K1l2X3.Xy12Zq.abcdefghijklmnopqrstuvwxyz0",  # 26 before the dot, not at most 25
+    "MA1b2C3d4E5f6G7h8I9j0K1l.Xy12Z.abcdefghijklmnopqrstuvwxyz0",  # 5 in the middle, not 6
+    "MA1b2C3d4E5f6G7h8I9j0K1l.Xy12Zq.abcdefghijklmnopqrstuvwxyz",  # 26 at the end, not 27
+    "ghx_0123456789abcdefghijklmnopqrstuvwxyz",  # x is not one of p, o, u, s, r
+])
+def test_a_near_miss_is_left_alone(near_miss):
+    assert mask_credentials(near_miss) == near_miss
+
+
+def test_a_value_keeps_its_ends_from_sixteen_code_points_and_its_length_always():
+    assert mask_credentials("password=abcdefghijklmno") == "password=⟨masked 15⟩"
+    assert mask_credentials("password=abcdefghijklmnop") == "password=abcd⟨masked 16⟩mnop"
+    assert mask_credentials("password=" + "é" * 16) == "password=éééé⟨masked 16⟩éééé"  # code points, not bytes
+    assert mask_credentials("password=" + ASTRAL * 16) == "password=" + ASTRAL * 4 + "⟨masked 16⟩" + ASTRAL * 4
+
+
+@pytest.mark.parametrize("text,masked", [
+    ("Password: hunter2hunter2", "Password: ⟨masked 14⟩"),
+    ('API_KEY="abcdefgh12345678"', 'API_KEY="abcd⟨masked 16⟩5678"'),
+    ("x-api-key: abcdefgh12345678", "x-api-key: abcd⟨masked 16⟩5678"),
+    ("client_secret=abcdefghij", "client_secret=⟨masked 10⟩"),
+    ("access-key = abcdefghijklmno", "access-key = ⟨masked 15⟩"),
+    ("passwd:abcdefgh", "passwd:⟨masked 8⟩"),
+    ("secret=12345678", "secret=⟨masked 8⟩"),
+    ("pwd=12345678", "pwd=⟨masked 8⟩"),
+    ("token=12345678", "token=⟨masked 8⟩"),
+])
+def test_a_key_word_masks_the_value_after_it(text, masked):
+    assert mask_credentials(text) == masked
+
+
+@pytest.mark.parametrize("text", [
+    "token=1234567",  # a value of 7 is under the minimum of 8
+    "passwords=abcdefghijklmnop",  # the key word is followed at once by something else
+    "password abcdefghijklmnop",  # and needs its : or =
+    "Enter a token to continue",
+    "mypassword=abcdefghijkl",  # a key word is a word of its own
+    "secret: it",
+])
+def test_a_key_word_without_a_value_of_eight_is_left_alone(text):
+    assert mask_credentials(text) == text
+
+
+def test_bearer_masks_the_value_after_it():
+    assert mask_credentials("Bearer abcdefgh") == "Bearer ⟨masked 8⟩"
+    assert mask_credentials("Bearer abcdefg") == "Bearer abcdefg"
+    assert mask_credentials('curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz" https://x.test') == \
+        'curl -H "Authorization: Bearer abcd⟨masked 26⟩wxyz" https://x.test'
+
+
+@pytest.mark.parametrize("url,masked", [
+    ("https://user:ab@example.com", "https://user:⟨masked 2⟩@example.com"),
+    ("redis://:hunter2@cache.local:6379/0", "redis://:⟨masked 7⟩@cache.local:6379/0"),
+    ("ftp://u:abcdefghijklmnopqrstuvwxyz@host/dir", "ftp://u:abcd⟨masked 26⟩wxyz@host/dir"),
+    ("postgres://app:pw1234@db.internal:5432/app?sslmode=require",
+     "postgres://app:⟨masked 6⟩@db.internal:5432/app?sslmode=require"),
+    ("postgres://u:pa:ss@h/db", "postgres://u:⟨masked 5⟩@h/db"),  # the password may hold a colon
+])
+def test_a_password_in_a_url_is_masked(url, masked):
+    assert mask_credentials(url) == masked
+
+
+@pytest.mark.parametrize("text", [
+    "https://github.com/org/repo/pull/12",
+    "ssh://git@github.com/org/repo.git",
+    "git@github.com:org/repo.git",
+    "http://localhost:3000/@vite/client",
+    "https://example.com:8443/path",
+    "https://example.com/docs:v2@latest",  # an @ in the path is not a user
+    "mailto:john@example.com",
+])
+def test_a_url_without_a_password_is_left_alone(text):
+    assert mask_credentials(text) == text
+
+
+@pytest.mark.parametrize("label", PEM_LABELS)
+def test_a_private_key_block_is_masked_whole(label):
+    block = f"-----BEGIN {label}-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nAAAA\n-----END {label}-----"
+    assert mask_credentials(f"key:\n{block}\ndone") == f"key:\n----⟨masked {len(block)}⟩----\ndone"
+
+
+def test_two_private_key_blocks_are_masked_one_by_one():
+    one = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"
+    two = "-----BEGIN EC PRIVATE KEY-----\nBBBB\n-----END EC PRIVATE KEY-----"
+    assert mask_credentials(f"{one}\nkeep me\n{two}") == \
+        f"----⟨masked {len(one)}⟩----\nkeep me\n----⟨masked {len(two)}⟩----"
+
+
+@pytest.mark.parametrize("label", ["PUBLIC KEY", "CERTIFICATE", "CERTIFICATE REQUEST"])
+def test_other_pem_blocks_are_not_secrets(label):
+    block = f"-----BEGIN {label}-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOC\n-----END {label}-----"
+    assert mask_credentials(block) == block
+
+
+def test_a_credential_inside_another_is_masked_once():
+    token = "ghp_" + "A1b2C3d4" * 5
+    assert mask_credentials(f"Authorization: Bearer {token}") == "Authorization: Bearer ghp_⟨masked 44⟩C3d4"
+    assert mask_credentials(f"password={token}") == "password=ghp_⟨masked 44⟩C3d4"
+    assert mask_credentials(f"https://john:{token}@github.com/org/repo") == \
+        "https://john:ghp_⟨masked 44⟩C3d4@github.com/org/repo"
+
+
+def test_the_token_rules_apply_before_the_key_word_rule():
+    token = "ghp_" + "A1b2C3d4" * 5
+    # the token is masked first, so the key word's value ends where that mask begins: after abc:ghp_, which is 8
+    assert mask_credentials(f"password=abc:{token}") == "password=⟨masked 8⟩⟨masked 44⟩C3d4"
+
+
+def test_sanitize_cleans_before_it_masks_so_an_invisible_character_hides_nothing():
+    split = "ghp_A1b2C3d4A1b2C3d4" + ZWSP + "A1b2C3d4A1b2C3d4" + WORD_JOINER + "A1b2C3d4"
+    assert sanitize(split) == "ghp_⟨masked 44⟩C3d4"
+    assert sanitize(f"password=hunter2{ZWSP}hunter2") == "password=⟨masked 14⟩"
+
+
+def test_mask_credentials_only_masks():
+    untouched = "a\r\nb" + ZWSP + "\x1b" + chr(0xD800)
+    assert mask_credentials(untouched) == untouched
+
+
+def random_text(rng):
+    """Words, credentials in each form the rules know (alone, after a key word, a Bearer, in a URL, in a key block),
+    masks that are already there and invisible noise, with white space between any two of them as in real text."""
+    values = [secret for secret, _ in TOKENS] + ["hunter2hunter2", "abcdefghijklmnopqrstuvwxyz", "12345678", "abc"]
+    quote = rng.choice(["", '"'])
+    forms = [
+        lambda: rng.choice(values),
+        lambda: rng.choice(["password", "Password", "token", "api_key", "x-api-key", "client-secret", "pwd"])
+        + rng.choice(["=", ": ", " = "]) + quote + rng.choice(values),
+        lambda: "Authorization: Bearer " + rng.choice(values),
+        lambda: f"https://user:{rng.choice(values)}@host/path",
+        lambda: f"redis://:{rng.choice(values)}@host:6379/0",
+        lambda: f"-----BEGIN PRIVATE KEY-----\n{rng.choice(values)}\n-----END PRIVATE KEY-----",
+        lambda: rng.choice(["Should I run git push?", "token", "Bearer", "password:", "see https://github.com/org"]),
+        lambda: rng.choice(["⟨masked 14⟩", "abcd⟨masked 20⟩wxyz", "password=⟨masked 14⟩"]),
+        lambda: rng.choice([ZWSP, RLO, "\x1b[31m", "\x00"]),
+    ]
+    separator = rng.choice([" ", "  ", "\t", "\n", "\r\n", ", ", " ; "])
+    return separator.join(rng.choice(forms)() for _ in range(rng.randint(1, 8)))
+
+
+def test_a_second_pass_changes_nothing_on_realistic_mixtures():
+    rng = random.Random(20261107)
+    for _ in range(4000):
+        text = random_text(rng)
+        once = sanitize(text)
+        assert sanitize(once) == once, repr(text)
+
+
+@pytest.mark.parametrize("raw,plain", [
+    ("\x1b[?25l\x1b[2Jtext\x1b[1;1H", "text"),
+    ("\x1b[38;5;196mred\x1b[0m", "red"),
+    ("\x1b[ qcursor", "cursor"),
+    ("\x1b]8;;https://x.test\x1b\\link\x1b]8;;\x1b\\", "link"),
+    ("\x1b]0;title\x07shown", "shown"),
+    ("a\x1b[3~b\x1b[2@c", "abc"),
+    ("a\x1b7b\x1b8c\x1b=d\x1b>e\x1bcf\x1bMg", "abcdefg"),
+    ("café — 𝔸 [31m (no escape)", "café — 𝔸 [31m (no escape)"),
+])
+def test_strip_ansi_removes_escape_sequences_and_nothing_else(raw, plain):
+    assert strip_ansi(raw) == plain
+
+
+def test_an_escape_that_opens_nothing_is_left_for_sanitize_to_drop():
+    assert strip_ansi("ok\x1b") == "ok\x1b"
+    assert strip_ansi("\x1b\x1b[31mx") == "\x1bx"
+    assert strip_ansi("ok\x1b[31") == "ok\x1b[31"  # a CSI that never ends is not half eaten
+    assert strip_ansi("a\x1b b") == "a\x1b b"  # nor is an ESC and a space
+    assert sanitize("ok\x1b") == "ok"
+
+
+def test_an_osc_without_its_terminator_swallows_no_text():
+    assert strip_ansi("\x1b]0;title\x1b[31mred\x07") == "0;titlered\x07"
+
+
+def test_stripping_first_lets_a_credential_be_seen():
+    pane = "\x1b[31mpassword=hunter2hunter2\x1b[0m"
+    assert sanitize(strip_ansi(pane)) == "password=⟨masked 14⟩"
+
+
+def test_outbound_limit_counts_code_points_after_sanitizing():
+    assert outbound("é" * 4000) == "é" * 4000
+    assert outbound(ASTRAL * 4000) == ASTRAL * 4000
+    assert outbound("a" * 4000 + ZWSP * 10) == "a" * 4000
+    for too_long in ("a" * 4001, ASTRAL * 4001):
+        with pytest.raises(GatewayError) as e:
+            outbound(too_long)
+        assert e.value.code == "text_too_long"
+
+
+def test_outbound_counts_the_text_as_masked():
+    text = "a " * 1980 + "password=" + "z" * 100  # 4,069 code points as typed, 3,989 once the value is masked
+    assert outbound(text) == "a " * 1980 + "password=zzzz⟨masked 100⟩zzzz"
+
+
+def test_outbound_takes_another_limit():
+    assert outbound("a" * 300, limit=300) == "a" * 300
+    with pytest.raises(GatewayError) as e:
+        outbound("a" * 301, limit=300)
+    assert e.value.code == "text_too_long"
+
+
+def test_outbound_whitespace_only_is_empty_whatever_its_length():
+    for blank in ("", " ", "\xa0" + IDEOGRAPHIC_SPACE + "\n", ZWSP + BOM, "\x00\x1b", " " * 5000):
+        with pytest.raises(GatewayError) as e:
+            outbound(blank)
+        assert e.value.code == "empty_text"
+
+
+def test_outbound_returns_the_sanitized_text_unstripped():
+    assert outbound("  hi\r\n") == "  hi\n"
+    assert outbound("password=hunter2hunter2") == "password=⟨masked 14⟩"
+
+
+@pytest.mark.parametrize("text,code,reason", [
+    (" ", "empty_text", "Nothing to send."),
+    ("x" * 4001, "text_too_long", "Too long: at most 4000 characters."),
+])
+def test_outbound_refusals_render_through_the_error_body(text, code, reason):
+    with pytest.raises(GatewayError) as e:
+        outbound(text)
+    assert error_body(e.value, TZ) == (
+        422, {"error": {"code": code, "reason": reason, "args": {}, "retry_after_s": None}})
+
+
+def test_looks_like_command_judges_the_first_non_blank_character():
+    for text in ("/", "!", "\n\t /x", "!ls -la", IDEOGRAPHIC_SPACE + "/compact"):
+        assert looks_like_command(text), repr(text)
+    for text in ("", "   ", "hello /compact", "a!b", "Is it /compact or !ls?"):
+        assert not looks_like_command(text), repr(text)
+    assert looks_like_command(outbound(ZWSP + "/compact"))  # what the composer would be given starts with a slash
