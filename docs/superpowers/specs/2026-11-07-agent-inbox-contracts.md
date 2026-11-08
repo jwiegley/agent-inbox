@@ -470,7 +470,7 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 | `not_picked_up` | `received`, older than 2 minutes, `wait_at` null or 2 minutes old |
 | `sending` | `submitting` |
 | `sent` | `waiting` |
-| `replied` | `ready` or `done` |
+| `replied` | `ready`, `done` or `notice` (C8.3) |
 | `held_unsent` | `held` with `hold` `not-sent`; `resend` true |
 | `held_uncertain` | `held` with `hold` `uncertain` |
 | `held_no_reply` | `held` with `hold` `no-reply` |
@@ -502,7 +502,8 @@ A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (
                          "hash": "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b",
                          "op": "answer", "device_id": "7c1e2b9a40d3",
                          "answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "message_id": null}],
-            "head": 905, "more": false},
+            "head": 905, "more": false,
+            "base": {"seq": 0, "hash": "0000000000000000000000000000000000000000000000000000000000000000"}},
   "roster": [],
   "counts": {"unread": 44, "blocking": 12, "rest": 32, "badge": 9, "check": 1, "unreachable": {"clio": 11}},
   "health": {},
@@ -512,6 +513,7 @@ A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (
 
 - `next` is the seq of the last event returned, or `after` when none is. `head` is the highest seq at the time of the read.
 - `audit.records` holds at most 1,000 summaries after `audit_after`. The device checks each link by C4.5's formula from its stored hash, and checks each `answer_id` and `message_id` attributed to it against its own journal (§12.9). A break or a stranger raises the device's own alarm.
+- `audit.base` is `{"seq": <n>, "hash": "<64 hex>"}`, the last pruned record: `0` and 64 zeros before any prune. A device whose checkpoint's seq is below `base.seq` verifies from `base`.
 - `roster` lists every device, so the device can alarm on one it did not see approved (§13.3). `health` is C10.1.
 
 **`GET /v1/stream?after=<seq>`** returns `text/event-stream` while the app is in front:
@@ -1193,7 +1195,7 @@ The gateway opens `director/direct-threads.sqlite3` read-only. The schema is at 
 | `request_owners`, `turn_requests` | `discussion` or `event` → `request` |
 
 - **Discussion states**: `new` (`:179-180`), `opening` (`:280`), `active` (`:295`). d2 found rows in `settled`, which this code does not write; the gateway treats any state outside the three as inactive.
-- **Turn states**: `received` (`:309-310`), `submitting` (`:381`), `waiting` (sent and awaiting completion, `:386`), `ready` (`:402`), `done` (`:410`), `held` (`:348`).
+- **Turn states**: `received` (`:309-310`), `submitting` (`:381`), `waiting` (sent and awaiting completion, `:386`), `ready` (`:402`), `done` (`:410`), `held` (`:348`). At 9ee41da (the conductor's `main` since 2026-11-07, `direct_threads.py` identical to 0a56f95) there is a seventh, `notice` (`:363`, `:391`, `:405`, `:425`): the session has answered and the turn's Discord notice is still to post; an app turn never enters it (R2 holds it at once), and the gateway treats a Discord turn in `notice` exactly as `done`.
 - `result` holds the matched reply for `ready` and `done`, and the hold's reason for `held`.
 
 ### 8.4 R2: `direct_threads.submit(discussion_id, body, event_id)` (CC-38)
@@ -1283,7 +1285,7 @@ By the conductor route, one message at a time, requiring `tagged: false`, in the
 
 **The grammar check on chat text to a steward**, case-insensitive:
 - Text matching `^\s*[a-z0-9-]+-[0-9]+\s+(?:[a-z](?:\s.*)?|more|drop)\s*$`, `^\s*digest\s*$` or `^\s*rate\s+(?:[a-z0-9-]+-[0-9]+|d-[0-9]+)\s+(?:useful|noise)\s*$` gets 422 `use_answer_bar`.
-- Text whose first word is a control (`channel`, `purpose`, `members`, `add`, `drop` followed by a name, `pause`, `resume`, `close`, or `d-<n> undo`) needs `confirm` naming it, with the effect line of C11.6.
+- Text with a line whose first word is a control (`channel`, `purpose`, `members`, `add`, `drop` followed by a name, `pause`, `resume`, `close`, or `d-<n> undo`) needs `confirm` naming it, with the effect line of C11.6; the control check and this section's answer patterns are matched against each line of the text, not only the first (the gateway's Task 32 checks every line, failing closed).
 - Anything else goes as an instruction.
 
 ### 8.7 Running R1 and R2 from the approved copy (§12.1; CC-39)
@@ -1358,6 +1360,7 @@ The script writes it; the gateway reads it and moves it to `refresh/results/done
 | `trigger` | `nightly`, or the request's own: `device`, `approval`, `manual` |
 | `status` | `ok`, `partial`, `failed` |
 | a device's `status` | `installed`, `skipped`, `failed` |
+| a device's `expires_at` | on every entry: the new build's expiry when `installed`; for `failed` and `skipped`, the expiry `installs.json` holds for that device, else `null` |
 | `cause` (§14.3's incidents) | `session_expired`, `device_unpaired`, `tunnel_failed`, `keychain_locked`, `build_failed`, `ppq_unavailable`, `profile_too_short` (under the 6-day floor), `not_on_wifi`, `xcode_mismatch`, `install_failed`, `other` |
 | `detail` | the build's last lines, at most 2,000 characters, free of secrets; the gateway sanitizes it before showing it |
 
@@ -1514,6 +1517,8 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `refused` | `session_changed` | `Changed in the pane: re-reading` |
 | `refused` | `closed` (S2's line) | `Already decided: {decision}` |
 | `refused` | `item_changed` | `Not sent: item changed` |
+| `refused` | `not_sent` (C8.2: the spent `publishing` wait; an `error` or a timeout settled to `pending`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found`, whose reason goes only to the gateway's `router.bug` log) | `Not sent` |
+| `refused` | `router_drift` (C11.1's line) | `Answers paused on router until you approve the refresh` |
 | `not_applied` | | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
 | `dropped` | `resolved` | `Not sent: already answered in the pane ({key})` |
 | `dropped` | `restart` | `Not sent: gateway restarted` |

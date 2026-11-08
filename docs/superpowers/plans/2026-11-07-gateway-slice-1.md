@@ -21,12 +21,12 @@
 
 - Python 3.14; the venv is `gateway/.venv`, made by `python3 -m venv .venv && .venv/bin/pip install aiohttp cryptography pytest`, and no other third-party package is added. `gateway/launcher.py` imports only the standard library and the vendored modules, since it runs as `python3 -I`.
 - Tests run from `gateway/` as `.venv/bin/python -m pytest` (pytest's `pythonpath = ["."]`; no editable install). The command-line tool is `gateway/bin/agent-inbox`, a shell wrapper for `PYTHONPATH=<gateway> .venv/bin/python -m agent_inbox`.
-- State lives in `~/.local/share/agent-inbox/` (mode 0700), the development gateway's in `~/.local/share/agent-inbox-dev/`; the store is `inbox.sqlite3` in WAL mode, mode 0600; TLS files in `tls/` as `ca.pem`, `leaf.pem`, `leaf.key` (key 0600); the kill switch is the file `WRITES-DISABLED`. Nothing is ever written under `~/Mailbox`, the vault or the conductor repository.
+- State lives in `~/.local/share/agent-inbox/` (mode 0700), the development gateway's in `~/.local/share/agent-inbox-dev/`; the store is `inbox.sqlite3` in WAL mode, mode 0600; TLS files in `tls/` as `ca.pem`, `leaf.pem`, `leaf.key` (key 0600); the kill switch is the file `WRITES-DISABLED`. The gateway's own code writes nothing under `~/Mailbox`, the vault or the conductor repository. The one exception is R1 and R2, run by `launcher.py` from the approved copy, which write only C8.7's data files in `<conductor>/director`: the live `discord-qna.sqlite3` and `task-log.md` for R1 and `direct-threads.sqlite3` for R2 (C8.7, §12.1), as Tasks 17, 30 and 33 do; nothing else of the gateway writes there.
 - Listeners: TLS 1.3 only, IPv4 only, bound to exactly hera's LAN and WireGuard addresses from `gateway.toml`; port 7443 (production) and 7444 (development); never `0.0.0.0` or IPv6.
 - Sources are read-only: `discord-qna.sqlite3` and `direct-threads.sqlite3` through `file:<path>?mode=ro` (never `immutable`), retried on a lock; `state.json` when its mtime moves, keeping the last good read on a parse error; the steward files when their mtime moves.
 - Cadences: router and discussion stores every 5 s; `agent-deck list --json` every 10 s; `agent-deck remote sessions <remote> --json --with-errors` every 60 s for each remote; `agent-deck conductor status --json` every 30 s.
 - agent-deck rows keep only the fields Task 13 names; `command` and any environment are dropped at the reader and never stored, served or logged.
-- Never: agent-mail's `receive`, `read`, `watch`, `subscribe`, `pending NAME`, `steward-signals signals` or `probe`; mail of any kind; raw `send-keys`; `--wait` on a send; a retry of any send whose outcome is uncertain; an always-allow option; applying a default.
+- Never: agent-mail's `receive`, `read`, `watch`, `subscribe`, `pending NAME`, `steward-signals signals` or `probe`; mail of any kind; raw `send-keys` on the gateway's own paths (`agent_inbox` outside `devfleet/`; the one exception is `devfleet/fake_cli.py`, the agent-deck stand-in, which may run `tmux send-keys -l` and Enter only on the fixture socket under `TMUX_TMPDIR=<state>/tmux`); `--wait` on a send; a retry of any send whose outcome is uncertain; an always-allow option; applying a default.
 - Every string served that carries a session's words is the sanitizer's output (C0.4). Outbound text is 1 to 4,000 characters (code points, after sanitizing); a steward condition is one line of at most 300.
 - Wire format: every schema key emitted, `null` for no value; timestamps `YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC; integers only, no floats; lowercase UUID v4 ids; refusals as C0.6 with C11's lines, times composed in `America/Los_Angeles`.
 - Signatures (C4): label `inbox`; components `"@method" "@path" "@query" "content-digest"` in that order; parameters `created`, `keyid`, `nonce` in that order; `ecdsa-p256-sha256`, raw `r ‖ s`; `created` within ±60 s; nonce cache 10 minutes, filled only after verification; caps before authentication: headers 8 KiB, bodies 64 KiB from the app and 4 KiB for pairing.
@@ -55,7 +55,7 @@ All paths are under `/Users/johnw/src/sys/agent-inbox/gateway/`.
 | Path | Responsibility | Task |
 |---|---|---|
 | `pyproject.toml`, `README.md`, `bin/agent-inbox` | project metadata, pytest config, the venv recipe, the CLI wrapper | 1 |
-| `agent_inbox/config.py`, `clock.py`, `logrule.py`, `cli.py`, `__main__.py` | configuration and paths, time, the logging rule, the command-line tool | 1 |
+| `agent_inbox/config.py`, `clock.py`, `ids.py`, `logrule.py`, `cli.py`, `__main__.py` | configuration and paths, time, C0.5's id patterns, the logging rule, the command-line tool | 1 |
 | `agent_inbox/canonical.py`, `ids.py`, `model.py` | canonical JSON, id patterns, the item shape, display digest, tag, snapshots | 2 |
 | `agent_inbox/vocab.py` | C11's fixed lines and the error body | 3 |
 | `agent_inbox/sanitize.py` | the one sanitizer, credential masks, ANSI stripping, outbound checks | 4 |
@@ -91,7 +91,7 @@ All paths are under `/Users/johnw/src/sys/agent-inbox/gateway/`.
 | `agent_inbox/devfleet/*.py`, `devbin/agent-deck` | the development gateway's fixture fleet | 39 |
 | `tests/` | one test module per task; `tests/helpers.py` and `tests/fixtures/` shared | all |
 
-**Shared test helpers** (`tests/helpers.py` and `tests/fakes.py`, each name added by the task that first needs it and reused, never redefined): `run(coro)` (Task 1); `point_of`, `sign_headers` (Task 8); `b64url` (Task 10); `client_for`, `signed` (Task 12); `ROUTER_DDL`, `make_router_db`, `router_row`, `DISCUSSION_DDL`, `make_discussion_db` (Task 14); `fake_runner` (Task 17), a stand-in for `run_json` that answers by the launcher's subcommand or agent-deck's words and records each call; `MENU`, copied verbatim from `director/test_discord_qna.py:21-33` (Task 20); `make_ctx` (Task 25, extended by Tasks 28 to 30, 33 and 37) and `FakeSources` in `tests/fakes.py` (Task 25); `enrol` (Task 27); `open_ids` (Task 36); `dev_config` (Task 39). There is no pytest-asyncio: async code is tested through `run(...)`.
+**Shared test helpers** (`tests/helpers.py` and `tests/fakes.py`, each name added by the task that first needs it and reused, never redefined): `run(coro)` (Task 1); `point_of`, `sign_headers` (Task 8); `b64url` (Task 10); `client_for`, `signed` (Task 12); `ROUTER_DDL`, `make_router_db`, `router_row`, `DISCUSSION_DDL`, `make_discussion_db` (Task 14); `fake_runner` (Task 17), a stand-in for `run_json` that answers by the launcher's subcommand or agent-deck's words and records each call; `MENU`, copied verbatim from `director/test_discord_qna.py:21-33` (Task 20); `make_ctx` (Task 25, extended by Tasks 28 to 30, 33 and 37) and `FakeSources` in `tests/fakes.py` (Task 25); `enrol` (Task 27); `open_ids` (Task 36); `approved_copy`, `dev_config` (Task 39). There is no pytest-asyncio: async code is tested through `run(...)`.
 
 ---
 ## Phase A: foundations
@@ -100,7 +100,7 @@ All paths are under `/Users/johnw/src/sys/agent-inbox/gateway/`.
 
 **Files:**
 - Create: `gateway/pyproject.toml`, `gateway/README.md`, `gateway/bin/agent-inbox` (mode 0755)
-- Create: `gateway/agent_inbox/__init__.py`, `__main__.py`, `config.py`, `clock.py`, `logrule.py`, `cli.py`
+- Create: `gateway/agent_inbox/__init__.py`, `__main__.py`, `config.py`, `clock.py`, `ids.py`, `logrule.py`, `cli.py`
 - Create: `gateway/tests/helpers.py`, `gateway/tests/test_foundation.py`
 
 **Interfaces:**
@@ -109,6 +109,7 @@ All paths are under `/Users/johnw/src/sys/agent-inbox/gateway/`.
   - `config.Config`, a frozen dataclass: `env: str` (`prod`|`dev`), `state_dir: Path`, `name: str`, `lan: str`, `wg: str`, `port: int`, `conductor_dir: Path`, `conductor_python: Path`, `app_repo: Path`, `tz: str`, `positron_hosts: tuple[str, ...]`, `factor: str` (`localauth`|`yubikey`|`none`), `agent_deck: str`, `tmux_tmpdir: Path | None`, `remote_delivery_proven: bool` (false until the supervised deliveries to andoria-08 of §7.4 step 7 pass); properties `store_path`, `tls_dir`, `kill_switch_path`, `router_copy_dir` (`state_dir/"router"`), `refresh_dir`, `builds_dir`, `log_path` (`state_dir/"gateway.log"`), `bin_dir`.
   - `config.load_config(env: str = "prod", state_dir: Path | None = None) -> Config` reads `<state_dir>/gateway.toml` with `tomllib`; `config.ensure_state_dir(cfg: Config) -> None` (mode 0700); `config.load_tag_key(cfg: Config, run=subprocess.run) -> bytes`.
   - `clock.Clock` (`now() -> float`, Unix seconds), `clock.FakeClock(t: float)` with `advance(seconds: float)`; `clock.ts(t: float) -> str`; `clock.parse_ts(s: str) -> float`; `clock.local_hhmm(t: float, tz: str) -> str`; `clock.local_hhmmss(t: float, tz: str) -> str`; `clock.utc_hhmm(t: float) -> str`.
+  - `ids`: compiled `re.Pattern`s `ITEM_ID`, `SESSION_ID`, `STEWARD`, `QID`, `UUID4`, `DEVICE_ID`, `KEY_ID`, `NONCE`, `TAG`, `DECISION`, `COMMIT`, `OPTION_KEY`, the twelve C0.5 lines, each used with `fullmatch` (Task 2 adds the rest of `ids.py`).
   - `logrule.setup_logging(path: Path) -> None`; `logrule.log_event(event: str, **fields: object) -> None`; `logrule.safe_value(value: object) -> bool`.
   - `cli.main(argv: list[str] | None = None) -> int`; `cli.command(name: str, help: str, *arguments: tuple[tuple[str, ...], dict])` registers `fn(args: argparse.Namespace, cfg: Config) -> int`; a two-word name such as `"audit verify"` nests under its first word. Global options `--env {prod,dev}` (default `prod`) and `--state-dir PATH`.
   - `tests/helpers.run(coro) -> object`.
@@ -194,14 +195,15 @@ def test_cli_help_exits_zero():
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && python3 -m venv .venv && .venv/bin/pip install aiohttp cryptography pytest && .venv/bin/python -m pytest tests/test_foundation.py -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox'`.
 
-- [ ] **Step 3: Implement the scaffold and the four modules**
+- [ ] **Step 3: Implement the scaffold and the five modules**
 
 - `pyproject.toml`: `[project] name = "agent-inbox-gateway"`, `version = "0.1.0"`, `requires-python = ">=3.14"`, `dependencies = ["aiohttp", "cryptography"]`; `[tool.pytest.ini_options] pythonpath = ["."]`, `testpaths = ["tests"]`, `markers = ["hera: needs tmux and the conductor venv on hera", "needs_r1r2: needs R1 and R2 in the approved router copy"]`.
 - `bin/agent-inbox`: `#!/bin/sh`, then `here=$(cd "$(dirname "$0")/.." && pwd)` and `PYTHONPATH="$here" exec "$here/.venv/bin/python" -m agent_inbox "$@"`. `__main__.py` calls `raise SystemExit(cli.main())`.
 - `README.md`: the venv recipe of Step 2, the test command, and `gateway.toml`'s keys with their defaults: `name = "hera"`, `lan`, `wg` (required), `port` (7443 or 7444), `tz = "America/Los_Angeles"`, `positron_hosts = []`, `factor` (`localauth` in production, `none` in development, which production refuses), `conductor_dir = "~/.local/share/agent-deck/conductor"`, `app_repo = "/Users/johnw/src/sys/agent-inbox"`, `agent_deck = "agent-deck"`, `remote_delivery_proven = false`.
-- `config.py`: the state directories are `~/.local/share/agent-inbox` and `~/.local/share/agent-inbox-dev`. `lan` and `wg` must parse as `ipaddress.IPv4Address` and be neither unspecified nor multicast; a `factor` of `none` in production is a `ValueError`. `load_tag_key`: in production, the base64 output of `/usr/bin/security find-generic-password -s agent-inbox-tag-key -w`, which must decode to 32 bytes (else `RuntimeError`); in development, `<state_dir>/tag.key` (32 random bytes, created 0600 when absent).
+- `config.py`: the state directories are `~/.local/share/agent-inbox` and `~/.local/share/agent-inbox-dev`. `lan` and `wg` must parse as `ipaddress.IPv4Address` and be neither unspecified nor multicast. `load_config` sets `factor` to `none` whenever `env` is `dev`, whatever `gateway.toml` says (C4.6: the development gateway's pairing factor is none); production reads it from `gateway.toml`, defaults to `localauth`, and refuses `none` with a `ValueError`. `load_tag_key`: in production, the base64 output of `/usr/bin/security find-generic-password -s agent-inbox-tag-key -w`, which must decode to 32 bytes (else `RuntimeError`); in development, `<state_dir>/tag.key` (32 random bytes, created 0600 when absent).
 - `clock.py`: `ts` rounds to whole milliseconds and always prints three digits; `local_hhmm` uses `zoneinfo.ZoneInfo(tz)`.
-- `logrule.py`: one `logging.handlers.RotatingFileHandler` (10 MB, 5 files) on the `agent_inbox` logger writing one JSON object per line, `{"at": ts, "event": ..., **fields}`. `safe_value` passes `None`, `bool`, `int`, and strings that fully match any id pattern of C0.5 or `^[a-z][a-z0-9_.-]{0,39}$`; every other value becomes `{"len": <code points>, "sha256": <hex of its UTF-8>}`. `setup_logging` also sets `logging.getLogger("aiohttp.access").disabled = True`.
+- `ids.py`: the twelve compiled C0.5 patterns, `ITEM_ID` to `OPTION_KEY`, each C0.5's line used with `fullmatch`; Task 2 modifies `ids.py`, adding `PIPE_CHECKS`, `new_uuid`, `new_device_id` and `new_token`.
+- `logrule.py`: one `logging.handlers.RotatingFileHandler` (10 MB, 5 files) on the `agent_inbox` logger writing one JSON object per line, `{"at": ts, "event": ..., **fields}`. `safe_value` passes `None`, `bool`, `int`, and strings that `fullmatch` any of the twelve patterns it imports from `ids` (never a second copy of C0.5) or `^[a-z][a-z0-9_.-]{0,39}$`; every other value becomes `{"len": <code points>, "sha256": <hex of its UTF-8>}`. `setup_logging` also sets `logging.getLogger("aiohttp.access").disabled = True`.
 - `cli.py`: argparse; no subcommand yet beyond `--help`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
@@ -212,21 +214,22 @@ Expected: 9 passed (the parametrized test counts three).
 - [ ] **Step 5: Commit**
 
 ```bash
-git -C /Users/johnw/src/sys/agent-inbox add gateway/pyproject.toml gateway/README.md gateway/bin/agent-inbox gateway/agent_inbox/__init__.py gateway/agent_inbox/__main__.py gateway/agent_inbox/config.py gateway/agent_inbox/clock.py gateway/agent_inbox/logrule.py gateway/agent_inbox/cli.py gateway/tests/helpers.py gateway/tests/test_foundation.py
+git -C /Users/johnw/src/sys/agent-inbox add gateway/pyproject.toml gateway/README.md gateway/bin/agent-inbox gateway/agent_inbox/__init__.py gateway/agent_inbox/__main__.py gateway/agent_inbox/config.py gateway/agent_inbox/clock.py gateway/agent_inbox/ids.py gateway/agent_inbox/logrule.py gateway/agent_inbox/cli.py gateway/tests/helpers.py gateway/tests/test_foundation.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: scaffold, configuration, clock and the logging rule"
 ```
 
 ### Task 2: Canonical JSON, identifiers and the item model
 
 **Files:**
-- Create: `gateway/agent_inbox/canonical.py`, `ids.py`, `model.py`
+- Create: `gateway/agent_inbox/canonical.py`, `model.py`
+- Modify: `gateway/agent_inbox/ids.py` (add `PIPE_CHECKS`, `new_uuid`, `new_device_id` and `new_token`; Task 1's twelve patterns stand)
 - Create: `gateway/tests/fixtures/item_d1.json` (C1.7's first example, verbatim), `gateway/tests/fixtures/digest_vectors.json` (C12's D1, D2 and D3: each `input` object and its `sha256`), `gateway/tests/test_model.py`
 
 **Interfaces:**
-- Consumes: nothing.
+- Consumes: `ids`' twelve compiled C0.5 patterns, `ITEM_ID` to `OPTION_KEY` (Task 1).
 - Produces:
   - `canonical.canonical_json(doc: object) -> bytes` (C5.2; raises `TypeError` on a float); `canonical.sha256_hex(data: bytes) -> str`.
-  - `ids`: compiled `re.Pattern`s `ITEM_ID`, `SESSION_ID`, `STEWARD`, `QID`, `UUID4`, `DEVICE_ID`, `KEY_ID`, `NONCE`, `TAG`, `DECISION`, `COMMIT`, `OPTION_KEY`, each the C0.5 line anchored with `fullmatch`; `ids.PIPE_CHECKS: tuple[str, ...]` (C0.5's eleven slice-1 checks); `ids.new_uuid() -> str`; `ids.new_device_id() -> str`; `ids.new_token() -> str` (16 random bytes, base64url without padding, 22 characters).
+  - `ids` (added to Task 1's module, whose patterns are not redefined): `ids.PIPE_CHECKS: tuple[str, ...]` (C0.5's eleven slice-1 checks); `ids.new_uuid() -> str`; `ids.new_device_id() -> str`; `ids.new_token() -> str` (16 random bytes, base64url without padding, 22 characters).
   - `model.ITEM_KEYS: tuple[str, ...]` (C1.1's 34 fields); `model.CLOSED_STATES = frozenset({"answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "cleared"})`, the states an item never leaves (C1.4); `model.blank_item(item_id: str, kind: str, source: str, host: str = "hera") -> dict`; `model.blank_message(chat_id: str, message_id: str, sender: str, at: str) -> dict` (C2.2, every key); `model.option(key: str, label: str | None, description: str | None = None, recommended: bool = False, enabled: bool = True, disabled_reason: str | None = None) -> dict`; `model.display_doc(item: dict) -> dict` (C5.1; `ValueError` on a withheld item); `model.display_digest(item: dict) -> str`; `model.tag_of(item_id: str, key: bytes) -> str` (C7.1); `model.withhold(item: dict) -> dict` and `model.withhold_message(message: dict) -> dict` (C1.6); `model.snapshot(item: dict) -> dict` (context `null`, then withheld when `positron`).
 
 - [ ] **Step 1: Write the failing tests**
@@ -304,7 +307,7 @@ def test_identifier_patterns():
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_model.py -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.canonical'`.
 
-- [ ] **Step 3: Implement `canonical.py`, `ids.py` and `model.py`**
+- [ ] **Step 3: Implement `canonical.py` and `model.py`, and add to `ids.py`**
 
 `canonical_json` is C5.2's Python line after a recursive check that no value is a `float`. `ITEM_KEYS` is C1.1's field order. `blank_item` sets `seq` and `rev` to 0, `shape` `"derived"`, `positron` and `withheld` `False`, `state` `"open"`, `options` `[]`, `display_digest` and `tag` `""` (the store fills both), every sub-object of C1.2 with its keys present, and `asker.host` from `host`. `display_doc` builds C5.1's object: `options` as `[{"key", "label"}]` in display order; `command` as `{"text", "warning"}` or `null`; `router` as `{"row_id": native.router_id, "question_index": native.question_index, "fingerprint": fingerprint}` only when `native.router_id` is set; `binding` from `chat.binding`. `withhold` nulls exactly C1.6's text set and sets `withheld`; `chat.quick_replies` becomes `[]`.
 
@@ -326,13 +329,13 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: canonical JSON, i
 - Create: `gateway/agent_inbox/vocab.py`, `gateway/tests/test_vocab.py`
 
 **Interfaces:**
-- Consumes: `clock.local_hhmm`, `clock.local_hhmmss`, `clock.parse_ts` (Task 1).
+- Consumes: `clock.local_hhmm`, `clock.local_hhmmss`, `clock.parse_ts`, `clock.utc_hhmm` (Task 1).
 - Produces:
-  - Tables copied verbatim from the contracts: `REFUSALS: dict[str, tuple[int, str]]` (C11.1, the first line of each row); `RECEIPTS: dict[tuple[str, str | None], str]` (C11.2, keyed `(state, code)`); `REASONS: dict[str, str]` (C1.5); `DELIVERY: dict[tuple[str, str | None], str]` (C11.4); `NOTICE_ASKS: dict[str, str]` (C11.8, keyed by check; `host-<host>` as `host`); `CONTROL_EFFECTS: dict[str, str]` (C11.6). Placeholders are renamed to Python names: `{HH:MM}` → `{hhmm}`, `{device name}` → `{device}`, `{q-id}` → `{q_id}`, `{iPhone or Watch}` → `{via}`, `{secret or host}` → `{what}`; every other placeholder keeps its name.
+  - Tables copied verbatim from the contracts: `REFUSALS: dict[str, tuple[int, str]]` (C11.1, the first line of each row), and beside it `DEVICE_PENDING_APPROVE = "Approve this device from an enrolled one."`, C11.1's second `device_pending` line; `RECEIPTS: dict[tuple[str, str | None], str]` (C11.2, keyed `(state, code)`, its `("refused", "not_sent")` and `("refused", "router_drift")` rows included); `REASONS: dict[str, tuple[str, ...]]` (C1.5, each code's texts in table order: `answered` 1 is the notification's line, `answered_in_pane` 1 carries `{key}`, `cleared` 0 is a stall page's, 1 an error page's, 2 a stale steward page's; C1.5 is not amended); `DELIVERY: dict[tuple[str, str | None], str]` (C11.4); `NOTICE_ASKS: dict[str, str]` (C11.8, keyed by check; `host-<host>` as `host`); `CONTROL_EFFECTS: dict[str, str]` (C11.6). Placeholders are renamed to Python names: `{HH:MM}` → `{hhmm}`, `{device name}` → `{device}`, `{q-id}` → `{q_id}`, `{iPhone or Watch}` → `{via}`, `{secret or host}` → `{what}`; every other placeholder keeps its name.
   - `class GatewayError(Exception)` with `__init__(self, code: str, extra: dict | None = None, retry_after_s: int | None = None, **args)`; attributes `code`, `args_`, `extra`, `retry_after_s`.
   - `line(template: str, tz: str, **args) -> str`: a value passed for `time` or `time_s` is a C0.3 timestamp, printed as `local_hhmm` or `local_hhmmss`; `KeyError` when a placeholder has no value.
-  - `error_body(err: GatewayError, tz: str) -> tuple[int, dict]` (C0.6, with `err.extra` merged beside `error`).
-  - `already_answered_line(winner: dict, device_names: dict[str, str], tz: str) -> str` (C11.1's six variants, chosen by `winner["by"]`; a winner whose `choice` is unknown drops the `: {key}` or ` ({key})` part, as in `Already answered on Discord.`).
+  - `error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None) -> tuple[int, dict]` (C0.6, with `err.extra` merged beside `error`; `device_pending` takes `DEVICE_PENDING_APPROVE` when `args.awaiting` is `["device"]`, hera having confirmed and an enrolled device's approval outstanding (C6.4), else the first line).
+  - `already_answered_line(winner: dict, device_names: dict[str, str], tz: str, **args) -> str` (C11.1's six variants, chosen by `winner["by"]`: `app` fills `{device}` from `device_names`, else `another device`; `{hhmm}` is `utc_hhmm` of `winner["at"]`; `{key}` is `winner["choice"]`; `{default}` comes from `args`, its `: {default}` part omitted for a Positron item (`args` `positron`, C11.0); `worker` and `unknown` take the pane line (C11.2). The winner keeps C3.1's shape, with no name in it. A winner whose `choice` is unknown drops the `: {key}` or ` ({key})` part, as in `Already answered on Discord.`).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -340,7 +343,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: canonical JSON, i
 # gateway/tests/test_vocab.py
 import pytest
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
-                               already_answered_line, CONTROL_EFFECTS)
+                               already_answered_line, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE)
 
 TZ = "America/Los_Angeles"
 
@@ -359,6 +362,12 @@ def test_error_body_shape():
     status, body = error_body(GatewayError("rate_limited", n=7, retry_after_s=7), TZ)
     assert (status, body["error"]["reason"], body["error"]["retry_after_s"]) == (429, "Too many requests: wait 7 s.", 7)
 
+def test_device_pending_lines():
+    status, body = error_body(GatewayError("device_pending", awaiting=["terminal", "device"]), TZ)
+    assert (status, body["error"]["reason"]) == (403, "Confirm the code on hera.")
+    status, body = error_body(GatewayError("device_pending", awaiting=["device"]), TZ)
+    assert body["error"]["reason"] == DEVICE_PENDING_APPROVE == "Approve this device from an enrolled one."
+
 def test_times_print_in_heras_zone():
     assert line("Sending {key}, given {time} offline", TZ, key="A",
                 time="2026-11-07T22:02:00.000Z") == "Sending A, given 14:02 offline"
@@ -369,6 +378,8 @@ def test_receipt_lines():
     assert RECEIPTS[("recorded", None)] == "✓ Recorded"
     assert RECEIPTS[("refused", "label_mismatch")] == "Labels differ: answer in the pane"
     assert RECEIPTS[("dropped", "restart")] == "Not sent: gateway restarted"
+    assert RECEIPTS[("refused", "not_sent")] == "Not sent"
+    assert RECEIPTS[("refused", "router_drift")] == "Answers paused on router until you approve the refresh"
 
 def test_already_answered_variants():
     names = {"7c1e2b9a40d3": "iPhone"}
@@ -388,12 +399,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.vocab'`.
 
 - [ ] **Step 3: Implement `vocab.py`**
 
-Copy C1.5, C11.1, C11.2, C11.4, C11.6 and C11.8 as data, with the placeholder renames above; C11.5 (notification replacements) waits for slice 2. `line` formats with `str.format_map` over the processed arguments. `error_body` takes the status and template from `REFUSALS[err.code]`, uses `already_answered_line` for `already_answered` when `err.extra` holds a `winner`, and puts every argument into `args` unchanged.
+Copy C1.5, C11.1, C11.2, C11.4, C11.6 and C11.8 as data, with the placeholder renames above; C11.5 (notification replacements) waits for slice 2. `line` formats with `str.format_map` over the processed arguments. `error_body` takes the status and template from `REFUSALS[err.code]` (for `device_pending`, `DEVICE_PENDING_APPROVE` when `args.awaiting` is `["device"]`), uses `already_answered_line(winner, device_names or {}, tz, **err.args_)` for `already_answered` when `err.extra` holds a `winner`, and puts every argument into `args` unchanged.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_vocab.py -v`
-Expected: 6 passed.
+Expected: 7 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -473,7 +484,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.sanitize'
 
 - [ ] **Step 3: Implement `sanitize.py`**
 
-The forbidden set is C0.4's ranges exactly. A masked value of 16 or more code points becomes `value[:4] + "⟨masked " + str(n) + "⟩" + value[-4:]`, a shorter one `"⟨masked " + str(n) + "⟩"`; a private-key block is masked whole. The patterns, applied in this order: PEM private-key blocks; `sk-ant-[A-Za-z0-9_-]{20,}`; `sk-(?:proj-)?[A-Za-z0-9_-]{20,}`; `gh[pousr]_[A-Za-z0-9]{36,}`; `github_pat_[A-Za-z0-9_]{22,}`; `xox[abprs]-[A-Za-z0-9-]{10,}`; `(?:AKIA|ASIA)[0-9A-Z]{16}`; `AIza[0-9A-Za-z_-]{35}`; JWTs `eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}`; Discord tokens `[MN][A-Za-z\d]{23,25}\.[\w-]{6}\.[\w-]{27,}`; the value after `Bearer `; the value after `(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*"?`, as `[^\s"'⟨]{8,}`; the password in `scheme://user:password@`. No value class admits `⟨`, which keeps a second pass from matching a mask. `strip_ansi` removes CSI (`\x1b\[[0-?]*[ -/]*[@-~]`), OSC (`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`) and two-character escapes, before `sanitize` drops any ESC left.
+The forbidden set is C0.4's ranges exactly. A masked value of 16 or more code points becomes `value[:4] + "⟨masked " + str(n) + "⟩" + value[-4:]`, a shorter one `"⟨masked " + str(n) + "⟩"`; a private-key block is masked whole. The patterns, applied in this order: PEM private-key blocks; `sk-ant-[A-Za-z0-9_-]{20,}`; `sk-(?:proj-)?[A-Za-z0-9_-]{20,}`; `gh[pousr]_[A-Za-z0-9]{36,}`; `github_pat_[A-Za-z0-9_]{22,}`; `xox[abprs]-[A-Za-z0-9-]{10,}`; `(?:AKIA|ASIA)[0-9A-Z]{16}`; `AIza[0-9A-Za-z_-]{35}`; JWTs `eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}`; Discord tokens `[MN][A-Za-z\d]{23,25}\.[\w-]{6}\.[\w-]{27,}`; the value after `Bearer `, as `[^\s"'⟨]{8,}`, the key-word rule's class and minimum (excluding `⟨` and needing 5 or more characters keeps a second pass off a mask's 4-character head); the value after `(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*"?`, as `[^\s"'⟨]{8,}`; the password in `scheme://user:password@`. No value class admits `⟨`, which keeps a second pass from matching a mask. `strip_ansi` removes CSI (`\x1b\[[0-?]*[ -/]*[@-~]`), OSC (`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`) and two-character escapes, before `sanitize` drops any ESC left.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -502,7 +513,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the one sanitizer
   - `get_item(db, item_id: str) -> dict | None` (whole, context included); `open_items(db) -> list[dict]` (`stream` not null, plus states `held`, `sending`, `awaiting_confirmation`); `items_by_ids(db, ids: list[str]) -> list[dict]`.
   - `put_message(db, message: dict, now: float, source_key: str, positron: bool) -> dict` (same rule; a new gateway-made message, whose `message_id` arrives as `None`, takes `m-<seq of its first event>`; one `message` event, through `withhold_message` when `positron`); `get_messages(db, chat_id: str, before: int | None, limit: int) -> tuple[list[dict], bool]` (newest first).
   - `set_return_at(db, item_id: str, at: float | None) -> None`; `due_returns(db, now: float) -> list[str]` (ids of items whose `return_at` has passed).
-  - `head_seq(db) -> int`; `events_after(db, after: int, limit: int) -> list[dict]` (C2.1 envelopes, ascending); `compact(db, now: float) -> int`; `compacted_through(db) -> int`; `prune(db, now: float) -> int`.
+  - `head_seq(db) -> int` (`max(COALESCE(MAX(events.seq), 0), compacted_through(db))`, so the head never falls below a seq already served: C2.1, C2.4); `events_after(db, after: int, limit: int) -> list[dict]` (C2.1 envelopes, ascending); `compact(db, now: float) -> int`; `compacted_through(db) -> int`; `prune(db, now: float) -> int`.
 
 The schema, version 1 (later tasks use these names; none adds a table):
 
@@ -601,6 +612,7 @@ def test_compaction_keeps_open_items_latest_event(tmp_path):
     assert compact(db, T0 + 31 * DAY) == 2
     assert [e["seq"] for e in events_after(db, 0, 500)] == [1]
     assert compacted_through(db) == 3
+    assert head_seq(db) == 3
 
 def test_prune_deletes_items_closed_thirty_days(tmp_path):
     db = open_store(tmp_path / "inbox.sqlite3")
@@ -617,7 +629,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.store'`.
 
 - [ ] **Step 3: Implement `store.py`**
 
-`put_item` runs in one `txn`: insert the event with placeholder data, take its `seq`, write the snapshot with that `seq` into it, then upsert the item. `compact` deletes events older than 30 days except, for each item not in `CLOSED_STATES`, its highest-`seq` event, and records the highest deleted `seq` in `meta.compacted_through`. `prune` deletes items whose `stream` is `null`, whose state is not `held`, `sending` or `awaiting_confirmation`, and whose `closed_at` is more than 30 days old; it also deletes audit rows older than 365 days after storing the last deleted row's `hash` in `meta.audit_base_hash`, and `seen_nonces` older than 600 s.
+`put_item` runs in one `txn`: insert the event with placeholder data, take its `seq`, write the snapshot with that `seq` into it, then upsert the item. `compact` deletes events older than 30 days except, for each item not in `CLOSED_STATES`, its highest-`seq` event, and records the highest deleted `seq` in `meta.compacted_through`. `prune` deletes items whose `stream` is `null`, whose state is not `held`, `sending` or `awaiting_confirmation`, and whose `closed_at` is more than 30 days old; it also deletes audit rows older than 365 days after storing the last deleted row's `seq` and `hash` in `meta.audit_base_seq` and `meta.audit_base_hash` (C2.4's `audit.base`), and `seen_nonces` older than 600 s.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -639,7 +651,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the item store an
 
 **Interfaces:**
 - Consumes: `store.open_store`, `store.txn`, `store.meta_get` (Task 5); `canonical.canonical_json`, `canonical.sha256_hex` (Task 2); `cli.command` (Task 1).
-- Produces: `chain_link(prev_hex: str, body_sha256_hex: str) -> str` (C4.5); `audit_body(op: str, now: float, **fields) -> dict` (`{"op": op, "at": ts(now), **fields}`; values are ids, codes, hashes and the whole signature headers, never item text); `append_audit(db, body: dict, now: float) -> tuple[int, str]` (hashes `{**body, "seq": seq}`; fills the `op`, `device_id`, `answer_id`, `message_id` columns from the body); `verify_chain(db) -> tuple[bool, int | None, int]` (ok, first broken seq, records in the chain; starts from `meta.audit_base_hash` or 64 zeros); `audit_summaries(db, after: int, limit: int = 1000) -> dict` (C2.4's `audit` object); `approvals(db, op: str) -> list[dict]` (bodies of `router-approve` or `build-approve` records, oldest first).
+- Produces: `chain_link(prev_hex: str, body_sha256_hex: str) -> str` (C4.5); `audit_body(op: str, now: float, **fields) -> dict` (`{"op": op, "at": ts(now), **fields}`; values are ids, codes, hashes and the whole signature headers, never item text); `append_audit(db, body: dict, now: float) -> tuple[int, str]` (hashes `{**body, "seq": seq}`; fills the `op`, `device_id`, `answer_id`, `message_id` columns from the body); `verify_chain(db) -> tuple[bool, int | None, int]` (ok, first broken seq, records in the chain; starts from `meta.audit_base_hash` or 64 zeros); `audit_summaries(db, after: int, limit: int = 1000) -> dict` (C2.4's `audit` object, `base` included: `{"seq", "hash"}` from `meta.audit_base_seq` and `meta.audit_base_hash`, the last pruned record, or `0` and 64 zeros before any prune); `approvals(db, op: str) -> list[dict]` (bodies of `router-approve` or `build-approve` records, oldest first).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -671,6 +683,7 @@ def test_summaries_carry_answer_ids(tmp_path):
                                 answer_id="0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", verdict="accepted"), T0)
     s = audit_summaries(db, after=0)
     assert (s["head"], s["more"]) == (1, False)
+    assert s["base"] == {"seq": 0, "hash": "0" * 64}
     rec = s["records"][0]
     assert (rec["seq"], rec["op"], rec["device_id"], rec["answer_id"], rec["message_id"]) == (
         1, "answer", "7c1e2b9a40d3", "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", None)
@@ -932,7 +945,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.factor'`.
 
 - [ ] **Step 3: Implement `factor.py` and the helper**
 
-`LocalAuthFactor.confirm` runs `[helper, reason]` with a 120 s timeout and is `True` only on exit 0; a missing helper is `False`. `YubiKeyFactor.confirm` runs `[ykman, "otp", "calculate", str(slot), <16 random bytes as hex>]` with a 60 s timeout and is `True` only on exit 0 with 40 hex characters on stdout; the README says to program the slot once with `ykman otp chalresp --touch --generate 2`. `factor_for` maps `localauth` to `LocalAuthFactor(cfg.bin_dir / "hera-factor")`, `yubikey` to `YubiKeyFactor()`, and `none` (development only, Task 1) to `NoFactor()`. `hera_factor.swift` evaluates `LAContext().evaluatePolicy(.deviceOwnerAuthenticationWithBiometricsOrCompanion, localizedReason: CommandLine.arguments[1])` with `localizedFallbackTitle = ""`, so that no password can stand in, waits on a semaphore, and exits 0 on success and 1 otherwise; the README builds it with `swiftc -O gateway/factor/hera_factor.swift -o ~/.local/share/agent-inbox/bin/hera-factor`.
+`LocalAuthFactor.confirm` runs `[helper, reason]` with a 120 s timeout and is `True` only on exit 0; a missing helper is `False`. `YubiKeyFactor.confirm` runs `[ykman, "otp", "calculate", str(slot), <16 random bytes as hex>]` with a 60 s timeout and is `True` only on exit 0 with 40 hex characters on stdout; the README says to program the slot once with `ykman otp chalresp --touch --generate 2`. `factor_for` maps `localauth` to `LocalAuthFactor(cfg.bin_dir / "hera-factor")`, `yubikey` to `YubiKeyFactor()`, and `none` (development only, Task 1) to `NoFactor()`. `hera_factor.swift` evaluates `LAContext().evaluatePolicy(.deviceOwnerAuthenticationWithBiometricsOrCompanion, localizedReason: CommandLine.arguments[1])` with `localizedFallbackTitle = ""`, so that no password can stand in, waits on a semaphore, and exits 0 on success and 1 otherwise; the README builds it with `install -d -m 700 ~/.local/share/agent-inbox ~/.local/share/agent-inbox/bin && swiftc -O gateway/factor/hera_factor.swift -o ~/.local/share/agent-inbox/bin/hera-factor` (the state directory is 0700, Global Constraints).
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -941,7 +954,7 @@ Expected: 3 passed.
 
 - [ ] **Step 5: Check the helper on hera, with John at the keyboard**
 
-Run: `swiftc -O /Users/johnw/src/sys/agent-inbox/gateway/factor/hera_factor.swift -o ~/.local/share/agent-inbox/bin/hera-factor && ~/.local/share/agent-inbox/bin/hera-factor "Test the agent inbox factor"; echo "exit $?"`
+Run: `install -d -m 700 ~/.local/share/agent-inbox ~/.local/share/agent-inbox/bin && swiftc -O /Users/johnw/src/sys/agent-inbox/gateway/factor/hera_factor.swift -o ~/.local/share/agent-inbox/bin/hera-factor && ~/.local/share/agent-inbox/bin/hera-factor "Test the agent inbox factor"; echo "exit $?"`
 Expected: Touch ID or the Watch is asked; `exit 0` after approval and `exit 1` after Cancel. If hera offers neither, record that in the README and set `factor = "yubikey"` at setup.
 
 - [ ] **Step 6: Commit**
@@ -1061,6 +1074,20 @@ def test_second_device_reuse_approval_and_revocation(tmp_path):
     assert revoke_device(db, first, "terminal", T0 + 8)["state"] == "revoked"
     assert lookup_key(db, first + ".sig").state == "revoked"
 
+def test_rekey_is_pending_until_the_terminal_confirms(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code), "pair:" + SIG, PIN, T0 + 1)["device_id"]
+    confirm_pairing(db, first, T0 + 2)
+    r6 = b64url(point_of(6))
+    t = issue_pair_code(db, cfg, PIN, T0 + 3, rekey=first)
+    r = begin_pairing(db, cfg, body(t.code, SIG, r6, rekey=first), first + ".sig", PIN, T0 + 4)
+    assert (r["device_id"], r["state"], r["awaiting"]) == (first, "pending", ["terminal"])
+    assert r["comparison_code"] == comparison_code(t.code, SIG, r6, PIN)
+    assert lookup_key(db, first + ".sig").state == "pending" and lookup_key(db, first + ".roster").state == "pending"
+    dev = confirm_pairing(db, first, T0 + 5)
+    assert (dev["state"], dev["awaiting"]) == ("active", [])
+    assert lookup_key(db, first + ".roster").point == point_of(6)
+
 def test_pending_devices_expire(tmp_path):
     db, cfg = setup(tmp_path)
     begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code), "pair:" + SIG, PIN, T0)
@@ -1074,12 +1101,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.pairing'`
 
 - [ ] **Step 3: Implement `pairing.py` and the two commands**
 
-`begin_pairing` checks in this order: the code's hash exists, is unused and unexpired, and matches the call's kind (a rekey code names the device; any other failure is `pair_code_invalid`); `key_storage` and `platform` in production; both keys decode as points (`malformed_key`); the signer: `pair:<sig_key>` for a pairing, `<device>.sig` with `body.rekey` equal to that device and `sig_key` its enrolled key for a rekey; no key ever enrolled (`key_reused`, revoked devices included; for a rekey only the roster key must be new). A new device is `pending`, awaiting `["terminal"]`, or `["terminal", "device"]` when an active device exists; a rekey replaces the roster key and awaits `["terminal"]`. The code is marked used with the device's id. `agent-inbox pair --name NAME [--rekey DEVICE]`: hera's factor (`"Pair NAME with the agent inbox"`), then `issue_pair_code` with the pin from `ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now)`; the QR code from `qrencode -t ANSIUTF8 -o - <url>` (the URL alone when `qrencode` is absent); polling `pair_codes.device_id` once a second until the code expires; `Confirm on the phone: 239 620 matches? [y/N]`; on `y`, the factor again (CC-31), then `confirm_pairing`. `agent-inbox revoke DEVICE` revokes with `by="terminal"` and needs no factor.
+`begin_pairing` checks in this order: the code's hash exists, is unused and unexpired, and matches the call's kind (a rekey code names the device; any other failure is `pair_code_invalid`); `key_storage` and `platform` in production; both keys decode as points (`malformed_key`); the signer: `pair:<sig_key>` for a pairing, `<device>.sig` with `body.rekey` equal to that device and `sig_key` its enrolled key for a rekey; no key ever enrolled (`key_reused`, revoked devices included; for a rekey only the roster key must be new). A new device is `pending`, awaiting `["terminal"]`, or `["terminal", "device"]` when an active device exists; a rekey replaces the roster key and sets the device `pending`, awaiting `["terminal"]` (C6.4's "as before", C6.3, C6.5), so it signs only `GET /v1/sync` (C4.4) and its new roster key is unusable until `confirm_pairing`, after the factor, makes it `active` (CC-31); `expire_pending` drops it like any pending device. The code is marked used with the device's id. `agent-inbox pair --name NAME [--rekey DEVICE]`: hera's factor (`"Pair NAME with the agent inbox"`), then `issue_pair_code` with the pin from `ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now)`; the QR code from `qrencode -t ANSIUTF8 -o - <url>`, then the URL itself on its own line, whether or not `qrencode` is present, in both environments (C6.1); polling `pair_codes.device_id` once a second until the code expires; `Confirm on the phone: 239 620 matches? [y/N]`; on `y`, the factor again (CC-31), then `confirm_pairing`. `agent-inbox revoke DEVICE` revokes with `by="terminal"` and needs no factor.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_pairing.py -v`
-Expected: 8 passed.
+Expected: 9 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -1301,7 +1328,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.context'`
 
 - [ ] **Step 3: Implement the context, the app and the roster calls**
 
-Three middlewares, outermost first. Errors: a `GatewayError` becomes `error_body(...)` as JSON; any other exception becomes 500 `internal`, logged by `log_event` with the exception's class name only. Caps: the request line and headers over 8 KiB, or a `Content-Length` or read body over 64 KiB (4 KiB on `POST /v1/pair`), is 413 `too_large`; `AddressLimiter` refuses with 429 `rate_limited` and `retry_after_s`; `/v1/ha/` paths answer 404 `not_found` here, before authentication. Authentication follows C4.3 in order, building the base from `request.rel_url.raw_path` and `request.rel_url.raw_query_string`: header grammar; `check_created`; `lookup_key` (`unknown_key`); a `pending` device gets 403 `device_pending` with `args.awaiting` on every call, a `revoked` one 403 `device_revoked`; the route's key type from `ROUTE_KEYS` (`roster_required`, `sig_required`; `POST /v1/pair` takes `pair:` or `<device>.sig`); `check_digest`; `verify_raw` (`signature_invalid`, and `note_roster_failure` when a roster key failed); `nonce_fresh` (`nonce_replayed`). Every route not in `ROUTE_KEYS` is a `sig` route.
+Three middlewares, outermost first. Errors: a `GatewayError` becomes `error_body(err, ctx.cfg.tz, {d["device_id"]: d["name"] for d in pairing.roster(ctx.db)})` as JSON; any other exception becomes 500 `internal`, logged by `log_event` with the exception's class name only. Caps: the request line and headers over 8 KiB, or a `Content-Length` or read body over 64 KiB (4 KiB on `POST /v1/pair`), is 413 `too_large`; `AddressLimiter` refuses with 429 `rate_limited` and `retry_after_s`; `/v1/ha/` paths answer 404 `not_found` here, before authentication. Authentication follows C4.3 in order, building the base from `request.rel_url.raw_path` and `request.rel_url.raw_query_string`: header grammar; `check_created`; `lookup_key` (`unknown_key`); a `pending` device gets 403 `device_pending` with `args.awaiting` on every call, a `revoked` one 403 `device_revoked`; the route's key type from `ROUTE_KEYS` (`roster_required`, `sig_required`; `POST /v1/pair` takes `pair:` or `<device>.sig`); `check_digest`; `verify_raw` (`signature_invalid`, and `note_roster_failure` when a roster key failed); `nonce_fresh` (`nonce_replayed`). Every route not in `ROUTE_KEYS` is a `sig` route.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -1442,7 +1469,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the subprocess ru
   - `routerstore.table_columns(path: Path) -> dict[str, list[tuple[str, str]]]` (`PRAGMA table_info` per table, name and declared type).
   - `discussions.Discussion` (frozen: `id`, `location`, `identity: dict`, `context`, `state`, `thread: str | None`, `created: float`, `request: str | None`); `discussions.Turn` (frozen: `event`, `discussion`, `body`, `state`, `created: float`, `result: str | None`, `wait: str | None`, `wait_at: float | None`, `sent_at: float | None`, `hold: str | None`, `request: str | None`); `discussions.ACTIVE = ("new", "opening", "active")`.
   - `discussions.read_discussions(path: Path) -> tuple[list[Discussion], list[Turn]]` (R2's four columns when `PRAGMA table_info(turns)` has them, else `None`); `discussions.find_turn(path: Path, event: str) -> Turn | None`.
-  - `tests/helpers`: `ROUTER_DDL` and `DISCUSSION_DDL`, the `CREATE TABLE` statements copied verbatim from `discord_qna.py:89-99` and `direct_threads.py:26-40` at 5c7dd70; `make_router_db(path, rows: list[dict]) -> Path`; `router_row(**fields) -> dict` (defaults: `choice` `None` (stored in `submissions` when set), `id` `2b3b5c56de32`, `location` `local/ares-pipeline`, `status` `pending`, `created` 1794089290.0, an identity `{"session": "0a1b2c3d-1794000000", "target": "ares-pipeline", "thread": "11111111-2222-4333-8444-555555555555", "host": None, "remote": "local", "pane": "%1:4242:$1"}`, and the snapshot `parse()` gives for `MENU`; `identity` and `snapshot` are dicts, which `make_router_db` stores as JSON, and `fingerprint` defaults to the snapshot's); `make_discussion_db(path, discussions: list[dict], turns: list[dict], r2: bool = False) -> Path`.
+  - `tests/helpers`: `ROUTER_DDL` and `DISCUSSION_DDL`, the `CREATE TABLE` statements copied verbatim from `discord_qna.py:89-99` and `direct_threads.py:26-40` at 5c7dd70; `make_router_db(path, rows: list[dict]) -> Path`; `router_row(**fields) -> dict` (defaults: `choice` `None` (stored in `submissions` when set), `id` `2b3b5c56de32`, `location` `local/ares-pipeline`, `status` `pending`, `created` 1794089290.0, an identity `{"session": "0a1b2c3d-1794000000", "target": "ares-pipeline", "thread": "11111111-2222-4333-8444-555555555555", "host": None, "remote": "local", "pane": "%1:4242:$1"}`, and the snapshot `parse()` gives for `MENU`; `identity` and `snapshot` are dicts, which `make_router_db` stores as JSON, and `fingerprint` defaults to the snapshot's; `reply` and `result` default to `None` beside those eight, and it returns exactly `RouterRow`'s ten fields and no other key); `make_discussion_db(path, discussions: list[dict], turns: list[dict], r2: bool = False) -> Path`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1451,11 +1478,12 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the subprocess ru
 import sqlite3
 import pytest
 from agent_inbox.readers.routerstore import (read_rows, read_row, winner_of, connect_ro, table_columns,
-                                             RouterUnavailable)
+                                             RouterUnavailable, RouterRow)
 from agent_inbox.readers.discussions import read_discussions, find_turn
 from tests.helpers import make_router_db, router_row, make_discussion_db
 
 def test_rows_parse_and_filter(tmp_path):
+    assert RouterRow(**router_row()).reply is None
     db = make_router_db(tmp_path / "q.sqlite3", [router_row(), router_row(id="aaaaaaaaaaaa", created=1793000000.0,
                                                   status="recorded", reply="1435990000000000000")])
     rows = read_rows(db, created_after=1794000000.0)
@@ -1558,8 +1586,9 @@ def test_parse_pass():
     p = parse_pass(RAW["last_full_monitor_pass"], TZ)
     assert (p.started_at, p.completed_at) == (1794089528.0, 1794090005.0)
     kinds = sorted((pg.kind, pg.where) for pg in p.pages)
-    assert kinds == [("question", "andoria-08/glm-5.2"), ("question", "local/ares-pipeline"),
-                     ("question", "local/conductor-nix-steward"), ("stall", "local/ares-pipeline"), ("steward", "steward")]
+    assert kinds == [("error", "clio/fallback/~/.local/bin/agent-deck"), ("question", "andoria-08/glm-5.2"),
+                     ("question", "local/ares-pipeline"), ("question", "local/conductor-nix-steward"),
+                     ("stall", "local/ares-pipeline"), ("steward", "steward")]
     stale = next(pg for pg in p.pages if pg.kind == "steward")
     assert stale.key == "f3a6b69950122a7b95b648ffb8ad7214fa0a1f0576b982bc834fb47e2bbd61c1" and stale.host == "hera"
     stall = next(pg for pg in p.pages if pg.kind == "stall")
@@ -1593,7 +1622,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.readers.s
 
 - [ ] **Step 3: Implement `scanstate.py`**
 
-A question item is `{"where", "kind": "question", "detail": question}` with `question_id` and `discussion_id` added only when present, key order as `deliver_attention` writes it; `dedupe_key` hashes it with `json.dumps(..., sort_keys=True)` and Python's default separators and `ensure_ascii`, exactly the scanner's call. A receipt keeps only `kind`, `where`, `question_id`, `discussion_id` and `sent_at`; its `detail` is never read into memory beyond the parse.
+A question item is `{"where", "kind": "question", "detail": question}` with `question_id` and `discussion_id` added only when present, key order as `deliver_attention` writes it; `dedupe_key` hashes it with `json.dumps(..., sort_keys=True)` and Python's default separators and `ensure_ascii`, exactly the scanner's call. Of the fixture's two errors only `local/x`'s `session status is error` is dropped, as recovered, exactly as `deliver_attention` does (`monitor_sessions.py:1795-1826` today); the host error at `clio/fallback/~/.local/bin/agent-deck` is a page, so the fixture gives six. A receipt keeps only `kind`, `where`, `question_id`, `discussion_id` and `sent_at`; its `detail` is never read into memory beyond the parse.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -1623,7 +1652,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the scanner's pas
   - `QLine` (frozen: `q_id`, `text`, `options: tuple[tuple[str, str], ...]`, `still_open: bool`); `parse_q_line(line: str) -> QLine | None` (`:278`, `:289`; letters A to D).
   - `parse_default_by(cell: str, ref: float) -> tuple[str | None, str | None, float | None]` (the default's words, the stamp as written, the deadline).
   - `parse_receipt(text: str) -> tuple[str, str, str | None, str | None] | None` (C8.5's two patterns on any line: `("applied", q_id, letter, "HH:MM")` or `("closed", q_id, None, "D-n")`).
-  - `StewardFiles` (frozen: `name`, `dir: Path`, `channel: str | None`, `status: StewardStatus | None`, `status_mtime: float | None`, `ledger: Ledger | None`, `decisions: tuple[Decision, ...]`, `state: StewardState`); `StewardReader(conductor_dir: Path)` with `scan() -> dict[str, StewardFiles]` (directories named `*-steward`; each file re-read only when its mtime moves; a missing or unreadable file reads as empty, never as an error that withdraws anything).
+  - `StewardFiles` (frozen: `name`, `dir: Path`, `channel: str | None`, `status: StewardStatus | None`, `status_mtime: float | None`, `ledger: Ledger | None`, `decisions: tuple[Decision, ...]`, `state: StewardState`); `StewardReader(conductor_dir: Path)` with `scan() -> dict[str, StewardFiles]` (directories named `*-steward`; each file re-read only when its mtime moves; a missing or unreadable `LEDGER.md` gives `ledger` `None`, never an empty `Ledger`; any other missing or unreadable file reads as empty; neither is an error that withdraws anything).
 
 - [ ] **Step 1: Write the fixtures and the failing tests**
 
@@ -1719,7 +1748,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the steward files
 **Interfaces:**
 - Consumes: `readers.run.run_json`, `readers.run.RunResult` (Task 13); `config.Config` (Task 1).
 - Produces:
-  - `launcher.py` (standard library only, run as `<conductor>/venv/bin/python3 -I launcher.py --code <copy>/director --data <data> <sub>`): puts `--code` first on `sys.path`; imports `monitor_sessions`, `discord_qna`, `direct_threads`; sets C8.7's constants (`monitor_sessions.STATE`, `monitor_sessions.LOG`, `discord_qna.DB`, `discord_qna.TASK_LOG`, `direct_threads.DB`) under `--data`, touching no `ROOT` or `CWD`; then runs `router` (`discord_qna.main()`), `discussion-submit` (`direct_threads.submit_main()`), `transcript` (stdin `{"identity", "request"}`; prints `direct_threads.transcript(identity, request)`, or `{"outcome": "held", "reason": <first 300 characters>}` when it raises `ValueError`) or `schema` (prints `{"router": {table: [[column, type], ...]}, "discussion": {...}}` from scratch stores made in a temporary directory by the copy's own `discord_qna.connect(path)` and `direct_threads.connect()`).
+  - `launcher.py` (standard library only, run as `<conductor>/venv/bin/python3 -I launcher.py --code <copy>/director --data <data> <sub>`): puts `--code` first on `sys.path`; imports `monitor_sessions`, `discord_qna`, `direct_threads`; sets C8.7's constants (`monitor_sessions.STATE`, `monitor_sessions.LOG`, `discord_qna.DB`, `discord_qna.TASK_LOG`, `direct_threads.DB`) under `--data`, touching no `ROOT` or `CWD`; then runs `router` (`discord_qna.main()`), `discussion-submit` (`direct_threads.submit_main()`), `transcript` (stdin `{"identity", "request"}`; prints `direct_threads.transcript(identity, request)`, or `{"outcome": "held", "reason": <first 300 characters>}` when it raises `ValueError`) or `schema` (prints `{"router": {table: [[column, type], ...]}, "discussion": {...}}` from scratch stores made in a fresh `tempfile.TemporaryDirectory`, `tmp`, by the copy's own code: `discord_qna.connect(tmp / "discord-qna.sqlite3")`, and `direct_threads.connect()` with `direct_threads.DB = tmp / "direct-threads.sqlite3"` set just before it, so that no `CREATE TABLE` runs on a live store and nothing is created under `--data`).
   - `launch.data_dir(cfg: Config) -> Path` (`cfg.conductor_dir / "director"` in production, `cfg.state_dir / "fleet" / "director"` in development); `launch.launcher_argv(cfg: Config, copy_dir: Path, sub: str) -> list[str]`; `async launch.call_launcher(cfg: Config, copy_dir: Path, sub: str, payload: dict | None, timeout: float, run=run_json) -> RunResult` (JSON on stdin; `TMUX_TMPDIR` and the development `PATH` added when `cfg.tmux_tmpdir` is set).
   - `transcripts.expected_identity(identity: dict, tool: str | None) -> dict` (adds `tool`, which a Claude card's router identity lacks; `"claude"` when unknown); `transcripts.Transcripts(cfg: Config, copy_dir: Callable[[], Path], run=run_json)` with `async question(identity: dict, tool: str | None) -> dict`, `async snapshot(identity: dict, tool: str | None, mode: str = "prompt") -> dict`, `async poll(identity: dict, tool: str | None, state: dict, prompt: str | None) -> dict`; each returns `thread_transcript.py`'s result, or `{"outcome": "held", "reason": "launcher_failed"}` after a failure or its 30 s timeout.
   - `tests/helpers.fake_runner(replies: dict, calls: list) -> Callable`: an async stand-in for `run_json` that records `(argv, stdin)` and answers with `RunResult(0, replies[key], ...)`, `key` being the launcher's subcommand (the last argument) or, for agent-deck, the longest key in `replies` that is a prefix of the tuple of its non-flag words (so `("session", "output")` answers any session).
@@ -1763,8 +1792,9 @@ def test_router_runs_the_copy_against_live_data(tmp_path):
 def test_transcript_and_schema(tmp_path):
     got, _, _ = launch(tmp_path, "transcript", {"identity": {"tool": "claude"}, "request": {"op": "fail"}})
     assert got == {"outcome": "held", "reason": "Conversation changed"}
-    got, _, _ = launch(tmp_path / "b", "schema", None)
+    got, _, data = launch(tmp_path / "b", "schema", None)
     assert got == {"router": {"questions": [["id", "TEXT"], ["reply", "TEXT"]]}, "discussion": {"turns": [["event", "TEXT"], ["wait", "TEXT"]]}}
+    assert list(data.iterdir()) == []
 
 def test_argv_and_identity(tmp_path):
     (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
@@ -1811,13 +1841,13 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the launcher that
 - Modify: `gateway/agent_inbox/cli.py` (add `approve-router`), `gateway/agent_inbox/context.py` (add `copy: CopyGuard | None = None`), `gateway/agent_inbox/api/app.py` (mount `api.router.routes`)
 
 **Interfaces:**
-- Consumes: `launch.call_launcher` (Task 17); `readers.routerstore.table_columns` (Task 14); `audit.append_audit`, `audit.audit_body`, `audit.approvals` (Task 6); `store.meta_get`, `store.meta_set` (Task 5); `limits.Switches.pause_path`, `resume_path` (Task 11); `vocab.GatewayError` (Task 3).
+- Consumes: `clock.ts` (Task 1); `launch.call_launcher` (Task 17); `readers.routerstore.table_columns` (Task 14); `audit.append_audit`, `audit.audit_body`, `audit.approvals` (Task 6); `store.meta_get`, `store.meta_set` (Task 5); `limits.Switches.pause_path`, `resume_path` (Task 11); `vocab.GatewayError` (Task 3).
 - Produces:
   - `COPY_FILES = ("discord_qna.py", "notify_discord.py", "direct_threads.py", "thread_transcript.py", "monitor_sessions.py", "pi_goal_context.py")`; `CopyInfo` (frozen: `commit: str`, `dir: Path`, `sha256: dict[str, str]`).
   - `vendor(conductor_dir: Path, commit: str, dest_root: Path) -> CopyInfo` (each file from `git -C <conductor_dir> show <commit>:director/<file>`, never a working tree; written 0600 under `dest_root/<commit>/director/`, directories 0700; `unknown_commit` when `git cat-file -e <commit>^{commit}` fails).
   - `verify(info: CopyInfo) -> bool`; `current(db, cfg: Config) -> CopyInfo | None` (from `meta.router_copy`).
   - `schema_drift(expected: dict[str, list], live: dict[str, list]) -> list[str]` (`"<table>"` or `"<table>.<column>"` for each table or column the copy expects that the live store lacks or declares with another type; extra live columns are not drift).
-  - `router_status(db, cfg: Config) -> dict` (C3.2's `GET /v1/router` body: commits `git log --format=%H%x09%cI%x09%s <approved>..HEAD -- director/<the six>`, newest first; each file's two hashes and `git diff <approved> HEAD -- director/<file>`, capped at 256 KiB with `diff_truncated`).
+  - `router_status(db, cfg: Config) -> dict` (C3.2's `GET /v1/router` body: commits `git log --format=%H%x09%ct%x09%s <approved>..HEAD -- director/<the six>`, newest first, each `at` emitted as `clock.ts(float(ct))`, a C0.3 timestamp, never `%cI` as printed; each file's two hashes and `git diff <approved> HEAD -- director/<file>`, capped at 256 KiB with `diff_truncated`).
   - `approve(db, cfg: Config, commit: str, by: str, now: float, *, listed_only: bool) -> dict` (`{"commit", "approved_at", "audit_seq"}`; `unknown_commit`, or, when `listed_only`, a commit that is neither `head` nor in `router_status`'s list; `already_approved`; audit op `router-approve` with the commit, `by` and the six hashes).
   - `CopyGuard(db, cfg: Config, switches: Switches, run=run_json)`: `check_files(now: float) -> bool` (before each write; on a mismatch pauses `router` and `discussion` with cause `router_drift`); `async check_stores(now: float) -> list[str]` (the copy's `schema` against the live stores' `table_columns`; drift pauses the path it touches, `router` or `discussion`, and resumes it once clear); `status() -> dict` (C10.1's `router_copy`).
   - `api.router.routes(ctx) -> list[web.RouteDef]`: `GET /v1/router`, `POST /v1/router/approve` (`by="device:<id>"`, `listed_only=True`).
@@ -1827,7 +1857,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the launcher that
 
 ```python
 # gateway/tests/test_routercopy.py
-import hashlib, stat, subprocess
+import hashlib, re, stat, subprocess
 import pytest
 from agent_inbox.config import load_config
 from agent_inbox.store import open_store
@@ -1883,6 +1913,7 @@ def test_status_and_approval(tmp_path):
     status = router_status(db, cfg)
     assert status["approved"]["commit"] == a and status["head"] == b
     assert [c["commit"] for c in status["commits"]] == [b] and status["commits"][0]["subject"] == "fix(discord): route prose"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", status["commits"][0]["at"])
     changed = {f["path"]: f for f in status["files"]}
     assert changed["director/direct_threads.py"]["diff"].count("+# direct_threads.py at B") == 1
     assert changed["director/discord_qna.py"]["diff"] == "" and status["drift"] == {"files": False, "stores": False}
@@ -1923,12 +1954,13 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the approved rout
 - Modify: `gateway/agent_inbox/cli.py` (add `risk-report`)
 
 **Interfaces:**
-- Consumes: `readers.routerstore.read_rows` (Task 14).
+- Consumes: `readers.routerstore.read_rows` (Task 14); `config.load_config` (Task 1); `launch.data_dir` (Task 17).
 - Produces:
+  - `ESCAPES = ("Type something.", "Chat about this", "Continue chatting")`; `norm_label(text: str) -> str` (C8.2's normalization: every run of whitespace, newlines included, becomes one space, the ends are trimmed, one trailing `(Recommended)` is removed, and the ends are trimmed again); `is_escape(label: str) -> bool` (the normalized label equals `Type something.` or starts with `Chat about this` or `Continue chatting`). Task 20's `cards.py` imports all three from here, so the cards and the report share one escape list.
   - `VOCAB: tuple[str, ...]`, matched in this order (§4.6): the command vocabulary `git push`, `--force`, `reset --hard`, `rm -rf`, `darwin-rebuild`, `nixos-rebuild`, `home-manager switch`, `launchctl`, `gh release`; the phrases `rewrite history`, `change scope`, `another session's files`; the words `push`, `publish`, `activate`, `switch`, `delete`, `spend`, `deploy`, `merge`, `drop`, `rotate`, `pay`.
   - `find_action(text: str | None) -> str | None` (the first entry present, case-insensitive, bounded by `(?<![\w-])` and `(?![\w-])`; base forms only, so `pushed`, `pushes` and `pushing` never match).
   - `LEVELS = ("routine", "risky", "protected")`; `assess(*, ask: str | None, options: list[dict], command: str | None, context: str | None, floor: str = "routine", floor_rule: str | None = None) -> dict` (C1.2's Risk: a vocabulary entry in the ask, an option's label or description, or the command makes the item `protected` with rule `vocab:<entry>`, unless the floor is already `protected`, whose rule then stands; otherwise the floor and its rule; `context_word` is the entry found only in the context).
-  - `risk_report(router_db: Path, limit: int | None = None) -> dict` (`{"cards", "protected", "risky", "share_protected", "by_rule"}`, the share an integer percent written as `"33%"`); `agent-inbox risk-report [--limit N] [--json]`.
+  - `risk_report(router_db: Path, limit: int | None = None) -> dict` (`{"cards", "protected", "risky", "share_protected", "by_rule"}`, the share an integer percent written as `"33%"`); `agent-inbox risk-report [--limit N] [--json]`, which reads `launch.data_dir(cfg) / "discord-qna.sqlite3"` read-only.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1979,7 +2011,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.shape'`.
 
 - [ ] **Step 3: Implement `risk.py` and the command**
 
-`risk_report` reads every row (or the `limit` most recent) read-only, takes each snapshot's question and its options without the escapes of Task 20 as the ask and options, the body as the context, and counts `assess`'s levels and rules; `--json` prints the dict, otherwise one line per rule and the share.
+`risk_report` reads every row (or the `limit` most recent) read-only, takes each snapshot's question and its options, dropping every option where `is_escape` holds, as the ask and options, the body as the context, and counts `assess`'s levels and rules; `--json` prints the dict, otherwise one line per rule and the share.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -1988,7 +2020,8 @@ Expected: 10 passed.
 
 - [ ] **Step 5: Measure the live share (read-only)**
 
-Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && bin/agent-inbox risk-report --json && bin/agent-inbox risk-report --limit 400 --json`
+Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && s=$(mktemp -d) && printf 'lan = "127.0.0.1"\nwg = "127.0.0.2"\n' > "$s/gateway.toml" && bin/agent-inbox --state-dir "$s" risk-report --json && bin/agent-inbox --state-dir "$s" risk-report --limit 400 --json`
+The scratch state directory's `gateway.toml` leaves `conductor_dir` at its default, so `risk-report` reads the live `launch.data_dir(cfg) / "discord-qna.sqlite3"` read-only. Never create `~/.local/share/agent-inbox/gateway.toml`: it is John's setup (Task 38's README), and its addresses go into the TLS leaf.
 Expected: a protected share near §4.6's figures (33% of all cards, 41% of the latest 400 with `switch`). Put both lines in the commit message; a share far from them is a finding to report, not to tune away.
 
 - [ ] **Step 6: Commit**
@@ -2005,10 +2038,10 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the present-tense
 - Modify: `gateway/tests/helpers.py` (add `MENU`)
 
 **Interfaces:**
-- Consumes: `model.blank_item`, `model.option` (Task 2); `readers.routerstore.RouterRow` (Task 14); `readers.catalog.Session`, `is_positron` (Task 13); `shape.risk.assess` (Task 19); `clock.ts` (Task 1).
+- Consumes: `model.blank_item`, `model.option` (Task 2); `readers.routerstore.RouterRow` (Task 14); `readers.catalog.Session`, `is_positron` (Task 13); `shape.risk.assess`, `ESCAPES`, `norm_label`, `is_escape` (Task 19); `sanitize.sanitize` (Task 4); `clock.ts` (Task 1).
 - Produces:
-  - `ESCAPES = ("Type something.", "Chat about this", "Continue chatting")` (an option whose normalized label equals the first or starts with the second or third is an escape, never an option); `CUSTOM_CHOICE`, the router's pattern from `discord_qna.py:21-22`, copied.
-  - `norm_label(text: str) -> str` and `labels_match(shown: str, snapshot_label: str) -> bool` (C8.2's rule, exactly as R1 applies it).
+  - `ESCAPES`, `norm_label` and `is_escape`, imported from `shape.risk` (Task 19), never copied: an option where `is_escape` holds is an escape, never an option; `CUSTOM_CHOICE`, the router's pattern from `discord_qna.py:21-22`, copied.
+  - `labels_match(shown: str, snapshot_label: str) -> bool` (C8.2's rule over `norm_label`, exactly as R1 applies it).
   - `classify(snapshot: dict) -> tuple[str, str]` (`(source, kind)`: `command_permission` is `permission`/`yesno`; `reply_mode` `text` is `prose-yesno`/`yesno`; options `{"1": "Submit answers", "2": "Cancel"}`, or Pi's `{"1": "Submit these answers"}`, are `review`/`yesno`; a Pi `confirmation` whose first option starts `Confirm` is `goal-draft`/`yesno`; anything else is `menu`, a `yesno` when exactly two real options remain, the first starting `Yes`, `Confirm`, `Submit`, `Approve`, `Proceed` or `Allow` and the second `No`, `Cancel`, `Deny` or `Reject`, else a `poll`).
   - `JoinResult` (frozen: `ok: bool`, `question_index: int | None`, `steps: int | None`, `tool_use_id: str | None`, `labels: tuple[str, ...]`, `descriptions: tuple[str | None, ...]`, `recommended: int | None`); `join_claude(snapshot: dict, transcript: dict, review: bool = False) -> JoinResult` (§4.9: exactly one pending question whose normalized text equals the snapshot's `question`, its labels matching the snapshot's real labels in order; for a review step, exactly one pending call with two or more questions, `question_index` = their number).
   - `shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | None, positron_hosts: tuple[str, ...], first_id: str | None = None, first_created: float | None = None) -> dict` (the item before the store fills `seq`, `rev`, `display_digest` and `tag`).
@@ -2079,17 +2112,26 @@ def test_permission_and_prose_yesno_risk():
     item = shape_card(perm, join=None, session=SESSION, positron_hosts=())
     assert (item["kind"], item["risk"]["level"], item["risk"]["rule"]) == ("yesno", "protected", "vocab:rm -rf")
     assert "rm -rf build" in item["command"]["text"] and item["command"]["clipped"] is False
+    assert (item["marks"]["needs_pane"], item["native"]["question_index"]) == ("Answer in the pane", 0)
     prose = row(snapshot={"body": "Should I run the tests?\n\n1. Yes\n2. No", "question": "Should I run the tests?",
                           "options": {"1": "Yes", "2": "No"}, "selected": 1, "tool": "claude", "reply_mode": "text",
                           "fingerprint": "b" * 64})
     item = shape_card(prose, join=None, session=SESSION, positron_hosts=())
     assert (item["risk"]["level"], item["risk"]["rule"], item["blocking"]["value"]) == ("risky", "prose-yesno", False)
+    assert item["native"]["question_index"] == 0
 
 def test_custom_choice_option_needs_the_pane():
     pi = row(snapshot={"body": "", "question": "Which branch?", "options": {"1": "Main", "2": "Use the other branch"},
                        "selected": 1, "tool": "pi", "fingerprint": "c" * 64})
     item = shape_card(pi, join=None, session=SESSION, positron_hosts=())
     assert item["options"][1]["enabled"] is False and item["options"][1]["disabled_reason"] == "This option needs the pane."
+    assert item["native"]["question_index"] == 0
+
+def test_text_is_sanitized_before_shaping():
+    codex = row(snapshot={"body": "Token ghp_" + "A1b2C3d4" * 5, "question": "Ship​ it?", "options": {"1": "Yes", "2": "No"},
+                          "selected": 1, "tool": "codex", "fingerprint": "e" * 64})
+    item = shape_card(codex, join=None, session=SESSION, positron_hosts=())
+    assert (item["ask"], item["context"]) == ("Ship it?", "Token ghp_⟨masked 44⟩C3d4")
 
 def test_form_steps_and_review():
     two = copy.deepcopy(TRANSCRIPT)
@@ -2113,12 +2155,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.shape.car
 
 - [ ] **Step 3: Implement `cards.py`**
 
-Labels: a joined Claude card shows the transcript's labels with one trailing `(Recommended)` removed (that option is `recommended`) and the transcript's descriptions; every other card shows the snapshot's labels, escapes removed. An option the router cannot type (`CUSTOM_CHOICE`) is disabled with C11.1's `choice_needs_pane` line. A failed join disables every option with `Labels differ: answer in the pane` and sets `marks.needs_pane` to that line. A Pi or Codex card rests on the router's own parse and needs no join (§4.9). `since` is the row's `created` (the first tab's for a form); `context` is the snapshot's `body` with `context_format` `pane`; `fingerprint` is the row's; `native.location` the row's `location`; `native.router_status` its `status`. The command of a permission dialog is the body above its `Do you want to proceed?` line, verbatim. Floors: `permission` is `risky` (`permission-dialog`), `prose-yesno` `risky` (`prose-yesno`); every router card but a prose yes/no is blocking (`modal`). Every escape of a native menu is present and disabled with `Needs the pane for now` (C1.2). `asker` comes from the catalog's session, else from the row's location and identity, except `asker.host`, which always comes from the location (`hera` for `local/`, else the remote's name; C1.2); `positron` comes from `is_positron`.
+Labels: a joined Claude card shows the transcript's labels with one trailing `(Recommended)` removed (that option is `recommended`) and the transcript's descriptions; every other card shows the snapshot's labels, escapes removed. An option the router cannot type (`CUSTOM_CHOICE`) is disabled with C11.1's `choice_needs_pane` line. A failed join disables every option with `Labels differ: answer in the pane` and sets `marks.needs_pane` to that line. A Pi or Codex card rests on the router's own parse and needs no join (§4.9). `native.question_index` is the successful join's index, else `0`, never `null` (C1.2, vector D3). Every `permission` card has `marks.needs_pane` `Answer in the pane`, as Task 23 does for permission pages, so the answer call's `needs_pane` check refuses it (422) until R8 (§4.3 rows 7 and 8, §16.1). Every text input, the snapshot's question, labels and body and the transcript's labels and descriptions, passes through `sanitize.sanitize` first, before shaping and `assess` (§12.2 item 2, C0.4). `since` is the row's `created` (the first tab's for a form); `context` is the snapshot's `body` with `context_format` `pane`; `fingerprint` is the row's; `native.location` the row's `location`; `native.router_status` its `status`. The command of a permission dialog is the body above its `Do you want to proceed?` line, verbatim. Floors: `permission` is `risky` (`permission-dialog`), `prose-yesno` `risky` (`prose-yesno`); every router card but a prose yes/no is blocking (`modal`). Every escape of a native menu is present and disabled with `Needs the pane for now` (C1.2). `asker` comes from the catalog's session, else from the row's location and identity, except `asker.host`, which always comes from the location (`hera` for `local/`, else the remote's name; C1.2); `positron` comes from `is_positron`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_cards.py -v`
-Expected: 14 passed.
+Expected: 15 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -2133,12 +2175,12 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: router cards to i
 - Create: `gateway/agent_inbox/shape/steward.py`, `gateway/tests/test_steward_shape.py`
 
 **Interfaces:**
-- Consumes: `readers.stewards.*` (Task 16); `readers.scanstate.Page` (Task 15); `readers.catalog.Session` (Task 13); `shape.risk.assess` (Task 19); `model.blank_item`, `model.option`, `model.display_digest` (Task 2).
+- Consumes: `readers.stewards.*` (Task 16); `readers.scanstate.Page` (Task 15); `readers.catalog.Session`, `is_positron` (Task 13); `shape.risk.assess` (Task 19); `sanitize.sanitize` (Task 4); `model.blank_item`, `model.option`, `model.display_digest` (Task 2).
 - Produces:
   - `GATE_LINE = "Answer in the pane or on Discord: the steward has not read the app's label yet"`.
   - `steward_detail(last_response: str | None, q_id: str) -> str | None` (the steward's last response above its last line that parses as this q-id's Q line; `None` when no such line).
-  - `recommendation(detail: str | None) -> str | None` (the letter after `recommend`, `recommended` or `recommendation`, an optional colon and spaces, as `(?i)recommend\w*:?\s+([A-D])\b`; else `None`).
-  - `shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow | None, qline: QLine | None, page: Page | None, detail: str | None, session: Session | None, first_seen: float) -> dict` (§4.3 row 11, §12.4 B, C1.7's steward example).
+  - `recommendation(detail: str | None) -> str | None` (the letter after `recommend`, `recommended` or `recommendation`, an optional colon and spaces, as `(?i:recommend\w*):?\s+([A-D])\b`, so the word ignores case and only a capital letter counts, returned as matched; else `None`).
+  - `shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow | None, qline: QLine | None, page: Page | None, detail: str | None, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float) -> dict` (§4.3 row 11, §12.4 B, C1.7's steward example).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2166,7 +2208,8 @@ def session():
 
 def build(f, **kw):
     row = next(q for q in f.ledger.questions if q.q == "nix-4")
-    args = dict(q_id="nix-4", row=row, qline=parse_q_line(LINE), page=None, detail=None, session=session(), first_seen=T0)
+    args = dict(q_id="nix-4", row=row, qline=parse_q_line(LINE), page=None, detail=None, session=session(),
+                positron_hosts=(), first_seen=T0)
     return shape_steward_question(f, **{**args, **kw})
 
 def test_before_s2_s3_the_options_are_gated_and_d2_holds(tmp_path):
@@ -2198,6 +2241,20 @@ def test_detail_recommendation_and_still_open(tmp_path):
     assert detail == "A pins nixpkgs to 24.11; B follows unstable. My recommendation: A." and recommendation(detail) == "A"
     item = build(files(tmp_path), detail=detail, qline=parse_q_line("Q nix-4 still open 4h: pin nixpkgs to 24.11: A pin, B follow unstable?"))
     assert item["options"][0]["recommended"] and item["marks"]["still_open"] and item["context"] == detail
+    assert recommendation("I recommend a pin") is None
+
+def test_uncatalogued_steward_is_positron(tmp_path):
+    assert build(files(tmp_path), session=None)["positron"] is True
+
+def test_default_without_words_is_null(tmp_path):
+    f = files(tmp_path)
+    row = dataclasses.replace(next(q for q in f.ledger.questions if q.q == "nix-4"), default_by="17:00Z")
+    item = build(f, row=row)
+    assert (item["deadline"], item["default"]) == ("2026-11-08T17:00:00.000Z", None)
+
+def test_steward_text_is_sanitized(tmp_path):
+    item = build(files(tmp_path), detail="Use ghp_" + "A1b2C3d4" * 5 + "​ to pin.")
+    assert item["context"] == "Use ghp_⟨masked 44⟩C3d4 to pin."
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -2207,12 +2264,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.shape.ste
 
 - [ ] **Step 3: Implement `shape/steward.py`**
 
-The ask is the line's text, else the row's summary; options are the line's letters and words, `[]` without a line. Readiness is `ready(steward.state)`: options, `reply` and `drop` enabled or gated with `GATE_LINE`; `chat` and `more` always enabled (`more` answers nothing, §6.4). Blocking: Items rows in `blocked` or `waiting-john` with the q-id as a whole token in any cell; `blocks` their number. Risk floor from the row's `protected` cell: `yes` is `protected` (`steward-protected`), `no` routine, anything else `protected` (`steward-protection-unparsed`), no row routine; then `assess` over the ask, the options and the detail as context. `deadline` and `default` from `parse_default_by(row.default_by, first_seen)`. The asker is the steward's own session from the catalog, shown under the steward's name, with `conductor`, `steward` and `topic` set; `since` is `first_seen`; `context` is the detail (`markdown`), else the row's summary (`plain`); `native.dedupe_key` and `native.location` come from the page when there is one, else `location` is `local/conductor-<steward>`.
+The ask is the line's text, else the row's summary; options are the line's letters and words, `[]` without a line. Readiness is `ready(steward.state)`: options, `reply` and `drop` enabled or gated with `GATE_LINE`; `chat` and `more` always enabled (`more` answers nothing, §6.4). Blocking: Items rows in `blocked` or `waiting-john` with the q-id as a whole token in any cell; `blocks` their number. Risk floor from the row's `protected` cell: `yes` is `protected` (`steward-protected`), `no` routine, anything else `protected` (`steward-protection-unparsed`), no row routine; then `assess` over the ask, the options and the detail as context. `deadline` from `parse_default_by(row.default_by, first_seen)`, and `default` `{"text": words, "by_text": stamp}`, or `null`, keeping `deadline`, when it finds no words (C1.1, C1.2: `Default.text` is never `null`). `positron` is `is_positron(session, item["asker"]["host"], positron_hosts)`, so a steward whose session the catalog lacks is Positron's (§13.13, C1.1). Every text input, the Q line, the row's cells and summary, and the detail, passes through `sanitize.sanitize` first, before shaping and `assess` (§12.2 item 2, C0.4). The asker is the steward's own session from the catalog, shown under the steward's name, with `conductor`, `steward` and `topic` set; `since` is `first_seen`; `context` is the detail (`markdown`), else the row's summary (`plain`); `native.dedupe_key` and `native.location` come from the page when there is one, else `location` is `local/conductor-<steward>`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_steward_shape.py -v`
-Expected: 4 passed.
+Expected: 7 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -2223,27 +2280,34 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: steward questions
 
 ### Task 22: Shaping chats and their messages
 
+**Ruling (C8.3 `notice`, C8.4 `sent_at`):** `delivery_of` treats a turn in state `notice` (the session has answered; its Discord notice is still to post; app turns never enter it) exactly as `done`; when `sent_at` is NULL for a turn in `waiting`, `ready`, `done` or `notice` (a row `reconcile()` moved without a send, or one sent before R2), the delivery line's time is the turn's `created`. A test covers each.
+
 **Files:**
 - Create: `gateway/agent_inbox/shape/chats.py`, `gateway/tests/test_chat_shape.py`
 
 **Interfaces:**
-- Consumes: `readers.discussions.Discussion`, `Turn` (Task 14); `readers.catalog.Session` (Task 13); `readers.stewards.StewardFiles` (Task 16); `model.blank_item`, `model.blank_message` (Task 2); `vocab.DELIVERY`, `vocab.line` (Task 3); `shape.risk.assess` (Task 19).
+- Consumes: `readers.discussions.Discussion`, `Turn` (Task 14); `readers.catalog.Session` (Task 13); `readers.stewards.StewardFiles` (Task 16); `model.blank_item`, `model.blank_message` (Task 2); `vocab.DELIVERY`, `vocab.line` (Task 3); `shape.risk.assess` (Task 19); `sanitize.sanitize` (Task 4).
 - Produces:
   - `prose_ask(text: str | None) -> str | None` (§6.3: the last sentence ending in `?`, sentences split after `.`, `!` or `?` followed by whitespace).
   - `quick_replies(ask: str | None) -> list[str]` (§7.2: `["Yes", "No"]` when the ask starts, case-insensitively, with `Shall I`, `Should I`, `Do you want`, `Would you like`, `Can I`, `May I`, `Is it okay` or `Proceed`; else `[]`).
   - `age_text(seconds: float) -> str` (`"12 min"` below an hour, `"2 h 5 min"` above).
   - `delivery_of(turn: Turn, now: float, tz: str, *, remote_unproven: bool = False) -> dict` (C2.2's Delivery from R2's row, with C11.4's lines).
-  - `shape_discussion_chat(session_id: str, discussions: list[Discussion], turns: list[Turn], *, session: Session | None, positron_hosts: tuple[str, ...], tz: str, now: float) -> tuple[dict, list[tuple[str, dict]]]` (the `chat:` item, and `(source_key, message)` pairs: `disc:<id>` for each discussion's opening question, `turn:<event>` for a turn's text, `reply:<event>` for its matched reply).
+  - `shape_discussion_chat(session_id: str, discussions: list[Discussion], turns: list[Turn], *, session: Session | None, positron_hosts: tuple[str, ...], tz: str, now: float, remote_unproven: bool = False) -> tuple[dict, list[tuple[str, dict]]]` (the `chat:` item, and `(source_key, message)` pairs: `disc:<id>` for each discussion's opening question, `turn:<event>` for a turn's text, `reply:<event>` for its matched reply; `remote_unproven` is passed to `delivery_of` for a remote session: the catalog's `remote` set, or, uncatalogued, a location not `local/`).
   - `shape_conductor_chat(name: str, session: Session, *, steward: StewardFiles | None) -> dict` (`chat:<session>`, source `conductor`, `chat.route` `conductor`).
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 # gateway/tests/test_chat_shape.py
+import dataclasses, json
+from pathlib import Path
 import pytest
+from agent_inbox.clock import ts
+from agent_inbox.readers.catalog import parse_session
 from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.shape.chats import prose_ask, quick_replies, delivery_of, shape_discussion_chat, age_text
 
+FIX = Path(__file__).parent / "fixtures"
 TZ = "America/Los_Angeles"
 NOW = 1794090005.0
 D = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3", identity={"session": "c3d4e5f6-1794010000"},
@@ -2292,6 +2356,24 @@ def test_discussion_chat():
         ("reply:1435990000000000000", "agent", None), ("turn:" + app.event, "john", "app")]
     assert messages[0][1]["ask"] == "Which constraints matter to you for the archive format?"
     assert messages[3][1]["delivery"]["state"] == "saved" and messages[3][1]["message_id"] == "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    assert (messages[0][1]["at"], messages[2][1]["at"]) == (ts(D.created), ts(NOW - 2990))
+    assert item["since"] == item["chat"]["last_agent_at"] == ts(NOW - 2990) and item["chat"]["live_line"] is None
+    running = dataclasses.replace(parse_session(json.loads((FIX / "catalog_list.json").read_text())[1], "hera", None),
+                                  id="c3d4e5f6-1794010000")
+    live, _ = shape_discussion_chat("c3d4e5f6-1794010000", [D], [discord, app], session=running,
+                                    positron_hosts=(), tz=TZ, now=NOW)
+    assert live["chat"]["live_line"] == "bash Arm the 15-minute steward tick"
+
+def test_remote_sent_line_until_proven():
+    sent = turn("app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "waiting", sent_at=1794090005.0)
+    _, messages = shape_discussion_chat("c3d4e5f6-1794010000", [dataclasses.replace(D, location="andoria-08/glm-5.2")], [sent],
+                                        session=None, positron_hosts=(), tz=TZ, now=NOW, remote_unproven=True)
+    assert messages[-1][1]["delivery"]["line"] == "Sent 14:20:05 · outcome may be unconfirmed"
+
+def test_chat_text_is_sanitized():
+    t = turn("1435990000000000000", "done", sent_at=NOW - 10, result="Set ghp_" + "A1b2C3d4" * 5 + "​ now.")
+    _, messages = shape_discussion_chat("c3d4e5f6-1794010000", [D], [t], session=None, positron_hosts=(), tz=TZ, now=NOW)
+    assert messages[2][1]["text"] == "Set ghp_⟨masked 44⟩C3d4 now."
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
@@ -2301,12 +2383,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.shape.cha
 
 - [ ] **Step 3: Implement `shape/chats.py`**
 
-`delivery_of` follows C2.2's table, a `received` turn tested in this order: `not_picked_up` when older than 120 s with `wait_at` absent or 120 s stale; `waiting` when `wait` is set and the turn is 60 s old or more (its age counted from `created`); otherwise `saved`. The other states map one to one: `submitting` is `sending`, `waiting` is `sent` (with ` · outcome may be unconfirmed` when `remote_unproven`); `ready` and `done` are `replied`, and `held` maps by its `hold`. A chat's messages: the opening question of each discussion, oldest first, then each turn's text and, once `ready` or `done`, its `result` as the agent's reply; a turn whose event is all digits came from Discord, one that starts `app:` from the app (its `message_id` the part after the device), and a gateway-made message's `message_id` is left `None` for the store to assign. `chat.turn` is `agent` while any of John's turns is unfinished; `since` and `chat.last_agent_at` are the newest agent message's time; the item's `ask` is that message's `prose_ask`; `escapes.chat` is the only escape (`via` `discussion`). A chat on a Positron session is Positron's (a session missing from the catalog counts as Positron, Task 13's rule).
+`delivery_of` follows C2.2's table, a `received` turn tested in this order: `not_picked_up` when older than 120 s with `wait_at` absent or 120 s stale; `waiting` when `wait` is set and the turn is 60 s old or more (its age counted from `created`); otherwise `saved`. The other states map one to one: `submitting` is `sending`, `waiting` is `sent` (with ` · outcome may be unconfirmed` when `remote_unproven`); `ready` and `done` are `replied`, and `held` maps by its `hold`. A chat's messages: the opening question of each discussion, oldest first, then each turn's text and, once `ready` or `done`, its `result` as the agent's reply; a turn whose event is all digits came from Discord, one that starts `app:` from the app (its `message_id` the part after the device), and a gateway-made message's `message_id` is left `None` for the store to assign. `chat.turn` is `agent` while any of John's turns is unfinished. A reply's `at` is its turn's `sent_at`, else its `created` (C8.4 records no completion time); an opening question's `at` is its discussion's `created`; `since` and `chat.last_agent_at` take the newest agent message's `at`; the item's `ask` is that message's `prose_ask`; `chat.live_line` is the session's `substate_detail` while its status is `running`, else `null` (C1.2). `chat.binding` is the newest of the session's discussions in state `opening` or `active`, the states C8.4's submit accepts (C1.2's "active"); a `new` one still makes and fills the chat but is never bound; with none, `binding` is `null` and `chat.route` `pane`, so a message gets 422 `needs_pane` (C3.4). The chat's risk is `assess(ask=<its ask>, options=[], command=None, context=<the newest agent message>)` (§4.6, C1.2). `escapes.chat` is the only escape (`via` `discussion`). Every text input, the discussion's context, each turn's body and result, and the session's title and `substate_detail`, passes through `sanitize.sanitize` first, before shaping and `assess` (§12.2 item 2, C0.4). A chat on a Positron session is Positron's (a session missing from the catalog counts as Positron, Task 13's rule).
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_chat_shape.py -v`
-Expected: 12 passed.
+Expected: 14 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -2321,10 +2403,10 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: chats from discus
 - Create: `gateway/agent_inbox/shape/pages.py`, `gateway/tests/test_pages.py`
 
 **Interfaces:**
-- Consumes: `readers.scanstate.Page` (Task 15); `readers.catalog.Session`, `is_positron`, `present` (Task 13); `shape.chats.prose_ask`, `shape.chats.quick_replies` (Task 22); `model.blank_item`, `model.option` (Task 2); `vocab.NOTICE_ASKS`, `vocab.line` (Task 3).
+- Consumes: `readers.scanstate.Page` (Task 15); `readers.catalog.Session`, `is_positron`, `present` (Task 13); `shape.chats.prose_ask`, `shape.chats.quick_replies` (Task 22); `shape.risk.assess` (Task 19); `sanitize.sanitize` (Task 4); `model.blank_item`, `model.option` (Task 2); `vocab.NOTICE_ASKS`, `vocab.line` (Task 3).
 - Produces:
   - `UNVERIFIED = "The complete command and live Yes/No controls could not be verified. Answer in the session locally."` (`monitor_sessions.py:1159-1161`).
-  - `shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float) -> dict` (a page without `question_id` or `discussion_id`; §4.3 rows 8, 10, 13 and 14): a question whose detail ends with `UNVERIFIED`, or with `Do you want to proceed?`, is a risky `permission` yes/no needing the pane (rows 7 and 8: a dialog the router could not verify, such as one offering a persistent permission), its command the detail before that sentence, `clipped` `true` when `UNVERIFIED` is present; a question whose session's substate is `interactive-menu` is a `menu` poll needing the pane (`blocking` `modal`); any other question is a prose `chat` with `chat.route` `pane`; stalls, errors and stale steward STATUS pages are notices whose `ask` is the page's detail as the scanner wrote it. Every page item has `native.dedupe_key` and `native.location` from the page, `marks.needs_pane` `Answer in the pane` when it needs the pane, and `since` `first_seen`.
+  - `shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float) -> dict` (a page without `question_id` or `discussion_id`; §4.3 rows 8, 10, 13 and 14): a question whose detail ends with `UNVERIFIED`, or with `Do you want to proceed?`, is a risky `permission` yes/no needing the pane (rows 7 and 8: a dialog the router could not verify, such as one offering a persistent permission), its command the detail before that sentence, `clipped` `true` when `UNVERIFIED` is present; a question whose session's substate is `interactive-menu` is a `menu` poll needing the pane (`blocking` `modal`); any other question is a prose `chat` with `chat.route` `pane`; stalls, errors and stale steward STATUS pages are notices whose `ask` is the page's detail as the scanner wrote it. Every page item has `native.dedupe_key` and `native.location` from the page, `marks.needs_pane` `Answer in the pane` when it needs the pane, and `since` `first_seen`. `shape_page` runs `assess` over the item's ask, options and command text, with the floor `risky` (`permission-dialog`) for a permission page and `routine` for a menu or prose page; notices stay `routine` (§4.6, C1.2).
   - `shape_pipe(check: str, episode: int, ask: str, now: float, gateway_name: str, notice_action: str | None = None) -> dict` (`pipe:<check>:<episode>`, kind `notice`, source `pipeline`, `asker` `{"session_id": None, "title": "agent-inbox", "host": gateway_name, ...}`, `time_sensitive` `{"value": True, "how": "health"}` except `router-changed`).
   - `shape_missed_menu(session: Session, *, minutes: int, pane_text: str | None, positron_hosts: tuple[str, ...], first_seen: float) -> dict` (§4.3 row 19: `menu:<session>`, a poll with no options needing the pane, ask `Menu open {minutes} min, not read by the scanner`, the live pane as `context`).
   - `missed_menus(sessions: dict[str, Session], open_sessions: set[str], first_menu_at: dict[str, float], now: float) -> list[tuple[Session, int]]` (sessions `waiting` with substate `interactive-menu` for 180 s or more, with no open item, and not `present`; `first_menu_at` is kept by the caller).
@@ -2373,6 +2455,16 @@ def test_unsupported_form_and_unverified_permission():
     assert (perm["kind"], perm["source"], perm["risk"]["level"], perm["risk"]["rule"]) == ("yesno", "permission", "risky", "permission-dialog")
     assert perm["command"]["clipped"] is True and perm["marks"]["needs_pane"] == "Answer in the pane"
 
+def test_page_risk_runs_the_vocabulary():
+    p = dataclasses.replace(page("question", "andoria-08/glm-5.2"),
+                            detail="git push origin main\nDo you want to proceed?\n\n" + UNVERIFIED)
+    perm = shape_page(p, session=MENU_OPEN, positron_hosts=(), first_seen=T0)
+    assert (perm["source"], perm["risk"]["level"], perm["risk"]["rule"]) == ("permission", "protected", "vocab:git push")
+
+def test_page_text_is_sanitized():
+    p = dataclasses.replace(page("stall"), detail="Stuck on ghp_" + "A1b2C3d4" * 5 + "​ auth.")
+    assert shape_page(p, session=IDLE, positron_hosts=(), first_seen=T0)["ask"] == "Stuck on ghp_⟨masked 44⟩C3d4 auth."
+
 def test_gateway_notices():
     n = shape_pipe("scanner-silent", 1, "Scanner has not completed a pass for 5 min", T0, "hera")
     assert (n["id"], n["source"], n["time_sensitive"]) == ("pipe:scanner-silent:1", "pipeline", {"value": True, "how": "health"})
@@ -2397,12 +2489,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.shape.pag
 
 - [ ] **Step 3: Implement `shape/pages.py`**
 
-A stale steward STATUS page names its steward in its detail (`conductor-<name> STATUS unchanged since ...`), which becomes `asker.steward` and `asker.title`. The pipe notices' asks come from `NOTICE_ASKS` through `line`, composed by the caller (Task 36).
+A stale steward STATUS page names its steward in its detail (`conductor-<name> STATUS unchanged since ...`), which becomes `asker.steward` and `asker.title`. The pipe notices' asks come from `NOTICE_ASKS` through `line`, composed by the caller (Task 36). Every text input, the page's detail, the pane text and the session's title, passes through `sanitize.sanitize` first, before shaping and `assess` (§12.2 item 2, C0.4).
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_pages.py -v`
-Expected: 5 passed.
+Expected: 7 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -2421,7 +2513,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: pages, gateway no
 - Produces:
   - `RUN_STATES = frozenset({"open", "uncertain", "not_applied"})`; `MARK_READ_RETURN_S = 14400`.
   - `stream_of(item: dict, *, question_open: bool = True) -> str | None` (C1.4: a state in `RUN_STATES`, or `refused` while its question is open, puts the item in `blocking` when `blocking.value`, else in `rest`; every other state is `null`).
-  - `close(item: dict, state: str, code: str, now: float, tz: str, **args) -> dict` (a copy with `state`, `stream` and `reason` `{code, text, at}`; for a Positron item the text never quotes the asker, so `{default}` drops out of `default_applied`, `dropped` and `not_applied`).
+  - `close(item: dict, state: str, code: str, now: float, tz: str, *, variant: int = 0, **args) -> dict` (a copy with `state`, `stream` and `reason` `{code, text, at}`; the text is `REASONS[code][variant]` through `line`, and `reason.code` stays the C1.5 code (C0.2): `answered` 1 is the notification's line, `answered_in_pane` 1 carries `{key}` (Task 26 rule 4; chats use 0), `cleared` 0 is a stall page's, 1 an error page's and Task 36's clear, 2 a stale steward page's; Tasks 26 and 36 pass `variant`. For a Positron item the text never quotes the asker, so the `: {default}` part is omitted from `default_applied`, `dropped` and `not_applied` (C11.0); no new C1.5 rows).
   - `reopen(item: dict, *, returned: bool = False) -> dict`.
   - `mark_read(item: dict, now: float, tz: str, *, noise: bool) -> tuple[dict, float | None]` (the item, and its return time: 4 hours on for a question or a prose chat, `None` for a notice).
   - `counts(items: Iterable[dict], unreachable: set[str]) -> dict` (C2.6).
@@ -2498,22 +2590,24 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the item lifecycl
 
 ### Task 25: The engine: sources, registration and the first start
 
+**Ruling S2130-14:** `Sources.snapshot(now, router_ids: Iterable[str] = ())` takes the router ids the engine's open `qna:` items name (the id's own and `native.router_id`; §4.8), and `LiveSources` passes them to `read_rows(ids=...)`; `FakeSources` ignores them. A steward's Q line is the last response line `parse_q_line` reads as that q-id.
+
 **Files:**
 - Create: `gateway/agent_inbox/sources.py`, `gateway/agent_inbox/engine.py`, `gateway/tests/fakes.py`, `gateway/tests/test_engine_register.py`
-- Modify: `gateway/agent_inbox/context.py` (add `engine: Engine | None = None`, `catalog: Catalog | None = None`)
+- Modify: `gateway/agent_inbox/context.py` (add `engine: Engine | None = None`, `catalog: Catalog | None = None`), `gateway/tests/helpers.py` (add `make_ctx`)
 
 **Interfaces:**
 - Consumes: the readers (Tasks 13 to 17), the shapers (Tasks 20 to 23), `lifecycle` (Task 24), `store.put_item`, `put_message`, `get_item`, `open_items` (Task 5).
 - Produces:
   - `sources.Snapshot` (frozen: `now: float`, `router_rows: list[RouterRow] | None` (`None` when the read failed), `router_source: str` (`ok`, `locked`, `unreadable`), `discussions: tuple[list[Discussion], list[Turn]] | None`, `state: StateView | None` (the latest good view), `state_changed: bool`, `stewards: dict[str, StewardFiles]`, `sessions: dict[str, Session]`, `hosts: dict[str, HostState]`).
   - `sources.Sources` (a `Protocol`): `async snapshot(now: float) -> Snapshot`; `async question(identity: dict, tool: str | None) -> dict`; `async last_response(session: Session) -> str | None` (`session output --json`, `--if-version` cached per session); `async pane(session: Session) -> str | None`. `sources.LiveSources(cfg: Config, catalog: Catalog, transcripts: Transcripts)` reads the router store, the discussion store and `state.json` from `launch.data_dir(cfg)`, router rows created in the last 7 days plus every row an open item names.
-  - `engine.merge(stored: dict | None, shaped: dict) -> dict`: the shaper owns `kind`, `source`, `positron`, `asker`, `ask`, `context`, `context_format`, `options`, `escapes`, `blocking`, `time_sensitive`, `deadline`, `default`, `risk`, `command`, `fingerprint`, `native`, `form`, `chat`, `notice_action`, `marks.needs_pane` and `marks.still_open`; the stored item keeps `since`, `state`, `reason`, `answer`, `notified` and its other marks; `stream` is recomputed with `lifecycle.stream_of`.
-  - `engine.Engine(ctx: Context, sources: Sources)`: `async tick() -> TickReport` (one pass over a snapshot: registration, then Task 26's withdrawal and timers); `async run(stop: asyncio.Event)` (a tick every 5 s); `listeners: list[Callable[[str, dict | None], None]]` (called with an item id and the winner, or `None`, whenever an item leaves `open`, `held` or `sending` on outside evidence; Task 29 registers the hold manager here).
+  - `engine.merge(stored: dict | None, shaped: dict) -> dict`: the shaper owns `kind`, `source`, `positron`, `asker`, `ask`, `context`, `context_format`, `options`, `escapes`, `blocking`, `time_sensitive`, `deadline`, `default`, `risk`, `command`, `fingerprint`, `native`, `form`, `chat` (except that a stored `chat.parked` stands while the item is `done_for_now`, until Task 26 rule 5's reopen clears it), `notice_action`, `marks.needs_pane` (except that a stored one stands while the stored `answer.receipt` is `refused` with code `label_mismatch` and the shaped `native.router_id` and `fingerprint` equal the stored ones, C8.2: the item takes `needs_pane`; otherwise the shaper's value wins, §4.9) and `marks.still_open`; the stored item keeps `since` (a `chat:` item takes the shaper's, its newest agent message: C1.1, §7.3), `state`, `reason`, `answer`, `notified` and its other marks; `stream` is recomputed with `lifecycle.stream_of`.
+  - `engine.Engine(ctx: Context, sources: Sources)`: `async tick() -> TickReport` (one pass over a snapshot: registration, then Task 26's withdrawal and timers); `async run(stop: asyncio.Event)` (a tick every 5 s); `listeners: list[Callable[[str, dict | None], None]]` (called with an item id and the winner, C3.1's shape with every key present as Task 26 composes it, or `None`, whenever an item leaves `open`, `held` or `sending` on outside evidence; Task 29 registers the hold manager here).
   - `engine.TickReport` (frozen: `created: int`, `updated: int`, `closed: int`).
-  - `tests/fakes.FakeSources(**fields)`: a `Sources` whose snapshot fields, transcripts, last responses and panes the test sets directly.
+  - `tests/fakes.FakeSources(**fields)`: a `Sources` whose snapshot fields, transcripts, last responses and panes the test sets directly; its `stewards` default to `StewardReader(<tests>/fixtures/conductor).scan()` (Task 16) unless `stewards=` is given, since this task's own tests count `nix-4` (`created == 2`, `stq:nix-steward:nix-4`).
 
 Registration (§4.3, slice 1), decided here:
-- A `pending` or `publishing` router row becomes `qna:<id>`. A Claude row is joined with its transcript's `question` read once per `(row id, fingerprint)`; Pi and Codex rows are not joined. Rows of one session whose joins name the same `tool_use_id` form one item, `qna:<first tab's id>`, whose current step is the newest pending row; when a later tab registers, the item returns to `open` at that step.
+- A `pending` or `publishing` router row becomes `qna:<id>`. A Claude row is joined with its transcript's `question` read once per `(row id, fingerprint)`; Pi and Codex rows are not joined. Rows of one session whose joins name the same `tool_use_id` form one item, `qna:<first tab's id>`, whose current step is the newest pending row; when a later tab registers, the item returns to `open` at that step. A row joins `qna:<first tab's id>` as a later tab only when its join's `question_index` exceeds the stored item's `native.question_index` (the review step last); a row with the same `tool_use_id` and an equal or lower index is a newer question at the location, its own `qna:<id>`, for Task 26's rules 1 and 2 (§4.8).
 - A row whose `reply` is `policy:...` is stored once in state `policy`, never in the stream. A `command_permission` row that is still `pending` waits until a pass has completed after its `created` (so the standing policy has had its turn) before it is shown.
 - The pass result's pages, read only when `state_changed`: a page with `question_id` is the router's; one with `discussion_id` joins its session's chat; one from `local/conductor-<steward>` whose detail parses as a Q line is that steward's question; every other page goes to `shape_page`.
 - Each Questions row with rung `john` is a steward question; without a current page, its line and detail come from the steward's last response (`steward_detail`).
@@ -2527,11 +2621,13 @@ Registration (§4.3, slice 1), decided here:
 # gateway/tests/test_engine_register.py
 import json
 from pathlib import Path
+from agent_inbox.clock import ts
 from agent_inbox.engine import Engine, merge
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import parse_pass, StateView
 from agent_inbox.readers.catalog import parse_session
-from agent_inbox.store import get_item, head_seq, meta_get
+from agent_inbox.readers.discussions import Discussion, Turn
+from agent_inbox.store import get_item, head_seq, meta_get, put_item
 from tests.fakes import FakeSources
 from tests.helpers import run, router_row, make_ctx
 
@@ -2593,6 +2689,47 @@ def test_merge_keeps_gateway_fields():
     m = merge(stored, shaped)
     assert (m["ask"], m["since"], m["state"], m["answer"], m["marks"]["rereading"], m["marks"]["needs_pane"]) == (
         "new", "2026-11-07T22:08:10.000Z", "uncertain", {"answer_id": "x"}, True, "Labels differ: answer in the pane")
+
+def test_merge_keeps_needs_pane_while_the_label_refusal_stands():
+    refused = {"state": "refused", "code": "label_mismatch", "text": "Labels differ: answer in the pane", "at": "2026-11-07T22:20:15.000Z"}
+    stored = {"id": "qna:2b3b5c56de32", "since": "2026-11-07T22:08:10.000Z", "state": "refused", "reason": None,
+              "answer": {"answer_id": "x", "receipt": refused}, "notified": None, "ask": "q", "fingerprint": "f" * 64,
+              "native": {"router_id": "2b3b5c56de32"}, "blocking": {"value": True, "how": "modal", "blocks": None},
+              "marks": {"needs_pane": "Labels differ: answer in the pane", "still_open": False, "reread_at": None,
+                        "rereading": False, "returned": False}}
+    shaped = {**stored, "marks": {**stored["marks"], "needs_pane": None}}
+    assert merge(stored, shaped)["marks"]["needs_pane"] == "Labels differ: answer in the pane"
+    assert merge(stored, {**shaped, "fingerprint": "e" * 64})["marks"]["needs_pane"] is None
+
+def test_chat_since_follows_the_newest_agent_message_and_a_tick_keeps_parked(tmp_path):
+    ctx = make_ctx(tmp_path)
+    d = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3", identity={"session": "c3d4e5f6-1794010000"},
+                   context="Which constraints matter to you?", state="active", thread=None, created=T0 - 3600, request="r1")
+    def done(event, sent_at):
+        return Turn(event=event, discussion=d.id, body="Append speed.", state="done", created=sent_at - 10, result="Done.",
+                    wait=None, wait_at=None, sent_at=sent_at, hold=None, request=None)
+    one, two = done("1435990000000000000", T0 - 3000), done("1435990000000000001", T0 - 60)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], discussions=([d], [one]), stewards={}))
+    run(engine.tick())
+    assert get_item(ctx.db, "chat:c3d4e5f6-1794010000")["since"] == ts(T0 - 3000)
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[], discussions=([d], [one, two]), stewards={})
+    run(engine.tick())
+    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
+    assert chat["since"] == ts(T0 - 60)
+    put_item(ctx.db, {**chat, "state": "done_for_now", "stream": None, "chat": {**chat["chat"], "parked": True}}, T0 + 6, ctx.tag_key)
+    engine.sources = FakeSources(now=T0 + 10, router_rows=[], discussions=([d], [one, two]), stewards={})
+    run(engine.tick())
+    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
+    assert (chat["state"], chat["chat"]["parked"]) == ("done_for_now", True)
+
+def test_a_tick_after_17_00z_keeps_the_steward_deadline(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[]))
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["deadline"] == "2026-11-08T17:00:00.000Z"
+    engine.sources = FakeSources(now=1794157260.0, router_rows=[])      # 2026-11-08T17:01:00Z
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["deadline"] == "2026-11-08T17:00:00.000Z"
 ```
 
 `tests/helpers.make_ctx(tmp_path, env="prod") -> Context` (added here) creates `tmp_path` if needed and builds Task 12's context over a fresh store with `FakeClock(1794090010.0)` and `lan = "127.0.0.1"`.
@@ -2604,12 +2741,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.engine'`.
 
 - [ ] **Step 3: Implement `sources.py`, `engine.py` and the fakes**
 
-`Engine.tick` reads one snapshot, shapes every source above, merges each result with its stored item, and writes with `put_item` only what changed; chat messages go through `put_message` with their source keys. Transcript reads are cached by `(row id, fingerprint)`, last responses by session and `content_version`, so a quiet fleet costs no subprocess per tick. Every write of a tick runs before the bus is told (Task 27).
+`Engine.tick` reads one snapshot, shapes every source above, merges each result with its stored item, and writes with `put_item` only what changed; chat messages go through `put_message` with their source keys. Transcript reads are cached by `(row id, fingerprint)`, last responses by session and `content_version`, so a quiet fleet costs no subprocess per tick. Every write of a tick runs before the bus is told (Task 27). The engine passes `first_seen = parse_ts(stored["since"])` when the item is stored, else the snapshot's `now`, to `shape_steward_question`, `shape_page` and `shape_missed_menu`, so a steward's deadline stays the first `HH:MMZ` at or after its `since` (Task 16, C1.1); it passes `positron_hosts=ctx.cfg.positron_hosts` to the shapers that take it, and `remote_unproven=not ctx.cfg.remote_delivery_proven` to `shape_discussion_chat` (§7.4 step 7).
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_engine_register.py -v`
-Expected: 5 passed.
+Expected: 8 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -2621,7 +2758,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the engine's sour
 ### Task 26: The engine: withdrawal and timers
 
 **Files:**
-- Modify: `gateway/agent_inbox/engine.py`
+- Modify: `gateway/agent_inbox/engine.py`, `gateway/tests/fakes.py` (add `with_stewards`)
 - Create: `gateway/tests/test_engine_withdraw.py`
 
 **Interfaces:**
@@ -2629,16 +2766,16 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the engine's sour
 - Produces: no new public names; `Engine.tick` applies the rules below, each only on positive evidence, never because a read failed (§4.8).
 
 The rules, in the order a tick applies them:
-1. **The router row left `pending`** (skipped when `router_rows` is `None`). `recorded` with an `app:` reply settles to `answered` (the executor normally does it first); `awaiting_confirmation` stays so, and becomes `uncertain` 120 s after it was first seen; `unconfirmed`, and `submitting` older than 90 s, become `uncertain`; a Discord reply is `answered_on_discord`; `policy:` is `policy`; `resolved_elsewhere` is `superseded` when a newer row shares its location, `session_ended` when the catalog lists the session's host and not the session (or lists it `stopped`), and `question_gone` otherwise.
+1. **The router row left `pending`** (skipped when `router_rows` is `None`). `recorded` with an `app:` reply settles to `answered` (the executor normally does it first); `awaiting_confirmation` stays so, and becomes `uncertain` 120 s after it was first seen; `unconfirmed` becomes `uncertain`, and so does `submitting` once 90 s have passed (§4.7, P-F3), counted from the item's entry into `sending` (its latest event's `at`) while it is `sending`, else from the first tick that saw the row `submitting` (kept per row id, as `awaiting_confirmation`'s 120 s), never from the row's `created`; a Discord reply is `answered_on_discord`; `policy:` is `policy`; `resolved_elsewhere` is `superseded` when a newer row shares its location, `session_ended` when the catalog lists the session's host and not the session (or lists it `stopped`), and `question_gone` otherwise.
 2. **Superseded with continuity** (UX-15): a new row at a location whose previous item closed at most 600 s before the new row's `created`, with the same normalized ask and option labels, takes the previous item's `since` and sets `marks.reread_at` to now.
-3. **Question gone** (gateway's own view): on a new pass, a `qna:` item whose row is still `pending`, or a question page, at a location the pass read cleanly (`location_clean`) with no question there, closes as `question_gone`, provided the pass started after the item's `since`.
-4. **Steward evidence**: a DECISIONS.md line naming the q-id closes the item: `steward default` is `defaulted` (`default_applied`), a letter `drop` is `resolved_elsewhere` (`dropped`), John's label is `resolved_elsewhere` (`answered_in_pane` with the letter) unless the app's own answer is pending settlement (Task 35), a worker's is `resolved_elsewhere` (`resolved_in_session`); a ledger row gone with no line is `question_gone`.
-5. **Chats**: once a minute per open discussion chat, a `question` read whose `observed_request_id` is neither the discussion's request nor any of its turns' requests closes the chat as `resolved_elsewhere` (`answered_in_pane`); a new agent message reopens a `done_for_now` chat, unread.
-6. **Notices clear**: a stall page when `progress[where]` moves past its `since` (`Progress resumed {time}`); an error page when a pass whose host is clean no longer lists it (`Running again {time}`); a stale steward page when a pass no longer lists it (`STATUS fresh again {time}`); a `menu:` item when an item registers for its session or its substate changes (`question_gone`).
-7. **Session ended**: on a host whose latest listing succeeded, a session that is gone or `stopped` closes its open questions, pages and `menu:` item as `session_ended`.
+3. **Question gone** (gateway's own view): on a new pass, a `qna:` item whose row is still `pending`, or a question page, at a location the pass read cleanly (`location_clean`) with no question there, closes as `question_gone`, provided the pass started after the item's `since`. An item marked `rereading` has the mark cleared at the first new pass that started after the refusal (its `answer.receipt.at`) and read the item's location cleanly, its question still there; were the question gone, this rule would close the item instead (§4.8, UX-15; C8.2).
+4. **Steward evidence**: a DECISIONS.md line naming the q-id closes the item: `steward default` is `defaulted` (`default_applied`), a letter `drop` is `resolved_elsewhere` (`dropped`), John's label is `resolved_elsewhere` (`answered_in_pane`, variant 1, `Answered in the pane: {key}` with the letter), even in `sending`, and the pending answer's receipt then becomes `refused`, code `closed`, `Already decided: D-<n>` (C1.5, C11.2); the one exception is a John's-label line whose letter is the pending app answer's choice, which Task 35's settle owns; a worker's is `resolved_elsewhere` (`resolved_in_session`); a ledger row gone with no line is `question_gone`, tested only against a ledger that is not `None` (Task 16), so an unreadable `LEDGER.md` closes no `stq:` item.
+5. **Chats**: once a minute per open discussion chat, a `question` read whose `observed_request_id` is neither the discussion's request nor any of its turns' requests closes the chat as `resolved_elsewhere` (`answered_in_pane`, variant 0); a new agent message reopens a `done_for_now` chat, unread, clearing `chat.parked`.
+6. **Notices clear**: three pages close as `cleared`, each passing its `variant` to `close`: a stall page when `progress[where]` moves past its `since` (variant 0, `Progress resumed {time}`); an error page when a pass whose host is clean no longer lists it (variant 1, `Running again {time}`); a stale steward page when a pass no longer lists it (variant 2, `STATUS fresh again {time}`); a `menu:` item when an item registers for its session or its substate changes (`question_gone`).
+7. **Removed.** In slice 1 `session_ended` comes only from rule 1 (a `resolved_elsewhere` row whose session the catalog no longer lists); an ended session's questions and pages close by rule 3 on a clean pass, and its `menu:` item by rule 6 (§4.8, §16.1, §16.2).
 8. **Returns**: `due_returns` reopens a marked-read item, once, with `marks.returned`, when its source still holds it open.
 
-Each closing calls `engine.listeners` with the winner when the router or DECISIONS.md names one.
+Each closing calls `engine.listeners` with C3.1's winner, every key present (`by`, `device_id`, `via`, `choice`, `at`), when the router or DECISIONS.md names one, and with `None` otherwise. Router evidence gives `{**winner_of(row.reply), "choice": str(row.choice) if row.choice is not None else None}` (C8.1), with `device_id` and `via` `None` where `winner_of` gives none and `at` `ts(snapshot.now)`. A DECISIONS.md line gives `by` from its label (`pane` for John's, `steward-default`, `worker`), `choice` its letter and `at` its time; a steward default adds `default`, its option text, and `hhmm`, its UTC `HH:MM`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2651,7 +2788,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import parse_pass, StateView
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.stewards import parse_decisions
-from agent_inbox.store import get_item
+from agent_inbox.store import get_item, put_item
 from tests.fakes import FakeSources
 from tests.helpers import run, router_row, make_ctx
 
@@ -2725,14 +2862,47 @@ def test_steward_default_and_listeners(tmp_path):
         {"nix-steward": dataclasses.replace(files, decisions=files.decisions + tuple(extra))})
     run(engine.tick())
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "defaulted" and seen[-1][0] == "stq:nix-steward:nix-4"
+
+def test_submitting_counts_from_first_sight_not_created(tmp_path):
+    card = {**ROW, "created": T0 - 600}
+    seen = {**card, "status": "submitting", "reply": "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"}
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([card], changed=False))
+    run(engine.tick())
+    engine.sources = snap([seen], changed=False, now=T0 + 10)      # seen submitting once
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+
+def test_unreadable_ledger_closes_no_steward_question(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([], changed=True))
+    run(engine.tick())
+    files = engine.sources.stewards["nix-steward"]
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[], sessions=SESSIONS,
+                                 stewards={"nix-steward": dataclasses.replace(files, ledger=None)})
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "open"
+
+def test_rereading_clears_on_a_clean_new_pass(tmp_path):
+    ctx, engine = settle(tmp_path)
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    refused = {"state": "refused", "code": "session_changed", "text": "Changed in the pane: re-reading", "at": "2026-11-07T22:20:15.000Z"}
+    answer = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "app", "device_id": "7c1e2b9a40d3", "via": None,
+              "path": "screen", "choice": "1", "condition": None, "text": None, "given_at": "2026-11-07T22:20:05.123Z",
+              "hold_id": None, "due_at": None, "receipt": refused, "decision": None}
+    put_item(ctx.db, {**item, "state": "refused", "answer": answer, "marks": {**item["marks"], "rereading": True}}, T0 + 5, ctx.tag_key)
+    later = {**RAW, "timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30"}   # the question still there
+    engine.sources = snap([ROW], raw=later, now=T0 + 90)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["marks"]["rereading"] is False
 ```
 
-`FakeSources` reads the steward fixture directory (`tests/fixtures/conductor`) unless given `stewards=`, and `with_stewards(stewards) -> FakeSources` returns a copy holding other steward files.
+`FakeSources` already reads the steward fixture directory (`tests/fixtures/conductor`) unless given `stewards=` (Task 25); this task adds only `with_stewards(stewards) -> FakeSources`, in `tests/fakes.py`, which returns a copy holding other steward files.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_engine_withdraw.py -v`
-Expected: FAIL: `test_discord_answer_withdraws` and the rest assert on states the engine does not change yet.
+Expected: FAIL: 5 tests fail, `test_discord_answer_withdraws`, `test_superseded_and_gone`, `test_awaiting_confirmation_becomes_uncertain_after_two_minutes` and `test_steward_default_and_listeners`, which assert on states the engine does not change yet, and so does the added `test_rereading_clears_on_a_clean_new_pass`; the two §4.8 guards, `test_unreachable_host_withdraws_nothing` and `test_missed_router_read_changes_nothing`, pass before Step 3 and stay as written, as do the added guards `test_submitting_counts_from_first_sight_not_created` and `test_unreadable_ledger_closes_no_steward_question`.
 
 - [ ] **Step 3: Implement the rules in `engine.py`**
 
@@ -2741,7 +2911,7 @@ Keep each rule a private method named for its row of §4.8, called in the order 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_engine_withdraw.py tests/test_engine_register.py -v`
-Expected: 11 passed.
+Expected: 17 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -2756,7 +2926,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: withdrawal on pos
 
 **Files:**
 - Create: `gateway/agent_inbox/bus.py`, `gateway/agent_inbox/api/reads.py`, `gateway/tests/test_sync.py`
-- Modify: `gateway/agent_inbox/context.py` (add `bus: Bus`, `presence: dict[str, dict]`, `health: Callable[[], dict]` (default `lambda: {}` until Task 36), `keepalive_s: float = 15.0`), `gateway/agent_inbox/api/app.py` (mount `api.reads.routes`), `gateway/agent_inbox/engine.py` (call `ctx.bus.notify()` after a tick that wrote anything)
+- Modify: `gateway/agent_inbox/context.py` (add `bus: Bus = field(default_factory=Bus)`, `presence: dict[str, dict] = field(default_factory=dict)`, `health: Callable[[], dict]` (default `lambda: {}` until Task 36), `keepalive_s: float = 15.0`; every field added after Task 12 takes a default, so `context.py` imports cleanly and `test_app.py`'s `make_ctx` still builds, and Task 38's `build_context` sets the live ones), `gateway/agent_inbox/api/app.py` (mount `api.reads.routes`), `gateway/agent_inbox/engine.py` (call `ctx.bus.notify()` after a tick that wrote anything), `gateway/tests/helpers.py` (add `enrol`), `gateway/tests/test_app.py` (its `enrol` moves to the helpers)
 
 **Interfaces:**
 - Consumes: `store.events_after`, `head_seq`, `compacted_through`, `open_items` (Task 5); `audit.audit_summaries` (Task 6); `pairing.roster` (Task 10); `lifecycle.counts` (Task 24); `ctx.catalog.hosts()` (Task 13).
@@ -2876,14 +3046,14 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: sync, server-sent
 ### Task 28: Item reads, history, chat messages, the pane and the fleet
 
 **Files:**
-- Modify: `gateway/agent_inbox/api/reads.py`, `gateway/agent_inbox/store.py` (add `history_page`)
+- Modify: `gateway/agent_inbox/api/reads.py`, `gateway/agent_inbox/store.py` (add `history_page`), `gateway/agent_inbox/context.py` (add `run: Callable = run_json`), `gateway/tests/helpers.py` (`make_ctx(..., with_fixture_fleet=True)`)
 - Create: `gateway/tests/test_reads.py`
 
 **Interfaces:**
 - Consumes: Task 27's module; `store.get_item`, `items_by_ids`, `open_items`, `get_messages` (Task 5); `model.snapshot` (Task 2); `sanitize.strip_ansi`, `sanitize.sanitize` (Task 4); `readers.run.run_json` (Task 13); `readers.stewards.ready` (Task 16).
 - Produces:
   - `store.history_page(db, since: float, q: str | None, limit: int, cursor: str | None) -> tuple[list[dict], str | None]` (items out of the stream with a `reason`, newest `reason.at` first; `q` matched case-insensitively against the whole stored item, Positron text included; the cursor an opaque base64url of `reason.at` and `id`).
-  - Calls (C3.2): `GET /v1/items?state=open` (`{"items": [snapshot], "head"}`, read in one transaction); `GET /v1/items?ids=` (at most 50, the text set returned, `context` `null`); `GET /v1/items/{item_id}` (`{"item"}`, whole); `GET /v1/history` (`limit` 1 to 200, default 100; snapshots); `GET /v1/chats/{chat_id}/messages` (`before`, `limit` 1 to 200; with text, newest first; CC-21); `GET /v1/sessions/{session_id}/pane` (`[agent_deck, "session", "output", "--pane", "--json", id]`, or `[agent_deck, "remote", <remote>, "session", "output", "--pane", "--json", id]` for a remote session; `content` through `strip_ansi` then `sanitize`; `{"session_id", "text", "captured_at", "lines"}`; 404 `not_found`, 503 `host_unreachable` with `args.host`, 429 `rate_limited` above one a second per device); `GET /v1/fleet` (CC-22: `{"fleet_rev", "at", "conductors"}`, each `{"name", "role", "session_id", "title", "host", "topic", "text_version", "answers_enabled", "running", "chat_id"}`, `role` `director` for `director` and `steward` for a `*-steward`).
+  - Calls (C3.2): `GET /v1/items?state=open` (`{"items": [snapshot], "head"}`, read in one transaction); `GET /v1/items?ids=` (at most 50, the text set returned, `context` `null`); `GET /v1/items/{item_id}` (`{"item"}`, whole); `GET /v1/history` (`limit` 1 to 200, default 100; snapshots); `GET /v1/chats/{chat_id}/messages` (`before`, `limit` 1 to 200; with text, newest first; CC-21); `GET /v1/sessions/{session_id}/pane` (`[agent_deck, "session", "output", "--pane", "--json", id]`, or `[agent_deck, "remote", <remote>, "session", "output", "--pane", "--json", id]` for a remote session; `content` through `strip_ansi` then `sanitize`; `{"session_id", "text", "captured_at", "lines"}`; 404 `not_found`, 503 `host_unreachable` with `args.host`, 429 `rate_limited` above one a second per device); `GET /v1/fleet` (CC-22: `{"fleet_rev", "at", "conductors"}`, each `{"name", "role", "session_id", "title", "host", "topic", "text_version", "answers_enabled", "running", "chat_id"}`, `role` `director` for `director` and `steward` for a `*-steward`; each `title` passes through `sanitize.sanitize` first, §12.2 item 2, C0.4).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2991,12 +3161,12 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: item reads, histo
 - Modify: `gateway/agent_inbox/context.py` (add `holds: Holds | None = None`), `gateway/agent_inbox/api/app.py` (mount `api.writes.routes`), `gateway/tests/helpers.py`
 
 **Interfaces:**
-- Consumes: `store` (Task 5); `lifecycle.reopen`, `close` (Task 24); `vocab.GatewayError`, `RECEIPTS`, `already_answered_line` (Task 3); `engine.Engine.listeners` (Task 25).
+- Consumes: `store` (Task 5); `lifecycle.reopen`, `close` (Task 24); `vocab.GatewayError`, `RECEIPTS`, `already_answered_line` (Task 3); `pairing.roster` (Task 10); `engine.Engine.listeners` (Task 25).
 - Produces:
   - `holds.Holds(ctx: Context)`: `place(device_id: str, op: str, target: str, hold_ms: int, now: float, *, answer_id: str | None = None, targets: list[str] | None = None) -> dict` (C2.3's Hold; `invalid_hold` outside 0 to 10,000; one `hold` event); `cancel(hold_id: str, device_id: str, now: float) -> dict` (`hold_not_found` for an unknown hold or another device's; `hold_applied` once applied; cancelling twice answers the same body); `drop_for_target(target: str, winner: dict | None, now: float) -> list[dict]`; `drop_pending_at_start(now: float) -> int`; `async tick(now: float) -> list[dict]` (applies every hold now due, in due order); `async run(stop: asyncio.Event)`.
-  - On cancel and drop the target returns to the stream (`reopen`; after a restart with reason `not_sent_restart`) only while its state is still `held`, so an item the engine has already closed stays closed; and the answer's receipt (the `answers` row) becomes `cancelled` or `dropped` with code `resolved` or `restart`. A drop's reason text is `Not sent: ` and `already_answered_line(winner)` with its first letter lowered and its final period dropped (`Not sent: already answered in the pane (B)`).
+  - On cancel and drop the target returns to the stream (`reopen`; after a restart with reason `not_sent_restart`) only while its state is still `held`, so an item the engine has already closed stays closed; and the answer's receipt (the `answers` row) becomes `cancelled` or `dropped` with code `resolved` or `restart`. A drop's reason text is `Not sent: ` and `already_answered_line(winner, device_names, ctx.cfg.tz, **args)` (called directly; `device_names` from `pairing.roster`, `args` the winner's `default` and the item's `positron` flag) with its first letter lowered and its final period dropped (`Not sent: already answered in the pane (B)`); a `None` winner, or one with no C11.1 line, drops as `Not sent`.
   - `api.writes.HOLD_APPLIERS: dict[str, Callable[[Context, dict], Awaitable[None]]]` (each held op's effect, filled by Tasks 31 to 35); `api.writes.apply_hold(ctx: Context, hold: dict) -> Awaitable[None]`; `api.writes.routes(ctx) -> list[web.RouteDef]` with `DELETE /v1/holds/{hold_id}` (C3.3).
-  - `holds.Holds.attach(engine: Engine) -> None` registers `drop_for_target` on `engine.listeners`; `tests/helpers.make_ctx` now also sets `ctx.holds = Holds(ctx)`.
+  - `holds.Holds.attach(engine: Engine) -> None` registers on `engine.listeners` a callable that runs `drop_for_target(item_id, winner, ctx.clock.now())`: a listener carries no time, so `attach` adds the clock's now; `tests/helpers.make_ctx` now also sets `ctx.holds = Holds(ctx)`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3090,9 +3260,11 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the persisted und
 
 ### Task 30: Per-session locks and the router executor (R1)
 
+**Ruling S2130-05:** `send_router_answer` passes `copy_dir = routercopy.current(ctx.db, ctx.cfg).dir` to `call_launcher` (C8.7), and a `None` copy is refused `router_drift` with nothing called; Task 30's `make_ctx` stub also records an approved `CopyInfo` in `meta.router_copy`, in `routercopy`'s own format, so `current()` returns it. Task 33's `discussion-submit` takes its copy the same way.
+
 **Files:**
 - Create: `gateway/agent_inbox/executors/__init__.py`, `gateway/agent_inbox/executors/locks.py`, `gateway/agent_inbox/executors/router.py`, `gateway/tests/test_router_executor.py`
-- Modify: `gateway/agent_inbox/context.py` (add `locks: SessionLocks`)
+- Modify: `gateway/agent_inbox/context.py` (add `locks: SessionLocks = field(default_factory=SessionLocks)` and `read_row: Callable[[str], RouterRow | None] | None = None`), `gateway/agent_inbox/engine.py` (Task 26 rule 1's `app:` rows call `settle_from_row`), `gateway/tests/helpers.py` (the copy stub and `read_row` in `make_ctx`)
 
 **Interfaces:**
 - Consumes: `launch.call_launcher`, `launch.data_dir` (Task 17); `routercopy.CopyGuard`, `current` (Task 18); `readers.routerstore.read_row` (Task 14); `lifecycle.close` (Task 24); `limits.Switches.note_refusal` (Task 11); `audit.append_audit` (Task 6); `vocab.RECEIPTS` (Task 3).
@@ -3101,6 +3273,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the persisted und
   - `router.r1_payload(item: dict, choice: str, device_id: str, path: str, answer_id: str, signature: dict) -> dict` (C8.2's stdin; `expected_label` is the chosen option's `label` exactly as served).
   - `router.OUTCOMES: dict[tuple[str, str | None], tuple[str, str]]` (C8.2's table: `(status, reason)` to `(receipt state, item state)`).
   - `async router.send_router_answer(ctx: Context, item: dict, answer: dict) -> dict` (the receipt; it updates the item, the `answers` row and the audit; it never calls R1 twice except once after `publishing`, and never after a call that may have pressed a key).
+  - `router.settle_from_row(row: RouterRow, now: float, called_at: float | None) -> tuple[str, str] | None` (C8.2's last row, written once: a row with an `app:` reply whose status has settled maps through `OUTCOMES`; `submitting` with one is `uncertain` 90 s after `called_at`, at once when `called_at` is `None`; `pending` is `refused`; else `None`). Its timeout path, Task 26 rule 1's `app:` rows (`engine.py`, changed here to call it) and Task 38's startup call it, so no second copy of the mapping exists.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3171,7 +3344,7 @@ def test_timeout_settles_from_the_row_without_retry(tmp_path, row_status, reply,
     assert run(send_router_answer(ctx, item, ANSWER))["state"] == receipt and len(calls) == 1
 ```
 
-`make_ctx` gives the context an approved router copy stub (`ctx.copy` whose `check_files` returns `True`) and `ctx.read_row = lambda qid: read_row(<router store>, qid)`; Task 30 adds `read_row: Callable[[str], RouterRow | None]` to the context.
+`make_ctx` gives the context an approved router copy stub, defined whole: `ctx.copy.check_files(now) -> True`, `async ctx.copy.check_stores(now) -> []` with no subprocess, and `ctx.copy.status() -> dict`, C10.1's `router_copy` with `drift` false and zero counts, none of them calling a runner, so that Task 36's snapshot test and Task 38's startup test (every `ctx.run` raises) pass with no edit to `helpers.py`; and `ctx.read_row = lambda qid: read_row(<router store>, qid)`. Task 30 adds `read_row: Callable[[str], RouterRow | None] | None = None` to the context.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -3180,7 +3353,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.executors
 
 - [ ] **Step 3: Implement the locks and the router executor**
 
-Under `ctx.locks.lock(session_id)`: `ctx.copy.check_files(now)` (a failure is receipt `refused` with code `router_drift`, nothing called); the launcher's `router` subcommand with a 90 s timeout; for `refused`/`publishing`, `ctx.read_row` every 5 s for up to 60 s, then one more call only if the row reads `pending`; for an `error`, a non-zero exit or a timeout, `ctx.read_row` settles it (`submitting` with our reply is `uncertain`; `pending` is `refused`, "Not sent"; anything else follows the row). The receipt's text comes from `RECEIPTS`; the item's `answer.receipt` and the `answers` row take it; refusals with `changed`, `session_changed`, `label_mismatch`, `not_pending` or `claimed` call `ctx.switches.note_refusal(session_id, now)`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found` are logged as `router.bug` (C8.2). The audit gets `router-call` with the question id, status, reason and `replayed`, never text.
+Under `ctx.locks.lock(session_id)`: `ctx.copy.check_files(now)` (a failure is receipt `refused` with code `router_drift`, `Answers paused on router until you approve the refresh`, nothing called); the launcher's `router` subcommand with a 90 s timeout; for `refused`/`publishing`, `ctx.read_row` every 5 s for up to 60 s, then one more call only if the row reads `pending`, else receipt `refused` with code `not_sent` (`Not sent`); for an `error`, a non-zero exit or a timeout, `ctx.read_row` and `settle_from_row` settle it (`submitting` with our reply is `uncertain`; `pending` is `refused` with code `not_sent`, `Not sent`; anything else follows the row). The receipt's text comes from `RECEIPTS`; the item's `answer.receipt` and the `answers` row take it; refusals with `changed`, `session_changed`, `label_mismatch`, `not_pending` or `claimed` call `ctx.switches.note_refusal(session_id, now)`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found` are receipt `refused` with code `not_sent`, their reason going only to the log as `router.bug` (C8.2). The audit gets `router-call` with the question id, status, reason and `replayed`, never text.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -3190,21 +3363,21 @@ Expected: 10 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/executors/__init__.py gateway/agent_inbox/executors/locks.py gateway/agent_inbox/executors/router.py gateway/agent_inbox/context.py gateway/tests/helpers.py gateway/tests/test_router_executor.py
+git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/executors/__init__.py gateway/agent_inbox/executors/locks.py gateway/agent_inbox/executors/router.py gateway/agent_inbox/context.py gateway/agent_inbox/engine.py gateway/tests/helpers.py gateway/tests/test_router_executor.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the router executor, R1 through the approved copy"
 ```
 
 ### Task 31: The answer call
 
 **Files:**
-- Modify: `gateway/agent_inbox/api/writes.py`
+- Modify: `gateway/agent_inbox/api/writes.py`, `gateway/agent_inbox/readers/catalog.py` (add `Catalog.set_hosts`), `gateway/tests/helpers.py` (`enrol` enrols a second device)
 - Create: `gateway/tests/test_answer.py`
 
 **Interfaces:**
 - Consumes: Tasks 11, 24, 29 and 30; `ids.UUID4` (Task 2); `sanitize.outbound` (Task 4).
 - Produces: `POST /v1/items/{item_id}/answer` (C3.3); `api.writes.binding_sha256(*parts: object) -> str` (SHA-256 of the canonical JSON of the binding tuple, CC-18); `HOLD_APPLIERS["answer"]` (sets the item `sending`, then calls `send_router_answer` for a `qna:` item and `send_steward_answer` (Task 35) for an `stq:` item).
 
-The checks, in this order (§12.7 3 to 8, with the device's rate taken last so that a refused request spends no token): the body's shape (`malformed`: lowercase UUID v4 `answer_id`, `path` in `screen`, `swipe`, `keyboard`, `outbox` a boolean; `hold_ms` outside 0 to 10,000 is 422 `invalid_hold`); `writes_disabled`; `breaker_tripped`; `router_drift` (`qna:` items); `target_paused`; `host_unreachable`; idempotency (a bound `answer_id` from this device replays with `replayed: true` when `binding_sha256(item_id, choice, condition, display_digest, path)` matches, else 422 `idempotency_mismatch`); the item: `not_found`; held, sending or decided is 409 `already_answered` with `winner` (from the holding answer, the router's reply or DECISIONS.md); a kind other than poll or yes/no is `not_answerable`; `marks.needs_pane` is `labels_differ` (409) when it is the labels line, else `needs_pane`; an `stq:` item of a steward that is not ready is `steward_not_ready`; the digest (`item_changed`, which also counts toward the breaker); the choice (`invalid_choice`, `choice_needs_pane`, `condition_not_allowed`, a condition through `outbound(limit=300)` that must hold no LF); the path (`risky_path`, `risky_outbox`); then `take_typed` (`device_rate`). Accepted: an `answers` row, a hold (op `answer`), the item `held` with its `answer` (receipt `held`, text `Answered {key} · {title} · Undo`), and an audit record `answer` with the device, the answer id, the item, the path, the verdict and the three signature headers whole; 202 with C3.1's body and `receipt`.
+The checks, in this order (§12.7 3 to 8, with the device's rate taken last so that a refused request spends no token): the body's shape (`malformed`: lowercase UUID v4 `answer_id`, `path` in `screen`, `swipe`, `keyboard`, `outbox` a boolean; `hold_ms` outside 0 to 10,000 is 422 `invalid_hold`); `writes_disabled`; `breaker_tripped`; `router_drift` (`qna:` items); `target_paused`; `host_unreachable`; idempotency (a bound `answer_id` from this device replays with `replayed: true` when `binding_sha256(item_id, choice, condition, display_digest, path)` matches, else 422 `idempotency_mismatch`); the item: `not_found`; held, sending or decided is 409 `already_answered` with `winner` (from the holding answer, the router's reply or DECISIONS.md); a kind other than poll or yes/no is `not_answerable`; `marks.needs_pane` is `labels_differ` (409) when it is the labels line, else `needs_pane`; an `stq:` item of a steward that is not ready is `steward_not_ready`; the digest (`item_changed`, which also counts toward the breaker); the choice (`invalid_choice`, `choice_needs_pane`, `condition_not_allowed`, a condition through `outbound(limit=300)` that must hold no LF: one that still holds an LF is 400 `malformed`, C0.6, since C3.3 makes the condition one line and C11.1 has no line for more); the path (`risky_path`, `risky_outbox`); then `take_typed` (`device_rate`). Accepted: an `answers` row, a hold (op `answer`), the item `held` with its `answer` (receipt `held`, text `Answered {key} · {title} · Undo`, or `Answered {key} · Undo` for a Positron item, since C1.6 withholds `asker.title` from every stored or pushed form, as C1.5 drops `{default}`: the 202, the `answers` row and the item's `answer.receipt` all carry that text, and the app's strip keeps the title only in memory), and an audit record `answer` with the device, the answer id, the item, the path, the verdict and the three signature headers whole; 202 with C3.1's body and `receipt`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3215,6 +3388,7 @@ from pathlib import Path
 import pytest
 from agent_inbox.api.app import build_app
 from agent_inbox.store import put_item, get_item
+from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.engine import Engine
@@ -3312,6 +3486,7 @@ def test_second_device_inside_hold_gets_409_with_winner(tmp_path):
             got = await r.json()
             assert (r.status, got["error"]["code"], got["winner"]["by"], got["winner"]["device_id"]) == (409, "already_answered", "app", d)
             assert got["error"]["reason"] == "Already answered on iPhone: 1."
+            assert set(got["winner"]) == {"by", "device_id", "via", "choice", "at"} and got["winner"]["at"] == "2026-11-07T22:20:05.123Z"
             await ctx.holds.tick(NOW + 4)
             assert len(routed(ctx)) == 1
     run(go())
@@ -3325,6 +3500,43 @@ def test_answer_refused_on_unreachable_host(tmp_path):
             got = await r.json()
             assert (r.status, got["error"]["code"], got["error"]["args"]["host"]) == (503, "host_unreachable", "clio")
     run(go())
+
+def test_permission_dialog_needs_the_pane(tmp_path):
+    three = [option("1", "Yes"), option("2", "Yes, and don't ask again for git push commands"), option("3", "No")]
+    ctx, d, _ = setup(tmp_path, source="permission", kind="yesno", options=three,
+                      command={"text": "git push origin main", "warning": None, "clipped": False},
+                      marks={"needs_pane": "Answer in the pane", "still_open": False, "reread_at": None,
+                             "rereading": False, "returned": False})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d)
+            assert (r.status, (await r.json())["error"]["code"]) == (422, "needs_pane") and routed(ctx) == []
+    run(go())
+
+def test_condition_with_a_line_break_is_malformed(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    stq = blank_item("stq:nix-steward:nix-4", "poll", "steward")
+    stq.update(since="2026-11-07T22:10:00.000Z", stream="rest", ask="pin nixpkgs to 24.11",
+               options=[option("A", "pin"), option("B", "follow unstable")])
+    stq["asker"].update(session_id="5e6f7a8b-1794003600", title="nix-steward", steward="nix-steward", conductor="nix-steward")
+    stq["native"].update(steward="nix-steward", q_id="nix-4")
+    digest = put_item(ctx.db, stq, float(NOW), ctx.tag_key)["display_digest"]    # the fixture's nix-steward is ready
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", "/v1/items/stq:nix-steward:nix-4/answer", keyid=d + ".sig", scalar=1, created=NOW,
+                             body=body(choice="A", condition="only if CI passes\nand on hera", display_digest=digest))
+            assert (r.status, (await r.json())["error"]["code"]) == (400, "malformed")
+    run(go())
+
+def test_positron_receipt_leaves_out_the_title(tmp_path):
+    ctx, d, _ = setup(tmp_path, positron=True)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = await (await post(c, d)).json()
+            assert got["receipt"]["text"] == "Answered 1 · Undo"
+            assert get_item(ctx.db, "qna:2b3b5c56de32")["answer"]["receipt"]["text"] == "Answered 1 · Undo"
+            assert "ares-pipeline" not in ctx.db.execute("SELECT receipt FROM answers").fetchone()[0]
+    run(go())
 ```
 
 `Catalog.set_hosts(hosts: dict[str, HostState]) -> None` is a test seam added here; `enrol(ctx, sig=4, roster=5)` enrols a second device named `iPad` (approved by the first, as C6.4 requires).
@@ -3336,12 +3548,12 @@ Expected: FAIL: the answer call answers 404.
 
 - [ ] **Step 3: Implement the answer call and its applier**
 
-As specified above. `winner` for a held item comes from its pending answer (`{"by": "app", "device_id", "via": None, "choice", "at"}`) and its line names the device by the roster's name.
+As specified above. Every 409 `already_answered` `winner` carries C3.1's five keys, `at` never `null`: the holding or sending answer's `given_at`, else the decided item's `reason.at`; `choice` from that answer, the router row's `submissions` choice or the DECISIONS.md letter, else `null`. For a held item it comes from its pending answer (`{"by": "app", "device_id", "via": None, "choice", "at"}`), and its line names the device by the roster's name. The 409 passes the item's `default` and its `positron` flag as `GatewayError` args, which `already_answered_line` takes (C11.1, C11.0).
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_answer.py -v`
-Expected: 10 passed.
+Expected: 13 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -3482,9 +3694,11 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the steward gramm
 
 ### Task 33: The discussion executor (R2) and John's chat messages
 
+**Ruling S2130-05:** `send_router_answer` passes `copy_dir = routercopy.current(ctx.db, ctx.cfg).dir` to `call_launcher` (C8.7), and a `None` copy is refused `router_drift` with nothing called; Task 30's `make_ctx` stub also records an approved `CopyInfo` in `meta.router_copy`, in `routercopy`'s own format, so `current()` returns it. Task 33's `discussion-submit` takes its copy the same way.
+
 **Files:**
 - Create: `gateway/agent_inbox/executors/discussion.py`, `gateway/agent_inbox/api/chats.py`, `gateway/tests/test_discussion_chat.py`
-- Modify: `gateway/agent_inbox/api/app.py` (mount `api.chats.routes`)
+- Modify: `gateway/agent_inbox/api/app.py` (mount `api.chats.routes`), `gateway/agent_inbox/context.py` (add `find_turn`, default `None`), `gateway/tests/helpers.py` (`find_turn` in `make_ctx`)
 
 **Interfaces:**
 - Consumes: `launch.call_launcher` (Task 17); `readers.discussions.find_turn` (Task 14); `shape.chats.delivery_of` (Task 22); `sanitize.outbound`, `looks_like_command` (Task 4); `store.put_message`, `get_messages` (Task 5); Tasks 29 and 31's hold and idempotency.
@@ -3582,7 +3796,7 @@ def test_done_and_parked(tmp_path):
     run(go())
 ```
 
-`make_ctx` (extended here) sets `ctx.find_turn = lambda event: find_turn(<discussion store>, event)`; Task 33 adds `find_turn: Callable[[str], Turn | None]` to the context.
+`make_ctx` (extended here) sets `ctx.find_turn = lambda event: find_turn(<discussion store>, event)`; Task 33 adds `find_turn: Callable[[str], Turn | None] | None = None` to the context (every field added after Task 12 takes a default; Task 38's `build_context` sets the live one).
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
@@ -3609,13 +3823,14 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: chat messages thr
 
 **Files:**
 - Create: `gateway/agent_inbox/executors/conductor.py`, `gateway/tests/test_conductor_route.py`
-- Modify: `gateway/agent_inbox/api/chats.py`, `gateway/agent_inbox/api/writes.py`, `gateway/agent_inbox/engine.py` (call `match_replies` each tick)
+- Modify: `gateway/agent_inbox/api/chats.py`, `gateway/agent_inbox/api/writes.py`, `gateway/agent_inbox/engine.py` (call `match_replies` each tick, counting its replies as the tick's writes so that the tick's notify reaches the bus, Task 27), `gateway/launcher.py` (add `identity`)
 
 **Interfaces:**
-- Consumes: `grammar.check_steward_text` (Task 32); `readers.transcripts.Transcripts` (Task 17); `readers.stewards.ready`, `StewardReader` (Task 16); `shape.chats.shape_conductor_chat` (Task 22); `store` (`conductor_sends`, Task 5).
+- Consumes: `grammar.check_steward_text` (Task 32); `readers.transcripts.Transcripts` (Task 17); `routercopy.current` (Task 18); `readers.stewards.ready`, `StewardReader` (Task 16); `shape.chats.shape_conductor_chat` (Task 22); `sanitize.sanitize` (Task 4); `store` (`conductor_sends`, Task 5).
 - Produces:
-  - `conductor.send_argv(cfg: Config, session: Session) -> list[str]` (`[agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-", "--", session.id]`, prefixed by `["remote", <remote>]` after the binary for a remote session); `async conductor.send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None, message_id: str | None = None) -> dict` (re-validates the session in the catalog (`session_changed` when missing, stopped or in error; a changed `claude_session_id` adds a `fresh-context` divider message, UX-9), takes a `snapshot` baseline, sends the text on stdin once under the session's lock, and records a `conductor_sends` row; the result is `sent` only when the JSON says `success: true` and `tagged: false`, `uncertain` after a timeout, an unreadable result or `tagged: true` (logged as `send.tagged`), and `refused` after a non-zero exit that names a refusal; never resent).
-  - `async conductor.match_replies(ctx: Context, now: float) -> int` (for each `sent` row, a `poll` with its baseline and its prompt; a `completed` result becomes the agent's message in that chat, source key `reply:send:<send_id>`, and the row turns `replied`; the message is marked `after_other_input` when the poll saw another human request first).
+  - `conductor.send_argv(cfg: Config, session: Session) -> list[str]` (`[agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-", "--", session.id]`, prefixed by `["remote", <remote>]` after the binary for a remote session); `async conductor.send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None, message_id: str | None = None) -> dict` (re-validates the session in the catalog (`session_changed` when missing, stopped or in error; a changed `claude_session_id` adds a `fresh-context` divider message, UX-9), takes the session's identity, the copy's `direct_threads.identity_for(where, session)` (C8.3) through the launcher's `identity` subcommand, then a `snapshot` baseline with that identity, storing both in the row's `baseline` (§7.5), sends the text on stdin once under the session's lock, and records a `conductor_sends` row; the result is `sent` only when the JSON says `success: true` and `tagged: false`, `uncertain` after a timeout, an unreadable result or `tagged: true` (logged as `send.tagged`), and `refused` after a non-zero exit that names a refusal; never resent).
+  - `async conductor.match_replies(ctx: Context, now: float) -> int` (for each `sent` row, a `poll` with its baseline and its prompt; a `completed` result, its content through `sanitize.sanitize` first (§12.2 item 2, C0.4), becomes the agent's message in that chat, source key `reply:send:<send_id>`, and the row turns `replied`; the message is marked `after_other_input` when the poll saw another human request first).
+  - `conductor.py` builds `Transcripts` per call with `run=ctx.run` and the approved copy's dir as Task 30 finds it (`routercopy.current(ctx.db, ctx.cfg).dir`). `launcher.py` gains `identity` (stdin `{"where", "session"}`, `session` the agent-deck row; prints the copy's `direct_threads.identity_for(where, session)`), taken before the snapshot: an identity built from the catalog fails `Live.validate`, and no reply would join.
   - Calls: `POST /v1/chats` (`{"session"}`; conductors and stewards only, else 422 `chat_unavailable`; 200 `{"chat_id", "created"}`); `POST /v1/chats/{chat_id}/messages` on a `conductor` route (a steward's text passes `check_steward_text` with `confirm`; op `message`); `POST /v1/items/{item_id}/more` (any steward question, gate or not; `<q-id> more`); `POST /v1/items/{item_id}/drop` (`display_digest`, `confirmed: true` else `needs_confirmation`; a ready steward only, else `steward_not_ready`; `<q-id> drop`); `POST /v1/stewards/{name}/digest` (`not_a_steward`; `digest`); `POST /v1/decisions/{steward}/{decision}/undo` (`confirmed: true`; `unknown_decision` when DECISIONS.md has no such line; `D-<n> undo`). Each is a held, typed write checked with `check_writes(now, "conductor")`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -3637,7 +3852,8 @@ SENT = {"success": True, "session_id": "5e6f7a8b-1794003600", "session_title": "
 
 def setup(tmp_path, send_reply=SENT):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); ctx.calls = []
-    ctx.run = fake_runner({("session", "send"): send_reply, "transcript": {"outcome": "pending", "state": {"cursor": 1}}}, ctx.calls)
+    ctx.run = fake_runner({("session", "send"): send_reply, "transcript": {"outcome": "pending", "state": {"cursor": 1}},
+                           "identity": {"session": "5e6f7a8b-1794003600", "tool": "claude"}}, ctx.calls)
     item = blank_item("stq:nix-steward:nix-4", "poll", "steward")
     item.update(since="2026-11-07T22:10:00.000Z", stream="rest")
     item["asker"].update(session_id="5e6f7a8b-1794003600", title="nix-steward", steward="nix-steward", conductor="nix-steward")
@@ -3751,7 +3967,7 @@ Expected: 10 passed.
 - [ ] **Step 5: Commit**
 
 ```bash
-git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/executors/conductor.py gateway/agent_inbox/api/chats.py gateway/agent_inbox/api/writes.py gateway/agent_inbox/engine.py gateway/tests/test_conductor_route.py
+git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/executors/conductor.py gateway/agent_inbox/api/chats.py gateway/agent_inbox/api/writes.py gateway/agent_inbox/engine.py gateway/launcher.py gateway/tests/test_conductor_route.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the conductor route for stewards and conductors, with reply matching"
 ```
 
@@ -3765,7 +3981,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the conductor rou
 - Consumes: `executors.conductor.send` (Task 34); `readers.stewards.StewardReader`, `parse_receipt`, `ready` (Task 16); `lifecycle.close`, `reopen` (Task 24).
 - Produces:
   - `steward.answer_text(q_id: str, letter: str, condition: str | None) -> str` (C8.6: `nix-4 A`, or `nix-4 A only if CI passes`).
-  - `async steward.send_steward_answer(ctx: Context, item: dict, answer: dict) -> dict` (re-reads DECISIONS.md and the ledger just before sending; a line naming the q-id means nothing is sent and the receipt is `refused`, code `closed`, `Already decided: D-<n>`; otherwise `conductor.send` with op `answer`, receipt `sent`, `Sent · the steward applies it at its next turn`).
+  - `async steward.send_steward_answer(ctx: Context, item: dict, answer: dict) -> dict` (re-reads DECISIONS.md and the ledger just before sending, the last look of §12.4 B step 3: a DECISIONS.md line naming the q-id means nothing is sent and the receipt is `refused`, code `closed`, `Already decided: D-<n>`; else, with no Questions row for the q-id, nothing is sent and the receipt is `refused`, code `item_changed`, `Not sent: item changed` (C11.2), and Task 26 rule 4 closes the item `question_gone`; otherwise `conductor.send` with op `answer`, receipt `sent`, `Sent · the steward applies it at its next turn`).
   - `steward.settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now: float) -> tuple[str, dict] | None` (the receipt state and the item's new fields, or `None` while undecided): a reply `applied <q-id> <letter> at HH:MMZ` is `applied` (item `answered`); `closed <q-id> D-<n>, nothing applied` is `refused` with `closed`; a DECISIONS.md line with John's label and his letter is `applied` with `decision`; `by: steward default` is `not_applied` (the item back in its run, `Not applied`), and when stamped after the send `ctx.raise_notice("not-applied", q_id=..., key=...)`; no D-n by the first of the STATUS stamp passing the send, one tick after it, or the default's deadline is `uncertain`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -3803,7 +4019,8 @@ def test_answer_text():
 
 def test_last_look_before_sending(tmp_path):
     ctx = make_ctx(tmp_path / "ctx", with_fixture_fleet=True); calls = []
-    ctx.run = fake_runner({("session", "send"): {"success": True, "tagged": False}, "transcript": {"outcome": "pending", "state": {}}}, calls)
+    ctx.run = fake_runner({("session", "send"): {"success": True, "tagged": False}, "transcript": {"outcome": "pending", "state": {}},
+                           "identity": {"session": "5e6f7a8b-1794003600", "tool": "claude"}}, calls)
     assert run(send_steward_answer(ctx, stq(), ANSWER))["state"] == "sent"
     assert [c[1] for c in calls if "send" in c[0]] == ["nix-4 A"]
     with (ctx.cfg.conductor_dir / "nix-steward/DECISIONS.md").open("a") as f:
@@ -3835,7 +4052,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.executors
 
 - [ ] **Step 3: Implement the steward executor, its applier and the engine's settlement**
 
-The answer's `sent_at` is recorded on the `answers` row when the send returns. Each tick, the engine settles every `stq:` item in `sending` with its newest matched reply (Task 34's `conductor_sends`) and its steward's files. `not_applied` stamped after the send raises the time-sensitive notice (UX-4); John's own later line for another letter, written in the pane, is `resolved_elsewhere` (Task 26 rule 4).
+The answer's `sent_at` is recorded on the `answers` row when the send returns. Each tick, the engine settles every `stq:` item in `sending` with its newest matched reply (Task 34's `conductor_sends`) and its steward's files. `not_applied` stamped after the send raises the time-sensitive notice (UX-4); John's own later line for another letter, written in the pane, is `resolved_elsewhere`, `Answered in the pane: {key}` (Task 26 rule 4), even in `sending`, and the answer's receipt becomes `refused`, code `closed`, `Already decided: D-<n>` (C1.5, C11.2); `settle` owns only a John's-label line whose letter is the pending answer's choice.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -3855,12 +4072,12 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: steward answers w
 
 **Files:**
 - Create: `gateway/agent_inbox/health.py`, `gateway/tests/test_health.py`
-- Modify: `gateway/agent_inbox/engine.py` (run `Health.evaluate` each tick), `gateway/agent_inbox/context.py` (set `health` and `raise_notice` from `Health`), `gateway/agent_inbox/cli.py` (add `report`)
+- Modify: `gateway/agent_inbox/engine.py` (run `Health.evaluate` each tick), `gateway/agent_inbox/context.py` (set `health` and `raise_notice` from `Health`), `gateway/agent_inbox/cli.py` (add `report`), `gateway/tests/fakes.py` (add `snapshot_now`), `gateway/tests/helpers.py` (add `open_ids`)
 
 **Interfaces:**
 - Consumes: `shape.pages.shape_pipe` (Task 23); `vocab.NOTICE_ASKS`, `line` (Task 3); `store` (`checks`, `noise`; Task 5); `audit` (Task 6); `routercopy.CopyGuard.status`, `router_status` (Task 18); `readers.scanstate.Receipt` (Task 15); `lifecycle.close` (Task 24).
 - Produces:
-  - `health.Notices(ctx: Context)`: `open(check: str, now: float, *, notice_action: str | None = None, **args) -> dict` (a new episode, `pipe:<check>:<n>`, when none is open; an open one has its ask updated in place); `clear(check: str, now: float) -> None` (closes the open episode, state `cleared`, text `Running again {time}`).
+  - `health.Notices(ctx: Context)`: `open(check: str, now: float, *, notice_action: str | None = None, **args) -> dict` (a new episode, `pipe:<check>:<n>`, when none is open; an open one has its ask updated in place); `clear(check: str, now: float) -> None` (closes the open episode through `lifecycle.close(item, "cleared", "cleared", now, tz, variant=1)`: state `cleared`, text `Running again {time}`).
   - `health.reconcile_day(receipts: dict[str, Receipt], item_ids: set[str], qna_ids: dict[str, str], chat_ids: dict[str, str], page_keys_today: set[str], menu_items_today: int, day: date, tz: str) -> dict` (C10.1's `reconciliation`: `discord_pages` the receipts sent that local day; `app_items` those with an item (`question_id` through `qna_ids`, the form's first id included; `discussion_id` through `chat_ids`; others `page:` and the key's first 32 hex); `missing`; `app_only`, the day's page keys with no receipt; `missed_menus`).
   - `health.Health(ctx: Context)`: `async evaluate(snapshot: Snapshot, now: float) -> None` (the checks below) and `snapshot(now: float) -> dict` (C10.1, every key; `notifier` `{"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"}` in slice 1).
   - The checks: `scanner-silent` from the last pass's `completed_at` at 300 s; `host-<host>` once a host is unreachable 900 s with open items; `router-changed` (not time-sensitive, `notice_action` `review-router`) while commits since the approved copy exist; `router-drift` while the guard reports drift; `reconcile` while `missing` is above 0; `breaker` from `Switches.on_trip`, cleared by a reset; `answer-unsigned` for a router row whose `reply` is `app:<device>:<path>:<answer_id>` with no accepted `answer` audit record of that device and id, or `app:ha:...` while slice 2 has consumed no nonce; `roster-unseen` for an active device with no `pair-confirm` audit record; `not-applied` through `ctx.raise_notice` (Task 35). Health notices are time-sensitive (§8.1).
@@ -3952,18 +4169,18 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: health, the gatew
 
 **Files:**
 - Create: `gateway/agent_inbox/builds.py`, `gateway/agent_inbox/api/builds.py`, `gateway/tests/test_builds.py`
-- Modify: `gateway/agent_inbox/cli.py` (add `approve-build`), `gateway/agent_inbox/api/app.py` (mount), `gateway/agent_inbox/api/reads.py` (check the reported build at sync)
+- Modify: `gateway/agent_inbox/cli.py` (add `approve-build`), `gateway/agent_inbox/api/app.py` (mount), `gateway/agent_inbox/api/reads.py` (check the reported build at sync), `gateway/tests/helpers.py` (`make_ctx(..., app_repo=PATH)`)
 
 **Interfaces:**
 - Consumes: `audit.append_audit`, `approvals` (Task 6); `health.Notices` (Task 36); `api.app.listener_of` (Task 12).
 - Produces:
   - `builds.write_json_atomic(path: Path, doc: dict) -> None` (temporary name, rename, mode 0600; C9's rule for every file).
   - `builds.app_status(db, cfg: Config) -> dict` (`GET /v1/builds`: the approved commit, `git -C <app_repo> rev-parse HEAD`, the commits since touching `app/`, and their diff capped at 256 KiB).
-  - `builds.approve_build(db, cfg: Config, commit: str, by: str, now: float) -> dict` (`unknown_commit`, `already_approved`; an audit record `build-approve`; `builds/approved.json` per C9.1; a `refresh/request.json` with `trigger` `approval`).
-  - `builds.request_refresh(db, cfg: Config, device: dict, listener: str, now: float) -> dict` (C3.5: `not_home` unless the request came through the LAN listener; `refresh_too_soon` within 6 hours for the device; `refresh_running` while an earlier request has no result and is under 2 hours old; `refresh/request.json` per C9.2; 202 `{"request_id", "requested_at"}`).
-  - `builds.read_results(db, cfg: Config, notices: Notices, now: float) -> list[dict]` (each `refresh/results/*.json` validated against C9.3, moved to `refresh/results/done/`, an audit record `install` per installed device; a failure opens `refresh-failed` with `cause`, `name` and `date`).
+  - `builds.approve_build(db, cfg: Config, commit: str, by: str, now: float, *, listed_only: bool) -> dict` (as Task 18's `approve`: `unknown_commit`, and, with `listed_only` (`POST /v1/builds/approve`, `by="device:<id>"`), a commit that is neither `app_status`'s `head` nor in its `commits` is 422 `unknown_commit` (C3.5); `approve-build` passes `False`; `already_approved`; an audit record `build-approve`; `builds/approved.json` per C9.1; a `refresh/request.json` with `trigger` `approval`).
+  - `builds.request_refresh(db, cfg: Config, device: dict, listener: str, now: float) -> dict` (C3.5: `not_home` unless the request came through the LAN listener; `refresh_too_soon` within 6 hours of the device's newest `refresh_requests` row; `refresh_running` while a `pending` row is under 2 hours old; otherwise it inserts a `refresh_requests` row, state `pending`, `requested_at` now, and writes `refresh/request.json` per C9.2; 202 `{"request_id", "requested_at"}`).
+  - `builds.read_results(db, cfg: Config, notices: Notices, now: float) -> list[dict]` (each `refresh/results/*.json` validated against C9.3, a device's `expires_at` accepted as `null`, and moved to `refresh/results/done/`; the `refresh_requests` row its `request_id` names set to `done`; an audit record `install` per installed device; a failure opens `refresh-failed` with `cause`, `name` and `date`).
   - `builds.check_build(db, notices: Notices, device: dict, commit: str, now: float) -> bool` (`dev` passes on the development gateway; any other commit must be in `approvals(db, "build-approve")`, else `build-unapproved`).
-  - Calls: `GET /v1/builds`, `POST /v1/builds/approve` (`by="device:<id>"`), `POST /v1/refresh`; `agent-inbox approve-build COMMIT` (`by="terminal"`).
+  - Calls: `GET /v1/builds`, `POST /v1/builds/approve` (`by="device:<id>"`, `listed_only=True`), `POST /v1/refresh`; `agent-inbox approve-build COMMIT` (`by="terminal"`, `listed_only=False`).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3989,15 +4206,29 @@ def app_repo(tmp_path):
 def test_approve_writes_the_file_and_requests_a_refresh(tmp_path):
     repo, commit = app_repo(tmp_path)
     ctx = make_ctx(tmp_path / "s", app_repo=repo)
-    got = approve_build(ctx.db, ctx.cfg, commit, "terminal", T0)
+    got = approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
     approved = ctx.cfg.builds_dir / "approved.json"
     doc = json.loads(approved.read_text())
     assert (doc["v"], doc["commit"], doc["approved_by"], doc["audit_seq"]) == (1, commit, "terminal", got["audit_seq"])
     assert stat.S_IMODE(approved.stat().st_mode) == 0o600
     assert json.loads((ctx.cfg.refresh_dir / "request.json").read_text())["trigger"] == "approval"
     with pytest.raises(GatewayError) as e:
-        approve_build(ctx.db, ctx.cfg, commit, "terminal", T0)
+        approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
     assert e.value.code == "already_approved"
+
+def test_a_device_approves_only_a_listed_commit(tmp_path):
+    repo, first = app_repo(tmp_path)
+    run_git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout.strip()
+    (repo / "app" / "Main.swift").write_text("// 2\n"); run_git("commit", "-q", "-am", "app 2")
+    second = run_git("rev-parse", "HEAD")
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    approve_build(ctx.db, ctx.cfg, second, "terminal", T0, listed_only=False)
+    with pytest.raises(GatewayError) as e:                     # first is neither head nor listed since second
+        approve_build(ctx.db, ctx.cfg, first, "device:7c1e2b9a40d3", T0 + 1, listed_only=True)
+    assert e.value.code == "unknown_commit"
+    (repo / "app" / "Main.swift").write_text("// 3\n"); run_git("commit", "-q", "-am", "app 3")
+    third = run_git("rev-parse", "HEAD")
+    assert approve_build(ctx.db, ctx.cfg, third, "device:7c1e2b9a40d3", T0 + 2, listed_only=True)["commit"] == third
 
 def test_refresh_rules(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -4044,12 +4275,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.builds'`.
 
 - [ ] **Step 3: Implement `builds.py`, its calls and the command**
 
-`{date}` in the refresh notice is the device's `expires_at` as a local date (`YYYY-MM-DD`); `detail` is sanitized and never logged. A result that fails C9.3's shape is moved to `done/` and logged by its file name only. `GET /v1/sync` passes the device's `build` to `check_build` when it changes.
+`{date}` in the refresh notice is the device's `expires_at` as a local date (`YYYY-MM-DD`), or, when it is `null` (C9.3), the device's reported `build.profile_expires_at` (C6.5); `detail` is sanitized and never logged. A result that fails C9.3's shape is moved to `done/` and logged by its file name only. `GET /v1/sync` passes the device's `build` to `check_build` when it changes.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_builds.py -v`
-Expected: 4 passed.
+Expected: 5 passed.
 
 - [ ] **Step 5: Commit**
 
@@ -4068,8 +4299,8 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: approved builds, 
 - Consumes: every earlier task.
 - Produces:
   - `server.build_context(cfg: Config, clock: Clock | None = None) -> Context` (the store, the tag key read once, the TLS identity and pin, the switches, the catalog, the transcripts, the copy guard, the locks, the bus, the holds, the health and notices, the engine with the holds attached).
-  - `async server.startup(ctx: Context) -> dict` (`{"holds_dropped", "sends_settled", "pending_expired"}`, in this order: `holds.drop_pending_at_start`; every item in `sending` settled from its owner's record (the router row through Task 30's mapping, a `submitting` row older than 90 s `uncertain`; a steward answer through `steward.settle`; a chat turn through `find_turn`), never by a new call; `expire_pending`; `compact` and `prune`; `verify_chain`, a break logged as `audit.broken` with its seq; `copy.check_files` and `check_stores`).
-  - `async server.serve(cfg: Config) -> None` (`startup`, the two TLS listeners, then the loops: the engine every 5 s, the catalog's three cadences, the holds, `match_replies` every 5 s, `read_results` every 60 s, maintenance (`compact`, `prune`, `expire_pending`) hourly; it stops on SIGTERM).
+  - `async server.startup(ctx: Context) -> dict` (`{"holds_dropped", "sends_settled", "pending_expired"}`, in this order: `holds.drop_pending_at_start`; every item in `sending` settled from its owner's record (the router row through Task 30's `router.settle_from_row(row, now, called_at)`, `called_at` the item's entry into `sending` (its latest event's `at`), so a `submitting` row is `uncertain` once 90 s have passed since then, never counted from the row's `created` (§4.7, P-F3); a steward answer through `steward.settle`; a chat turn through `find_turn`), never by a new call; `expire_pending`; `compact` and `prune`; `verify_chain`, a break logged as `audit.broken` with its seq; `copy.check_files` and `check_stores`).
+  - `async server.serve(cfg: Config) -> None` (`startup`, the two TLS listeners, then the loops: the engine every 5 s, whose tick runs `match_replies` (Task 34) and counts its replies as writes so the tick's notify reaches the bus (Task 27), with no separate `match_replies` loop; the catalog's three cadences, the holds, `read_results` every 60 s, maintenance (`compact`, `prune`, `expire_pending`) hourly; it stops on SIGTERM).
   - `agent-inbox serve` (`--env dev` serves the development gateway).
   - The plist: `Label` `org.newartisans.agent-inbox`; `ProgramArguments` `/bin/sh -c "/bin/wait4path /nix/store && exec /Users/johnw/src/sys/agent-inbox/gateway/bin/agent-inbox serve"`; `EnvironmentVariables` `HOME`, `PATH` (the bridge's own: `/etc/profiles/per-user/johnw/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`), `PYTHONNOUSERSITE=1`, `PYTHONUNBUFFERED=1`; `RunAtLoad` and `KeepAlive` true; `ProcessType` `Interactive`; `ThrottleInterval` 10; `WorkingDirectory` `/Users/johnw`; `StandardOutPath` and `StandardErrorPath` `/Users/johnw/.local/share/agent-inbox/launchd.log`.
 
@@ -4156,26 +4387,28 @@ Loading the agent is John's act at hera, after the setup above; this plan never 
 
 **Files:**
 - Create: `gateway/agent_inbox/devfleet/__init__.py`, `devfleet/fleet.py`, `devfleet/fake_cli.py`, `devfleet/panes.py`, `gateway/devbin/agent-deck` (mode 0755), `gateway/tests/test_devfleet.py`
-- Modify: `gateway/launcher.py` (add `init-stores`, `dev-register` and `probe`), `gateway/agent_inbox/cli.py` (add `dev-fleet up|down|register|status`)
+- Modify: `gateway/launcher.py` (add four subcommands: `init-stores`, `dev-register`, `dev-bind` and `probe`), `gateway/agent_inbox/cli.py` (add `dev-fleet up|down|register|status`), `gateway/agent_inbox/config.py` (`load_config("dev")` fixes `agent_deck` and `tmux_tmpdir`), `gateway/tests/helpers.py` (add `approved_copy`, `dev_config`)
 
 **Interfaces:**
-- Consumes: `launch.call_launcher`, `data_dir` (Task 17); `routercopy.current` (Task 18); `config` (Task 1).
+- Consumes: `launch.call_launcher`, `data_dir` (Task 17); `routercopy.current`, `routercopy.approve` (Task 18); `store.open_store` (Task 5); `config` (Task 1).
 - Produces:
-  - The development gateway is `agent-inbox --env dev ...`: state `~/.local/share/agent-inbox-dev/`, port 7444, no factor, software keys and the Simulator accepted (C4.6), its own certificate, tag key, store and roster; `cfg.agent_deck` is `gateway/devbin/agent-deck` and `cfg.tmux_tmpdir` is `<state>/tmux`, so every agent-deck and tmux call, the router copy's included, reaches the fixture fleet and never the live one.
-  - `fleet.FLEET` (three fixture sessions: `dev-menu`, a Claude session showing `MENU` with a transcript holding the matching `AskUserQuestion` call; `dev-prose`, a Claude session at an empty composer after a prose question; `conductor-dev-steward`, a steward whose files under `<state>/fleet/conductor/dev-steward/` hold one Questions row with rung `john` and `text_version` 1); `fleet.write_fleet(cfg) -> None` (`fleet.json` and the steward files, no tmux); `fleet.up(cfg) -> dict`; `fleet.down(cfg) -> None`; `fleet.register(cfg) -> list[str]` (the router rows `dev-register` made); `fleet.bind_discussion(cfg, title: str) -> str` (an active discussion for that session, made by `dev-bind` through the copy's own `direct_threads.save`); `fleet.session_id(cfg, title: str) -> str`; `fleet.capture(cfg, title: str) -> str`; `fleet.status(cfg) -> dict`; `tests/helpers.dev_config(tmp_path) -> Config`.
-  - `fake_cli.main(argv: list[str]) -> int`, the fake `agent-deck` behind `devbin/agent-deck`, reading `<state>/fleet/fleet.json`: `list --json`, `session show --json <id>`, `session output --json [--pane] <id>`, `session send --json --no-tag --message-file - -- <id>` (types the text into the fixture pane with `tmux send-keys -l` and Enter, and answers `{"success": true, "tagged": false, "delivery": "submitted", "confirmation": "confirmed", ...}`), `conductor status --json`, `remote list --json` (`[]`).
+  - The development gateway is `agent-inbox --env dev ...`: state `~/.local/share/agent-inbox-dev/`, port 7444, no factor, software keys and the Simulator accepted (C4.6), its own certificate, tag key, store and roster; `load_config("dev")` fixes `cfg.agent_deck = str(<gateway>/devbin/agent-deck)`, `<gateway>` being `config.py`'s `parents[1]`, and `cfg.tmux_tmpdir = state_dir / "tmux"` (production keeps `agent_deck` from `gateway.toml`, default `"agent-deck"`, and `tmux_tmpdir` `None`), so every agent-deck and tmux call, the router copy's included, reaches the fixture fleet and never the live one.
+  - `fleet.FLEET` (three fixture sessions: `dev-menu`, a Claude session showing `MENU` with a transcript holding the matching `AskUserQuestion` call; `dev-prose`, a Claude session at an empty composer after a prose question; `conductor-dev-steward`, a steward whose files under `<state>/fleet/conductor/dev-steward/` hold one Questions row with rung `john` and `text_version` 1, and whose last response ends with that row's Q line, so Task 25's `steward_detail` finds it); `fleet.write_fleet(cfg) -> None` (`fleet.json` and the steward files, no tmux); `fleet.up(cfg) -> dict` (refused while `routercopy.current()` is `None`); `fleet.down(cfg) -> None`; `fleet.register(cfg) -> list[str]` (the router rows `dev-register` made); `fleet.bind_discussion(cfg, title: str) -> str` (an active discussion for that session, made by `dev-bind` through the copy's own `direct_threads.save`); `fleet.session_id(cfg, title: str) -> str`; `fleet.capture(cfg, title: str) -> str`; `fleet.status(cfg) -> dict`; `tests/helpers.approved_copy() -> CopyInfo | None` (`routercopy.current` over the production store, opened `mode=ro`; `None` if absent); `tests/helpers.dev_config(tmp_path) -> Config` (writes a development `gateway.toml`, `lan = "127.0.0.1"`, whose `conductor_dir` is the real one, and approves `approved_copy()`'s commit into its own store via `routercopy.approve(..., "terminal", listed_only=False)`, or calls `pytest.skip()` when there is none).
+  - `fake_cli.main(argv: list[str]) -> int`, the fake `agent-deck` behind `devbin/agent-deck`, reading `<state>/fleet/fleet.json`: `list --json`, `session show --json <id>`, `session output --json [--if-version <v>] <id>` as agent-deck takes it (`{"unchanged": true}` when `<v>` equals the fixture's `content_version`; `--if-version` never comes with `--pane`), `session output --pane --json <id>`, `session send --json --no-tag --message-file - -- <id>` (types the text into the fixture pane with `tmux send-keys -l` and Enter, and answers `{"success": true, "tagged": false, "delivery": "submitted", "confirmation": "confirmed", ...}`), `conductor status --json`, `remote list --json` (`[]`).
   - `panes.py`: the pane programs, run as `python3 -u panes.py menu|prose|steward`, the menu one moving its selection on arrow keys and printing `RECORDED <n>` on Enter, as `director/test_discord_qna.py:1045-1062` does.
-  - `launcher.py` gains, for the development gateway only (each refuses a `--data` inside `~/.local/share/agent-deck/conductor`): `init-stores` (creates empty stores with the copy's own `connect()`), `dev-register` (stdin `{"where", "session", "text", "question"}`; runs the copy's `discord_qna.register`, as the scanner does), `dev-bind` (stdin `{"where", "identity", "context", "request"}`; runs the copy's `direct_threads.save` and marks the discussion `active`) and, read-only and allowed everywhere, `probe` (prints the repointed data paths and the question ids the copy's `discord_qna.connect()` sees).
+  - `launcher.py` gains four subcommands, the first three for the development gateway only (each refuses a `--data` inside `Path.home()`'s `.local/share/agent-deck/conductor`, checked before the copy is imported: exit 3, stderr `refused: live conductor data`): `init-stores` (creates empty stores with the copy's own `connect()`), `dev-register` (stdin `{"where", "session", "text", "question"}`; runs the copy's `discord_qna.register`, as the scanner does), `dev-bind` (stdin `{"where", "identity", "context", "request"}`; runs the copy's `direct_threads.save` and marks the discussion `active`) and, read-only and allowed everywhere, `probe` (prints one JSON object with exactly these keys: `router_db` (`discord_qna.DB`), `task_log` (`discord_qna.TASK_LOG`), `discussion_db` (`direct_threads.DB`), `state` (`monitor_sessions.STATE`) and `log` (`monitor_sessions.LOG`), each the repointed path as a string (C8.7), and `question_ids`, `SELECT id FROM questions ORDER BY rowid` through the copy's `discord_qna.connect()`, the ids in rowid order).
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 # gateway/tests/test_devfleet.py
-import json, shutil, subprocess
+import json, os, shutil, subprocess
 from pathlib import Path
 import pytest
 from agent_inbox.config import load_config
 from agent_inbox.devfleet import fleet, fake_cli
+from tests.helpers import dev_config
+from tests.test_launcher import STUBS
 
 def dev(tmp_path):
     (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
@@ -4194,17 +4427,23 @@ def test_fake_cli_lists_the_fixture_sessions(tmp_path, capsys, monkeypatch):
     assert titles == ["conductor-dev-steward", "dev-menu", "dev-prose"]
     assert fake_cli.main(["remote", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out) == []
 
-def test_launcher_refuses_dev_commands_on_live_data(tmp_path):
-    live = str(Path.home() / ".local/share/agent-deck/conductor/director")
-    out = subprocess.run(["python3", "-I", str(Path(__file__).parents[1] / "launcher.py"), "--code", str(tmp_path),
-                          "--data", live, "init-stores"], capture_output=True, text=True)
-    assert out.returncode != 0
+@pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind"])
+def test_launcher_refuses_dev_commands_on_live_data(tmp_path, sub):
+    home = tmp_path / "home"
+    live = home / ".local/share/agent-deck/conductor/director"; live.mkdir(parents=True)
+    code = tmp_path / "copy" / "director"; code.mkdir(parents=True)
+    for name, text in STUBS.items():
+        (code / name).write_text(text)
+    out = subprocess.run(["python3", "-I", str(Path(__file__).parents[1] / "launcher.py"), "--code", str(code),
+                          "--data", str(live), sub], input="{}", capture_output=True, text=True,
+                         env={**os.environ, "HOME": str(home)})
+    assert (out.returncode, out.stderr.strip()) == (3, "refused: live conductor data")
 
 @pytest.mark.hera
 def test_fleet_comes_up_on_its_own_socket(tmp_path):
     if not shutil.which("tmux"):
         pytest.skip("tmux absent")
-    cfg = dev(tmp_path)
+    cfg = dev_config(tmp_path)
     try:
         status = fleet.up(cfg)
         assert status["sessions"] == 3 and (tmp_path / "tmux").exists()
@@ -4213,26 +4452,26 @@ def test_fleet_comes_up_on_its_own_socket(tmp_path):
         fleet.down(cfg)
 ```
 
-(`fake_cli` finds the development state through `AGENT_INBOX_STATE`, which `devbin/agent-deck` sets from its own location when it is unset.)
+(`fake_cli` finds the development state through `AGENT_INBOX_STATE`. `devbin/agent-deck` exits 2, running nothing, when `TMUX_TMPDIR` is unset, since the fake's sends would otherwise reach the live tmux server, and it sets an unset `AGENT_INBOX_STATE` to `$TMUX_TMPDIR`'s parent, since `cfg.tmux_tmpdir` is `<state>/tmux` and Tasks 13 and 17 pass it to the catalog's and the launcher's calls.)
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_devfleet.py -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'agent_inbox.devfleet'`.
 
-- [ ] **Step 3: Implement the fleet, the fake CLI, the panes and the launcher's three subcommands**
+- [ ] **Step 3: Implement the fleet, the fake CLI, the panes and the launcher's four subcommands**
 
 `dev-fleet up` writes the fleet, starts a tmux server with `TMUX_TMPDIR=<state>/tmux` and one session per fixture, creates the fleet's `director/` stores through `init-stores` with the approved copy, and an empty `state.json`; `dev-fleet register` registers the menu through `dev-register` and writes a pass result naming its page, so the development gateway sees exactly what the scanner would make; `dev-fleet down` kills that tmux server only. The Simulator pairs with the development gateway at `127.0.0.1:7444`.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
 Run: `cd /Users/johnw/src/sys/agent-inbox/gateway && .venv/bin/python -m pytest tests/test_devfleet.py -v`
-Expected: 4 passed (3 where tmux is absent, the fourth skipped).
+Expected: 6 passed (5 where tmux is absent or no approved router copy exists, the hera test skipped).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/devfleet gateway/devbin/agent-deck gateway/launcher.py gateway/agent_inbox/cli.py gateway/tests/helpers.py gateway/tests/test_devfleet.py
+git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/devfleet gateway/devbin/agent-deck gateway/launcher.py gateway/agent_inbox/cli.py gateway/agent_inbox/config.py gateway/tests/helpers.py gateway/tests/test_devfleet.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the development gateway and its fixture fleet"
 ```
 
@@ -4243,7 +4482,7 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the development g
 
 **Interfaces:**
 - Consumes: Tasks 17, 18, 31, 33 and 39; R1 and R2 in John's approved router copy (C8.2, C8.4).
-- Produces: no code; three tests marked `hera`, the second and third also `needs_r1r2`, which skip unless the approved copy's `discord_qna.py` contains `"principal"` and its `direct_threads.py` defines `submit_main`.
+- Produces: no code; three tests marked `hera`, the second and third also `needs_r1r2`, which skip unless the approved copy's `discord_qna.py` contains `"principal"` and its `direct_threads.py` defines `submit_main`: the skip is the helper `skip_unless_r1r2(cfg)`, written in `test_e2e.py` and called first in the second and third tests.
 
 - [ ] **Step 1: Write the tests**
 
@@ -4252,11 +4491,11 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the development g
 import json, subprocess, sys
 from pathlib import Path
 import pytest
-from agent_inbox.routercopy import vendor, COPY_FILES
+from agent_inbox.routercopy import vendor, COPY_FILES, current
 from agent_inbox.server import build_context, startup
 from agent_inbox.devfleet import fleet
 from agent_inbox.api.app import build_app
-from agent_inbox.store import get_item, get_messages
+from agent_inbox.store import get_item, get_messages, open_store
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.launch import data_dir
@@ -4272,6 +4511,14 @@ pytestmark = pytest.mark.hera
 
 def head():
     return subprocess.run(["git", "-C", str(CONDUCTOR), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+def skip_unless_r1r2(cfg):
+    copy = current(open_store(cfg.store_path), cfg)
+    assert copy is not None
+    director = copy.dir / "director"
+    if "principal" not in (director / "discord_qna.py").read_text() or \
+            "def submit_main" not in (director / "direct_threads.py").read_text():
+        pytest.skip("R1 and R2 are not yet in the approved router copy")
 
 def test_copy_and_live_tree_share_one_store(tmp_path):
     commit = head()
@@ -4291,6 +4538,7 @@ def test_copy_and_live_tree_share_one_store(tmp_path):
 @pytest.mark.needs_r1r2
 def test_answer_through_the_copy_types_into_the_fixture_pane(tmp_path):
     cfg = dev_config(tmp_path)
+    skip_unless_r1r2(cfg)
     try:
         fleet.up(cfg)
         (row_id,) = fleet.register(cfg)
@@ -4316,6 +4564,7 @@ def test_answer_through_the_copy_types_into_the_fixture_pane(tmp_path):
 @pytest.mark.needs_r1r2
 def test_chat_turn_through_r2_submit(tmp_path):
     cfg = dev_config(tmp_path)
+    skip_unless_r1r2(cfg)
     try:
         fleet.up(cfg)
         fleet.bind_discussion(cfg, "dev-prose")
@@ -4338,7 +4587,7 @@ def test_chat_turn_through_r2_submit(tmp_path):
         fleet.down(cfg)
 ```
 
-`dev_config(tmp_path)` writes a development `gateway.toml` (`lan = "127.0.0.1"`) whose `conductor_dir` is the real one, so `routercopy.current` finds John's approved copy; `ANSWER_ID` and `MESSAGE_ID` are fixed lowercase UUIDs. The second and third tests import `build_context`, `startup` (Task 38), `fleet` (Task 39), `build_app` (Task 12), `get_item`, `get_messages` (Task 5), `read_row`, `find_turn` (Task 14), `data_dir` (Task 17), `ts` (Task 1) and the helpers.
+`dev_config(tmp_path)` (Task 39) writes a development `gateway.toml` (`lan = "127.0.0.1"`) whose `conductor_dir` is the real one, and approves `approved_copy()`'s commit, the production store's, into its own store via `routercopy.approve(..., "terminal", listed_only=False)`, or calls `pytest.skip()` when there is none, so `routercopy.current` finds John's approved copy; `skip_unless_r1r2(cfg)` takes `routercopy.current(open_store(cfg.store_path), cfg)` (`None` fails the test) and calls `pytest.skip` unless its `director/discord_qna.py` contains `"principal"` and its `director/direct_threads.py` defines `submit_main`; `ANSWER_ID` and `MESSAGE_ID` are fixed lowercase UUIDs. The second and third tests import `build_context`, `startup` (Task 38), `fleet` (Task 39), `build_app` (Task 12), `get_item`, `get_messages` (Task 5), `read_row`, `find_turn` (Task 14), `data_dir` (Task 17), `ts` (Task 1) and the helpers.
 
 - [ ] **Step 2: Run them on hera**
 

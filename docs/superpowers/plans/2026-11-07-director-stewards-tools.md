@@ -11,7 +11,7 @@
 **Spec:** `/Users/johnw/src/sys/agent-inbox/docs/superpowers/specs/2026-11-07-agent-inbox-design.md` (the design, cited §n) and `/Users/johnw/src/sys/agent-inbox/docs/superpowers/specs/2026-11-07-agent-inbox-contracts.md` (the contracts, cited Cn). The design governs the contracts, and John's words govern both.
 
 **What was read, and at which commit.**
-- John's conductor repository, `/Users/johnw/.local/share/agent-deck/conductor`, at its HEAD **5c7dd70579944159c140abf02bf4e6a3dbaa33d7** (`main`, fast-forwarded 2026-11-07 16:04 PST, "Honor exact-session no-page directives for question alerts"), the commit the contracts cite. `director/discord_qna.py`, `direct_threads.py`, `thread_transcript.py`, `monitor_sessions.py`, their tests, `director/DISCORD-QNA.md`, `docs/DIRECT-THREADS.md` and `bridge.py` in the working tree are byte-identical to that commit's blobs (checked from the loose git objects, without running git). Every `file:line` below is at 5c7dd70.
+- John's conductor repository, `/Users/johnw/.local/share/agent-deck/conductor`, at its HEAD **5c7dd70579944159c140abf02bf4e6a3dbaa33d7** (`main`, fast-forwarded 2026-11-07 16:04 PST, "Honor exact-session no-page directives for question alerts"), the commit the contracts cite. `director/discord_qna.py`, `direct_threads.py`, `thread_transcript.py`, `monitor_sessions.py`, their tests, `director/DISCORD-QNA.md`, `docs/DIRECT-THREADS.md` and `bridge.py` in the working tree are byte-identical to that commit's blobs (checked from the loose git objects, without running git). R1 and R2 build on **9ee41daed1376bc13cb6f07817c4861261dd9606** instead, never on 5c7dd70: the HEAD of the existing worktree's branch `work/agent-inbox-r1-r2`, which was the conductor's `main` from 17:23 PST that day. Every conductor `file:line` below is re-found at 9ee41da. `discord_qna.py` and `test_discord_qna.py` are unchanged there, so Tasks 1 and 2 cite the same lines; `direct_threads.py` and `test_direct_threads.py` gained the `notice` turn state, request owners, transcript proofs, the dated prompt and a nine-value insert into `turns` (`test_direct_threads.py:577`), and Tasks 3 to 5 are planned against them.
 - agent-mail, `/Users/johnw/src/sys/agent-mail`, at **2db6b87a03d506f61da87951dca77205ecd7092d**; `steward/CLAUDE.md`, `WORKER.md`, `README.md`, `steward-signals` and `docs/superpowers/handoff-stewards.md` are byte-identical to it.
 - The agent-inbox repository at f2a6152 (one commit: the README, `.gitignore` and the specs).
 - hera: Xcode 27.2, build 27B52, at `/Applications/Xcode.app/Contents/Developer`; agent-deck 1.16.36; the conductor venv's `python3` is 3.14.8 without pytest; `/etc/profiles/per-user/johnw/bin/python3` is 3.14.8 with PyYAML 6.0.3, without pytest or Jinja2.
@@ -29,18 +29,18 @@
 - **R2's contract (C8.4).** `{"discussion_id", "body", "event_id"}` on stdin; stdout `{"status": "saved"|"duplicate"|"refused", "reason", "event_id", "discussion_id", "state"}`; reasons `bad_request`, `unknown_discussion`, `discussion_inactive`, `empty_body`, `body_too_long`, `event_conflict`. `event_id` `^app:(?:[0-9a-f]{12}|ha:(?:iphone|watch)):<uuid>$`; `discussion_id` `^[0-9a-f]{24}$`; `body` 1 to 4,000 characters.
 - **R2's turn row.** Four added columns, exactly: `wait TEXT` (`queue-prior`, `queue-source`, `queue-editor`, or `NULL` once the turn moves on), `wait_at REAL`, `sent_at REAL`, `hold TEXT` (`not-sent`, `uncertain`, `no-reply`). Every insert into `turns` names its columns.
 - **R2's words.** An app turn's prompt begins `John replied in the agent inbox for this session.`; the rest keeps today's form, `\n\nQuestion/context:\n` + context + `\n\nJohn:\n` + body. An app turn's only Discord post is `Continued in the agent inbox`. A discussion without a thread posts nothing for any turn.
-- **R2's clocks.** The 1,800 s expiry applies to Discord turns only; the 3,600 s completion limit counts from `sent_at` for every turn (from `created` for a row sent before R2).
+- **R2's clocks.** The 1,800 s expiry applies to Discord turns only; the 3,600 s completion limit counts from `sent_at` for every turn (for a row sent before R2, as at 9ee41da: from the send's `director_started_at`, else `created`).
 - **S2 and S3's exact strings (C8.5).** The relay label `John, in my session (pane, Discord or app, not distinguishable)`; the version line `Text version: 1`, directly under `# Topic steward`; the state key `text_version`, a JSON integer; S2's line `closed <q-id> D-<n>, nothing applied`.
 - **The refresh files (C9).** Under `~/.local/share/agent-inbox/` (0700): `builds/approved.json` (read), `refresh/request.json` (read), `refresh/devices.json` (read, written by hand at setup; besides C9.2's `devices` it holds `team_id`, the personal team's ten-character id, which readers that do not know it ignore under CC-3), `refresh/results/<run_id>.json` (written); every file written by the script is mode 0600 and written to a temporary name and renamed into place. Result vocabulary: `trigger` `nightly`, `device`, `approval`, `manual`; `status` `ok`, `partial`, `failed`; a device's `status` `installed`, `skipped`, `failed`; `cause` `session_expired`, `device_unpaired`, `tunnel_failed`, `keychain_locked`, `build_failed`, `ppq_unavailable`, `profile_too_short`, `not_on_wifi`, `xcode_mismatch`, `install_failed`, `other`; `detail` at most 2,000 characters, free of secrets.
 - **The refresh rules (§14.3).** The pinned Xcode only, through `DEVELOPER_DIR`, refusing any other; one build per device with `-allowProvisioningUpdates -allowProvisioningDeviceRegistration`; refuse to install a build whose profile has less than 6 days left; a device is due from day 4 of its 7 days (4 days or less left), or when its installed commit is not the approved one; never as root, never over SSH; the approved commit is built from git objects, never from a working tree.
 - **Home Assistant (C7).** Webhook `local_only: true`, POST only; `rest_command` to `https://<hera LAN>:7443/v1/ha/answer` and `/v1/ha/report` with header `X-Agent-Inbox-Secret`, `timeout: 20`, `verify_ssl: true`; the field patterns of C7.2's table and the vectors of C7.5; the automation's two fallback lines `Not sent: hera did not answer` and `Not sent: hera refused the answer`.
 - **Tests run here.** R1 and R2: `cd /Users/johnw/Products/agent-inbox-director-changes/director && /Users/johnw/.local/share/agent-deck/conductor/venv/bin/python3 -m unittest …` (temporary databases under `~/Products`; a real pane only on `tmux -S <temp dir>/tmux.sock`). S2 and S3: `/Users/johnw/Products/agent-inbox-steward-text/steward/steward-signals self-test docs`. `tools/` and `homeassistant/`: `cd /Users/johnw/src/sys/agent-inbox && /etc/profiles/per-user/johnw/bin/python3 -I -m unittest discover -s <dir>/tests -v`.
-- **Nothing secret in any output.** No test, log, result file or commit message holds a webhook address, Home Assistant's secret, a nonce, a signature key, an Apple ID or a profile's contents.
+- **Nothing secret in any output.** No test, log, result file or commit message holds a live webhook address, Home Assistant's secret, an issued nonce, a real signing key, an Apple ID or a real profile's contents; the contracts' public vectors (C12 S1 in Task 1, C7.5 in Task 12) stay verbatim.
 
 ## Review Focus
 
 1. **The live discussion store migrated while the bridge still runs pre-R2 code.** R2's `ALTER TABLE` adds four columns, and the old `receive()` inserts nine positional values, so a Discord thread reply would fail to save. Expected: no process runs R2's `connect()` on the live store before the bridge and the heartbeat run R2; the hand-off states that order. Test: `test_pre_r2_positional_insert_fails_on_a_migrated_store` in Task 3, beside `test_receive_names_its_columns_on_a_migrated_store`.
-2. **A provisioning profile's expiry read in hera's local zone.** `plistlib` returns `ExpirationDate` as a naive UTC datetime; comparing it with a naive local `now` moves the 6-day floor by hera's offset (8 hours in November). Expected: a profile with 5 days 17 hours left is refused under `TZ=America/Los_Angeles`. Tests: `test_profile_expiry_is_utc` in Task 9 and `test_floor_holds_in_hera_zone` in Task 10.
+2. **A provisioning profile's expiry read in hera's local zone.** `plistlib` returns `ExpirationDate` as a naive UTC datetime; comparing it with a naive local `now` moves the 6-day floor by hera's offset (8 hours in November). Expected: a profile with 5 days 20 hours left is refused under `TZ=America/Los_Angeles`. Tests: `test_profile_expiry_is_utc` in Task 9 and `test_floor_holds_in_hera_zone` in Task 10.
 3. **A refresh request written while a run is building.** launchd runs one instance of a job, so a `WatchPaths` event during a run can be lost until the next night, and the app asked because 3 days or fewer remain. Expected: the run re-reads `request.json` before it exits and handles a request that arrived meanwhile. Test: `test_request_arriving_during_a_run_is_handled_in_that_run` in Task 10.
 4. **A label the pane wrapped, or one the sanitizer masked.** The pane shows only a wrapped label's first line, and a masked credential changes the label John read. Expected: the wrapped first line matches its full label; a masked label is refused before any key. Test: `test_label_rule` and `test_masked_label_is_refused_before_the_claim` in Task 1.
 5. **A Home Assistant field with a trailing newline.** Jinja's `regex_match` is Python's `re.match`, where `$` also matches before a final newline, so `^[0-9a-f]{16}$` would pass `"2805c8d5d9dfcc11\n"`. Expected: refused, like uppercase hex and an `agentinbox://` link with a query. Test: `test_patterns_refuse_a_final_newline` in Task 12; the package's patterns end in `\Z`.
@@ -55,6 +55,7 @@
 | conductor worktree | `director/test_app_answers.py` (new) | R1's tests, a real pane on a dedicated socket included | 1, 2 |
 | conductor worktree | `director/direct_threads.py` | R2: the four columns, `submit`, the conditional claim, the prompt, waits, holds, the quiet `outcome()`, readiness by substate, `main` | 3, 4, 5 |
 | conductor worktree | `director/test_app_turns.py` (new) | R2's tests | 3, 4, 5 |
+| conductor worktree | `director/test_direct_threads.py` | its one positional insert into `turns` (`:577`) names its columns | 3 |
 | conductor worktree | `director/DISCORD-QNA.md`, `docs/DIRECT-THREADS.md` | the director's own record of R1 and R2 | 2, 5 |
 | agent-mail worktree | `steward/CLAUDE.md`, `WORKER.md`, `README.md` | S2's line, S3's label, the version line and `text_version` | 6, 7, 8 |
 | agent-mail worktree | `steward/steward-signals` | the pinned sentences and their regressions | 6, 7, 8 |
@@ -74,27 +75,30 @@ Cross-plan seams, which the gateway's and the app's plans must meet: the app's c
 ### Task 1: R1, the app answer path (`answer_app`)
 
 **Files:**
-- Modify: `director/discord_qna.py:705-801` (move `:752-793` unchanged into `_submit`, which `answer()` calls), and add `APP_MESSAGE`, `normalize_label`, `labels_match` and `answer_app` after `answer()`
+- Modify: `director/discord_qna.py:705-801` (move `:752-793` unchanged into `_submit`, which `answer()` calls), and add `APP_MESSAGE`, `signature_ok`, `normalize_label`, `labels_match` and `answer_app` after `answer()`
 - Create: `director/test_app_answers.py`
 
 **Interfaces:**
-- Consumes (5c7dd70): `connect(path=None)` `:82-100`; `Live` `:439-493` (`validate()` raises `ValueError` or `RuntimeError`); `read_live(live, question, tool, text=None, draft=None)` `:496-521`; `CUSTOM_CHOICE` `:21-22`; `wait_for_advance` `:647-671` and `recorded_response` `:674-679`, through `_submit`. Test fixtures `MENU` (options `1 Strict (Recommended)`, `2 Permissive`, `3 Type something.`, `4 Chat about this`) and `FakeLive` from `director/test_discord_qna.py:20-33, 179-206`.
+- Consumes (9ee41da, where `discord_qna.py` and `test_discord_qna.py` are as at 5c7dd70): `connect(path=None)` `:82-100`; `Live` `:439-493` (`validate()` raises `ValueError` or `RuntimeError`); `read_live(live, question, tool, text=None, draft=None)` `:496-521`; `CUSTOM_CHOICE` `:21-22`; `wait_for_advance` `:647-671` and `recorded_response` `:674-679`, through `_submit`. Test fixtures `MENU` (options `1 Strict (Recommended)`, `2 Permissive`, `3 Type something.`, `4 Chat about this`) and `FakeLive` from `director/test_discord_qna.py:20-33, 179-206`.
 - Produces:
   - `APP_MESSAGE: re.Pattern`, R1's `message` pattern of the Global Constraints.
+  - `signature_ok(event: dict) -> bool`: true when `event["message"]` fullmatches `APP_MESSAGE` and `event["signature"]` has exactly its shape for that message (Step 3, step 1), at most 4,096 bytes as `json.dumps` writes it; false for any other value, never raising. `answer_app`'s step 1 calls it, and `app_main` (Task 2) logs by it.
   - `_submit(db: sqlite3.Connection, live: Live, row: sqlite3.Row, snapshot: dict, current: dict, choice: int, label: str) -> tuple[str, str, bool]` returning `(status, response, enter_sent)`: lines `:752-793` moved verbatim.
   - `normalize_label(label: str) -> str` and `labels_match(snapshot_label: str, expected_label: str) -> bool`, the label rule of the Global Constraints.
   - `answer_app(event: dict, db: sqlite3.Connection | None = None, live_factory=Live) -> dict`, returning C8.2's stdout object. It never calls `notify_discord.settings()`.
 
-- [ ] **Step 0: Make the worktree and take the baseline**
+- [ ] **Step 0: Check the worktree and take the baseline**
+
+The worktree already exists: the branch `work/agent-inbox-r1-r2` at 9ee41da. Build on it, never on 5c7dd70, and make no new worktree or branch.
 
 ```bash
-git -C /Users/johnw/.local/share/agent-deck/conductor worktree add -b work/agent-inbox-r1-r2 /Users/johnw/Products/agent-inbox-director-changes main
+git -C /Users/johnw/Products/agent-inbox-director-changes rev-parse --abbrev-ref HEAD
 git -C /Users/johnw/Products/agent-inbox-director-changes rev-parse HEAD
-git -C /Users/johnw/Products/agent-inbox-director-changes diff --stat 5c7dd70579944159c140abf02bf4e6a3dbaa33d7 HEAD -- director/discord_qna.py director/direct_threads.py director/test_discord_qna.py director/test_direct_threads.py director/DISCORD-QNA.md docs/DIRECT-THREADS.md
+git -C /Users/johnw/Products/agent-inbox-director-changes status --short
 cd /Users/johnw/Products/agent-inbox-director-changes/director && /Users/johnw/.local/share/agent-deck/conductor/venv/bin/python3 -m unittest test_discord_qna test_direct_threads test_thread_transcript test_monitor_sessions 2>&1 | tail -3
 ```
 
-Expected: the diff prints nothing (if the director has moved `main` past 5c7dd70 and it prints changes, re-find each line cited in Tasks 1 to 5 by the code it quotes, and name the base in each commit body); the tests end `OK`. Record `Ran N tests`: every later run keeps those N passing.
+Expected: `work/agent-inbox-r1-r2`, then `9ee41daed1376bc13cb6f07817c4861261dd9606`, then an empty status (anything else is reported to the coordinator before any edit); the tests end `OK`. Every line Tasks 1 to 5 cite in the conductor's files is at 9ee41da. Record `Ran N tests`: every later run keeps those N passing.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -300,7 +304,7 @@ Expected: FAIL, `AttributeError: module 'discord_qna' has no attribute 'answer_a
 
 Move `:752-793` verbatim into `_submit(db, live, row, snapshot, current, choice, label) -> tuple[str, str, bool]`, returning `(status, response, enter_sent)`; `answer()` keeps `:794-797` around the call, so its behaviour and its tests are unchanged. `answer_app` runs C8.2's order, stopping at the first refusal, and every refusal returns the full stdout object with `status: "refused"`:
 
-1. Shapes (Global Constraints), every pattern applied with `re.fullmatch`, since `$` also matches before a final newline (`"2\n"` is refused): `principal == "app"`; the five fields; `signature` is exactly `{keyid, signature_input, signature, content_digest}` (strings, `keyid == "<device>.sig"` for the message's device) when `message` is `app:<device>:…`, and exactly `{ha_nonce_sha256 (64 hex), ha_user_id (string), ha_source}` with `ha_source` equal to the message's `iphone` or `watch` when `message` is `app:ha:…`. Else `bad_request`. No database is opened before this step passes.
+1. Shapes (Global Constraints), every pattern applied with `re.fullmatch`, since `$` also matches before a final newline (`"2\n"` is refused): `principal == "app"`; the five fields, `message` and `signature` through `signature_ok(event)`: `signature` is exactly `{keyid, signature_input, signature, content_digest}` (strings, `keyid == "<device>.sig"` for the message's device) when `message` is `app:<device>:…`, and exactly `{ha_nonce_sha256 (64 hex), ha_user_id (string), ha_source}` with `ha_source` equal to the message's `iphone` or `watch` when `message` is `app:ha:…`, at most 4,096 bytes as `json.dumps` writes it. Else `bad_request`. No database is opened before this step passes.
 2. `SELECT * FROM questions WHERE id=?`, with no join on `messages` (as `:711-712`). None: `not_found`.
 3. `row["reply"] == message`: return the stored outcome with `replayed: true` and touch nothing: `recorded`, `awaiting_confirmation` and `unconfirmed` as themselves; `submitting` as `submitting` with reason `in_flight`; any other status as `refused`, `not_pending`. `response` is the row's `result`; `enter_sent` is the `submissions` row's `enter_sent` as a bool, or `false`.
 4. `publishing`: `refused`, `publishing`, nothing written.
@@ -334,8 +338,8 @@ git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(dis
 - Modify: `director/DISCORD-QNA.md` (a closing section)
 
 **Interfaces:**
-- Consumes: `answer_app` (Task 1); `answer` and `sync_statuses` `:614-632`, as today.
-- Produces: `TASK_LOG: Path = ROOT / "task-log.md"`, which the gateway's launcher repoints (C8.7); `app_main(event: dict) -> dict`, which calls `answer_app`, turns any exception into `status: "error"`, `reason: "routing_failed"`, writes the task-log line and runs `sync_statuses()` (its failure ignored, as today); `main()` prints `app_main`'s result for any event that holds the key `principal`, and runs today's path unchanged for every other event.
+- Consumes: `answer_app` and `signature_ok` (Task 1); `answer` and `sync_statuses` `:614-632`, as today.
+- Produces: `TASK_LOG: Path = ROOT / "task-log.md"`, which the gateway's launcher repoints (C8.7); `app_main(event: dict) -> dict`, which calls `answer_app`, turns any exception into `status: "error"`, `reason: "routing_failed"`, writes the task-log line (its `signature` `event["signature"]` when `signature_ok(event)` is true, else `null`, whatever the status, `routing_failed` included) and runs `sync_statuses()` (its failure ignored, as today); `main()` prints `app_main`'s result for any event that holds the key `principal`, and runs today's path unchanged for every other event.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -384,12 +388,18 @@ class AppMainTests(unittest.TestCase):
             result = self.run_main(self.event)
         self.assertEqual((result["handled"], result["status"], result["reason"], result["question_id"]),
                          (True, "error", "routing_failed", QID))
-        self.assertEqual(self.logged()["status"], "error")
+        self.assertEqual((self.logged()["status"], self.logged()["signature"]), ("error", SIGNATURE))
 
     def test_a_malformed_signature_is_logged_as_null(self):
         result = self.run_main({**self.event, "signature": {"junk": "x" * 5000}})
         self.assertEqual(result["reason"], "bad_request")
         self.assertIsNone(self.logged()["signature"])
+
+    def test_a_well_formed_signature_is_logged_whatever_the_status(self):
+        # Ruling PD-4: the line follows signature_ok, not the refusal's reason.
+        result = self.run_main({**self.event, "text": "0"})
+        self.assertEqual(result["reason"], "bad_request")
+        self.assertEqual(self.logged()["signature"], SIGNATURE)
 
     def test_discord_events_keep_todays_path_and_log_line(self):
         with patch.object(qna, "answer", return_value={"handled": True, "response": "Recorded"}) as discord_answer:
@@ -427,7 +437,7 @@ Expected: FAIL: `AttributeError: <module 'discord_qna' …> does not have the at
 - [ ] **Step 3: Implement `TASK_LOG`, `app_main`, `main()` and the reset**
 
 - `TASK_LOG = ROOT / "task-log.md"` beside `DB`; `main()`'s Discord branch writes through it (`:811`), unchanged otherwise.
-- `app_main(event) -> dict`: the routing failure's object is C8.2's, with `question_id` the event's when it is a string, `row_status`, `winner` `null`, `replayed` and `enter_sent` `false`, `response` today's `"Question routing failed safely. No automatic retry; check the session locally."`. The task-log line is the Global Constraints' form; its `signature` is the event's when step 1 of Task 1 accepted it, else `null`; its `status` is the result's.
+- `app_main(event) -> dict`: the routing failure's object is C8.2's, with `question_id` the event's when it is a string, `row_status`, `winner` `null`, `replayed` and `enter_sent` `false`, `response` today's `"Question routing failed safely. No automatic retry; check the session locally."`. The task-log line is the Global Constraints' form; its `signature` is `event["signature"]` when `signature_ok(event)` (Task 1) is true, else `null`, whatever the status, `routing_failed` included; its `status` is the result's.
 - `main()`: `if "principal" in event: print(json.dumps(app_main(event))); return`, before today's code.
 - `publish()` `:590`: `UPDATE questions SET status='pending' WHERE id=? AND status='publishing'`; a row that has left `publishing` is done, and the function returns its receipt as before.
 
@@ -446,19 +456,21 @@ Append a section `## Agent inbox answers (R1)` of one paragraph per point: an ev
 git -C /Users/johnw/Products/agent-inbox-director-changes add director/discord_qna.py director/test_app_answers.py director/DISCORD-QNA.md
 git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(discord): R1 command line, task-log principal and conditional publish reset"
 git -C /Users/johnw/Products/agent-inbox-director-changes reset --soft "$(git -C /Users/johnw/Products/agent-inbox-director-changes merge-base HEAD main)"
-git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(discord): R1, answer router cards from the agent inbox gateway" -m "discord_qna.answer takes principal app (contracts C8.2): the row by question_id, no Discord author or channel check, expected_label refused before the claim, never publishing, reply app:<device>:<path>:<answer_id> or app:ha:<iphone|watch>:<answer_id>, replay returns the stored outcome, {status, reason} for every outcome, the signature material in task-log.md through TASK_LOG. publish() resets only a row still publishing. The key path is the Discord path's, moved into _submit unchanged."
+git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(discord): R1, answer router cards from the agent inbox gateway" -m "discord_qna.answer takes principal app (contracts C8.2): the row by question_id, no Discord author or channel check, expected_label refused before the claim, never publishing, reply app:<device>:<path>:<answer_id> or app:ha:<iphone|watch>:<answer_id>, replay returns the stored outcome, {status, reason} for every outcome, the signature material in task-log.md through TASK_LOG. publish() resets only a row still publishing. The key path is the Discord path's, moved into _submit unchanged." -m "Lines re-found at 9ee41da, not 5c7dd70."
 git -C /Users/johnw/Products/agent-inbox-director-changes log --oneline main..HEAD
 ```
 
 Expected: the log prints exactly one commit.
+
 ### Task 3: R2, the turn row's four columns and `direct_threads.submit`
 
 **Files:**
-- Modify: `director/direct_threads.py:22-41` (`connect()` migrates), `:299-311` (`receive()` names its columns), and add `APP_EVENT`, `is_app_event`, `_turn_columns`, `migrate`, `submit`, `submit_main`, `main` and a `__main__` guard
+- Modify: `director/direct_threads.py:23-42` (`connect()` migrates), `:300-312` (`receive()` names its columns), and add `APP_EVENT`, `is_app_event`, `_turn_columns`, `migrate`, `submit`, `submit_main`, `main` and a `__main__` guard
+- Modify: `director/test_direct_threads.py:577` (its nine-value insert into `turns` names its columns)
 - Create: `director/test_app_turns.py`
 
 **Interfaces:**
-- Consumes (5c7dd70): `connect()` `:22-41`, `save(where, identity, body, source_key, *, request_key=None)` `:163-183` (24-hex discussion ids, `:166`), `receive(event)` `:299-311`, `change(event, **values)` `:314-316`; `DB` `:18`, which tests patch as `test_direct_threads.py:24` does.
+- Consumes (9ee41da): `connect()` `:23-42`, `save(where, identity, body, source_key, *, request_key=None)` `:164-184` (24-hex discussion ids, `:167`; `request_key` binds the discussion's native request in `request_owners`, `:182-183`, without which the worker sends nothing, `:412-414`), `receive(event)` `:300-312`, `change(event, **values)` `:315-317`; `DB` `:19`, which tests patch as `test_direct_threads.py:24` does.
 - Produces:
   - `TURN_COLUMNS = (("wait", "TEXT"), ("wait_at", "REAL"), ("sent_at", "REAL"), ("hold", "TEXT"))`.
   - `_turn_columns(db: sqlite3.Connection) -> set[str]` (from `PRAGMA table_info(turns)`) and `migrate(db: sqlite3.Connection) -> None`, which `connect()` calls after its `executescript`: `ALTER TABLE turns ADD COLUMN <name> <type>` for each missing column, ignoring the `duplicate column name` error another process's migration causes.
@@ -497,7 +509,7 @@ ADDED = {"wait", "wait_at", "sent_at", "hold"}
 
 
 class StoreCase(unittest.TestCase):
-    """A discussion store under ~/Products with one active discussion in thread 200."""
+    """A discussion store under ~/Products with one active discussion in thread 200, bound to its native request."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(dir=Path.home() / "Products")
         self.addCleanup(self.tmp.cleanup)
@@ -506,7 +518,8 @@ class StoreCase(unittest.TestCase):
         self.enterContext(patch.object(t.discord, "settings",
                                        return_value={"channel_id": "100", "user_id": "42", "guild_id": "123"}))
         self.identity = {"session": "exact-1", "tool": "claude"}
-        self.key = t.save("local/test", self.identity, "Describe the desired flow?", "question-1")
+        self.key = t.save("local/test", self.identity, "Describe the desired flow?", "question-1",
+                          request_key="native:original")
         self.set_discussion(state="active", thread="200")
 
     def set_discussion(self, **values):
@@ -617,17 +630,24 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-`direct_threads.py` does not import `sys` today (`:2-12`); Task 3 adds `import sys`, which the tests patch.
+`direct_threads.py` does not import `sys` today (`:2-13`); Task 3 adds `import sys`, which the tests patch.
+
+`director/test_direct_threads.py:577-578`, in `test_followup_proof_and_prompt_bind_the_latest_completed_turn`, is the one positional insert into `turns` in the director's tests, as `receive()`'s at `direct_threads.py:310-311` (Step 3) is in its code; at 9ee41da nothing else inserts into `turns` (`bridge.py` calls `tick()` and `receive()`; `monitor_sessions.py` calls `register()`, `publish()`, `post()`, `transcript()`, `identity_for()` and `imperative_request()`, none of which inserts a turn). Each would fail on a migrated store (Review Focus 1), so this one names its columns, its values unchanged:
+
+```python
+            db.execute('INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, result) VALUES (?,?,?,?,?,?,?,?,?)',
+                       ('299',self.key,'prior answer','prior prompt','done','{}','{}',0,'Narration.\n\nFollow-up context?'))
+```
 
 - [ ] **Step 2: Run the tests and see them fail**
 
 Run: `cd /Users/johnw/Products/agent-inbox-director-changes/director && /Users/johnw/.local/share/agent-deck/conductor/venv/bin/python3 -m unittest test_app_turns -v 2>&1 | tail -5`
-Expected: FAIL: `test_connect_adds_the_four_columns_once` finds 9 columns; the others fail with `AttributeError: module 'direct_threads' has no attribute 'submit'`.
+Expected: FAIL, `Ran 11 tests`. Failures: `test_connect_adds_the_four_columns_once` (`Lists differ: [] != ['wait', 'wait_at', 'sent_at', 'hold']`: the store keeps its 9 columns), `test_pre_r2_store_is_migrated_and_still_receives` (`False is not true`) and `test_pre_r2_positional_insert_fails_on_a_migrated_store` (`OperationalError not raised`). Errors: `test_receive_names_its_columns_on_a_migrated_store` (`KeyError: 'wait'`), `test_migration_tolerates_a_concurrent_migrator` (`AttributeError: … does not have the attribute '_turn_columns'`), `test_submit_main_reads_one_json_object` and `test_command_line_entry` (`AttributeError: module 'direct_threads' has no attribute 'sys'`), and the four `submit` tests (`AttributeError: module 'direct_threads' has no attribute 'submit'`).
 
 - [ ] **Step 3: Implement the columns, the named insert and `submit`**
 
 - `connect()` calls `migrate(db)` after its `executescript`; `migrate` adds each of `TURN_COLUMNS` missing from `_turn_columns(db)`, and swallows only `sqlite3.OperationalError` whose message contains `duplicate column name`.
-- `receive()` `:309-310`: `INSERT OR IGNORE INTO turns (event, discussion, body, prompt, state, baseline, send, created, result) VALUES (?, ?, ?, NULL, 'received', NULL, NULL, ?, NULL)`.
+- `receive()` `:310-311`: `INSERT OR IGNORE INTO turns (event, discussion, body, prompt, state, baseline, send, created, result) VALUES (?, ?, ?, NULL, 'received', NULL, NULL, ?, NULL)`.
 - `submit`, in this order, each pattern with `re.fullmatch`: `event_id` and `discussion_id` shapes, else `bad_request`; `body` a string, `body.strip()` empty → `empty_body`, `len(body) > 4000` → `body_too_long`; the discussion by id, none → `unknown_discussion`, state not `active` or `opening` → `discussion_inactive`; then the named `INSERT OR IGNORE` above with `time.time()`; when it changed no row, the existing row with the same `discussion` and `body` is `duplicate` (its `state`), anything else `event_conflict`. A refusal's `state` is `null`.
 
 - [ ] **Step 4: Run every suite**
@@ -638,20 +658,20 @@ Expected: `OK`.
 - [ ] **Step 5: Commit**
 
 ```bash
-git -C /Users/johnw/Products/agent-inbox-director-changes add director/direct_threads.py director/test_app_turns.py
+git -C /Users/johnw/Products/agent-inbox-director-changes add director/direct_threads.py director/test_app_turns.py director/test_direct_threads.py
 git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(discord): R2 turn columns and direct_threads.submit for agent inbox turns"
 ```
 
 ### Task 4: R2, the worker: conditional claim, the surface's prompt, waits on the row, hold kinds and the clocks
 
 **Files:**
-- Modify: `director/direct_threads.py:333-350` (`tick()` records the hold kind), `:353-406` (`_advance`)
+- Modify: `director/direct_threads.py:344-368` (`tick()` records the hold kind and holds an app turn at once), `:371-393` (`reconcile()` clears the wait, `completion_deadline()` records the hold and holds an app turn at once), `:396-505` (`_advance`)
 - Modify: `director/test_app_turns.py` (class `WorkerTests`)
 
 **Interfaces:**
-- Consumes: `is_app_event`, the four columns (Task 3); `source_cli` `:52-55`, `transcript` `:58-66`, `q.Live`, `q.plain_editor`, as today.
+- Consumes: `is_app_event`, the four columns (Task 3); `source_cli` `:53-56`, `transcript` `:59-67` (its `reply` proof is `unsent`, `pending`, or `accepted` for `reconcile`), `queue_notice` `:334-341`, `reconcile` `:371-381`, `completion_deadline` `:384-393`, `q.Live`, `q.plain_editor`, as today.
 - Produces:
-  - `PROMPT_LEAD = {"discord": "John replied in the dedicated Discord discussion for this session.", "app": "John replied in the agent inbox for this session."}` and `prompt_for(discussion: sqlite3.Row, row: sqlite3.Row) -> str`.
+  - `PROMPT_LEAD = {"discord": "John replied in the dedicated Discord discussion for this session.", "app": "John replied in the agent inbox for this session."}` and `prompt_for(row: sqlite3.Row, context: str) -> str`, `context` being today's (`:411`: the latest completed turn's result, else the discussion's context): for a Discord event today's prompt (`:415-418`), `PROMPT_LEAD["discord"] + "\nDiscord reply received at " + <the ISO time of created> + "\n\nQuestion/context:\n" + context + "\n\nJohn:\n" + body`; for an app event C8.4's form, `PROMPT_LEAD["app"] + "\n\nQuestion/context:\n" + context + "\n\nJohn:\n" + body`, which has no receipt line.
   - `record_wait(event: str, reason: str) -> None`: `change(event, wait=reason, wait_at=time.time())`.
   - `claim(event: str, baseline: dict, prompt: str) -> bool`: `UPDATE turns SET state='submitting', baseline=?, prompt=?, wait=NULL WHERE event=? AND state='received'`; true only when one row changed.
   - `turn_state(event: str) -> str | None` and `hold_kind(started: str, current: str | None) -> str`.
@@ -661,12 +681,15 @@ git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(dis
 Append to `director/test_app_turns.py`, before the `__main__` guard:
 
 ```python
+UNSENT = {"outcome": "unsent", "accepted": False, "state": {"cursor": 1}}  # the native proof that the answer is not yet in the session
+
+
 class WorkerCase(StoreCase):
     def setUp(self):
         super().setUp()
         self.live = self.enterContext(patch.object(t.q, "Live"))
         self.cli = self.enterContext(patch.object(t, "cli"))
-        self.transcript = self.enterContext(patch.object(t, "transcript", return_value={"state": {"cursor": 1}}))
+        self.transcript = self.enterContext(patch.object(t, "transcript", return_value=UNSENT))
         self.editor = self.enterContext(patch.object(t.q, "plain_editor", return_value=[]))
 
     def submit(self, body="Append speed most.", event=EVENT, created=None):
@@ -696,15 +719,15 @@ class WorkerTests(WorkerCase):
         self.cli.side_effect = [{"status": "waiting"}, {"success": True, "submitted": True}]
         t.tick()
         self.assertTrue(self.cli.call_args.args[1].startswith(
-            "John replied in the dedicated Discord discussion for this session.\n\nQuestion/context:\n"))
+            "John replied in the dedicated Discord discussion for this session.\nDiscord reply received at "))
 
     def test_claim_is_conditional(self):
         self.submit()
         self.cli.side_effect = [{"status": "waiting"}]
-        def snapshot(identity, request):  # a second worker claims the turn first
+        def proof(identity, request):  # a second worker claims the turn first
             t.change(EVENT, state="submitting")
-            return {"state": {"cursor": 1}}
-        self.transcript.side_effect = snapshot
+            return UNSENT
+        self.transcript.side_effect = proof
         t.tick()
         self.assertEqual(self.cli.call_count, 1)  # session show only: nothing sent
         self.assertEqual(self.turn()["state"], "submitting")
@@ -724,27 +747,54 @@ class WorkerTests(WorkerCase):
                 self.editor.return_value = editor
                 t.tick()
                 self.assertEqual((self.turn()["state"], self.turn()["wait"]), ("received", reason))
+        self.transcript.return_value = {"outcome": "pending", "accepted": False, "state": {"cursor": 1}}
+        t.tick()  # the session has not finished the turn that asked: it is still working
+        self.assertEqual((self.turn()["state"], self.turn()["wait"]), ("received", "queue-source"))
+
+    def test_an_answer_already_in_the_session_clears_its_wait(self):
+        self.submit()
+        self.cli.return_value = {"status": "running", "substate": "running"}
+        t.tick()  # the session is working: the turn waits
+        self.assertEqual(self.turn()["wait"], "queue-source")
+        self.transcript.return_value = {"outcome": "pending", "accepted": True, "request_id": "native:manual",
+                                        "prompt": "Append speed most.", "state": {"cursor": 2}, "content": ""}
+        t.tick()  # the native transcript shows the answer accepted meanwhile: reconciled, never sent
+        self.assertEqual((self.turn()["state"], self.turn()["wait"]), ("waiting", None))
+        self.assertEqual(self.cli.call_count, 1)  # session show only
 
     def test_app_turn_outlives_thirty_minutes_and_a_discord_turn_does_not(self):
-        self.submit(created=time.time() - 7200)
+        t.receive({"author": "42", "channel": "200", "message": "299", "text": "Earlier"})
+        t.change("299", state="waiting", baseline="{}", prompt="earlier", created=time.time() - 7400, sent_at=time.time())
         t.receive({"author": "42", "channel": "200", "message": "300", "text": "My answer"})
         t.change("300", created=time.time() - 7300)
+        self.submit(created=time.time() - 7200)
+        t.tick()  # both wait behind 299: the Discord turn expires, the app turn waits on
+        self.assertEqual((self.turn("300")["hold"], self.turn("300")["body"]), ("not-sent", "My answer"))
+        self.assertEqual((self.turn()["state"], self.turn()["wait"]), ("received", "queue-prior"))
+        t.change("299", state="done")
         self.cli.return_value = {"status": "running", "substate": "running"}
-        t.tick()
-        self.assertEqual((self.turn("300")["state"], self.turn("300")["hold"], self.turn("300")["body"]),
-                         ("held", "not-sent", "My answer"))
-        t.tick()
+        t.tick()  # nothing before it now, and the second expiry skips it too
+        self.assertEqual(self.turn("300")["state"], "held")
         self.assertEqual((self.turn()["state"], self.turn()["hold"], self.turn()["wait"]), ("received", None, "queue-source"))
 
     def test_completion_hour_counts_from_sent_at(self):
         self.submit(created=time.time() - 7200)
-        t.change(EVENT, state="waiting", baseline="{}", prompt="p", sent_at=time.time() - 600)
+        t.change(EVENT, state="waiting", baseline="{}", prompt="p", send=json.dumps({"submitted": True}),
+                 sent_at=time.time() - 600)
         self.transcript.return_value = {"outcome": "pending", "state": {}}
         t.tick()
         self.assertEqual(self.turn()["state"], "waiting")
         t.change(EVENT, sent_at=time.time() - 3700)
-        t.tick()
+        t.tick()  # past the hour: an app turn is held at once, never left in notice
         self.assertEqual((self.turn()["state"], self.turn()["hold"]), ("held", "no-reply"))
+
+    def test_an_unconfirmed_send_past_the_hour_is_uncertain(self):
+        self.submit()
+        t.change(EVENT, state="waiting", baseline="{}", prompt="p",
+                 send=json.dumps({"submitted": False, "confirmation": "unknown"}), sent_at=time.time() - 3700)
+        self.transcript.return_value = {"outcome": "pending", "state": {}}
+        t.tick()  # held at once: the send was never confirmed
+        self.assertEqual((self.turn()["state"], self.turn()["hold"]), ("held", "uncertain"))
 
     def held_after(self, arrange=lambda: None):
         """Submit an app turn, arrange its failure, tick once, and return its hold; its text is always kept."""
@@ -786,17 +836,18 @@ class WorkerTests(WorkerCase):
 - [ ] **Step 2: Run the tests and see them fail**
 
 Run: `cd /Users/johnw/Products/agent-inbox-director-changes/director && /Users/johnw/.local/share/agent-deck/conductor/venv/bin/python3 -m unittest test_app_turns.WorkerTests -v 2>&1 | tail -5`
-Expected: FAIL: the prompt begins `John replied in the dedicated Discord discussion`; `wait` stays `None`; the two-hour app turn is held; `AttributeError: … 'hold_kind'`.
+Expected: FAIL. Failures: `test_app_prompt_names_the_inbox` (the prompt begins `John replied in the dedicated Discord discussion for this session.\nDiscord reply received at`), `test_claim_is_conditional` (`2 != 1`: the unconditional claim sends), `test_wait_reasons_are_recorded_on_the_row` (`None != 'queue-prior'`), `test_an_answer_already_in_the_session_clears_its_wait` (`None != 'queue-source'`), `test_app_turn_outlives_thirty_minutes_and_a_discord_turn_does_not` (`(None, 'My answer') != ('not-sent', 'My answer')`: the expired Discord turn has no hold), `test_completion_hour_counts_from_sent_at` (`'notice' != 'waiting'`: the hour counts from `created`), `test_an_unconfirmed_send_past_the_hour_is_uncertain` (`('waiting', None) != ('held', 'uncertain')`) and the five `held_after` tests (their `hold` is `None`). Error: `test_hold_kind` (`AttributeError: module 'direct_threads' has no attribute 'hold_kind'`). `test_discord_prompt_keeps_its_first_line` passes.
 
 - [ ] **Step 3: Implement the worker's changes in `director/direct_threads.py`**
 
-- `:358-361`: `record_wait(event, "queue-prior")` before today's 60-second note and `return`; likewise `queue-source` at `:368-370` and `queue-editor` at `:375-377`.
-- `:362-363`: the 1,800-second expiry runs only `if not is_app_event(event)`.
-- `:379`: `prompt = prompt_for(discussion, row)`: `PROMPT_LEAD["app" if is_app_event(row["event"]) else "discord"] + "\n\nQuestion/context:\n" + discussion["context"] + "\n\nJohn:\n" + row["body"]`.
-- `:381`: `if not claim(event, baseline, prompt): return`. Nothing is sent unless the claim changed exactly one row.
-- `:386`: `change(event, state='waiting', send=json.dumps(sent), sent_at=time.time())`.
-- `:405`: `if time.time() - (row['sent_at'] or row['created']) > 3600:`.
-- `tick()` `:347-348`: `change(row['event'], state='held', result=str(exc)[:500], hold=hold_kind(row['state'], turn_state(row['event'])), wait=None)`.
+- `:403-409` (an earlier turn unfinished): `record_wait(event, "queue-prior")` before today's 60-second note and `return`; likewise `queue-source` at `:435-438` and `queue-editor` at `:442-445`; and `queue-source` where the proof is still `pending` (`:427-430`, `:452-453`): the session has not finished the turn that asked, so it is working, and C8.4's three reasons have no other for it.
+- `:404-406` and `:424-426`: each 1,800-second expiry runs only `if not is_app_event(event)`, and its `change(event, state='notice', …)` adds `hold='not-sent', wait=None`.
+- `:415-418`: `prompt = prompt_for(row, context)`, as the Interfaces give it: today's text for a Discord event, C8.4's form for an app event.
+- `:457`: `if not claim(event, baseline, prompt): return`. Nothing is sent unless the claim changed exactly one row.
+- `:463`: `change(event, state='waiting', send=json.dumps({**sent, 'director_started_at': started}), sent_at=time.time())`.
+- `:475`: `elapsed = time.time() - (row['sent_at'] or sent.get('director_started_at', row['created']))`.
+- `reconcile()` `:378-380` adds `wait=None`; `completion_deadline()` `:391-393` adds `hold='no-reply'` when `accepted`, else `hold='uncertain'` (the send never confirmed), and `wait=None`, and writes `state='held' if is_app_event(row['event']) else 'notice'`.
+- `tick()` `:363`: `change(row['event'], state='held' if is_app_event(row['event']) else 'notice', result=body, hold=hold_kind(row['state'], turn_state(row['event'])), wait=None)`; `:365-366` stay as they are. A Discord turn reaches `held` as today (`:366`, or the `notice` branch `:498-502` once its notice posts); an app turn has no notice to post, so it is held at once and never enters `notice`, a state C8.3 does not list. Every held turn carries its hold kind.
 
 `hold_kind` is this table, in order:
 
@@ -812,7 +863,7 @@ def hold_kind(started, current):
 - [ ] **Step 4: Run every suite**
 
 Run: `cd /Users/johnw/Products/agent-inbox-director-changes/director && /Users/johnw/.local/share/agent-deck/conductor/venv/bin/python3 -m unittest test_app_turns test_direct_threads test_app_answers test_discord_qna test_thread_transcript test_monitor_sessions 2>&1 | tail -3`
-Expected: `OK`; every test of `test_direct_threads.py` passes unchanged (a Discord turn's expiry, error post and hold are today's, now with `hold` set).
+Expected: `OK`; every test of `test_direct_threads.py` passes with no change but Task 3's named insert at `:577` (a Discord turn's expiry, notice, error post and hold are today's, now with `hold` set).
 
 - [ ] **Step 5: Commit**
 
@@ -824,16 +875,16 @@ git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(dis
 ### Task 5: R2, app turns off Discord, readiness by substate; R2's record, fold and hand-off
 
 **Files:**
-- Modify: `director/direct_threads.py:319-331` (`outcome()`), `:366-370` (readiness)
+- Modify: `director/direct_threads.py:320-331` (`outcome()`), `:434-438` (readiness), `:498-502` (the `notice` branch)
 - Modify: `director/test_app_turns.py` (classes `QuietTests`, `ReadinessTests`)
 - Modify: `docs/DIRECT-THREADS.md` (a closing paragraph)
 
 **Interfaces:**
-- Consumes: `is_app_event` (Task 3); `post(key, channel, body, mention=False)` `:228-268` (it appends its own `-# Delivery` line).
+- Consumes: `is_app_event` (Task 3); `post(key, channel, body, mention=False)` `:229-269` (it appends its own `-# Delivery` line); `queue_notice` `:334-341`, which posts through `outcome()`.
 - Produces:
   - `APP_MARKER = "Continued in the agent inbox"`.
-  - `outcome(row, discussion, body, key='outcome')`: a discussion without a thread posts nothing; for an app event, only `key == 'outcome'` posts, exactly `post(f'outcome:{row["event"]}:0', discussion['thread'], APP_MARKER)`, best effort (its failure is swallowed, with no parent-channel fallback and no mention); a Discord event in a thread posts as today.
-  - `SHELL_WORDS = ("sleep", "watch", "sh -c", "bash -c", "tail", "shell")`, `BACKGROUND_SUBSTATES = ("background-work", "watching")` (agent-mail `steward/steward-signals:149-150` at 2db6b87), `background_kind(shown: dict) -> str | None` (the rule of `steward-signals:383-403`: `"shell"`, `"tool"`, `"unknown"` or `None`) and `source_busy(shown: dict) -> bool`, which replaces `shown.get('status') == 'running'` at `:367`.
+  - `outcome(row, discussion, body, key='outcome')`: a discussion without a thread posts nothing; for an app event, only `key == 'outcome'` posts, exactly `post(f'outcome:{row["event"]}:0', discussion['thread'], APP_MARKER)`, best effort (its failure is swallowed, with no parent-channel fallback and no mention); a Discord event in a thread posts as today. `queue_notice()` (keys `queue-prior` `:408`, `queue-context` `:429`, `queue-source` `:437`, `queue-editor` `:444`, `queue-completion` `:493-496`) and `tick()`'s error post (`:365`, key `error`) reach it with other keys; the `notice` branch (`:498-502`) calls it only for a Discord event, since an app turn never enters `notice` (Task 4).
+  - `SHELL_WORDS = ("sleep", "watch", "sh -c", "bash -c", "tail", "shell")`, `BACKGROUND_SUBSTATES = ("background-work", "watching")` (agent-mail `steward/steward-signals:149-150` at 2db6b87), `background_kind(shown: dict) -> str | None` (the rule of `steward-signals:383-403`: `"shell"`, `"tool"`, `"unknown"` or `None`) and `source_busy(shown: dict) -> bool`, which replaces `shown.get('status') == 'running'` at `:435`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -862,9 +913,22 @@ class QuietTests(WorkerCase):
         self.transcript.return_value = {"outcome": "pending", "state": {}}
         t.tick()
         t.change("300", state="done")
+        t.tick()  # the native proof is pending: a Discord turn would post its queue-context note
+        self.assertEqual(self.turn()["wait"], "queue-source")
         self.live.return_value.validate.side_effect = ValueError("changed")
         t.tick()
         self.assertEqual(self.turn()["hold"], "not-sent")
+        self.post.assert_not_called()
+
+    def test_an_app_turn_past_the_hour_posts_nothing(self):
+        self.submit()
+        t.change(EVENT, state="waiting", baseline="{}", prompt="p", send=json.dumps({"submitted": True}),
+                 sent_at=time.time() - 1000)
+        self.transcript.return_value = {"outcome": "pending", "state": {}}
+        t.tick()  # past 15 minutes: a Discord turn would post its queue-completion notice
+        t.change(EVENT, sent_at=time.time() - 3700)
+        t.tick(); t.tick()  # past the hour: held at once, with no marker and no notice
+        self.assertEqual((self.turn()["state"], self.turn()["hold"]), ("held", "no-reply"))
         self.post.assert_not_called()
 
     def test_marker_failure_is_not_retried_or_redirected(self):
@@ -926,11 +990,11 @@ class ReadinessTests(WorkerCase):
 - [ ] **Step 2: Run the tests and see them fail**
 
 Run: `cd /Users/johnw/Products/agent-inbox-director-changes/director && /Users/johnw/.local/share/agent-deck/conductor/venv/bin/python3 -m unittest test_app_turns.QuietTests test_app_turns.ReadinessTests -v 2>&1 | tail -5`
-Expected: FAIL: the app outcome posts the agent's text with `-# In reply to`; the threadless discussion falls back to channel 100; `AttributeError: … 'source_busy'`.
+Expected: FAIL. Failures: `test_app_outcome_posts_only_the_marker` (`post` called with the agent's text and `-# In reply to`), `test_app_waits_and_holds_post_nothing` (`post` called for the `queue-prior` and `queue-context` notes and the error post), `test_an_app_turn_past_the_hour_posts_nothing` (`post` called for the `queue-completion` notice), `test_threadless_discussion_posts_nothing` (`post` called with channel `None`), `test_marker_failure_is_not_retried_or_redirected` (`'ready' != 'done'`: the failed post falls back to channel 100 and is retried) and `test_a_doorbell_does_not_hold_a_turn` (`'received' != 'waiting'`). Error: `test_source_busy_by_substate` (`AttributeError: module 'direct_threads' has no attribute 'source_busy'`). `test_discord_turns_keep_todays_posts` passes.
 
 - [ ] **Step 3: Implement the quiet `outcome()` and readiness**
 
-`outcome()` returns before anything else when `not discussion['thread']`, and handles an app event as the Interfaces say; the Discord branch is today's `:320-330`. `tick()`'s error post `:346` goes through `outcome()`, so it posts nothing for an app turn or a threadless discussion. At `:367`, `if source_busy(shown):`. `source_busy` is:
+`outcome()` returns before anything else when `not discussion['thread']`, and handles an app event as the Interfaces say; the Discord branch is today's `:321-331`. `tick()`'s error post `:365` and `queue_notice()` `:334-341` go through `outcome()`, so they post nothing for an app turn or a threadless discussion. The `notice` branch `:498-502` calls `outcome()` only `if not is_app_event(event)`, then moves the turn to `held` as today; after Task 4 no app turn enters `notice`, and the guard keeps one that did off Discord. At `:435`, `if source_busy(shown):`. `source_busy` is:
 
 ```python
 def source_busy(shown):
@@ -951,7 +1015,7 @@ Expected: `OK`.
 
 - [ ] **Step 5: Record R2 in `docs/DIRECT-THREADS.md`**
 
-Append a paragraph `Agent inbox turns (R2):` saying that `direct_threads.submit(discussion_id, body, event_id)`, run as `python3 director/direct_threads.py submit` with JSON on stdin, saves an app turn (`app:<device>:<message_id>` or `app:ha:<iphone|watch>:<uuid>`) as `receive()` saves a Discord one; that the turn row gains `wait`, `wait_at`, `sent_at` and `hold`, and every insert names its columns; that the claim is conditional on `state='received'`; that an app turn's prompt names the agent inbox, and its only Discord post is `Continued in the agent inbox`; that a discussion without a thread posts nothing; that app turns wait while their session lives, the hour counting from the send; that readiness is judged by substate, a shell watcher such as a doorbell counting as idle; and that the store's migration needs the bridge and the heartbeat reloaded together before any other process (the gateway's approved copy included) runs this code.
+Append a paragraph `Agent inbox turns (R2):` saying that `direct_threads.submit(discussion_id, body, event_id)`, run as `python3 director/direct_threads.py submit` with JSON on stdin, saves an app turn (`app:<device>:<message_id>` or `app:ha:<iphone|watch>:<uuid>`) as `receive()` saves a Discord one; that the turn row gains `wait`, `wait_at`, `sent_at` and `hold`, and every insert names its columns; that the claim is conditional on `state='received'`; that an app turn's prompt names the agent inbox, its only Discord post is `Continued in the agent inbox`, and it is held without passing through `notice`; that a discussion without a thread posts nothing; that app turns wait while their session lives, the hour counting from the send; that readiness is judged by substate, a shell watcher such as a doorbell counting as idle; and that the store's migration needs the bridge and the heartbeat reloaded together before any other process (the gateway's approved copy included) runs this code.
 
 - [ ] **Step 6: Commit, then fold R2 into one commit**
 
@@ -959,15 +1023,15 @@ Append a paragraph `Agent inbox turns (R2):` saying that `direct_threads.submit(
 git -C /Users/johnw/Products/agent-inbox-director-changes add director/direct_threads.py director/test_app_turns.py docs/DIRECT-THREADS.md
 git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(discord): R2 keeps app turns off Discord and judges readiness by substate"
 git -C /Users/johnw/Products/agent-inbox-director-changes reset --soft "$(git -C /Users/johnw/Products/agent-inbox-director-changes rev-list --reverse main..HEAD | head -1)"
-git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(discord): R2, agent inbox turns through the discussion queue" -m "direct_threads.submit(discussion_id, body, event_id) with a command-line entry (contracts C8.4); turns gain wait, wait_at, sent_at and hold, every insert naming its columns; the claim is conditional on state received; an app turn's prompt names the agent inbox, its only Discord post is Continued in the agent inbox, and a threadless discussion posts nothing; the 30-minute expiry skips app turns and the hour counts from sent_at; readiness is judged by substate, a shell watcher counting as idle."
+git -C /Users/johnw/Products/agent-inbox-director-changes commit -S -m "feat(discord): R2, agent inbox turns through the discussion queue" -m "direct_threads.submit(discussion_id, body, event_id) with a command-line entry (contracts C8.4); turns gain wait, wait_at, sent_at and hold, every insert naming its columns; the claim is conditional on state received; an app turn's prompt names the agent inbox, its only Discord post is Continued in the agent inbox, it is held without a notice, and a threadless discussion posts nothing; the 30-minute expiry skips app turns and the hour counts from sent_at; readiness is judged by substate, a shell watcher counting as idle." -m "Lines re-found at 9ee41da, not 5c7dd70."
 git -C /Users/johnw/Products/agent-inbox-director-changes log --oneline main..HEAD
 ```
 
 Expected: two commits, R1's below R2's.
 
-- [ ] **Step 7: Hand the branch to the coordinator**
+- [ ] **Step 7: Hand the branch to the director**
 
-Run the six suites once more (Step 4's command, `OK`), then report to the coordinator, in the session's own words: the branch `work/agent-inbox-r1-r2`, its base, the two commit ids, the test counts before and after, and the landing order the builder does not carry out: the director reviews both commits against its work in flight; John gives his word; the director fast-forwards and reloads the bridge and the heartbeat together; and only after that reload does John approve the gateway's router copy at the R2 commit (`agent-inbox approve-router`), because R2's `connect()` migrates the live discussion store and the pre-R2 `receive()` cannot insert into it (Review Focus 1). Leave the worktree in place for the review.
+Run the six suites once more (Step 4's command, `OK`), then hand the branch to the director for its review against its work in flight, reporting in the session's own words: the branch `work/agent-inbox-r1-r2`, its base 9ee41da, the two commit ids, the test counts before and after, and the landing order the builder does not carry out: the director reviews both commits against its work in flight, rebasing the branch onto `main` if `main` has moved past 9ee41da; John gives his word; the director fast-forwards and reloads the bridge and the heartbeat together; and only after that reload does John approve the gateway's router copy at the R2 commit (`agent-inbox approve-router`), because R2's `connect()` migrates the live discussion store and the pre-R2 `receive()` cannot insert into it (Review Focus 1). Leave the worktree in place for the review.
 
 ---
 ## Part B. S2 and S3, in the stewards' text
@@ -1136,7 +1200,7 @@ git -C /Users/johnw/Products/agent-inbox-steward-text commit -S -m "S3: the rela
 ### Task 8: S3, the version line and `text_version`; the record; fold S3 and hand off
 
 **Files:**
-- Modify: `steward/steward-signals` (`TEXT_VERSION_LINE`; `RESET_CHANNEL_STEP` `:5940-5944` rewritten; check `test_claude_md_states_its_text_version`, added to `DOCS_CHECKS`; three regressions)
+- Modify: `steward/steward-signals` (`TEXT_VERSION_LINE`; `RESET_CHANNEL_STEP` `:5940-5944` rewritten; check `test_claude_md_states_its_text_version`, added to `DOCS_CHECKS`; three regressions; the CLAUDE.md regression `topic_since left out of the state keys` at `:6956-6957` rewritten)
 - Modify: `steward/CLAUDE.md:1-2` (the version line), `:406` (the keys), `:477` (step 1 of section 13)
 - Modify: `steward/README.md` (section 5: the app's gate; row 5 `:257` only if its size check fails)
 - Modify: `docs/superpowers/handoff-stewards.md` (a bullet at the end of "After the close", after the "Day three, afternoon" bullet)
@@ -1185,6 +1249,13 @@ Add the check to `DOCS_CHECKS` after Task 7's. Regressions, CLAUDE.md:
          "", "docs: step 1 of section 13 of CLAUDE.md takes the channel from TOPIC.md's heading"),
         ("text_version left out of the state's keys", "`topic_since`, `text_version`, ", "`topic_since`, ",
          "docs: section 11 of CLAUDE.md lists text_version"),
+```
+
+Rewrite the existing CLAUDE.md regression at `:6956-6957`, whose old text Step 3's change at `:406` removes (the harness requires `old in good`, `:7076`):
+
+```python
+        ("topic_since left out of the state keys", "`closed`, `topic_since`, `text_version`, the nudges", "`closed`, `text_version`, the nudges",
+         "docs: section 11 of CLAUDE.md lists topic_since"),
 ```
 
 - [ ] **Step 2: Run the docs section and see it fail**
@@ -1384,13 +1455,13 @@ git -C /Users/johnw/src/sys/agent-inbox commit -S -m "tools: the refresh script'
   - `main(argv: list[str] | None = None) -> int`: 0 after a run, whatever its devices' outcomes; 2 when refused, with nothing written and one line on stderr: `agent_inbox_refresh: refused (<root or ssh>): run it from John's GUI login session, never as root or over SSH`, or `agent_inbox_refresh: refused: <path> is not a readable devices file` (unreadable, not JSON, or without a valid `team_id`); 1 after an unexpected error, once a `failed` result with cause `other` is written. A second run while one holds `refresh/run.lock` prints `another refresh is running` to stderr and returns 0.
   - `refresh/results/<run_id>.json` (C9.3) for every run, and the script's own `refresh/installs.json`: `{"v": 1, "last_request_id": <uuid or null>, "devices": {<device_id>: {"commit", "expires_at", "installed_at", "run_id"}}}`. The work directory `refresh/work/<run_id>/` is removed when the run ends.
   - The commands, exactly, `DEVELOPER_DIR` set to `--developer-dir` for `xcodebuild` and `xcrun` only: `xcodebuild -version`; `git -C <repo> cat-file -e <commit>^{commit}` and `git -C <repo> archive --format=tar <commit>`; `xcrun devicectl device info details --device <udid> --timeout 30 --json-output <work>/<device_id>/details.json`; `xcodebuild -project <src>/<project> -scheme <scheme> -configuration Release -destination platform=iOS,id=<udid> -derivedDataPath <work>/<device_id>/DerivedData -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM=<team_id> AI_BUILD_COMMIT=<commit> CURRENT_PROJECT_VERSION=<the run's start in Unix seconds> build` (timeout 3,600 s); `security cms -D -i <app>/embedded.mobileprovision`; `xcrun devicectl device install app --device <udid> --timeout 600 <app>`; `xcrun devicectl device info apps --device <udid> --timeout 120 --json-output <work>/<device_id>/apps.json`.
-  - `tools/tests/fakes.py`: `install(bin_dir: Path, behaviour: Path, calls: Path) -> None`, which writes executable `xcodebuild`, `xcrun` and `security` with the shebang `#!<sys.executable> -I`. Each appends `{"tool", "argv", "developer_dir"}` to `calls` as a JSON line (the build adds `project_sha256`, the SHA-256 of the `project.pbxproj` it was given) and reads `behaviour`, a JSON object whose keys default as follows: `xcode` `["27.2", "27B52"]`; `online` (UDIDs that answer `info details`) `[]`; `build_output` `"** BUILD SUCCEEDED **"`, `build_rc` 0; `embed_commit` true; `profile_seconds` 604800 (the profile's life from the fake's own clock); `install_output` `""`, `install_rc` 0; `confirm` `"built"` (or `"stale"`); `request_during_build` `null` (an object the build writes to `<state_dir>/refresh/request.json` on its first call); `state_dir`. The build makes `<derived>/Build/Products/Release-iphoneos/AgentInbox.app` with `Info.plist` (`CFBundleIdentifier` `com.newartisans.agentinbox`, `CFBundleVersion` from `CURRENT_PROJECT_VERSION`, `AIBuildCommit` from `AI_BUILD_COMMIT` when `embed_commit`, else `dev`) and an `embedded.mobileprovision` holding `FAKE-PROFILE`; `security cms -D -i` prints a plist whose `ExpirationDate` is now plus `profile_seconds`; `info apps` writes `{"result": {"apps": [{"bundleIdentifier", "bundleVersion"}]}}` for the installed app, its version less one when `confirm` is `stale`.
+  - `tools/tests/fakes.py`: `install(bin_dir: Path, behaviour: Path, calls: Path) -> None`, which writes executable `xcodebuild`, `xcrun` and `security` with the shebang `#!<sys.executable> -I`. Each appends `{"tool", "argv", "developer_dir"}` to `calls` as a JSON line (the build adds `project_sha256`, the SHA-256 of the `project.pbxproj` it was given) and reads `behaviour`, a JSON object whose keys default as follows: `xcode` `["27.2", "27B52"]`; `online` (UDIDs that answer `info details`) `[]`; `build_output` `"** BUILD SUCCEEDED **"`, `build_rc` 0; `embed_commit` true; `profile_seconds` 604800 (the profile's life from the fake's own clock); `install_output` `""`, `install_rc` 0; `confirm` `"built"` (or `"stale"`); `request_during_build` `null` (an object the build writes to `<state_dir>/refresh/request.json` on its first call); `state_dir`. The build makes `<derived>/Build/Products/Release-iphoneos/AgentInbox.app` with `Info.plist` (`CFBundleIdentifier` `com.newartisans.agentinbox`, `CFBundleVersion` from `CURRENT_PROJECT_VERSION`, `AIBuildCommit` from `AI_BUILD_COMMIT` when `embed_commit`, else `dev`) and an `embedded.mobileprovision` holding `FAKE-PROFILE`; `security cms -D -i` prints a plist whose `ExpirationDate` is `datetime.now(timezone.utc) + timedelta(seconds=profile_seconds)`, never a naive local now, so that `test_floor_holds_in_hera_zone` can fail for the bug of Review Focus 2; `info apps` writes `{"result": {"apps": [{"bundleIdentifier", "bundleVersion"}]}}` for the installed app, its version less one when `confirm` is `stale`.
 
 The run, in this order:
 
 1. `refuse_reason(os.environ, os.geteuid())`: refused, exit 2. Make `refresh/`, `refresh/results/` and `refresh/work/` (0700) when missing; take `fcntl.flock(LOCK_EX | LOCK_NB)` on `refresh/run.lock`; read `devices.json` (exit 2 when unreadable).
 2. Up to three passes: read `request.json`; it is pending when valid and its `request_id` differs from `installs.json`'s `last_request_id`. The devices in scope are the request's (its `device_id`, or every device when it is `null`) and every device that `due(...)` names. Run the pass (step 3), then read `request.json` again, and pass again only when a new pending request has arrived meanwhile (Review Focus 3).
-3. A pass: a result skeleton (`trigger` the request's or `nightly`; `request_id`; `commit` the approved one or `null`; `xcode` as found); every device out of scope `skipped`, `cause` `null`, `detail` `not due`. With a scope: check the pin (the directory exists; `xcodebuild -version` prints `Xcode 27.2` and `Build version 27B52`), else every device in scope fails `xcode_mismatch`; check the approved commit (present, in the repository's objects), else `other`; extract `git archive` into `<work>/src` with `tarfile` and `filter="data"`. For each device in scope, in `devices.json` order: no answer from `info details` is `not_on_wifi`, `failed` for a requested device and `skipped` for one only due; else build (`classify(output, "build")` on a non-zero exit or a timeout); exactly one `.app` under `Release-iphoneos`, and its `AIBuildCommit` equal to the commit, else `build_failed`; `profile_expiry` of `security cms`'s output, and `long_enough` against `datetime.now(timezone.utc)`, else `profile_too_short`; install (`classify(output, "install")`); confirm that `info apps` lists the built bundle identifier with the built version, else `install_failed`; then `installed` with `expires_at`. `detail` is always `scrub(...)` of the step's output. Write the result with `write_json_atomic`, then `installs.json` (each installed device's record, and `last_request_id` when the pass took a request).
+3. A pass: a result skeleton (`trigger` the request's or `nightly`; `request_id`; `commit` the approved one or `null`; `xcode` as found); every device out of scope `skipped`, `cause` `null`, `detail` `not due`. With a scope: check the pin (the directory exists; `xcodebuild -version` prints `Xcode 27.2` and `Build version 27B52`), else every device in scope fails `xcode_mismatch`; check the approved commit (present, in the repository's objects), else `other`; extract `git archive` into `<work>/src` with `tarfile` and `filter="data"`. For each device in scope, in `devices.json` order: no answer from `info details` is `not_on_wifi`, `failed` for a requested device and `skipped` for one only due; else build (`classify(output, "build")` on a non-zero exit or a timeout); exactly one `.app` under `Release-iphoneos`, and its `AIBuildCommit` equal to the commit, else `build_failed`; `profile_expiry` of `security cms`'s output, and `long_enough` against `datetime.now(timezone.utc)`, else `profile_too_short`; install (`classify(output, "install")`); confirm that `info apps` lists the built bundle identifier with the built version, else `install_failed`; then `installed` with `expires_at`, the new build's expiry. Every device entry carries `expires_at` (C9.3): for `failed` and `skipped`, the expiry `installs.json` holds for that device, else `null`. `detail` is always `scrub(...)` of the step's output. Write the result with `write_json_atomic`, then `installs.json` (each installed device's record, and `last_request_id` when the pass took a request).
 4. stdout: one line per device, `<name> <status> <cause or ->`, and the result's path; never a tool's output.
 
 - [ ] **Step 1: Write the fakes and the failing tests**
@@ -1545,11 +1616,22 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.calls("xcrun", "install"), [])
 
     def test_floor_holds_in_hera_zone(self):
-        # Review Focus 2: 5 days 17 hours left is refused, whatever hera's zone.
-        self.behaviour["profile_seconds"] = 6 * 86400 - 7 * 3600
+        # Review Focus 2: 5 days 20 hours left is refused, whatever hera's zone; a naive local now sees over 6 days under PST or PDT.
+        self.behaviour["profile_seconds"] = 6 * 86400 - 4 * 3600
         self.request()
         self.run_refresh(TZ="America/Los_Angeles")
         self.assertEqual(self.device(self.results()[0], "iPhone")["cause"], "profile_too_short")
+
+    def test_every_device_entry_carries_an_expiry(self):
+        # Ruling F11 (C9.3): the new build's when installed; for failed and skipped, the one installs.json holds, else null.
+        held = self.fresh(5)
+        self.installs(**{"7c1e2b9a40d3": held})
+        self.behaviour.update(online=[IPHONE], profile_seconds=6 * 86400 - 7 * 3600)
+        self.request()
+        self.run_refresh()
+        [result] = self.results()
+        self.assertEqual([tuple(self.device(result, n)[k] for k in ("status", "cause", "expires_at")) for n in ("iPhone", "iPad")],
+                         [("failed", "profile_too_short", held["expires_at"]), ("skipped", "not_on_wifi", None)])
 
     def test_another_xcode_is_refused(self):
         self.behaviour["xcode"] = ["27.3", "27C10"]
