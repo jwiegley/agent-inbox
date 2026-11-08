@@ -1,0 +1,296 @@
+"""agent-deck's catalog (design §10.3 and §10.7; u2 F13): the sessions of hera and of each remote host, whether each
+host could be listed, and the conductors. A row is kept to the fields of KEEP and nothing else of it is read:
+`command`, which can hold a launch line with environment exports, and any environment are never stored, served or
+logged (SEC-11). The text is kept as agent-deck gave it; whoever serves it sanitizes it first (§12.2 item 2)."""
+import asyncio
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+from agent_inbox.clock import Clock
+from agent_inbox.config import Config
+from agent_inbox.ids import SESSION_ID
+from agent_inbox.logrule import log_event
+from agent_inbox.readers.run import RunResult, run_json
+
+LOCAL_PERIOD_S = 10  # `agent-deck list --json`
+REMOTE_PERIOD_S = 60  # `agent-deck remote sessions <remote> --json --with-errors`, for each remote
+CONDUCTOR_PERIOD_S = 30  # `agent-deck conductor status --json`
+STALE_AFTER_S = 3 * LOCAL_PERIOD_S  # §10.4: a value older than three refresh periods of its source is stale
+LIST_TIMEOUT_S = 15  # a call that reads hera's own state
+REMOTE_TIMEOUT_S = 30  # a call that goes to a remote over ssh
+PRESENT_WITHIN_S = 60  # §9.2: a viewer whose activity is under this old means John is at the session
+
+KEEP: tuple[str, ...] = ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
+                         "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
+                         "viewers", "parent_session_id")
+_TEXT = tuple(name for name in KEEP if name not in ("id", "last_activity_at", "viewers"))  # kept as text or None
+# A remote's name goes into a command line, so it must be neither a flag nor more than one word.
+_REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    title: str | None
+    host: str  # hera's name, or the remote's
+    remote: str | None  # the remote's name, None for a session on hera
+    tool: str | None
+    status: str | None
+    substate: str | None
+    substate_detail: str | None
+    group: str | None
+    conductor_name: str | None
+    claude_session_id: str | None
+    codex_session_id: str | None
+    tmux_session: str | None
+    transcript_path: str | None
+    last_activity_at: float | None  # Unix seconds
+    viewer_activity: tuple[float, ...]  # when each attached terminal was last active
+    parent_session_id: str | None
+
+
+@dataclass(frozen=True)
+class HostState:
+    reachable: bool  # the last listing was got
+    since: float  # when `reachable` last changed, or when the host was first tried
+    listed_at: float | None  # when the last listing was got; None if never
+
+
+def parse_time(text: str | None) -> float | None:
+    """Unix seconds for a time as `last_activity_at` and a viewer's `activity` give it, in any of the three forms of
+    u2 F13: UTC with a `Z` (`2026-11-07T03:12:41Z`), a local offset with fractions (`2026-11-06T19:15:08.61824-08:00`)
+    and a local offset without (`2026-11-06T19:15:08-08:00`). None for what is no time, and for a time that names no
+    offset, which would be a guess at the zone."""
+    if not isinstance(text, str):
+        return None
+    try:
+        when = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return when.timestamp() if when.tzinfo is not None else None
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _viewer_activity(viewers: object) -> tuple[float, ...]:
+    """When each viewer of a session was last active; of a viewer only `activity` is read."""
+    if not isinstance(viewers, list):
+        return ()
+    times = (parse_time(viewer.get("activity")) for viewer in viewers if isinstance(viewer, dict))
+    return tuple(t for t in times if t is not None)
+
+
+def parse_session(row: dict, host: str, remote: str | None) -> Session:
+    """One row of `list --json`, or of a remote's envelope, kept to the fields of KEEP. A field of another type than
+    the one it should be reads as no value. A row that is no object, or whose id is not C0.5's session id, is a
+    ValueError: it could not name an item."""
+    if not isinstance(row, dict):
+        raise ValueError("a session row is a JSON object")
+    kept = {name: row.get(name) for name in KEEP}  # the only reads of a row
+    session_id = kept["id"]
+    if not (isinstance(session_id, str) and SESSION_ID.fullmatch(session_id)):
+        raise ValueError("a session row's id has the shape of C0.5's session id")
+    return Session(id=session_id, host=host, remote=remote, last_activity_at=parse_time(kept["last_activity_at"]),
+                   viewer_activity=_viewer_activity(kept["viewers"]), **{name: _text(kept[name]) for name in _TEXT})
+
+
+def parse_envelope(data: dict) -> tuple[list[dict], str | None]:
+    """A remote's `{"sessions": [...], "errors": [...]}` (`remote sessions --json --with-errors`): the rows that are
+    objects, and the text of the first error, or None where there is none. An error with no text is "", which is
+    not None. Go writes an empty list as null, and so does this read it."""
+    sessions, errors = data.get("sessions"), data.get("errors")
+    rows = [row for row in sessions if isinstance(row, dict)] if isinstance(sessions, list) else []
+    if errors is None or errors == []:
+        return rows, None
+    first = errors[0] if isinstance(errors, list) else errors
+    text = first.get("error") if isinstance(first, dict) else first
+    return rows, text if isinstance(text, str) else ""
+
+
+def is_positron(session: Session | None, host: str, positron_hosts: tuple[str, ...]) -> bool:
+    """Whether an item's text is Positron's (§13.13): its session is in the Positron group or a group under it, or its
+    host is a Positron-only one. When the gateway cannot tell it is Positron's: the catalog lacks the session, or
+    its row names no group."""
+    if session is None or not session.group:
+        return True
+    return session.group == "Positron" or session.group.startswith("Positron/") or host in positron_hosts
+
+
+def present(session: Session, now: float) -> bool:
+    """Whether John is at the session (§9.2): one of its viewers was active under a minute ago. A stamp a minute or
+    more ahead of `now` is no activity, so that a bad clock cannot hold a notification back for good."""
+    return any(abs(now - activity) < PRESENT_WITHIN_S for activity in session.viewer_activity)
+
+
+def _listing(rows: object, host: str, remote: str | None) -> dict[str, Session] | None:
+    """The sessions of one listing by id. None when `rows` is no list, or lists rows of which none can be read, as
+    after agent-deck changes its format: that is a listing that failed, not a listing of no sessions."""
+    if not isinstance(rows, list):
+        return None
+    sessions: dict[str, Session] = {}
+    for row in rows:
+        try:
+            session = parse_session(row, host, remote)
+        except ValueError:
+            continue
+        sessions[session.id] = session
+    return sessions if sessions or not rows else None
+
+
+def _remote_names(data: object) -> list[str] | None:
+    """The names `remote list --json` gave, each once, in order; None if it gave no list."""
+    if not isinstance(data, list):
+        return None
+    names = (row.get("name") for row in data if isinstance(row, dict))
+    return list(dict.fromkeys(name for name in names if isinstance(name, str) and _REMOTE_NAME.fullmatch(name)))
+
+
+def _remote_listing(result: RunResult, name: str) -> dict[str, Session] | None:
+    """A remote's sessions by id; None when its call failed, as when it did not exit 0, printed no envelope or
+    reported an error."""
+    if result.code != 0 or not isinstance(result.data, dict):
+        return None
+    rows, error = parse_envelope(result.data)
+    return None if error is not None else _listing(rows, name, name)
+
+
+def _conductor(row: object) -> dict | None:
+    if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+        return None
+    session_id = row.get("session_id")
+    return {"name": row["name"],
+            "session_id": session_id if isinstance(session_id, str) and SESSION_ID.fullmatch(session_id) else None,
+            "session_title": _text(row.get("session_title")), "running": row.get("running") is True,
+            "last_activity_at": parse_time(row.get("last_activity_at"))}
+
+
+def _conductors_of(result: RunResult) -> list[dict] | None:
+    """The conductors a `conductor status --json` call named; None when it failed."""
+    if result.code != 0 or not isinstance(result.data, dict) or "conductors" not in result.data:
+        return None
+    rows = result.data["conductors"]
+    if rows is None:  # Go's empty list
+        return []
+    if not isinstance(rows, list):
+        return None
+    return [conductor for conductor in map(_conductor, rows) if conductor is not None]
+
+
+async def _every(source: str, refresh: Callable[[], Awaitable[None]], period: float) -> None:
+    """Refresh, over and over, each round starting one `period` after the one before it started, or at once if that
+    one ran longer. A remote that is down holds its round to the call's timeout, and the cadence of the others must
+    not slip by it."""
+    loop = asyncio.get_running_loop()
+    while True:
+        started = loop.time()
+        try:
+            await refresh()
+        except Exception as error:  # a round that fails leaves what the last one read, and the next one tries again
+            log_event("catalog.refresh_failed", source=source, error=type(error).__name__.lower())
+        await asyncio.sleep(max(0.0, period - (loop.time() - started)))
+
+
+class Catalog:
+    """What agent-deck lists, as of the last round that read it. A round that fails changes nothing but the host's
+    state: its sessions stay as the last good listing left them, so that a failed call is never taken for sessions that
+    ended. A session that a remote lists belongs to that remote, whatever hera lists under the same id, and whichever
+    of the two was read last."""
+
+    def __init__(self, cfg: Config, clock: Clock, run: Callable[..., Awaitable[RunResult]] = run_json) -> None:
+        self._cfg, self._clock, self._run = cfg, clock, run
+        self._local: dict[str, Session] = {}  # hera's last good listing
+        self._remote: dict[str, dict[str, Session]] = {}  # each remote's, in the order agent-deck names them
+        self._hosts: dict[str, HostState] = {}
+        self._conductors: list[dict] = []
+
+    async def _call(self, args: list[str], timeout: float) -> RunResult:
+        env = None if self._cfg.tmux_tmpdir is None else {"TMUX_TMPDIR": str(self._cfg.tmux_tmpdir)}
+        return await self._run([self._cfg.agent_deck, *args], timeout=timeout, env=env)
+
+    def _note(self, host: str, listed: bool, now: float) -> None:
+        """Record that a listing of `host` was (or was not) got at `now`. `since` moves only when that changes."""
+        before = self._hosts.get(host)
+        since = before.since if before is not None and before.reachable == listed else now
+        listed_at = now if listed else (before.listed_at if before is not None else None)
+        self._hosts[host] = HostState(listed, since, listed_at)
+
+    async def refresh_local(self) -> None:
+        """Read `agent-deck list --json`: hera's sessions, which it lists alone (§10.7)."""
+        result = await self._call(["list", "--json"], LIST_TIMEOUT_S)
+        sessions = _listing(result.data, self._cfg.name, None) if result.code == 0 else None
+        if sessions is not None:
+            self._local = sessions
+        self._note(self._cfg.name, sessions is not None, self._clock.now())
+
+    async def refresh_remotes(self) -> None:
+        """Read each remote's sessions, one `remote sessions <name> --json --with-errors` call a remote, since the rows
+        of its envelope do not name it. The calls run together, so that a remote that is slow or dead holds up no
+        other. A remote that is no longer named is forgotten. Where `remote list` itself fails nothing is learned,
+        and the remotes stay as they were."""
+        listed = await self._call(["remote", "list", "--json"], LIST_TIMEOUT_S)
+        names = _remote_names(listed.data) if listed.code == 0 else None
+        if names is None:
+            return
+        async with asyncio.TaskGroup() as group:
+            calls = [group.create_task(self._call(["remote", "sessions", name, "--json", "--with-errors"],
+                                                  REMOTE_TIMEOUT_S)) for name in names]
+        now = self._clock.now()
+        rows: dict[str, dict[str, Session]] = {}
+        for name, call in zip(names, calls):
+            sessions = _remote_listing(call.result(), name)
+            rows[name] = self._remote.get(name, {}) if sessions is None else sessions
+            self._note(name, sessions is not None, now)
+        self._remote = rows
+        for gone in self._hosts.keys() - {self._cfg.name, *names}:
+            del self._hosts[gone]
+
+    async def refresh_conductors(self) -> None:
+        """Read `agent-deck conductor status --json`. A call that fails leaves the conductors as they were."""
+        conductors = _conductors_of(await self._call(["conductor", "status", "--json"], LIST_TIMEOUT_S))
+        if conductors is not None:
+            self._conductors = conductors
+
+    async def run(self, stop: asyncio.Event) -> None:
+        """Refresh until `stop` is set, or this is cancelled: hera's sessions every 10 s, the remotes every 60 s and the
+        conductors every 30 s (§10.7), each as soon as it starts. A call in flight at the end is cancelled, which kills
+        its child."""
+        rounds = (("local", self.refresh_local, LOCAL_PERIOD_S), ("remotes", self.refresh_remotes, REMOTE_PERIOD_S),
+                  ("conductors", self.refresh_conductors, CONDUCTOR_PERIOD_S))
+        tasks = [asyncio.create_task(_every(source, refresh, period)) for source, refresh, period in rounds]
+        try:
+            await stop.wait()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def sessions(self) -> dict[str, Session]:
+        """Every session known, by id, the remotes' over hera's."""
+        merged = dict(self._local)
+        for rows in self._remote.values():
+            merged.update(rows)
+        return merged
+
+    def session(self, session_id: str) -> Session | None:
+        return self.sessions().get(session_id)
+
+    def hosts(self) -> dict[str, HostState]:
+        """Each host tried so far: hera, and each remote agent-deck names."""
+        return dict(self._hosts)
+
+    def conductors(self) -> list[dict]:
+        """Each conductor: `name`, `session_id`, `session_title`, `running` and `last_activity_at` (Unix seconds)."""
+        return [dict(conductor) for conductor in self._conductors]
+
+    def status_of_source(self) -> str:
+        """The state of hera's listing, the catalog's source (C10.1's `sources.catalog`): `unreadable` where the last
+        call failed or none has been made, `stale` where the last good listing is older than three periods, else
+        `ok`. A remote's failure shows in `hosts()`."""
+        state = self._hosts.get(self._cfg.name)
+        if state is None or not state.reachable or state.listed_at is None:
+            return "unreadable"
+        return "stale" if self._clock.now() - state.listed_at > STALE_AFTER_S else "ok"

@@ -1,0 +1,716 @@
+# gateway/tests/test_catalog.py
+import asyncio, dataclasses, json, sys
+from pathlib import Path
+import pytest
+from agent_inbox.clock import FakeClock
+from agent_inbox.config import load_config
+from agent_inbox.readers.run import run_json, RunResult
+from agent_inbox.readers.catalog import parse_session, parse_time, parse_envelope, Catalog, is_positron
+from tests.helpers import run
+
+FIX = Path(__file__).parent / "fixtures"
+ROWS = json.loads((FIX / "catalog_list.json").read_text())
+
+def test_reader_keeps_named_fields_and_drops_command():
+    s = parse_session(ROWS[0], "hera", None)
+    assert (s.id, s.substate, s.group, s.host, s.remote) == ("0a1b2c3d-1794000000", "interactive-menu", "my-sessions", "hera", None)
+    assert "sk-ant" not in json.dumps(dataclasses.asdict(s)) and not hasattr(s, "command")
+
+@pytest.mark.parametrize("text,expected", [("2026-11-07T03:12:41Z", 1794021161.0),
+    ("2026-11-06T19:15:08.61824-08:00", 1794021308.61824), ("2026-11-06T19:15:08-08:00", 1794021308.0),
+    (None, None), ("yesterday", None)])
+def test_three_timestamp_forms(text, expected):
+    assert parse_time(text) == expected
+
+def test_envelope():
+    assert parse_envelope({"sessions": [ROWS[0]], "errors": []}) == ([ROWS[0]], None)
+    assert parse_envelope({"sessions": [], "errors": [{"name": "clio", "host": "clio", "error": "ssh: timed out"}]}) == ([], "ssh: timed out")
+
+def test_refresh_lists_hosts_and_marks_failures(tmp_path):
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    replies = {("list",): ROWS, ("remote", "list"): [{"name": "andoria-08"}, {"name": "clio"}],
+               ("remote", "sessions", "andoria-08"): {"sessions": [ROWS[1]], "errors": []},
+               ("remote", "sessions", "clio"): {"sessions": [], "errors": [{"name": "clio", "host": "clio", "error": "x"}]},
+               ("conductor", "status"): json.loads((FIX / "conductor_status.json").read_text())}
+    async def fake(argv, **kw):
+        words = tuple(a for a in argv[1:] if not a.startswith("-"))
+        return RunResult(0, replies[words], 1, "0" * 64, False)
+    cat = Catalog(load_config("prod", state_dir=tmp_path), FakeClock(1794090000.0), run=fake)
+    async def go():
+        await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
+    run(go())
+    assert cat.session("9b8a7c6d-1794005000").host == "andoria-08"
+    hosts = cat.hosts()
+    assert hosts["hera"].reachable and hosts["andoria-08"].reachable and not hosts["clio"].reachable
+    assert hosts["clio"].since == 1794090000.0
+    assert [c["name"] for c in cat.conductors()] == ["nix-steward"]
+
+def test_positron_rule():
+    assert is_positron(parse_session(ROWS[1], "hera", None), "hera", ())
+    assert not is_positron(parse_session(ROWS[0], "hera", None), "hera", ())
+    assert is_positron(None, "hera", ()) and is_positron(parse_session(ROWS[0], "hera", None), "andoria-t2", ("andoria-t2",))
+
+def test_run_json_parses_times_out_and_hides_text():
+    ok = run(run_json([sys.executable, "-c", "print('{\"a\": 1}')"], timeout=5))
+    assert (ok.code, ok.data, ok.timed_out) == (0, {"a": 1}, False)
+    slow = run(run_json([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.5))
+    assert slow.timed_out and slow.code is None
+    plain = run(run_json([sys.executable, "-c", "print('hello')"], timeout=5))
+    assert plain.data is None and plain.stdout_len == 6
+
+
+# Everything below goes beyond the ten tests above: what the brief states for the runner and the catalog and does not
+# test there (the kill on a timeout, what the log holds, a failed call, the precedence between listings, the loop).
+import collections, hashlib, logging, os, signal, time, types
+from agent_inbox.readers import catalog as catalog_module, run as run_module
+from agent_inbox.readers.catalog import KEEP, HostState, Session, present
+
+T0 = 1794090000.0
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+FAILED = RunResult(1, None, 0, EMPTY_SHA256, False)
+TIMED_OUT = RunResult(None, None, 0, EMPTY_SHA256, True)
+CONDUCTORS = json.loads((FIX / "conductor_status.json").read_text())
+SLEEPS_AFTER_WRITING_ITS_PID = ("import os, pathlib, sys, time; "
+                                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(20)")
+
+
+def gone(pid: int) -> bool:
+    """Whether process `pid` is gone. One that is still there is the failure, and is killed so as not to outlive it."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    os.kill(pid, signal.SIGKILL)
+    return False
+
+
+def stand_in(path: Path, body: str) -> Path:
+    """An executable Python script at `path`, for a program that `run_json` or the catalog is to call."""
+    path.write_text(f"#!{sys.executable}\n{body}")
+    path.chmod(0o755)
+    return path
+
+
+def replies_for():
+    return {("list",): ROWS, ("remote", "list"): [{"name": "andoria-08"}, {"name": "clio"}],
+            ("remote", "sessions", "andoria-08"): {"sessions": [ROWS[1]], "errors": []},
+            ("remote", "sessions", "clio"): {"sessions": [ROWS[2]], "errors": []},
+            ("conductor", "status"): CONDUCTORS}
+
+
+def scripted(replies, calls=None):
+    """A stand-in for `run_json` that answers by the call's words that are not flags, as the brief's own does, and
+    records each call. A reply is the JSON that stdout holds, or a RunResult for a call that failed."""
+    async def fake(argv, **kw):
+        if calls is not None:
+            calls.append((argv, kw))
+        reply = replies[tuple(a for a in argv[1:] if not a.startswith("-"))]
+        return reply if isinstance(reply, RunResult) else RunResult(0, reply, 1, "0" * 64, False)
+    return fake
+
+
+def make_catalog(tmp_path, runner, **changes):
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    clock = FakeClock(T0)
+    return Catalog(dataclasses.replace(load_config("prod", state_dir=tmp_path), **changes), clock, run=runner), clock
+
+
+# The runner
+
+def test_run_json_reports_what_the_program_printed_by_bytes_and_hash():
+    code = "import sys; sys.stdout.buffer.write('{\"t\": \"caf\\u00e9\"}\\n'.encode('utf-8'))"
+    result = run(run_json([sys.executable, "-c", code], timeout=5))
+    printed = '{"t": "café"}\n'.encode("utf-8")
+    assert result == RunResult(0, {"t": "café"}, len(printed), hashlib.sha256(printed).hexdigest(), False)
+    assert result.stdout_len == 15 != len(printed.decode("utf-8"))  # bytes, not characters
+
+
+def test_run_json_gives_a_failed_exit_no_data_and_feeds_stdin():
+    failed = run(run_json([sys.executable, "-c", "print('{\"a\": 1}'); raise SystemExit(3)"], timeout=5))
+    assert (failed.code, failed.data, failed.stdout_len, failed.timed_out) == (3, None, 9, False)
+    echoed = run(run_json([sys.executable, "-c", "import json, sys; print(json.dumps({'got': sys.stdin.read()}))"],
+                          stdin="café\nsecond line", timeout=5))
+    assert echoed.data == {"got": "café\nsecond line"}
+    for bad in ("", "{", "[1, 2", "\xff"):  # not JSON: nothing, a cut-off document, bytes that are not UTF-8
+        code = f"import sys; sys.stdout.buffer.write({bad.encode('latin-1')!r})"
+        assert run(run_json([sys.executable, "-c", code], timeout=5)).data is None
+
+
+def test_run_json_gives_no_data_for_a_document_the_parser_gives_up_on(monkeypatch):
+    def gives_up(text):  # what json.loads does with nesting beyond what the stack of the interpreter allows
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+    monkeypatch.setattr(run_module, "json", types.SimpleNamespace(loads=gives_up))
+    result = run(run_json([sys.executable, "-c", "print('[1]')"], timeout=5))
+    assert (result.code, result.data, result.stdout_len, result.timed_out) == (0, None, 4, False)
+
+
+def test_run_json_adds_env_to_the_inherited_environment(monkeypatch):
+    monkeypatch.setenv("INBOX_TEST_KEPT", "kept")
+    code = "import json, os; print(json.dumps([os.environ.get('INBOX_TEST_KEPT'), os.environ.get('INBOX_TEST_ADDED')]))"
+    added = run(run_json([sys.executable, "-c", code], timeout=5, env={"INBOX_TEST_ADDED": "added"}))
+    assert added.data == ["kept", "added"]
+    assert run(run_json([sys.executable, "-c", code], timeout=5)).data == ["kept", None]
+
+
+def test_run_json_reports_a_program_that_cannot_start_without_raising(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    (tmp_path / "not-executable").write_text("#!/bin/sh\n")
+    for argv in ([str(tmp_path / "no-such-program")], [str(tmp_path / "not-executable")], [str(tmp_path)]):
+        assert run(run_json(argv, timeout=5)) == RunResult(None, None, 0, EMPTY_SHA256, False)
+    events = [json.loads(record.getMessage()) for record in caplog.records]
+    assert [e["event"] for e in events] == ["run.unstarted"] * 3
+    assert [e["error"] for e in events] == ["filenotfounderror", "permissionerror", "permissionerror"]
+
+
+def test_run_json_kills_a_child_that_outlives_its_timeout(tmp_path):
+    pid_file = tmp_path / "pid"
+    began = time.monotonic()
+    result = run(run_json([sys.executable, "-c", SLEEPS_AFTER_WRITING_ITS_PID, str(pid_file)], timeout=3))
+    assert time.monotonic() - began < 15  # the child sleeps for 20 s: the call did not wait for it to end
+    assert result == RunResult(None, None, 0, EMPTY_SHA256, True)
+    assert gone(int(pid_file.read_text()))
+
+
+def test_run_json_kills_its_child_when_it_is_cancelled(tmp_path):
+    pid_file = tmp_path / "pid"
+    async def go():
+        task = asyncio.create_task(run_json([sys.executable, "-c", SLEEPS_AFTER_WRITING_ITS_PID, str(pid_file)],
+                                            timeout=60))
+        for _ in range(500):
+            if pid_file.exists() and pid_file.read_text().isdigit():
+                break
+            await asyncio.sleep(0.01)
+        cancelled = time.monotonic()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return time.monotonic() - cancelled
+    assert run(go()) < 10  # the child sleeps for 20 s: the cancellation did not wait for it to end
+    assert gone(int(pid_file.read_text()))
+
+
+def test_run_json_logs_the_program_the_code_and_the_output_hash_and_nothing_else(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    stand_in(tmp_path / "agent-deck", "import json, sys\n"
+             "said = {'token': 'sk-ant-api03-LEAKLEAKLEAKLEAKLEAK', 'said': 'caf\\u00e9'}\n"
+             "sys.stdout.buffer.write(json.dumps(said, ensure_ascii=False).encode('utf-8'))\n")
+    result = run(run_json(["agent-deck", "session", "send", "--message", "SECRET WORDS"], stdin="secret stdin",
+                          timeout=5, env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}))
+    said = {"token": "sk-ant-api03-LEAKLEAKLEAKLEAKLEAK", "said": "caf\u00e9"}
+    printed = json.dumps(said, ensure_ascii=False).encode("utf-8")
+    assert (result.code, result.data) == (0, said)
+    assert (result.stdout_len, result.stdout_sha256) == (len(printed), hashlib.sha256(printed).hexdigest())
+    (record,) = caplog.records
+    line = json.loads(record.getMessage())
+    assert set(line) == {"at", "event", "argv0", "code", "stdout"}
+    assert (line["event"], line["argv0"], line["code"]) == ("run.done", "agent-deck", 0)
+    assert line["stdout"] == {"len": len(printed), "sha256": hashlib.sha256(printed).hexdigest()}  # bytes, hashed once
+    for private in ("LEAK", "SECRET", "secret", "session", "send", "token"):
+        assert private not in record.getMessage()
+
+
+def test_run_json_logs_a_timeout_by_program_alone(caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    run(run_json([sys.executable, "-c", "import time; print('half an answer', flush=True); time.sleep(5)"], timeout=1))
+    (record,) = caplog.records
+    line = json.loads(record.getMessage())
+    assert set(line) == {"at", "event", "argv0"} and line["event"] == "run.timeout"
+    assert "half an answer" not in record.getMessage()
+
+
+# Time
+
+@pytest.mark.parametrize("text,expected", [
+    ("2026-11-06T19:15:08.618240123-08:00", 1794021308.61824), ("2026-11-07T03:15:08.5Z", 1794021308.5),
+    ("2026-11-07T03:15:08+00:00", 1794021308.0)])
+def test_other_spellings_of_the_three_forms(text, expected):
+    assert parse_time(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "", "2026-11-07", "2026-11-06T19:15:08", "2026-11-06 19:15:08", "2026-13-45T99:00:00Z", 1794021308, 1794021308.0,
+    ["2026-11-07T03:12:41Z"], {"t": "2026-11-07T03:12:41Z"}])
+def test_a_time_with_no_offset_or_not_text_is_none(text):
+    assert parse_time(text) is None
+
+
+# Rows
+
+def test_a_session_keeps_the_named_fields_and_times_only():
+    remote = parse_session(ROWS[1], "andoria-08", "andoria-08")
+    assert (remote.host, remote.remote, remote.title, remote.tool, remote.status, remote.group) == (
+        "andoria-08", "andoria-08", "tron-kernels", "claude", "running", "Positron")
+    assert (remote.substate, remote.substate_detail) == ("background-work", "bash Arm the 15-minute steward tick")
+    assert (remote.last_activity_at, remote.viewer_activity) == (1794021308.61824, (1794021287.0,))
+    steward = parse_session(ROWS[2], "hera", None)
+    assert (steward.conductor_name, steward.parent_session_id, steward.last_activity_at, steward.viewer_activity) == (
+        "nix-steward", "e78b9a6d-1784130784", 1794021308.0, ())
+    first = parse_session(ROWS[0], "hera", None)
+    assert (first.title, first.tool, first.status) == ("ares-pipeline", "claude", "waiting")
+    assert (first.substate_detail, first.conductor_name, first.parent_session_id) == (None, None, None)
+    assert (first.claude_session_id, first.codex_session_id, first.tmux_session, first.transcript_path) == (
+        ROWS[0]["claude_session_id"], None, ROWS[0]["tmux_session"], ROWS[0]["transcript_path"])
+    assert first.last_activity_at == 1794021161.0 and first.viewer_activity == ()
+
+
+def test_no_field_outside_keep_is_read_and_a_viewer_gives_its_activity_only():
+    others = ("command", "env", "environment", "extra_args", "path", "account", "profile", "model", "model_id",
+              "background_work", "created_at", "status_source", "skip_permissions", "parent_project_path")
+    viewer = {"name": "LEAK-name", "tty": "LEAK-tty", "user": "LEAK-user", "width": 137, "height": 43,
+              "activity": "2026-11-06T19:14:47-08:00"}
+    row = {**ROWS[0], **{name: "LEAK-" + name for name in others}, "viewers": [viewer]}
+    session = parse_session(row, "hera", None)
+    assert "LEAK" not in repr(session) and session.viewer_activity == (1794021287.0,)
+
+
+class ReadsByKeyOnly(dict):
+    """A row that notes each key read from it by name, and fails on any read of the whole of it."""
+    def __init__(self, data):
+        super().__init__(data)
+        self.reads = []
+
+    def get(self, key, default=None):
+        self.reads.append(key)
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        self.reads.append(key)
+        return super().__getitem__(key)
+
+    def __contains__(self, key):
+        self.reads.append(key)
+        return super().__contains__(key)
+
+    def whole(self, *args, **kwargs):
+        raise AssertionError("a row is read by the names of its fields, never as a whole")
+
+    __iter__ = keys = values = items = copy = whole
+
+
+def test_a_row_is_read_by_the_names_in_keep_and_a_viewer_by_its_activity_alone():
+    watching = ReadsByKeyOnly({"name": "2026-11-06T19:14:47-08:00", "tty": "/dev/ttys004", "user": "johnw",
+                               "activity": "2026-11-06T19:14:47-08:00"})
+    idle = ReadsByKeyOnly({"name": "2026-11-06T19:14:47-08:00", "activity": None})  # no activity: no fallback to a name
+    row = ReadsByKeyOnly({**ROWS[0], "viewers": [watching, idle]})  # ROWS[0] has a `command` that holds a key
+    session = parse_session(row, "hera", None)
+    assert set(row.reads) <= set(KEEP) and "command" not in row.reads
+    assert set(watching.reads) == set(idle.reads) == {"activity"}
+    assert session.viewer_activity == (1794021287.0,)
+
+
+def test_keep_and_the_session_fields_are_the_ones_the_contract_names():
+    assert KEEP == ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
+                    "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
+                    "viewers", "parent_session_id")
+    assert [f.name for f in dataclasses.fields(Session)] == [
+        "id", "title", "host", "remote", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
+        "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
+        "viewer_activity", "parent_session_id"]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        parse_session(ROWS[0], "hera", None).status = "stopped"
+
+
+def test_a_field_of_the_wrong_type_reads_as_no_value():
+    row = {"id": "0a1b2c3d-1794000000", "title": 7, "tool": ["claude"], "status": None, "group": {"a": 1},
+           "substate": True, "last_activity_at": 12345, "viewers": "none"}
+    session = parse_session(row, "hera", None)
+    assert (session.title, session.tool, session.status, session.group, session.substate) == (None,) * 5
+    assert (session.last_activity_at, session.viewer_activity) == (None, ())
+    odd = {**ROWS[1], "viewers": [None, "x", 3, {}, {"activity": None}, {"activity": "yesterday"}, {"activity": 5},
+                                  {"activity": "2026-11-06T19:14:47-08:00"}, {"activity": "2026-11-07T03:15:08Z"}]}
+    assert parse_session(odd, "hera", None).viewer_activity == (1794021287.0, 1794021308.0)
+
+
+@pytest.mark.parametrize("row", [None, "0a1b2c3d-1794000000", [], {}, {"title": "no id"}, {"id": None}, {"id": 7},
+                                 {"id": ["0a1b2c3d-1794000000"]}, {"id": ""}, {"id": "no-session-id"},
+                                 {"id": "0a1b2c3d-1794000000\n"}, {"id": "chat:0a1b2c3d-1794000000"}])
+def test_a_row_without_an_id_of_c0_5s_shape_is_refused(row):
+    with pytest.raises(ValueError):
+        parse_session(row, "hera", None)
+
+
+def test_the_envelope_reads_what_go_leaves_null_and_an_error_that_says_nothing():
+    assert parse_envelope({"sessions": None, "errors": None}) == ([], None)
+    assert parse_envelope({}) == ([], None)
+    assert parse_envelope({"sessions": [ROWS[0], "junk", 3, None], "errors": []}) == ([ROWS[0]], None)
+    assert parse_envelope({"sessions": [], "errors": [{"error": "first"}, {"error": "second"}]}) == ([], "first")
+    assert parse_envelope({"sessions": [], "errors": ["ssh: refused"]}) == ([], "ssh: refused")
+    assert parse_envelope({"sessions": [ROWS[0]], "errors": [{"name": "clio"}]}) == ([ROWS[0]], "")  # an error still
+    for odd in ("", 0, False, "failed", {"error": "x"}):  # a remote that reports in another shape has reported an error
+        assert parse_envelope({"sessions": [], "errors": odd})[1] is not None
+
+
+# The two rules a later task applies
+
+def test_positron_groups_and_a_session_whose_group_cannot_be_told():
+    session = parse_session(ROWS[1], "hera", None)
+    for group, expected in (("Positron", True), ("Positron/ingest", True), ("Positron/", True), ("Positronic", False),
+                            ("positron", False), ("my-sessions", False), ("", True), (None, True)):
+        assert is_positron(dataclasses.replace(session, group=group), "hera", ()) is expected, group
+    personal = parse_session(ROWS[0], "hera", None)
+    assert is_positron(personal, "andoria-t2", ("andoria-t2", "andoria-t1"))
+    assert not is_positron(personal, "clio", ("andoria-t2",))
+
+
+def test_present_means_a_viewer_active_in_the_last_minute():
+    watched = parse_session(ROWS[1], "hera", None)  # its one viewer was active at 1794021287
+    at = 1794021287.0
+    assert present(watched, at) and present(watched, at + 59.9) and not present(watched, at + 60)
+    assert not present(watched, at + 600) and not present(parse_session(ROWS[0], "hera", None), at)
+    assert present(watched, at - 59.9) and not present(watched, at - 60)  # a stamp ahead of the clock: a minute
+    two = dataclasses.replace(watched, viewer_activity=(1.0, at))
+    assert present(two, at + 30)  # any one viewer will do
+
+
+# The catalog
+
+def test_each_call_is_the_cli_with_its_timeout_and_a_development_tmux_directory(tmp_path):
+    async def refresh_all(cat):
+        await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
+    calls = []
+    cat, _ = make_catalog(tmp_path, scripted(replies_for(), calls))
+    run(refresh_all(cat))
+    assert calls == [
+        (["agent-deck", "list", "--json"], {"timeout": 15, "env": None}),
+        (["agent-deck", "remote", "list", "--json"], {"timeout": 15, "env": None}),
+        (["agent-deck", "remote", "sessions", "andoria-08", "--json", "--with-errors"], {"timeout": 30, "env": None}),
+        (["agent-deck", "remote", "sessions", "clio", "--json", "--with-errors"], {"timeout": 30, "env": None}),
+        (["agent-deck", "conductor", "status", "--json"], {"timeout": 15, "env": None})]
+    dev_calls = []
+    dev, _ = make_catalog(tmp_path, scripted(replies_for(), dev_calls), agent_deck="/dev/devbin/agent-deck",
+                          tmux_tmpdir=tmp_path / "tmux")
+    run(refresh_all(dev))
+    assert len(dev_calls) == 5 and [argv[0] for argv, _ in dev_calls] == ["/dev/devbin/agent-deck"] * 5
+    assert [kw["env"] for _, kw in dev_calls] == [{"TMUX_TMPDIR": str(tmp_path / "tmux")}] * 5
+
+
+def test_the_catalog_through_the_real_runner_against_a_stand_in_for_agent_deck(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    calls = tmp_path / "calls.jsonl"
+    program = stand_in(tmp_path / "agent-deck", f"""
+import json, os, sys
+from pathlib import Path
+fixtures, calls = Path({str(FIX)!r}), Path({str(calls)!r})
+with calls.open("a") as f:
+    f.write(json.dumps([sys.argv[1:], os.environ.get("TMUX_TMPDIR")]) + "\\n")
+rows = json.loads((fixtures / "catalog_list.json").read_text())
+replies = {{"list": rows, "remote list": [{{"name": "andoria-08"}}],
+           "remote sessions andoria-08": {{"sessions": [rows[1]], "errors": []}},
+           "conductor status": json.loads((fixtures / "conductor_status.json").read_text())}}
+reply = replies.get(" ".join(a for a in sys.argv[1:] if not a.startswith("-")))
+if reply is None:
+    sys.exit(2)
+print(json.dumps(reply))
+""")
+    cat, _ = make_catalog(tmp_path, run_json, agent_deck=str(program), tmux_tmpdir=tmp_path / "tmux")
+    async def go():
+        await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
+    run(go())
+    assert sorted(cat.sessions()) == sorted(row["id"] for row in ROWS)
+    assert cat.session("9b8a7c6d-1794005000").host == "andoria-08"
+    assert {name: state.reachable for name, state in cat.hosts().items()} == {"hera": True, "andoria-08": True}
+    assert [c["name"] for c in cat.conductors()] == ["nix-steward"] and cat.status_of_source() == "ok"
+    seen = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert seen == [[argv, str(tmp_path / "tmux")] for argv in (
+        ["list", "--json"], ["remote", "list", "--json"],
+        ["remote", "sessions", "andoria-08", "--json", "--with-errors"], ["conductor", "status", "--json"])]
+    assert [json.loads(r.getMessage())["event"] for r in caplog.records] == ["run.done"] * 4
+    assert "sk-ant" not in caplog.text and "SECRET" not in caplog.text and "ANTHROPIC" not in caplog.text
+
+
+def test_a_failed_listing_keeps_the_last_good_rows_and_since_moves_only_when_reachability_does(tmp_path):
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    assert cat.hosts() == {} and cat.status_of_source() == "unreadable"  # nothing has been read
+    run(cat.refresh_local())
+    assert cat.hosts() == {"hera": HostState(True, T0, T0)} and cat.status_of_source() == "ok"
+    for failure in (FAILED, TIMED_OUT, {"not": "an array"}, RunResult(0, None, 5, "0" * 64, False)):
+        replies[("list",)] = failure
+        clock.advance(10)
+        run(cat.refresh_local())
+        assert cat.hosts() == {"hera": HostState(False, T0 + 10, T0)} and cat.status_of_source() == "unreadable"
+        assert sorted(cat.sessions()) == sorted(row["id"] for row in ROWS)  # what was last read stays
+    replies[("list",)] = ROWS
+    clock.advance(10)
+    run(cat.refresh_local())
+    assert cat.hosts() == {"hera": HostState(True, T0 + 50, T0 + 50)} and cat.status_of_source() == "ok"
+
+
+def test_a_call_that_exited_other_than_0_has_failed_whatever_it_printed(tmp_path):
+    # The CLI exits 1 when a remote failed and still prints its envelope, with the rows it could read.
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    async def go():
+        await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
+    run(go())
+    before = (cat.sessions(), cat.conductors())
+    clock.advance(10)
+    replies[("list",)] = RunResult(1, [ROWS[0]], 2, "0" * 64, False)
+    replies[("remote", "sessions", "clio")] = RunResult(1, {"sessions": [ROWS[1]], "errors": []}, 2, "0" * 64, False)
+    replies[("conductor", "status")] = RunResult(1, {"conductors": []}, 2, "0" * 64, False)
+    run(go())
+    assert (cat.sessions(), cat.conductors()) == before  # nothing it printed was taken
+    hosts = cat.hosts()
+    assert (hosts["hera"].reachable, hosts["clio"].reachable, hosts["andoria-08"].reachable) == (False, False, True)
+    assert cat.status_of_source() == "unreadable"
+
+
+def test_the_listing_goes_stale_after_three_periods_of_its_source(tmp_path):
+    cat, clock = make_catalog(tmp_path, scripted(replies_for()))
+    run(cat.refresh_local())
+    clock.advance(30)
+    assert cat.status_of_source() == "ok"
+    clock.advance(1)
+    assert cat.status_of_source() == "stale"
+    run(cat.refresh_local())
+    assert cat.status_of_source() == "ok"
+
+
+def test_a_listing_skips_rows_it_cannot_read_and_fails_when_it_can_read_none(tmp_path):
+    replies = replies_for()
+    cat, _ = make_catalog(tmp_path, scripted(replies))
+    replies[("list",)] = [ROWS[0], "junk", 7, None, {"id": "not-a-session-id"}, {"title": "no id"}]
+    run(cat.refresh_local())
+    assert list(cat.sessions()) == ["0a1b2c3d-1794000000"] and cat.hosts()["hera"].reachable
+    replies[("list",)] = [{"session_id": "0a1b2c3d-1794000000"}, "junk"]  # a format that changed: no id in any row
+    run(cat.refresh_local())
+    assert not cat.hosts()["hera"].reachable and cat.status_of_source() == "unreadable"
+    assert list(cat.sessions()) == ["0a1b2c3d-1794000000"]
+    replies[("list",)] = []  # no sessions at all is a listing like any other
+    run(cat.refresh_local())
+    assert cat.sessions() == {} and cat.hosts()["hera"].reachable and cat.status_of_source() == "ok"
+
+
+def test_a_session_a_remote_lists_is_that_remotes_whichever_listing_came_last(tmp_path):
+    cat, _ = make_catalog(tmp_path, scripted(replies_for()))
+    run(cat.refresh_local())
+    assert cat.session("9b8a7c6d-1794005000").remote is None
+    run(cat.refresh_remotes())
+    kernels = cat.session("9b8a7c6d-1794005000")
+    assert (kernels.host, kernels.remote) == ("andoria-08", "andoria-08")
+    run(cat.refresh_local())  # hera lists it too (the fixture's listing is not a real one), and it stays the remote's
+    assert cat.session("9b8a7c6d-1794005000").host == "andoria-08"
+    assert cat.session("0a1b2c3d-1794000000").host == "hera" and cat.session("5e6f7a8b-1794003600").host == "clio"
+    assert cat.session("ffffffff-1794000000") is None and len(cat.sessions()) == 3
+
+
+def test_remotes_that_fail_keep_their_rows_and_those_no_longer_listed_go(tmp_path):
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    assert cat.hosts() == {"andoria-08": HostState(True, T0, T0), "clio": HostState(True, T0, T0)}
+    clock.advance(60)
+    replies[("remote", "sessions", "clio")] = FAILED
+    replies[("remote", "sessions", "andoria-08")] = {"sessions": [ROWS[1]], "errors": [{"error": "one row unreadable"}]}
+    run(cat.refresh_remotes())
+    assert cat.hosts() == {"andoria-08": HostState(False, T0 + 60, T0), "clio": HostState(False, T0 + 60, T0)}
+    assert cat.session("9b8a7c6d-1794005000").host == "andoria-08" and cat.session("5e6f7a8b-1794003600").host == "clio"
+    clock.advance(60)
+    replies[("remote", "sessions", "andoria-08")] = TIMED_OUT
+    replies[("remote", "list")] = [{"name": "andoria-08"}]  # clio is removed from agent-deck's remotes
+    run(cat.refresh_remotes())
+    assert cat.hosts() == {"andoria-08": HostState(False, T0 + 60, T0)}
+    assert cat.session("5e6f7a8b-1794003600") is None and cat.session("9b8a7c6d-1794005000").host == "andoria-08"
+    clock.advance(60)
+    replies[("remote", "sessions", "andoria-08")] = {"sessions": None, "errors": None}  # Go's empty slices
+    run(cat.refresh_remotes())
+    assert cat.hosts() == {"andoria-08": HostState(True, T0 + 180, T0 + 180)}
+    assert cat.session("9b8a7c6d-1794005000") is None
+
+
+def test_the_remotes_are_called_together_so_that_a_dead_one_holds_up_no_other(tmp_path):
+    async def go():
+        calling, together = set(), asyncio.Event()
+        answer = scripted(replies_for())
+        async def waits_for_the_other(argv, **kw):
+            if argv[1:3] == ["remote", "sessions"]:
+                calling.add(argv[3])
+                if len(calling) == 2:
+                    together.set()
+                await asyncio.wait_for(together.wait(), 2)  # one call after the other never gets the second started
+            return await answer(argv, **kw)
+        cat, _ = make_catalog(tmp_path, waits_for_the_other)
+        await cat.refresh_remotes()
+        return cat
+    cat = run(go())
+    assert {name: state.reachable for name, state in cat.hosts().items()} == {"andoria-08": True, "clio": True}
+
+
+def test_a_remote_list_that_cannot_be_read_leaves_the_hosts_as_they_were(tmp_path):
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    before = (cat.hosts(), cat.sessions())
+    for unreadable in (FAILED, TIMED_OUT, {"not": "a list"}, RunResult(0, None, 5, "0" * 64, False)):
+        replies[("remote", "list")] = unreadable
+        clock.advance(60)
+        run(cat.refresh_remotes())
+        assert (cat.hosts(), cat.sessions()) == before
+
+
+def test_only_remote_names_that_are_safe_as_an_argument_are_called(tmp_path):
+    replies = replies_for()
+    replies[("remote", "list")] = [
+        {"name": "--help"}, {"name": "-x"}, {"name": ""}, {"name": 7}, {"name": None}, {"nom": "a"}, "clio", None,
+        {"name": "two words"}, {"name": "bad\nname"}, {"name": "clio"}, {"name": "clio"}, {"name": "andoria-08"},
+        {"name": "Andoria_t2.local"}]
+    replies[("remote", "sessions", "Andoria_t2.local")] = {"sessions": [], "errors": []}
+    calls = []
+    cat, _ = make_catalog(tmp_path, scripted(replies, calls))
+    run(cat.refresh_remotes())
+    assert [argv[3] for argv, _ in calls[1:]] == ["clio", "andoria-08", "Andoria_t2.local"]  # each once, in order
+    assert list(cat.hosts()) == ["clio", "andoria-08", "Andoria_t2.local"]
+
+
+def test_conductors_keep_five_fields_and_a_failed_call_leaves_the_list(tmp_path):
+    replies = replies_for()
+    cat, _ = make_catalog(tmp_path, scripted(replies))
+    assert cat.conductors() == []
+    run(cat.refresh_conductors())
+    assert cat.conductors() == [{"name": "nix-steward", "session_id": "5e6f7a8b-1794003600",
+                                 "session_title": "conductor-nix-steward", "running": True,
+                                 "last_activity_at": 1794021308.0}]
+    for failure in (FAILED, TIMED_OUT, {"daemon_running": False}, {"conductors": "none"}, ["not", "an", "object"]):
+        replies[("conductor", "status")] = failure
+        run(cat.refresh_conductors())
+        assert [c["name"] for c in cat.conductors()] == ["nix-steward"]
+    replies[("conductor", "status")] = {"conductors": [
+        {"name": "director", "session_id": "nope", "session_title": 5, "running": "yes", "last_activity_at": "soon",
+         "profile": "LEAK"}, {"session_id": "5e6f7a8b-1794003600"}, {"name": 4}, "junk", None]}
+    run(cat.refresh_conductors())
+    assert cat.conductors() == [{"name": "director", "session_id": None, "session_title": None, "running": False,
+                                 "last_activity_at": None}]
+    replies[("conductor", "status")] = {"conductors": None}  # Go's empty slice: no conductor is left
+    run(cat.refresh_conductors())
+    assert cat.conductors() == []
+
+
+def test_what_the_catalog_hands_out_is_a_copy(tmp_path):
+    cat, _ = make_catalog(tmp_path, scripted(replies_for()))
+    async def go():
+        await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
+    run(go())
+    cat.sessions().clear(); cat.hosts().clear(); cat.conductors()[0]["running"] = False; cat.conductors().clear()
+    assert len(cat.sessions()) == 3 and len(cat.hosts()) == 3 and cat.conductors()[0]["running"] is True
+
+
+# The loop
+
+def test_the_loops_keep_to_the_cadences_of_the_constraints():
+    periods = (catalog_module.LOCAL_PERIOD_S, catalog_module.REMOTE_PERIOD_S, catalog_module.CONDUCTOR_PERIOD_S)
+    assert periods == (10, 60, 30)
+
+
+def quick_periods(monkeypatch):
+    for name in ("LOCAL_PERIOD_S", "REMOTE_PERIOD_S", "CONDUCTOR_PERIOD_S"):
+        monkeypatch.setattr(catalog_module, name, 0.01)
+
+
+def test_run_refreshes_every_source_again_and_again_until_stopped(tmp_path, monkeypatch):
+    quick_periods(monkeypatch)
+    counts = collections.Counter()
+    answer = scripted(replies_for())
+    async def counting(argv, **kw):
+        counts[" ".join(a for a in argv[1:] if not a.startswith("-"))] += 1
+        return await answer(argv, **kw)
+    cat, _ = make_catalog(tmp_path, counting)
+    async def go():
+        stop = asyncio.Event()
+        task = asyncio.create_task(cat.run(stop))
+        for _ in range(500):
+            if min(counts["list"], counts["remote list"], counts["conductor status"]) >= 3:
+                break
+            await asyncio.sleep(0.01)
+        stop.set()
+        await asyncio.wait_for(task, 5)
+        stopped = dict(counts)
+        await asyncio.sleep(0.1)
+        return stopped, dict(counts)
+    stopped, later = run(go())
+    assert min(stopped["list"], stopped["remote list"], stopped["conductor status"]) >= 3
+    assert min(stopped["remote sessions andoria-08"], stopped["remote sessions clio"]) >= 2
+    assert later == stopped  # nothing runs once run has returned
+    assert len(cat.sessions()) == 3 and cat.status_of_source() == "ok" and len(cat.conductors()) == 1
+
+
+def test_rounds_start_one_period_apart_even_when_a_round_takes_long(tmp_path, monkeypatch):
+    for name in ("LOCAL_PERIOD_S", "REMOTE_PERIOD_S", "CONDUCTOR_PERIOD_S"):
+        monkeypatch.setattr(catalog_module, name, 0.5)
+    answer = scripted(replies_for())
+    starts = []
+    async def slow(argv, **kw):  # a call that takes four fifths of the period, as a dead remote takes its timeout
+        if argv[1] == "list":
+            starts.append(asyncio.get_running_loop().time())
+        await asyncio.sleep(0.4)
+        return await answer(argv, **kw)
+    cat, _ = make_catalog(tmp_path, slow)
+    async def go():
+        stop = asyncio.Event()
+        task = asyncio.create_task(cat.run(stop))
+        for _ in range(500):
+            if len(starts) >= 4:
+                break
+            await asyncio.sleep(0.01)
+        stop.set()
+        await asyncio.wait_for(task, 5)
+    run(go())
+    gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+    assert len(gaps) >= 3 and min(gaps) < 0.8  # a whole period slept after each round would make every gap 0.9+
+
+
+def test_a_refresh_that_raises_does_not_end_its_loop(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    quick_periods(monkeypatch)
+    answer = scripted(replies_for())
+    tries = []
+    async def flaky(argv, **kw):
+        if argv[1] == "list":
+            tries.append(argv)
+            if len(tries) == 1:
+                raise RuntimeError("boom: sk-ant-api03-LEAKLEAKLEAKLEAKLEAK")
+        return await answer(argv, **kw)
+    cat, _ = make_catalog(tmp_path, flaky)
+    async def go():
+        stop = asyncio.Event()
+        task = asyncio.create_task(cat.run(stop))
+        for _ in range(500):
+            if cat.session("0a1b2c3d-1794000000") is not None:
+                break
+            await asyncio.sleep(0.01)
+        stop.set()
+        await asyncio.wait_for(task, 5)
+    run(go())
+    assert len(tries) >= 2 and cat.session("0a1b2c3d-1794000000") is not None
+    events = [json.loads(record.getMessage()) for record in caplog.records]
+    failed = [(e["event"], e["source"], e["error"]) for e in events if e["event"].startswith("catalog.")]
+    assert failed == [("catalog.refresh_failed", "local", "runtimeerror")]
+    assert "boom" not in caplog.text and "LEAK" not in caplog.text
+
+
+@pytest.mark.parametrize("how", ["stop", "cancel"])
+def test_stopping_or_cancelling_the_loop_ends_every_call_in_flight(tmp_path, how):
+    async def go():
+        started, cancelled = [], []
+        async def hangs(argv, **kw):
+            started.append(argv[1])
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                cancelled.append(argv[1])
+                raise
+        cat, _ = make_catalog(tmp_path, hangs)
+        stop = asyncio.Event()
+        task = asyncio.create_task(cat.run(stop))
+        for _ in range(500):
+            if len(started) == 3:
+                break
+            await asyncio.sleep(0.01)
+        if how == "stop":
+            stop.set()
+            await asyncio.wait_for(task, 5)
+        else:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        return sorted(started), sorted(cancelled)
+    assert run(go()) == (["conductor", "list", "remote"], ["conductor", "list", "remote"])
