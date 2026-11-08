@@ -66,10 +66,11 @@ _dumps = partial(json.dumps, ensure_ascii=False, allow_nan=False)
 
 def build_app(ctx: Context) -> web.Application:
     """The gateway's app over `ctx`: the three middlewares and every group of calls (C3)."""
-    from agent_inbox.api import roster  # each group of calls imports this module's helpers, so it comes in here
+    from agent_inbox.api import roster, router  # each group of calls imports this module's helpers, so it comes in here
     app = web.Application(middlewares=[_errors(ctx), _caps(ctx), _authenticate(ctx)])
     app[CTX] = ctx
     app.add_routes(roster.routes(ctx))
+    app.add_routes(router.routes(ctx))
     return app
 
 

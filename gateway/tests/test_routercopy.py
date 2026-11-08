@@ -1,0 +1,575 @@
+# gateway/tests/test_routercopy.py
+import hashlib, re, stat, subprocess
+import pytest
+from agent_inbox.config import load_config
+from agent_inbox.audit import approvals
+from agent_inbox.routercopy import COPY_FILES, vendor, verify, schema_drift, router_status, approve
+from agent_inbox.vocab import GatewayError
+
+T0 = 1794090000.0
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+def conductor(tmp_path):
+    repo = tmp_path / "conductor"; (repo / "director").mkdir(parents=True)
+    git(repo, "init", "-q"); git(repo, "config", "user.email", "t@example.com"); git(repo, "config", "user.name", "t")
+    git(repo, "config", "commit.gpgsign", "false")  # hera's global config signs every commit, with John's key
+    for name in COPY_FILES:
+        (repo / "director" / name).write_text(f"# {name} at A\n")
+    git(repo, "add", "."); git(repo, "commit", "-q", "-m", "A")
+    a = git(repo, "rev-parse", "HEAD")
+    (repo / "director" / "direct_threads.py").write_text("# direct_threads.py at B\n")
+    git(repo, "commit", "-q", "-am", "fix(discord): route prose")
+    return repo, a, git(repo, "rev-parse", "HEAD")
+
+def setup(tmp_path, store):
+    # The coordinator's ruling on Task 10c: the store is the `store` fixture's, at cfg.store_path, closed when the
+    # test ends, rather than one opened here and left to the garbage collector under -W error.
+    repo, a, b = conductor(tmp_path)
+    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{repo}"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    return store, cfg, a, b
+
+def test_vendor_from_git_objects(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    (cfg.conductor_dir / "director" / "discord_qna.py").write_text("# uncommitted edit\n")
+    info = vendor(cfg.conductor_dir, a, cfg.router_copy_dir)
+    assert (info.dir / "director" / "discord_qna.py").read_text() == "# discord_qna.py at A\n"
+    assert info.sha256["discord_qna.py"] == hashlib.sha256(b"# discord_qna.py at A\n").hexdigest()
+    assert stat.S_IMODE((info.dir / "director" / "discord_qna.py").stat().st_mode) == 0o600
+    assert verify(info)
+    (info.dir / "director" / "discord_qna.py").write_text("tampered")
+    assert not verify(info)
+    with pytest.raises(GatewayError) as e:
+        vendor(cfg.conductor_dir, "0" * 40, cfg.router_copy_dir)
+    assert e.value.code == "unknown_commit"
+
+def test_schema_drift():
+    expected = {"questions": [["id", "TEXT"], ["reply", "TEXT"]], "turns": [["event", "TEXT"]]}
+    assert schema_drift(expected, {"questions": [["id", "TEXT"], ["reply", "TEXT"], ["extra", "TEXT"]], "turns": [["event", "TEXT"]]}) == []
+    assert schema_drift(expected, {"questions": [["id", "TEXT"]], "turns": [["event", "INTEGER"]]}) == ["questions.reply", "turns.event"]
+    assert schema_drift(expected, {"questions": [["id", "TEXT"], ["reply", "TEXT"]]}) == ["turns"]
+
+def test_status_and_approval(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    assert approve(db, cfg, a, "terminal", T0, listed_only=False)["commit"] == a
+    status = router_status(db, cfg)
+    assert status["approved"]["commit"] == a and status["head"] == b
+    assert [c["commit"] for c in status["commits"]] == [b] and status["commits"][0]["subject"] == "fix(discord): route prose"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", status["commits"][0]["at"])
+    changed = {f["path"]: f for f in status["files"]}
+    assert changed["director/direct_threads.py"]["diff"].count("+# direct_threads.py at B") == 1
+    assert changed["director/discord_qna.py"]["diff"] == "" and status["drift"] == {"files": False, "stores": False}
+    with pytest.raises(GatewayError) as e:
+        approve(db, cfg, a, "terminal", T0 + 1, listed_only=False)
+    assert e.value.code == "already_approved"
+    assert approve(db, cfg, b, "device:7c1e2b9a40d3", T0 + 2, listed_only=True)["commit"] == b
+    assert [r["commit"] for r in approvals(db, "router-approve")] == [a, b]
+
+
+# Everything below goes beyond the three tests above: what the brief states for the copy, the review, the approval,
+# the guard, the two calls and the command, and does not test there.
+import builtins, json, sqlite3, sys
+from contextlib import closing
+from agent_inbox import routercopy
+from agent_inbox.api.app import build_app
+from agent_inbox.cli import main
+from agent_inbox.clock import FakeClock, ts
+from agent_inbox.context import Context
+from agent_inbox.launch import data_dir
+from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
+from agent_inbox.readers.routerstore import RouterUnavailable, table_columns
+from agent_inbox.readers.run import RunResult
+from agent_inbox.routercopy import DIFF_CAP, CopyGuard, CopyInfo, current
+from agent_inbox.store import meta_get, meta_set
+from tests.helpers import (DISCUSSION_DDL, ROUTER_DDL, b64url, client_for, fake_runner, make_discussion_db,
+                           make_router_db, point_of, run, signed)
+
+BY_DEVICE = "device:7c1e2b9a40d3"
+SIG = {"keyid": "7c1e2b9a40d3.sig", "signature": "inbox=:x:", "signature_input": "inbox=(...)",
+       "content_digest": "sha-256=:y:"}
+R2_COLUMNS = ["turns.wait", "turns.wait_at", "turns.sent_at", "turns.hold"]  # what R2's migration adds (C8.4)
+PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
+NOW = 1794090005
+EMPTY = "0" * 64
+
+def commit_file(repo, name, text, subject):
+    (repo / "director" / name).write_text(text)
+    git(repo, "commit", "-q", "-am", subject)
+    return git(repo, "rev-parse", "HEAD")
+
+def records(db, op):
+    return [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+
+def drift_records(db):
+    return [(body["path"], body["change"]) for body in records(db, "router-drift")]
+
+def current_record(db):
+    return json.loads(meta_get(db, "router_copy"))
+
+def paused(switches):
+    return [entry["path"] for entry in switches.paused()]
+
+def copy_schema(tmp_path, r2=True):
+    """The launcher's `schema` reply for a copy whose connect() functions make the director's two stores, R2's four
+    columns too when `r2`, with each pair a list, as JSON makes it."""
+    scratch = tmp_path / f"scratch-{r2}"; scratch.mkdir()
+    router = table_columns(make_router_db(scratch / "q.sqlite3", []))
+    discussion = table_columns(make_discussion_db(scratch / "d.sqlite3", [], [], r2=r2))
+    return json.loads(json.dumps({"router": router, "discussion": discussion}))
+
+def live_stores(cfg, r2):
+    make_router_db(data_dir(cfg) / "discord-qna.sqlite3", [])
+    make_discussion_db(data_dir(cfg) / "direct-threads.sqlite3", [], [], r2=r2)
+
+def guard(db, cfg, schema, calls=None):
+    switches = Switches(db, cfg)
+    return CopyGuard(db, cfg, switches, run=fake_runner({"schema": schema}, [] if calls is None else calls)), switches
+
+def test_vendor_layout_and_modes(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    info = vendor(cfg.conductor_dir, b, cfg.router_copy_dir)
+    assert (info.commit, info.dir, set(info.sha256)) == (b, cfg.router_copy_dir / b, set(COPY_FILES))
+    for directory in (cfg.router_copy_dir, info.dir, info.dir / "director"):
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    expected = {name: f"# {name} at A\n" for name in COPY_FILES} | {"direct_threads.py": "# direct_threads.py at B\n"}
+    for name in COPY_FILES:
+        copied = info.dir / "director" / name
+        assert copied.read_text() == expected[name] and stat.S_IMODE(copied.stat().st_mode) == 0o600
+        assert info.sha256[name] == hashlib.sha256(expected[name].encode()).hexdigest()
+    assert sorted(path.name for path in (info.dir / "director").iterdir()) == sorted(COPY_FILES)
+    assert [path.name for path in cfg.router_copy_dir.iterdir()] == [b]  # nothing staged is left behind
+
+def test_vendor_refuses_all_but_a_known_full_commit_with_the_six(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    git(cfg.conductor_dir, "rm", "-q", "director/pi_goal_context.py")
+    git(cfg.conductor_dir, "commit", "-q", "-m", "without pi_goal_context.py")
+    without = git(cfg.conductor_dir, "rev-parse", "HEAD")
+    tree = git(cfg.conductor_dir, "rev-parse", f"{a}^{{tree}}")  # 40 hex, and it holds director/ as A does
+    for commit in ("HEAD", a[:12], a.upper(), "f" * 40, "-" + a[1:], without, tree):
+        with pytest.raises(GatewayError) as e:
+            vendor(cfg.conductor_dir, commit, cfg.router_copy_dir)
+        assert e.value.code == "unknown_commit"
+    assert not cfg.router_copy_dir.exists()
+
+def test_vendor_again_holds_the_six_and_nothing_else(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    info = vendor(cfg.conductor_dir, a, cfg.router_copy_dir)
+    (info.dir / "director" / "uuid.py").write_text("planted beside the six")
+    (info.dir / "director" / "discord_qna.py").write_text("tampered")
+    again = vendor(cfg.conductor_dir, a, cfg.router_copy_dir)
+    assert again == info and verify(again)
+    assert sorted(path.name for path in (again.dir / "director").iterdir()) == sorted(COPY_FILES)
+    assert [path.name for path in cfg.router_copy_dir.iterdir()] == [a]
+
+def test_verify_fails_closed(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    info = vendor(cfg.conductor_dir, a, cfg.router_copy_dir)
+    assert not verify(CopyInfo(a, info.dir, {k: v for k, v in info.sha256.items() if k != "notify_discord.py"}))
+    assert not verify(CopyInfo(a, info.dir, {**info.sha256, "extra.py": info.sha256["notify_discord.py"]}))
+    assert not verify(CopyInfo(a, tmp_path / "nowhere", info.sha256))
+    (info.dir / "director" / "notify_discord.py").unlink()
+    assert not verify(info)
+
+def test_current_and_the_approvals_record(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    assert current(db, cfg) is None
+    assert approve(db, cfg, a, "terminal", T0, listed_only=False) == {
+        "commit": a, "approved_at": "2026-11-07T22:20:00.000Z", "audit_seq": 1}
+    info = current(db, cfg)
+    assert info == CopyInfo(a, cfg.router_copy_dir / a, vendor(cfg.conductor_dir, a, tmp_path / "again").sha256)
+    assert current_record(db) == {"commit": a, "sha256": info.sha256, "approved_at": ts(T0), "approved_by": "terminal",
+                                  "audit_seq": 1}
+    assert approvals(db, "router-approve") == [{"op": "router-approve", "at": ts(T0), "commit": a, "by": "terminal",
+                                                "sha256": info.sha256, "verdict": "accepted", "seq": 1}]
+
+def test_schema_drift_compares_pairs_in_the_copys_order():
+    assert schema_drift({"q": [["id", "TEXT"], ["n", ""]]}, {"q": [("n", ""), ("id", "TEXT")]}) == []
+    assert schema_drift({"q": [["n", ""]]}, {"q": [("n", "INTEGER")]}) == ["q.n"]
+    assert schema_drift({"q": [["n", "INTEGER"]]}, {"q": [("n", "")]}) == ["q.n"]
+    assert schema_drift({"b": [["x", "TEXT"]], "a": [["y", "TEXT"]]}, {}) == ["b", "a"]
+    assert schema_drift({}, {"question_threads": [("id", "TEXT")]}) == []
+
+def test_schema_drift_between_the_launchers_lists_and_the_readers_tuples(tmp_path):
+    for store_path in (make_router_db(tmp_path / "q.sqlite3", []), make_discussion_db(tmp_path / "d.sqlite3", [], [])):
+        live = table_columns(store_path)
+        assert schema_drift(json.loads(json.dumps(live)), live) == []
+
+def test_router_status_before_any_approval(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    assert router_status(db, cfg) == {"approved": None, "head": b, "commits": [], "files": [],
+                                      "drift": {"files": False, "stores": False}}
+
+def test_router_status_hashes_and_upto(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    status = router_status(db, cfg)
+    assert set(status) == {"approved", "head", "commits", "files", "drift"}
+    assert status["approved"] == {"commit": a, "approved_at": ts(T0), "approved_by": "terminal"}
+    assert [entry["path"] for entry in status["files"]] == [f"director/{name}" for name in COPY_FILES]
+    for entry in status["files"]:
+        name, changed = entry["path"].removeprefix("director/"), entry["path"] == "director/direct_threads.py"
+        assert set(entry) == {"path", "approved_sha256", "head_sha256", "diff", "diff_truncated"}
+        assert entry["approved_sha256"] == current(db, cfg).sha256[name] and entry["diff_truncated"] is False
+        assert (entry["head_sha256"] != entry["approved_sha256"], entry["diff"] != "") == (changed, changed)
+    assert {entry["path"]: entry["head_sha256"] for entry in status["files"]}["director/direct_threads.py"] == \
+        hashlib.sha256(b"# direct_threads.py at B\n").hexdigest()
+    upto_a = router_status(db, cfg, upto=a)
+    assert upto_a["head"] == b and upto_a["commits"] == [] and all(entry["diff"] == "" for entry in upto_a["files"])
+    with pytest.raises(ValueError):
+        router_status(db, cfg, upto="HEAD")
+
+def test_router_status_sanitizes_subjects_and_caps_diffs(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, b, "terminal", T0, listed_only=False)
+    token = "ghp_" + "a1B2" * 9  # a GitHub token's shape
+    lines = "".join(f"é line {n} \u202e{token}\n" for n in range(9000))  # well over 256 KiB of diff
+    commit_file(cfg.conductor_dir, "monitor_sessions.py", lines, f"rotate \u202e{token}")
+    commit_file(cfg.conductor_dir, "notify_discord.py", "# notify_discord.py at D\n", f"one{chr(0x2028)}line")
+    assert [commit["subject"] for commit in router_status(db, cfg)["commits"]] == [
+        f"one{chr(0x2028)}line", "rotate ghp_⟨masked 40⟩a1B2"]  # U+2028 ends no line of git's log
+    diff = {entry["path"]: entry for entry in router_status(db, cfg)["files"]}["director/monitor_sessions.py"]
+    assert diff["diff_truncated"] is True and DIFF_CAP - 4 < len(diff["diff"].encode()) <= DIFF_CAP
+    assert "\u202e" not in diff["diff"] and token not in diff["diff"] and "\ufffd" not in diff["diff"]
+    assert "+é line 0 ghp_⟨masked 40⟩a1B2\n" in diff["diff"]
+
+def test_a_diff_is_cut_at_a_character_boundary(tmp_path, store, monkeypatch):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    commit_file(cfg.conductor_dir, "discord_qna.py", "naïve café\n", "accents")
+    def diff():
+        return {entry["path"]: entry for entry in router_status(db, cfg)["files"]}["director/discord_qna.py"]
+    whole = diff()
+    assert whole["diff_truncated"] is False and "+naïve café" in whole["diff"]
+    monkeypatch.setattr(routercopy, "DIFF_CAP", whole["diff"].encode().index("ï".encode()) + 1)  # inside the ï
+    assert diff() == {**whole, "diff": whole["diff"][:whole["diff"].index("ï")], "diff_truncated": True}
+    monkeypatch.setattr(routercopy, "DIFF_CAP", len(whole["diff"].encode()))  # exactly the cap: whole
+    assert diff() == whole
+
+def test_git_names_the_conductors_repository_whatever_the_environment_says(tmp_path, store, monkeypatch):
+    db, cfg, a, b = setup(tmp_path, store)
+    other = tmp_path / "other"; other.mkdir(); git(other, "init", "-q")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))  # as under a git hook
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    assert vendor(cfg.conductor_dir, a, cfg.router_copy_dir).commit == a
+    assert router_status(db, cfg)["head"] == b
+
+def test_approval_refusals(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    for commit in (b, a):  # the first approval is the terminal's (§16.0), HEAD's included
+        with pytest.raises(GatewayError) as e:
+            approve(db, cfg, commit, BY_DEVICE, T0, listed_only=True)
+        assert e.value.code == "unknown_commit"
+    with pytest.raises(GatewayError) as e:
+        approve(db, cfg, "HEAD", "terminal", T0, listed_only=False)
+    assert e.value.code == "unknown_commit"
+    for by in ("device", "device:7C1E2B9A40D3", "device:", "john", ""):
+        with pytest.raises(ValueError):
+            approve(db, cfg, a, by, T0, listed_only=False)
+    assert current(db, cfg) is None and records(db, "router-approve") == [] and not cfg.router_copy_dir.exists()
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    branch = git(cfg.conductor_dir, "symbolic-ref", "--short", "HEAD")
+    git(cfg.conductor_dir, "checkout", "-q", "-b", "side", a)
+    side = commit_file(cfg.conductor_dir, "notify_discord.py", "# notify_discord.py on a side branch\n", "side")
+    git(cfg.conductor_dir, "checkout", "-q", branch)
+    c = commit_file(cfg.conductor_dir, "discord_qna.py", "# discord_qna.py at C\n", "C")
+    for commit in (side, a, "e" * 40):  # neither HEAD nor listed since the copy
+        with pytest.raises(GatewayError) as e:
+            approve(db, cfg, commit, BY_DEVICE, T0 + 1, listed_only=True)
+        assert e.value.code == "unknown_commit"
+    assert approve(db, cfg, b, BY_DEVICE, T0 + 2, listed_only=True)["commit"] == b  # listed, though not HEAD
+    assert approve(db, cfg, c, BY_DEVICE, T0 + 3, listed_only=True)["commit"] == c  # HEAD
+    assert approve(db, cfg, side, "terminal", T0 + 4, listed_only=False)["commit"] == side  # the terminal: any
+    with pytest.raises(GatewayError) as e:
+        approve(db, cfg, "e" * 40, "terminal", T0 + 5, listed_only=False)
+    assert e.value.code == "unknown_commit"
+    assert [(body["commit"], body["by"]) for body in approvals(db, "router-approve")] == [
+        (a, "terminal"), (b, BY_DEVICE), (c, BY_DEVICE), (side, "terminal")]
+
+def test_a_copy_that_drifted_may_be_approved_again(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, b, "terminal", T0, listed_only=False)
+    (current(db, cfg).dir / "director" / "discord_qna.py").write_text("tampered")
+    got = approve(db, cfg, b, BY_DEVICE, T0 + 1, listed_only=True, request_sig=SIG)  # HEAD, so the phone may too
+    assert got == {"commit": b, "approved_at": ts(T0 + 1), "audit_seq": 2} and verify(current(db, cfg))
+    assert router_status(db, cfg)["approved"] == {"commit": b, "approved_at": ts(T0 + 1), "approved_by": BY_DEVICE}
+    assert approvals(db, "router-approve")[-1] == {
+        "op": "router-approve", "at": ts(T0 + 1), "commit": b, "by": BY_DEVICE, "sha256": current(db, cfg).sha256,
+        "verdict": "accepted", "seq": 2, **SIG}
+    with pytest.raises(GatewayError) as e:
+        approve(db, cfg, b, "terminal", T0 + 2, listed_only=False)
+    assert e.value.code == "already_approved"
+
+def test_guard_holds_every_path_until_the_first_approval(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    calls = []
+    copy, switches = guard(db, cfg, copy_schema(tmp_path), calls)
+    assert copy.check_files(T0) is False
+    assert switches.paused() == [{"path": path, "cause": "router_drift", "since": ts(T0)}
+                                 for path in ("router", "discussion", "conductor")]
+    assert run(copy.check_stores(T0)) == [] and calls == []
+    assert copy.status() == {"commit": None, "approved_at": None, "commits_since": 0, "files_changed": 0,
+                             "drift": False}
+    approve(db, cfg, a, "terminal", T0 + 1, listed_only=False)
+    assert copy.check_files(T0 + 2) is True and switches.paused() == []
+    assert drift_records(db) == [(path, change) for change in ("paused", "resumed")
+                                 for path in ("router", "discussion", "conductor")]
+    assert records(db, "router-drift")[0] == {"op": "router-drift", "at": ts(T0), "path": "router",
+                                              "change": "paused", "seq": 1}
+    copy.check_files(T0 + 3)
+    assert len(drift_records(db)) == 6  # nothing changed, so nothing is written
+
+def test_guard_holds_router_and_discussion_while_the_files_differ(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    copy, switches = guard(db, cfg, copy_schema(tmp_path))
+    assert copy.check_files(T0) is True and switches.paused() == [] and drift_records(db) == []
+    (current(db, cfg).dir / "director" / "direct_threads.py").write_text("tampered")
+    assert copy.check_files(T0 + 1) is False and paused(switches) == ["router", "discussion"]
+    assert copy.status()["drift"] is True and router_status(db, cfg)["drift"] == {"files": True, "stores": False}
+    approve(db, cfg, a, "terminal", T0 + 2, listed_only=False)  # taken again from git objects
+    assert copy.check_files(T0 + 3) is True and switches.paused() == []
+    assert drift_records(db) == [("router", "paused"), ("discussion", "paused"),
+                                 ("router", "resumed"), ("discussion", "resumed")]
+
+def test_guard_holds_a_stores_path_until_the_store_is_clear(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    calls = []
+    copy, switches = guard(db, cfg, copy_schema(tmp_path, r2=True), calls)
+    live_stores(cfg, r2=False)  # the copy has R2's migration, and the live discussion store has not had it yet
+    assert run(copy.check_stores(T0)) == R2_COLUMNS and paused(switches) == ["discussion"]
+    assert router_status(db, cfg)["drift"] == {"files": False, "stores": True} and copy.status()["drift"] is True
+    assert copy.check_files(T0 + 1) is True and paused(switches) == ["discussion"]  # the store still holds it
+    with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as live, live:
+        for name, declared in (("wait", "TEXT"), ("wait_at", "REAL"), ("sent_at", "REAL"), ("hold", "TEXT")):
+            live.execute(f"ALTER TABLE turns ADD COLUMN {name} {declared}")
+    assert run(copy.check_stores(T0 + 2)) == [] and switches.paused() == []
+    assert drift_records(db) == [("discussion", "paused"), ("discussion", "resumed")]
+    assert json.loads(meta_get(db, "router_copy_stores")) == {"router": [], "discussion": []}
+    ((argv, stdin),) = calls  # the copy's schema, taken once for the copy, from the copy itself (C8.7)
+    assert (argv[-1], argv[argv.index("--code") + 1], stdin) == ("schema", str(current(db, cfg).dir / "director"), None)
+
+def test_guard_reads_no_drift_into_a_store_it_cannot_read(tmp_path, store, monkeypatch):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    schema = copy_schema(tmp_path)
+    copy, switches = guard(db, cfg, schema)
+    assert run(copy.check_stores(T0)) == [*schema["router"], *schema["discussion"]]  # no store made yet: all drift
+    assert paused(switches) == ["router", "discussion"]
+    live_stores(cfg, r2=True)
+    real = routercopy.table_columns
+    def router_store_locked(path):
+        if path.name == "discord-qna.sqlite3":
+            raise RouterUnavailable("locked")
+        return real(path)
+    monkeypatch.setattr(routercopy, "table_columns", router_store_locked)
+    assert run(copy.check_stores(T0 + 1)) == list(schema["router"])  # the router store's last reading stands
+    assert paused(switches) == ["router"]
+    monkeypatch.setattr(routercopy, "table_columns", real)
+    assert run(copy.check_stores(T0 + 2)) == [] and switches.paused() == []
+    monkeypatch.setattr(routercopy, "table_columns", router_store_locked)
+    assert run(copy.check_stores(T0 + 3)) == [] and switches.paused() == []  # the clean reading stands
+
+def test_guard_keeps_the_last_reading_without_the_copys_schema(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    live_stores(cfg, r2=False)
+    calls = []
+    replies = iter([RunResult(1, None, 0, EMPTY, False), RunResult(None, None, 0, EMPTY, True),
+                    RunResult(0, {"router": {}, "discussion": {"turns": [["event"]]}}, 2, EMPTY, False),
+                    RunResult(0, copy_schema(tmp_path, r2=True), 2, EMPTY, False)])
+    async def launcher(argv, **kw):
+        calls.append(argv)
+        return next(replies)
+    copy = CopyGuard(db, cfg, Switches(db, cfg), run=launcher)
+    for at in range(3):  # a failure, a timeout and a reply not of C8.7's shape: no reading, and nothing kept
+        assert run(copy.check_stores(T0 + at)) == [] and copy.switches.paused() == []
+    assert run(copy.check_stores(T0 + 3)) == R2_COLUMNS and paused(copy.switches) == ["discussion"]
+    assert run(copy.check_stores(T0 + 4)) == R2_COLUMNS and len(calls) == 4
+
+def test_status_counts_what_changed_since_the_copy(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    copy, switches = guard(db, cfg, copy_schema(tmp_path))
+    live_stores(cfg, r2=True)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    expect = {"commit": a, "approved_at": ts(T0), "commits_since": 0, "files_changed": 0, "drift": False}
+    assert copy.status() == expect  # not counted yet
+    run(copy.check_stores(T0))
+    assert copy.status() == {**expect, "commits_since": 1, "files_changed": 1}
+    commit_file(cfg.conductor_dir, "notify_discord.py", "# notify_discord.py at C\n", "C")
+    commit_file(cfg.conductor_dir, "direct_threads.py", "# direct_threads.py at D\n", "D")
+    (cfg.conductor_dir / "README.md").write_text("not one of the six\n")
+    git(cfg.conductor_dir, "add", "README.md"); git(cfg.conductor_dir, "commit", "-q", "-m", "docs")
+    run(copy.check_stores(T0 + 1))
+    assert copy.status() == {**expect, "commits_since": 3, "files_changed": 2}
+    head = git(cfg.conductor_dir, "rev-parse", "HEAD")
+    approve(db, cfg, head, "terminal", T0 + 2, listed_only=False)
+    assert copy.status() == {"commit": head, "approved_at": ts(T0 + 2), "commits_since": 0, "files_changed": 0,
+                             "drift": False}
+
+def test_a_copy_gone_from_the_repository(tmp_path, store, monkeypatch, capsys):
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    # as after a rewrite of the conductor's history
+    meta_set(db, "router_copy", json.dumps({**current_record(db), "commit": "f" * 40}))
+    with pytest.raises(routercopy.GitFailed):
+        router_status(db, cfg)
+    copy, switches = guard(db, cfg, copy_schema(tmp_path))
+    live_stores(cfg, r2=True)
+    assert run(copy.check_stores(T0)) == [] and paused(switches) == ["router", "discussion"]  # no files to verify
+    assert copy.status()["commits_since"] == 0
+    monkeypatch.setattr(builtins, "input", lambda prompt: "y")
+    assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"]) == 0
+    out = capsys.readouterr()
+    assert "cannot list the changes since the approved copy" in out.err and f"approved {b}" in out.out
+    assert current(db, cfg).commit == b and copy.check_files(T0 + 1) is True and switches.paused() == []
+
+def stub_conductor(tmp_path):
+    """A conductor whose committed connect() functions make the director's two stores as its code does, and whose
+    venv's interpreter is the one running the tests, so that the real launcher runs the real copy."""
+    repo = tmp_path / "conductor"; (repo / "director").mkdir(parents=True)
+    git(repo, "init", "-q"); git(repo, "config", "user.email", "t@example.com"); git(repo, "config", "user.name", "t")
+    git(repo, "config", "commit.gpgsign", "false")
+    stubs = {name: f"# {name}\n" for name in COPY_FILES} | {
+        "monitor_sessions.py": "from pathlib import Path\nCWD = Path(__file__).resolve().parent\n"
+                               "STATE = CWD / 'state.json'\nLOG = CWD / 'task-log.md'\n",
+        "discord_qna.py": "import sqlite3\nfrom pathlib import Path\n"
+                          "DB = Path(__file__).resolve().parent / 'q.sqlite3'\n"
+                          f"def connect(path=None):\n    db = sqlite3.connect(path or DB)\n"
+                          f"    db.executescript({ROUTER_DDL!r})\n    return db\n",
+        "direct_threads.py": "import sqlite3\nfrom pathlib import Path\n"
+                             "DB = Path(__file__).resolve().parent / 'd.sqlite3'\n"
+                             f"def connect():\n    db = sqlite3.connect(DB)\n"
+                             f"    db.executescript({DISCUSSION_DDL!r})\n    return db\n"}
+    for name, text in stubs.items():
+        (repo / "director" / name).write_text(text)
+    git(repo, "add", "."); git(repo, "commit", "-q", "-m", "the stubs")
+    (repo / "venv" / "bin").mkdir(parents=True)
+    (repo / "venv" / "bin" / "python3").symlink_to(sys.executable)
+    return repo
+
+def test_guard_with_the_real_launcher(tmp_path, store):
+    repo = stub_conductor(tmp_path)
+    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{repo}"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    approve(store, cfg, git(repo, "rev-parse", "HEAD"), "terminal", T0, listed_only=False)
+    switches = Switches(store, cfg)
+    copy = CopyGuard(store, cfg, switches)
+    live_stores(cfg, r2=False)
+    assert run(copy.check_stores(T0)) == [] and switches.paused() == []
+    (data_dir(cfg) / "discord-qna.sqlite3").unlink()  # a live router store from before `presentation`
+    with closing(sqlite3.connect(data_dir(cfg) / "discord-qna.sqlite3")) as live, live:
+        live.executescript(ROUTER_DDL.replace(
+            "CREATE TABLE IF NOT EXISTS presentation (question TEXT PRIMARY KEY, status TEXT);", ""))
+    assert run(copy.check_stores(T0 + 1)) == ["presentation"] and paused(switches) == ["router"]
+    assert sorted(path.name for path in data_dir(cfg).glob("*.sqlite3")) == ["direct-threads.sqlite3",
+                                                                            "discord-qna.sqlite3"]
+
+def app_ctx(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    switches = Switches(db, cfg)
+    live_stores(cfg, r2=True)
+    copy = CopyGuard(db, cfg, switches, run=fake_runner({"schema": copy_schema(tmp_path)}, []))
+    ctx = Context(cfg=cfg, db=db, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)), pin=PIN,
+                  switches=switches, addresses=AddressLimiter(), copy=copy)
+    return ctx, a, b
+
+def enrol(ctx):
+    s, r = b64url(point_of(1)), b64url(point_of(2))
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, PIN, NOW).code, "name": "iPhone", "platform": "ios",
+            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s, "roster_key": r,
+            "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
+    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, PIN, NOW)["device_id"]
+    confirm_pairing(ctx.db, device, NOW)
+    return device
+
+def test_the_review_and_an_approval_over_http(tmp_path, store):
+    ctx, a, b = app_ctx(tmp_path, store)
+    d = enrol(ctx)
+    async def post(c, body):
+        r = await signed(c, "POST", "/v1/router/approve", keyid=d + ".sig", scalar=1, created=NOW,
+                         body=json.dumps(body).encode())
+        return r.status, await r.json()
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "GET", "/v1/router", keyid=d + ".sig", scalar=1, created=NOW)
+            assert (r.status, await r.json()) == (200, router_status(ctx.db, ctx.cfg))
+            status, body = await post(c, {"commit": b})  # the first approval is the terminal's (§16.0)
+            assert (status, body["error"]["code"]) == (422, "unknown_commit")
+            assert ctx.copy.check_files(NOW) is False and paused(ctx.switches) == ["router", "discussion", "conductor"]
+            approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
+            r = await signed(c, "GET", "/v1/router", keyid=d + ".sig", scalar=1, created=NOW)
+            review = await r.json()
+            assert review == router_status(ctx.db, ctx.cfg) and [entry["commit"] for entry in review["commits"]] == [b]
+            status, body = await post(c, {"commit": b})
+            seq = approvals(ctx.db, "router-approve")[-1]["seq"]
+            assert (status, body) == (200, {"commit": b, "approved_at": ts(NOW), "audit_seq": seq})
+            assert current(ctx.db, ctx.cfg).commit == b and ctx.switches.paused() == []  # the guard checked at once
+            for given, want in (({"commit": b}, (409, "already_approved")), ({"commit": a}, (422, "unknown_commit")),
+                                ({"commit": "HEAD"}, (400, "malformed")), ({}, (400, "malformed")),
+                                ({"commit": 1}, (400, "malformed"))):
+                status, body = await post(c, given)
+                assert (status, body["error"]["code"]) == want
+            r = await signed(c, "POST", "/v1/router/approve", keyid=d + ".roster", scalar=2, created=NOW,
+                             body=json.dumps({"commit": b}).encode())
+            assert (r.status, (await r.json())["error"]["code"]) == (403, "sig_required")
+    run(go())
+    accepted = approvals(ctx.db, "router-approve")
+    assert [(body["commit"], body["by"], body.get("keyid")) for body in accepted] == [
+        (a, "terminal", None), (b, f"device:{d}", f"{d}.sig")]
+    assert {"signature", "signature_input", "content_digest"} <= set(accepted[-1])
+    refused = [body for body in records(ctx.db, "router-approve") if body["verdict"] == "refused"]
+    assert [(body["code"], body["commit"]) for body in refused] == [
+        ("unknown_commit", b), ("already_approved", b), ("unknown_commit", a), ("malformed", None),
+        ("malformed", None), ("malformed", None)]
+    assert all(body["by"] == f"device:{d}" and body["keyid"] == f"{d}.sig" and "signature" in body for body in refused)
+
+def test_approve_router_at_the_terminal(tmp_path, store, monkeypatch, capsys):
+    db, cfg, a, b = setup(tmp_path, store)
+    prompts = []
+    def answer(text):
+        def ask(prompt):
+            prompts.append(prompt)
+            if text is None:
+                raise EOFError
+            return text
+        monkeypatch.setattr(builtins, "input", ask)
+    def approve_router(*args):
+        return main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router", *args])
+    answer("y")
+    assert approve_router(a[:7]) == 0
+    out = capsys.readouterr()
+    assert prompts == [f"Approve {a}? [y/N] "]
+    assert out.out == f"No router copy is approved yet.\napproved {a}\n"
+    answer("n")
+    assert approve_router() == 1
+    out = capsys.readouterr()
+    assert prompts[-1] == f"Approve {b}? [y/N] " and out.err == f"not approved: {b}\n"
+    approved_at, at = current_record(db)["approved_at"], router_status(db, cfg)["commits"][0]["at"]
+    assert out.out.splitlines() == [f"Approved: {a}, {approved_at} by terminal", f"Commits since, up to {b}: 1",
+                                    f"  {b[:12]} {at} fix(discord): route prose", "Files changed: 1",
+                                    "  director/direct_threads.py"]
+    answer(None)
+    assert approve_router() == 1 and capsys.readouterr().err == f"not approved: {b}\n"
+    assert current(db, cfg).commit == a
+    answer("yes")
+    assert approve_router() == 0 and current(db, cfg).commit == b
+    capsys.readouterr()
+    answer("y")
+    assert approve_router() == 1 and capsys.readouterr().err == "Already approved.\n"
+    assert approve_router("no-such-branch") == 1
+    assert capsys.readouterr().err == f"no commit no-such-branch in {cfg.conductor_dir}\n"
+    (current(db, cfg).dir / "director" / "discord_qna.py").write_text("tampered")
+    assert approve_router() == 0 and "Drift: files\n" in capsys.readouterr().out and verify(current(db, cfg))
+    assert [(body["commit"], body["by"]) for body in approvals(db, "router-approve")] == [
+        (a, "terminal"), (b, "terminal"), (b, "terminal")]
+    c = commit_file(cfg.conductor_dir, "notify_discord.py", "# notify_discord.py at C\n", "C")
+    commit_file(cfg.conductor_dir, "discord_qna.py", "# discord_qna.py at D\n", "D")
+    answer("n")
+    assert approve_router(c[:9]) == 1  # what changes up to C, not up to HEAD
+    at = router_status(db, cfg, upto=c)["commits"][0]["at"]
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        f"Commits since, up to {c}: 1", f"  {c[:12]} {at} C", "Files changed: 1", "  director/notify_discord.py"]

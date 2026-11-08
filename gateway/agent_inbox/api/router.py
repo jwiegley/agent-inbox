@@ -1,0 +1,42 @@
+"""The router copy's calls (C3.2, C3.5; design §12.1): `GET /v1/router`, the review of what the director has committed
+since the approved copy, and `POST /v1/router/approve`, a refresh approved from John's unlocked phone with its `sig`
+key (answer 5), of the conductor's HEAD or a commit the review lists, and of no other (`routercopy.approve`).
+
+The record of an approval keeps the request's signature and names its verdict, `accepted`; the record of a refusal by
+the handler names `refused` and the refusal's code under the same op, as the roster calls' do (`api.roster`), and
+`audit.approvals` leaves it out. Once a copy is approved, the guard checks it at once, so that the writes paused for
+the drift it mends go on again without waiting for the guard's next round."""
+from aiohttp import web
+
+from agent_inbox import ids
+from agent_inbox.api.app import DEVICE, json_body, json_response, request_sig
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.context import Context
+from agent_inbox.routercopy import approve, router_status
+from agent_inbox.vocab import GatewayError
+
+
+def routes(ctx: Context) -> list[web.RouteDef]:
+    async def review(request: web.Request) -> web.Response:
+        """C3.2: the approved copy, HEAD, the commits since, each file's hashes and diff, and the drift."""
+        return json_response(router_status(ctx.db, ctx.cfg))
+
+    async def approve_commit(request: web.Request) -> web.Response:
+        """C3.5: `{"commit"}` becomes the router copy, in the signing device's name. A body without a commit of C0.5's
+        form is `malformed`; then `unknown_commit` and `already_approved`, as `routercopy.approve` refuses them."""
+        by, now, commit = f"device:{request[DEVICE]['device_id']}", ctx.clock.now(), None
+        try:
+            given = json_body(request).get("commit")
+            if not (isinstance(given, str) and ids.COMMIT.fullmatch(given)):
+                raise GatewayError("malformed")
+            commit = given
+            approved = approve(ctx.db, ctx.cfg, commit, by, now, listed_only=True, request_sig=request_sig(request))
+        except GatewayError as err:
+            append_audit(ctx.db, audit_body("router-approve", now, request_sig=request_sig(request), commit=commit,
+                                            by=by, verdict="refused", code=err.code), now)
+            raise
+        if ctx.copy is not None:
+            await ctx.copy.check_stores(ctx.clock.now())
+        return json_response(approved)
+
+    return [web.get("/v1/router", review), web.post("/v1/router/approve", approve_commit)]

@@ -15,13 +15,15 @@ from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
+from agent_inbox.routercopy import GitFailed, approve, resolve_commit, router_status
 from agent_inbox.store import open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
 from agent_inbox.vocab import GatewayError, error_body
 
 Handler = Callable[[argparse.Namespace, Config], int]
 QRENCODE_TIMEOUT_S = 10
-CONFIRMATIONS = ("y", "yes")  # what John types when the codes match; anything else, nothing included, is no
+# What John types to say yes, when the codes match or to approve a commit; anything else, nothing included, is no
+CONFIRMATIONS = ("y", "yes")
 
 
 @dataclass(frozen=True)
@@ -302,6 +304,73 @@ def _record_kill_switch(cfg: Config, on: bool, now: float) -> None:
         append_audit(db, audit_body("kill-switch", now, on=on), now)
     finally:
         db.close()
+
+
+@command("approve-router", "approve a commit of the conductor's repository as the router copy",
+         (("commit",), {"metavar": "COMMIT", "nargs": "?", "default": "HEAD",
+                        "help": "the commit to approve (default: the conductor's HEAD)"}))
+def approve_router(args: argparse.Namespace, cfg: Config) -> int:
+    """Approve COMMIT as the router copy, as the terminal (design §12.1, §16.0): show the approved copy and the commits
+    and files changed since it, up to COMMIT, ask `Approve <commit>? [y/N]`, and on a yes approve it. Print `approved
+    <commit>` and return 0, or say why not and return 1. The terminal may approve any commit with the six files; the
+    phone only HEAD or a commit its review lists."""
+    db = open_store(cfg.store_path)
+    try:
+        return _approve_router(db, cfg, args.commit)
+    finally:
+        db.close()
+
+
+def _approve_router(db: sqlite3.Connection, cfg: Config, rev: str) -> int:
+    try:
+        commit = resolve_commit(cfg.conductor_dir, rev)
+    except GitFailed as err:
+        print(f"cannot read {cfg.conductor_dir}: {err}", file=sys.stderr)
+        return 1
+    if commit is None:
+        print(f"no commit {rev} in {cfg.conductor_dir}", file=sys.stderr)
+        return 1
+    try:
+        _show_review(router_status(db, cfg, upto=commit), commit)
+    except GitFailed as err:  # the approved commit gone from the repository, say: John may approve all the same
+        print(f"cannot list the changes since the approved copy: {err}", file=sys.stderr)
+    try:
+        answer = input(f"Approve {commit}? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in CONFIRMATIONS:
+        print(f"not approved: {commit}", file=sys.stderr)
+        return 1
+    try:
+        approved = approve(db, cfg, commit, "terminal", time.time(), listed_only=False)
+    except GatewayError as err:  # approved already, or not a commit with the six files
+        print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
+        return 1
+    except GitFailed as err:
+        print(f"cannot take the copy from {cfg.conductor_dir}: {err}", file=sys.stderr)
+        return 1
+    print(f"approved {approved['commit']}")
+    return 0
+
+
+def _show_review(status: dict, commit: str) -> None:
+    """What `approve-router` shows before it asks: the approved copy and its drift, then the commits and the files
+    changed since it, up to `commit`, each subject as the sanitizer leaves it."""
+    approved = status["approved"]
+    if approved is None:
+        print("No router copy is approved yet.")
+        return
+    print(f"Approved: {approved['commit']}, {approved['approved_at']} by {approved['approved_by']}")
+    drifted = [kind for kind in ("files", "stores") if status["drift"][kind]]
+    if drifted:
+        print(f"Drift: {', '.join(drifted)}")
+    print(f"Commits since, up to {commit}: {len(status['commits'])}")
+    for entry in status["commits"]:
+        print(f"  {entry['commit'][:12]} {entry['at']} {entry['subject']}")
+    changed = [entry["path"] for entry in status["files"] if entry["head_sha256"] != entry["approved_sha256"]]
+    print(f"Files changed: {len(changed)}")
+    for path in changed:
+        print(f"  {path}")
 
 
 def _why(err: Exception) -> str:

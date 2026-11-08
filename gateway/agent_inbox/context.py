@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config
 from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.routercopy import CopyGuard
 
 
 @dataclass
@@ -18,3 +19,4 @@ class Context:
     pin: str  # the leaf certificate's pin (CC-2), the comparison code's last line (C6.3)
     switches: Switches
     addresses: AddressLimiter  # requests per source address, before authentication (§12.7 check 0)
+    copy: CopyGuard | None = None  # the router copy's checks and C10.1's router_copy (§12.1)

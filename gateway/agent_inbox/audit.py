@@ -96,10 +96,12 @@ def audit_summaries(db: sqlite3.Connection, after: int, limit: int = 1000) -> di
 
 def approvals(db: sqlite3.Connection, op: str) -> list[dict]:
     """The bodies of the records of one kind of approval, `router-approve` or `build-approve`, oldest first, each
-    with its seq. Any other op is a ValueError."""
+    with its seq. The record of a request for one that was refused, under the same op with the verdict `refused`
+    (`api.router`), is no approval and is left out. Any other op is a ValueError."""
     if op not in APPROVAL_OPS:
         raise ValueError(f"an approval's op is router-approve or build-approve, not {op!r}")
-    return [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+    bodies = [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+    return [body for body in bodies if body.get("verdict") != "refused"]
 
 
 def _base(db: sqlite3.Connection) -> tuple[int, str]:
