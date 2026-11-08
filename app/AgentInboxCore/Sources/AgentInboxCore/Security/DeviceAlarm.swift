@@ -3,9 +3,10 @@ public enum AlarmKind: String, Codable, Sendable {
     case chainBroken, strangerAnswer, unseenDevice, faceIDChanged
 }
 
-/// An alarm the device raises itself (§12.9, §13.3): the audit chain broke, an answer was recorded in this device's name
-/// that it did not sign, a device it did not see approved is enrolled, or Face ID's enrolment changed. The `id` names what
-/// the alarm is about, so one finding raises one alarm however many syncs find it again.
+/// An alarm the device raises itself (§12.9, §13.3): the audit chain broke or was pruned past the device's checkpoint, an
+/// answer was recorded in this device's name that it did not sign, a device it did not see approved is enrolled, or Face
+/// ID's enrolment changed. The `id` names what the alarm is about, so one finding raises one alarm however many syncs find
+/// it again.
 public struct DeviceAlarm: Codable, Equatable, Identifiable, Sendable {
     /// `chain:<seq>`, `stranger:<id>`, `unseen:<device_id>` or `faceid`.
     public var id: String
@@ -27,6 +28,13 @@ public struct DeviceAlarm: Codable, Equatable, Identifiable, Sendable {
     /// The audit record at `seq` does not follow the last one verified, or does not link to it (C4.5).
     public static func chainBroken(seq: Int, at: WireTime) -> DeviceAlarm {
         DeviceAlarm(id: "chain:\(seq)", kind: .chainBroken, text: Lines.auditChainBroke(seq: seq), raisedAt: at, acknowledgedAt: nil)
+    }
+
+    /// The audit was pruned past `seq`, this device's checkpoint, so the records the prune removed after it were never
+    /// checked here (C2.4, `AuditVerdict.prunedPastCheckpoint`). Its id and kind are the chain's, as a break's are.
+    public static func chainPruned(seq: Int, at: WireTime) -> DeviceAlarm {
+        DeviceAlarm(id: "chain:\(seq)", kind: .chainBroken, text: Lines.auditPrunedPastCheckpoint(seq: seq), raisedAt: at,
+                    acknowledgedAt: nil)
     }
 
     /// The audit attributes `id`, an answer's or a message's, to this device, and its journal lacks it. `deviceName` is this

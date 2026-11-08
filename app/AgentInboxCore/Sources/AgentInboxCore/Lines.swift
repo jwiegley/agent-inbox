@@ -55,6 +55,12 @@ public enum Lines {
         "The audit chain broke at record \(seq)."
     }
 
+    /// The line of C2.4's base rule: the gateway pruned the audit past `seq`, the checkpoint this device had verified, so the
+    /// records it removed after that checkpoint were never checked here.
+    public static func auditPrunedPastCheckpoint(seq: Int) -> String {
+        "The audit was pruned past this device's checkpoint at record \(seq)."
+    }
+
     /// C11.8's `answer-unsigned` line, which the device raises itself for an answer recorded in its name that its journal
     /// lacks. `deviceName` is shown as it stands.
     public static func strangerAnswer(deviceName: String) -> String {

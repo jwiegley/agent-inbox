@@ -18,14 +18,19 @@ public struct AuditCheckpoint: Codable, Equatable, Sendable {
 }
 
 /// What one sync's audit records came to: the checkpoint after the last of them, or the seq of the first record that breaks
-/// the chain.
+/// the chain; and, when the audit was pruned past the device's checkpoint, that first, around either.
 public enum AuditVerdict: Equatable, Sendable {
     case ok(AuditCheckpoint)
     case broken(atSeq: Int)
+    /// The audit was pruned past the checkpoint at `seq`, so the records the prune removed after it were never checked here:
+    /// the device raises `DeviceAlarm.chainPruned(seq:at:)`. `then` is the verdict of the check that went on from the base,
+    /// `.ok` or `.broken`, never another `.prunedPastCheckpoint`.
+    indirect case prunedPastCheckpoint(seq: Int, then: AuditVerdict)
 }
 
 /// The gateway's audit chain as the device checks it at every sync (§12.9, C4.5). Each record's hash covers the hash before
-/// it, so a record rewritten on hera shows as a break and not as an extension.
+/// it, so a record rewritten on hera shows as a break and not as an extension, and a prune past what the device verified
+/// shows as an alarm of its own (C2.4).
 public enum AuditChain {
     /// `hash_0`: 32 zero bytes, as 64 zeros.
     public static let genesis = String(repeating: "0", count: 64)
@@ -40,17 +45,25 @@ public enum AuditChain {
 
     /// Checks `records`, one sync's `audit.records`, link by link from the last record the device verified.
     ///
-    /// The records must run on from `from.seq + 1` with no gap, repeat or step back, and each one's `hash` must be the link
-    /// from the hash before it to its own `body_sha256`. When `base`, the sync's `audit.base`, lies above `from`, the records
-    /// between them have been pruned, and the check starts from `base` instead (C2.4).
+    /// The records must run on from the start's seq + 1 with no gap, repeat or step back, and each one's `hash` must be the
+    /// link from the hash before it to its own `body_sha256`. The start is `from`, the checkpoint, and `base`, the sync's
+    /// `audit.base` (the last pruned record), never skips a record the device could check (C2.4):
+    /// - a checkpoint at or above `base.seq` is the start;
+    /// - a checkpoint of 0 has verified nothing, so the start is `base`, without an alarm;
+    /// - a checkpoint above 0 and below `base.seq` was pruned past: the start is `base`, and the verdict of that check comes
+    ///   inside `.prunedPastCheckpoint` with the checkpoint's seq.
     ///
-    /// The verdict is the checkpoint of the last record (`from`, or `base` when it applies, if there are none), or the seq of
-    /// the first record that breaks the chain.
+    /// The verdict is the checkpoint of the last record (the start, if there are none), or the seq of the first record that
+    /// breaks the chain.
     public static func verify(_ records: [AuditSummary], from: AuditCheckpoint, base: AuditBase? = nil) -> AuditVerdict {
-        var last = from
-        if let base, from.seq < base.seq {
-            last = AuditCheckpoint(seq: base.seq, hash: base.hash)
-        }
+        guard let base, from.seq < base.seq else { return check(records, from: from) }
+        let verdict = check(records, from: AuditCheckpoint(seq: base.seq, hash: base.hash))
+        return from.seq > 0 ? .prunedPastCheckpoint(seq: from.seq, then: verdict) : verdict
+    }
+
+    /// Checks `records` link by link from `start`.
+    private static func check(_ records: [AuditSummary], from start: AuditCheckpoint) -> AuditVerdict {
+        var last = start
         for record in records {
             // A seq the gateway sends can be anything, Int.max included, so the next one is computed without trapping.
             let (next, overflow) = last.seq.addingReportingOverflow(1)

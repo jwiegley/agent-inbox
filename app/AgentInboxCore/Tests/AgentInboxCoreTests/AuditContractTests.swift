@@ -6,7 +6,8 @@ import AgentInboxCore
 /// What `AuditTests` leaves open about the audit chain, the answer journal, the roster watch and the device's alarms (§12.9,
 /// §13.3, C2.4, C4.5, C11.8):
 /// - A1's bodies are the canonical JSON of their records, and each link holds on its own;
-/// - verification goes on from a stored checkpoint, and from `audit.base` exactly when the checkpoint lies below it;
+/// - verification goes on from a stored checkpoint, and from `audit.base` exactly when the checkpoint lies below it (with
+///   C2.4's alarm when that checkpoint is above 0, which AuditBaseTests covers);
 /// - every way a page breaks the chain names its first bad record: a hash in another spelling or none at all, and a seq at
 ///   the edge of `Int`, which breaks without trapping;
 /// - strangers come by either id, only from this device's records, in order, and a journal that cannot be read throws;
@@ -117,8 +118,9 @@ import AgentInboxCore
     @Test func verificationStartsFromBaseWhenTheCheckpointIsBelowIt() {
         let base = AuditBase(seq: 2, hash: Self.h2)
         #expect(AuditChain.verify([r3, r4], from: .start, base: base) == .ok(AuditCheckpoint(seq: 4, hash: Self.h4)))
+        // A checkpoint above 0 that the prune passed also goes on from the base, inside the alarm's verdict (C2.4).
         #expect(AuditChain.verify([r3], from: AuditCheckpoint(seq: 1, hash: Self.h1), base: base)
-                == .ok(AuditCheckpoint(seq: 3, hash: Self.h3)))
+                == .prunedPastCheckpoint(seq: 1, then: .ok(AuditCheckpoint(seq: 3, hash: Self.h3))))
         // Without the base, the same page is a gap; with no records, the checkpoint moves up to the base.
         #expect(AuditChain.verify([r3, r4], from: .start) == .broken(atSeq: 3))
         #expect(AuditChain.verify([], from: .start, base: base) == .ok(AuditCheckpoint(seq: 2, hash: Self.h2)))
