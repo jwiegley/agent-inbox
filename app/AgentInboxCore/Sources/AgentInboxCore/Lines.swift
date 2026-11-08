@@ -4,7 +4,7 @@ import Foundation
 /// `delivery.line`) are shown as they stand and never pass through here (C11.0). Views call these members and compose no text.
 ///
 /// This holds C11.7's device-local lines, and the tasks that add more (appendix A) extend it. C11.7's `End of stream · …`
-/// is not here yet: it is made from the counts of a pass, and arrives with the code that has them.
+/// is made from the counts of a pass: its segments are under "The end of a pass", and `Advance.endLine` joins them.
 public enum Lines {
     // MARK: C11.7
 
@@ -84,6 +84,34 @@ public enum Lines {
     /// `blocking` how many of those are in the blocking run.
     public static func filtered(_ what: String, hidden: Int, blocking: Int) -> String {
         "Filtered: \(what) · \(hidden) hidden (\(blocking) blocking) · Clear"
+    }
+
+    // MARK: The end of a pass (§5.7, C11.7; appendix A)
+
+    // The line is `endOfStream`, then each segment that applies, joined by ` · `. A stream with nothing left ends on
+    // `streamClear(timeS:)` instead.
+
+    /// The first words of the line that ends a pass, C11.7's `End of stream`.
+    public static let endOfStream = "End of stream"
+
+    /// The segment for the chats whose turn is the agent's: `3 chats waiting on agents`, and `1 chat waiting on an agent`.
+    public static func chatsWaitingOnAgents(_ n: Int) -> String {
+        n == 1 ? "1 chat waiting on an agent" : "\(n) chats waiting on agents"
+    }
+
+    /// The segment for the items on an unreachable host, `11 on clio`. `n` is the gateway's count for that host (C2.6).
+    public static func itemsOnHost(_ n: Int, host: String) -> String {
+        "\(n) on \(host)"
+    }
+
+    /// The segment for the items John skipped in the pass.
+    public static func skipped(_ n: Int) -> String {
+        "\(n) skipped"
+    }
+
+    /// The segment for the questions John marked read in the pass whose askers still wait (§4.7).
+    public static func markedReadStillWaiting(_ n: Int) -> String {
+        "\(n) marked read, still waiting"
     }
 
     // MARK: The row (§5.2, §13.13; appendix A)
