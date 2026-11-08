@@ -27,7 +27,7 @@
 
 - HTTPS with TLS 1.3 only, on two IPv4 addresses: hera's address on the home LAN and hera's address on John's WireGuard network. No other address and no IPv6.
 - **CC-1. Ports.** Production listens on 7443, the development gateway on 7444. The QR code carries address and port (C6.1), so these are defaults, not constants. `/v1/ha/*` is served on the LAN listener only; the WireGuard listener answers it with 404.
-- **CC-2. The TLS identity.** At first start the gateway makes a P-256 CA certificate and a P-256 leaf certificate whose subject alternative names are the two IPv4 addresses, signed by that CA. They live in `~/.local/share/agent-inbox/tls/` as `ca.pem`, `leaf.pem` and `leaf.key` (mode 0600).
+- **CC-2. The TLS identity.** At first start the gateway makes a P-256 CA certificate and a P-256 leaf certificate whose subject alternative names are the two IPv4 addresses, signed by that CA. They live in `~/.local/share/agent-inbox/tls/` as `ca.pem`, `leaf.pem` and `leaf.key` (mode 0600). The CA certificate carries BasicConstraints (CA true, path length 0), KeyUsage (keyCertSign, cRLSign) and a SubjectKeyIdentifier; the leaf carries an AuthorityKeyIdentifier from the CA's SubjectKeyIdentifier, its own SubjectKeyIdentifier, KeyUsage (digitalSignature), ExtendedKeyUsage (serverAuth) and the two IP SANs, so that Python 3.13's strict default verification (`ssl.create_default_context(cafile=ca.pem)`, which Home Assistant's `rest_command` with `verify_ssl` true relies on) accepts it; a CA without KeyUsage or a leaf without an AuthorityKeyIdentifier is refused by it (amended 2026-11-07 after the Task 12 review reproduced both refusals on hera).
   - **The app pins the leaf.** The pin is the SHA-256 of the leaf's DER `SubjectPublicKeyInfo`, in lowercase hex. For P-256 that structure is the 26-byte prefix `3059301306072a8648ce3d020106082a8648ce3d030107034200` followed by the 65-byte uncompressed point, so the app can compute it from the point alone; CryptoKit's `P256.Signing.PublicKey.derRepresentation` gives the same bytes (vector P1 in C12). The app checks nothing else: no chain, name or date.
   - **Home Assistant** verifies the leaf against `ca.pem`, which John installs in its trust store; `verify_ssl: false` is not an option (§18).
   - A new leaf means pairing again.
@@ -1057,8 +1057,8 @@ Then it calls `rest_command.agent_inbox_answer`. The call goes to `https://<hera
 | reply text empty, too long, or in a steward's grammar | 422 `empty_text`, `text_too_long`, `use_answer_bar` | `"notified": true` | `Not sent` |
 | caps | 413, 429 | `"notified": false` | none |
 
-`notified` sits beside `error` in every refusal. When the call fails at transport, returns no status, returns 500 or more, or returns 400 to 499 with `"notified": false`, the automation sends one passive notification under the same tag, with no buttons:
-- `Not sent: hera did not answer`, when there is no response or it is 500 or more;
+`notified` sits beside `error` in every refusal. When the call fails at transport, returns no status, returns 500 or more without `"notified": true`, or returns 400 to 499 with `"notified": false`, the automation sends one passive notification under the same tag, with no buttons (a 503 with `"notified": true` is the writes-paused row above: the gateway has already sent its own line, and the automation sends nothing; the table governs this paragraph, amended 2026-11-07):
+- `Not sent: hera did not answer`, when there is no response or it is 500 or more without `"notified": true`;
 - `Not sent: hera refused the answer`, for a 4xx with `"notified": false` (CC-35).
 
 ### 7.4 `POST /v1/ha/report` (§14.1)
