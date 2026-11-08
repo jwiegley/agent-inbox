@@ -22,31 +22,48 @@ _CLEAN.update({code: "\N{REPLACEMENT CHARACTER}" for code in range(0xD800, 0xE00
 # C0.4's mask: a value of 16 or more code points keeps its first and last four, any value keeps its length.
 _MASK_ENDS_FROM = 16
 _VALUE = r"""([^\s"'⟨]{8,})"""  # what the Bearer rule and the key-word rule take as a value
+# A credential's shape, which a value must have as well where the word before it also opens prose: after Bearer, and
+# after "token", a colon and white space with no quote. It is 20 or more code points, or a digit, ".", "_" or "-"
+# among them; "Use Bearer authentication" and "Which token: production" have neither.
+_SHAPED = r"""(?=[^\s"'⟨]*[\d._-]|[^\s"'⟨]{20})"""
 
-# The credential rules, applied in this order, and after them the URL rule (`_URL_PASSWORD`). Each pattern has one
+# The credential rules, applied in this order: a private-key block (`_KEY_BLOCK`), the lines of a key shown only in
+# part (`_mask_key_lines`), the rules of `_CREDENTIALS` and last the URL rule (`_URL_PASSWORD`). Each pattern has one
 # group, the value that is masked; what the pattern matches around the group stays. No value class admits "⟨", which
 # opens every mask, so a second pass finds no value in a mask: a mask's four-character head is under the eight that
 # `_VALUE` needs, and the URL rule, which has no minimum, refuses the head itself. A mask's four-character tail is
 # another matter, since it can make a value of its own with the text that follows it.
+_KEY_BLOCK = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?s:.*?)"
+                        r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)")  # from its BEGIN line to its END line
 _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
-    # a private-key block, from its BEGIN line to its END line
-    r"(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?s:.*?)-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)",
-    # Anthropic and OpenAI keys, GitHub tokens, Slack tokens, AWS access key ids and Google API keys
-    r"(sk-ant-[A-Za-z0-9_-]{20,})",
-    r"(sk-(?:proj-)?[A-Za-z0-9_-]{20,})",
+    # Anthropic and OpenAI keys, which begin a word, GitHub tokens, Slack tokens, AWS access key ids and Google API keys
+    r"(?<![A-Za-z0-9-])(sk-ant-[A-Za-z0-9_-]{20,})",
+    r"(?<![A-Za-z0-9-])(sk-(?:proj-)?[A-Za-z0-9_-]{20,})",
     r"(gh[pousr]_[A-Za-z0-9]{36,})",
     r"(github_pat_[A-Za-z0-9_]{22,})",
     r"(xox[abprs]-[A-Za-z0-9-]{10,})",
     r"((?:AKIA|ASIA)[0-9A-Z]{16})",
     r"(AIza[0-9A-Za-z_-]{35})",
-    # a JSON web token, then a Discord token
-    r"(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})",
+    # a JSON web token, which begins a word, so that a run of "eyJ" is tried from its start alone; then a Discord token
+    r"(?<![\w-])(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})",
     r"([MN][A-Za-z\d]{23,25}\.[\w-]{6}\.[\w-]{27,})",
-    # the value after Bearer, and after a key word and its : or =
-    r"Bearer " + _VALUE,
-    r"""(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*"?"""
-    + _VALUE,
+    # the value after Bearer, and the value after a key word with no letter or digit before it (as in DB_PASSWORD=), a
+    # quote that may close the key word, and its : or =; the value may stand in quotes, double or single
+    r"Bearer " + _SHAPED + _VALUE,
+    r"""(?i)(?<![A-Za-z0-9])(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret)"""
+    r"""["']?[ \t]*[:=]\s*["']?""" + _VALUE,
+    # the key word "token" in the same forms; it is a word of prose as well ("Which token: production", "unexpected
+    # token: identifier"), so after its colon and white space a value with no quote needs a credential's shape
+    r"""(?i)(?<![A-Za-z0-9])token["']?[ \t]*(?:=\s*["']?|:\s*["']|:|:\s+""" + _SHAPED + ")" + _VALUE,
 ))
+
+# What `_mask_key_lines` reads once every whole block is masked: a line that ends with a BEGIN or END marker, which has
+# lost its partner, and a line that holds base64 and nothing else but blanks at either end. A line next to a lone
+# marker is a key's when it has 40 or more base64 characters.
+_KEY_MARKER = re.compile(r"-----(BEGIN|END) [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[ \t]*$", re.MULTILINE)
+_KEY_LINE = re.compile(r"[ \t]*([A-Za-z0-9+/=]+)[ \t]*")
+_KEY_LINE_FROM = 40
+
 # The last rule: the password of scheme://user:password@host. It may hold ":", "@", "?" and "#", which people leave raw
 # in a hand-written URL, so the run it reads goes to the last "@" before the next "/", white space or quote, whatever it
 # holds: the longest reading, which covers all of a password (the shortest would stop at its first "@"). Where more than
@@ -62,6 +79,10 @@ _HOST_NAME = re.compile(r"[A-Za-z0-9._-]*")  # what can stand between a run's fi
 # What `strip_ansi` removes: a CSI sequence (colours, the cursor, erasing), an OSC sequence (a title, a hyperlink),
 # and a two-character escape, ESC and one final character other than "[", which opens a CSI.
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[0-Z\\-~]")
+
+# The most code points of a text as typed that `outbound` sanitizes: four times the 4,000 it may send, room for the
+# invisible characters that sanitizing removes and the long values that masking shortens.
+_RAW_LIMIT = 16000
 
 
 def _label(value: str) -> str:
@@ -103,10 +124,45 @@ def _mask_url_password(match: re.Match[str]) -> str:
     return _replace_group(match, _label(run))
 
 
+def _mask_key_lines(text: str) -> str:
+    """`text` with the lines of a private key that it shows only in part masked, line by line and with no ends, since
+    every character of them is the key's own. A pane is one screen: it can show a key's BEGIN line and its first lines,
+    or its last lines and its END line. The lines masked are those of 40 or more base64 characters next to a BEGIN
+    line with no END line after it, or an END line with no BEGIN line before it (`_KEY_BLOCK` has masked every whole
+    block by then), and the line right above such an END line however short, when a line of 40 or more is above it: a
+    key's last line holds only what is left of the key."""
+    if not _KEY_MARKER.search(text):
+        return text
+    lines = text.split("\n")
+    bodies = [_KEY_LINE.fullmatch(line) for line in lines]
+
+    def base64_length(index: int) -> int:
+        body = bodies[index] if 0 <= index < len(lines) else None
+        return len(body.group(1)) if body else 0
+
+    def hide(index: int) -> None:
+        lines[index] = _replace_group(bodies[index], _label(bodies[index].group(1)))
+
+    for at, line in enumerate(lines):
+        marker = _KEY_MARKER.search(line)
+        if marker is None:
+            continue
+        step = 1 if marker.group(1) == "BEGIN" else -1
+        index = at + step
+        if step < 0 and 0 < base64_length(index) < _KEY_LINE_FROM <= base64_length(index - 1):
+            hide(index)
+            index -= 1
+        while base64_length(index) >= _KEY_LINE_FROM:
+            hide(index)
+            index += step
+    return "\n".join(lines)
+
+
 def mask_credentials(text: str) -> str:
     """`text` with each credential in it masked: its start and end kept when it is long enough, its length always
     (C0.4). It masks and does nothing else; `sanitize` cleans the text first so that no invisible character can
     break a credential in two."""
+    text = _mask_key_lines(_KEY_BLOCK.sub(_mask_group, text))
     for rule in _CREDENTIALS:
         text = rule.sub(_mask_group, text)
     return _URL_PASSWORD.sub(_mask_url_password, text)
@@ -128,7 +184,10 @@ def sanitize(text: str) -> str:
 def outbound(text: str, limit: int = 4000) -> str:
     """The sanitized text that John typed, ready to send to a session, kept as it is otherwise: whitespace included.
     Nothing but whitespace left is `empty_text`, and more than `limit` code points `text_too_long` (CC-24); the
-    count is of the sanitized text."""
+    count is of the sanitized text. A text of more than `_RAW_LIMIT` code points as typed is `text_too_long` before
+    it is sanitized, whatever sanitizing would have left of it, so that a long text costs nothing to refuse."""
+    if len(text) > _RAW_LIMIT:
+        raise GatewayError("text_too_long")
     clean = sanitize(text)
     if not clean.strip():
         raise GatewayError("empty_text")

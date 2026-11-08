@@ -2,6 +2,7 @@
 import itertools
 import random
 import string
+import time
 import pytest
 from agent_inbox.sanitize import sanitize, mask_credentials, strip_ansi, outbound, looks_like_command
 from agent_inbox.vocab import GatewayError, error_body
@@ -98,6 +99,15 @@ TOKENS = [
 
 PEM_LABELS = ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "OPENSSH PRIVATE KEY", "ENCRYPTED PRIVATE KEY",
               "PGP PRIVATE KEY BLOCK"]
+
+# The base64 of the bytes 0 to 143 in lines of 64, as PEM writes a key's lines: a key's shape, and no key.
+KEY_LINES = [
+    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v",
+    "MDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5f",
+    "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6P",
+]
+LINE_MASK = "⟨masked 64⟩"
+BEGIN_KEY, END_KEY = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
 
 ORDINARY = [
     "Write the migration for file (2) only, or both?",
@@ -203,7 +213,7 @@ def test_a_key_word_without_a_value_of_eight_is_left_alone(text):
 
 
 def test_bearer_masks_the_value_after_it():
-    assert mask_credentials("Bearer abcdefgh") == "Bearer ⟨masked 8⟩"
+    assert mask_credentials("Bearer abcdefg1") == "Bearer ⟨masked 8⟩"
     assert mask_credentials("Bearer abcdefg") == "Bearer abcdefg"
     assert mask_credentials('curl -H "Authorization: Bearer abcdefghijklmnopqrstuvwxyz" https://x.test') == \
         'curl -H "Authorization: Bearer abcd⟨masked 26⟩wxyz" https://x.test'
@@ -503,14 +513,18 @@ SYMBOL_PASSWORDS = [
 
 
 def random_text(rng):
-    """Words, credentials in each form the rules know (alone, after a key word, a Bearer, in a URL, in a key block),
-    masks that are already there and invisible noise, with white space between any two of them as in real text."""
+    """Words, credentials in each form the rules know (alone, after a key word, a Bearer, in a URL, in a key block, in
+    the lines next to a lone BEGIN or END line), masks that are already there and invisible noise, with white space
+    between any two of them as in real text."""
     values = [secret for secret, _ in TOKENS] + ["hunter2hunter2", "abcdefghijklmnopqrstuvwxyz", "12345678", "abc"]
-    quote = rng.choice(["", '"'])
+    quote = rng.choice(["", '"', "'"])
     forms = [
         lambda: rng.choice(values),
-        lambda: rng.choice(["password", "Password", "token", "api_key", "x-api-key", "client-secret", "pwd"])
+        lambda: rng.choice(["password", "Password", "token", "api_key", "x-api-key", "client-secret", "pwd",
+                            "DB_PASSWORD", '"password"'])
         + rng.choice(["=", ": ", " = "]) + quote + rng.choice(values),
+        lambda: "\n".join([BEGIN_KEY, *KEY_LINES[:rng.randint(1, 3)]]),
+        lambda: "\n".join([*KEY_LINES[rng.randint(0, 2):], rng.choice(["", "AAEC\n"]) + END_KEY]),
         lambda: "Authorization: Bearer " + rng.choice(values),
         lambda: f"https://user:{rng.choice(values + SYMBOL_PASSWORDS)}@host/path",
         lambda: f"redis://:{rng.choice(values + SYMBOL_PASSWORDS)}@host:6379/0",
@@ -586,7 +600,7 @@ def test_outbound_takes_another_limit():
     assert e.value.code == "text_too_long"
 
 
-def test_outbound_whitespace_only_is_empty_whatever_its_length():
+def test_outbound_whitespace_only_is_empty_up_to_16000_code_points():
     for blank in ("", " ", "\xa0" + IDEOGRAPHIC_SPACE + "\n", ZWSP + BOM, "\x00\x1b", " " * 5000):
         with pytest.raises(GatewayError) as e:
             outbound(blank)
@@ -615,3 +629,188 @@ def test_looks_like_command_judges_the_first_non_blank_character():
     for text in ("", "   ", "hello /compact", "a!b", "Is it /compact or !ls?"):
         assert not looks_like_command(text), repr(text)
     assert looks_like_command(outbound(ZWSP + "/compact"))  # what the composer would be given starts with a slash
+
+
+# A name that ends in a key word, a key in quotes and a value in single quotes are a key word's forms too; a key word
+# with no value after it, or none of a credential's shape, is left as it is.
+def test_a_key_word_is_read_after_an_underscore_before_a_closing_quote_and_before_a_single_quoted_value():
+    for text, masked in [
+        ("DB_PASSWORD=hunter2hunter2", "DB_PASSWORD=⟨masked 14⟩"),
+        ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG", "AWS_SECRET_ACCESS_KEY=wJal⟨masked 21⟩DENG"),
+        ("?access_token=abcdef0123456789", "?access_token=abcd⟨masked 16⟩6789"),
+        ('{"password": "hunter2hunter2"}', '{"password": "⟨masked 14⟩"}'),
+        ("password='hunter2hunter2'", "password='⟨masked 14⟩'"),
+        ("password", "password"),
+        ("passwords: 3", "passwords: 3"),
+    ]:
+        assert sanitize(text) == masked, text
+        assert sanitize(masked) == masked, text
+
+
+# An sk- key begins a word of its own, so a branch name that holds "sk-" is no key, and the word after Bearer is a
+# credential only in a credential's shape, as is a word after "token", a colon and a space.
+def test_an_sk_key_begins_a_word_and_the_value_after_bearer_has_a_credentials_shape():
+    for text, masked in [
+        ("task-list-management-feature", "task-list-management-feature"),
+        ("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", "sk-a⟨masked 49⟩6789"),
+        ("Use Bearer authentication", "Use Bearer authentication"),
+        ("Which token: production", "Which token: production"),
+        ("Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc123", "Bearer eyJh⟨masked 31⟩c123"),
+    ]:
+        assert sanitize(text) == masked, text
+        assert sanitize(masked) == masked, text
+
+
+# A JSON web token begins a word, so a run of "eyJ" is tried once and not from each of its heads; and outbound refuses
+# a text too long to send before it sanitizes it, by its length as typed.
+def test_a_run_of_token_heads_is_read_in_linear_time_and_outbound_refuses_a_long_text_unsanitized():
+    heads = "eyJ" * 20000
+    start = time.perf_counter()
+    once = sanitize(heads)
+    elapsed = time.perf_counter() - start
+    assert once == heads
+    assert elapsed < 0.2, elapsed
+    short_once_masked = "password=" + "z" * 15992
+    assert len(sanitize(short_once_masked)) == 31  # password=zzzz⟨masked 15992⟩zzzz
+    for text in ("x" * 16001, short_once_masked):
+        assert len(text) == 16001
+        with pytest.raises(GatewayError) as e:
+            outbound(text)
+        assert e.value.code == "text_too_long"
+
+
+# A pane is one screen: it can show a key's BEGIN line and its first lines, or its last lines and its END line.
+def test_the_base64_lines_next_to_a_lone_begin_or_end_line_are_masked():
+    for text, masked in [
+        ("\n".join([BEGIN_KEY, *KEY_LINES]), "\n".join([BEGIN_KEY, LINE_MASK, LINE_MASK, LINE_MASK])),
+        ("\n".join([*KEY_LINES[:2], END_KEY]), "\n".join([LINE_MASK, LINE_MASK, END_KEY])),
+        (KEY_LINES[0], KEY_LINES[0]),
+    ]:
+        assert sanitize(text) == masked, text
+        assert sanitize(masked) == masked, text
+
+
+@pytest.mark.parametrize("text,masked", [
+    # "token" is a word of prose as well, so after it a colon and white space need a value of a credential's shape:
+    # 20 or more code points, or a digit, ".", "_" or "-" among them
+    ("token: hunter2hunter2", "token: ⟨masked 14⟩"),
+    ("token: abcdefghijklmnopqrst", "token: abcd⟨masked 20⟩qrst"),
+    ("token: abcdefghijklmnopqrs", "token: abcdefghijklmnopqrs"),
+    ("token: prod-east", "token: ⟨masked 9⟩"),
+    ("token: prod.east", "token: ⟨masked 9⟩"),
+    ("token: prod_east", "token: ⟨masked 9⟩"),
+    ("SyntaxError: unexpected token: identifier", "SyntaxError: unexpected token: identifier"),
+    ("Unexpected token:\nsemicolon", "Unexpected token:\nsemicolon"),
+    # an = sign, a quote, or the value right after the colon keeps the minimum of eight alone
+    ("token=abcdefgh", "token=⟨masked 8⟩"),
+    ("token = abcdefgh", "token = ⟨masked 8⟩"),
+    ('token: "abcdefgh"', 'token: "⟨masked 8⟩"'),
+    ("token: 'abcdefgh'", "token: '⟨masked 8⟩'"),
+    ("token='abcdefgh'", "token='⟨masked 8⟩'"),
+    ("token:abcdefgh", "token:⟨masked 8⟩"),
+    ('{"access_token": "ya29.a0AfH6SMBx"}', '{"access_token": "⟨masked 15⟩"}'),
+    ("{'token': 'abcdefgh'}", "{'token': '⟨masked 8⟩'}"),
+    # and so does every other key word, after a colon and white space too, where a password may be letters alone; its
+    # price is the rare word of prose after one, which is masked (an answer whose label it is fails closed)
+    ("password: sunshine", "password: ⟨masked 8⟩"),
+    ("MYSQL_ROOT_PASSWORD: rootpassword", "MYSQL_ROOT_PASSWORD: ⟨masked 12⟩"),
+    ("password: 'sunshine'", "password: '⟨masked 8⟩'"),
+    ("Enter your password:\nContinue to the next step", "Enter your password:\n⟨masked 8⟩ to the next step"),
+    # the key word's own left boundary: a letter or a digit before it makes it part of another word
+    ("OPENAI_API_KEY=hunter2hunter2", "OPENAI_API_KEY=⟨masked 14⟩"),
+    ("export DB_PASSWORD='hunter2hunter2'", "export DB_PASSWORD='⟨masked 14⟩'"),
+    ("mypassword=hunter2hunter2", "mypassword=hunter2hunter2"),
+    ("2token=hunter2hunter2", "2token=hunter2hunter2"),
+    # a quote of either kind may close the key word, and the key word and its = or : are on one line
+    ("{'password': 'hunter2hunter2'}", "{'password': '⟨masked 14⟩'}"),
+    ("password\n=hunter2hunter2", "password\n=hunter2hunter2"),
+    ("token\n=hunter2hunter2", "token\n=hunter2hunter2"),
+])
+def test_a_value_after_token_a_colon_and_white_space_needs_a_credentials_shape(text, masked):
+    once = mask_credentials(text)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+@pytest.mark.parametrize("text,masked", [
+    ("Bearer abcdefghijklmnopqrs", "Bearer abcdefghijklmnopqrs"),  # 19 letters
+    ("Bearer abcdefghijklmnopqrst", "Bearer abcd⟨masked 20⟩qrst"),  # 20
+    ("Bearer abcdefg1", "Bearer ⟨masked 8⟩"),
+    ("Bearer abcdefg.", "Bearer ⟨masked 8⟩"),
+    ("Bearer abcdefg_", "Bearer ⟨masked 8⟩"),
+    ("Bearer abcdefg-", "Bearer ⟨masked 8⟩"),
+    ("Bearer abcdef1", "Bearer abcdef1"),  # a digit, under the minimum of eight
+    ("Use Bearer tokens here", "Use Bearer tokens here"),
+])
+def test_a_bearer_value_has_twenty_code_points_or_a_digit_dot_underscore_or_hyphen(text, masked):
+    once = mask_credentials(text)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+@pytest.mark.parametrize("text,masked", [
+    ("flask-sqlalchemy-integration-tests", "flask-sqlalchemy-integration-tests"),
+    ("task-4-sanitizer-implementation-report", "task-4-sanitizer-implementation-report"),
+    ("run the disk-usage-report-for-the-fleet job", "run the disk-usage-report-for-the-fleet job"),
+    ("task-ant-colony-simulation-notes", "task-ant-colony-simulation-notes"),
+    ("feature-sk-learn-pipeline-integration", "feature-sk-learn-pipeline-integration"),  # a hyphen joins words too
+    ("feature-sk-ant-colony-optimization-v2", "feature-sk-ant-colony-optimization-v2"),
+    ("OPENAI_KEY=sk-abcdefghij0123456789", "OPENAI_KEY=sk-a⟨masked 23⟩6789"),  # an = sign is a boundary
+    ("(sk-ant-api03-abcdefghijklmnopqrstuvwxyz)", "(sk-a⟨masked 39⟩wxyz)"),
+])
+def test_an_sk_key_begins_a_word_of_its_own(text, masked):
+    once = mask_credentials(text)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+def test_a_run_of_token_heads_joined_by_hyphens_is_read_in_linear_time():
+    heads = "eyJ-" * 15000  # a hyphen is a token's own character, so no head after one begins a token
+    start = time.perf_counter()
+    once = sanitize(heads)
+    elapsed = time.perf_counter() - start
+    assert once == heads
+    assert elapsed < 0.2, elapsed
+
+
+def test_outbound_sanitizes_a_text_of_up_to_16000_code_points_as_typed():
+    assert outbound("password=" + "z" * 15991) == "password=zzzz⟨masked 15991⟩zzzz"
+    with pytest.raises(GatewayError) as e:
+        outbound(" " * 16001)  # white space as well: refused by its length before anything else is asked of it
+    assert e.value.code == "text_too_long"
+
+
+@pytest.mark.parametrize("text,masked", [
+    # a key's last line is only as long as what is left of the key: it goes with the whole lines above it
+    ("\n".join([*KEY_LINES[:2], "AAEC", END_KEY]), "\n".join([LINE_MASK, LINE_MASK, "⟨masked 4⟩", END_KEY])),
+    ("\n".join([KEY_LINES[0], "AAECAw==", END_KEY]), "\n".join([LINE_MASK, "⟨masked 8⟩", END_KEY])),
+    # but a short line alone above an END line is not taken for a key's last line, nor is a line below it a key's
+    ("done\n" + END_KEY, "done\n" + END_KEY),
+    (END_KEY + "\n" + KEY_LINES[0], END_KEY + "\n" + KEY_LINES[0]),
+    # 40 base64 characters make a key's line, and the line is masked whole before any rule reads a token in it
+    ("\n".join([BEGIN_KEY, KEY_LINES[0][:40]]), "\n".join([BEGIN_KEY, "⟨masked 40⟩"])),
+    ("\n".join([BEGIN_KEY, KEY_LINES[0][:20] + "AKIAIOSFODNN7EXAMPLE" + KEY_LINES[0][40:]]),
+     "\n".join([BEGIN_KEY, LINE_MASK])),
+    # a line of anything but base64 ends the lines of a key, and so does a line of fewer than 40
+    ("\n".join([BEGIN_KEY, KEY_LINES[0], "… +12 lines (ctrl+o to expand)", KEY_LINES[1]]),
+     "\n".join([BEGIN_KEY, LINE_MASK, "… +12 lines (ctrl+o to expand)", KEY_LINES[1]])),
+    ("\n".join([BEGIN_KEY, KEY_LINES[0], KEY_LINES[1][:39], KEY_LINES[2]]),
+     "\n".join([BEGIN_KEY, LINE_MASK, KEY_LINES[1][:39], KEY_LINES[2]])),
+    (BEGIN_KEY + "\nPaste the rest of the key here.", BEGIN_KEY + "\nPaste the rest of the key here."),
+    # a BEGIN line is one that ends with its marker
+    ("Look for -----BEGIN PRIVATE KEY----- in it\n" + KEY_LINES[0],
+     "Look for -----BEGIN PRIVATE KEY----- in it\n" + KEY_LINES[0]),
+    # whole blocks are masked first, so a lone END line before a whole block is still lone
+    ("\n".join([*KEY_LINES[:2], END_KEY, "", BEGIN_KEY, KEY_LINES[2], END_KEY]),
+     "\n".join([LINE_MASK, LINE_MASK, END_KEY, "", "----⟨masked 118⟩----"])),
+    # the other labels, and a pane's tool output, whose lines are indented
+    ("\n".join(["  ⎿  -----BEGIN OPENSSH PRIVATE KEY-----", "     " + KEY_LINES[0] + KEY_LINES[1][:6],
+                "     … +3 lines (ctrl+o to expand)"]),
+     "\n".join(["  ⎿  -----BEGIN OPENSSH PRIVATE KEY-----", "     ⟨masked 70⟩", "     … +3 lines (ctrl+o to expand)"])),
+    ("\n".join([KEY_LINES[2] + "  ", "\t" + KEY_LINES[0], "-----END EC PRIVATE KEY-----"]),
+     "\n".join([LINE_MASK + "  ", "\t" + LINE_MASK, "-----END EC PRIVATE KEY-----"])),
+])
+def test_the_lines_of_a_key_shown_in_part_are_masked_line_by_line(text, masked):
+    once = mask_credentials(text)
+    assert once == masked
+    assert mask_credentials(once) == once
