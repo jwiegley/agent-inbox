@@ -71,31 +71,8 @@ public struct Event: Decodable, Sendable {
         do {
             return wrap(try container.decode(type, forKey: .data))
         } catch {
-            return .undecodable(undecodableDescription(error))
+            return .undecodable(WireCoding.undecodableDescription(error))
         }
-    }
-
-    /// The kind of decoding error and the coding path where it arose, such as `dataCorrupted at data.since`, and nothing
-    /// else. A decoding error's own description can quote the value it refused (`WireTime` quotes up to 40 characters of
-    /// it), and that value can be a Positron item's text, which no log and no store may hold (C1.6). The payloads' only
-    /// dictionaries are inside a `JSONValue`, which fails at its own key, so the path names only fields and indexes.
-    private static func undecodableDescription(_ error: any Error) -> String {
-        guard let error = error as? DecodingError else { return String(describing: Swift.type(of: error)) }
-        let (kind, path): (String, [any CodingKey]) = switch error {
-        case .typeMismatch(_, let context): ("typeMismatch", context.codingPath)
-        case .valueNotFound(_, let context): ("valueNotFound", context.codingPath)
-        case .keyNotFound(let key, let context): ("keyNotFound", context.codingPath + [key])
-        case .dataCorrupted(let context): ("dataCorrupted", context.codingPath)
-        @unknown default: ("decodingError", [])
-        }
-        let place = path.reduce(into: "") { place, key in
-            if let index = key.intValue {
-                place += "[\(index)]"
-            } else {
-                place += (place.isEmpty ? "" : ".") + key.stringValue
-            }
-        }
-        return place.isEmpty ? kind : "\(kind) at \(place)"
     }
 }
 

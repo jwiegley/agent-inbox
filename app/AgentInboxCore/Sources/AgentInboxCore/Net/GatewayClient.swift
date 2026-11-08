@@ -1,0 +1,201 @@
+import Foundation
+
+/// Who the device is to hera: the id the gateway gave it at pairing, and its keys (C4.4).
+public protocol DeviceIdentity: Sendable {
+    /// The device's id, 12 lowercase hex (C0.5); `nil` until a pairing has given it one.
+    func deviceId() async -> String?
+
+    /// The device's `sig` and `roster` keys.
+    func keys() async throws -> DeviceKeys
+}
+
+/// Why a call to hera failed.
+public enum GatewayError: Error, Equatable, Sendable {
+    /// hera answered with a status outside 2xx, and `body` is its refusal (C0.6), whose `error.reason` is the line to show.
+    /// When hera's body cannot be read as one, `body` holds the device's own line, `Not sent: hera refused ({status})`, as its
+    /// reason, an empty code, and nothing else.
+    case refused(status: Int, body: GatewayErrorBody)
+    /// No listener answered. When both failed, this is the more telling failure: a certificate that is not hera's, then a
+    /// request that may have reached hera, then one that never did.
+    case transport(TransportError)
+    /// hera's 2xx answer could not be read as the call's response: the response type, the kind of decoding error and where
+    /// it arose, never the value (C1.6).
+    case decoding(String)
+    /// The call signs under the device's id, and the device has none: it has not paired.
+    case notPaired
+}
+
+/// The app's client for hera's API (C3, C4): it signs every request, tries the listeners in the policy's order, and reads
+/// what hera answers.
+public actor GatewayClient {
+    private let transport: any HTTPTransport
+    private let identity: any DeviceIdentity
+    private let journal: (any AnswerJournal)?
+    private let now: @Sendable () -> Date
+    private let nonce: @Sendable () -> String
+    private var policy = ListenerPolicy()
+
+    /// `journal` records the ids the device signs under (§12.9); `nil` keeps no journal. `now` gives each signature its
+    /// `created`, and `nonce` a new nonce for each transmission (C4.3).
+    public init(
+        transport: any HTTPTransport, identity: any DeviceIdentity, journal: (any AnswerJournal)?,
+        now: @escaping @Sendable () -> Date, nonce: @escaping @Sendable () -> String = RequestSigning.newNonce
+    ) {
+        self.transport = transport
+        self.identity = identity
+        self.journal = journal
+        self.now = now
+        self.nonce = nonce
+    }
+
+    /// Whether the last answer came through the LAN listener (§13.1).
+    public var isHome: Bool {
+        policy.isHome
+    }
+
+    /// Forgets which listener answered last, so that the next request tries the LAN first (§13.1).
+    public func networkChanged() {
+        policy.networkChanged()
+    }
+
+    /// Makes the call and reads its answer: a 2xx as `R`, an empty body as `NoContent` when `R` is that; any other status
+    /// throws `GatewayError.refused`.
+    ///
+    /// The journal records the endpoint's id before anything is signed. The listeners are tried in the policy's order, and
+    /// every attempt is signed afresh, with the clock's `created` and a new nonce (C4.3). The first attempt of a GET, when it
+    /// goes to the LAN, waits 3 s, so that away from home a read soon moves on to WireGuard; every other attempt waits 15 s.
+    /// After `notConnected` or `pinMismatch` the next listener is tried, and after `lost` only when the endpoint is
+    /// idempotent, since the request may have reached hera. An answer of any status is the listener's success.
+    ///
+    /// Throws `GatewayError` for hera's refusal, a transport failure, an answer that cannot be read or a device that has not
+    /// paired. An error from the identity, a key or the journal is thrown as it stands, and nothing more is sent.
+    public func call<R>(_ endpoint: Endpoint<R>) async throws -> R {
+        let response = try await transmit(endpoint) { request, listener, timeout in
+            try await transport.send(request, via: listener, timeout: timeout)
+        }
+        guard (200..<300).contains(response.status) else {
+            throw GatewayError.refused(status: response.status, body: Self.refusal(response.body, status: response.status))
+        }
+        if response.body.isEmpty, let none = NoContent() as? R {
+            return none
+        }
+        do {
+            return try WireCoding.decoder.decode(R.self, from: response.body)
+        } catch {
+            throw GatewayError.decoding("\(R.self): \(WireCoding.undecodableDescription(error))")
+        }
+    }
+
+    /// Opens the stream and returns its lines, empty ones included (C2.4). The stream is signed and its listeners tried as for
+    /// `call`, and a status outside 2xx throws `GatewayError.refused` likewise. A failure once the lines flow ends the stream
+    /// with the transport's error.
+    public func lines(_ endpoint: Endpoint<NoContent>) async throws -> AsyncThrowingStream<String, any Error> {
+        let opened = try await transmit(endpoint) { request, listener, _ in
+            try await transport.lines(request, via: listener)
+        }
+        guard (200..<300).contains(opened.status) else {
+            throw GatewayError.refused(status: opened.status, body: Self.refusal(opened.body ?? Data(), status: opened.status))
+        }
+        return opened.lines
+    }
+
+    /// Journals, signs and sends `endpoint` through `attempt`, one listener at a time by `call`'s rules, and returns what
+    /// `attempt` returns for the first listener that answers.
+    private func transmit<R, Answer>(
+        _ endpoint: Endpoint<R>, _ attempt: (HTTPRequest, Listener, Duration) async throws -> Answer
+    ) async throws -> Answer {
+        let signer = try await signingKey(for: endpoint.signWith)
+        if let entry = endpoint.journal, let journal {
+            try journal.record(entry.id, kind: entry.kind, at: WireTime(date: now()))
+        }
+        let query = QueryEncoding.encode(endpoint.query)
+        let body = endpoint.body.map(CanonicalJSON.encode) ?? Data()
+        var failure = TransportError.notConnected
+        for (index, listener) in policy.order().enumerated() {
+            let request = try await sign(endpoint.method, endpoint.path, query, body, with: signer)
+            let timeout: Duration = index == 0 && listener == .lan && endpoint.method == "GET" ? .seconds(3) : .seconds(15)
+            do {
+                let answer = try await attempt(request, listener, timeout)
+                policy.succeeded(listener)
+                return answer
+            } catch let error as TransportError {
+                if error.weight > failure.weight { failure = error }
+                if error == .lost && !endpoint.idempotent { break }
+            }
+        }
+        throw GatewayError.transport(failure)
+    }
+
+    /// The key that signs under `signWith`, and its key id (C4.4). Throws `notPaired` for a key id that needs the device's
+    /// id when it has none, before any key is asked for.
+    private func signingKey(for signWith: SignWith) async throws -> (keyId: String, key: any SigningKey) {
+        switch signWith {
+        case .pairing:
+            let sig = try await identity.keys().sig
+            return ("pair:" + RequestSigning.base64url(sig.publicKeyX963), sig)
+        case .sig, .rekey:
+            let device = try await pairedDeviceId()
+            return ("\(device).sig", try await identity.keys().sig)
+        case .roster:
+            let device = try await pairedDeviceId()
+            return ("\(device).roster", try await identity.keys().roster)
+        }
+    }
+
+    private func pairedDeviceId() async throws -> String {
+        guard let device = await identity.deviceId() else { throw GatewayError.notPaired }
+        return device
+    }
+
+    /// The request that sends `body` to `path` and `query`, signed now by `signer`, with C0.2's `Content-Type` when there is
+    /// a body.
+    private func sign(
+        _ method: String, _ path: String, _ query: String, _ body: Data, with signer: (keyId: String, key: any SigningKey)
+    ) async throws -> HTTPRequest {
+        let signed = try await RequestSigning.sign(
+            method: method, path: path, query: query, body: body, keyId: signer.keyId,
+            created: Int64(now().timeIntervalSince1970.rounded(.down)), nonce: nonce(), key: signer.key)
+        var headers = signed.fields
+        if !body.isEmpty {
+            headers["Content-Type"] = "application/json"
+        }
+        return HTTPRequest(method: method, path: path, query: query, headers: headers, body: body)
+    }
+
+    /// hera's refusal in `body`, or, when `body` is not C0.6's, the device's own line for `status`.
+    private static func refusal(_ body: Data, status: Int) -> GatewayErrorBody {
+        (try? WireCoding.decoder.decode(GatewayErrorBody.self, from: body)) ?? GatewayErrorBody(unreadableRefusal: status)
+    }
+}
+
+extension TransportError {
+    /// How much a failure tells when every listener failed: a certificate that is not hera's most, then a request that may
+    /// have reached hera, then one that never did.
+    fileprivate var weight: Int {
+        switch self {
+        case .notConnected: 0
+        case .lost: 1
+        case .pinMismatch: 2
+        }
+    }
+}
+
+extension GatewayErrorBody {
+    /// The refusal of a status whose body is not C0.6's: `Lines.notSentHeraRefused(status:)` as its reason, an empty code,
+    /// and no `args`, `retry_after_s`, `winner` or `receipt`.
+    init(unreadableRefusal status: Int) {
+        error = ErrorDetail(code: "", reason: Lines.notSentHeraRefused(status: status))
+        winner = nil
+        receipt = nil
+    }
+}
+
+extension ErrorDetail {
+    /// A refusal's `error` with `code` and `reason` and nothing else.
+    init(code: String, reason: String) {
+        self.code = code
+        self.reason = reason
+        args = nil
+        retryAfterS = nil
+    }
+}

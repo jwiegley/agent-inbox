@@ -73,6 +73,14 @@ public enum Lines {
         "A device you did not approve is enrolled: \(name)"
     }
 
+    // MARK: A refusal without hera's line (appendix A)
+
+    /// The line for a refusal whose body is not C0.6's, so that it brought no `error.reason` to show. `status` is its HTTP
+    /// status.
+    public static func notSentHeraRefused(status: Int) -> String {
+        "Not sent: hera refused (\(status))"
+    }
+
     // MARK: The Face ID prompt (§13.3)
 
     /// The reason the Face ID prompt gives each time the `roster` key signs (C4.4).

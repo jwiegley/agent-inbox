@@ -23,4 +23,28 @@ public enum WireCoding {
         encoder.keyEncodingStrategy = .convertToSnakeCase
         return encoder
     }
+
+    /// The kind of decoding error and the coding path where it arose, such as `dataCorrupted at data.since`, and nothing
+    /// else: an event's `.undecodable` and the client's `GatewayError.decoding` say no more. A decoding error's own
+    /// description can quote the value it refused (`WireTime` quotes up to 40 characters of it), and that value can be a
+    /// Positron item's text, which no log and no store may hold (C1.6). A `JSONValue` fails at its own key, and the models'
+    /// other dictionaries are keyed by host, source and executor names, so the path names fields, indexes and those names.
+    static func undecodableDescription(_ error: any Error) -> String {
+        guard let error = error as? DecodingError else { return String(describing: type(of: error)) }
+        let (kind, path): (String, [any CodingKey]) = switch error {
+        case .typeMismatch(_, let context): ("typeMismatch", context.codingPath)
+        case .valueNotFound(_, let context): ("valueNotFound", context.codingPath)
+        case .keyNotFound(let key, let context): ("keyNotFound", context.codingPath + [key])
+        case .dataCorrupted(let context): ("dataCorrupted", context.codingPath)
+        @unknown default: ("decodingError", [])
+        }
+        let place = path.reduce(into: "") { place, key in
+            if let index = key.intValue {
+                place += "[\(index)]"
+            } else {
+                place += (place.isEmpty ? "" : ".") + key.stringValue
+            }
+        }
+        return place.isEmpty ? kind : "\(kind) at \(place)"
+    }
 }
