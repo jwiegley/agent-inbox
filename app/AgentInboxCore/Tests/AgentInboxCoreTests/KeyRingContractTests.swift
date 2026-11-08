@@ -41,7 +41,9 @@ import AgentInboxCore
     @Test func replacementsOutliveTheirRing() throws {
         let store = MemorySecretStore()
         let first = try ring(store).current()
-        let paired = try ring(store).keysForPairing(enrolledBefore: true)
+        let pairing = ring(store)
+        let paired = try pairing.keysForPairing(enrolledBefore: true)
+        try pairing.commitPairing()
         let afterPairing = try ring(store).current()
         #expect(paired.sig.publicKeyX963 != first.sig.publicKeyX963 && paired.roster.publicKeyX963 != first.roster.publicKeyX963)
         #expect(afterPairing.sig.publicKeyX963 == paired.sig.publicKeyX963)

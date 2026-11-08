@@ -60,47 +60,82 @@ public struct DeviceKeys: Sendable {
 ///
 /// The first call makes the keys, at first launch (§13.3). Under CC-31 a pairing takes only keys the gateway has never seen:
 /// the first pairing takes the keys made at first launch, and any later one fresh `sig` and `roster` keys, which replace the
-/// old, so that a revoked key never returns (C6.2). A rekey after a Face ID change replaces only `roster` (C6.4).
+/// old once hera has taken them, so that a revoked key never returns (C6.2) and a pairing that fails leaves the enrolled
+/// keys in place. A rekey after a Face ID change replaces only `roster` (C6.4).
 ///
 /// Each slot is one secret, under the account `sig` or `roster`: `{"storage", "persisted"}` as JSON, the factory's kind and
-/// the bytes it persisted. Each call runs alone, so concurrent callers never make two sets of keys.
+/// the bytes it persisted. A later pairing's fresh pair is staged in this ring, in memory, until it is committed or dropped,
+/// so the pairing that stages it commits it through the same ring, and a relaunch drops it. Each call runs alone, so
+/// concurrent callers never make two sets of keys.
 public final class KeyRing: Sendable {
     private let store: any SecretStore
     private let factory: any KeyFactory
-    private let serial = Mutex(())
+    /// The pair a later pairing staged, if any. Every call holds this lock, so each one runs alone.
+    private let staging = Mutex<StagedPair?>(nil)
 
     public init(store: any SecretStore, factory: any KeyFactory) {
         self.store = store
         self.factory = factory
     }
 
-    /// The keys the ring holds, made and kept now for each slot that holds none.
+    /// The keys the ring holds, made and kept now for each slot that holds none. A staged pair is not among them until it is
+    /// committed.
     ///
     /// Throws when the store or the factory does, and when a slot holds a key of another kind than the factory makes.
     public func current() throws -> DeviceKeys {
-        try serial.withLock { _ in try held() }
+        try staging.withLock { _ in try held() }
     }
 
     /// The keys to pair with. `enrolledBefore` says whether the ring's keys have been sent in a pairing before (the stored
-    /// pairing's `keysEnrolled`): if not, they are the keys made at first launch, as `current()` gives them; if so, fresh
-    /// `sig` and `roster` keys replace them.
+    /// pairing's `keysEnrolled`): if not, they are the keys made at first launch, as `current()` gives them; if so, they are
+    /// fresh `sig` and `roster` keys, staged. `current()` goes on giving the enrolled keys, which still sign for the pairing
+    /// hera knows, until `commitPairing()` adopts the staged pair or `discardPairing()` drops it.
+    ///
+    /// Each call starts a pairing, so it drops whatever an earlier one staged. Both fresh keys are made before either is
+    /// staged, so a key that cannot be made stages nothing and changes nothing kept.
     public func keysForPairing(enrolledBefore: Bool) throws -> DeviceKeys {
-        try serial.withLock { _ in
+        try staging.withLock { staged in
+            staged = nil
             guard enrolledBefore else { return try held() }
-            return try DeviceKeys(sig: replaced(.sig), roster: replaced(.roster), storage: factory.storage)
+            let pair = try StagedPair(sig: factory.make(.sig), roster: factory.make(.roster))
+            staged = pair
+            return DeviceKeys(sig: pair.sig.key, roster: pair.roster.key, storage: factory.storage)
         }
     }
 
-    /// The keys for a rekey (C6.4): the same `sig`, and a fresh `roster` that replaces the old.
+    /// Adopts the pair that `keysForPairing(enrolledBefore: true)` staged, once hera has taken it (the pairing reached
+    /// `.paired`): `current()` gives it from now on, across launches. With nothing staged, it does nothing.
+    ///
+    /// Throws when the store does. `sig` is written first, and the staged pair is kept until both are written, so a second
+    /// call finishes a commit that failed halfway.
+    public func commitPairing() throws {
+        try staging.withLock { staged in
+            guard let pair = staged else { return }
+            try keep(.sig, pair.sig.persisted)
+            try keep(.roster, pair.roster.persisted)
+            staged = nil
+        }
+    }
+
+    /// Drops the pair that `keysForPairing(enrolledBefore: true)` staged, when its pairing fails: `current()` goes on giving
+    /// the enrolled keys. With nothing staged, it does nothing.
+    public func discardPairing() {
+        staging.withLock { $0 = nil }
+    }
+
+    /// The keys for a rekey (C6.4): the same `sig`, and a fresh `roster` that replaces the old. Like a pairing, it drops a
+    /// staged pair.
     public func keysForRekey() throws -> DeviceKeys {
-        try serial.withLock { _ in
-            try DeviceKeys(sig: stored(.sig), roster: replaced(.roster), storage: factory.storage)
+        try staging.withLock { staged in
+            staged = nil
+            return try DeviceKeys(sig: stored(.sig), roster: replaced(.roster), storage: factory.storage)
         }
     }
 
-    /// Forgets both keys; the next call makes new ones.
+    /// Forgets both keys; the next call makes new ones. A staged pair stays: it belongs to the pairing in flight, which
+    /// commits or drops it.
     public func discard() throws {
-        try serial.withLock { _ in
+        try staging.withLock { _ in
             try store.delete(KeySlot.sig.rawValue)
             try store.delete(KeySlot.roster.rawValue)
         }
@@ -124,14 +159,25 @@ public final class KeyRing: Sendable {
     /// A new key for `slot`, kept in place of the old.
     private func replaced(_ slot: KeySlot) throws -> any SigningKey {
         let (key, persisted) = try factory.make(slot)
-        try store.write(slot.rawValue, JSONEncoder().encode(Record(storage: factory.storage, persisted: persisted)))
+        try keep(slot, persisted)
         return key
+    }
+
+    /// Keeps `persisted`, the bytes of a key the factory made, as `slot`'s record in place of the old.
+    private func keep(_ slot: KeySlot, _ persisted: Data) throws {
+        try store.write(slot.rawValue, JSONEncoder().encode(Record(storage: factory.storage, persisted: persisted)))
     }
 
     /// What the ring keeps for a slot.
     private struct Record: Codable {
         let storage: KeyStorageKind
         let persisted: Data
+    }
+
+    /// A later pairing's fresh keys, each with the bytes `commitPairing()` keeps for it.
+    private struct StagedPair: Sendable {
+        let sig: (key: any SigningKey, persisted: Data)
+        let roster: (key: any SigningKey, persisted: Data)
     }
 }
 

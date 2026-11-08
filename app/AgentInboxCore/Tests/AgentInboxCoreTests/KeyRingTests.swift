@@ -17,6 +17,7 @@ import Testing
     @Test func laterPairingReplacesBoth() throws {
         let r = ring(); let a = try r.current(); let p = try r.keysForPairing(enrolledBefore: true)
         #expect(p.sig.publicKeyX963 != a.sig.publicKeyX963 && p.roster.publicKeyX963 != a.roster.publicKeyX963)
+        try r.commitPairing()
         #expect(try r.current().sig.publicKeyX963 == p.sig.publicKeyX963)
     }
     @Test func rekeyReplacesOnlyRoster() throws {
