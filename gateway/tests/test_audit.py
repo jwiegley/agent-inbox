@@ -97,6 +97,21 @@ def test_a_record_keeps_its_body_and_seq_hashed_and_linked(tmp_path):
     assert db.execute("SELECT message_id FROM audit WHERE seq = 2").fetchone()[0] == MESSAGE
 
 
+def test_a_body_keeps_the_key_id_and_the_three_headers_of_the_request_that_made_it_whole():
+    # The coordinator's ruling on Task 12 (P1): so that a write from the app can be verified again off hera (§12.9).
+    sig = {"keyid": DEVICE + ".roster", "signature": "inbox=:" + "A" * 86 + "==:",
+           "signature_input": 'inbox=("@method" "@path" "@query" "content-digest");created=1794090000;'
+                              f'keyid="{DEVICE}.roster";nonce="NmkxjQ3gLBio8-S9irAVuQ"',
+           "content_digest": "sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:"}
+    plain = {"op": "device-revoke", "at": "2026-11-07T22:20:00.000Z", "device_id": DEVICE, "by": "device:" + DEVICE}
+    assert audit_body("device-revoke", T0, request_sig={**sig, "path": "/v1/x"}, device_id=DEVICE,
+                      by="device:" + DEVICE) == {**plain, **sig}  # the four, and nothing else of it
+    assert audit_body("device-revoke", T0, request_sig=None, device_id=DEVICE, by="device:" + DEVICE) == plain
+    for name in sig:  # a signature short of any of the four is a bug, not a record without it
+        with pytest.raises(KeyError):
+            audit_body("device-revoke", T0, request_sig={k: v for k, v in sig.items() if k != name})
+
+
 @pytest.mark.parametrize("prev,body_sha256", [
     ("0" * 63, ZERO), (ZERO, "0" * 65), ("A" * 64, ZERO), (ZERO, "A" * 64), (ZERO, "g" * 64),
     ("00" * 31 + "  ", ZERO), (ZERO, "00" * 31 + "  ")],

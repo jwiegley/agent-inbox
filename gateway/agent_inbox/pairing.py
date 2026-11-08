@@ -13,8 +13,8 @@ revoked device stays in the roster (`revoke_device`). No key is ever enrolled tw
 
 Each change to a device is one `roster` event (C2.1) and one audit record (`pair-begin`, `pair-confirm`,
 `device-approve` or `device-revoke`), both written in the transaction that makes the change, so a change is never
-committed without its record (§12.9). Nothing here logs, and a pairing code is kept only as its SHA-256 (design
-§12.9).
+committed without its record (§12.9); the record of a change that a device's request made keeps the request's
+signature. Nothing here logs, and a pairing code is kept only as its SHA-256 (design §12.9).
 """
 import hashlib
 import json
@@ -90,8 +90,10 @@ def comparison_code(code: str, sig_key: str, roster_key: str, pin: str) -> str:
     return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
 
 
-def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, pin: str, now: float) -> dict:
-    """`POST /v1/pair` (C6.2), signed under `keyid`, which the caller has verified: C6.2's 202 body.
+def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, pin: str, now: float, *,
+                  request_sig: dict | None = None) -> dict:
+    """`POST /v1/pair` (C6.2), signed under `keyid`, which the caller has verified: C6.2's 202 body. The record of
+    the change keeps `request_sig`, the request's signature (`audit_body`).
 
     A body out of C6.2's shape is `malformed`; a missing key reads as null and an unknown one is left out (CC-3).
     Then, in this order, the first failure is the refusal:
@@ -148,9 +150,9 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
                    "WHERE code_sha256 = ?", (now, device_id, shown, None if rekey is None else roster_key, code_sha256))
         if rekey is None:  # a rekey changes no device, so the roster has nothing new to say until the terminal confirms
             _announce(db, device_id, now)
-        append_audit(db, audit_body("pair-begin", now, device_id=device_id, keyid=keyid, rekey=rekey,
-                                    platform=platform, key_storage=key_storage, sig_key_sha256=sha256_hex(sig),
-                                    roster_key_sha256=sha256_hex(roster_key)), now)
+        append_audit(db, audit_body("pair-begin", now, request_sig=request_sig, device_id=device_id, keyid=keyid,
+                                    rekey=rekey, platform=platform, key_storage=key_storage,
+                                    sig_key_sha256=sha256_hex(sig), roster_key_sha256=sha256_hex(roster_key)), now)
     return {"device_id": device_id, "state": "pending", "awaiting": awaiting, "comparison_code": shown,
             "gateway": cfg.name, "env": cfg.env}
 
@@ -184,12 +186,14 @@ def confirm_pairing(db: sqlite3.Connection, device_id: str, now: float) -> dict:
     return device
 
 
-def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: float) -> dict:
+def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: float, *,
+                   request_sig: dict | None = None) -> dict:
     """An enrolled device's approval of a second device with its roster key (C6.4, C3.6), and the device as it then
     is: `active` from `now`, approved by `device:<by_device>`. The approver must be active, and is refused as a
     request it signed would be (`unknown_key`, `device_pending`, `device_revoked`, and `roster_required` while its
     rekey waits); so a device never approves itself. The device must be pending and await only this approval, the
-    terminal having confirmed it first (C6.4), else `not_pending`."""
+    terminal having confirmed it first (C6.4), else `not_pending`. The record keeps `request_sig`, the request's
+    signature (`audit_body`)."""
     with txn(db):
         _roster_signer(db, by_device)
         row = _device_row(db, device_id)
@@ -197,16 +201,19 @@ def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: 
             raise GatewayError("not_pending")
         _activate(db, device_id, f"device:{by_device}", now)
         device = _announce(db, device_id, now)
-        append_audit(db, audit_body("device-approve", now, device_id=device_id, by=f"device:{by_device}"), now)
+        append_audit(db, audit_body("device-approve", now, request_sig=request_sig, device_id=device_id,
+                                    by=f"device:{by_device}"), now)
     return device
 
 
-def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float) -> dict:
+def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *,
+                  request_sig: dict | None = None) -> dict:
     """Revoke a device from `now` (C3.6, design §13.8), and return it as it then is. `by` is `terminal`, which
     revokes any device, or `device:<id>`, an active device revoking another one: itself is `self_revoke`, and one
     not active, or whose rekey waits, is refused as a request it signed would be. A pending device may be revoked.
     An unknown device is `not_found`. A device revoked already is returned as it is, and nothing is written. Any
-    other `by` is a ValueError."""
+    other `by` is a ValueError. The record keeps `request_sig`, the signature of a device's request
+    (`audit_body`)."""
     revoker = None if by == "terminal" else by.removeprefix("device:")
     if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
@@ -223,7 +230,7 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float) -
         db.execute("UPDATE devices SET state = 'revoked', awaiting = '[]', revoked_at = ? WHERE device_id = ?",
                    (now, device_id))
         device = _announce(db, device_id, now)
-        append_audit(db, audit_body("device-revoke", now, device_id=device_id, by=by), now)
+        append_audit(db, audit_body("device-revoke", now, request_sig=request_sig, device_id=device_id, by=by), now)
     return device
 
 

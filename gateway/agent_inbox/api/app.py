@@ -14,7 +14,9 @@ Every request passes three middlewares, outermost first, and the first refusal e
 
 A handler then finds the key id that signed (`KEYID`), its device as C6.5 shows it (`DEVICE`, None for a pairing's
 `pair:` key) and the three signature headers whole (`SIG_HEADERS`), and parses the body with `json_body`. Requests
-keep these under `web.RequestKey`s, since aiohttp warns of a plain string key.
+keep these under `web.RequestKey`s, since aiohttp warns of a plain string key. A handler that writes passes
+`request_sig(request)` to the call that records the write, so that its audit record keeps the request's signature
+(design §12.9).
 """
 import json
 import math
@@ -111,6 +113,13 @@ def json_body(request: web.Request) -> dict:
 def json_response(body: dict, status: int = 200) -> web.Response:
     """`body` as the JSON of C0.2: UTF-8, `Content-Type: application/json`, non-ASCII characters written as they are."""
     return web.json_response(body, status=status, dumps=_dumps)
+
+
+def request_sig(request: web.Request) -> dict:
+    """What the audit record of an authenticated request keeps of its signature (design §12.9; the coordinator's
+    ruling on Task 12): the key id that signed it, `keyid`, and its three signature headers whole, as received,
+    `signature`, `signature_input` and `content_digest`, so that it can be verified again off hera (SEC-8)."""
+    return {"keyid": request[KEYID], **request[SIG_HEADERS]}
 
 
 def _call_of(request: web.Request) -> tuple[str, str]:

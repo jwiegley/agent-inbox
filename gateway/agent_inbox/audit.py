@@ -17,6 +17,9 @@ from agent_inbox.store import meta_get, txn
 ZERO_HASH = "0" * 64  # C4.5's hash_0, 32 zero bytes, in hex
 APPROVAL_OPS = frozenset({"router-approve", "build-approve"})
 ID_COLUMNS = ("device_id", "answer_id", "message_id")  # ids a body may name, which its record keeps as columns too
+# What a body keeps of a request from the app (§12.9): the key id that signed it, and its `Signature`,
+# `Signature-Input` and `Content-Digest` headers whole, as received.
+SIG_FIELDS = ("keyid", "signature", "signature_input", "content_digest")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
@@ -28,10 +31,14 @@ def chain_link(prev_hex: str, body_sha256_hex: str) -> str:
     return sha256_hex(bytes.fromhex(prev_hex) + bytes.fromhex(body_sha256_hex))
 
 
-def audit_body(op: str, now: float, **fields: object) -> dict:
+def audit_body(op: str, now: float, *, request_sig: dict | None = None, **fields: object) -> dict:
     """A record's body: what happened, when, and `fields`, which are ids, codes, hashes and whole signature headers,
-    never item, chat or pane text (§12.9). The record's seq joins it when it is appended."""
-    return {"op": op, "at": ts(now), **fields}
+    never item, chat or pane text (§12.9). For a roster call or another write from the app, `request_sig` is the
+    request's own (`api.app.request_sig`), whose SIG_FIELDS the body keeps beside the fields, so that the request can
+    be verified again off hera (§12.9, SEC-8; the coordinator's ruling on Task 12); one that lacks any of them is a
+    KeyError. The record's seq joins the body when it is appended."""
+    signed = {} if request_sig is None else {name: request_sig[name] for name in SIG_FIELDS}
+    return {"op": op, "at": ts(now), **fields, **signed}
 
 
 def append_audit(db: sqlite3.Connection, body: dict, now: float) -> tuple[int, str]:

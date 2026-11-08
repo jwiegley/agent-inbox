@@ -19,6 +19,7 @@ from yarl import URL
 from agent_inbox.api import app as api_app
 from agent_inbox.api.app import (DEVICE, KEYID, SIG_HEADERS, json_body, json_response, listener_of,
                                  start_listeners)
+from agent_inbox.canonical import sha256_hex
 from agent_inbox.ids import new_token
 from agent_inbox.logrule import setup_logging
 from agent_inbox.pairing import approve_device, comparison_code, lookup_key, roster
@@ -398,6 +399,89 @@ def test_approval_takes_only_a_device_that_awaits_it(tmp_path, store):
                 r = await signed(c, "POST", f"/v1/devices/{target}/approve", keyid=first + ".roster", scalar=2,
                                  created=NOW, body=b"{}")
                 assert await refused(r) == (409, "not_pending")
+    run(go())
+
+# The coordinator's ruling on Task 12 (P1): the record of each roster call keeps the key id that signed it and its
+# three signature headers whole, as received, so that the call can be verified again off hera (design §12.9). A call
+# that its handler refuses is recorded too, with its verdict and the refusal's code; a refusal before authentication
+# is not.
+
+def newest_record(db):
+    (body,) = db.execute("SELECT body FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+    return json.loads(body)
+
+def count_records(db):
+    return db.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
+
+async def post_signed(c, path, body, keyid, scalar):
+    """POST `body` to `path`, signed by the key whose private scalar is `scalar`, and return the response and what the
+    record of the call keeps of it: the key id and the three headers as they were sent."""
+    headers = sign_headers("POST", path, "", body, keyid, scalar, NOW, new_token())
+    r = await c.post(path, data=body, headers=headers)
+    return r, {"keyid": keyid, "signature": headers["Signature"], "signature_input": headers["Signature-Input"],
+               "content_digest": headers["Content-Digest"]}
+
+def test_the_record_of_each_roster_call_keeps_its_signature_whole_and_a_refused_ones_its_verdict(tmp_path, store):
+    ctx = make_ctx(tmp_path, store)
+    first = enrol(ctx)  # records 1 and 2
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            code = issue_pair_code(ctx.db, ctx.cfg, PIN, NOW).code
+            r, sig = await post_signed(c, "/v1/pair", pair_body(code, 4, 5), "pair:" + b64url(point_of(4)), 4)
+            second = (await r.json())["device_id"]
+            assert (r.status, newest_record(store)) == (202, {
+                "op": "pair-begin", "at": SINCE, "seq": 3, "device_id": second, "rekey": None, "platform": "ipados",
+                "key_storage": "secure-enclave", "sig_key_sha256": sha256_hex(point_of(4)),
+                "roster_key_sha256": sha256_hex(point_of(5)), **sig})
+            confirm_pairing(ctx.db, second, NOW)  # record 4
+            r, sig = await post_signed(c, f"/v1/devices/{second}/approve", b"{}", first + ".roster", 2)
+            assert (r.status, newest_record(store)) == (200, {
+                "op": "device-approve", "at": SINCE, "seq": 5, "device_id": second, "by": "device:" + first, **sig})
+            r, sig = await post_signed(c, f"/v1/devices/{second}/revoke", b'{"confirmed": true}', first + ".roster", 2)
+            assert (r.status, newest_record(store)) == (200, {
+                "op": "device-revoke", "at": SINCE, "seq": 6, "device_id": second, "by": "device:" + first, **sig})
+            for t in range(3):
+                ctx.switches.note_roster_failure(NOW + t)  # record 7, the trip
+            r, sig = await post_signed(c, "/v1/breaker/reset", b"{}", first + ".roster", 2)
+            assert (r.status, newest_record(store)) == (200, {
+                "op": "breaker", "at": SINCE, "seq": 8, "tripped": False, "by": first, **sig})
+            r, sig = await post_signed(c, f"/v1/devices/{first}/approve", b"{}", first + ".roster", 2)  # active
+            assert (r.status, newest_record(store)) == (409, {
+                "op": "device-approve", "at": SINCE, "seq": 9, "device_id": first, "by": "device:" + first,
+                "verdict": "refused", "code": "not_pending", **sig})
+    run(go())
+
+def test_a_handlers_refusal_is_recorded_when_an_enrolled_device_signed_the_call_and_only_then(tmp_path, store):
+    ctx = make_ctx(tmp_path, store)
+    first = enrol(ctx)
+    roster_key, unissued = (first + ".roster", 2), "AAAAAAAAAAAAAAAAAAAAAA"
+    refusals = [  # the path, the body, the key, and the status and the fields of the record the refusal leaves
+        (f"/v1/devices/{first}/revoke", b"{}", roster_key, 422,
+         {"op": "device-revoke", "device_id": first, "by": "device:" + first, "code": "needs_confirmation"}),
+        (f"/v1/devices/{first}/revoke", b'{"confirmed": true}', roster_key, 403,
+         {"op": "device-revoke", "device_id": first, "by": "device:" + first, "code": "self_revoke"}),
+        ("/v1/devices/nothing-here/approve", b"{}", roster_key, 409,  # a path that names no device keeps no id
+         {"op": "device-approve", "device_id": None, "by": "device:" + first, "code": "not_pending"}),
+        ("/v1/breaker/reset", b"{}", roster_key, 409, {"op": "breaker", "by": first, "code": "breaker_not_tripped"}),
+        ("/v1/breaker/reset", b"[]", roster_key, 400, {"op": "breaker", "by": first, "code": "malformed"}),
+        ("/v1/pair", pair_body(unissued, 1, 6, name="iPhone", rekey=first), (first + ".sig", 1), 401,  # a rekey
+         {"op": "pair-begin", "device_id": first, "code": "pair_code_invalid"})]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for path, body, (keyid, scalar), status, fields in refusals:
+                written = count_records(store)
+                r, sig = await post_signed(c, path, body, keyid, scalar)
+                assert (r.status, newest_record(store)) == (status, {
+                    "at": SINCE, "seq": written + 1, "verdict": "refused", **fields, **sig}), path
+            written = count_records(store)
+            # a new device's pairing under its pair: key, which vouches for no one, and the middleware's refusals
+            r, _ = await post_signed(c, "/v1/pair", pair_body(unissued, 7, 8), "pair:" + b64url(point_of(7)), 7)
+            assert await refused(r) == (401, "pair_code_invalid")
+            r, _ = await post_signed(c, "/v1/breaker/reset", b"{}", first + ".roster", 3)
+            assert await refused(r) == (401, "signature_invalid")
+            r, _ = await post_signed(c, "/v1/breaker/reset", b"{}", first + ".sig", 1)
+            assert await refused(r) == (403, "roster_required")
+            assert count_records(store) == written
     run(go())
 
 def test_a_body_is_a_json_object_of_integers_in_utf_8(tmp_path, store):
