@@ -49,3 +49,35 @@ wg = "10.6.0.1"
 ```
 
 The production tag key is read from the login keychain, once, at start: `/usr/bin/security find-generic-password -s agent-inbox-tag-key -w` must print 32 bytes in base64. The development gateway keeps its own in `tag.key` in its state directory, made when it is absent.
+
+## Hera's factor
+
+Pairing a device asks for a factor, and so does the terminal's confirmation of its comparison code: a touch or an approval that a program cannot give, because it takes a person at hera. In production `factor` in `gateway.toml` chooses it, `localauth` or `yubikey`. The development gateway asks for none.
+
+### Touch ID or the Apple Watch (`localauth`)
+
+`localauth` runs `hera-factor` from the state directory's `bin/`. The helper asks LocalAuthentication for Touch ID or an Apple Watch approval and shows no password button, so no password can stand in. It exits 0 when John approves and 1 for anything else, and he has two minutes. Build it from the repository's root. The first command makes the state directory, which is mode 0700, and its `bin/`, so that the compiler has somewhere to write:
+
+```sh
+install -d -m 700 ~/.local/share/agent-inbox ~/.local/share/agent-inbox/bin && swiftc -O gateway/factor/hera_factor.swift -o ~/.local/share/agent-inbox/bin/hera-factor
+```
+
+Then check it, with John at the keyboard:
+
+```sh
+~/.local/share/agent-inbox/bin/hera-factor "Test the agent inbox factor"; echo "exit $?"
+```
+
+Touch ID or the Watch is asked. The exit is 0 after an approval and 1 after Cancel, or at once when nothing can be asked, with the system's reason on stderr.
+
+**What hera offers.** hera is a Mac Studio, which has no Touch ID reader of its own. On 2026-11-08 the check above, run from a background session, exited 1 at once, saying `Biometric accessory is not paired.`, so no Touch ID keyboard is paired, and `canEvaluatePolicy` for a companion device alone answered `No companion device was discovered.`, so no Watch was found. Until a check at the keyboard, with the Watch on and near, shows the helper asking for it, hera offers neither, and its `gateway.toml` should say `factor = "yubikey"`.
+
+### A YubiKey (`yubikey`)
+
+`yubikey` runs `ykman otp calculate 2` with a challenge of 16 random bytes, as 32 hex characters, and takes the answer when `ykman` exits 0 and prints 40 hex characters within 60 seconds. `ykman` must be on the PATH of the terminal that runs `agent-inbox`. Program slot 2 once, with touch required. The command replaces whatever the slot holds (a new key's is empty), so look first with `ykman otp info`:
+
+```sh
+ykman otp chalresp --touch --generate 2
+```
+
+The gateway keeps no secret, so it cannot check the answer. The touch is the factor, and the slot waits for a finger only because of `--touch`.
