@@ -22,10 +22,18 @@ _CLEAN.update({code: "\N{REPLACEMENT CHARACTER}" for code in range(0xD800, 0xE00
 # C0.4's mask: a value of 16 or more code points keeps its first and last four, any value keeps its length.
 _MASK_ENDS_FROM = 16
 _VALUE = r"""([^\s"'⟨]{8,})"""  # what the Bearer rule and the key-word rule take as a value
-# A credential's shape, which a value must have as well where the word before it also opens prose: after Bearer, and
-# after "token", a colon and white space with no quote. It is 20 or more code points, or a digit, ".", "_" or "-"
-# among them; "Use Bearer authentication" and "Which token: production" have neither.
+# A credential's shape, which a value after "token", a colon and white space with no quote must have as well, since the
+# word also opens prose there: 20 or more code points, or a digit, ".", "_" or "-" among them; "Which token:
+# production" has neither.
 _SHAPED = r"""(?=[^\s"'⟨]*[\d._-]|[^\s"'⟨]{20})"""
+# The shape the value after Bearer must have, since Bearer opens prose as well: a digit anywhere; a ".", "_" or "-"
+# with more of the value after it, save a hyphen between two letters, which joins the words of one; or 20 or more code
+# points. A sentence's closing period has nothing after it, so "The API uses Bearer authentication." and "Bearer
+# token-based auth" have none of these.
+_IN_VALUE = r"""[^\s"'⟨]"""  # a character that `_VALUE` takes
+_LETTER = r"[^\W\d_]"  # a letter, of any script
+_BEARER_SHAPED = (rf"(?={_IN_VALUE}*(?:\d|[._]{_IN_VALUE}|-(?!{_LETTER}){_IN_VALUE}|(?<!{_LETTER})-{_IN_VALUE})"
+                  rf"|{_IN_VALUE}{{20}})")
 
 # The credential rules, applied in this order: a private-key block (`_KEY_BLOCK`), the lines of a key shown only in
 # part (`_mask_key_lines`), the rules of `_CREDENTIALS` and last the URL rule (`_URL_PASSWORD`). Each pattern has one
@@ -33,8 +41,9 @@ _SHAPED = r"""(?=[^\s"'⟨]*[\d._-]|[^\s"'⟨]{20})"""
 # opens every mask, so a second pass finds no value in a mask: a mask's four-character head is under the eight that
 # `_VALUE` needs, and the URL rule, which has no minimum, refuses the head itself. A mask's four-character tail is
 # another matter, since it can make a value of its own with the text that follows it.
-_KEY_BLOCK = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?s:.*?)"
-                        r"-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)")  # from its BEGIN line to its END line
+_KEY_LABEL = r"[A-Z ]*PRIVATE KEY(?: BLOCK)?"  # PRIVATE KEY, RSA PRIVATE KEY, ..., PGP PRIVATE KEY BLOCK
+_KEY_BLOCK = re.compile(r"(-----BEGIN " + _KEY_LABEL + r"-----(?s:.*?)"
+                        r"-----END " + _KEY_LABEL + r"-----)")  # from its BEGIN line to its END line
 _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     # Anthropic and OpenAI keys, which begin a word, GitHub tokens, Slack tokens, AWS access key ids and Google API keys
     r"(?<![A-Za-z0-9-])(sk-ant-[A-Za-z0-9_-]{20,})",
@@ -44,12 +53,15 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     r"(xox[abprs]-[A-Za-z0-9-]{10,})",
     r"((?:AKIA|ASIA)[0-9A-Z]{16})",
     r"(AIza[0-9A-Za-z_-]{35})",
+    # an age secret key, the form age and sops keep one in: its prefix and 58 Bech32 characters, in either of Bech32's
+    # cases (age-keygen writes capitals), masked whole as one value
+    r"(?ai)(AGE-SECRET-KEY-1[02-9ac-hj-np-z]{58})",
     # a JSON web token, which begins a word, so that a run of "eyJ" is tried from its start alone; then a Discord token
     r"(?<![\w-])(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})",
     r"([MN][A-Za-z\d]{23,25}\.[\w-]{6}\.[\w-]{27,})",
     # the value after Bearer, and the value after a key word with no letter or digit before it (as in DB_PASSWORD=), a
     # quote that may close the key word, and its : or =; the value may stand in quotes, double or single
-    r"Bearer " + _SHAPED + _VALUE,
+    r"Bearer " + _BEARER_SHAPED + _VALUE,
     r"""(?i)(?<![A-Za-z0-9])(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret)"""
     r"""["']?[ \t]*[:=]\s*["']?""" + _VALUE,
     # the key word "token" in the same forms; it is a word of prose as well ("Which token: production", "unexpected
@@ -59,10 +71,14 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
 
 # What `_mask_key_lines` reads once every whole block is masked: a line that ends with a BEGIN or END marker, which has
 # lost its partner, and a line that holds base64 and nothing else but blanks at either end. A line next to a lone
-# marker is a key's when it has 40 or more base64 characters.
-_KEY_MARKER = re.compile(r"-----(BEGIN|END) [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[ \t]*$", re.MULTILINE)
+# marker is a key's when it has 40 or more base64 characters. An armor's own lines (RFC 4880, section 6.2, and an
+# encrypted PEM key's RFC 1421 head) are read too: a header line, Name: value, as Version: or Proc-Type:, and the
+# checksum line of a PGP key, = and the four base64 characters of a CRC-24.
+_KEY_MARKER = re.compile(r"-----(BEGIN|END) " + _KEY_LABEL + r"-----[ \t]*$", re.MULTILINE)
 _KEY_LINE = re.compile(r"[ \t]*([A-Za-z0-9+/=]+)[ \t]*")
 _KEY_LINE_FROM = 40
+_ARMOR_HEADER = re.compile(r"[ \t]*[A-Za-z][A-Za-z0-9-]*:(?:[ \t].*)?")
+_ARMOR_CHECKSUM = re.compile(r"=[A-Za-z0-9+/]{4}")  # what a checksum line's base64 is
 
 # The last rule: the password of scheme://user:password@host. It may hold ":", "@", "?" and "#", which people leave raw
 # in a hand-written URL, so the run it reads goes to the last "@" before the next "/", white space or quote, whatever it
@@ -129,39 +145,58 @@ def _mask_key_lines(text: str) -> str:
     every character of them is the key's own. A pane is one screen: it can show a key's BEGIN line and its first lines,
     or its last lines and its END line. The lines masked are those of 40 or more base64 characters next to a BEGIN
     line with no END line after it, or an END line with no BEGIN line before it (`_KEY_BLOCK` has masked every whole
-    block by then), and the line right above such an END line however short, when a line of 40 or more is above it: a
-    key's last line holds only what is left of the key."""
+    block by then). An armor puts its header lines and then one blank line below a BEGIN line, and those are passed
+    over to reach the key's lines. Above an END line come a PGP key's checksum line, when it has one, and above that
+    the key's last line, however short, since it holds only what is left of the key: both are masked with the lines
+    above them when a line of 40 or more is above them."""
     if not _KEY_MARKER.search(text):
         return text
     lines = text.split("\n")
     bodies = [_KEY_LINE.fullmatch(line) for line in lines]
 
-    def base64_length(index: int) -> int:
+    def base64_of(index: int) -> str:
+        """The base64 that line `index` holds: "" for a line of anything else, and past either end."""
         body = bodies[index] if 0 <= index < len(lines) else None
-        return len(body.group(1)) if body else 0
+        return body.group(1) if body else ""
 
     def hide(index: int) -> None:
         lines[index] = _replace_group(bodies[index], _label(bodies[index].group(1)))
 
+    # `hide` rewrites lines this loop has still to read, below a BEGIN line; a hidden line holds no marker.
     for at, line in enumerate(lines):
         marker = _KEY_MARKER.search(line)
         if marker is None:
             continue
-        step = 1 if marker.group(1) == "BEGIN" else -1
-        index = at + step
-        if step < 0 and 0 < base64_length(index) < _KEY_LINE_FROM <= base64_length(index - 1):
-            hide(index)
-            index -= 1
-        while base64_length(index) >= _KEY_LINE_FROM:
+        if marker.group(1) == "BEGIN":
+            step, index = 1, at + 1
+            while index < len(lines) and _ARMOR_HEADER.fullmatch(lines[index]):
+                index += 1
+            if index < len(lines) and not lines[index].strip(" \t"):
+                index += 1
+        else:
+            step, index = -1, at - 1
+            tail = []  # the checksum line and the key's last line, whichever of the two are there
+            if _ARMOR_CHECKSUM.fullmatch(base64_of(index)):
+                tail.append(index)
+                index -= 1
+            if 0 < len(base64_of(index)) < _KEY_LINE_FROM:
+                tail.append(index)
+                index -= 1
+            if len(base64_of(index)) >= _KEY_LINE_FROM:
+                for short in tail:
+                    hide(short)
+        while len(base64_of(index)) >= _KEY_LINE_FROM:
             hide(index)
             index += step
     return "\n".join(lines)
 
 
 def mask_credentials(text: str) -> str:
-    """`text` with each credential in it masked: its start and end kept when it is long enough, its length always
-    (C0.4). It masks and does nothing else; `sanitize` cleans the text first so that no invisible character can
-    break a credential in two."""
+    """`text` with each credential in it masked: its length kept always, and its start and end when it is long enough
+    (C0.4), save the lines of a key shown in part, which keep neither. It masks and does nothing else; `sanitize`
+    cleans the text first, so that no invisible character can break a credential in two, and ends every line with an
+    LF. The lines of a key shown in part are read between LFs only, so a direct call that passes CRLF lines leaves
+    them as they are."""
     text = _mask_key_lines(_KEY_BLOCK.sub(_mask_group, text))
     for rule in _CREDENTIALS:
         text = rule.sub(_mask_group, text)

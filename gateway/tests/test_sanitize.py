@@ -109,6 +109,18 @@ KEY_LINES = [
 LINE_MASK = "⟨masked 64⟩"
 BEGIN_KEY, END_KEY = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
 
+# An armored key's other lines (RFC 4880, section 6.2, and RFC 1421 for an encrypted PEM key): header lines and a blank
+# line after its BEGIN line, and before a PGP key's END line its short last line and a checksum, = and four characters.
+PGP_BEGIN, PGP_END = "-----BEGIN PGP PRIVATE KEY BLOCK-----", "-----END PGP PRIVATE KEY BLOCK-----"
+SHORT_LINE = "kJGSk5SV"  # the base64 of the bytes 144 to 149, the line after KEY_LINES: a key's short last line
+CHECKSUM = "=AbCd"
+ENCRYPTED_HEAD = ["-----BEGIN RSA PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED",
+                  "DEK-Info: AES-128-CBC,8A9F1E2D3C4B5A69788796A5B4C3D2E1", ""]
+
+# An age secret key: its prefix, then 58 characters of the Bech32 alphabet, which has no 1, b, i or o
+AGE_DATA = ("qpzry9x8gf2tvdw0s3jn54khce6mua7l" * 2)[:58]
+AGE_KEY = "AGE-SECRET-KEY-1" + AGE_DATA
+
 ORDINARY = [
     "Write the migration for file (2) only, or both?",
     "Both files — one migration",
@@ -514,9 +526,10 @@ SYMBOL_PASSWORDS = [
 
 def random_text(rng):
     """Words, credentials in each form the rules know (alone, after a key word, a Bearer, in a URL, in a key block, in
-    the lines next to a lone BEGIN or END line), masks that are already there and invisible noise, with white space
-    between any two of them as in real text."""
-    values = [secret for secret, _ in TOKENS] + ["hunter2hunter2", "abcdefghijklmnopqrstuvwxyz", "12345678", "abc"]
+    the lines next to a lone BEGIN or END line, an armor's included), masks that are already there and invisible noise,
+    with white space between any two of them as in real text."""
+    values = [secret for secret, _ in TOKENS] + ["hunter2hunter2", "abcdefghijklmnopqrstuvwxyz", "12345678", "abc",
+                                                  AGE_KEY, AGE_KEY.upper()]
     quote = rng.choice(["", '"', "'"])
     forms = [
         lambda: rng.choice(values),
@@ -525,7 +538,12 @@ def random_text(rng):
         + rng.choice(["=", ": ", " = "]) + quote + rng.choice(values),
         lambda: "\n".join([BEGIN_KEY, *KEY_LINES[:rng.randint(1, 3)]]),
         lambda: "\n".join([*KEY_LINES[rng.randint(0, 2):], rng.choice(["", "AAEC\n"]) + END_KEY]),
-        lambda: "Authorization: Bearer " + rng.choice(values),
+        lambda: "\n".join([PGP_BEGIN, *rng.choice([[], ["Version: GnuPG v2"], ENCRYPTED_HEAD[1:3]]),
+                           *rng.choice([[], [""]]), *KEY_LINES[:rng.randint(1, 3)]]),
+        lambda: "\n".join([*KEY_LINES[rng.randint(0, 2):], *rng.choice([[], [SHORT_LINE]]),
+                           *rng.choice([[], [CHECKSUM]]), PGP_END]),
+        lambda: "Authorization: Bearer " + rng.choice(values + ["authentication.", "token-based", "-abcdefg",
+                                                                "authentication.)"]),
         lambda: f"https://user:{rng.choice(values + SYMBOL_PASSWORDS)}@host/path",
         lambda: f"redis://:{rng.choice(values + SYMBOL_PASSWORDS)}@host:6379/0",
         lambda: f"mailtos://user:{rng.choice(values + SYMBOL_PASSWORDS)}@smtp.example.com?to=me@x.test",
@@ -710,20 +728,8 @@ def test_the_base64_lines_next_to_a_lone_begin_or_end_line_are_masked():
     ("token:abcdefgh", "token:⟨masked 8⟩"),
     ('{"access_token": "ya29.a0AfH6SMBx"}', '{"access_token": "⟨masked 15⟩"}'),
     ("{'token': 'abcdefgh'}", "{'token': '⟨masked 8⟩'}"),
-    # and so does every other key word, after a colon and white space too, where a password may be letters alone; its
-    # price is the rare word of prose after one, which is masked (an answer whose label it is fails closed)
-    ("password: sunshine", "password: ⟨masked 8⟩"),
-    ("MYSQL_ROOT_PASSWORD: rootpassword", "MYSQL_ROOT_PASSWORD: ⟨masked 12⟩"),
-    ("password: 'sunshine'", "password: '⟨masked 8⟩'"),
-    ("Enter your password:\nContinue to the next step", "Enter your password:\n⟨masked 8⟩ to the next step"),
-    # the key word's own left boundary: a letter or a digit before it makes it part of another word
-    ("OPENAI_API_KEY=hunter2hunter2", "OPENAI_API_KEY=⟨masked 14⟩"),
-    ("export DB_PASSWORD='hunter2hunter2'", "export DB_PASSWORD='⟨masked 14⟩'"),
-    ("mypassword=hunter2hunter2", "mypassword=hunter2hunter2"),
+    # a letter or a digit before it makes it part of another word, and it and its = are on one line
     ("2token=hunter2hunter2", "2token=hunter2hunter2"),
-    # a quote of either kind may close the key word, and the key word and its = or : are on one line
-    ("{'password': 'hunter2hunter2'}", "{'password': '⟨masked 14⟩'}"),
-    ("password\n=hunter2hunter2", "password\n=hunter2hunter2"),
     ("token\n=hunter2hunter2", "token\n=hunter2hunter2"),
 ])
 def test_a_value_after_token_a_colon_and_white_space_needs_a_credentials_shape(text, masked):
@@ -733,16 +739,53 @@ def test_a_value_after_token_a_colon_and_white_space_needs_a_credentials_shape(t
 
 
 @pytest.mark.parametrize("text,masked", [
+    # every key word but "token" keeps the minimum of eight alone, after a colon and white space too, where a password
+    # may be letters alone; its price is the rare word of prose after one, which is masked (an answer whose label it is
+    # fails closed)
+    ("password: sunshine", "password: ⟨masked 8⟩"),
+    ("MYSQL_ROOT_PASSWORD: rootpassword", "MYSQL_ROOT_PASSWORD: ⟨masked 12⟩"),
+    ("password: 'sunshine'", "password: '⟨masked 8⟩'"),
+    ("Enter your password:\nContinue to the next step", "Enter your password:\n⟨masked 8⟩ to the next step"),
+    # the key word's own left boundary: a letter or a digit before it makes it part of another word
+    ("OPENAI_API_KEY=hunter2hunter2", "OPENAI_API_KEY=⟨masked 14⟩"),
+    ("export DB_PASSWORD='hunter2hunter2'", "export DB_PASSWORD='⟨masked 14⟩'"),
+    ("mypassword=hunter2hunter2", "mypassword=hunter2hunter2"),
+    # a quote of either kind may close the key word, and the key word and its = or : are on one line
+    ("{'password': 'hunter2hunter2'}", "{'password': '⟨masked 14⟩'}"),
+    ("password\n=hunter2hunter2", "password\n=hunter2hunter2"),
+])
+def test_every_other_key_word_takes_a_value_of_eight_after_a_colon_and_white_space(text, masked):
+    once = mask_credentials(text)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+@pytest.mark.parametrize("text,masked", [
     ("Bearer abcdefghijklmnopqrs", "Bearer abcdefghijklmnopqrs"),  # 19 letters
     ("Bearer abcdefghijklmnopqrst", "Bearer abcd⟨masked 20⟩qrst"),  # 20
     ("Bearer abcdefg1", "Bearer ⟨masked 8⟩"),
-    ("Bearer abcdefg.", "Bearer ⟨masked 8⟩"),
-    ("Bearer abcdefg_", "Bearer ⟨masked 8⟩"),
-    ("Bearer abcdefg-", "Bearer ⟨masked 8⟩"),
+    ("Bearer 1abcdefg", "Bearer ⟨masked 8⟩"),  # a digit anywhere
+    # a ".", "_" or "-" with more of the value after it
+    ("Bearer abc.defg", "Bearer ⟨masked 8⟩"),
+    ("Bearer abc_defg", "Bearer ⟨masked 8⟩"),
+    ("Bearer -abcdefg", "Bearer ⟨masked 8⟩"),
+    ("Bearer abc--defg", "Bearer ⟨masked 9⟩"),
+    ("Bearer abc-/defg", "Bearer ⟨masked 9⟩"),
+    # but not with nothing after it, as a sentence's closing period has
+    ("Bearer abcdefg.", "Bearer abcdefg."),
+    ("Bearer abcdefg_", "Bearer abcdefg_"),
+    ("Bearer abcdefg-", "Bearer abcdefg-"),
+    # nor a hyphen between two letters, which joins the words of one, of any script
+    ("Bearer prod-east", "Bearer prod-east"),
+    ("We use Bearer token-based, stateless auth", "We use Bearer token-based, stateless auth"),
+    ("Bearer state-of-the-art.", "Bearer state-of-the-art."),
+    ("Bearer café-crème", "Bearer café-crème"),
+    # a period that more of the value follows is inside the value, a closing bracket included: the rule's price
+    ("(see Bearer authentication.)", "(see Bearer auth⟨masked 16⟩on.)"),
     ("Bearer abcdef1", "Bearer abcdef1"),  # a digit, under the minimum of eight
     ("Use Bearer tokens here", "Use Bearer tokens here"),
 ])
-def test_a_bearer_value_has_twenty_code_points_or_a_digit_dot_underscore_or_hyphen(text, masked):
+def test_a_bearer_value_has_twenty_code_points_a_digit_or_a_dot_underscore_or_hyphen_inside_it(text, masked):
     once = mask_credentials(text)
     assert once == masked
     assert mask_credentials(once) == once
@@ -811,6 +854,101 @@ def test_outbound_sanitizes_a_text_of_up_to_16000_code_points_as_typed():
      "\n".join([LINE_MASK + "  ", "\t" + LINE_MASK, "-----END EC PRIVATE KEY-----"])),
 ])
 def test_the_lines_of_a_key_shown_in_part_are_masked_line_by_line(text, masked):
+    once = mask_credentials(text)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+# The second rulings (Task 10c). After Bearer, a digit anywhere, or a ".", "_" or "-" with more of the value after it,
+# is a credential's shape; a sentence's closing period and a hyphenated word are prose.
+def test_a_closing_period_and_a_hyphenated_word_after_bearer_are_prose():
+    for text, masked in [
+        ("The API uses Bearer authentication.", "The API uses Bearer authentication."),
+        ("Bearer token-based auth", "Bearer token-based auth"),
+        ("Bearer abcdefg.", "Bearer abcdefg."),
+        ("Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc123", "Bearer eyJh⟨masked 31⟩c123"),
+        ("Bearer a1b2c3d4e5f6", "Bearer ⟨masked 12⟩"),
+    ]:
+        assert sanitize(text) == masked, text
+        assert sanitize(masked) == masked, text
+
+
+# A key shown in part may be armored: header lines and a blank line come after its BEGIN line, and before its END line
+# a checksum line comes after its short last line.
+def test_the_lines_of_a_pgp_key_or_an_encrypted_pem_key_shown_in_part_are_masked():
+    for text, masked in [
+        ("\n".join([PGP_BEGIN, "", *KEY_LINES]), "\n".join([PGP_BEGIN, "", LINE_MASK, LINE_MASK, LINE_MASK])),
+        ("\n".join([KEY_LINES[2], SHORT_LINE, CHECKSUM, PGP_END]),
+         "\n".join([LINE_MASK, "⟨masked 8⟩", "⟨masked 5⟩", PGP_END])),
+        ("\n".join([*ENCRYPTED_HEAD, *KEY_LINES[:2]]), "\n".join([*ENCRYPTED_HEAD, LINE_MASK, LINE_MASK])),
+    ]:
+        assert sanitize(text) == masked, text
+        assert sanitize(masked) == masked, text
+
+
+# An age secret key, the form age and sops keep one in, is one value: masked whole, its prefix with it.
+def test_an_age_secret_key_is_masked_whole():
+    assert len(AGE_KEY) == 74
+    assert sanitize(AGE_KEY) == "AGE-⟨masked 74⟩" + AGE_DATA[-4:]
+    assert sanitize(f"use {AGE_KEY} now") == f"use AGE-⟨masked 74⟩{AGE_DATA[-4:]} now"
+
+
+@pytest.mark.parametrize("text,masked", [
+    # any number of header lines, Name: value, then one blank line
+    ("\n".join([PGP_BEGIN, "Version: GnuPG v2", "Comment: https://gnupg.org", "", KEY_LINES[0]]),
+     "\n".join([PGP_BEGIN, "Version: GnuPG v2", "Comment: https://gnupg.org", "", LINE_MASK])),
+    ("\n".join([*ENCRYPTED_HEAD[:3], KEY_LINES[0]]), "\n".join([*ENCRYPTED_HEAD[:3], LINE_MASK])),  # no blank line
+    # a pane's tool output, whose lines are indented, its blank line too
+    ("\n".join(["  ⎿  " + PGP_BEGIN, "     Version: GnuPG v2", "     ", "     " + KEY_LINES[0]]),
+     "\n".join(["  ⎿  " + PGP_BEGIN, "     Version: GnuPG v2", "     ", "     " + LINE_MASK])),
+    # one blank line and no more, and no header line after it
+    ("\n".join([PGP_BEGIN, "", "", KEY_LINES[0]]), "\n".join([PGP_BEGIN, "", "", KEY_LINES[0]])),
+    ("\n".join([PGP_BEGIN, "", "Version: GnuPG v2", KEY_LINES[0]]),
+     "\n".join([PGP_BEGIN, "", "Version: GnuPG v2", KEY_LINES[0]])),
+    (PGP_BEGIN + "\nVersion: GnuPG v2\n\nPaste the rest of the key here.",
+     PGP_BEGIN + "\nVersion: GnuPG v2\n\nPaste the rest of the key here."),
+    # a checksum right above a key's lines, and a key's short last line with no checksum after it
+    ("\n".join([KEY_LINES[2], CHECKSUM, PGP_END]), "\n".join([LINE_MASK, "⟨masked 5⟩", PGP_END])),
+    ("\n".join([*KEY_LINES, SHORT_LINE, PGP_END]), "\n".join([LINE_MASK, LINE_MASK, LINE_MASK, "⟨masked 8⟩", PGP_END])),
+    ("\n".join(["     " + KEY_LINES[2], "     " + SHORT_LINE, "     " + CHECKSUM, "     " + PGP_END]),
+     "\n".join(["     " + LINE_MASK, "     ⟨masked 8⟩", "     ⟨masked 5⟩", "     " + PGP_END])),
+    # neither a checksum nor a short line is a key's without a line of 40 or more above them
+    ("\n".join([SHORT_LINE, CHECKSUM, PGP_END]), "\n".join([SHORT_LINE, CHECKSUM, PGP_END])),
+    (CHECKSUM + "\n" + PGP_END, CHECKSUM + "\n" + PGP_END),
+    # and a checksum is = and four base64 characters: a line of five after its = is a short line, and one short line
+    # only is taken above an END line
+    ("\n".join([KEY_LINES[2], SHORT_LINE, "=AbCde", PGP_END]),
+     "\n".join([KEY_LINES[2], SHORT_LINE, "=AbCde", PGP_END])),
+    # a lone END line's run and a lone BEGIN line's run in one text
+    ("\n".join([KEY_LINES[2], SHORT_LINE, CHECKSUM, PGP_END, "", PGP_BEGIN, "", KEY_LINES[0]]),
+     "\n".join([LINE_MASK, "⟨masked 8⟩", "⟨masked 5⟩", PGP_END, "", PGP_BEGIN, "", LINE_MASK])),
+])
+def test_an_armors_header_lines_blank_line_and_checksum_are_read_around_its_key_lines(text, masked):
+    once = mask_credentials(text)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+@pytest.mark.parametrize("label", PEM_LABELS)
+def test_a_lone_begin_or_end_line_reads_every_label_that_a_whole_block_does(label):
+    assert mask_credentials(f"-----BEGIN {label}-----\n{KEY_LINES[0]}") == f"-----BEGIN {label}-----\n{LINE_MASK}"
+    assert mask_credentials(f"{KEY_LINES[0]}\n-----END {label}-----") == f"{LINE_MASK}\n-----END {label}-----"
+
+
+@pytest.mark.parametrize("text,masked", [
+    # age-keygen writes a secret key in capitals, Bech32's other case, and either case is masked
+    ("AGE-SECRET-KEY-1" + AGE_DATA.upper(), "AGE-⟨masked 74⟩" + AGE_DATA[-4:].upper()),
+    ("age-secret-key-1" + AGE_DATA, "age-⟨masked 74⟩" + AGE_DATA[-4:]),
+    # age-keygen's output, beside the public key, which is no secret, and the variable sops reads
+    (f"# created: 2026-11-08T05:30:00-08:00\n# public key: age1{AGE_DATA}\n{AGE_KEY.upper()}",
+     f"# created: 2026-11-08T05:30:00-08:00\n# public key: age1{AGE_DATA}\nAGE-⟨masked 74⟩{AGE_DATA[-4:].upper()}"),
+    (f"SOPS_AGE_KEY={AGE_KEY.upper()}", f"SOPS_AGE_KEY=AGE-⟨masked 74⟩{AGE_DATA[-4:].upper()}"),
+    (f"secret={AGE_KEY}", f"secret=AGE-⟨masked 74⟩{AGE_DATA[-4:]}"),  # masked once, before the key-word rule
+    # near misses, as for each token family: 57 characters, not 58, and a b, which Bech32 has not
+    ("AGE-SECRET-KEY-1" + AGE_DATA[:57], "AGE-SECRET-KEY-1" + AGE_DATA[:57]),
+    ("AGE-SECRET-KEY-1b" + AGE_DATA[1:], "AGE-SECRET-KEY-1b" + AGE_DATA[1:]),
+])
+def test_an_age_secret_key_is_masked_in_either_case_and_wherever_it_stands(text, masked):
     once = mask_credentials(text)
     assert once == masked
     assert mask_credentials(once) == once
