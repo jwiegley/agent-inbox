@@ -1,22 +1,36 @@
-"""The refresh script's rules, for hera (design §14.3; contracts C9).
+"""The refresh script, for hera (design §14.3; contracts C9).
 
-Refusal (never as root, never over SSH), the C0.3 clocks, the six-day floor, which devices are
-due, the C9.3 cause of a failure and the scrubbing of its detail, and the atomic, 0600 writing of
-the files the script owns. Nothing runs on import.
+First its rules: refusal (never as root, never over SSH), the C0.3 clocks, the six-day floor,
+which devices are due, the C9.3 cause of a failure and the scrubbing of its detail, and the
+atomic, 0600 writing of the files the script owns. Then the run: the approved commit, taken from
+git objects, built with the pinned Xcode once per device, checked, installed and confirmed, and a
+C9.3 result written for every pass. Nothing runs on import.
 """
+import argparse
+import fcntl
+import io
 import json
 import os
 import plistlib
 import re
+import shutil
+import subprocess
+import sys
+import tarfile
 import tempfile
+import uuid
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 PROFILE_FLOOR = timedelta(days=6)
 DUE_WITHIN = timedelta(days=4)
 DETAIL_LIMIT = 2000
 DETAIL_LINES = 40
+BUILD_TIMEOUT_S = 3600
+MAX_PASSES = 3
+TRIGGERS = ("device", "approval", "manual")
 
 CAUSES = ("session_expired", "device_unpaired", "tunnel_failed", "keychain_locked", "build_failed",
           "ppq_unavailable", "profile_too_short", "not_on_wifi", "xcode_mismatch", "install_failed", "other")
@@ -33,6 +47,16 @@ CAUSE_PATTERNS = (
 _STEP_CAUSES = {"build": "build_failed", "install": "install_failed"}
 
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+_DEVICE_ID = re.compile(r"[0-9a-f]{12}")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+_TEAM_ID = re.compile(r"[A-Z0-9]{10}")
+# Hex and dashes, as Xcode prints a UDID: nothing that could add a key to -destination's list.
+_UDID = re.compile(r"[0-9A-Fa-f]+(?:-[0-9A-Fa-f]+)*")
+_XCODE_VERSION = re.compile(r"^Xcode (\S+)$", re.MULTILINE)
+_XCODE_BUILD = re.compile(r"^Build version (\S+)$", re.MULTILINE)
+# What reading a plist that some tool wrote can raise.
+_PLIST_ERRORS = (ValueError, KeyError, TypeError, AttributeError, ExpatError)
 
 # Applied in this order, so that a PEM block and an address are masked whole before the
 # 40-character rule could mask only their longer pieces.
@@ -131,3 +155,363 @@ def run_status(devices: list[dict]) -> str:
     if "failed" not in statuses:
         return "ok"
     return "partial" if "installed" in statuses else "failed"
+
+
+def _read_json(path: Path) -> object:
+    """path's JSON, or None when it is missing, unreadable or not JSON."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _is_text(value: object, pattern: re.Pattern[str] | None = None) -> bool:
+    return isinstance(value, str) and value != "" and (pattern is None or pattern.fullmatch(value) is not None)
+
+
+def read_devices(path: Path) -> dict | None:
+    """refresh/devices.json (C9.2 and its team_id), or None when it is unreadable, not JSON or malformed."""
+    doc = _read_json(path)
+    if not (isinstance(doc, dict) and _is_text(doc.get("team_id"), _TEAM_ID) and isinstance(doc.get("devices"), list)):
+        return None
+    for device in doc["devices"]:
+        if not (isinstance(device, dict) and _is_text(device.get("device_id"), _DEVICE_ID)
+                and _is_text(device.get("name")) and _is_text(device.get("udid"), _UDID)):
+            return None
+    return doc
+
+
+def read_approved(path: Path) -> str | None:
+    """The commit builds/approved.json names (C9.1), or None."""
+    doc = _read_json(path)
+    commit = doc.get("commit") if isinstance(doc, dict) else None
+    return commit if _is_text(commit, _COMMIT) else None
+
+
+def read_request(path: Path) -> dict | None:
+    """refresh/request.json (C9.2) when it is valid, else None; a missing device_id means every device (CC-3)."""
+    doc = _read_json(path)
+    if (isinstance(doc, dict) and _is_text(doc.get("request_id"), _UUID) and doc.get("trigger") in TRIGGERS
+            and (doc.get("device_id") is None or _is_text(doc["device_id"], _DEVICE_ID))):
+        return doc
+    return None
+
+
+def _is_install_record(record: object) -> bool:
+    if not (isinstance(record, dict) and _is_text(record.get("commit")) and isinstance(record.get("expires_at"), str)):
+        return False
+    try:
+        parse_stamp(record["expires_at"])
+    except ValueError:
+        return False
+    return True
+
+
+def read_installs(path: Path) -> dict:
+    """The script's own refresh/installs.json, empty when missing; a record without a commit and a C0.3 expiry
+    is left out."""
+    doc = _read_json(path)
+    doc = doc if isinstance(doc, dict) else {}
+    last = doc.get("last_request_id")
+    records = doc.get("devices") if isinstance(doc.get("devices"), dict) else {}
+    return {"v": 1, "last_request_id": last if _is_text(last, _UUID) else None,
+            "devices": {device_id: record for device_id, record in records.items() if _is_install_record(record)}}
+
+
+def _read_plist(path: Path) -> dict:
+    """A plist file as a dict, or {} when it is missing or unreadable."""
+    try:
+        doc = plistlib.loads(path.read_bytes())
+    except (OSError, *_PLIST_ERRORS):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def _lists(apps_json: Path, built: dict) -> bool:
+    """Whether devicectl's `info apps` output lists the built bundle identifier at the built version."""
+    try:
+        apps = _read_json(apps_json)["result"]["apps"]
+    except (TypeError, KeyError):
+        return False
+    return all(built.values()) and isinstance(apps, list) and any(
+        isinstance(app, dict) and (app.get("bundleIdentifier"), app.get("bundleVersion"))
+        == (built["bundleIdentifier"], built["bundleVersion"]) for app in apps)
+
+
+def _decode(output: bytes | None) -> str:
+    return output.decode("utf-8", "replace") if output else ""
+
+
+def run_command(argv: list[str], env: Mapping[str, str] | None = None,
+                timeout: int | None = None) -> tuple[int | None, str]:
+    """Run argv, never through a shell: its exit status (None when it timed out) and its output, stderr with stdout."""
+    try:
+        done = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=timeout)
+    except subprocess.TimeoutExpired as expired:
+        return None, _decode(expired.output)
+    return done.returncode, _decode(done.stdout)
+
+
+def device_entry(device: dict, status: str, expires_at: str | None, cause: str | None = None,
+                 detail: str | None = None) -> dict:
+    """A C9.3 device entry, its keys in the contract's order."""
+    return {"device_id": device["device_id"], "name": device["name"], "udid": device["udid"], "status": status,
+            "expires_at": expires_at, "cause": cause, "detail": detail}
+
+
+class Pass:
+    """One pass of a run (the run's step 3): the devices in scope refreshed, and one C9.3 result."""
+
+    def __init__(self, refresh: "Refresh", request: dict | None, installs: dict):
+        self.refresh = refresh
+        self.request = request
+        self.installs = installs
+        self.held = installs["devices"]
+        self.started = datetime.now(timezone.utc)
+        self.run_id = str(uuid.uuid4())
+        self.work = refresh.refresh_dir / "work" / self.run_id
+        # Without an approved commit no installed commit is the approved one, so every device is due
+        # and fails `other` at the commit check.
+        self.commit = read_approved(refresh.args.state_dir / "builds" / "approved.json")
+        self.requested = {device["device_id"] for device in refresh.devices
+                          if request is not None and request.get("device_id") in (None, device["device_id"])}
+        self.scope = [device for device in refresh.devices if device["device_id"] in self.requested
+                      or due(self.held.get(device["device_id"]), self.commit, self.started)]
+        self.xcode = {"developer_dir": refresh.args.developer_dir, "version": None, "build": None}
+        self.entries: dict[str, dict] = {}
+        self.records: dict[str, dict] = {}
+
+    def run(self) -> int:
+        """Refresh the devices in scope, then write and report; 1 after an unexpected error, else 0."""
+        code = 0
+        try:
+            if self.scope:
+                self.refresh_scope()
+        except Exception as error:  # unexpected: every device it left undecided fails `other`
+            self.fail([device for device in self.scope if device["device_id"] not in self.entries], "other",
+                      f"unexpected error: {type(error).__name__}: {error}")
+            code = 1
+        finally:
+            shutil.rmtree(self.work, ignore_errors=True)
+        self.write_and_report()
+        return code
+
+    def held_expiry(self, device: dict) -> str | None:
+        """The expiry installs.json holds for a device, which C9.3 gives every entry not installed now."""
+        record = self.held.get(device["device_id"])
+        return record["expires_at"] if record else None
+
+    def fail(self, devices: list[dict], cause: str, output: str, status: str = "failed") -> None:
+        for device in devices:
+            self.entries[device["device_id"]] = device_entry(device, status, self.held_expiry(device), cause,
+                                                             scrub(output) or None)
+
+    def refresh_scope(self) -> None:
+        problem = self.check_xcode()
+        if problem is not None:
+            self.fail(self.scope, "xcode_mismatch", problem)
+            return
+        self.work.mkdir(mode=0o700)
+        problem = self.check_commit() or self.extract(self.work / "src")
+        if problem is not None:
+            self.fail(self.scope, "other", problem)
+            return
+        for device in self.scope:
+            self.refresh_device(device)
+
+    def check_xcode(self) -> str | None:
+        """The pin (§14.3): None when the Developer directory exists and holds the pinned Xcode, else why not."""
+        args = self.refresh.args
+        if not Path(args.developer_dir).is_dir():
+            return f"{args.developer_dir} is not a directory"
+        code, output = run_command(["xcodebuild", "-version"], env=self.refresh.xcode_env)
+        version, build = _XCODE_VERSION.search(output), _XCODE_BUILD.search(output)
+        self.xcode.update(version=version[1] if version else None, build=build[1] if build else None)
+        if code == 0 and (self.xcode["version"], self.xcode["build"]) == (args.xcode_version, args.xcode_build):
+            return None
+        return f"{output}\nnot the pinned Xcode {args.xcode_version} ({args.xcode_build})"
+
+    def check_commit(self) -> str | None:
+        """None when the approved commit is in the repository's objects, else why not."""
+        if self.commit is None:
+            return "builds/approved.json names no approved commit"
+        code, output = run_command(["git", "-C", str(self.refresh.args.repo), "cat-file", "-e",
+                                    f"{self.commit}^{{commit}}"])
+        return None if code == 0 else output or "the approved commit is not in the repository"
+
+    def extract(self, src: Path) -> str | None:
+        """The approved commit's tree from git objects, never a working tree, into src; None, else why not."""
+        archive = subprocess.run(["git", "-C", str(self.refresh.args.repo), "archive", "--format=tar", self.commit],
+                                 stdin=subprocess.DEVNULL, capture_output=True)
+        if archive.returncode != 0:
+            return _decode(archive.stderr) or "git archive failed"
+        src.mkdir(mode=0o700)
+        try:
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                tar.extractall(src, filter="data")
+        except tarfile.TarError as error:
+            return f"the approved commit's archive did not extract: {error}"
+        return None
+
+    def devicectl(self, *words: str) -> tuple[int | None, str]:
+        return run_command(["xcrun", "devicectl", "device", *words], env=self.refresh.xcode_env)
+
+    def refresh_device(self, device: dict) -> None:
+        """One device (§14.3 steps 1 to 3): it answers, one build for it, the build checked, installed and confirmed."""
+        args, udid, device_id = self.refresh.args, device["udid"], device["device_id"]
+        work = self.work / device_id
+        work.mkdir(mode=0o700)
+        code, output = self.devicectl("info", "details", "--device", udid, "--timeout", "30",
+                                      "--json-output", str(work / "details.json"))
+        if code != 0:
+            self.fail([device], "not_on_wifi", output, "failed" if device_id in self.requested else "skipped")
+            return
+        derived = work / "DerivedData"
+        code, output = run_command(
+            ["xcodebuild", "-project", str(self.work / "src" / args.project), "-scheme", args.scheme,
+             "-configuration", "Release", "-destination", f"platform=iOS,id={udid}", "-derivedDataPath", str(derived),
+             "-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration",
+             f"DEVELOPMENT_TEAM={self.refresh.team_id}", f"AI_BUILD_COMMIT={self.commit}",
+             f"CURRENT_PROJECT_VERSION={int(self.started.timestamp())}", "build"],
+            env=self.refresh.xcode_env, timeout=BUILD_TIMEOUT_S)
+        if code != 0:
+            self.fail([device], classify(output, "build"),
+                      f"timed out after {BUILD_TIMEOUT_S} s" if code is None else output)
+            return
+        apps = list((derived / "Build" / "Products" / "Release-iphoneos").glob("*.app"))
+        if len(apps) != 1:
+            self.fail([device], "build_failed", f"the build made {len(apps)} apps under Release-iphoneos, not one")
+            return
+        app, info = apps[0], _read_plist(apps[0] / "Info.plist")
+        if info.get("AIBuildCommit") != self.commit:
+            self.fail([device], "build_failed", f"the built app's AIBuildCommit is {info.get('AIBuildCommit')!r}, "
+                                                "not the approved commit")
+            return
+        profile = subprocess.run(["security", "cms", "-D", "-i", str(app / "embedded.mobileprovision")],
+                                 stdin=subprocess.DEVNULL, capture_output=True)
+        try:
+            expires = profile_expiry(profile.stdout) if profile.returncode == 0 else None
+        except _PLIST_ERRORS:
+            expires = None
+        if expires is None:  # security's own messages only: the decoded profile never enters a detail
+            self.fail([device], "build_failed", f"the built app's profile has no readable ExpirationDate\n"
+                                                f"{_decode(profile.stderr)}")
+            return
+        if not long_enough(expires, datetime.now(timezone.utc)):
+            self.fail([device], "profile_too_short",
+                      f"the build's profile expires {stamp(expires)}, under the six-day floor")
+            return
+        code, output = self.devicectl("install", "app", "--device", udid, "--timeout", "600", str(app))
+        if code != 0:
+            self.fail([device], classify(output, "install"), output)
+            return
+        code, output = self.devicectl("info", "apps", "--device", udid, "--timeout", "120",
+                                      "--json-output", str(work / "apps.json"))
+        built = {"bundleIdentifier": info.get("CFBundleIdentifier"), "bundleVersion": info.get("CFBundleVersion")}
+        if code != 0 or not _lists(work / "apps.json", built):
+            self.fail([device], "install_failed", output if code != 0 else
+                      f"the device does not list {built['bundleIdentifier']} at version {built['bundleVersion']}")
+            return
+        expires_at = stamp(expires)
+        self.records[device_id] = {"commit": self.commit, "expires_at": expires_at,
+                                   "installed_at": stamp(datetime.now(timezone.utc)), "run_id": self.run_id}
+        self.entries[device_id] = device_entry(device, "installed", expires_at)
+
+    def write_and_report(self) -> None:
+        """The result, then installs.json; on stdout one line per device and the result's path (the run's step 4)."""
+        devices = [self.entries.get(device["device_id"])
+                   or device_entry(device, "skipped", self.held_expiry(device), None, "not due")
+                   for device in self.refresh.devices]
+        result = {"v": 1, "run_id": self.run_id, "request_id": self.request["request_id"] if self.request else None,
+                  "trigger": self.request["trigger"] if self.request else "nightly", "started_at": stamp(self.started),
+                  "finished_at": stamp(datetime.now(timezone.utc)), "commit": self.commit, "xcode": self.xcode,
+                  "status": run_status(devices), "devices": devices}
+        path = self.refresh.refresh_dir / "results" / f"{self.run_id}.json"
+        write_json_atomic(path, result)
+        self.held.update(self.records)
+        if self.request is not None:
+            self.installs["last_request_id"] = self.request["request_id"]
+        write_json_atomic(self.refresh.refresh_dir / "installs.json", self.installs)
+        for entry in devices:
+            print(entry["name"], entry["status"], entry["cause"] or "-")
+        print(path)
+
+
+class Refresh:
+    """One run under refresh/run.lock (the run's step 2): up to MAX_PASSES passes."""
+
+    def __init__(self, args: argparse.Namespace, setup: dict):
+        self.args = args
+        self.team_id = setup["team_id"]
+        self.devices = setup["devices"]
+        self.refresh_dir = args.state_dir / "refresh"
+        # The pinned Xcode, for xcodebuild and xcrun only (§14.3).
+        self.xcode_env = {**os.environ, "DEVELOPER_DIR": args.developer_dir}
+
+    def pending_request(self, installs: dict) -> dict | None:
+        """request.json's request when it is valid and not the one installs.json says was taken last."""
+        request = read_request(self.refresh_dir / "request.json")
+        return request if request is not None and request["request_id"] != installs["last_request_id"] else None
+
+    def run(self) -> int:
+        """The first pass always; another only for a request that arrived during the last (Review Focus 3)."""
+        for number in range(MAX_PASSES):
+            installs = read_installs(self.refresh_dir / "installs.json")
+            request = self.pending_request(installs)
+            if number > 0 and request is None:
+                break
+            if Pass(self, request, installs).run() != 0:
+                return 1
+        return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="agent_inbox_refresh",
+        description="Build the approved commit of the agent inbox app with the pinned Xcode and install it on "
+                    "John's paired devices (design §14.3; contracts C9).")
+    parser.add_argument("--repo", required=True, type=Path,
+                        help="the agent-inbox repository holding the approved commit")
+    parser.add_argument("--state-dir", required=True, type=Path, help="the gateway's state directory")
+    parser.add_argument("--developer-dir", required=True, help="the pinned Xcode's Developer directory")
+    parser.add_argument("--xcode-version", required=True,
+                        help="the pinned Xcode's version, as xcodebuild -version prints it")
+    parser.add_argument("--xcode-build", required=True,
+                        help="the pinned Xcode's build, as xcodebuild -version prints it")
+    parser.add_argument("--project", default="app/AgentInbox.xcodeproj",
+                        help="the Xcode project, within the repository")
+    parser.add_argument("--scheme", default="AgentInbox", help="the scheme to build")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """One refresh run: 0 after a run, 2 when refused, 1 after an unexpected error (design §14.3)."""
+    args = build_parser().parse_args(argv)
+    reason = refuse_reason(os.environ, os.geteuid())
+    if reason is not None:
+        print(f"agent_inbox_refresh: refused ({reason}): "
+              "run it from John's GUI login session, never as root or over SSH", file=sys.stderr)
+        return 2
+    refresh_dir = args.state_dir / "refresh"
+    for directory in (refresh_dir, refresh_dir / "results", refresh_dir / "work"):
+        directory.mkdir(mode=0o700, exist_ok=True)
+    lock = os.open(refresh_dir / "run.lock", os.O_RDWR | os.O_CREAT, 0o600)  # not inherited by the tools (PEP 446)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("another refresh is running", file=sys.stderr)
+            return 0
+        devices_file = refresh_dir / "devices.json"
+        setup = read_devices(devices_file)
+        if setup is None:
+            print(f"agent_inbox_refresh: refused: {devices_file} is not a readable devices file", file=sys.stderr)
+            return 2
+        return Refresh(args, setup).run()
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
