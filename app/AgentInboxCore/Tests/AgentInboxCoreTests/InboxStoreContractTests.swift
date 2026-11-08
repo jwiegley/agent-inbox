@@ -504,15 +504,22 @@ import AgentInboxFixtures
         #expect(try s.alarms() == [earlier, acknowledged])
     }
 
-    /// An id is another id in another case, and a repeat keeps the first row's kind and time.
-    @Test func theJournalKeepsItsFirstRowExactly() throws {
+    /// An id is another id in another case, and a repeat keeps the first row's kind and moves its time to the later of the two
+    /// (ruling on Task 15b's I1, Task 20b): the prune counts from the latest signing, and an earlier time never moves it back.
+    @Test func theJournalKeepsItsFirstKindAndItsLatestSigning() throws {
         let (store, path, directory) = try onDisk()
         defer { try? FileManager.default.removeItem(at: directory) }
         try store.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .answer, at: ago(2))
         try store.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .resend, at: ago(1))
         #expect(try store.contains("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10") && !store.contains("0F8E5A52-3C1D-4B8E-9A77-5D2C8E1F6B10"))
         #expect(try !store.contains("0f8e5a52"))
-        #expect(try Self.sql(path, "SELECT kind, signedAt FROM journal") == [["answer", "\(ago(2).millis)"]])
+        #expect(try Self.sql(path, "SELECT kind, signedAt FROM journal") == [["answer", "\(ago(1).millis)"]])
+        // An earlier time and the same time leave it; a time one millisecond later moves it.
+        try store.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .message, at: ago(2))
+        try store.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .answer, at: ago(1))
+        #expect(try Self.sql(path, "SELECT kind, signedAt FROM journal") == [["answer", "\(ago(1).millis)"]])
+        try store.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .answer, at: WireTime(millis: ago(1).millis + 1))
+        #expect(try Self.sql(path, "SELECT kind, signedAt FROM journal") == [["answer", "\(ago(1).millis + 1)"]])
     }
 
     // MARK: Retention (§13.7)

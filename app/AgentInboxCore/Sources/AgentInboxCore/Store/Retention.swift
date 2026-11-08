@@ -26,9 +26,9 @@ enum Retention {
     ///   is not stored has gone with it.
     /// - A hold goes 30 days after its `dueAt`, a `timing` row 30 days after its `openedAt`, and an acknowledged alarm 30 days
     ///   after its acknowledgement. An alarm that stands is kept.
-    /// - A journal row goes only when it is more than 30 days old and was first signed more than 600 s before
-    ///   `verifiedAuditAt`: until a sync has checked the audit past it, the id may still come back in a record attributed to
-    ///   the device (§12.9). With no `verifiedAuditAt`, no row goes.
+    /// - A journal row goes only when it is more than 30 days old and was signed more than 600 s before `verifiedAuditAt`,
+    ///   both counted from its latest signing, which `record` keeps: until a sync has checked the audit past it, the id may
+    ///   still come back in a record attributed to the device (§12.9). With no `verifiedAuditAt`, no row goes.
     static func prune(_ db: Database, now: WireTime, verifiedAuditAt: WireTime?) throws {
         let cutoffs: StatementArguments = ["content": now.millis - content, "metadata": now.millis - metadata]
         try pruneMessages(db, cutoffs)

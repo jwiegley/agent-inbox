@@ -328,12 +328,15 @@ public final class InboxStore: AnswerJournal, Sendable {
 
     // MARK: The journal (§12.9)
 
-    /// Records that the device signed `id` at `at`. An id already recorded keeps its first row, and recording it again is
-    /// not an error.
+    /// Records that the device signed `id` at `at`. Recording an id again is not an error: its row keeps its first kind, and
+    /// its `signedAt` becomes the later of the two times, so the prune counts from the latest signing.
     public func record(_ id: String, kind: JournalKind, at: WireTime) throws {
         try writer.write { db in
             try db.execute(
-                sql: "INSERT OR IGNORE INTO journal (id, kind, signedAt) VALUES (?, ?, ?)",
+                sql: """
+                    INSERT INTO journal (id, kind, signedAt) VALUES (?, ?, ?)
+                        ON CONFLICT (id) DO UPDATE SET signedAt = max(signedAt, excluded.signedAt)
+                    """,
                 arguments: [id, kind.rawValue, at.millis])
         }
     }

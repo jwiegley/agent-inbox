@@ -57,7 +57,11 @@ import AgentInboxFixtures
         try s.prune(now: now)
         #expect(try s.contains("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"))
         // Ruling on Task 11's M24 finding (Task 15b): the floor is the verified audit's time less 600 s, never 'now' or lastSyncAt.
+        // Ruling on Task 15b's I1 (Task 20b): the second record moved signedAt to `now`, so the row waits for a sync 31 days on.
         try s.setMeta(.verifiedAuditAt, now); try s.prune(now: now)
+        #expect(try s.contains("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"))
+        let later = WireTime(millis: now.millis + 31 * day)
+        try s.setMeta(.verifiedAuditAt, later); try s.prune(now: later)
         #expect(try !s.contains("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"))
     }
     @Test func wipeLeavesNothing() throws {
