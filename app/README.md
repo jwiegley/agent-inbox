@@ -6,7 +6,7 @@ The agent inbox's iPhone and iPad app. `AgentInboxCore` is a SwiftPM package hol
 
 Simulator destinations for `xcodebuild`, found on hera with Xcode 27.2 on 2026-11-07 by `xcrun simctl list devices available`. Both devices exist under iOS 26.2, 26.4 and 27.2, so every string names a runtime.
 
-`xcrun simctl` calls the second runtime "iOS 26.4", but its version is 26.4.1 (build 23E254a), and `xcodebuild` with `OS=26.4` stops with `Unable to find a device matching the provided destination specifier`. The strings below name `26.4.1`.
+The iOS 26.4 runtime that `xcrun simctl` lists is version 26.4.1 (build 23E254a), and `xcodebuild` with `OS=26.4` stops with `Unable to find a device matching the provided destination specifier`. The strings below name `26.4.1`.
 
 | Device | Destination | Simulator id |
 | --- | --- | --- |
