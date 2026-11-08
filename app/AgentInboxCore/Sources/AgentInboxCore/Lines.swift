@@ -73,6 +73,14 @@ public enum Lines {
         "A device you did not approve is enrolled: \(name)"
     }
 
+    // MARK: What a sync could not read (appendix A)
+
+    /// The line for the `n` events and items a sync or the stream skipped because they could not be read (C0.2, C2.4), so
+    /// that rows missing beside the gateway's counts are explained.
+    public static func itemsCouldNotBeRead(_ n: Int) -> String {
+        n == 1 ? "1 item could not be read" : "\(n) items could not be read"
+    }
+
     // MARK: A refusal without hera's line (appendix A)
 
     /// The line for a refusal whose body is not C0.6's, so that it brought no `error.reason` to show. `status` is its HTTP

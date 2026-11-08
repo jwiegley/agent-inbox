@@ -17,7 +17,12 @@ public enum MetaKey: String, Sendable {
     case pairing
     /// The last `AuditCheckpoint` (C2.4, C4.5).
     case audit
-    case settings, knownDevices, faceIDState, lastRefreshRequestAt
+    case settings
+    /// A `[String]`: the ids of the devices this device does not alarm on (§13.3). `SyncEngine` seeds it with the whole
+    /// roster at its first successful sync and raises `unseen` for any other active device afterwards; a device this device
+    /// approves belongs in it too.
+    case knownDevices
+    case faceIDState, lastRefreshRequestAt
     /// A `WireTime`: when the last sync that verified the audit to its head ended. A journal row stays until it is older.
     case lastSyncAt
 }
@@ -83,6 +88,11 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// A store in memory, which goes with it: for tests, and for a run of the app on its fixtures.
     public static func inMemory() throws -> InboxStore {
         try InboxStore(writer: DatabaseQueue())
+    }
+
+    /// The database itself, for code in this module that reads or writes a table the calls below do not cover.
+    var dbWriter: any DatabaseWriter {
+        writer
     }
 
     // MARK: What a sync brings
