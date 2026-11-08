@@ -48,11 +48,12 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     + _VALUE,
     # the password of scheme://user:password@host. It may hold ":", "@", "?" and "#", which people leave raw in a
     # hand-written URL, and it runs to the last "@" before the next "/", white space or quote: the longest reading, the
-    # one that hides all of a password whatever it holds. Where a query or fragment follows the host at once, with no
-    # path, and holds an "@" of its own, that reading ends the userinfo too late and masks the host and the start of the
-    # query as well (https://u:pw@host?a=b@c), which fails closed. The lookahead, whose class is the password's, is for
-    # a second pass: the four characters that a mask keeps at its start, and then its "⟨", are not a password, even when
-    # an "@" among the four would end a short one there.
+    # one that hides all of a password whatever it holds. The price is paid where a query or fragment follows the host
+    # at once, with no path, and holds an "@" of its own (https://u:pw@host?a=b@c): the host and the start of the query
+    # are masked with the password, and a mask of 16 or more characters shows the first four of what it covers, the
+    # password's own among them. The lookahead, whose class is the password's, is for a second pass: the four characters
+    # that a mask keeps at its start, and then its "⟨", are not a password, even when an "@" among the four would end a
+    # short one there.
     r"""://[^\s/:@"'⟨]*:(?![^\s/"'⟨]{4}⟨)([^\s/"'⟨]+)@""",
 ))
 

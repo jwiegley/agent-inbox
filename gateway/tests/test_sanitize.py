@@ -247,6 +247,9 @@ def test_a_password_in_a_url_is_masked(url, masked):
     ("https://u:pw@host#me@x.test", "https://u:⟨masked 10⟩@x.test"),
     ("https://example.com:8080?email=a@b.com", "https://example.com:⟨masked 12⟩@b.com"),  # a port, and no password
     ("https://example.com:8080#me@here", "https://example.com:⟨masked 7⟩@here"),
+    # and a group of 16 or more is masked like any value: four characters at each end show, the password's first four
+    # among them, where the shapes above hid it whole
+    ("postgres://app:s3cret@db:5432?sslmode=require&contact=me@x.test", "postgres://app:s3cr⟨masked 41⟩t=me@x.test"),
     # a path ends it: nothing after the first / belongs to the userinfo
     ("https://u:pw@host/x?next=me@x.test", "https://u:⟨masked 2⟩@host/x?next=me@x.test"),
     ("https://u:pw@host/#me@x.test", "https://u:⟨masked 2⟩@host/#me@x.test"),
