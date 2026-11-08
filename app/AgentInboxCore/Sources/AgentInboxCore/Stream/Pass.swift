@@ -58,17 +58,23 @@ public enum Advance {
     /// the gateway's `counts.unread`, not the length of `order`. `nil` for an `id` that is not in `order`.
     public static func position(of id: String, order: [String], total: Int) -> String? {
         guard let index = order.firstIndex(of: id) else { return nil }
-        return "\(index + 1) of \(total)"
+        return Lines.position(index + 1, of: total)
     }
 
     /// The line a pass ends on: `Stream clear · synced {HH:mm:ss}` when `order` is empty, else `End of stream` followed by the
     /// segments that apply, in this order (§5.7, C11.7), joined by ` · `.
     ///
-    /// - `{n} chats waiting on agents`: the chats in `order` whose turn is the agent's.
+    /// - `{n} chats waiting on agents`: the chats in `order` whose turn is the agent's, apart from those on a host in
+    ///   `unreachable`.
     /// - `{n} on {host}`: each host in `unreachable` with items, by host name, with the gateway's count.
-    /// - `{n} skipped`: the items in `pass.skipped` that are in `order`, so one that has since left the stream, or that John
-    ///   went back to and answered, is not counted.
-    /// - `{n} marked read, still waiting`: `stillWaiting`, which the caller counts (see `Pass.markedRead`).
+    /// - `{n} skipped`: the ids in `order` that John skipped, apart from those counted above. One that has since left the
+    ///   stream, or that John went back to and answered, is no longer in `order`.
+    /// - `{n} marked read, still waiting`: `stillWaiting`, which the caller counts (see `Pass.markedRead`). A question marked
+    ///   read has left the stream, so it is no id of `order`.
+    ///
+    /// The line accounts for everything left (§5.7), so an id of `order` is counted in at most one of the first three
+    /// segments: an item on an unreachable host is in the gateway's number for that host, and a chat the agent holds is not
+    /// also skipped. John comes to either by going back with ∧, and skips it with ∨.
     ///
     /// The caller passes `order` without the ids it excludes from `next` (sending or queued), so the stream is clear when
     /// nothing else is left. `syncedAt` is shown as `HH:mm:ss` in `timeZone`. The view adds the Review button.
@@ -79,15 +85,25 @@ public enum Advance {
         if order.isEmpty {
             return Lines.streamClear(timeS: Lines.hms(syncedAt, timeZone))
         }
+        let down = Set(unreachable.filter { $0.value > 0 }.keys)
+        var chats = 0
+        var skipped = 0
+        for id in order {
+            let item = items[id]
+            if let item, down.contains(item.asker.host) { continue }
+            if item?.chat?.turn == .agent {
+                chats += 1
+            } else if pass.skipped.contains(id) {
+                skipped += 1
+            }
+        }
         var segments = [Lines.endOfStream]
-        let chats = order.count { items[$0]?.chat?.turn == .agent }
         if chats > 0 {
             segments.append(Lines.chatsWaitingOnAgents(chats))
         }
         for (host, count) in unreachable.sorted(by: { $0.key < $1.key }) where count > 0 {
             segments.append(Lines.itemsOnHost(count, host: host))
         }
-        let skipped = pass.skipped.intersection(order).count
         if skipped > 0 {
             segments.append(Lines.skipped(skipped))
         }

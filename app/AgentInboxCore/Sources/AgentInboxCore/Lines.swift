@@ -114,6 +114,13 @@ public enum Lines {
         "\(n) marked read, still waiting"
     }
 
+    // MARK: The item screen's bar (§6.1, §6.10)
+
+    /// The item's place in the stream, `3 of 44`. `place` counts from 1, and `total` is the gateway's `counts.unread`.
+    public static func position(_ place: Int, of total: Int) -> String {
+        "\(place) of \(total)"
+    }
+
     // MARK: The row (§5.2, §13.13; appendix A)
 
     /// The title of an item whose text set is withheld (C1.6, §13.13), on its row and on the item screen (appendix A) until
