@@ -1,5 +1,6 @@
 # gateway/tests/test_store.py
 import json, stat
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 from agent_inbox.store import (open_store, put_item, get_item, events_after, compact, compacted_through,
@@ -24,7 +25,8 @@ def test_open_store_modes_and_wal(tmp_path):
         assert stat.S_IMODE((tmp_path / "s").stat().st_mode) == 0o700
         assert stat.S_IMODE((tmp_path / "s" / "inbox.sqlite3").stat().st_mode) == 0o600
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-        assert meta_get(db, "schema_version") == "1" and head_seq(db) == 0
+        # Amended for the coordinator's ruling on Task 10d: the schema is version 2.
+        assert meta_get(db, "schema_version") == "2" and head_seq(db) == 0
 
 def test_put_item_revs_and_events(store):
     a = put_item(store, d1(), T0, KEY)
@@ -96,10 +98,85 @@ def test_reopening_keeps_the_rows_and_another_schema_version_is_refused(tmp_path
         for name in ("inbox.sqlite3", "inbox.sqlite3-wal", "inbox.sqlite3-shm"):  # the WAL holds item text too
             assert stat.S_IMODE((tmp_path / "s" / name).stat().st_mode) == 0o600
     with closing(open_store(path)) as db:
-        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "1"
-        meta_set(db, "schema_version", "2")
+        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "2"
+        meta_set(db, "schema_version", "3")  # amended: version 2 is this gateway's, so a later one
     with pytest.raises(RuntimeError):  # the store closes the connection it refuses
         open_store(path)
+
+
+# The coordinator's ruling on Task 10d: version 1 was amended in place when the rekey's two columns joined pair_codes,
+# so a version 1 store made before that lacks them and one made since has them; schema version 2 brings both to one.
+
+# Version 1 as Task 5 committed it (734d2b4), verbatim, before Task 10d.
+SCHEMA_V1 = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
+  source TEXT NOT NULL, state TEXT NOT NULL, stream TEXT, since TEXT NOT NULL, host TEXT NOT NULL,
+  session_id TEXT, positron INTEGER NOT NULL, tag TEXT NOT NULL UNIQUE, display_digest TEXT NOT NULL,
+  closed_at REAL, return_at REAL, data TEXT NOT NULL);
+CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, type TEXT NOT NULL,
+  target TEXT, data TEXT NOT NULL);
+CREATE INDEX events_target ON events (target, seq);
+CREATE TABLE messages (chat_id TEXT NOT NULL, message_id TEXT NOT NULL, source_key TEXT UNIQUE,
+  seq INTEGER NOT NULL, rev INTEGER NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL,
+  PRIMARY KEY (chat_id, message_id));
+CREATE TABLE answers (device_id TEXT NOT NULL, answer_id TEXT NOT NULL, op TEXT NOT NULL,
+  target TEXT NOT NULL, binding_sha256 TEXT NOT NULL, hold_id TEXT, state TEXT NOT NULL,
+  receipt TEXT NOT NULL, payload TEXT NOT NULL, signature TEXT, created_at REAL NOT NULL,
+  PRIMARY KEY (device_id, answer_id));
+CREATE TABLE holds (hold_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, op TEXT NOT NULL,
+  target TEXT NOT NULL, targets TEXT, state TEXT NOT NULL, due_at REAL NOT NULL,
+  answer_id TEXT, reason TEXT, created_at REAL NOT NULL);
+CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
+  key_storage TEXT NOT NULL, state TEXT NOT NULL, awaiting TEXT NOT NULL, sig_key BLOB NOT NULL,
+  roster_key BLOB NOT NULL, comparison_code TEXT, created_at REAL NOT NULL, paired_at REAL,
+  revoked_at REAL, approved_by TEXT, build TEXT);
+CREATE TABLE enrolled_keys (key_sha256 TEXT PRIMARY KEY, device_id TEXT NOT NULL);
+CREATE TABLE pair_codes (code_sha256 TEXT PRIMARY KEY, expires_at REAL NOT NULL, rekey TEXT, used_at REAL,
+  device_id TEXT);
+CREATE TABLE seen_nonces (keyid TEXT NOT NULL, nonce TEXT NOT NULL, seen_at REAL NOT NULL,
+  PRIMARY KEY (keyid, nonce));
+CREATE TABLE checks (name TEXT PRIMARY KEY, episode INTEGER NOT NULL, open INTEGER NOT NULL,
+  opened_at REAL, cleared_at REAL);
+CREATE TABLE noise (item_id TEXT NOT NULL, dedupe_key TEXT, location TEXT, device_id TEXT NOT NULL, at REAL NOT NULL);
+CREATE TABLE conductor_sends (send_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, chat_id TEXT NOT NULL,
+  message_id TEXT, item_id TEXT, op TEXT NOT NULL, prompt TEXT NOT NULL, baseline TEXT,
+  sent_at REAL, state TEXT NOT NULL, reply_message_id TEXT);
+CREATE TABLE refresh_requests (request_id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
+  requested_at REAL NOT NULL, state TEXT NOT NULL);
+CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL, device_id TEXT,
+  answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL);
+"""
+# And as Task 10d left it (995cfd7), still numbered 1.
+SCHEMA_V1_AMENDED = SCHEMA_V1.replace("  device_id TEXT);", "  device_id TEXT, comparison_code TEXT, roster_key BLOB);")
+
+
+def columns(db):
+    """Every table's columns as SQLite reports them (position, name, type, not null, default, key), table by table."""
+    tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' "
+                                           "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    return {table: [tuple(row) for row in db.execute(f"PRAGMA table_info({table})")] for table in tables}
+
+
+@pytest.mark.parametrize("ddl", [SCHEMA_V1, SCHEMA_V1_AMENDED], ids=["made before Task 10d", "made since"])
+def test_a_version_1_store_opens_as_version_2_with_the_rekey_columns_and_its_rows(tmp_path, ddl):
+    assert SCHEMA_V1_AMENDED.count("roster_key BLOB);") == 1
+    path = tmp_path / "inbox.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(ddl)
+        db.execute("INSERT INTO meta VALUES ('schema_version', '1')")
+        db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey) VALUES (?, ?, ?)", ("ab" * 32, T0, DEVICE))
+    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
+        made_at_2 = (meta_get(new, "schema_version"), columns(new))
+    assert made_at_2[0] == "2"
+    with closing(open_store(path)) as db:
+        # the same columns, in the same order, as a store made at version 2, and the rows it had
+        assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
+        assert [dict(row) for row in db.execute("SELECT * FROM pair_codes")] == [{
+            "code_sha256": "ab" * 32, "expires_at": T0, "rekey": DEVICE, "used_at": None, "device_id": None,
+            "comparison_code": None, "roster_key": None}]
+    with closing(open_store(path)) as db:  # opened again, at version 2 now, it is left as it is
+        assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
 
 
 def test_txn_commits_whole_or_rolls_back_whole(store):

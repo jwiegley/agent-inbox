@@ -17,11 +17,11 @@ from pathlib import Path
 from agent_inbox.clock import ts
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
-# Version 1. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 2. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
-# ruling on Task 10).
+# ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -62,6 +62,11 @@ CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL,
   answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL);
 """
 
+# What version 2 adds to a version 1 store: the rekey's two columns of `pair_codes`, as SCHEMA declares them. Task 10d
+# added them to version 1 in place, so a version 1 store made since has them already (the coordinator's ruling on
+# Task 10d).
+_ADDED_IN_2 = (("pair_codes", "comparison_code", "TEXT"), ("pair_codes", "roster_key", "BLOB"))
+
 EVENT_TYPES = frozenset({"item", "message", "hold", "roster"})  # C2.1
 
 # C1.4's states with a null `stream` whose answer is still on its way: the item is out of the stream but not done
@@ -98,7 +103,8 @@ def open_store(path: Path) -> sqlite3.Connection:
     """Open the store at `path`, making it if need be. Its directory is made mode 0700 and the file 0600, whatever
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions. A new store
-    takes the schema and `meta.schema_version`; a store of any other version is refused with a RuntimeError."""
+    takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), in
+    the transaction that reads its version; a store of any other version is refused with a RuntimeError."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.parent.chmod(0o700)
@@ -115,11 +121,23 @@ def open_store(path: Path) -> sqlite3.Connection:
                 if statement.strip():
                     db.execute(statement)
             meta_set(db, "schema_version", SCHEMA_VERSION)
+        elif meta_get(db, "schema_version") == "1":
+            _migrate_from_1(db)
     version = meta_get(db, "schema_version")
     if version != SCHEMA_VERSION:
         db.close()
         raise RuntimeError(f"the store has schema version {version}; this gateway reads version {SCHEMA_VERSION}")
     return db
+
+
+def _migrate_from_1(db: sqlite3.Connection) -> None:
+    """Bring a version 1 store to version 2, inside the caller's transaction: add each column of `_ADDED_IN_2` that
+    its table lacks, after the columns it has, as SCHEMA places it, then record version 2. Its rows are kept, the
+    new columns null in them."""
+    for table, column, declared in _ADDED_IN_2:
+        if column not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declared}")
+    meta_set(db, "schema_version", "2")
 
 
 @contextmanager

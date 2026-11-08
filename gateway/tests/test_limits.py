@@ -518,7 +518,7 @@ RECORD_FAILURES = {  # how the record fails, with the store open beside the comm
     "append": (lambda store, monkeypatch: monkeypatch.setattr(cli, "append_audit", no_audit), "disk I/O error"),
     "commit": (lambda store, monkeypatch: fail_at_commit(store), "FOREIGN KEY constraint failed"),
     "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
-                "the store has schema version 0; this gateway reads version 1"),
+                "the store has schema version 0; this gateway reads version 2"),
 }
 
 
