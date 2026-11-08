@@ -529,7 +529,8 @@ def random_text(rng):
     the lines next to a lone BEGIN or END line, an armor's included), masks that are already there and invisible noise,
     with white space between any two of them as in real text."""
     values = [secret for secret, _ in TOKENS] + ["hunter2hunter2", "abcdefghijklmnopqrstuvwxyz", "12345678", "abc",
-                                                  AGE_KEY, AGE_KEY.upper()]
+                                                  AGE_KEY, AGE_KEY.upper(), AGE_KEY.upper()[:55],
+                                                  "AGE-SECRET-KEY-1" + AGE_KEY]
     quote = rng.choice(["", '"', "'"])
     forms = [
         lambda: rng.choice(values),
@@ -944,11 +945,30 @@ def test_a_lone_begin_or_end_line_reads_every_label_that_a_whole_block_does(labe
      f"# created: 2026-11-08T05:30:00-08:00\n# public key: age1{AGE_DATA}\nAGE-⟨masked 74⟩{AGE_DATA[-4:].upper()}"),
     (f"SOPS_AGE_KEY={AGE_KEY.upper()}", f"SOPS_AGE_KEY=AGE-⟨masked 74⟩{AGE_DATA[-4:].upper()}"),
     (f"secret={AGE_KEY}", f"secret=AGE-⟨masked 74⟩{AGE_DATA[-4:]}"),  # masked once, before the key-word rule
-    # near misses, as for each token family: 57 characters, not 58, and a b, which Bech32 has not
-    ("AGE-SECRET-KEY-1" + AGE_DATA[:57], "AGE-SECRET-KEY-1" + AGE_DATA[:57]),
+    # a near miss, as for each token family: a b, which Bech32 has not
     ("AGE-SECRET-KEY-1b" + AGE_DATA[1:], "AGE-SECRET-KEY-1b" + AGE_DATA[1:]),
 ])
 def test_an_age_secret_key_is_masked_in_either_case_and_wherever_it_stands(text, masked):
+    once = mask_credentials(text)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+# A pane can cut an age key off at its edge, and its first 52 characters after the prefix are all of the key (the 6
+# after them are its checksum), so the run after the prefix is masked however short it is. It stops before "AGE-".
+@pytest.mark.parametrize("text,masked", [
+    ("AGE-SECRET-KEY-1" + AGE_DATA[:57], "AGE-⟨masked 73⟩" + AGE_DATA[53:57]),
+    ("AGE-SECRET-KEY-1" + AGE_DATA[:1], "AGE-⟨masked 17⟩Y-1" + AGE_DATA[:1]),
+    # the first line of a key that a pane 60 columns wide wraps
+    ("  ⎿  " + AGE_KEY.upper()[:55], "  ⎿  AGE-⟨masked 55⟩" + AGE_KEY.upper()[51:55]),
+    # the prefix typed and the whole key pasted after it, in either case: the key is masked as a value of its own, and
+    # the prefix, which holds nothing of it, stays
+    ("AGE-SECRET-KEY-1" + AGE_KEY.upper(), "AGE-SECRET-KEY-1AGE-⟨masked 74⟩" + AGE_DATA[-4:].upper()),
+    ("age-secret-key-1" + AGE_KEY.lower(), "age-secret-key-1age-⟨masked 74⟩" + AGE_DATA[-4:]),
+    # a key whose characters spell age is one run all the same: only "AGE-" stops one
+    ("AGE-SECRET-KEY-1" + AGE_DATA[:20] + "age" + AGE_DATA[23:], "AGE-⟨masked 74⟩" + AGE_DATA[-4:]),
+])
+def test_an_age_secret_key_cut_off_is_masked_however_little_of_it_shows_and_up_to_the_next_key(text, masked):
     once = mask_credentials(text)
     assert once == masked
     assert mask_credentials(once) == once

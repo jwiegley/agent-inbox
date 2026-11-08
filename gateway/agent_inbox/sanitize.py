@@ -53,9 +53,12 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     r"(xox[abprs]-[A-Za-z0-9-]{10,})",
     r"((?:AKIA|ASIA)[0-9A-Z]{16})",
     r"(AIza[0-9A-Za-z_-]{35})",
-    # an age secret key, the form age and sops keep one in: its prefix and 58 Bech32 characters, in either of Bech32's
-    # cases (age-keygen writes capitals), masked whole as one value
-    r"(?ai)(AGE-SECRET-KEY-1[02-9ac-hj-np-z]{58})",
+    # an age secret key, the form age and sops keep one in: its prefix and the run of Bech32 characters after it, in
+    # either of Bech32's cases (age-keygen writes capitals), masked whole as one value. A whole key's run is 58, the
+    # key's 52 and a checksum of 6, but a pane can cut a key off at its edge, and its first 52 are all of the key, so
+    # a run is masked however short it is. A run stops before "AGE-", which begins the next key and the mask of one: a
+    # key right after it is masked as a value of its own, and a second pass leaves that mask as it is.
+    r"(?ai)(AGE-SECRET-KEY-1(?:(?!AGE-)[02-9ac-hj-np-z])+)",
     # a JSON web token, which begins a word, so that a run of "eyJ" is tried from its start alone; then a Discord token
     r"(?<![\w-])(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})",
     r"([MN][A-Za-z\d]{23,25}\.[\w-]{6}\.[\w-]{27,})",
