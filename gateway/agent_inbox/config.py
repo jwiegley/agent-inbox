@@ -2,8 +2,11 @@
 import base64
 import ipaddress
 import os
+import re
 import secrets
+import stat
 import subprocess
+import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +16,10 @@ STATE_DIRS = {"prod": "agent-inbox", "dev": "agent-inbox-dev"}  # under ~/.local
 FACTORS = ("localauth", "yubikey")  # what production accepts; development has none (C4.6)
 KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agent-inbox-tag-key", "-w")
 KEYCHAIN_TIMEOUT_S = 30  # an access prompt on hera's screen would wait for no one under launchd
+HELPER_SHA256_KEY = "factor_helper_sha256"
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_HELPER_SHA256_LINE = re.compile(rf"""[ \t]*(["']?){HELPER_SHA256_KEY}\1[ \t]*=""")  # the key, bare or quoted
+_TABLE_HEADER = re.compile(r"[ \t]*\[")
 
 
 @dataclass(frozen=True)
@@ -29,6 +36,7 @@ class Config:
     tz: str
     positron_hosts: tuple[str, ...]
     factor: str  # "localauth", "yubikey" or "none"
+    factor_helper_sha256: str | None  # bin/hera-factor's SHA-256 as `agent-inbox factor install` recorded it
     agent_deck: str
     tmux_tmpdir: Path | None
     remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
@@ -107,6 +115,9 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         factor = _setting(raw, "factor", str, "localauth")
         if factor not in FACTORS:
             raise ValueError(f"gateway.toml: factor must be one of {', '.join(FACTORS)} in production, not {factor!r}")
+    helper_sha256 = raw.get(HELPER_SHA256_KEY)
+    if helper_sha256 is not None and not (isinstance(helper_sha256, str) and _SHA256_HEX.fullmatch(helper_sha256)):
+        raise ValueError(f"gateway.toml: {HELPER_SHA256_KEY} must be a SHA-256 in lowercase hex")
     conductor_dir = Path(_setting(raw, "conductor_dir", str, "~/.local/share/agent-deck/conductor")).expanduser()
     return Config(
         env=env,
@@ -121,6 +132,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         tz=_setting(raw, "tz", str, "America/Los_Angeles"),
         positron_hosts=tuple(hosts),
         factor=factor,
+        factor_helper_sha256=helper_sha256,
         agent_deck=_setting(raw, "agent_deck", str, "agent-deck"),
         tmux_tmpdir=None,
         remote_delivery_proven=_setting(raw, "remote_delivery_proven", bool, False),
@@ -131,6 +143,52 @@ def ensure_state_dir(cfg: Config) -> None:
     """The state directory exists and is mode 0700, whatever mode it had."""
     cfg.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     cfg.state_dir.chmod(0o700)
+
+
+def replace_file(path: Path, data: bytes, mode: int) -> None:
+    """Make `data` the file at `path`, with `mode`: written whole and flushed beside it, then renamed over it, so
+    that a reader finds the old file or the new one and never a part."""
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def record_factor_helper_sha256(cfg: Config, digest: str) -> None:
+    """Set `factor_helper_sha256` in gateway.toml to `digest`, as `agent-inbox factor install` does once it has
+    copied the helper (the coordinator's ruling on Task 9). The line takes the place of the one there, or else
+    follows the file's other top-level keys; every other line stays as it was, and the file keeps its mode. The
+    result must read back as the file did with that one key set, or nothing is written and it is a ValueError."""
+    if not _SHA256_HEX.fullmatch(digest):
+        raise ValueError(f"{HELPER_SHA256_KEY} is a SHA-256 in lowercase hex")
+    path = cfg.state_dir / "gateway.toml"
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    top = next((i for i, line in enumerate(lines) if _TABLE_HEADER.match(line)), len(lines))  # the first table's
+    line = f'{HELPER_SHA256_KEY} = "{digest}"\n'
+    found = [i for i in range(top) if _HELPER_SHA256_LINE.match(lines[i])]
+    if found:
+        lines[found[0]] = line
+    else:
+        if top and not lines[top - 1].endswith("\n"):
+            lines[top - 1] += "\n"
+        lines.insert(top, line)
+    written = "".join(lines)
+    try:
+        same = tomllib.loads(written) == {**tomllib.loads(text), HELPER_SHA256_KEY: digest}
+    except tomllib.TOMLDecodeError:
+        same = False
+    if not same:  # a line that only looked like the key, inside a multi-line string, or a key spelt another way
+        raise ValueError(f"gateway.toml: {HELPER_SHA256_KEY} cannot be written in place; "
+                         f'set {HELPER_SHA256_KEY} = "{digest}" by hand')
+    replace_file(path, written.encode("utf-8"), stat.S_IMODE(path.stat().st_mode))
 
 
 def _keychain_tag_key(run) -> bytes:

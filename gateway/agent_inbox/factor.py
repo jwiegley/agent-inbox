@@ -1,17 +1,25 @@
 """Hera's factor (design 13.3, CC-31): what pairing asks John for before it enrols a device, and again before it
-confirms the comparison code. It has to be something that no process of his can supply on its own, so it takes a
-person at hera: Touch ID or an Apple Watch, through LocalAuthentication, or a touch on a YubiKey. The development
-gateway asks for nothing (C4.6).
+confirms the comparison code. It takes a person at hera: Touch ID or an Apple Watch, through LocalAuthentication,
+or a touch on a YubiKey. The development gateway asks for nothing (C4.6).
+
+What the gateway checks is a program's answer: the helper's exit status, or `ykman`'s output. So the factor proves
+John's presence to an honest hera, and a process of John's that is hostile can defeat it, as it can the gateway's
+TLS key, its store and the router copy (design 13.12 and 14.4; the coordinator's ruling on Task 9). Within that
+limit, the helper runs only while its SHA-256 is the one `agent-inbox factor install` recorded in gateway.toml, so a
+helper replaced by a program that does not know of the record is refused.
 
 `confirm` never raises. It is True only when John acted, and False when he refused and when the asking failed: a
-program that is missing or cannot run, or that does not answer in time."""
+program that is missing, is not the one installed, cannot run, or does not answer in time."""
 import re
 import secrets
 import subprocess
+import sys
 from pathlib import Path
 from typing import Protocol
 
-from agent_inbox.config import Config
+from agent_inbox.canonical import sha256_hex
+from agent_inbox.config import HELPER_SHA256_KEY, Config, replace_file
+from agent_inbox.logrule import log_event
 
 LOCALAUTH_TIMEOUT_S = 120  # John has this long to reach hera and approve
 YUBIKEY_TIMEOUT_S = 60  # and this long to touch the key
@@ -34,20 +42,36 @@ class HeraFactor(Protocol):
 
 class LocalAuthFactor:
     """Touch ID or Apple Watch approval, by the helper built from `factor/hera_factor.swift`, which exits 0 only when
-    John approves. `reason` is the text of the prompt on hera's screen."""
+    John approves. `reason` is the text of the prompt on hera's screen. `sha256` is the helper's SHA-256 as
+    `agent-inbox factor install` recorded it, or None while none is recorded. Before each run the helper's bytes
+    must hash to it; a helper that does not, or that cannot be read, is refused unrun, with `factor_helper_mismatch`
+    logged and a line on stderr for the terminal that asked."""
 
     name = "localauth"
 
-    def __init__(self, helper: Path, run=subprocess.run) -> None:
+    def __init__(self, helper: Path, sha256: str | None = None, run=subprocess.run) -> None:
         self.helper = helper
+        self.sha256 = sha256
         self._run = run
 
     def confirm(self, reason: str) -> bool:
+        if not self._installed():
+            log_event("factor_helper_mismatch")
+            print(f"{self.helper} does not match {HELPER_SHA256_KEY} in gateway.toml: install it with "
+                  "agent-inbox factor install", file=sys.stderr)
+            return False
         try:
             done = self._run([str(self.helper), reason], timeout=LOCALAUTH_TIMEOUT_S)
         except _NO_ANSWER:
             return False
         return done.returncode == 0
+
+    def _installed(self) -> bool:
+        """Whether the helper is the one whose SHA-256 was recorded."""
+        try:
+            return self.sha256 is not None and sha256_hex(self.helper.read_bytes()) == self.sha256
+        except OSError:  # missing, a directory, or unreadable
+            return False
 
 
 class YubiKeyFactor:
@@ -81,11 +105,23 @@ class NoFactor:
         return True
 
 
+def install_helper(data: bytes, bin_dir: Path) -> tuple[Path, str]:
+    """Write `data`, a helper built from `factor/hera_factor.swift`, to `bin_dir/hera-factor`, mode 0700, in place
+    of any helper there; `bin_dir` is made, or set, mode 0700. Returns the helper's path and its SHA-256, which
+    `agent-inbox factor install` then records."""
+    bin_dir.mkdir(mode=0o700, exist_ok=True)
+    bin_dir.chmod(0o700)
+    helper = bin_dir / HELPER
+    replace_file(helper, data, 0o700)
+    return helper, sha256_hex(data)
+
+
 def factor_for(cfg: Config) -> HeraFactor:
     """The factor `cfg.factor` names. A name this does not know is an error, never `NoFactor`, and so is `none` on
-    any gateway but the development one (`load_config` already refuses it in production)."""
+    any gateway but the development one (`load_config` already refuses it in production). `localauth` checks its
+    helper against `cfg.factor_helper_sha256`."""
     if cfg.factor == "localauth":
-        return LocalAuthFactor(cfg.bin_dir / HELPER)
+        return LocalAuthFactor(cfg.bin_dir / HELPER, cfg.factor_helper_sha256)
     if cfg.factor == "yubikey":
         return YubiKeyFactor()
     if cfg.factor == "none" and cfg.env == "dev":

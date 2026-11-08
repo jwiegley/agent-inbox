@@ -5,12 +5,19 @@ import dataclasses, re, shutil, subprocess, sys
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
+import hashlib
+import json
+import logging
+import stat
+from agent_inbox.cli import main
+from agent_inbox.config import replace_file
 
 def test_localauth_runs_the_helper_with_the_reason(tmp_path):
     helper = tmp_path / "hera-factor"
     helper.write_text('#!/bin/sh\n[ "$1" = "Pair iPhone with the agent inbox" ]\n'); helper.chmod(0o755)
-    assert LocalAuthFactor(helper).confirm("Pair iPhone with the agent inbox") is True
-    assert LocalAuthFactor(helper).confirm("anything else") is False
+    # Amended for the coordinator's ruling on Task 9: a helper runs only under the SHA-256 recorded for it.
+    assert LocalAuthFactor(helper, recorded(helper)).confirm("Pair iPhone with the agent inbox") is True
+    assert LocalAuthFactor(helper, recorded(helper)).confirm("anything else") is False
     assert LocalAuthFactor(tmp_path / "missing").confirm("x") is False
 
 def test_yubikey_needs_a_touch_response():
@@ -40,8 +47,14 @@ def script(path, body):
     return path
 
 
-def config(tmp_path, env="prod", factor="localauth"):
-    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "{factor}"\n')
+def recorded(helper):
+    """The SHA-256 of `helper` as `agent-inbox factor install` records it."""
+    return hashlib.sha256(Path(helper).read_bytes()).hexdigest()
+
+
+def config(tmp_path, env="prod", factor="localauth", helper_sha256=None):
+    record = "" if helper_sha256 is None else f'factor_helper_sha256 = "{helper_sha256}"\n'
+    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "{factor}"\n{record}')
     return load_config(env, state_dir=tmp_path)
 
 
@@ -53,8 +66,10 @@ def recording_run(done, seen):
     return run
 
 
-def failing_run(error):
+def failing_run(error, tried):
+    """A `run` that notes each call in `tried` and raises `error`."""
     def run(argv, **kw):
+        tried.append(argv)
         raise error
     return run
 
@@ -63,13 +78,16 @@ def failing_run(error):
 CANNOT_ANSWER = [FileNotFoundError(2, "No such file"), PermissionError(13, "Permission denied"),
                  OSError(8, "Exec format error"), ValueError("embedded null byte"),
                  subprocess.TimeoutExpired("factor", 60)]
-MAKERS = [lambda run: LocalAuthFactor(Path("/x/hera-factor"), run=run), lambda run: YubiKeyFactor(run=run)]
+# Amended for the coordinator's ruling on Task 9: the stand-in helper is a file whose SHA-256 is recorded, so that
+# the run is reached; any readable file serves, as `run` stands in for running it.
+MAKERS = [lambda run: LocalAuthFactor(Path(__file__), recorded(__file__), run=run), lambda run: YubiKeyFactor(run=run)]
 
 
 def test_localauth_hands_the_helper_the_reason_as_one_argument_and_waits_two_minutes(tmp_path):
-    seen, helper = [], tmp_path / "hera-factor"
+    seen, helper = [], script(tmp_path / "hera-factor", "exit 0\n")  # amended: a helper whose SHA-256 is recorded
     reason = 'Pair "iPhone"; $(touch pwned) \n`id`'
-    assert LocalAuthFactor(helper, run=recording_run(SimpleNamespace(returncode=0), seen)).confirm(reason) is True
+    factor = LocalAuthFactor(helper, recorded(helper), run=recording_run(SimpleNamespace(returncode=0), seen))
+    assert factor.confirm(reason) is True
     [(argv, kw)] = seen
     assert argv == [str(helper), reason]
     assert kw["timeout"] == 120 and not kw.get("shell")
@@ -78,18 +96,21 @@ def test_localauth_hands_the_helper_the_reason_as_one_argument_and_waits_two_min
 @pytest.mark.parametrize("body,confirmed", [("exit 0", True), ("exit 1", False), ("exit 2", False),
                                             ("exit 255", False), ("kill -KILL $$", False)])
 def test_localauth_confirms_on_exit_zero_and_nothing_else(tmp_path, body, confirmed):
-    assert LocalAuthFactor(script(tmp_path / "hera-factor", body + "\n")).confirm("x") is confirmed
+    helper = script(tmp_path / "hera-factor", body + "\n")
+    assert LocalAuthFactor(helper, recorded(helper)).confirm("x") is confirmed  # amended: its SHA-256 recorded
 
 
 def test_localauth_refuses_what_the_system_will_not_run(tmp_path):
+    # Amended for the coordinator's ruling on Task 9: each helper's SHA-256 is recorded, so the system's refusal is
+    # what is tested; a directory has no bytes to hash and is refused before any run.
     plain = tmp_path / "plain"
     plain.write_text("#!/bin/sh\nexit 0\n")  # a script that would confirm, were it executable
     ok = script(tmp_path / "ok", "exit 0\n")
     (tmp_path / "directory").mkdir()
-    assert LocalAuthFactor(plain).confirm("x") is False
-    assert LocalAuthFactor(tmp_path / "directory").confirm("x") is False
-    assert LocalAuthFactor(ok).confirm("a reason with a NUL \0 in it") is False
-    assert LocalAuthFactor(ok).confirm("x") is True
+    assert LocalAuthFactor(plain, recorded(plain)).confirm("x") is False
+    assert LocalAuthFactor(tmp_path / "directory", recorded(ok)).confirm("x") is False
+    assert LocalAuthFactor(ok, recorded(ok)).confirm("a reason with a NUL \0 in it") is False
+    assert LocalAuthFactor(ok, recorded(ok)).confirm("x") is True
 
 
 def test_yubikey_waits_a_minute_and_asks_the_slot_and_the_ykman_it_is_given():
@@ -145,7 +166,8 @@ echo {RESPONSE}
 @pytest.mark.parametrize("make", MAKERS, ids=["localauth", "yubikey"])
 @pytest.mark.parametrize("error", CANNOT_ANSWER, ids=lambda error: type(error).__name__)
 def test_a_factor_that_cannot_answer_has_not_confirmed(make, error):
-    assert make(failing_run(error)).confirm("x") is False
+    tried = []
+    assert make(failing_run(error, tried)).confirm("x") is False and len(tried) == 1  # amended: the run was reached
 
 
 def test_nofactor_confirms_whatever_it_is_asked():
@@ -159,11 +181,13 @@ def test_every_factor_is_named_as_gateway_toml_names_it(tmp_path, env, factor):
 
 def test_factor_for_localauth_runs_the_helper_in_the_state_directorys_bin(tmp_path):
     (tmp_path / "bin").mkdir()
-    script(tmp_path / "bin" / "hera-factor", '[ "$1" = "Pair iPhone with the agent inbox" ]\n')
-    prod = factor_for(config(tmp_path))
+    helper = script(tmp_path / "bin" / "hera-factor", '[ "$1" = "Pair iPhone with the agent inbox" ]\n')
+    # Amended for the coordinator's ruling on Task 9: under the SHA-256 that gateway.toml records, and no other.
+    prod = factor_for(config(tmp_path, helper_sha256=recorded(helper)))
     assert isinstance(prod, LocalAuthFactor)
     assert prod.confirm("Pair iPhone with the agent inbox") is True
     assert prod.confirm("something else") is False
+    assert factor_for(config(tmp_path)).confirm("Pair iPhone with the agent inbox") is False
 
 
 def test_factor_for_a_name_it_does_not_know_is_an_error_and_never_no_factor(tmp_path):
@@ -176,6 +200,115 @@ def test_none_is_for_the_development_gateway_alone(tmp_path):
     prod = dataclasses.replace(config(tmp_path), factor="none")  # a Config that `load_config` never makes
     with pytest.raises(ValueError):
         factor_for(prod)
+
+
+# The coordinator's ruling on Task 9: `localauth` runs its helper only while the helper's SHA-256 is the one
+# `agent-inbox factor install` recorded in gateway.toml, and refuses any other, logging `factor_helper_mismatch`.
+
+def test_localauth_runs_the_helper_only_while_its_sha256_is_the_one_recorded(tmp_path, caplog, capsys):
+    ran = tmp_path / "ran"
+    helper = script(tmp_path / "hera-factor", f'echo ran >> "{ran}"\n')
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    before = recorded(helper)
+    assert LocalAuthFactor(helper, before).confirm("x") is True and ran.read_text() == "ran\n"
+    helper.write_text(helper.read_text() + "exit 0\n")  # another helper in its place, still one that would confirm
+    for sha256 in (before, None, recorded(helper).upper()):  # the old record, none at all, the right one misspelt
+        assert LocalAuthFactor(helper, sha256).confirm("x") is False
+    assert ran.read_text() == "ran\n"  # none of the three ran
+    assert [json.loads(record.getMessage())["event"] for record in caplog.records] == ["factor_helper_mismatch"] * 3
+    line = f"{helper} does not match factor_helper_sha256 in gateway.toml: install it with agent-inbox factor install\n"
+    assert capsys.readouterr() == ("", line * 3)
+    assert LocalAuthFactor(helper, recorded(helper)).confirm("x") is True and ran.read_text() == "ran\nran\n"
+
+
+def test_gateway_toml_records_the_helpers_sha256_in_lowercase_hex_or_nothing(tmp_path):
+    assert config(tmp_path).factor_helper_sha256 is None
+    assert config(tmp_path, helper_sha256="0" * 64).factor_helper_sha256 == "0" * 64
+    for value in ('"' + "A" * 64 + '"', '"' + "0" * 63 + '"', '"' + "0" * 65 + '"', '""', "7", "true"):
+        toml = f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor_helper_sha256 = {value}\n'
+        (tmp_path / "gateway.toml").write_text(toml)
+        with pytest.raises(ValueError):
+            load_config("prod", state_dir=tmp_path)
+
+
+def test_factor_install_copies_the_helper_into_bin_then_records_its_sha256(tmp_path, capsys):
+    state, build = tmp_path / "state", tmp_path / "build"
+    state.mkdir()
+    build.mkdir()
+    toml = '# hera\nlan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "localauth"\n'
+    (state / "gateway.toml").write_text(toml)
+    mode = stat.S_IMODE((state / "gateway.toml").stat().st_mode)
+    helper = script(build / "hera-factor", '[ "$1" = "Pair iPhone with the agent inbox" ]\n')
+    installed = state / "bin" / "hera-factor"
+    assert main(["--state-dir", str(state), "factor", "install", str(helper)]) == 0
+    assert capsys.readouterr() == (f"installed {installed}: SHA-256 {recorded(helper)}\n", "")
+    assert installed.read_bytes() == helper.read_bytes()
+    assert [stat.S_IMODE(path.stat().st_mode) for path in (installed, state / "bin")] == [0o700, 0o700]
+    assert (state / "gateway.toml").read_text() == toml + f'factor_helper_sha256 = "{recorded(helper)}"\n'
+    assert stat.S_IMODE((state / "gateway.toml").stat().st_mode) == mode
+    cfg = load_config("prod", state_dir=state)
+    assert cfg.factor_helper_sha256 == recorded(helper)
+    assert factor_for(cfg).confirm("Pair iPhone with the agent inbox") is True
+    rebuilt = script(build / "hera-factor-2", "exit 0\n")  # installed again: the helper and its one line replaced
+    (state / "bin").chmod(0o755)
+    assert main(["--state-dir", str(state), "factor", "install", str(rebuilt)]) == 0
+    assert installed.read_bytes() == rebuilt.read_bytes() and stat.S_IMODE((state / "bin").stat().st_mode) == 0o700
+    assert (state / "gateway.toml").read_text() == toml + f'factor_helper_sha256 = "{recorded(rebuilt)}"\n'
+    assert sorted(path.name for path in state.iterdir()) == ["bin", "gateway.toml"]  # no temporary file left
+    assert [path.name for path in (state / "bin").iterdir()] == ["hera-factor"]
+
+
+@pytest.mark.parametrize("before,after", [
+    ('lan = "192.168.1.20"\nwg = "10.6.0.1"\n\n[later]\nnote = "a table of its own"\n',
+     'lan = "192.168.1.20"\nwg = "10.6.0.1"\n\nfactor_helper_sha256 = "{}"\n[later]\nnote = "a table of its own"\n'),
+    ('lan = "192.168.1.20"\nfactor_helper_sha256 = "' + "0" * 64 + '" # by hand\nwg = "10.6.0.1"\n',
+     'lan = "192.168.1.20"\nfactor_helper_sha256 = "{}"\nwg = "10.6.0.1"\n'),
+    ('lan = "192.168.1.20"\nwg = "10.6.0.1"', 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor_helper_sha256 = "{}"\n')],
+    ids=["before the first table", "in place of the one there", "after a last line with no newline"])
+def test_factor_install_writes_the_one_line_among_the_top_level_keys(tmp_path, capsys, before, after):
+    (tmp_path / "gateway.toml").write_text(before)
+    helper = script(tmp_path / "built", "exit 0\n")
+    assert main(["--state-dir", str(tmp_path), "factor", "install", str(helper)]) == 0
+    assert (tmp_path / "gateway.toml").read_text() == after.format(recorded(helper))
+
+
+def test_factor_install_writes_nothing_it_cannot_read_back_as_written(tmp_path, capsys):
+    # A line that only looks like the key, inside a multi-line string, would change the string if it were replaced.
+    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nnote = """\nfactor_helper_sha256 = "mine"\n"""\n'
+    (tmp_path / "gateway.toml").write_text(toml)
+    helper = script(tmp_path / "built", "exit 0\n")
+    assert main(["--state-dir", str(tmp_path), "factor", "install", str(helper)]) == 1
+    assert capsys.readouterr().err == ("gateway.toml: factor_helper_sha256 cannot be written in place; "
+                                       f'set factor_helper_sha256 = "{recorded(helper)}" by hand\n')
+    assert (tmp_path / "gateway.toml").read_text() == toml
+
+
+def test_factor_install_records_nothing_for_a_helper_it_could_not_put_in_place(tmp_path, capsys):
+    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+    (tmp_path / "gateway.toml").write_text(toml)
+    (tmp_path / "bin").write_text("a file where bin/ should be\n")
+    helper = script(tmp_path / "built", "exit 0\n")
+    assert main(["--state-dir", str(tmp_path), "factor", "install", str(helper)]) == 1
+    assert capsys.readouterr().err.startswith(f"cannot install into {tmp_path / 'bin'}: ")
+    assert (tmp_path / "gateway.toml").read_text() == toml
+
+
+def test_a_file_replaced_whole_leaves_nothing_beside_it_when_the_rename_fails(tmp_path):
+    (tmp_path / "target").mkdir()
+    (tmp_path / "target" / "inside").write_text("a directory with something in it cannot be renamed over\n")
+    with pytest.raises(OSError):
+        replace_file(tmp_path / "target", b"data", 0o600)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["target"]
+
+
+def test_factor_install_refuses_a_helper_it_cannot_read_and_changes_nothing(tmp_path, capsys):
+    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+    (tmp_path / "gateway.toml").write_text(toml)
+    (tmp_path / "directory").mkdir()
+    for source in (tmp_path / "missing", tmp_path / "directory"):
+        assert main(["--state-dir", str(tmp_path), "factor", "install", str(source)]) == 1
+        assert capsys.readouterr().err.startswith(f"cannot read {source}: ")
+    assert (tmp_path / "gateway.toml").read_text() == toml and not (tmp_path / "bin").exists()
 
 
 def test_the_helper_asks_for_biometrics_or_a_companion_and_hides_the_password_button():

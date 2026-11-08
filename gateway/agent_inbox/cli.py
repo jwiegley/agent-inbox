@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_inbox.audit import verify_chain
-from agent_inbox.config import Config, load_config
-from agent_inbox.factor import factor_for
+from agent_inbox.config import Config, load_config, record_factor_helper_sha256
+from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.store import open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
@@ -85,6 +85,31 @@ def audit_verify(args: argparse.Namespace, cfg: Config) -> int:
         db.close()
     print(f"ok {count} records" if ok else f"broken at {broken}")
     return 0 if ok else 1
+
+
+@command("factor install", "copy hera's factor helper into the state directory and record its SHA-256",
+         (("helper",), {"metavar": "HELPER", "type": Path, "help": "the helper built from factor/hera_factor.swift"}))
+def factor_install(args: argparse.Namespace, cfg: Config) -> int:
+    """Copy HELPER to the state directory's bin/hera-factor, then record its SHA-256 as `factor_helper_sha256` in
+    gateway.toml, which `localauth` checks before each run (the coordinator's ruling on Task 9). Print where it went
+    and the SHA-256 and return 0, or say what could not be done and return 1."""
+    try:
+        data = args.helper.read_bytes()
+    except OSError as err:
+        print(f"cannot read {args.helper}: {err.strerror or type(err).__name__}", file=sys.stderr)
+        return 1
+    try:
+        helper, digest = install_helper(data, cfg.bin_dir)
+    except OSError as err:  # nothing is recorded for a helper that is not in place
+        print(f"cannot install into {cfg.bin_dir}: {err.strerror or type(err).__name__}", file=sys.stderr)
+        return 1
+    try:
+        record_factor_helper_sha256(cfg, digest)
+    except ValueError as err:  # gateway.toml would read back otherwise than written: John sets the line himself
+        print(err, file=sys.stderr)
+        return 1
+    print(f"installed {helper}: SHA-256 {digest}")
+    return 0
 
 
 @command("pair", "pair a device, or with --rekey register an enrolled device's new roster key",

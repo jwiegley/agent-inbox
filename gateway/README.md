@@ -36,6 +36,7 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | `tz` | `"America/Los_Angeles"` | the zone in which refusal lines compose their times |
 | `positron_hosts` | `[]` | hosts whose sessions are Positron work whatever their group |
 | `factor` | `"localauth"` in production | the pairing factor, `localauth` or `yubikey`. Development always uses `none`, whatever the file says, and production refuses `none` |
+| `factor_helper_sha256` | none | the SHA-256 of `bin/hera-factor`, in lowercase hex, which `agent-inbox factor install` writes. `localauth` runs the helper only while it matches |
 | `conductor_dir` | `"~/.local/share/agent-deck/conductor"` | John's conductor repository |
 | `app_repo` | `"/Users/johnw/src/sys/agent-inbox"` | the repository the app is built from |
 | `agent_deck` | `"agent-deck"` | the agent-deck command |
@@ -52,15 +53,19 @@ The production tag key is read from the login keychain, once, at start: `/usr/bi
 
 ## Hera's factor
 
-Pairing a device asks for a factor, and so does the terminal's confirmation of its comparison code: a touch or an approval that a program cannot give, because it takes a person at hera. In production `factor` in `gateway.toml` chooses it, `localauth` or `yubikey`. The development gateway asks for none.
+Pairing a device asks for a factor, and so does the terminal's confirmation of its comparison code: Touch ID or an Apple Watch approval, or a touch on a YubiKey, which takes a person at hera. In production `factor` in `gateway.toml` chooses it, `localauth` or `yubikey`. The development gateway asks for none.
+
+What the gateway checks is a program's answer: the helper's exit status, or what `ykman` prints. So the factor proves that John is at hera only while hera is honest. A hostile process of John's can replace the helper, or put a `ykman` of its own first on the PATH, as it can take the gateway's TLS key, its store and the router copy (the design's §13.12 and §14.4). One thing narrows this for `localauth`: the helper runs only while its SHA-256 is the one `agent-inbox factor install` recorded in `gateway.toml`. A helper replaced by a program that does not know of the record is refused, and `factor_helper_mismatch` is logged; a program that rewrites the record too is not stopped.
 
 ### Touch ID or the Apple Watch (`localauth`)
 
-`localauth` runs `hera-factor` from the state directory's `bin/`. The helper asks LocalAuthentication for Touch ID or an Apple Watch approval and shows no password button, so no password can stand in. It exits 0 when John approves and 1 for anything else, and he has two minutes. Build it from the repository's root. The first command makes the state directory, which is mode 0700, and its `bin/`, so that the compiler has somewhere to write:
+`localauth` runs `hera-factor` from the state directory's `bin/`. The helper asks LocalAuthentication for Touch ID or an Apple Watch approval and shows no password button, so no password can stand in. It exits 0 when John approves and 1 for anything else, and he has two minutes. Build it from the repository's root, then install it: `agent-inbox factor install` copies it to the state directory's `bin/`, mode 0700, and records its SHA-256 in `gateway.toml`, which must already be there (above):
 
 ```sh
-install -d -m 700 ~/.local/share/agent-inbox ~/.local/share/agent-inbox/bin && swiftc -O gateway/factor/hera_factor.swift -o ~/.local/share/agent-inbox/bin/hera-factor
+swiftc -O gateway/factor/hera_factor.swift -o "${TMPDIR:-/tmp}/hera-factor" && gateway/bin/agent-inbox factor install "${TMPDIR:-/tmp}/hera-factor"
 ```
+
+Install it again after every build. Until the recorded SHA-256 matches the helper, pairing asks for nothing and says that the helper does not match.
 
 Then check it, with John at the keyboard:
 
@@ -80,4 +85,4 @@ Touch ID or the Watch is asked. The exit is 0 after an approval and 1 after Canc
 ykman otp chalresp --touch --generate 2
 ```
 
-The gateway keeps no secret, so it cannot check the answer. The touch is the factor, and the slot waits for a finger only because of `--touch`.
+The gateway keeps no secret, so it cannot check the answer: it trusts the exit status and the output of whichever `ykman` the PATH finds. The touch is the factor, and the slot waits for a finger only because of `--touch`.
