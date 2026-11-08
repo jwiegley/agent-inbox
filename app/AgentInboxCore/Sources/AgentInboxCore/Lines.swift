@@ -49,6 +49,41 @@ public enum Lines {
         "\(n) new blocking ↑"
     }
 
+    // MARK: The stream (§5.1, §5.3, §5.5, §5.7; C2.6; appendix A)
+
+    /// The stream's title, `Inbox 44 · 11 on clio`: `Inbox {unread}`, then ` · {n} on {host}` for each host in
+    /// `unreachable`, by host name (C2.6). Both are the gateway's `counts`. Before the first sync there are none, `unread`
+    /// is `nil`, and the title is `Inbox`, with no number of the device's own.
+    public static func inboxTitle(unread: Int?, unreachable: [String: Int]) -> String {
+        guard let unread else { return "Inbox" }
+        return unreachable.sorted { $0.key < $1.key }.reduce("Inbox \(unread)") { title, entry in
+            "\(title) · \(entry.value) on \(entry.key)"
+        }
+    }
+
+    /// The blocking run's header, `BLOCKING 12`. `n` is the gateway's `counts.blocking`, and `nil` before the first sync
+    /// leaves the number out.
+    public static func blockingHeader(_ n: Int?) -> String {
+        n.map { "BLOCKING \($0)" } ?? "BLOCKING"
+    }
+
+    /// The other run's header, `THE REST 32`. `n` is the gateway's `counts.rest`, and `nil` before the first sync leaves
+    /// the number out.
+    public static func restHeader(_ n: Int?) -> String {
+        n.map { "THE REST \($0)" } ?? "THE REST"
+    }
+
+    /// The pill over held arrivals when none of them is blocking; `newBlocking(_:)` is the pill when any is.
+    public static func newArrivals(_ n: Int) -> String {
+        "\(n) new ↑"
+    }
+
+    /// The bar shown while a filter is on. `what` is the filter's `label`, `hidden` the number of rows it hides, and
+    /// `blocking` how many of those are in the blocking run.
+    public static func filtered(_ what: String, hidden: Int, blocking: Int) -> String {
+        "Filtered: \(what) · \(hidden) hidden (\(blocking) blocking) · Clear"
+    }
+
     // MARK: The device's alarms (§12.9, §13.3; appendix A)
 
     public static func auditChainBroke(seq: Int) -> String {
