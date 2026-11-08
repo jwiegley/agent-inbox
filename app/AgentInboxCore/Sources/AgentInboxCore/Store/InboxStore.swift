@@ -1,0 +1,387 @@
+import Foundation
+import GRDB
+
+/// A key of the store's meta table, which keeps one value per key as JSON. The raw value is the key as stored.
+///
+/// `InboxStore.apply(_:)` writes `cursor`, `counts`, `health`, `roster` and `audit`, and `InboxStore.prune(now:)` reads
+/// `lastSyncAt`. The other keys belong to the code that writes them.
+public enum MetaKey: String, Sendable {
+    /// An `Int`: the `next` of the last sync page applied (C2.4). `InboxStore.cursor()` reads it as 0 until one is.
+    case cursor
+    /// The last `Counts` (C2.6).
+    case counts
+    /// The last `Health` (C10.1).
+    case health
+    /// The last roster, a `[Device]` (C6.5).
+    case roster
+    case pairing
+    /// The last `AuditCheckpoint` (C2.4, C4.5).
+    case audit
+    case settings, knownDevices, faceIDState, lastRefreshRequestAt
+    /// A `WireTime`: when the last sync that verified the audit to its head ended. A journal row stays until it is older.
+    case lastSyncAt
+}
+
+/// What one page of a sync, or one frame of the live stream, brings: `InboxStore.apply(_:)` writes it in one transaction.
+public struct SyncBatch: Sendable {
+    /// Item snapshots, in the order of their events.
+    public var items: [Item]
+    public var messages: [ChatMessage]
+    public var holds: [Hold]
+    /// The whole roster, or `nil` to keep the stored one.
+    public var roster: [Device]?
+    /// The new cursor: the page's `next` (C2.4).
+    public var next: Int
+    /// `nil` keeps the stored counts.
+    public var counts: Counts?
+    /// `nil` keeps the stored health.
+    public var health: Health?
+    /// The checkpoint after the page's audit records, or `nil` to keep the stored one.
+    public var audit: AuditCheckpoint?
+
+    public init(
+        items: [Item], messages: [ChatMessage], holds: [Hold], roster: [Device]?, next: Int, counts: Counts?, health: Health?,
+        audit: AuditCheckpoint?
+    ) {
+        self.items = items
+        self.messages = messages
+        self.holds = holds
+        self.roster = roster
+        self.next = next
+        self.counts = counts
+        self.health = health
+        self.audit = audit
+    }
+}
+
+/// Everything the device keeps between launches, in one SQLite database (§12.6, §13.7): the items and chat messages the
+/// syncs bring, the holds, the outbox, the device's own marks, the journal of the ids it signed (§12.9), its time log, its
+/// alarms and the meta values. `Schema` makes the tables, and `prune(now:)` applies `Retention`'s rules.
+///
+/// The gateway decides every item's state and its place in the unread stream (C1.1). The store keeps each snapshot as it
+/// arrives, as its `WireCoding` JSON, so every string stays as it came (C0.4), and copies out only the columns it looks rows
+/// up by. A Positron item is kept only in its `withheldForm()` and with no context, whichever call writes it (C1.6, §13.13).
+/// Each call reads or writes in one transaction.
+public final class InboxStore: AnswerJournal, Sendable {
+    private let writer: any DatabaseWriter
+
+    /// A store over `writer`'s database, brought to the current schema first.
+    public init(writer: any DatabaseWriter) throws {
+        try Schema.migrator.migrate(writer)
+        self.writer = writer
+    }
+
+    /// The store kept in `directory`, as `inbox.sqlite`. It creates the directory when it is missing and has `protector`
+    /// protect it before SQLite creates any file there, so the database's files inherit the protection (§13.7). When the
+    /// protection cannot be set, it throws without opening or creating a database.
+    public static func open(at directory: URL, protector: any FileProtector) throws -> InboxStore {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try protector.protect(directory: directory)
+        return try InboxStore(writer: DatabasePool(path: directory.appending(path: "inbox.sqlite").path(percentEncoded: false)))
+    }
+
+    /// A store in memory, which goes with it: for tests, and for a run of the app on its fixtures.
+    public static func inMemory() throws -> InboxStore {
+        try InboxStore(writer: DatabaseQueue())
+    }
+
+    // MARK: What a sync brings
+
+    /// Writes a page or a frame in one transaction: its items, messages and holds, the cursor, and the roster, counts, health
+    /// and audit checkpoint it carries, each only when it carries one.
+    public func apply(_ batch: SyncBatch) throws {
+        try writer.write { db in
+            for item in batch.items {
+                try Self.write(item, in: db)
+            }
+            for message in batch.messages {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO message (chatId, messageId, seq, at, json) VALUES (?, ?, ?, ?, ?)",
+                    arguments: [message.chatId, message.messageId, message.seq, message.at.millis, StoredJSON.text(message)])
+            }
+            for hold in batch.holds {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO hold (holdId, dueAt, json) VALUES (?, ?, ?)",
+                    arguments: [hold.holdId, hold.dueAt.millis, StoredJSON.text(hold)])
+            }
+            try Self.setMeta(.cursor, batch.next, in: db)
+            if let roster = batch.roster {
+                try Self.setMeta(.roster, roster, in: db)
+            }
+            if let counts = batch.counts {
+                try Self.setMeta(.counts, counts, in: db)
+            }
+            if let health = batch.health {
+                try Self.setMeta(.health, health, in: db)
+            }
+            if let audit = batch.audit {
+                try Self.setMeta(.audit, audit, in: db)
+            }
+        }
+    }
+
+    /// Writes each item over any stored snapshot of it. A context saved for an item stays, unless the item is Positron's.
+    public func upsert(items: [Item]) throws {
+        try writer.write { db in
+            for item in items {
+                try Self.write(item, in: db)
+            }
+        }
+    }
+
+    /// Replaces the cache after a `410 resync` (C2.5): clears the items, the chat messages and the holds, writes `open` and
+    /// `history`, and sets the cursor to `head`. The device's own marks, its journal, its alarms and the other meta values
+    /// stay.
+    public func replaceAll(open: [Item], history: [Item], head: Int) throws {
+        try writer.write { db in
+            try db.execute(sql: "DELETE FROM item; DELETE FROM message; DELETE FROM hold")
+            for item in open + history {
+                try Self.write(item, in: db)
+            }
+            try Self.setMeta(.cursor, head, in: db)
+        }
+    }
+
+    // MARK: Items
+
+    /// The items in the unread stream, those whose `stream` is not `nil` (C1.1), by `stream`, then oldest `since` first,
+    /// then by id.
+    public func unreadItems() throws -> [Item] {
+        try values(Item.self, "SELECT json FROM item WHERE stream IS NOT NULL ORDER BY stream, since, id")
+    }
+
+    /// The items that left the unread stream at `since` or later, by their `reason.at`, newest first, then by id: the read
+    /// history (§5.4).
+    public func historyItems(since: WireTime) throws -> [Item] {
+        try values(Item.self, "SELECT json FROM item WHERE leftAt >= ? ORDER BY leftAt DESC, id", [since.millis])
+    }
+
+    public func item(id: String) throws -> Item? {
+        try values(Item.self, "SELECT json FROM item WHERE id = ?", [id]).first
+    }
+
+    /// The item whose notification tag is `tag` (C7.1), which an Open link names.
+    public func item(tag: String) throws -> Item? {
+        try values(Item.self, "SELECT json FROM item WHERE tag = ? LIMIT 1", [tag]).first
+    }
+
+    /// Keeps `context`, from a fetch of the whole item at `rev`, for the stored item `itemId`. It is ignored for an item
+    /// that is not stored, for a Positron item, which keeps no text (C1.6), and for an item retention has cut to its withheld
+    /// form, whose content's days are over (§13.7).
+    public func saveContext(_ context: String, format: ContextFormat?, for itemId: String, rev: Int) throws {
+        try writer.write { db in
+            try db.execute(sql: """
+                UPDATE item SET context = ?, contextFormat = ?, contextRev = ? WHERE id = ? AND positron = 0 AND pruned = 0
+                """, arguments: [context, format?.rawValue, rev, itemId])
+        }
+    }
+
+    /// The context kept for `itemId`, with its format and the item's `rev` when it was fetched; `nil` when none is kept.
+    public func context(for itemId: String) throws -> (text: String, format: ContextFormat?, rev: Int)? {
+        try writer.read { db in
+            let sql = "SELECT context, contextFormat, contextRev FROM item WHERE id = ?"
+            guard let row = try Row.fetchOne(db, sql: sql, arguments: [itemId]),
+                  let text: String = row["context"], let rev: Int = row["contextRev"]
+            else { return nil }
+            let format: String? = row["contextFormat"]
+            return (text, format.map { ContextFormat(rawValue: $0) }, rev)
+        }
+    }
+
+    // MARK: Chats and holds
+
+    /// The chat's messages, oldest `at` first, then by `seq`.
+    public func messages(chatId: String) throws -> [ChatMessage] {
+        try values(ChatMessage.self, "SELECT json FROM message WHERE chatId = ? ORDER BY at, seq, messageId", [chatId])
+    }
+
+    /// Every hold kept, earliest `dueAt` first.
+    public func holds() throws -> [Hold] {
+        try values(Hold.self, "SELECT json FROM hold ORDER BY dueAt, holdId")
+    }
+
+    // MARK: Meta
+
+    /// The sync cursor, 0 until a sync sets it.
+    public func cursor() throws -> Int {
+        try meta(.cursor, as: Int.self) ?? 0
+    }
+
+    /// The value kept under `key`, or `nil` when none is. A value is kept as its `WireCoding` JSON, so `T` must read back
+    /// what `WireCoding` writes of it.
+    public func meta<T: Codable>(_ key: MetaKey, as type: T.Type) throws -> T? {
+        try writer.read { db in try Self.meta(key, as: type, in: db) }
+    }
+
+    /// Keeps `value` under `key`, or removes the key for `nil`.
+    public func setMeta<T: Codable>(_ key: MetaKey, _ value: T?) throws {
+        try writer.write { db in try Self.setMeta(key, value, in: db) }
+    }
+
+    // MARK: The device's own marks
+
+    /// Notes that John opened the item, for the stream's unopened dot.
+    public func markOpened(_ itemId: String) throws {
+        try writer.write { db in
+            try db.execute(sql: """
+                INSERT INTO localMark (id, opened) VALUES (?, 1) ON CONFLICT(id) DO UPDATE SET opened = 1
+                """, arguments: [itemId])
+        }
+    }
+
+    public func openedIds() throws -> Set<String> {
+        try writer.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM localMark WHERE opened = 1")) }
+    }
+
+    /// The `seq` of the newest message John has seen in the chat, or `nil`.
+    public func lastReadSeq(chatId: String) throws -> Int? {
+        try writer.read { db in try Int.fetchOne(db, sql: "SELECT lastReadSeq FROM localMark WHERE id = ?", arguments: [chatId]) }
+    }
+
+    public func setLastReadSeq(_ seq: Int, chatId: String) throws {
+        try writer.write { db in
+            try db.execute(sql: """
+                INSERT INTO localMark (id, lastReadSeq) VALUES (?, ?)
+                ON CONFLICT(id) DO UPDATE SET lastReadSeq = excluded.lastReadSeq
+                """, arguments: [chatId, seq])
+        }
+    }
+
+    /// The text John left unsent in the chat's composer, or `nil`.
+    public func draft(chatId: String) throws -> String? {
+        try writer.read { db in try String.fetchOne(db, sql: "SELECT draft FROM localMark WHERE id = ?", arguments: [chatId]) }
+    }
+
+    /// Keeps the chat's draft as it stands, or clears it for `nil`. The store cannot tell a Positron chat's id from another,
+    /// so its caller never passes a Positron chat's draft (C1.6).
+    public func setDraft(_ text: String?, chatId: String) throws {
+        try writer.write { db in
+            try db.execute(sql: """
+                INSERT INTO localMark (id, draft) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET draft = excluded.draft
+                """, arguments: [chatId, text])
+        }
+    }
+
+    // MARK: Alarms
+
+    /// Every alarm kept, acknowledged or not, earliest raised first.
+    public func alarms() throws -> [DeviceAlarm] {
+        try values(DeviceAlarm.self, "SELECT json FROM alarm ORDER BY raisedAt, id")
+    }
+
+    /// Keeps `alarm`, unless an alarm with its id is already kept: one finding raises one alarm however many syncs find it.
+    public func raise(_ alarm: DeviceAlarm) throws {
+        try writer.write { db in
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO alarm (id, kind, raisedAt, acknowledgedAt, json) VALUES (?, ?, ?, ?, ?)
+                """, arguments: [
+                    alarm.id, alarm.kind.rawValue, alarm.raisedAt.millis, alarm.acknowledgedAt?.millis, StoredJSON.text(alarm),
+                ])
+        }
+    }
+
+    /// Marks the alarm `alarmId` acknowledged at `at`. An id that is not kept is ignored.
+    public func acknowledge(alarmId: String, at: WireTime) throws {
+        try writer.write { db in
+            let sql = "SELECT json FROM alarm WHERE id = ?"
+            guard let json = try String.fetchOne(db, sql: sql, arguments: [alarmId]) else { return }
+            var alarm = try StoredJSON.value(DeviceAlarm.self, from: json)
+            alarm.acknowledgedAt = at
+            try db.execute(
+                sql: "UPDATE alarm SET acknowledgedAt = ?, json = ? WHERE id = ?",
+                arguments: [at.millis, StoredJSON.text(alarm), alarmId])
+        }
+    }
+
+    // MARK: Retention
+
+    /// Applies `Retention`'s rules at `now`, in one transaction.
+    public func prune(now: WireTime) throws {
+        try writer.write { db in
+            try Retention.prune(db, now: now, lastSyncAt: Self.meta(.lastSyncAt, as: WireTime.self, in: db))
+        }
+    }
+
+    /// Empties every table, as the first sync after a revocation does (§13.7): the checkpoint and the journal go together.
+    public func wipe() throws {
+        try writer.write { db in
+            for table in Schema.tables {
+                try db.execute(sql: "DELETE FROM \(table)")
+            }
+        }
+    }
+
+    // MARK: The journal (§12.9)
+
+    /// Records that the device signed `id` at `at`. An id already recorded keeps its first row, and recording it again is
+    /// not an error.
+    public func record(_ id: String, kind: JournalKind, at: WireTime) throws {
+        try writer.write { db in
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO journal (id, kind, signedAt) VALUES (?, ?, ?)",
+                arguments: [id, kind.rawValue, at.millis])
+        }
+    }
+
+    public func contains(_ id: String) throws -> Bool {
+        try writer.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM journal WHERE id = ?)", arguments: [id]) ?? false
+        }
+    }
+
+    // MARK: Rows
+
+    /// The values the query's one column holds as JSON, in its order.
+    private func values<T: Decodable>(_ type: T.Type, _ sql: String, _ arguments: StatementArguments = []) throws -> [T] {
+        try writer.read { db in
+            try String.fetchAll(db, sql: sql, arguments: arguments).map { try StoredJSON.value(type, from: $0) }
+        }
+    }
+
+    /// Writes `item` over any stored snapshot of it, with the columns the store looks it up by. A Positron item is written in
+    /// its withheld form and loses any context saved for it. The new snapshot is whole, so the row is no longer `pruned`.
+    private static func write(_ item: Item, in db: Database) throws {
+        let kept = item.positron ? item.withheldForm() : item
+        let leftAt = kept.stream == nil ? kept.reason?.at.millis : nil
+        try db.execute(sql: """
+            INSERT INTO item (id, seq, rev, json, stream, since, leftAt, tag, host, positron)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET seq = excluded.seq, rev = excluded.rev, json = excluded.json, stream = excluded.stream,
+                since = excluded.since, leftAt = excluded.leftAt, tag = excluded.tag, host = excluded.host,
+                positron = excluded.positron, pruned = 0
+            """, arguments: [
+                kept.id, kept.seq, kept.rev, StoredJSON.text(kept), kept.stream?.rawValue, kept.since.millis, leftAt, kept.tag,
+                kept.asker.host, kept.positron,
+            ])
+        if kept.positron {
+            try db.execute(
+                sql: "UPDATE item SET context = NULL, contextFormat = NULL, contextRev = NULL WHERE id = ?", arguments: [kept.id])
+        }
+    }
+
+    private static func meta<T: Decodable>(_ key: MetaKey, as type: T.Type, in db: Database) throws -> T? {
+        let sql = "SELECT value FROM meta WHERE key = ?"
+        guard let value = try String.fetchOne(db, sql: sql, arguments: [key.rawValue]) else { return nil }
+        return try StoredJSON.value(type, from: value)
+    }
+
+    private static func setMeta<T: Encodable>(_ key: MetaKey, _ value: T?, in db: Database) throws {
+        if let value {
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", arguments: [key.rawValue, StoredJSON.text(value)])
+        } else {
+            try db.execute(sql: "DELETE FROM meta WHERE key = ?", arguments: [key.rawValue])
+        }
+    }
+}
+
+/// How the store keeps a value in a text column: as its `WireCoding` JSON, which keeps every string as it arrived (C0.4).
+enum StoredJSON {
+    static func text(_ value: some Encodable) throws -> String {
+        String(decoding: try WireCoding.encoder.encode(value), as: UTF8.self)
+    }
+
+    static func value<T: Decodable>(_ type: T.Type, from text: String) throws -> T {
+        try WireCoding.decoder.decode(type, from: Data(text.utf8))
+    }
+}
