@@ -1,0 +1,1780 @@
+# Agent inbox, slice 1: the wire contracts
+
+*The shapes that the gateway (Python), the app (Swift), the director's changes R1 and R2, the steward text S2 and S3, the refresh script and the Home Assistant YAML all implement, so that their plans can be written in parallel. Written 2026-11-07 from the approved design, `2026-11-07-agent-inbox-design.md` ("the design"), read whole; John approved it that afternoon: "Just do it. Implement it." John's conductor repository was read at **5c7dd70** (its `main`, merged 2026-11-07 16:04 PST; it moved from fabc5f0 through 5ec0332, e50409e and 12ddd56 while this was written, and every citation was re-checked at each move), and every conductor file cited here is byte-identical to its blob at that commit, checked from the git objects. The design cites 57d039d, and some of its `discord_qna.py` line numbers no longer hold: the claim it cites at `:720` is now `:748`, and the policy reply at `:701` is now `:729`. agent-mail's steward text was read at 2db6b87.*
+
+**How to read it.**
+- `§n` is a section of the design, and each contract cites the section it implements. `Cn` is a section of this document: C1.6 is its section 1.6, C12 its test vectors.
+- **CC-n** marks a *contract call*: a shape the design leaves open (its §18, "Wire formats"), decided here. C13 lists all of them.
+- The design governs this document, and John's words govern both. Where this document seems to contradict the design, the design is right and this document is wrong.
+- "Must" and "never" are binding on every implementation. Everything in `code` is literal.
+
+**Who implements what.**
+
+| Contract | Gateway | App | R1, R2 | S2, S3 | Refresh script | HA YAML |
+|---|---|---|---|---|---|---|
+| 0 Conventions, 1 the item, 2 sync | serves | consumes | | | | |
+| 3 Calls, 4 signatures | verifies | signs | | | | |
+| 5 Display digest | computes | computes | | | | |
+| 6 Pairing | serves | pairs | | | | |
+| 7 Home Assistant | sends, verifies | | | | | implements |
+| 8 Director and stewards | calls, reads | | implement | implement | | |
+| 9 Refresh | writes, reads | asks | | | implements | |
+| 10 Health, 11 vocabulary | serves | shows | | | | shows (two texts) |
+
+## 0. Conventions
+
+### 0.1 Transport (§12.1, §13.1)
+
+- HTTPS with TLS 1.3 only, on two IPv4 addresses: hera's address on the home LAN and hera's address on John's WireGuard network. No other address and no IPv6.
+- **CC-1. Ports.** Production listens on 7443, the development gateway on 7444. The QR code carries address and port (C6.1), so these are defaults, not constants. `/v1/ha/*` is served on the LAN listener only; the WireGuard listener answers it with 404.
+- **CC-2. The TLS identity.** At first start the gateway makes a P-256 CA certificate and a P-256 leaf certificate whose subject alternative names are the two IPv4 addresses, signed by that CA. They live in `~/.local/share/agent-inbox/tls/` as `ca.pem`, `leaf.pem` and `leaf.key` (mode 0600).
+  - **The app pins the leaf.** The pin is the SHA-256 of the leaf's DER `SubjectPublicKeyInfo`, in lowercase hex. For P-256 that structure is the 26-byte prefix `3059301306072a8648ce3d020106082a8648ce3d030107034200` followed by the 65-byte uncompressed point, so the app can compute it from the point alone; CryptoKit's `P256.Signing.PublicKey.derRepresentation` gives the same bytes (vector P1 in C12). The app checks nothing else: no chain, name or date.
+  - **Home Assistant** verifies the leaf against `ca.pem`, which John installs in its trust store; `verify_ssl: false` is not an option (§18).
+  - A new leaf means pairing again.
+- **The development gateway** (§18) has its own state directory, `~/.local/share/agent-inbox-dev/`, its own certificate, tag key, store and roster. It serves the same API. C4.6 and C6 say what it accepts that production refuses.
+
+### 0.2 JSON (CC-3)
+
+- UTF-8 without a byte-order mark; `Content-Type: application/json`. Every request and response body is a JSON object.
+- Keys are lowercase ASCII snake_case.
+- **Every key a schema names is emitted**, with `null` for no value. Readers treat a missing key as `null` and ignore keys they do not know. A change that would break an existing reader moves the API to `/v2`; additions do not.
+- Non-ASCII characters are written literally. `\u` escapes appear only for control characters.
+- Enumerated values are lowercase ASCII and are listed in each table. A value outside its list is a 400 on the gateway and a decoding failure in the app, which then shows the item as "needs the pane" rather than guessing.
+
+### 0.3 Times and numbers (CC-4)
+
+- **Timestamps** are strings in UTC with exactly three fractional digits and `Z`: `2026-11-07T22:20:05.123Z`, matching `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`. RFC 9421's `created` is the one exception: integer Unix seconds (C4).
+- **Numbers** are integers within ±(2^53 − 1). No floating-point number appears anywhere on the wire, the digest included. Durations are integers whose names end in `_ms` or `_s`.
+
+### 0.4 Text (§7.4, §13.7; CC-5)
+
+Every string the gateway serves that carries words from a session (asks, labels, descriptions, context, commands, pane text, chat text, titles) is the sanitizer's output, which guarantees:
+- line endings are LF;
+- no code point in U+0000–U+0008, U+000B–U+001F, U+007F–U+009F, U+061C, U+200B–U+200F, U+202A–U+202E, U+2060, U+2066–U+2069 or U+FEFF; TAB and LF are kept;
+- credentials masked, keeping a value's start, end and length;
+- valid UTF-8, with no lone surrogates.
+
+The app stores and renders those strings exactly as received. It never normalizes, trims, re-wraps or re-escapes them, because the display digest (C5) is computed over them byte for byte. Text the app sends (a reply, a chat message, a condition) goes through the gateway's sanitizer of §7.4 again before it reaches any session.
+
+### 0.5 Identifiers (§4.9; CC-6)
+
+```
+item id        qna:[0-9a-f]{12}                      a router card; a multi-question form uses its first tab's id
+               chat:<session>                        one chat per agent-deck session
+               stq:<steward>:<q-id>                  a steward question
+               page:[0-9a-f]{32}                     a scanner page: first 32 hex of its dedupe key
+               ask:<uuid>                            a declared question (slice 3)
+               menu:<session>                        a menu the scanner missed (§4.3 row 19)
+               pipe:[a-z][a-z0-9-]{0,47}:[1-9][0-9]{0,8}   a gateway notice: check and episode
+<session>      [0-9a-f]{1,32}-[0-9]{1,12}            agent-deck's id, e.g. 48d63b54-1793914207
+<steward>      [a-z0-9][a-z0-9-]{0,40}-steward       the conductor's name, e.g. nix-steward
+<q-id>         [a-z0-9][a-z0-9-]{0,40}-[1-9][0-9]{0,5}   e.g. nix-4; never reused (steward/CLAUDE.md:272)
+<uuid>         [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
+device id      [0-9a-f]{12}                          random, assigned by the gateway at pairing
+key id         <device>.sig | <device>.roster | pair:[A-Za-z0-9_-]{87}
+answer_id, message_id, resend_id, hold_id, request_id   <uuid>, lowercase, version 4
+tag, group     [0-9a-f]{16}  (group may also be the literal "health")
+nonce          [A-Za-z0-9_-]{22}                     128 random bits, base64url without padding
+decision       D-[1-9][0-9]{0,5}
+commit         [0-9a-f]{40}
+option key     [1-9][0-9]? for a router card's numbers; [A-Z] for a steward's letters
+```
+
+- A lowercase UUID is required: Swift's `UUID().uuidString` is uppercase, and the app must lowercase it. The gateway refuses an uppercase one with 400, so that one answer never has two spellings.
+- Ids appear in URL paths without percent-encoding: every id alphabet above is legal in a path segment as it stands.
+- **The gateway's notice checks** (`pipe:<check>:<episode>`, §8.1): `scanner-silent`, `host-<host>`, `router-drift`, `router-changed`, `refresh-failed`, `build-unapproved`, `reconcile`, `answer-unsigned`, `not-applied`, `breaker`, `roster-unseen`, and from slice 2 `ha-down`, `ha-limit`, `ha-refused`, `ha-unsent`. The episode counts up from 1 for each check each time its condition newly arises.
+
+### 0.6 Errors (§12.7; CC-7)
+
+Every refusal has this body; C11 gives each code its status and its one fixed line.
+
+```json
+{"error": {"code": "item_changed", "reason": "Item changed: look again.", "args": {}, "retry_after_s": null}}
+```
+
+- `reason` is the line the app shows, composed by the gateway from C11's table, with times in hera's local zone (C11.0). The app shows it as it stands.
+- `args` holds the values substituted into it (a key, a host, a time as a timestamp) for logs and tests.
+- Some refusals add a top-level object beside `error`: `winner` on 409 `already_answered` (C3.1), `receipt` on a replay, `notified` on `/v1/ha/answer` (C7.3).
+- Status codes: 400 malformed; 401 signature or secret; 403 key, device or source not allowed; 404 unknown; 409 a state conflict (claimed, changed, too late); 410 cursor too old; 413 too large; 422 a valid request the gateway will not carry out; 429 rate; 503 writes paused; 500 a fault, with nothing sent.
+
+## 1. The item (§4)
+
+### 1.1 Fields (§4.2; CC-8)
+
+| Field | Type | Null | Values and rule | § |
+|---|---|---|---|---|
+| `id` | string | no | C0.5 | 4.9 |
+| `seq` | int | no | seq of the event that carries this snapshot, the item's last change | 4.2, 12.6 |
+| `rev` | int | no | from 1, +1 on every change to the item, its context included | 4.2 |
+| `kind` | string | no | `poll`, `yesno`, `chat`, `notice` | 4.1 |
+| `source` | string | no | C1.3 | 4.2, 4.3 |
+| `shape` | string | no | `derived`, `declared` | 4.2 |
+| `positron` | bool | no | the session is in agent-deck's Positron group or on a Positron-only host, or the gateway cannot tell | 13.13 |
+| `withheld` | bool | no | `true` in every form from which the text set of C1.6 was removed | 13.13 |
+| `asker` | Asker | no | C1.2 | 4.2 |
+| `since` | timestamp | no | when it last began waiting on John: detection for a question (the router row's `created`), the agent's latest message for a chat; the sort key | 4.2 |
+| `ask` | string | yes | the question verbatim; a notice's text; `null` when withheld or when a chat has no open question | 4.2 |
+| `context` | string | yes | everything else the asker wrote, whole. Only in `GET /v1/items/{id}`; `null` in every other form | 4.2, 12.6 |
+| `context_format` | string | yes | `markdown` (the transcript's last response), `pane` (pane text, monospaced), `plain` | 6.2 |
+| `options` | [Option] | yes | in the producer's order; `[]` for a chat or notice; `null` when withheld | 4.2, 6.2 |
+| `escapes` | Escapes | no | C1.2 | 6.4 |
+| `blocking` | Blocking | no | C1.2 | 4.5 |
+| `time_sensitive` | TimeSensitive | no | C1.2 | 4.5 |
+| `deadline` | timestamp | yes | when the asker acts alone | 4.6 |
+| `default` | Default | yes | what it does then; with `deadline` also `null`, the line reads "No deadline. The session waits."; `null` when withheld | 4.6 |
+| `risk` | Risk | no | C1.2 | 4.6 |
+| `command` | Command | yes | a permission dialog's command | 4.2 |
+| `fingerprint` | string | yes | the router's form fingerprint (64 hex), or the discussion id a chat is bound to | 4.2 |
+| `display_digest` | string | no | 64 lowercase hex, C5; present even when withheld | 4.9 |
+| `native` | Native | no | C1.2 | 4.2 |
+| `form` | Form | yes | a multi-question form | 4.3 row 12, 6.11 |
+| `chat` | Chat | yes | set when `kind` is `chat` | 7 |
+| `state` | string | no | C1.4 | 4.7 |
+| `stream` | string | yes | `blocking`, `rest`, or `null` when not in the unread stream; the gateway decides | 5.1 |
+| `reason` | Reason | yes | why it left the unread stream, C1.5 | 4.7 |
+| `answer` | Answer | yes | the latest answer given, or the winner | 4.2, 12.5 |
+| `marks` | Marks | no | C1.2 | 5.2 |
+| `notice_action` | string | yes | `review-router` or `review-builds` on the notices of §12.1 and §14.3 | 12.1 |
+| `tag` | string | no | C7.1 | 4.9 |
+| `notified` | Notified | yes | from slice 2 | 4.2, 9 |
+
+- `stream` is authoritative (CC-8). The app draws the unread stream from the items whose `stream` is not `null`, in two runs, oldest `since` first, and the history from the others. It never derives membership from `state`.
+- The unread count, the badge and the run counts come from `counts` (C2.6), never from the app's own arithmetic.
+- **CC-12.** "Changed · Show new version" (§6.8) fires when a snapshot arrives whose `display_digest` differs from the one on screen, not on every `rev`.
+
+### 1.2 Sub-objects
+
+**Asker** (§4.2)
+
+| Field | Type | Null | Rule |
+|---|---|---|---|
+| `session_id` | string | yes | agent-deck's id; `null` for the gateway's own notices |
+| `title` | string | yes | as shown: a steward under its own name (`nix-steward`), others by session title; `null` when withheld |
+| `tool` | string | yes | `claude`, `codex`, `pi` |
+| `host` | string | no | `hera` for the scanner's `local/` locations, else the remote's name |
+| `group` | string | yes | agent-deck's group |
+| `conductor` | string | yes | the conductor's name when the asker is one |
+| `steward` | string | yes | the steward's name for a steward question |
+| `topic` | string | yes | that steward's channel without its `+` |
+
+**Option** (§4.2, §6.2; CC-8)
+
+| Field | Type | Null | Rule |
+|---|---|---|---|
+| `key` | string | no | the router's number, or the steward's letter |
+| `label` | string | yes | as shown: a Claude label from the transcript with its "(Recommended)" suffix stripped; `null` when withheld |
+| `description` | string | yes | the whole description; the panel shows its first line, the scrolling Options block all of it |
+| `recommended` | bool | no | marked ★, never moved |
+| `enabled` | bool | no | `false` for an option the router cannot type, such as one its `CUSTOM_CHOICE` pattern matches (`discord_qna.py:21-22`), and for every option of a steward question whose steward has not read S2 and S3 |
+| `disabled_reason` | string | yes | the line shown, from C11 |
+
+The escapes ("Type something.", "Chat about this", Pi's "Continue chatting") are never options (§4.1); they become `escapes`.
+
+**Escapes** (§6.4): an object with keys `reply`, `chat`, `more` and `drop`, each `null` when the form does not offer it, else an Escape:
+
+| Field | Type | Null | Values |
+|---|---|---|---|
+| `enabled` | bool | no | |
+| `via` | string | yes | reply: `router-text` (R6), `discussion` (R5), `steward-condition`; chat: `router-chat` (R6), `discussion`, `conductor`, `no-then-chat` (R8); more, drop: `conductor` |
+| `reason` | string | yes | why it is disabled, from C11 ("Needs the pane for now") |
+
+In slice 1: a native menu's `reply` and `chat` are present and disabled; a steward question has `reply` (via `steward-condition`), `chat` (via `conductor`), `more` and `drop`, with `reply` and `drop` disabled until its steward has read S2 and S3; a `chat:` item has `chat` only.
+
+**Blocking**: `value` (bool); `how`: `modal`, `steward-items`, `steward-record`, `declared` or `null`; `blocks`: the number of items it blocks, or `null` (§4.5).
+
+**TimeSensitive**: `value` (bool); `how`: `declared`, `steward-record`, `health` or `null`. Until R7 and S1, only `health` occurs (§4.5).
+
+**Default**: `text`, the default's own words as written (`hold`); `by_text`, the deadline cell as the asker wrote it (`17:00Z`), shown in place of a formatted `deadline` (§4.6). The whole object is `null` when withheld (C1.6).
+
+**Risk** (§4.6): `level`: `routine`, `risky` or `protected`; `rule`: the rule that set the level, `null` when routine; `context_word`: an action word found only in the context, shown as "Context mentions push", or `null`. Rule ids: `permission-dialog`, `prose-yesno`, `declared-risky`, `declared-protected`, `steward-protected`, `steward-protection-unparsed`, and `vocab:<entry>` for a word of the narrowed vocabulary found in the ask, an option, or the command (`vocab:git push`, `vocab:rm -rf`). `rule` and `context_word` are `null` when withheld; `level` never is.
+
+**Command**: `text`, the command verbatim, both ends intact; `warning`, the dialog's warning or `null`; `clipped` (bool), shown "command clipped" (§4.3 row 8).
+
+**Native** (§4.2)
+
+| Field | Type | Null | From |
+|---|---|---|---|
+| `router_id` | string | yes | `questions.id`; for a form, the current step's tab |
+| `router_status` | string | yes | `questions.status` as last read (C8.1) |
+| `question_index` | int | yes | the question's 0-based index in its AskUserQuestion `questions`; the review step's index is the number of questions; 0 for a router card that is no form |
+| `tool_use_id` | string | yes | Claude's, from `thread_transcript.py`'s `pending_questions` |
+| `steward`, `q_id` | string | yes | a steward question's |
+| `discussion_ids` | [string] | no | a chat's bindings, oldest first; `[]` otherwise |
+| `request_id` | string | yes | the discussion's native request |
+| `dedupe_key` | string | yes | the scanner's whole key, 64 hex, for a page |
+| `location` | string | yes | the scanner's `where`, `local/ares-pipeline`; `null` when withheld, since it holds the title |
+
+**Form** (§6.11): `step` (1-based), `steps` (the questions plus the review), `review` (bool). `ask`, `options` and `native.router_id` describe the current step; only it can be answered.
+
+**Chat** (§7)
+
+| Field | Type | Null | Rule |
+|---|---|---|---|
+| `session_id` | string | no | |
+| `route` | string | no | `discussion` (the bridge's worker delivers), `conductor` (the conductor route), `pane` (no text path yet: "needs the pane") |
+| `binding` | string | yes | the newest active discussion id, where John's message goes |
+| `turn` | string | no | `agent` (dimmed, "waiting on agent"; Next passes over it) or `john` |
+| `parked` | bool | no | Done for now with a turn of John's unfinished (§7.3) |
+| `live_line` | string | yes | agent-deck's `substate_detail` while the agent works; `null` when withheld |
+| `quick_replies` | [string] | no | `["Yes", "No"]` when the newest agent message's ask passes the loose rule of §7.2, else `[]`; `[]` when withheld |
+| `last_agent_at` | timestamp | yes | |
+
+**Answer** (§4.2, §12.5)
+
+| Field | Type | Null | Values |
+|---|---|---|---|
+| `answer_id` | string | yes | the device's, or the gateway's for an answer from Home Assistant |
+| `by` | string | no | `app`, `ha`, `discord`, `pane`, `policy`, `steward-default`, `worker`, `unknown` |
+| `device_id` | string | yes | for `app` |
+| `via` | string | yes | `iphone` or `watch`, for `ha` |
+| `path` | string | yes | `screen`, `swipe`, `keyboard`, `text`, `notification`, `watch` |
+| `choice` | string | yes | an option key |
+| `condition`, `text` | string | yes | a steward's condition, a reply's text; `null` when withheld |
+| `given_at` | timestamp | no | the tap, by the device's clock; for an answer from Home Assistant, its arrival at the gateway |
+| `hold_id`, `due_at` | | yes | while held |
+| `receipt` | Receipt | no | |
+| `decision` | string | yes | the steward's `D-n` once known |
+
+**Receipt** (§6.5, §12.5): `state`, `code`, `text`, `at`. `state` moves `accepted` (answers from Home Assistant, which are not held), `held`, `sending`, then one of `recorded`, `awaiting_confirmation`, `unconfirmed`, `uncertain`, `refused`, `sent` (a steward answer typed, not yet applied), `applied`, `not_applied`, `dropped` (the hold dropped it) or `cancelled` (undone). `code` and `text` come from C11.2.
+
+**Marks** (§5.2): `needs_pane` (the reason line, or `null`), `still_open` (a steward's 4-hour re-page), `reread_at` (timestamp or `null`; UX-15), `rereading` ("Changed in the pane: re-reading", after a refusal while the question is open), `returned` (back after Mark read, 4 hours on). The other marks come from other fields: `!` from `risk`, the clock from `deadline`, `time-sensitive` from `time_sensitive`, `Check` from state `uncertain`, `Not applied` from state `not_applied`, `waiting on agent` from `chat.turn`; `queued` is the device's own.
+
+**Notified** (slice 2; §9): `level` (`passive`, `active`, `time-sensitive`), `buttons` (the kinds and keys sent, such as `["A", "B", "later", "open"]`), `first_at`, `last_at`, `count`, `result` (`sent`, `failed`, `replaced`, `cleared`), `cleared_at`. The nonces' hashes stay on hera (CC-8).
+
+### 1.3 Kinds, sources and ids (§4.1, §4.3; CC-9)
+
+| `source` | `kind` | Id | §4.3 rows |
+|---|---|---|---|
+| `menu` | `poll`, or `yesno` with exactly two real options, one affirming and one refusing | `qna:`; `menu:` for a missed menu | 1, 3, 12, 13, 19 |
+| `review` | `yesno` (Submit answers, Cancel) | `qna:` | 2 |
+| `goal-draft` | `yesno` (Confirm, Cancel) | `qna:` | 4 |
+| `prose-yesno` | `yesno` | `qna:` | 5 |
+| `permission` | `yesno` | `qna:` | 6 (state `policy`, history only), 7, 8 |
+| `steward` | `poll` with letters | `stq:` | 11 |
+| `discussion` | `chat` | `chat:` | 9 |
+| `conductor` | `chat` with a conductor or steward | `chat:` | none (§7.8) |
+| `page` | `chat` for a prose question (`chat.route` `pane` until R5); `notice` otherwise | `page:` | 10, 14 |
+| `pipeline` | `notice`, time-sensitive except `router-changed` | `pipe:` | 15 |
+| `declared` | as declared (slice 3) | `ask:` | 18 |
+
+**CC-9.** `conductor` extends §4.2's list of sources, for the chats with stewards and conductors that §7.8 opens from slice 1. A prose page keeps its `page:` id and is a `chat` whose `route` is `pane`.
+
+### 1.4 States and the unread stream (§4.7; CC-10)
+
+| `state` | `stream` | Arises |
+|---|---|---|
+| `open` | its run | registered; or back after an undo, or after Mark read's 4 hours |
+| `held` | `null` (the undo strip shows) | an app write inside its hold |
+| `sending` | `null` | the gateway has called the owner |
+| `answered` | `null` | `recorded`, a steward's `applied`, a chat turn complete |
+| `awaiting_confirmation` | `null` | the router's `awaiting_confirmation`; `uncertain` if unsettled after 2 minutes |
+| `uncertain` | its run, `Check` | see §4.7 |
+| `refused` | its run while the question is open, else `null` | the router refused |
+| `not_applied` | its run, `Not applied` | a default won before John's answer |
+| `resolved_elsewhere` | `null` | answered in the pane, superseded, gone, session ended |
+| `answered_on_discord` | `null` | the router's `reply` is a Discord id |
+| `defaulted` | `null` | a DECISIONS.md line `by: steward default` |
+| `policy` | `null`, never in the stream | the standing Yes, `reply` `policy:` |
+| `marked_read` | `null` | Mark read or Not a question |
+| `done_for_now` | `null` until the agent writes again | a chat closed by John; `chat.parked` while his turn is unfinished |
+| `cleared` | `null` | a notice's condition cleared |
+
+### 1.5 Reasons (§4.7; CC-10)
+
+`reason` is `{code, text, at}`. The text is the gateway's, from this table; for a Positron item it never quotes the asker's words, so "Default applied 17:00Z" drops the default's text (C1.6).
+
+| `code` | `text` |
+|---|---|
+| `answered` | `Answered {key} · {secs} s`; from a notification: `Answered {key} from the {iPhone or Watch}` |
+| `answered_text` | `Answered (text)` |
+| `answered_on_discord` | `Answered on Discord` |
+| `answered_in_pane` | `Answered in the pane`, or `Answered in the pane: {key}` |
+| `superseded` | `Superseded` |
+| `question_gone` | `Question gone` |
+| `session_ended` | `Session ended` |
+| `resolved_in_session` | `Resolved in the session` |
+| `default_applied` | `Default applied: {default}, {HH:MM}Z` |
+| `dropped` | `Dropped: {default} applies` |
+| `policy` | `Approved by your standing policy` |
+| `marked_read` | `Marked read` |
+| `noise` | `Noise` |
+| `done_for_now` | `Done for now {time}` |
+| `cleared` | `Progress resumed {time}`, `Running again {time}`, `STATUS fresh again {time}` |
+| `not_sent_restart` | `Not sent: gateway restarted` |
+| `uncertain` | `Uncertain: check the session` |
+| `refused` | `Changed or answered in the pane; nothing sent` |
+| `not_applied` | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
+| `awaiting_confirmation` | `Sent; the display has not caught up` |
+
+### 1.6 The Positron rule (§13.13; CC-11)
+
+For an item with `positron: true`, every **stored or pushed** form carries `withheld: true` and `null` in the *text set*. The forms are: event snapshots (sync and stream), `GET /v1/items?state=open`, `GET /v1/history` (search included), `message` events, the app's database and outbox, notifications through Home Assistant, operational logs and the audit.
+
+The text set:
+- `asker.title`, `ask`, `context`, `options` (all of it, so `null`, not `[]`), `default` (all of it), `command`;
+- `risk.rule` and `risk.context_word`, which name words of the ask, and `native.location`, which holds the session's title;
+- `answer.text`, `answer.condition`, `chat.live_line`, and `chat.quick_replies` (as `[]`);
+- a chat message's `text` and `ask` (C2.2), and pane text.
+
+What remains is ids, hashes and the fields that are not words: the item's id, kind, source, host, group, tool, age, state, stream, `risk.level`, `deadline`, the marks, the fingerprint, the digest and the tag. `reason.text` for such an item never quotes the asker. Its notification says only `Positron item`, with Later and Open (C7.2).
+
+Only four calls return the text set, with `withheld: false`: `GET /v1/items/{id}`, `GET /v1/items?ids=`, `GET /v1/chats/{id}/messages` and `GET /v1/sessions/{id}/pane`. The app holds what they return in memory only, drops it when it leaves the foreground, and computes a Positron item's digest from that fetched copy, so it answers one only after fetching it. Offline, the row reads `POLL · Positron item · hera · 12m`, takes no swipe, and takes no answer.
+
+### 1.7 Examples
+
+An open Claude poll, as `GET /v1/items/qna:2b3b5c56de32` returns it. Its `display_digest` is vector D1 of C12.
+
+```json
+{
+  "id": "qna:2b3b5c56de32", "seq": 1042, "rev": 1,
+  "kind": "poll", "source": "menu", "shape": "derived",
+  "positron": false, "withheld": false,
+  "asker": {"session_id": "0a1b2c3d-1794000000", "title": "ares-pipeline", "tool": "claude", "host": "hera",
+            "group": "my-sessions", "conductor": null, "steward": null, "topic": null},
+  "since": "2026-11-07T22:08:10.000Z",
+  "ask": "Write the migration for file (2) only, or both?",
+  "context": "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index.",
+  "context_format": "markdown",
+  "options": [
+    {"key": "1", "label": "File (2) only", "description": "Rewrites the index; leaves (1) for later",
+     "recommended": true, "enabled": true, "disabled_reason": null},
+    {"key": "2", "label": "Both files — one migration", "description": "One migration, a longer lock",
+     "recommended": false, "enabled": true, "disabled_reason": null},
+    {"key": "3", "label": "Neither: leave café as is", "description": "Stop and report back",
+     "recommended": false, "enabled": true, "disabled_reason": null}
+  ],
+  "escapes": {"reply": {"enabled": false, "via": null, "reason": "Needs the pane for now"},
+              "chat": {"enabled": false, "via": null, "reason": "Needs the pane for now"},
+              "more": null, "drop": null},
+  "blocking": {"value": true, "how": "modal", "blocks": null},
+  "time_sensitive": {"value": false, "how": null},
+  "deadline": null, "default": null,
+  "risk": {"level": "routine", "rule": null, "context_word": null},
+  "command": null,
+  "fingerprint": "99d8d7b10cd725c95e3cd3f80421c948bb29418ccb9204daae140c10f1fc04c5",
+  "display_digest": "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a",
+  "native": {"router_id": "2b3b5c56de32", "router_status": "pending", "question_index": 0,
+             "tool_use_id": "toolu_01HxQ3sV9cK2mN8bR4tY7wZp", "steward": null, "q_id": null,
+             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": "local/ares-pipeline"},
+  "form": null, "chat": null,
+  "state": "open", "stream": "blocking", "reason": null, "answer": null,
+  "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
+  "notice_action": null, "tag": "2805c8d5d9dfcc11", "notified": null
+}
+```
+
+A Positron poll's snapshot, as it travels in an event:
+
+```json
+{
+  "id": "qna:7d0e4b1c9a2f", "seq": 1043, "rev": 1,
+  "kind": "poll", "source": "menu", "shape": "derived",
+  "positron": true, "withheld": true,
+  "asker": {"session_id": "9b8a7c6d-1794005000", "title": null, "tool": "claude", "host": "hera",
+            "group": "Positron", "conductor": null, "steward": null, "topic": null},
+  "since": "2026-11-07T22:10:02.000Z",
+  "ask": null, "context": null, "context_format": "markdown", "options": null,
+  "escapes": {"reply": {"enabled": false, "via": null, "reason": "Needs the pane for now"},
+              "chat": {"enabled": false, "via": null, "reason": "Needs the pane for now"},
+              "more": null, "drop": null},
+  "blocking": {"value": true, "how": "modal", "blocks": null},
+  "time_sensitive": {"value": false, "how": null},
+  "deadline": null, "default": null,
+  "risk": {"level": "protected", "rule": null, "context_word": null},
+  "command": null,
+  "fingerprint": "5f0c9d2e7b4a1c3d8e6f0a2b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
+  "display_digest": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+  "native": {"router_id": "7d0e4b1c9a2f", "router_status": "pending", "question_index": 0,
+             "tool_use_id": "toolu_01PqR7sT2uV4wX6yZ8aB0cDe", "steward": null, "q_id": null,
+             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": null},
+  "form": null, "chat": null,
+  "state": "open", "stream": "blocking", "reason": null, "answer": null,
+  "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
+  "notice_action": null, "tag": "6a1d9e3f0b7c2e45", "notified": null
+}
+```
+
+A steward question whose steward has not yet read S2 and S3 (§6.4); its digest is vector D2. Only the fields that differ in shape are shown here; a real snapshot carries every field.
+
+```json
+{
+  "id": "stq:nix-steward:nix-4", "kind": "poll", "source": "steward",
+  "asker": {"session_id": "5e6f7a8b-1794003600", "title": "nix-steward", "tool": "claude", "host": "hera",
+            "group": "conductor", "conductor": "nix-steward", "steward": "nix-steward", "topic": "nix-config"},
+  "ask": "pin nixpkgs to 24.11",
+  "options": [
+    {"key": "A", "label": "pin", "description": null, "recommended": false, "enabled": false,
+     "disabled_reason": "Answer in the pane or on Discord: the steward has not read the app's label yet"},
+    {"key": "B", "label": "follow unstable", "description": null, "recommended": false, "enabled": false,
+     "disabled_reason": "Answer in the pane or on Discord: the steward has not read the app's label yet"}
+  ],
+  "escapes": {"reply": {"enabled": false, "via": "steward-condition", "reason": "Answer in the pane or on Discord: the steward has not read the app's label yet"},
+              "chat": {"enabled": true, "via": "conductor", "reason": null},
+              "more": {"enabled": true, "via": "conductor", "reason": null},
+              "drop": {"enabled": false, "via": "conductor", "reason": "Answer in the pane or on Discord: the steward has not read the app's label yet"}},
+  "blocking": {"value": true, "how": "steward-items", "blocks": 2},
+  "deadline": "2026-11-08T17:00:00.000Z", "default": {"text": "hold", "by_text": "17:00Z"},
+  "risk": {"level": "routine", "rule": null, "context_word": null},
+  "display_digest": "988654db8b6f322e746397d2c9e1001a01aa50e4f8c1f898de6e6171b0e3dd53",
+  "native": {"router_id": null, "router_status": null, "question_index": null, "tool_use_id": null,
+             "steward": "nix-steward", "q_id": "nix-4", "discussion_ids": [], "request_id": null,
+             "dedupe_key": "4f1c0e9b8a7d6c5b4a3928170f6e5d4c3b2a19087f6e5d4c3b2a190807f6e5d4", "location": "local/conductor-nix-steward"}
+}
+```
+
+## 2. Events and sync (§12.6)
+
+### 2.1 The event (CC-13)
+
+```json
+{"seq": 1042, "at": "2026-11-07T22:08:14.512Z", "type": "item", "data": {}}
+```
+
+| `type` | `data` | Note |
+|---|---|---|
+| `item` | an Item snapshot: `context` `null`, and the text set withheld for Positron items | every change to an item, read changes included |
+| `message` | a ChatMessage (C2.2) | each chat message, and each change to one |
+| `hold` | a Hold (C2.3) | a hold placed, applied, cancelled or dropped |
+| `roster` | a Device (C6.5) | pairing, approval, revocation |
+
+- `seq` is an integer from 1 that only increases. Compaction (C2.5) leaves gaps.
+- Dashboard data, health and counts are never in the log. They travel as stream frames (C2.4) and in the sync response.
+
+### 2.2 Chat messages (§7)
+
+| Field | Type | Null | Rule |
+|---|---|---|---|
+| `chat_id` | string | no | `chat:<session>` |
+| `message_id` | string | no | the device's UUID for John's; for the gateway's, `m-` and the seq of the message's first event, which never changes |
+| `seq`, `rev` | int | no | as for items |
+| `from` | string | no | `agent`, `john`, `other` (the muted line, §7.5) |
+| `via` | string | yes | John's: `app`, `ha`, `discord`, `pane`; other: `pane` ("You, in the pane: …"), `session` ("Another session sent a message") |
+| `device_id` | string | yes | John's from the app |
+| `at` | timestamp | no | |
+| `text` | string | yes | `null` when withheld |
+| `format` | string | no | `markdown`, `plain`, `pane` |
+| `ask` | string | yes | the question the agent's message ends with, shown bold; `null` when withheld |
+| `binding` | string | yes | its discussion id |
+| `divider` | string | yes | `restarted` ("Session restarted 14:40: new conversation"), `fresh-context` ("Fresh context 14:40"), `binding-lost` (D2); the message then has no text |
+| `after_other_input` | bool | no | |
+| `delivery` | Delivery | yes | John's messages only |
+| `withheld` | bool | no | |
+
+**Delivery** (§7.6): `state`, `wait`, `line`, `hold_id`, `due_at`, `saved_at`, `sent_at`, `replied_at`, `resend` (bool: Send again offered). `line` is the text shown under the message, from C11.4.
+
+| `state` | From R2's turn row (C8.4) |
+|---|---|
+| `in_hold` | the gateway's hold, before the submit |
+| `saved` | `received`, no wait recorded or under 60 s old |
+| `waiting` | `received` with `wait` set, 60 s or older |
+| `not_picked_up` | `received`, older than 2 minutes, `wait_at` null or 2 minutes old |
+| `sending` | `submitting` |
+| `sent` | `waiting` |
+| `replied` | `ready` or `done` |
+| `held_unsent` | `held` with `hold` `not-sent`; `resend` true |
+| `held_uncertain` | `held` with `hold` `uncertain` |
+| `held_no_reply` | `held` with `hold` `no-reply` |
+| `session_stopped` | the catalog shows the session stopped; the line says whether it was sent |
+| `refused` | the gateway refused it after acceptance |
+| `cancelled` | undone; the app puts the text back in the composer |
+
+The conductor route (§7.4 step 6) has no turn row: its messages go `in_hold`, `sending`, `sent` ("Sent; no reply matched yet") and `replied`.
+
+### 2.3 Holds (§6.6)
+
+A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (the ids of a batch, else `null`), `state` (`held`, `applied`, `cancelled`, `dropped`), `due_at`, `reason` (a Reason when dropped: `Not sent: already answered in the pane (B)`, `Not sent: gateway restarted`).
+
+`op` is one of `answer`, `reply`, `more`, `drop`, `read`, `unread`, `read-batch`, `message`, `resend`, `done`, `digest`, `undo-decision`.
+
+### 2.4 Sync and the stream (CC-14, CC-15)
+
+**`GET /v1/sync?after=<seq>&limit=<n>&audit_after=<n>&build=<commit or dev>&profile_expires=<timestamp>`**
+
+- `after`: the device's cursor, 0 at first. `limit`: 1 to 500, default 500. `audit_after`: the last audit seq the device verified, 0 at first.
+- `build`: the commit embedded in the app (C9.4), or `dev`. `profile_expires`: the embedded profile's expiry, left out in the Simulator.
+- The device repeats the call until `next` equals `head`: on every open, on every return to the foreground, on reconnection and on pull to refresh. An Open link syncs first, then finds its item by `tag`.
+
+```json
+{
+  "events": [],
+  "next": 1042, "head": 1042, "more": false,
+  "audit": {"records": [{"seq": 905, "body_sha256": "b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6",
+                         "hash": "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b",
+                         "op": "answer", "device_id": "7c1e2b9a40d3",
+                         "answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "message_id": null}],
+            "head": 905, "more": false},
+  "roster": [],
+  "counts": {"unread": 44, "blocking": 12, "rest": 32, "badge": 9, "check": 1, "unreachable": {"clio": 11}},
+  "health": {},
+  "server_time": "2026-11-07T22:20:05.311Z"
+}
+```
+
+- `next` is the seq of the last event returned, or `after` when none is. `head` is the highest seq at the time of the read.
+- `audit.records` holds at most 1,000 summaries after `audit_after`. The device checks each link by C4.5's formula from its stored hash, and checks each `answer_id` and `message_id` attributed to it against its own journal (§12.9). A break or a stranger raises the device's own alarm.
+- `roster` lists every device, so the device can alarm on one it did not see approved (§13.3). `health` is C10.1.
+
+**`GET /v1/stream?after=<seq>`** returns `text/event-stream` while the app is in front:
+
+```
+id: 1043
+event: item
+data: {"seq":1043,"at":"2026-11-07T22:10:02.000Z","type":"item","data":{"id":"qna:7d0e4b1c9a2f"}}
+
+event: counts
+data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"clio":11}}
+
+: keepalive 2026-11-07T22:10:17.000Z
+
+```
+
+- The `item` frame's `data` is abbreviated above; a real one carries the whole event.
+- It first replays the events after `after`, then goes live.
+- Log events carry `id:` (their seq) and `event:` (their type), and `data:` holds the whole event as compact JSON on one line.
+- `health`, `counts` and, from slice 4, `fleet` frames carry no `id:`.
+- A comment line every 15 s.
+- The cursor travels in the query, so it is signed; `Last-Event-ID` is ignored.
+- A dropped stream reconnects after 1, 2, 4, 8, 16, then every 30 s, and syncs before it reopens. The delay resets after a stream that lived 60 s.
+- The gateway closes a revoked device's streams at once.
+
+**CC-16. Presence.** SSE carries nothing from the app, so the app reports presence by `POST /v1/presence`: `{"foreground": true, "touched_at": "<timestamp>"}` on a touch, at most once every 10 s, and `{"foreground": false, "touched_at": null}` when it leaves the foreground. A device counts as present while it is in front and its last touch is under 60 s old; an iPad left open without a touch does not count (§9.2).
+
+### 2.5 Too old, and authority (§12.6)
+
+- Events older than 30 days are compacted, except the latest event of every item not yet closed.
+- A cursor older than the oldest event kept gets **410** `resync`, with `args.oldest` and `args.head`, from `/v1/sync` and from `/v1/stream` before the stream starts.
+- The device then reads `GET /v1/items?state=open` and `GET /v1/history?since=<30 days ago>`, replaces its cache, and resumes `/v1/sync` from the `head` the open-items response carries. That `head` is read in the same transaction as the items, so nothing falls between.
+- The gateway's store decides every state. The device marks only "sending", and the next event replaces the mark.
+
+### 2.6 Counts (§5.3, §9.8; CC-43)
+
+| Field | Counts |
+|---|---|
+| `unread` | every row in the unread stream, both runs, items on unreachable hosts included: the title's number |
+| `blocking`, `rest` | each run's rows |
+| `badge` | open blocking items and open time-sensitive items in the unread stream, on reachable hosts only |
+| `check` | items in state `uncertain`: "1 to check" |
+| `unreachable` | `{host: rows}` for each unreachable host: "Inbox 44 · 11 on clio" |
+
+## 3. The calls (§12.5)
+
+### 3.1 Common rules
+
+- **Signing.** Every request from the app is signed (C4), reads and the stream included. `/v1/ha/*` carry Home Assistant's secret instead (C7.3).
+- **Order of checks.** The gateway applies §12.7's order and stops at the first failure.
+- **Caps** before authentication (§12.7 check 0): headers 8 KiB; bodies 64 KiB from the app, 8 KiB from Home Assistant, 4 KiB for pairing; requests per source address rate-limited.
+- **Holds** (CC-17). Every held write (C3.3, C3.4) carries `hold_ms`, an integer from 0 to 10,000 (the 0-to-5 s setting, doubled while VoiceOver runs), and answers **202** with:
+
+  ```json
+  {"hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "due_at": "2026-11-07T22:20:08.123Z",
+   "op": "answer", "target": "qna:2b3b5c56de32",
+   "answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "message_id": null, "replayed": false}
+  ```
+
+  - A hold of 0 takes effect at once, and its id still comes back.
+  - Only the device that placed a hold can cancel it; to any other, it is unknown.
+  - Holds are persisted with their due times. A gateway restart drops every hold still pending, as `dropped` with `Not sent: gateway restarted`, and the item returns to the stream (UX-16).
+  - If the item resolves during the hold, the hold is dropped, and the receipt and the strip say why (§6.8).
+- **Idempotency** (§4.9; CC-18).
+  - `answer_id`, `message_id` and `resend_id` are keyed by device and id.
+  - Only an *accepted* request (202) binds an id. A refusal before acceptance (any 4xx) binds nothing, so the app may correct the request and send it again under the same id, as it must after `confirm_control` or `confirm_command`.
+  - Once bound, a request with the same id and the same binding tuple replays: 202, the current receipt, and `"replayed": true`. The same id with a different tuple gets **422** `idempotency_mismatch`.
+  - The binding tuples are: for an answer, item id, `choice`, `condition`, `display_digest` and `path`; for a message, chat id and `text`; for a reply, item id, `text` and `display_digest`; for a resend, chat id and the original `message_id`.
+  - Every transmission is signed afresh, with a new `nonce` and `created`, even when it repeats a body.
+- **One answer wins** (§4.9). A different answer to an item already claimed, held or decided gets **409** `already_answered` with:
+
+  ```json
+  {"error": {"code": "already_answered", "reason": "Already answered on Discord: 2.", "args": {"key": "2"}, "retry_after_s": null},
+   "winner": {"by": "discord", "device_id": null, "via": null, "choice": "2", "at": "2026-11-07T22:19:58.000Z"}}
+  ```
+
+  `winner.by` takes Answer's `by` values (C1.2). The gateway reads it from the router's `reply` prefix (C8.1), from DECISIONS.md, or from its own store.
+
+| Call | Key | Held | Success |
+|---|---|---|---|
+| `POST /v1/pair` | `pair:` key, or `<device>.sig` to rekey | no | 202, C6 |
+| `POST /v1/devices/{device_id}/approve` | roster | no | 200 |
+| `POST /v1/devices/{device_id}/revoke` | roster | no | 200 |
+| `POST /v1/breaker/reset` | roster | no | 200 |
+| `GET /v1/sync` | sig | | 200, C2.4 |
+| `GET /v1/stream` | sig | | 200 SSE, C2.4 |
+| `POST /v1/presence` (CC-16) | sig | no | 204 |
+| `GET /v1/items?state=open` | sig | | 200 |
+| `GET /v1/items?ids=` | sig | | 200 |
+| `GET /v1/items/{item_id}` | sig | | 200 |
+| `GET /v1/history` | sig | | 200 |
+| `POST /v1/items/{item_id}/answer` | sig | yes | 202 |
+| `DELETE /v1/holds/{hold_id}` | sig | | 200 |
+| `POST /v1/items/{item_id}/reply` | sig | yes | 202 |
+| `POST /v1/items/{item_id}/more` | sig | yes | 202 |
+| `POST /v1/items/{item_id}/drop` | sig | yes | 202 |
+| `POST /v1/items/{item_id}/chat` | sig | no | 200 |
+| `POST /v1/items/{item_id}/read` | sig | yes | 202 |
+| `POST /v1/items/read` | sig | yes | 202 |
+| `POST /v1/chats` | sig | no | 200 |
+| `GET /v1/chats/{chat_id}/messages` (CC-21) | sig | | 200 |
+| `POST /v1/chats/{chat_id}/messages` | sig | yes | 202 |
+| `POST /v1/chats/{chat_id}/messages/{message_id}/resend` | sig | yes | 202 |
+| `POST /v1/chats/{chat_id}/done` | sig | yes | 202 |
+| `POST /v1/stewards/{name}/digest` | sig | yes | 202 |
+| `POST /v1/decisions/{steward}/{decision}/undo` | sig | yes | 202 |
+| `GET /v1/router` | sig | | 200 |
+| `POST /v1/router/approve` | sig | no | 200 |
+| `GET /v1/builds` | sig | | 200 |
+| `POST /v1/builds/approve` | sig | no | 200 |
+| `POST /v1/refresh` | sig | no | 202 |
+| `GET /v1/fleet` (CC-22) | sig | | 200 |
+| `GET /v1/sessions/{session_id}/pane` | sig | | 200 |
+| `POST /v1/ha/answer` | HA secret | no | 202, C7.3 |
+| `POST /v1/ha/report` | HA secret | no | 200, C7.4 |
+
+### 3.2 Reads
+
+- **`GET /v1/items?state=open`** returns `{"items": [Item], "head": <seq>}`: snapshots, text withheld for Positron items, `context` `null`.
+- **`GET /v1/items?ids=<id>,<id>`**, at most 50 ids, returns `{"items": [Item]}` with the text set (`withheld: false`) and `context` `null`: the rows on screen (§13.13).
+- **`GET /v1/items/{item_id}`** returns `{"item": Item}`, whole, context included. 404 `not_found`.
+- **`GET /v1/history?since=<timestamp>&q=<text>&limit=<n>&cursor=<opaque>`** returns `{"items": [Item], "next_cursor": <string or null>, "head": <seq>}`, newest `reason.at` first, `limit` 1 to 200 (default 100). `q` searches on hera, Positron text included, and the results are withheld snapshots like any other.
+- **`GET /v1/chats/{chat_id}/messages?before=<seq>&limit=<n>`** (CC-21) returns `{"messages": [ChatMessage], "more": <bool>}`, newest first, `limit` 1 to 200, with the text set. It is the only source of a Positron chat's messages, and the app's way to refill a chat after a resync.
+- **`GET /v1/sessions/{session_id}/pane`** returns `{"session_id", "text", "captured_at", "lines"}`. The pane is masked, read-only, and refreshed by the app every 2 s while shown (§6.9). Errors: 404 `not_found`; 503 `host_unreachable`; 429 `rate_limited`, since reads are paced to one a second per device.
+- **`GET /v1/fleet`** (CC-22). In slice 1 it returns `{"fleet_rev", "at", "conductors": [Conductor]}`, which is how the app finds the director and the stewards to chat with (§7.8). A Conductor is `{"name", "role" ("director" or "steward"), "session_id", "title", "host", "topic", "text_version", "answers_enabled", "running", "chat_id"}`. Slice 4 adds `hosts`, `sessions` and `topics`, and `fleet` stream frames, in its own contract.
+- **`GET /v1/router`** returns:
+
+  ```json
+  {"approved": {"commit": "<40 hex>", "approved_at": "<timestamp>", "approved_by": "terminal"},
+   "head": "<40 hex>",
+   "commits": [{"commit": "<40 hex>", "subject": "fix(discord): route contextual prose questions into source discussions", "at": "<timestamp>"}],
+   "files": [{"path": "director/direct_threads.py", "approved_sha256": "<64 hex>", "head_sha256": "<64 hex>", "diff": "<unified diff>", "diff_truncated": false}],
+   "drift": {"files": false, "stores": false}}
+  ```
+
+  `files` covers the six vendored modules of §12.1. Each diff is capped at 256 KiB.
+- **`GET /v1/builds`** returns `{"approved": {…}, "head": "<40 hex>", "commits": […], "diff": "<unified diff>", "diff_truncated": <bool>}`: the app repository since the last approved commit (§14.3).
+
+### 3.3 Answers and item writes
+
+**`POST /v1/items/{item_id}/answer`** (§12.4 A, §12.7). The body below is the one signed in vector S1:
+
+```json
+{"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "choice": "1", "condition": null,
+ "display_digest": "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a",
+ "given_at": "2026-11-07T22:20:05.123Z", "hold_ms": 3000, "outbox": false, "path": "screen"}
+```
+
+- `choice` is an enabled option's key.
+- `condition` is only for a steward question: one line of at most 300 characters, which may only narrow the option. Anywhere else it must be `null` (422 `condition_not_allowed`).
+- `path` is `screen` (the item screen, or an answer bar pinned in a chat), `swipe` or `keyboard`. A risky or protected item refuses `swipe` (422 `risky_path`).
+- `outbox` is `true` when the answer waited offline (§9.5). A risky or protected item refuses `outbox: true` (422 `risky_outbox`).
+- `given_at` feeds the strip ("Sending A, given 14:02 offline") and the audit.
+- The 202 body is C3.1's, with `receipt` (C1.2) added; `receipt.state` is the `state` of §12.5's `{answer_id, state, hold_id}`.
+- Refusals: §12.7 checks 1 to 8, as `item_changed`, `labels_differ`, `steward_not_ready`, `needs_pane`, `not_answerable`, `invalid_choice`, `choice_needs_pane`, `host_unreachable`, `already_answered`, `idempotency_mismatch`, `writes_disabled`, `breaker_tripped`, `router_drift`, `target_paused` and `device_rate`. Check 9, the owner's, runs after the hold, and its outcome arrives as the receipt (C11.2), never as an HTTP error.
+
+**CC-19.** A steward's answer with a condition travels on the answer call, as `choice` and `condition`, because it is an answer and takes the answer path's checks; it resolves the overlap in §12.5 between the answer call's `condition?` and the reply call's `choice`. The reply call therefore takes no `choice`.
+
+**`POST /v1/items/{item_id}/reply`** takes `{"message_id", "text", "display_digest", "hold_ms"}` and answers 202 with `message_id`.
+- Free text, at most 4,000 characters (CC-24), for a form with a text path: R6's menus from slice 3, R5's prose from slice 2.
+- In slice 1 no item has one, so every reply gets 422 `not_answerable` ("Needs the pane for now").
+- Text in a steward's answer grammar is refused, 422 `use_answer_bar`.
+
+**`POST /v1/items/{item_id}/more`** takes `{"hold_ms"}`. It applies to steward questions only, before S2 and S3 too, since `more` answers nothing (§6.4). The gateway types `<q-id> more`, and the reply lands in the steward's chat.
+
+**`POST /v1/items/{item_id}/drop`** takes `{"display_digest", "confirmed": true, "hold_ms"}`. It applies to steward questions whose steward has read S2 and S3. Without `confirmed: true` it gets 422 `needs_confirmation`. The gateway types `<q-id> drop`.
+
+**`POST /v1/items/{item_id}/chat`** takes `{}` and returns `{"chat_id": "chat:<session>", "created": <bool>}`. In slice 1 it types nothing, so it is not held. A steward question opens its steward's chat; an item whose session has a discussion binding opens that session's chat; anything else gets 422 `chat_unavailable`. From slice 3, where Chat must type into a menu (R6, R8), it becomes a held write.
+
+**`POST /v1/items/{item_id}/read`** takes `{"read": true, "reason": "read", "hold_ms"}`, with `reason` either `read` or `noise` (Not a question, §6.10), or `{"read": false, "reason": null, "hold_ms"}` to mark an item unread from the history. A `chat:` item gets 422 `use_done`.
+
+**`POST /v1/items/read`** takes `{"ids": [<id>], "hold_ms"}`: at most 200 notices in one operation, with one hold and one undo (UX-11). A non-notice in the list refuses the whole call, 422 `notices_only`.
+
+**`DELETE /v1/holds/{hold_id}`** returns 200 `{"hold_id", "state": "cancelled", "op", "target"}`. Once the hold has taken effect it gets 409 `hold_applied`; an unknown hold, or another device's, gets 404 `hold_not_found`.
+
+### 3.4 Chats, stewards and decisions
+
+- **`POST /v1/chats`** takes `{"session": "<agent-deck session id>"}`, the design's name for the field, and returns `{"chat_id", "created"}`. In slice 1 only conductors and stewards are accepted, through the conductor route (§7.8); other sessions get 422 `chat_unavailable` until slice 4.
+- **`POST /v1/chats/{chat_id}/messages`** takes:
+
+  ```json
+  {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "text": "Append speed most, size least. Keep it greppable.",
+   "as_command": false, "confirm": null, "hold_ms": 3000}
+  ```
+
+  - `text` has 1 to 4,000 characters (CC-24).
+  - A chat whose `chat.route` is `pane` takes no text: 422 `needs_pane`. The text goes to `chat.binding` (route `discussion`) or to the conductor (route `conductor`).
+  - Text that starts with `!` or `/` to a Claude session needs `as_command: true`, else 422 `confirm_command` (§7.4).
+  - To a steward, text in its answer grammar gets 422 `use_answer_bar`. A control (C8.6) gets 422 `confirm_control`, with `args.control` and `args.effect`, unless `confirm` names that control.
+  - The 202 body is C3.1's, with `message_id`.
+  - After the hold the gateway submits the text by R2 (C8.4), or sends it by the conductor route.
+- **`POST /v1/chats/{chat_id}/messages/{message_id}/resend`** takes `{"resend_id", "hold_ms"}` (CC-20). `resend_id` is a new UUID from the device; it becomes the new turn's message id, so the turn's event id stays unique.
+  - Allowed only while the message's delivery offers `resend`; otherwise 409 `resend_unavailable`.
+  - Send again binds the session's current conversation, which is R5's (slice 2). In slice 1 it gets 422 `resend_needs_pane`.
+- **`POST /v1/chats/{chat_id}/done`** takes `{"hold_ms"}`. It types nothing into the session (§7.3).
+- **`POST /v1/stewards/{name}/digest`** takes `{"hold_ms"}`. The gateway types `digest`, and the digest lands in the steward's chat. An unknown name gets 404 `not_a_steward`.
+- **`POST /v1/decisions/{steward}/{decision}/undo`** takes `{"confirmed": true, "hold_ms"}`. The gateway types `D-<n> undo`. An unknown decision gets 404 `unknown_decision`.
+
+### 3.5 Approvals and refresh
+
+- **`POST /v1/router/approve`** takes `{"commit"}`, a commit `GET /v1/router` listed, and returns `{"commit", "approved_at", "audit_seq"}`. Errors: 422 `unknown_commit`, 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5).
+- **`POST /v1/builds/approve`** has the same shape, for the app repository (§14.3).
+- **`POST /v1/refresh`** takes `{"profile_expires_at"}` and returns 202 `{"request_id", "requested_at"}`. The app sends it while hera's LAN address answers and 3 days or fewer remain. The gateway refuses (CC-23):
+  - a request that came through the WireGuard listener, 409 `not_home`, since a refresh needs the home Wi-Fi;
+  - a second request from one device within 6 hours, 429 `refresh_too_soon`;
+  - a request while one runs, 409 `refresh_running`.
+
+  The rest is C9.
+
+### 3.6 Devices
+
+- **`POST /v1/devices/{device_id}/approve`** takes `{}` and returns `{"device": Device}`. A device not pending gets 409 `not_pending`.
+- **`POST /v1/devices/{device_id}/revoke`** takes `{"confirmed": true}` and returns `{"device": Device}`. A device revokes only *another* one (403 `self_revoke`); the terminal revokes any. Revocation voids the device's outbox and, for the iPhone, every unused nonce (§13.8).
+- **`POST /v1/breaker/reset`** takes `{}` and returns `{"breaker": {"tripped": false, "since": null, "cause": null}}`. 409 `breaker_not_tripped`. The kill switch is never cleared from a device (§13.10).
+- **`POST /v1/presence`**: C2.4.
+
+## 4. Request signatures (§13.4, §12.7 checks 1 and 2; CC-25)
+
+### 4.1 Headers
+
+Every app request carries exactly these three headers, in exactly these forms:
+
+```
+Content-Digest: sha-256=:<base64 of SHA-256 of the body bytes>:
+Signature-Input: inbox=("@method" "@path" "@query" "content-digest");created=<unix seconds>;keyid="<key id>";nonce="<nonce>"
+Signature: inbox=:<base64 of the 64-byte signature>:
+```
+
+- **The label** is `inbox`, and each header holds that one member.
+- **The covered components** are fixed, in this order: `@method`, `@path`, `@query`, `content-digest`.
+- **CC-25.** `@query` is covered beside `@path`, so that `after=`, `ids=` and `q=` are signed too; the design's "the path" is read as the request target.
+- **The parameters** are fixed, in this order: `created`, `keyid`, `nonce`. No `alg` and no `expires`.
+- **The algorithm** is `ecdsa-p256-sha256` (RFC 9421 §3.3.4): ECDSA on P-256 over the SHA-256 of the signature base, encoded as `r ‖ s`, each 32 bytes big-endian. That is raw, not DER: CryptoKit's `ECDSASignature.rawRepresentation`; in Python, convert from DER with `decode_dss_signature`.
+- **Base64** in `Content-Digest` and `Signature` is standard base64 with padding (RFC 8941 byte sequences). The nonce and key bytes in ids are base64url without padding.
+- **A request with no body** (every GET, every DELETE) carries the digest of zero bytes: `sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:`.
+- **The gateway matches the headers strictly**, so that neither side needs a general structured-field parser:
+
+  ```
+  ^inbox=\("@method" "@path" "@query" "content-digest"\);created=([0-9]{10});keyid="([A-Za-z0-9._:-]{1,120})";nonce="([A-Za-z0-9_-]{22})"$
+  ^inbox=:([A-Za-z0-9+/]{86}==):$
+  ^sha-256=:([A-Za-z0-9+/]{43}=):$
+  ```
+
+### 4.2 The signature base
+
+These lines, joined by LF, with no LF after the last:
+
+```
+"@method": <METHOD>
+"@path": <the raw path, percent-encoding as sent>
+"@query": <"?" plus the raw query as sent, or "?" alone when there is none>
+"content-digest": <the Content-Digest header's value>
+"@signature-params": <the Signature-Input value after "inbox=", byte for byte>
+```
+
+- The gateway builds the base from the raw request target (`request.rel_url.raw_path` and `raw_query_string` in aiohttp), never from decoded values.
+- The app builds its URL with `URLComponents.percentEncodedPath` and `percentEncodedQuery` set from exactly the strings it signed.
+- Query values percent-encode every byte outside `A–Z a–z 0–9 - . _ ~ : ,`, a space as `%20`, never `+`.
+- Vector S1 in C12 is a whole request, from body to signature, that both sides must reproduce, except the signature itself, which is randomized; both must verify the one given.
+
+### 4.3 Verification (§12.7 checks 0 to 2)
+
+The gateway, in this order: caps and per-address rate; header grammar (C4.1); `created` within ±60 s of its clock; the key id names a key of an enrolled device in a state that allows the call; recompute `Content-Digest` over the raw body bytes and compare; verify the signature over the base; check `(keyid, nonce)` against the nonce cache and insert it; only then parse the body.
+
+- The nonce cache keeps entries 10 minutes and takes them only after verification, so unsigned junk cannot fill it.
+- The device makes a new 128-bit nonce for every transmission, retries included.
+
+### 4.4 The keys (§13.3; CC-26)
+
+| Key | Made | Access | Signs |
+|---|---|---|---|
+| `sig` | at first launch, and afresh at each new pairing (CC-31); in the Secure Enclave, P-256, in the default keychain access group, so it survives each reinstall | `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometric condition | every request except the three below |
+| `roster` | the same; also afresh at a rekey (C6.4) | `.biometryCurrentSet`, evaluated afresh each time (no reuse window) | `POST /v1/devices/{id}/approve`, `POST /v1/devices/{id}/revoke`, `POST /v1/breaker/reset` |
+
+- **CC-26.** Each call accepts exactly one key type. A roster call signed with `sig` gets 403 `roster_required`; any other call signed with `roster` gets 403 `sig_required`.
+- `POST /v1/pair` is signed with the new `sig` key under the key id `pair:<sig key>`: the 65-byte uncompressed point, base64url without padding, 87 characters. The gateway can verify it before parsing the body, then requires the body's `sig_key` to equal it. A rekey (C6.4) is signed `<device>.sig`.
+- A pending device may sign only `GET /v1/sync`, which answers 403 `device_pending` until it is active (C6.3). A revoked device gets 403 `device_revoked` on everything.
+
+### 4.5 The audit chain the device verifies (§12.9; CC-28)
+
+- `hash_0` is 32 zero bytes. Each record's `hash_n = SHA-256(hash_(n−1) ‖ body_sha256_n)`, over the raw 32-byte values, written as lowercase hex.
+- `body_sha256` is the SHA-256 of the record body's canonical JSON (C5.2). The body itself stays on hera.
+- Vector A1 in C12 is two links.
+
+### 4.6 Development and production (§13.3, §18; CC-32)
+
+| | Development gateway | Production gateway |
+|---|---|---|
+| Pairing factor | none | hera's factor (Touch ID or Watch approval through LocalAuthentication, or a YubiKey touch) |
+| `key_storage: "software"` in the pairing body | accepted | 403 `software_key_refused` |
+| `platform: "simulator"` | accepted | 403 `simulator_refused` |
+| QR `env` | `dev` | `prod` |
+| Store, roster, certificate, tag key, port | its own, 7444 | its own, 7443 |
+| Sessions | fixture sessions on a dedicated tmux socket and a copy of the router's store | the live fleet |
+
+- The app built for the Simulator refuses a QR code with `env=prod`, and a device build refuses `env=dev`.
+- Without attestation, production cannot tell a software key from a Secure Enclave key; these refusals stop honest mistakes, and the factor and the comparison code stop the rest (§13.3).
+
+## 5. The display digest (§4.9, §13.5; CC-27)
+
+### 5.1 What it covers
+
+The digest is the SHA-256, as 64 lowercase hex, of the canonical JSON (C5.2) of the object below. Every key is always present.
+
+```json
+{
+  "v": 1,
+  "id": "<item id>",
+  "kind": "poll | yesno | chat | notice",
+  "ask": "<item.ask, or null>",
+  "options": [{"key": "<key>", "label": "<label as shown>"}],
+  "command": {"text": "<command.text>", "warning": "<command.warning, or null>"},
+  "asker": {"session_id": "<or null>", "title": "<as shown, or null>", "host": "<host>"},
+  "router": {"row_id": "<12 hex>", "question_index": 0, "fingerprint": "<64 hex>"},
+  "binding": "<discussion id, or null>"
+}
+```
+
+| Key | Value |
+|---|---|
+| `v` | 1. A change to the object's composition bumps it, and both sides change together |
+| `options` | every option shown, enabled or not, in display order; `[]` when none |
+| `command` | `null` unless the item is a permission dialog |
+| `router` | `null` unless the item is a router card; then the current step's row, its `question_index`, and the row's `fingerprint` |
+| `binding` | `chat.binding` for a chat, else `null` |
+
+- A steward question is bound by its id, which holds the q-id.
+- Recommendation marks and option descriptions are left out, as §4.9 lists only keys and labels.
+- The gateway computes it from the item as it stands, after the sanitizer; the app computes it from what it rendered.
+- A notification's nonce records the digest at the time of the send (C7.5).
+- The app should check, in debug builds, that its digest equals the item's `display_digest`.
+
+### 5.2 Canonical JSON (RFC 8785, restricted)
+
+1. **Values.** Objects, arrays, strings, integers within ±(2^53 − 1), `true`, `false` and `null`; nothing else, and no floating-point number.
+2. **Objects.** Members sorted by key in ascending order of the keys' UTF-8 bytes. Keys are ASCII, so that order is RFC 8785's UTF-16 order. No duplicate keys.
+3. **No whitespace** outside strings.
+4. **Strings.** Escape `"` as `\"` and `\` as `\\`; U+0008 as `\b`, U+0009 as `\t`, U+000A as `\n`, U+000C as `\f`, U+000D as `\r`; every other code point from U+0000 to U+001F as `\u00xx` in lowercase hex. Write every other code point literally in UTF-8: `/`, U+007F, U+2028 and everything beyond ASCII.
+5. **No normalization.** Strings are hashed exactly as served. Swift takes the bytes from `String.unicodeScalars` or `.utf8`, and never from a normalized form.
+6. **Integers** in shortest decimal: `-` for a negative, no `+`, no leading zeros, `0` and never `-0`.
+7. **The output** is the UTF-8 bytes, and the digest is their SHA-256.
+
+- **Python**: `json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")`, after asserting that no value is a float. It meets rules 2 to 7 for these documents.
+- **Swift**: a small hand-written serializer over a JSON value enum, about 50 lines. Never `JSONEncoder` or `JSONSerialization`, whose key order and escaping are not this.
+- Both are checked against vectors D1 to D3 in C12, which an independent Swift implementation and Python reproduced on 2026-11-07.
+
+## 6. Pairing (§13.3; CC-29 to CC-31)
+
+### 6.1 The QR code
+
+`agent-inbox pair --name iPhone`, after hera's factor, prints a QR code that encodes this URL (CC-29):
+
+```
+agentinbox://pair?v=1&env=prod&gw=hera&code=<22>&lan=<ipv4>:<port>&wg=<ipv4>:<port>&pin=<64 hex>&exp=<unix seconds>
+```
+
+| Field | Meaning |
+|---|---|
+| `v` | 1 |
+| `env` | `prod` or `dev` (C4.6) |
+| `gw` | the gateway's name, shown on the phone |
+| `code` | the one-time code: 128 random bits, base64url without padding. Valid 5 minutes and consumed on first use; the gateway keeps only its SHA-256 |
+| `lan`, `wg` | the two listeners; the app tries `lan` first |
+| `pin` | the leaf certificate's SPKI SHA-256, hex (CC-2) |
+| `exp` | the code's expiry, Unix seconds |
+
+Because the code is a URL, the Camera app can open the app with it. The app's own scanner reads the same string.
+
+### 6.2 `POST /v1/pair`
+
+The app asks for the Local Network permission before this call, in the foreground (§13.1). It pairs only with keys never enrolled before: the two made at first launch for its first pairing, and fresh ones, replacing the old, for any later pairing, so that a revoked key never returns (CC-31). The request is signed with the new `sig` under `keyid="pair:<sig_key>"`, and the TLS connection is pinned to `pin`.
+
+```json
+{"code": "day6-mTEWr8OgGabwfPAjg", "name": "iPhone", "platform": "ios", "model": "iPhone17,1", "os": "26.2",
+ "key_storage": "secure-enclave",
+ "sig_key": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+ "roster_key": "BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E",
+ "build": {"commit": "<40 hex or dev>", "profile_expires_at": "<timestamp or null>"},
+ "rekey": null}
+```
+
+- `platform` is `ios`, `ipados` or `simulator`. `sig_key` and `roster_key` are uncompressed P-256 points, base64url without padding.
+- Success is 202:
+
+  ```json
+  {"device_id": "7c1e2b9a40d3", "state": "pending", "awaiting": ["terminal"], "comparison_code": "239620", "gateway": "hera", "env": "prod"}
+  ```
+
+- Errors: 401 `pair_code_invalid` (one code for unknown, used and expired); 403 `software_key_refused`, `simulator_refused`; 409 `key_reused` (a key already registered to any device, revoked ones included); 422 `malformed_key` (not a point on P-256).
+
+### 6.3 The comparison code (CC-30)
+
+```
+input = "agent-inbox pair v1" LF code LF sig_key LF roster_key LF pin      (UTF-8; the exact strings above)
+h     = SHA-256(input)
+code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000, as six digits with leading zeros
+```
+
+- The app computes the code itself and compares it with `comparison_code`; on a difference it stops with "Pairing failed: codes differ".
+- It shows `Confirm on hera: 239 620`. The terminal shows the same code and asks John to confirm the match. That confirmation takes hera's factor again (CC-31), so no process that can type into John's terminal or read its QR code can enrol a key of its own.
+- Until then the device is `pending`. The app polls `GET /v1/sync` every 2 s, which answers 403 `device_pending` with `args.awaiting`. It succeeds once the device is active.
+- A pending device not confirmed within 10 minutes of its POST is dropped.
+- Vector P1 in C12 has every input and the result, 239620.
+
+### 6.4 A second device, and a rekey
+
+- **A second device** awaits `["terminal", "device"]`: after the terminal, an enrolled device must approve it with `roster` (`POST /v1/devices/{id}/approve`, C3.6).
+- **A rekey** after a Face ID change (§13.3) starts with `agent-inbox pair --rekey <device>` at hera, with the factor and a QR code. The device posts `POST /v1/pair` signed `<device>.sig`, with `rekey` set to its own id, `sig_key` its enrolled key, and `roster_key` the new one. The comparison code covers the new key, and the terminal confirms it as before.
+
+### 6.5 The Device object (roster)
+
+| Field | Type | Values |
+|---|---|---|
+| `device_id`, `name` | string | |
+| `platform` | string | `ios`, `ipados`, `simulator` |
+| `key_storage` | string | `secure-enclave`, `software` |
+| `state` | string | `pending`, `active`, `revoked` |
+| `awaiting` | [string] | `terminal`, `device`; `[]` once active |
+| `paired_at`, `revoked_at` | timestamp | |
+| `approved_by` | string | `terminal`, or `device:<id>` |
+| `sig_key_sha256`, `roster_key_sha256` | string | SHA-256 of each key's 65 bytes, hex |
+| `build` | object | `{"commit", "profile_expires_at"}` as the device last reported it, or `null` |
+
+## 7. Home Assistant (§9, §14.1, §14.2; slice 2, contracted now)
+
+### 7.1 Tag, group and link (§4.9, §9.6; CC-33)
+
+- `tag` is HMAC-SHA256(tag key, UTF-8(item id)), its first 16 hex characters.
+- `group` is HMAC-SHA256(tag key, UTF-8(`"group:"` + session id)), its first 16 hex characters. Every health notice uses the literal group `health`.
+- The tag key is 32 random bytes in hera's login keychain (§18). The development gateway has its own.
+- The link is `agentinbox://item/<tag>`, or `agentinbox://stream` for a summary. The app syncs, then finds the item whose `tag` matches. An unknown tag opens the stream.
+
+### 7.2 The webhook the gateway posts (§14.1; CC-34)
+
+The URL is Home Assistant's local-only webhook, `…/api/webhook/<id>`, which accepts POST only; the address is a secret in hera's login keychain. The gateway posts one of two bodies.
+
+**Notify:**
+
+```json
+{
+  "v": 1, "op": "notify",
+  "title": "POLL · ares-pipeline · hera",
+  "body": "Write the migration for file (2) only, or both?\n★1 File (2) only · 2 Both files — one migration · 3 Neither: leave café as is\nNo deadline. The session waits.",
+  "level": "active",
+  "tag": "2805c8d5d9dfcc11",
+  "group": "5d792aa5e3315692",
+  "url": "agentinbox://item/2805c8d5d9dfcc11",
+  "action_data": {"tag": "2805c8d5d9dfcc11"},
+  "buttons": [
+    {"kind": "answer", "id": "AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxhg", "title": "1 File (2) only ★", "auth": false, "destructive": false, "placeholder": null, "uri": null},
+    {"kind": "answer", "id": "AINBOX:2805c8d5d9dfcc11:2:q2Lm0s8VbN4cX7zR1tY5wA", "title": "2", "auth": false, "destructive": false, "placeholder": null, "uri": null},
+    {"kind": "answer", "id": "AINBOX:2805c8d5d9dfcc11:3:Zp3kR8vT1yW6nB0dF4hJ2A", "title": "3", "auth": false, "destructive": false, "placeholder": null, "uri": null},
+    {"kind": "open", "id": null, "title": "Open", "auth": false, "destructive": false, "placeholder": null, "uri": "agentinbox://item/2805c8d5d9dfcc11"}
+  ]
+}
+```
+
+This is the routine poll of C1.7 (D1): a recommended option, so §9.3's order is the recommendation, the others in order, then Open. Labels 2 and 3 run past 20 characters, so their buttons carry the key alone and the body spells them out.
+
+**Clear:**
+
+```json
+{"v": 1, "op": "clear", "tag": "2805c8d5d9dfcc11"}
+```
+
+- **The gateway composes the text** (§9.3).
+  - The title is the row's: the kind label, `!` after it for a risky or protected item, the asker's title and the host (`YES/NO ! · ingest-worker-2 · andoria-08`).
+  - The body has up to four LF-separated lines: the ask; every option as `<key> <label>` joined by ` · `, with ★ before the recommended one; the default line; and a risky or protected item's action, whole.
+  - A button's title is its key and label when the label fits in 20 characters, else its key alone.
+  - Everything stays under 3 KB once serialized as Home Assistant's notify data; an item that would not fit gets Later and Open only, and nothing is ever truncated.
+  - A Positron item sends an empty title, the body `Positron item`, and Later and Open (§13.13).
+- **Button kinds:** `answer` (an option), `reply` (text input), `read` (Mark read), `done` (Done for now), `later` and `open`. The order and the flags follow §9.3's table.
+- **Later** carries an id with a fresh random nonce that is never stored, so that every identifier in every notification is unique, as Home Assistant advises. The answer automation drops it.
+- **Open** has no id and is sent as Home Assistant's `URI` action.
+
+**What the fixed script checks**, before it calls `notify.mobile_app_<iphone>`; anything else is refused, and the refusal is reported (C7.4):
+
+| Field | Rule |
+|---|---|
+| `v`, `op` | `1`; `notify` or `clear` |
+| `title` | 0 to 100 characters, none in `\x00-\x1f\x7f` |
+| `body` | 1 to 1,500 characters, none in `\x00-\x09\x0b-\x1f\x7f` (LF allowed) |
+| `level` | `passive`, `active` or `time-sensitive` |
+| `tag` | `^[0-9a-f]{16}$` |
+| `group` | `^(?:[0-9a-f]{16}\|health)$` |
+| `url`, and an `open` button's `uri` | `^agentinbox://(?:item/[0-9a-f]{16}\|stream)$` |
+| `action_data` | exactly `{"tag": <tag>}` |
+| `buttons` | 0 to 4 |
+| a button's `kind` | `answer`, `reply`, `read`, `done`, `later`, `open` |
+| a button's `id`, unless `open` | `^AINBOX:[0-9a-f]{16}:(?:[1-9][0-9]?\|[A-Z]\|reply\|read\|done\|later):[A-Za-z0-9_-]{22}$`, and its tag equals `tag` |
+| a button's `title` | 1 to 24 characters, none in `\x00-\x1f\x7f` |
+| `auth`, `destructive` | booleans; `placeholder` a string of up to 40 characters, or `null` |
+
+**How the script maps the body** onto the notify call:
+
+| Body | Notify call |
+|---|---|
+| `title` | `title`, left out when empty |
+| `body` | `message` |
+| `level` | `data.push.interruption-level`, and `data.push.sound`: `default` for `active` and `time-sensitive`, `none` for `passive` |
+| `tag`, `group`, `url`, `action_data` | `data.tag`, `data.group`, `data.url`, `data.action_data` |
+| an `answer`, `read`, `done` or `later` button | `{action: id, title, authenticationRequired: auth, destructive}` |
+| a `reply` button | the same, plus `behavior: textInput`, `textInputButtonTitle: Send`, `textInputPlaceholder: placeholder` |
+| an `open` button | `{action: URI, title: Open, uri}` |
+| `op: clear` | `message: clear_notification`, `data: {tag}` |
+
+### 7.3 The answer intake: `POST /v1/ha/answer` (§12.7 H0 to H6, §14.2; CC-35, CC-36)
+
+**In Home Assistant**, the automation triggers on `mobile_app_notification_action`. It keeps only events whose `action` matches the pattern without `later`:
+
+```
+^AINBOX:[0-9a-f]{16}:(?:[1-9][0-9]?|[A-Z]|reply|read|done):[A-Za-z0-9_-]{22}$
+```
+
+Then it calls `rest_command.agent_inbox_answer`. The call goes to `https://<hera's LAN address>:7443/v1/ha/answer`, with `verify_ssl` on against `ca.pem`, a 20 s timeout, and the header `X-Agent-Inbox-Secret: <the secret>` from Home Assistant's `secrets.yaml`. The body:
+
+```json
+{"v": 1, "action": "AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxhg", "reply_text": null,
+ "action_data": {"tag": "2805c8d5d9dfcc11"}, "user_id": "<the event context's user_id>",
+ "source_device_id": "<the event's sourceDeviceID, or null>", "source_device_name": "<the event's sourceDeviceName, or null>"}
+```
+
+- **The secret** is 32 random bytes, base64url, made at setup. The gateway keeps only its SHA-256 and compares in constant time.
+- **The source device fields** (CC-35). The gateway records `watch` only when `source_device_id` equals the Watch's id recorded at setup, and `iphone` otherwise. Home Assistant does not document these fields, so slice 2's tests settle what the event carries (§16.2).
+
+**At the gateway**, checks H0 to H6 run in order, then checks 3, 5, 7 and 9 with the iPhone as the device for rate limits. A risky or protected answer needs a nonce issued for a `destructive` and `auth` button. A reply's `reply_text` is required, non-empty after sanitizing, at most 4,000 characters, and refused in a steward's answer grammar. The answer is not held.
+
+| Outcome | Status | Body | Replacement notification sent by the gateway |
+|---|---|---|---|
+| accepted | 202 | `{"status": "accepted", "answer_id": "<uuid>", "notified": false}` | none if it ends `recorded`; otherwise the outcome's line, under the tag (C11.5) |
+| H1 secret | 401 `ha_secret` | `"notified": false` | none |
+| H2 source host | 403 `ha_source` | `"notified": false` | none |
+| H3 user | 403 `ha_user` | `"notified": false` | none |
+| H4 action unparsable | 400 `ha_action` | `"notified": false` | none |
+| H4 unknown tag | 404 `unknown_tag` | `"notified": false` | none |
+| H5 nonce unknown, for another item or choice, used, or expired | 409 `nonce_invalid`, `nonce_used`, `nonce_expired` | `"notified": true` | `Not sent` |
+| H6 digest changed | 409 `item_changed` | `"notified": true` | `Not sent: the question changed` |
+| already answered | 409 `already_answered` | `"notified": true` | `Not sent: already answered in the pane ({key})`, or the winner's line |
+| writes paused | 503 | `"notified": true` | `Not sent: answers paused on hera` |
+| risky without unlock | 422 `risky_needs_unlock` | `"notified": true` | `Not sent` |
+| reply text empty, too long, or in a steward's grammar | 422 `empty_text`, `text_too_long`, `use_answer_bar` | `"notified": true` | `Not sent` |
+| caps | 413, 429 | `"notified": false` | none |
+
+`notified` sits beside `error` in every refusal. When the call fails at transport, returns no status, returns 500 or more, or returns 400 to 499 with `"notified": false`, the automation sends one passive notification under the same tag, with no buttons:
+- `Not sent: hera did not answer`, when there is no response or it is 500 or more;
+- `Not sent: hera refused the answer`, for a 4xx with `"notified": false` (CC-35).
+
+### 7.4 `POST /v1/ha/report` (§14.1)
+
+The script reports a failure: the rate limit, a failed notify, or a call it refused. The body is `{"v": 1, "kind": "rate_limited" | "notify_failed" | "invalid_call", "detail": "<at most 300 characters>", "tag": "<tag or null>"}`, with the same secret header, and the answer is 200 `{"ok": true}`. The gateway raises `pipe:ha-limit:` or `pipe:ha-down:` notices from it (§8.1).
+
+### 7.5 Nonce rules (§18; CC-34, CC-36)
+
+- One nonce per `answer`, `reply`, `read` and `done` button: 128 random bits, base64url without padding.
+- **Stored**: the SHA-256 (hex) of the 22-character string, with the item id, the tag, the choice, the button's kind, `auth` and `destructive`, the item's `display_digest` when sent, issued and expiry times (24 hours on), and the state: `unused`, `used` or `void`.
+- **Consumed** by one conditional update, `… SET state='used' WHERE hash=? AND state='unused' AND expires_at>?`, which must change one row, before anything is sent.
+- **Voided**: every unused nonce of an item when it closes or its digest changes; those of a tag when a replacement goes out under it; all of them when the iPhone is revoked.
+- Nonces never appear in a log. The audit keeps the hash.
+
+**Pattern vectors**, shared by the YAML and the gateway's tests:
+
+| Identifier or link | Valid |
+|---|---|
+| `AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxhg` | yes |
+| `AINBOX:2805c8d5d9dfcc11:A:IQ1fYFGJ1gIYLRsnaQhxhg` | yes |
+| `AINBOX:2805c8d5d9dfcc11:reply:IQ1fYFGJ1gIYLRsnaQhxhg` | yes |
+| `AINBOX:2805c8d5d9dfcc11:later:IQ1fYFGJ1gIYLRsnaQhxhg` | yes for the script; dropped by the automation |
+| `AINBOX:2805C8D5D9DFCC11:1:IQ1fYFGJ1gIYLRsnaQhxhg` | no: uppercase tag |
+| `AINBOX:2805c8d5d9dfcc11:yes:IQ1fYFGJ1gIYLRsnaQhxhg` | no: not a choice |
+| `AINBOX:2805c8d5d9dfcc11:0:IQ1fYFGJ1gIYLRsnaQhxhg` | no: 0 is no key |
+| `AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxh` | no: 21-character nonce |
+| `AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxhg:x` | no: extra field |
+| `agentinbox://item/2805c8d5d9dfcc11` | yes |
+| `agentinbox://stream` | yes |
+| `agentinbox://item/2805c8d5d9dfcc1` | no: 15 hex |
+| `agentinbox://item/2805c8d5d9dfcc11?x=1` | no: query |
+| `https://example.com/` | no |
+
+## 8. The director's and the stewards' changes (§12.3)
+
+John's answer 5: a build session writes R1 and R2 with tests, the director reviews them against its work in flight, and John gives his word before the reload. Through slice 1 the director keeps the shapes in this section stable. Each lands as its own commit.
+
+### 8.1 What the gateway reads in the router's store
+
+The gateway opens `director/discord-qna.sqlite3` with `mode=ro`, never `immutable`, and retries on a lock (§12.2). The schema is at `discord_qna.py:82-100`:
+
+| Table | Columns the gateway uses |
+|---|---|
+| `questions` | `id` (12 hex, `uuid4().hex[:12]`, `:555`); `location` (`local/<title>` or `<remote>/<title>`); `identity` (JSON: `session`, `target`, `thread`, `host`, `remote`, `pane`, and for Pi and Codex `tool` and `runtime`, `:531-540`); `snapshot` (JSON: `body`, `question`, `options` as `{"1": "<label>"}`, `selected`, `fingerprint`, and, where set, `tool`, `confirmation`, `command_permission` (`:373`) and `reply_mode: "text"` (`:319`)); `fingerprint`; `status`; `created` (REAL, Unix seconds); `reply`; `result` |
+| `messages` | `message` (a Discord id) → `question` |
+| `submissions` | `question`, `choice`, `enter_sent` |
+
+- **`status`** is one of `pending`, `publishing` (the scanner is posting, `:581-590`), `submitting`, `awaiting_confirmation`, `unconfirmed`, `recorded` or `resolved_elsewhere`. Only `discord_qna.py` writes them.
+- **The `reply` prefix names the winner**:
+  - all digits: a Discord message or interaction id, so `by: discord`;
+  - `policy:claude-command-approval:<id>`: the standing Yes (`:729`), so `by: policy`;
+  - `app:<device>:<path>:<answer_id>`: R1, from the app;
+  - `app:ha:<iphone|watch>:<answer_id>`: R1, from a notification.
+
+### 8.2 R1: `discord_qna.answer` with `principal: "app"` (CC-37)
+
+**Invocation.** By subprocess under the conductor venv's interpreter (`venv/bin/python3`), through the gateway's launcher of C8.7, with one JSON object on stdin, one on stdout, and a 90 s timeout, as the bridge calls the router (`bridge.py:2552-2558`).
+
+**Stdin**, from the app:
+
+```json
+{"principal": "app", "question_id": "2b3b5c56de32", "text": "1",
+ "expected_label": "File (2) only",
+ "message": "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10",
+ "signature": {"keyid": "7c1e2b9a40d3.sig",
+               "signature_input": "inbox=(\"@method\" \"@path\" \"@query\" \"content-digest\");created=1794090005;keyid=\"7c1e2b9a40d3.sig\";nonce=\"NmkxjQ3gLBio8-S9irAVuQ\"",
+               "signature": "inbox=:3EpWDarkw3uWk4rHluHZqR5CD/s49oF+em/UBgQDQew40tiAne2zwdooZkazK16UX8bqL1v3GxzdLiKnHznAAw==:",
+               "content_digest": "sha-256=:8SIc4BlJkgfErkN6UTkgVJMsYI0u2+41hA6+W+A/1zY=:"}}
+```
+
+From a notification, `message` is `app:ha:iphone:<answer_id>` (the gateway's UUID), and `signature` is `{"ha_nonce_sha256": "<64 hex>", "ha_user_id": "<id>", "ha_source": "iphone"}`.
+
+- **`expected_label`** is the label John chose: the option's `label` exactly as the item served it (C1.2). R1 compares it with the snapshot's own label for that number, `snapshot["options"]["<text>"]`, under the rule that the gateway's own join of §4.9 also uses, so the two agree by construction:
+  - normalize each side: every run of whitespace (newlines included) becomes one space, the ends are trimmed, one trailing `(Recommended)` is removed, and the ends are trimmed again;
+  - they match when the normalized labels are equal, or when the normalized snapshot label followed by one space begins the normalized `expected_label`, because the pane showed only the first line of a wrapped label.
+
+  A label the sanitizer changed (a masked credential) therefore fails, and the answer is refused: it fails closed.
+- **`message`** becomes the row's `reply`. It must match `^app:(?:[0-9a-f]{12}:(?:screen|swipe|keyboard|text)|ha:(?:iphone|watch)):<uuid>$`.
+- **`signature`** is one of the two shapes, at most 4 KiB serialized. R1 writes it to `task-log.md`, verbatim, and does not verify it.
+
+**What R1 does**, in order; the Discord path and the policy path stay as they are:
+1. With `principal` absent, today's path runs unchanged.
+2. Shapes: `question_id` `^[0-9a-f]{12}$`, `text` `^[1-9][0-9]?$`, `expected_label` 1 to 500 characters, `message` and `signature` as above. Otherwise refused, `bad_request`.
+3. The row by id, `SELECT * FROM questions WHERE id=?`, as the policy path does (`:711-712`), with no join on `messages`, so a card Discord never took can be answered. None: `not_found`.
+4. **Replay.** When the row's `reply` equals `message`, it returns the stored outcome with `replayed: true`, and touches nothing.
+5. `publishing`: refused, `publishing`, nothing written. The gateway calls again once it reads `pending`, which is safe because no key was pressed (P-F3).
+6. Any other status but `pending`: refused, `not_pending`, with `row_status` and `winner` (the row's `reply`).
+7. `text` must be one of the snapshot's numbers and not a `CUSTOM_CHOICE` label (`:730-736`): `invalid_choice`, `custom_choice`.
+8. `snapshot["options"][text]` must match `expected_label` by the rule above: else `label_mismatch`.
+9. `Live.validate()` (`:461-487`). A `ValueError` or `RuntimeError` gives `session_changed`, with no write.
+10. The fingerprint check, as today (`:739-743`), which marks the row `resolved_elsewhere`: `changed`.
+11. The claim, as today (`:747-751`). When no row changed, it re-reads: its own `reply` means a replay; another's means `claimed`, with `winner`.
+12. The keys, Enter and confirmation, unchanged (`:753-793`).
+13. `main()` writes the task-log line and runs `sync_statuses()`, as today (`:803-818`), so Discord's card follows the app's answer.
+
+**Stdout:**
+
+```json
+{"handled": true, "principal": "app", "question_id": "2b3b5c56de32", "status": "recorded", "reason": null,
+ "row_status": "recorded", "winner": null, "replayed": false, "enter_sent": true,
+ "response": "Q:2b3b5c56de32: selected 1. File (2) only (Recommended). The menu advanced; a multi-question form may still need further answers or final submission."}
+```
+
+| `status` | `reason` | Gateway's receipt and item state |
+|---|---|---|
+| `recorded` | `null` | `recorded`; `answered` |
+| `awaiting_confirmation` | `null` | `awaiting_confirmation`; it watches the row, and after 2 minutes unsettled it becomes `uncertain` |
+| `unconfirmed` | `null` | `unconfirmed`; `uncertain`, never retried |
+| `submitting` | `in_flight` (replay only) | as the row settles |
+| `refused` | `publishing` | wait up to 60 s for the row to read `pending`, then call once more; otherwise `refused`, "Not sent" |
+| `refused` | `not_pending`, `claimed` | `refused`, with the winner; the item follows the row |
+| `refused` | `changed` | `refused`: "That question changed or was answered locally. No input sent." |
+| `refused` | `session_changed` | `refused`; the item marked `rereading` |
+| `refused` | `label_mismatch` | `refused`: "Labels differ: answer in the pane"; the item takes `needs_pane` |
+| `refused` | `invalid_choice`, `custom_choice`, `bad_request`, `not_found` | `refused`, and an alarm in the gateway's log: these mean a bug |
+| `error` | `routing_failed` | settle from the row: its `reply` ours and `submitting` means `uncertain` after 90 s; `pending` means `refused`, "Not sent" |
+
+- Exit status 0 whenever stdout holds the JSON. Anything else, or a timeout, is `error`, and the gateway settles it from the row in the same way. The gateway never retries a call that may have pressed a key.
+- **The task-log line** keeps its prefix, so the director's tools read one stream:
+  `\nDiscord Q&A: {"at": <float>, "principal": "app", "question_id": "...", "reference": null, "reply": "<message>", "result": "<response>", "status": "...", "signature": {...}}\n`
+
+**R1's other obligations**, from §12.3:
+- `publish()` resets with `… WHERE id=? AND status='publishing'` (today unconditional, `:590`), treating a row already answered as done.
+- `TASK_LOG = ROOT / "task-log.md"` becomes a module constant, used by `main()` in place of the inline path at `:811` (C8.7).
+
+### 8.3 What the gateway reads in the discussion store
+
+The gateway opens `director/direct-threads.sqlite3` read-only. The schema is at `direct_threads.py:22-41`:
+
+| Table | Columns |
+|---|---|
+| `discussions` | `id` (24 hex, `:166`), `location`, `identity` (JSON, `:69-83`), `context`, `state`, `thread` (a Discord thread id or `NULL`), `created`, `error` |
+| `turns` | `event`, `discussion`, `body`, `prompt`, `state`, `baseline`, `send`, `created`, `result`, and R2's four columns (C8.4) |
+| `request_owners`, `turn_requests` | `discussion` or `event` → `request` |
+
+- **Discussion states**: `new` (`:179-180`), `opening` (`:280`), `active` (`:295`). d2 found rows in `settled`, which this code does not write; the gateway treats any state outside the three as inactive.
+- **Turn states**: `received` (`:309-310`), `submitting` (`:381`), `waiting` (sent and awaiting completion, `:386`), `ready` (`:402`), `done` (`:410`), `held` (`:348`).
+- `result` holds the matched reply for `ready` and `done`, and the hold's reason for `held`.
+
+### 8.4 R2: `direct_threads.submit(discussion_id, body, event_id)` (CC-38)
+
+**Invocation.** Through the launcher (C8.7), under the conductor venv, one JSON object on stdin and one on stdout, with a 25 s timeout. R2 provides `submit(discussion_id, body, event_id) -> dict` and `submit_main()`, which reads stdin and prints the result. `python3 director/direct_threads.py submit` runs it from the live tree, for the director's own tests.
+
+```json
+{"discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f", "body": "Append speed most, size least. Keep it greppable.",
+ "event_id": "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"}
+```
+
+- `event_id` is `app:<device>:<message_id>`, or `app:ha:<iphone|watch>:<uuid>` for a reply from a notification. A Discord turn's event is all digits, so the two never collide.
+- `body` is the gateway's sanitized text, 1 to 4,000 characters.
+
+**What `submit` does:**
+- It checks the shapes: `event_id` against `^app:(?:[0-9a-f]{12}|ha:(?:iphone|watch)):<uuid>$`, and `discussion_id` against `^[0-9a-f]{24}$`.
+- It requires the discussion in state `active` or `opening`, as `receive()` does (`:304`). From R5, a discussion without a thread is `active` too.
+- It runs `INSERT OR IGNORE INTO turns (event, discussion, body, prompt, state, baseline, send, created, result) VALUES (?, ?, ?, NULL, 'received', NULL, NULL, <now>, NULL)`, naming its columns, since R2 adds columns.
+- When the insert was ignored, it compares the existing row: the same discussion and body is a duplicate; anything else conflicts.
+
+**Stdout:**
+
+```json
+{"status": "saved", "reason": null, "event_id": "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d",
+ "discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f", "state": "received"}
+```
+
+| `status` | `reason` | Gateway |
+|---|---|---|
+| `saved` | `null` | delivery `saved` |
+| `duplicate` | `null` (`state` is the existing turn's) | treat as saved |
+| `refused` | `bad_request`, `unknown_discussion`, `discussion_inactive`, `empty_body`, `body_too_long`, `event_conflict` | the message stays in the composer, "Not sent · Send" |
+
+On a non-zero exit or a timeout, the gateway looks the event up read-only. A row means it was saved; no row means it was not, and the text goes back to the composer. A submit inserts and never types, so this check is safe.
+
+**The turn row gains four columns** (CC-38). R2 adds them with `ALTER TABLE turns ADD COLUMN` when `PRAGMA table_info(turns)` lacks them, and every insert names its columns, `receive()`'s at `:309-310` included.
+
+| Column | Type | Written |
+|---|---|---|
+| `wait` | TEXT | by the worker each tick in which a `received` turn waits: `queue-prior` (`:357-361`), `queue-source` (`:366-370`), `queue-editor` (`:374-377`); `NULL` once it moves on |
+| `wait_at` | REAL | Unix seconds of the last tick that recorded `wait`: the worker's heartbeat for that turn |
+| `sent_at` | REAL | when the send returned and the turn became `waiting` (`:386`) |
+| `hold` | TEXT | with state `held`: `not-sent` (failed before `submitting`: validation, or a Discord turn's 30-minute expiry), `uncertain` (failed between `submitting` and a confirmed send, `:381-395`), `no-reply` (sent; no completion within the hour, or its transcript became unreadable) |
+
+**R2's obligations**, from §7.4 and §12.3:
+- **The conditional claim**: `UPDATE turns SET state='submitting', baseline=?, prompt=? WHERE event=? AND state='received'`, going on only when one row changed (today unconditional, `:381`).
+- **The prompt's first line** for an app turn: `John replied in the agent inbox for this session.` The rest keeps today's form (`:379`): `\n\nQuestion/context:\n` + context + `\n\nJohn:\n` + body.
+- **App turns stay off Discord** (CC-38).
+  - In a discussion with a thread, an app turn's final `outcome()` posts only `Continued in the agent inbox`.
+  - Its wait notes and its held-error post (`:346`) post nothing, because the row now carries `wait` and `hold`.
+  - In a discussion without a thread, nothing is posted for any turn.
+- **The 30-minute expiry** (`:362-363`) skips app turns, and the hour (`:405-406`) counts from `sent_at` for every turn.
+- **Readiness** is judged by substate, not `status == 'running'` (`:367`). A session whose only background work is a shell watcher counts as idle (`steward-signals:383-403`).
+
+### 8.5 The steward text: S2, S3 and `text_version` (§12.3; CC-40)
+
+**S3.**
+- The relay label becomes `pane, Discord or app, not distinguishable`, in the DECISION post's `by:` line (`steward/CLAUDE.md:332`) and in DECISIONS.md's `<who>` (`:393`).
+- `steward/CLAUDE.md` gains a version line, directly under its title (`:1`), alone on its line: `Text version: 1`. The first text with S2 and S3 is version 1; each later change to the steward's text under rollout decision 69 adds one.
+- Section 13's first step (`:477`) gains: after re-reading this file, merge `text_version`, the number on that line as a JSON integer, into `steward-state.json`, the way every other key is merged (`:406`).
+
+**S2.** An answer to a closed question gets exactly one line as the turn's final text, and nothing is relayed:
+
+```
+closed <q-id> D-<n>, nothing applied
+```
+
+It sits beside the existing receipt, `applied <q-id> <letter> at <HH:MM>Z` (`:335`).
+
+**What the gateway reads:**
+- `~/.local/share/agent-deck/conductor/<steward>/steward-state.json`, read-only, whenever its mtime changes; on a parse error it keeps the last good read.
+- A steward is ready for answers when `text_version` is an integer of 1 or more (a string of digits is accepted too), and `closed` is absent. Otherwise its options carry the gate's reason (C1.7).
+- The steward's matched reply (§7.5), against `^applied ([a-z0-9-]+-[0-9]+) ([A-Z]|drop) at ([0-2][0-9]:[0-5][0-9])Z$` and `^closed ([a-z0-9-]+-[0-9]+) (D-[0-9]+), nothing applied$`.
+- DECISIONS.md lines `D-<n> <UTC> <q-id> <letter> <option text> | by: <who> | post: <id> | mail: <id>` (`:390`). John's are both `by: John, in my session (pane or Discord, not distinguishable)`, the old label, and `by: John, in my session (pane, Discord or app, not distinguishable)`. `by: steward default` is a default, and `by: <worker>, asserted` a worker's.
+
+### 8.6 What the gateway types to a steward (§6.4, §7.4)
+
+By the conductor route, one message at a time, requiring `tagged: false`, in the grammar of `steward/CLAUDE.md:296-319`:
+
+| Operation | Text typed |
+|---|---|
+| answer | `<q-id> <LETTER>` |
+| answer with a condition | `<q-id> <LETTER> <condition>`, the condition on one line |
+| `more`, `drop` | `<q-id> more`, `<q-id> drop` |
+| digest | `digest` |
+| undo | `D-<n> undo` |
+
+**The grammar check on chat text to a steward**, case-insensitive:
+- Text matching `^\s*[a-z0-9-]+-[0-9]+\s+(?:[a-z](?:\s.*)?|more|drop)\s*$`, `^\s*digest\s*$` or `^\s*rate\s+(?:[a-z0-9-]+-[0-9]+|d-[0-9]+)\s+(?:useful|noise)\s*$` gets 422 `use_answer_bar`.
+- Text whose first word is a control (`channel`, `purpose`, `members`, `add`, `drop` followed by a name, `pause`, `resume`, `close`, or `d-<n> undo`) needs `confirm` naming it, with the effect line of C11.6.
+- Anything else goes as an instruction.
+
+### 8.7 Running R1 and R2 from the approved copy (§12.1; CC-39)
+
+The gateway runs a copy of the six modules taken from git objects at the commit John approved, under the conductor venv. Each module finds its data beside itself: `discord_qna.py:18-19`, `direct_threads.py:17-18`, `monitor_sessions.py:30-32`. So the launcher imports the copy and repoints only the data constants at the live director directory, leaving every `ROOT` and `CWD` (code) at the copy:
+
+| Constant | Live path |
+|---|---|
+| `monitor_sessions.STATE`, `monitor_sessions.LOG` | `director/state.json`, `director/task-log.md` |
+| `discord_qna.DB`, `discord_qna.TASK_LOG` (R1's new constant) | `director/discord-qna.sqlite3`, `director/task-log.md` |
+| `direct_threads.DB` | `director/direct-threads.sqlite3` |
+
+The launcher's command lines:
+
+```
+<conductor>/venv/bin/python3 -I <gateway>/launcher.py --code <copy>/director --data <conductor>/director router
+<conductor>/venv/bin/python3 -I <gateway>/launcher.py --code <copy>/director --data <conductor>/director discussion-submit
+```
+
+- The launcher puts `--code` first on `sys.path`, imports `monitor_sessions`, `discord_qna` and `direct_threads`, sets the constants, and calls `discord_qna.main()` or `direct_threads.submit_main()`.
+- R1 and R2 must derive no data path from `ROOT` or `CWD` anywhere else on these paths. The code they read beside themselves stays the copy's: `pi_goal_context.py` (`discord_qna.py:505`) and `thread_transcript.py` (`direct_threads.py:61`).
+- The test of §18 proves that the copy and the live scanner read and write one store.
+
+## 9. Refresh and builds (§14.3, §14.4; CC-41, CC-42)
+
+The gateway listens only on the LAN and WireGuard addresses, and the refresh script runs on hera, so they talk through files in `~/.local/share/agent-inbox/` (CC-41). Every file is written to a temporary name and renamed into place, mode 0600.
+
+### 9.1 The approved commit: `builds/approved.json`
+
+The gateway writes it on `POST /v1/builds/approve` or `agent-inbox approve-build`, and the script reads it:
+
+```json
+{"v": 1, "commit": "<40 hex>", "approved_at": "<timestamp>", "approved_by": "terminal", "audit_seq": 905}
+```
+
+`approved_by` is `terminal` or `device:<id>`.
+
+### 9.2 The request: `refresh/request.json`
+
+The gateway writes it, and the LaunchAgent watches the path (`WatchPaths`) besides running nightly:
+
+```json
+{"v": 1, "request_id": "<uuid>", "requested_at": "<timestamp>", "trigger": "device", "device_id": "7c1e2b9a40d3", "device_name": "iPhone"}
+```
+
+- `trigger` is `device` (`POST /v1/refresh`), `approval` (a new approved commit) or `manual`.
+- The script always builds `approved.json`'s commit.
+
+**Devices, `refresh/devices.json`**, written by hand at setup, maps the gateway's devices to Xcode's:
+
+```json
+{"v": 1, "devices": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "udid": "00008150-000A1B2C3D4E5F60"}]}
+```
+
+A request names one device; nightly runs take every device that answers on the home Wi-Fi.
+
+### 9.3 The result: `refresh/results/<run_id>.json`
+
+The script writes it; the gateway reads it and moves it to `refresh/results/done/`:
+
+```json
+{"v": 1, "run_id": "<uuid>", "request_id": "<uuid or null>", "trigger": "nightly",
+ "started_at": "<timestamp>", "finished_at": "<timestamp>", "commit": "<40 hex>",
+ "xcode": {"developer_dir": "/Applications/Xcode-27.2.app/Contents/Developer", "version": "27.2", "build": "<build>"},
+ "status": "ok",
+ "devices": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "udid": "00008150-000A1B2C3D4E5F60",
+              "status": "installed", "expires_at": "<timestamp>", "cause": null, "detail": null}]}
+```
+
+| Field | Values |
+|---|---|
+| `trigger` | `nightly`, or the request's own: `device`, `approval`, `manual` |
+| `status` | `ok`, `partial`, `failed` |
+| a device's `status` | `installed`, `skipped`, `failed` |
+| `cause` (§14.3's incidents) | `session_expired`, `device_unpaired`, `tunnel_failed`, `keychain_locked`, `build_failed`, `ppq_unavailable`, `profile_too_short` (under the 6-day floor), `not_on_wifi`, `xcode_mismatch`, `install_failed`, `other` |
+| `detail` | the build's last lines, at most 2,000 characters, free of secrets; the gateway sanitizes it before showing it |
+
+A failure raises `pipe:refresh-failed:<n>`: `Refresh failed on hera: {cause} · the {name}'s build expires {date}`.
+
+### 9.4 What the app reports (CC-42)
+
+- **The commit.** The build embeds the commit it was built from in `Info.plist`, under the key `AIBuildCommit` (40 hex). The script passes it, and a Simulator or development build says `dev`. The app reports it as `build=` on every sync.
+- **The expiry.** The app reads `ExpirationDate` from its own `embedded.mobileprovision` and reports it as `profile_expires=`.
+- **The check.** The gateway compares the commit with the approved commits in its audit chain. One that matches none raises `pipe:build-unapproved:<n>`: `Installed build matches no approved commit`.
+
+## 10. Health and the freshness line (§5.3, §12.10; CC-43)
+
+### 10.1 The health snapshot
+
+It rides in every sync and in `health` stream frames:
+
+```json
+{
+  "at": "2026-11-07T22:20:05.000Z",
+  "gateway": {"env": "prod", "commit": "<40 hex>", "started_at": "<timestamp>"},
+  "scanner": {"last_pass_at": "<timestamp>", "last_pass_ok": true, "silent_s": 40, "hosts_ok": ["hera", "andoria-08"], "hosts_failed": ["clio"]},
+  "hosts": [{"host": "clio", "reachable": false, "since": "<timestamp>", "open_items": 11, "blocking_items": 9}],
+  "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok"},
+  "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
+  "router_copy": {"commit": "<40 hex>", "approved_at": "<timestamp>", "commits_since": 3, "files_changed": 2, "drift": false},
+  "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
+  "executors": {"router": 0, "discussion": 0, "conductor": 0},
+  "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "<40 hex>", "profile_expires_at": "<timestamp>", "approved": true,
+              "last_refresh": {"at": "<timestamp>", "status": "ok", "cause": null}}],
+  "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1}
+}
+```
+
+| Field | Values |
+|---|---|
+| `sources.*` | `ok`, `unreadable`, `locked`, `stale` |
+| `writes.paused[]` | `{path: "router" \| "discussion" \| "conductor", cause: "router_drift", since}` |
+| `notifier.state` | `off` (slice 1), `ok`, `down` |
+| `notifier.mode` | `normal`, `summaries` (from 300 in a day), `health_only` (from 450) |
+
+`reconciliation` feeds the history's footer: `Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1` (§5.4).
+
+### 10.2 The freshness line
+
+Segments in this order, joined by ` · `. The app shows those that apply.
+
+| Segment | From |
+|---|---|
+| `Live · synced {n} s ago`, or `Offline · last synced {time}` | the device: the stream connected and its last sync |
+| `Answers paused on hera` | `writes.enabled` false |
+| `Scanner silent {n} min: the stream may be incomplete` | `scanner.silent_s` of 300 or more |
+| `{host} unreachable {age}` | each `hosts[]` entry with `reachable` false |
+| `Notifications down since {time}` | `notifier.state` `down` |
+| `Build expires in {n} days` | the device's own profile, 3 days or fewer |
+| `{n} to check` | `counts.check` |
+
+A tap on the line opens the health view, which shows the whole snapshot.
+
+## 11. Vocabulary: the lines the app shows (§12.7; CC-44)
+
+### 11.0 Rules
+
+- Every line is fixed text with `{placeholders}`. The gateway composes the ones it sends (`error.reason`, `receipt.text`, `reason.text`, `delivery.line`), and the app shows them as they stand.
+- The app composes only its own device-local lines (C11.7), from the same table.
+- `{time}` is `HH:MM` and `{time_s}` is `HH:MM:SS`, 24-hour, in hera's local zone. A steward's times keep its own `HH:MMZ`.
+- `{key}` is an option key, `{default}` a default's words (never for a Positron item), `{host}` a host, `{title}` a session's title as shown, `{n}` a number.
+
+### 11.1 Refusals
+
+| `code` | Status | Line |
+|---|---|---|
+| `malformed` | 400 | `Malformed request.` |
+| `signature_missing` | 401 | `Request not signed.` |
+| `signature_malformed` | 401 | `Request signature malformed.` |
+| `signature_stale` | 401 | `Request refused: this device's clock is off by more than a minute.` |
+| `nonce_replayed` | 401 | `Request refused: replayed.` |
+| `content_digest_mismatch` | 401 | `Request refused: the body does not match its digest.` |
+| `unknown_key` | 401 | `Request refused: unknown key.` |
+| `signature_invalid` | 401 | `Request refused: bad signature.` |
+| `pair_code_invalid` | 401 | `Pairing code invalid or expired: run agent-inbox pair again.` |
+| `device_pending` | 403 | `Confirm the code on hera.`; while a device must approve: `Approve this device from an enrolled one.` |
+| `device_revoked` | 403 | `This device was revoked.` |
+| `roster_required` | 403 | `This needs Face ID.` |
+| `sig_required` | 403 | `Face ID's key is only for approvals.` |
+| `software_key_refused` | 403 | `This gateway takes Secure Enclave keys only.` |
+| `simulator_refused` | 403 | `Pair the Simulator with the development gateway.` |
+| `self_revoke` | 403 | `Revoke this device from another one, or at hera.` |
+| `not_found` | 404 | `Item not found.` |
+| `hold_not_found` | 404 | `Nothing to undo.` |
+| `not_a_steward` | 404 | `No such steward.` |
+| `unknown_decision` | 404 | `No such decision.` |
+| `already_answered` | 409 | `Already answered in the pane ({key}).`; `Already answered on Discord: {key}.`; `Already answered on {device name}: {key}.`; `Already answered from a notification: {key}.`; `Approved by your standing policy.`; `Default applied {HH:MM}Z: {default}.` |
+| `item_changed` | 409 | `Item changed: look again.` |
+| `labels_differ` | 409 | `Labels differ: answer in the pane.` |
+| `hold_applied` | 409 | `Too late to undo: already sent.` |
+| `resend_unavailable` | 409 | `Nothing to send again.` |
+| `key_reused` | 409 | `This key is already enrolled: reset the app's keys and pair again.` |
+| `not_pending` | 409 | `That device is not waiting for approval.` |
+| `breaker_not_tripped` | 409 | `The breaker is not tripped.` |
+| `already_approved` | 409 | `Already approved.` |
+| `not_home` | 409 | `Refresh needs the home Wi-Fi.` |
+| `refresh_running` | 409 | `A refresh is already running.` |
+| `resync` | 410 | `Too far behind: reloading.` |
+| `too_large` | 413 | `Request too large.` |
+| `idempotency_mismatch` | 422 | `That answer was already sent with different content.` |
+| `not_answerable` | 422 | `Needs the pane for now.` |
+| `needs_pane` | 422 | `Answer in the pane.` |
+| `steward_not_ready` | 422 | `Answer in the pane or on Discord: the steward has not read the app's label yet.` |
+| `invalid_choice` | 422 | `Not one of its options.` |
+| `choice_needs_pane` | 422 | `This option needs the pane.` |
+| `condition_not_allowed` | 422 | `A condition goes only with a steward's letter.` |
+| `use_answer_bar` | 422 | `Use the answer bar.` |
+| `confirm_control` | 422 | `Confirm: {effect}.` (C11.6) |
+| `confirm_command` | 422 | `Send as a command?` |
+| `needs_confirmation` | 422 | `Confirm first.` |
+| `text_too_long` | 422 | `Too long: at most 4000 characters.` |
+| `empty_text` | 422 | `Nothing to send.` |
+| `use_done` | 422 | `A chat leaves with Done for now.` |
+| `notices_only` | 422 | `Only notices can be marked read together.` |
+| `chat_unavailable` | 422 | `Chat with this session in the pane for now.` |
+| `resend_needs_pane` | 422 | `Session restarted: answer in the pane.` |
+| `risky_path` | 422 | `Risky: answer it on the item screen.` |
+| `risky_outbox` | 422 | `Offline: answer it when hera is reachable.` |
+| `risky_needs_unlock` | 422 | `Not sent: unlock to answer this one.` |
+| `malformed_key` | 422 | `Not a P-256 public key.` |
+| `unknown_commit` | 422 | `Unknown commit.` |
+| `invalid_hold` | 422 | `The hold must be 0 to 10 seconds.` |
+| `rate_limited` | 429 | `Too many requests: wait {n} s.` |
+| `device_rate` | 429 | `Too many answers in a minute: wait a moment.` |
+| `refresh_too_soon` | 429 | `A refresh was asked for in the last 6 hours.` |
+| `internal` | 500 | `Gateway error: nothing sent.` |
+| `writes_disabled` | 503 | `Answers paused on hera.` |
+| `breaker_tripped` | 503 | `Answers paused: too many in a short time. Clear it with Face ID.` |
+| `router_drift` | 503 | `Answers paused on {path} until you approve the refresh.` |
+| `target_paused` | 503 | `Answers to {title} paused after a refusal: check the pane.` |
+| `host_unreachable` | 503 | `{host} unreachable: answer when it is back.` |
+
+### 11.2 Receipts and the strip (§6.5, §6.8)
+
+| `receipt.state` | `code` | Strip and `receipt.text` |
+|---|---|---|
+| `held` | | `Answered {key} · {title} · Undo` |
+| `sending` | | `Sending {key}`; from the outbox: `Sending {key}, given {time} offline` |
+| `recorded` | | `✓ Recorded` |
+| `sent` | | `Sent · the steward applies it at its next turn` |
+| `applied` | | `✓ Applied` |
+| `awaiting_confirmation` | | `Sent; the display has not caught up` |
+| `unconfirmed` | | `⚠ Unconfirmed: check the pane` |
+| `uncertain` | | `Uncertain: check the session` |
+| `refused` | `changed` | `That question changed or was answered locally. No input sent.` |
+| `refused` | `claimed`, `not_pending` | `Already answered in the pane`, or the winner's line of C11.1 |
+| `refused` | `label_mismatch` | `Labels differ: answer in the pane` |
+| `refused` | `session_changed` | `Changed in the pane: re-reading` |
+| `refused` | `closed` (S2's line) | `Already decided: {decision}` |
+| `refused` | `item_changed` | `Not sent: item changed` |
+| `not_applied` | | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
+| `dropped` | `resolved` | `Not sent: already answered in the pane ({key})` |
+| `dropped` | `restart` | `Not sent: gateway restarted` |
+| `cancelled` | | (the strip closes) |
+
+### 11.3 History reasons
+
+C1.5.
+
+### 11.4 Chat delivery lines (§7.5, §7.6)
+
+| `delivery.state` | `line` |
+|---|---|
+| `saved` | `Saved` |
+| `waiting`, `queue-prior` | `Waiting for your previous message` |
+| `waiting`, `queue-source` | `Saved; the session is working · {age}` |
+| `waiting`, `queue-editor` | `Saved; a menu or a draft is open` |
+| `not_picked_up` | `Not yet picked up: check the bridge` |
+| `sending` | `Sending` |
+| `sent`, discussion | `Sent {time_s}`; on a remote host before its supervised test: `Sent {time_s} · outcome may be unconfirmed` |
+| `sent`, conductor route | `Sent; no reply matched yet` |
+| `replied` | (no line) |
+| `held_unsent` | `Held: the session changed; nothing sent` |
+| `held_uncertain` | `Held: input may have landed; check the session` |
+| `held_no_reply` | `Held: no reply yet; check the session` |
+| `session_stopped` | `Session stopped {time}; your message was not sent`, or `Session stopped {time}; sent; no reply` |
+| `refused` | the refusal's line |
+
+A reply that follows other input is marked `after other input`.
+
+### 11.5 Notification replacements (§9.3, §9.5, §9.7)
+
+These are passive, have no buttons, and go under the item's tag:
+- `Answered in the pane · {time}`;
+- `Unconfirmed: check the pane`;
+- `Not sent: the question changed`;
+- `Not sent`;
+- `Not sent: already answered in the pane ({key})`;
+- `Not sent: answers paused on hera`;
+- the automation's own `Not sent: hera did not answer` and `Not sent: hera refused the answer`.
+
+### 11.6 Steward controls: the confirmation's effect (§6.4)
+
+| Control | `{effect}` |
+|---|---|
+| `pause` | `pause {steward}: it stops nudging and offering` |
+| `resume` | `resume {steward}` |
+| `close` | `close the topic +{topic}` |
+| `drop <name>` | `drop {name} from the topic and orphan its items` |
+| `D-<n> undo` | `undo decision D-{n}` |
+| `purpose` | `change the topic's purpose` |
+| `members`, `add` | `add members to the topic` |
+| `channel` | `change the steward's channel` |
+
+### 11.7 Device-local lines
+
+These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
+- `Offline: sends within 10 min of reconnecting`;
+- `Queued: sends when hera answers`;
+- `Not sent ({n}) · Review`;
+- `Not sent · Send`;
+- `Offline · last synced {time}`;
+- `Live · synced {n} s ago`;
+- `Stream clear · synced {time_s}`;
+- `End of stream · …`;
+- `Face ID changed: re-pair to approve or revoke devices`;
+- `This build expires in {n} days`;
+- `Pairing failed: codes differ`;
+- `Confirm on hera: {code}`, with the code shown as `239 620`;
+- `{n} new blocking ↑`.
+
+### 11.8 The gateway's notices (§8.1)
+
+The item's `ask`, by check:
+
+| Check | `ask` |
+|---|---|
+| `scanner-silent` | `Scanner has not completed a pass for 5 min` |
+| `host-<host>` | `{host} unreachable 15 min with {n} open items` |
+| `router-drift` | `Router store changed: answers paused on {path} until you approve the refresh` |
+| `router-changed` | `Router changed: {n} files, {m} commits · Review` (not time-sensitive) |
+| `refresh-failed` | `Refresh failed on hera: {cause} · the {name}'s build expires {date}` |
+| `build-unapproved` | `Installed build matches no approved commit` |
+| `reconcile` | `Reconciliation: {n} pages reached Discord but not the app` |
+| `answer-unsigned` | `An answer was recorded in your {name}'s name that it did not send` |
+| `not-applied` | `Default applied after your answer: {q-id}, your {key} was not applied` |
+| `breaker` | `Answers paused: the breaker tripped ({cause})` |
+| `roster-unseen` | `A device you did not approve is enrolled: {name}` |
+| `ha-down` | `Notifications down: Home Assistant unreachable since {time}` |
+| `ha-limit` | `Home Assistant's limit: {n} of 500 today` |
+| `ha-refused` | `Notification answer refused: {secret or host}` |
+| `ha-unsent` | `Gateway restarted with {n} unsent notifications` |
+
+## 12. Test vectors
+
+Swift and Python must both reproduce every value here. Each was computed in Python and reproduced by an independent Swift implementation with CryptoKit on 2026-11-07. The keys are test keys, with the private scalars 1, 2 and 3, and must never be used for anything else.
+
+### D1 to D3: the display digest (C5)
+
+**D1, a Claude poll.** Input:
+
+```json
+{"v": 1, "id": "qna:2b3b5c56de32", "kind": "poll",
+ "ask": "Write the migration for file (2) only, or both?",
+ "options": [{"key": "1", "label": "File (2) only"},
+             {"key": "2", "label": "Both files — one migration"},
+             {"key": "3", "label": "Neither: leave café as is"}],
+ "command": null,
+ "asker": {"session_id": "0a1b2c3d-1794000000", "title": "ares-pipeline", "host": "hera"},
+ "router": {"row_id": "2b3b5c56de32", "question_index": 0,
+            "fingerprint": "99d8d7b10cd725c95e3cd3f80421c948bb29418ccb9204daae140c10f1fc04c5"},
+ "binding": null}
+```
+
+Canonical bytes, 497 bytes of UTF-8 (`—` is `e2 80 94`, `é` is `c3 a9`):
+
+```
+{"ask":"Write the migration for file (2) only, or both?","asker":{"host":"hera","session_id":"0a1b2c3d-1794000000","title":"ares-pipeline"},"binding":null,"command":null,"id":"qna:2b3b5c56de32","kind":"poll","options":[{"key":"1","label":"File (2) only"},{"key":"2","label":"Both files — one migration"},{"key":"3","label":"Neither: leave café as is"}],"router":{"fingerprint":"99d8d7b10cd725c95e3cd3f80421c948bb29418ccb9204daae140c10f1fc04c5","question_index":0,"row_id":"2b3b5c56de32"},"v":1}
+```
+
+SHA-256: `3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a`
+
+**D2, a steward question.** Input:
+
+```json
+{"v": 1, "id": "stq:nix-steward:nix-4", "kind": "poll",
+ "ask": "pin nixpkgs to 24.11",
+ "options": [{"key": "A", "label": "pin"}, {"key": "B", "label": "follow unstable"}],
+ "command": null,
+ "asker": {"session_id": "5e6f7a8b-1794003600", "title": "nix-steward", "host": "hera"},
+ "router": null, "binding": null}
+```
+
+Canonical bytes, 280 bytes:
+
+```
+{"ask":"pin nixpkgs to 24.11","asker":{"host":"hera","session_id":"5e6f7a8b-1794003600","title":"nix-steward"},"binding":null,"command":null,"id":"stq:nix-steward:nix-4","kind":"poll","options":[{"key":"A","label":"pin"},{"key":"B","label":"follow unstable"}],"router":null,"v":1}
+```
+
+SHA-256: `988654db8b6f322e746397d2c9e1001a01aa50e4f8c1f898de6e6171b0e3dd53`
+
+**D3, a risky yes/no with a command**: quotes, a backslash, LF, TAB, two- to four-byte UTF-8 and U+2028. Input, written in ASCII with JSON escapes:
+
+```json
+{"v": 1, "id": "qna:9f3c0d1e2a4b", "kind": "yesno",
+ "ask": "Do you want to proceed?",
+ "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "No"}],
+ "command": {"text": "sudo systemctl restart ingest-worker && echo \"done\" > /tmp/\u00e9tat\n\tgrep -c '\\d' log \u2014 \ud835\udd38\u2028end",
+             "warning": "Runs as root on andoria-08"},
+ "asker": {"session_id": "c3d4e5f6-1794010000", "title": "ingest-worker-2", "host": "andoria-08"},
+ "router": {"row_id": "9f3c0d1e2a4b", "question_index": 0,
+            "fingerprint": "f6fb826c934fd41a8584fd5af3cf4bfa7b8f0e50eef71814cf15390175ae0bd8"},
+ "binding": null}
+```
+
+Canonical bytes, 545 bytes. U+2028 is written literally, and is shown here as `⟨U+2028⟩`. The non-ASCII bytes, in order, are `c3 a9` (é), `e2 80 94` (—), `f0 9d 94 b8` (𝔸) and `e2 80 a8` (U+2028).
+
+```
+{"ask":"Do you want to proceed?","asker":{"host":"andoria-08","session_id":"c3d4e5f6-1794010000","title":"ingest-worker-2"},"binding":null,"command":{"text":"sudo systemctl restart ingest-worker && echo \"done\" > /tmp/état\n\tgrep -c '\\d' log — 𝔸⟨U+2028⟩end","warning":"Runs as root on andoria-08"},"id":"qna:9f3c0d1e2a4b","kind":"yesno","options":[{"key":"1","label":"Yes"},{"key":"2","label":"No"}],"router":{"fingerprint":"f6fb826c934fd41a8584fd5af3cf4bfa7b8f0e50eef71814cf15390175ae0bd8","question_index":0,"row_id":"9f3c0d1e2a4b"},"v":1}
+```
+
+SHA-256: `c11494b3caf94189c5151f428d5d2b1efada0600d2cc48706d205b07e44bee53`
+
+### S1: a signed request (C4)
+
+| | Value |
+|---|---|
+| Key | private scalar 1. Public key, the generator: `046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5`; as base64url, `BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU` |
+| Request | `POST /v1/items/qna:2b3b5c56de32/answer`, no query |
+| Body | C3.3's example, compact, 250 bytes: `{"answer_id":"0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10","choice":"1","condition":null,"display_digest":"3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a","given_at":"2026-11-07T22:20:05.123Z","hold_ms":3000,"outbox":false,"path":"screen"}` |
+| `created`, `nonce` | `1794090005` (2026-11-07T22:20:05Z); `NmkxjQ3gLBio8-S9irAVuQ` |
+| Content-Digest | `sha-256=:8SIc4BlJkgfErkN6UTkgVJMsYI0u2+41hA6+W+A/1zY=:` |
+| Signature-Input | `inbox=("@method" "@path" "@query" "content-digest");created=1794090005;keyid="7c1e2b9a40d3.sig";nonce="NmkxjQ3gLBio8-S9irAVuQ"` |
+| Signature base | the five lines below, 285 bytes, SHA-256 `4ccabcd09319bf1d7c909b039e424635a5f34fdc0186944d0e2ce8543d30bbfa` |
+| Signature | `inbox=:3EpWDarkw3uWk4rHluHZqR5CD/s49oF+em/UBgQDQew40tiAne2zwdooZkazK16UX8bqL1v3GxzdLiKnHznAAw==:` |
+
+```
+"@method": POST
+"@path": /v1/items/qna:2b3b5c56de32/answer
+"@query": ?
+"content-digest": sha-256=:8SIc4BlJkgfErkN6UTkgVJMsYI0u2+41hA6+W+A/1zY=:
+"@signature-params": ("@method" "@path" "@query" "content-digest");created=1794090005;keyid="7c1e2b9a40d3.sig";nonce="NmkxjQ3gLBio8-S9irAVuQ"
+```
+
+The signature is RFC 6979's deterministic ECDSA, normalized to low S, as raw `r ‖ s`. Its implementation was checked first against RFC 6979's own P-256 and SHA-256 vector. Both sides must *verify* it; signers produce randomized signatures, which is correct.
+
+The empty body's digest, for every GET and DELETE: `sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:`.
+
+### P1: the pin and the comparison code (C0.1, C6.3)
+
+| | Value |
+|---|---|
+| Leaf key | private scalar 3. Point: `045ecbe4d1a6330a44c8f7ef951d4bf165e6c6b721efada985fb41661bc6e7fd6c8734640c4998ff7e374b06ce1a64a2ecd82ab036384fb83d9a79b127a27d5032` |
+| SPKI | the 26-byte prefix plus the point, 91 bytes |
+| `pin` | `2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6` |
+| `code` | `day6-mTEWr8OgGabwfPAjg` |
+| `sig_key` (scalar 1) | `BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU` |
+| `roster_key` (scalar 2) | `BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E` |
+| SHA-256 of the input | `1218fb75617f5844c143d2f8a9862ca56ea13a433931ca3d9a71c3aaa1e3a93b` |
+| First 8 bytes | `0x1218fb75617f5844` |
+| Comparison code | `239620`, shown `239 620` |
+
+### A1: the audit chain (C4.5)
+
+| | Value |
+|---|---|
+| `hash_0` | 64 zeros |
+| `body_sha256_1` | `2c8a995c328928f6b690413cb5e4c8070f65f275a7cc2aa573b9fd4fad0dae13`, the SHA-256 of `{"op":"pair","seq":1}` |
+| `hash_1` | `a082696710ffad16784689a16a63a57d0b5fd400908122bb52781d1861b8c862` |
+| `body_sha256_2` | `b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6`, the SHA-256 of `{"op":"answer","seq":2}` |
+| `hash_2` | `23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b` |
+
+### H1: Home Assistant patterns
+
+C7.5's table.
+
+## 13. Contract calls
+
+Each of these settles a shape the design left to the builder (§18). Each section above says why.
+
+- **CC-1.** Ports 7443 (production) and 7444 (development); TLS 1.3 only; `/v1/ha/*` on the LAN listener only.
+- **CC-2.** A gateway-local P-256 CA and leaf. The app pins the SHA-256 of the leaf's SPKI, in hex, built from the fixed P-256 prefix; Home Assistant trusts `ca.pem`.
+- **CC-3.** Every schema key is emitted, with `null` for no value; unknown keys are ignored; a breaking change moves the API to `/v2`.
+- **CC-4.** Timestamps are UTC strings with milliseconds and `Z`; no floating-point numbers anywhere on the wire; durations are integers named `_ms` or `_s`.
+- **CC-5.** The sanitizer's output alphabet, which the app neither normalizes nor alters.
+- **CC-6.** Identifier formats: device ids are 12 hex characters assigned at pairing; key ids; lowercase UUID v4 for every id the device or the gateway makes; the `pipe:` check names and their episodes.
+- **CC-7.** The error body (`code`, `reason`, `args`, `retry_after_s`) and the meaning of each status code.
+- **CC-8.** The item's JSON names and sub-objects, with `stream` as the authoritative run membership, `positron` and `withheld`, `notice_action`, `option.enabled` and `escapes.via`; the nonces' hashes stay on hera.
+- **CC-9.** The source `conductor`, for chats with stewards and conductors; a prose page is a `chat` with a `page:` id and `route` `pane`.
+- **CC-10.** The states, receipt states and reason codes on the wire, with their texts.
+- **CC-11.** The withheld text set for Positron items, and the four calls that alone return it.
+- **CC-12.** "Changed · Show new version" fires on a change of `display_digest`, not of `rev`.
+- **CC-13.** The event envelope `{seq, at, type, data}` with the types `item`, `message`, `hold` and `roster`; health, counts and fleet travel only as stream frames.
+- **CC-14.** Sync's query parameters (`audit_after`, `build`, `profile_expires`); its response; audit summaries carrying answer ids; resuming from the open-items `head` after a 410.
+- **CC-15.** The SSE framing, with ids for log events only, the cursor in the signed query, the reconnection backoff, and 410 before the stream opens.
+- **CC-16.** `POST /v1/presence`, since SSE carries nothing upstream.
+- **CC-17.** Holds: `hold_ms` from 0 to 10,000; a uniform 202 body; only the originating device may cancel; a restart drops pending holds.
+- **CC-18.** Idempotency: only an accepted request binds an id; a binding tuple for each call; a replay answers 202 with `replayed`; every transmission is signed afresh.
+- **CC-19.** A steward's condition travels on the answer call; reply and drop carry `display_digest`; drop, undo and revoke need `confirmed: true`.
+- **CC-20.** Send again carries a new `resend_id`, which becomes the new turn's message id.
+- **CC-21.** `GET /v1/chats/{chat_id}/messages`, for Positron chats and refilling after a resync.
+- **CC-22.** In slice 1, `GET /v1/fleet` returns the conductors only.
+- **CC-23.** A refresh is refused when it arrives through the WireGuard listener, more than once in 6 hours per device, or while one runs.
+- **CC-24.** Limits: 4,000 characters of text; conditions of 300 characters on one line; 200 ids in a batch read; 50 ids in `?ids=`; 500 events per sync; 200 history items per page.
+- **CC-25.** The signature profile: the label `inbox`, `@query` covered, the fixed order of components and parameters, the strict header patterns, raw `r ‖ s`, a nonce cache filled only after verification.
+- **CC-26.** Each call accepts exactly one key type; pairing signs with `pair:<sig key>`, and a rekey with `<device>.sig`.
+- **CC-27.** The display digest's document (`v: 1`, fixed keys, `null` where absent) and the canonical form, RFC 8785 restricted to integers, with no normalization.
+- **CC-28.** The audit link `hash_n = SHA-256(hash_(n−1) ‖ body_sha256_n)`, from 32 zero bytes.
+- **CC-29.** The QR code as an `agentinbox://pair?…` URL.
+- **CC-30.** The comparison code: SHA-256 of a fixed text, its first 8 bytes modulo 1,000,000.
+- **CC-31.** Pairing states, with polling by sync's `device_pending`; the terminal's confirmation of the comparison code takes hera's factor again; every pairing uses keys never enrolled before (fresh ones after the first); `key_reused`; a 10-minute pending limit.
+- **CC-32.** The development gateway and the Simulator declare themselves (QR `env`, `key_storage`, `platform`), and production refuses them.
+- **CC-33.** The tag and group derivations, the `group:` prefix, and the literal `health` group.
+- **CC-34.** The webhook's notify and clear bodies, the script's patterns and mapping; Later with a random nonce never stored; Open as Home Assistant's `URI` action; a Positron notification with an empty title and the body `Positron item`.
+- **CC-35.** The intake's secret header `X-Agent-Inbox-Secret`; its body with the source device's fields; the response's `notified` flag; the automation's two fallback lines.
+- **CC-36.** Every nonce failure is a 409, answered with a replacement notification.
+- **CC-37.** R1's stdin and stdout, its statuses and reasons, its replay rule, its task-log line, and the label rule: `expected_label` is the label as shown, compared after the same normalization the gateway's join uses, a wrapped pane label matching as a prefix.
+- **CC-38.** R2's `submit` entry, its statuses, the turn row's four new columns (`wait`, `wait_at`, `sent_at`, `hold`), and app turns kept off Discord but for the final line.
+- **CC-39.** The launcher's list of data constants (`TASK_LOG` among them, new in R1), so that the approved copy writes to the live stores.
+- **CC-40.** The steward's version line `Text version: <n>`, the integer `text_version`, a gate at 1 or more, S2's line `closed <q-id> D-<n>, nothing applied`, and both relay labels accepted in DECISIONS.md.
+- **CC-41.** Refresh by files: `approved.json`, `request.json`, `devices.json` and `results/`, with the vocabulary of causes.
+- **CC-42.** The `AIBuildCommit` key in `Info.plist`, and `build=dev` for development builds.
+- **CC-43.** The health snapshot's fields, the counts, and how the freshness line is built from them.
+- **CC-44.** The vocabulary as fixed strings, composed by the gateway in hera's local time zone.
