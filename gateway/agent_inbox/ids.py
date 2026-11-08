@@ -1,9 +1,13 @@
 """C0.5's identifiers, each compiled once and used with `fullmatch`.
 
 The patterns carry no anchors: `fullmatch` is what makes each one exact. They are written once, here;
-the logging rule takes them from this module and keeps no copy.
+the logging rule takes them from this module and keeps no copy. The functions at the end make the identifiers
+that the gateway itself invents, and `PIPE_CHECKS` names the notices it raises.
 """
+import base64
 import re
+import secrets
+import uuid
 
 # The pieces more than one line of C0.5 builds on.
 _SESSION = r"[0-9a-f]{1,32}-[0-9]{1,12}"
@@ -35,3 +39,23 @@ OPTION_KEY = re.compile(r"[1-9][0-9]?|[A-Z]")  # a router card's number, or a st
 
 # The twelve lines of C0.5, in its order.
 PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, QID, UUID4, DEVICE_ID, KEY_ID, NONCE, TAG, DECISION, COMMIT, OPTION_KEY)
+
+# The `<check>` of a `pipe:<check>:<episode>` notice (C0.5), in its order; `<host>` stands for the unreachable host's
+# name. From slice 2 there are four more: ha-down, ha-limit, ha-refused and ha-unsent.
+PIPE_CHECKS = ("scanner-silent", "host-<host>", "router-drift", "router-changed", "refresh-failed", "build-unapproved",
+               "reconcile", "answer-unsigned", "not-applied", "breaker", "roster-unseen")
+
+
+def new_uuid() -> str:
+    """A lowercase version 4 UUID: an answer, message, resend, hold or request id."""
+    return str(uuid.uuid4())
+
+
+def new_device_id() -> str:
+    """A device id: 12 random lowercase hex characters."""
+    return secrets.token_hex(6)
+
+
+def new_token() -> str:
+    """A nonce or pairing code: 128 random bits as 22 base64url characters, unpadded."""
+    return base64.urlsafe_b64encode(secrets.token_bytes(16)).rstrip(b"=").decode("ascii")
