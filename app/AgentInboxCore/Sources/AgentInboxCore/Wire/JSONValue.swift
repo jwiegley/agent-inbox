@@ -28,10 +28,11 @@ public enum JSONValue: Hashable, Codable, Sendable {
     }
 
     /// Tries `Bool`, then `Int64`, then `String`, an array and an object, and throws when none fits. For JSON that means
-    /// a number that is not an integer: a fraction, or one too large for `Int64`. An integer that fits `Int64` and lies
-    /// outside ±(2^53 − 1) is refused by name.
+    /// a number that is not an integer (a fraction, or one too large for `Int64`) or text that is not valid Unicode (a
+    /// lone surrogate escape). A `String` cannot hold such text, and decoding refuses it instead of changing it. An
+    /// integer that fits `Int64` and lies outside ±(2^53 − 1) is refused by name.
     ///
-    /// A container holding such a number fails as a whole, and its error names the container, not the number.
+    /// A container holding any of these fails as a whole.
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
@@ -53,7 +54,8 @@ public enum JSONValue: Hashable, Codable, Sendable {
         } else {
             throw DecodingError.dataCorruptedError(
                 in: container,
-                debugDescription: "Not a value the wire carries: a number must be an integer within ±(2^53 − 1)")
+                debugDescription: "Not a value the wire carries: a number must be an integer within ±(2^53 − 1), "
+                    + "and text must be valid Unicode")
         }
     }
 

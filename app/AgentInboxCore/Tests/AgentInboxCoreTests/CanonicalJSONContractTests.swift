@@ -3,9 +3,9 @@ import Foundation
 import Testing
 @testable import AgentInboxCore
 
-/// What `CanonicalJSONTests` leaves open: each rule of C5.2 typed from the contract, the decoder's integer range and the
-/// accessors. The expected bytes are written out here, never computed by the code under test, and text that `String`
-/// would treat as equal after normalization is compared as bytes.
+/// What `CanonicalJSONTests` leaves open: each rule of C5.2 typed from the contract, what the decoder refuses (integers
+/// out of range, text that is not Unicode) and the accessors. The expected bytes are written out here, never computed by
+/// the code under test, and text that `String` would treat as equal after normalization is compared as bytes.
 @Suite struct CanonicalJSONContractTests {
     func decode(_ text: String) throws -> JSONValue {
         try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
@@ -168,6 +168,15 @@ import Testing
                 #expect(throws: DecodingError.self, "\(text)") { try decode(text) }
             }
         }
+    }
+
+    @Test func aLoneSurrogateIsRefusedNotReplaced() throws {
+        // A `String` cannot hold one, and U+FFFD in its place would change the text (C0.4), so decoding throws.
+        for text in [#""\ud800""#, #""\udc00""#, #""\ud800x""#, #""x\udc00""#] {
+            #expect(throws: DecodingError.self, "\(text)") { try decode(text) }
+        }
+        // A pair is one scalar, U+1D538.
+        #expect(bytes(try decode(#""\ud835\udd38""#)) == [0x22, 0xF0, 0x9D, 0x94, 0xB8, 0x22])
     }
 
     @Test func subscriptAndStringValue() {
