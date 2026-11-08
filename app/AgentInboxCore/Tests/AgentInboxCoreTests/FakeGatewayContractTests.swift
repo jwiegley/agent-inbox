@@ -301,9 +301,11 @@ import AgentInboxFixtures
         let undo = await refused { try await c.call(.cancelHold(id: hold.holdId)) }
         #expect(undo?.status == 409 && undo?.body.error.code == "hold_applied")
     }
+    /// C1.6 withholds `asker.title` from every stored or pushed form, so the receipt of a Positron answer leaves the title out,
+    /// in the 202 and in the stored `answer.receipt` alike (the gateway plan's `test_positron_receipt_leaves_out_the_title`).
     @Test func aPositronAnswerNeverQuotesTheAskersWords() async throws {
         let (fake, c, clock) = setup()
-        let text = "Answered 1 · Positron item · Undo"
+        let text = "Answered 1 · Undo"
         let hold = try await c.call(.answer(itemId: "qna:7d0e4b1c9a2f", body: answer(clock)))
         #expect(hold.receipt?.text == text)
         let held = try #require(try await latest(c, "qna:7d0e4b1c9a2f"))

@@ -672,8 +672,11 @@ private struct Gateway {
             throw alreadyAnswered(item)
         }
         let positron = item["positron"] == .bool(true)
-        let title = positron ? "Positron item" : item["asker"]?["title"]?.stringValue ?? "gateway"
-        let text = "Answered \(key) · \(title) · Undo"
+        // C1.6 withholds `asker.title` from every stored or pushed form, as C1.5 drops `{default}`, so the receipt of a Positron
+        // answer leaves the title out, in the 202 and in the stored `answer.receipt` (the gateway plan's reading of C11.2).
+        let text = positron
+            ? "Answered \(key) · Undo"
+            : "Answered \(key) · \(item["asker"]?["title"]?.stringValue ?? "gateway") · Undo"
         var hold = HoldRecord(op: "answer", target: id, dueAt: due(in: ms), effect: .answer(key: key))
         hold.before = item
         hold.answerId = answerId
