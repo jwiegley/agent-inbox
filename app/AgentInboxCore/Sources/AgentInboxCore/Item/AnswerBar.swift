@@ -126,20 +126,15 @@ extension AnswerBar {
 
         let options = item.options ?? []
         let isSteward = item.source == .steward
-        let more = isSteward ? item.escapes.more.map { button($0, title: "More", carriedBy: [.conductor]) } : nil
-        let buttons = barButtons(of: item, options: options)
+        let more = isSteward ? item.escapes.more.map(moreButton) : nil
+        let buttons = barButtons(options, refusingFirst: item.kind == .yesno && item.isRiskyOrProtected)
         if isSteward, let first = options.first, options.allSatisfy({ !$0.enabled }) {
             return .stewardNotReady(reason: first.disabledReason ?? Lines.answerInThePane, buttons: buttons, more: more)
-        }
-        let reply = item.escapes.reply.map { escape in
-            button(
-                escape, title: escape.via == .stewardCondition ? "Reply (letter, condition)" : "Reply",
-                carriedBy: [.stewardCondition])
         }
         return .options(
             buttons: buttons,
             moreSheet: options.count > 4 ? options.map(barButton) : nil,
-            reply: reply,
+            reply: item.escapes.reply.map(replyButton),
             chat: item.escapes.chat.map(chatButton),
             more: more,
             style: size == .accessibility3OrLarger ? .fullWidth : (buttons.count == 2 ? .sideBySide : .stacked),
@@ -147,16 +142,16 @@ extension AnswerBar {
     }
 
     /// The options the bar shows, in the producer's order (§6.2) but for two rules: past four, the first three, then the first
-    /// recommended option when it is not among them, else the fourth (§6.4, UX-17); and a risky or protected yes/no puts its
-    /// refusing option first (§6.4).
-    private static func barButtons(of item: Item, options: [ItemOption]) -> [OptionButton] {
+    /// recommended option when it is not among them, else the fourth (§6.4, UX-17); and with `refusingFirst`, which a risky
+    /// or protected yes/no sets, the refusing option goes first (§6.4).
+    private static func barButtons(_ options: [ItemOption], refusingFirst: Bool) -> [OptionButton] {
         var shown = options
         if options.count > 4 {
             let recommended = options.firstIndex(where: \.recommended)
             let fourth = recommended.flatMap { $0 >= 3 ? options[$0] : nil } ?? options[3]
             shown = Array(options.prefix(3)) + [fourth]
         }
-        if item.kind == .yesno && item.isRiskyOrProtected, let refusing = shown.firstIndex(where: isRefusing) {
+        if refusingFirst, let refusing = shown.firstIndex(where: isRefusing) {
             shown.insert(shown.remove(at: refusing), at: 0)
         }
         return shown.map(barButton)
@@ -180,8 +175,17 @@ extension AnswerBar {
         return String(text[..<end])
     }
 
+    private static func replyButton(_ escape: Escape) -> EscapeButton {
+        let title = escape.via == .stewardCondition ? "Reply (letter, condition)" : "Reply"
+        return button(escape, title: title, carriedBy: [.stewardCondition])
+    }
+
     private static func chatButton(_ escape: Escape) -> EscapeButton {
         button(escape, title: escape.via == .noThenChat ? "Chat (No, then chat)" : "Chat", carriedBy: [.conductor, .discussion])
+    }
+
+    private static func moreButton(_ escape: Escape) -> EscapeButton {
+        button(escape, title: "More", carriedBy: [.conductor])
     }
 
     /// `escape` as a button titled `title`: enabled only when the gateway enables it and it goes by one of `carriedBy`, the
@@ -196,7 +200,7 @@ extension AnswerBar {
 }
 
 extension OptionButton {
-    /// `option` as a button showing `detail`, its label in place of a missing one being its key.
+    /// `option` as a button that shows `detail`. An option without a label shows its key.
     init(_ option: ItemOption, detail: String?) {
         self.init(
             key: option.key, label: option.label ?? option.key, detail: detail, recommended: option.recommended,
