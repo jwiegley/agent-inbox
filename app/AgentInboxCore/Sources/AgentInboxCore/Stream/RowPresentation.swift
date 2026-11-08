@@ -107,7 +107,7 @@ public struct RowPresentation: Equatable, Sendable {
         if item.chat?.turn == .agent {
             dimmed = "waiting on agent"
         } else if item.marks.rereading {
-            dimmed = "Changed in the pane: re-reading"
+            dimmed = Lines.changedInThePane
         } else {
             dimmed = nil
         }
