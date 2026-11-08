@@ -1,7 +1,12 @@
 """Helpers the test modules share. Each name is added by the task that first needs it and reused, never redefined."""
 import asyncio
 import base64
+import copy
+import json
+import sqlite3
 from collections.abc import Awaitable
+from contextlib import closing
+from pathlib import Path
 
 from aiohttp import ClientResponse, web
 from aiohttp.test_utils import TestClient, TestServer
@@ -66,3 +71,109 @@ def signed(client: TestClient, method: str, path: str, *, keyid: str, scalar: in
         headers["Content-Type"] = "application/json"
     target = URL(path + ("?" + query if query else ""), encoded=True)
     return client.request(method, target, data=body, headers=headers)
+
+
+# The director's two stores as its own code makes them: the scripts of connect() in discord_qna.py:89-99 and
+# direct_threads.py:26-40, copied verbatim (the conductor repository at 5c7dd70; the same bytes at 9ee41da).
+ROUTER_DDL = """
+        CREATE TABLE IF NOT EXISTS questions (
+          id TEXT PRIMARY KEY, location TEXT, identity TEXT, snapshot TEXT,
+          fingerprint TEXT, status TEXT, created REAL, reply TEXT, result TEXT);
+        CREATE TABLE IF NOT EXISTS messages (
+          message TEXT PRIMARY KEY, question TEXT, channel TEXT);
+        CREATE INDEX IF NOT EXISTS question_location ON questions(location);
+        CREATE TABLE IF NOT EXISTS presentation (question TEXT PRIMARY KEY, status TEXT);
+        CREATE TABLE IF NOT EXISTS submissions (
+          question TEXT PRIMARY KEY, choice INTEGER, enter_sent INTEGER);
+    """
+DISCUSSION_DDL = '''
+    CREATE TABLE IF NOT EXISTS discussions (
+      id TEXT PRIMARY KEY, location TEXT, identity TEXT, context TEXT,
+      state TEXT, thread TEXT UNIQUE, created REAL, error TEXT);
+    CREATE TABLE IF NOT EXISTS turns (
+      event TEXT PRIMARY KEY, discussion TEXT, body TEXT, prompt TEXT,
+      state TEXT, baseline TEXT, send TEXT, created REAL, result TEXT);
+    CREATE TABLE IF NOT EXISTS posts (
+      key TEXT PRIMARY KEY, channel TEXT, body TEXT, state TEXT,
+      message TEXT, attempted REAL, error TEXT);
+    CREATE TABLE IF NOT EXISTS request_owners (
+      discussion TEXT PRIMARY KEY, request TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS turn_requests (
+      event TEXT PRIMARY KEY, request TEXT NOT NULL);
+    '''
+
+# What discord_qna.parse() gives for MENU (director/test_discord_qna.py:20-33) asked "Which policy should be used for
+# this evaluation?", worked by hand from discord_qna.py:401-436: the body is the menu from its boxed question down to
+# the line above "Enter to select", each line trimmed, the box's │ and the rule dropped; the fingerprint is the
+# SHA-256 of those lines without the blank one.
+_MENU_SNAPSHOT = {
+    "body": "Which policy should be used for this\nevaluation?\n\n1. Strict (Recommended)\nReject skipped lanes.\n"
+            "2. Permissive\nReport skipped lanes.\n3. Type something.\n4. Chat about this",
+    "question": "Which policy should be used for this evaluation?",
+    "options": {"1": "Strict (Recommended)", "2": "Permissive", "3": "Type something.", "4": "Chat about this"},
+    "selected": 1,
+    "fingerprint": "20a2305e9e8d16aa448b531c013fe6263a7d72d9fd6b0b3f09c886508c10c3fe",
+}
+_ROUTER_IDENTITY = {"session": "0a1b2c3d-1794000000", "target": "ares-pipeline",
+                    "thread": "11111111-2222-4333-8444-555555555555", "host": None, "remote": "local",
+                    "pane": "%1:4242:$1"}
+
+
+def router_row(*, id: str = "2b3b5c56de32", location: str = "local/ares-pipeline", identity: dict | None = None,
+               snapshot: dict | None = None, fingerprint: str | None = None, status: str = "pending",
+               created: float = 1794089290.0, reply: str | None = None, result: str | None = None,
+               choice: int | None = None) -> dict:
+    """A router row as a dict of exactly RouterRow's ten fields and no other key (ruling F-15), for
+    `RouterRow(**router_row(...))` and `make_router_db`. A field not named is a pending card for MENU at
+    local/ares-pipeline; `identity` and `snapshot` are fresh copies at each call, and `fingerprint` is the
+    snapshot's unless named."""
+    identity = copy.deepcopy(_ROUTER_IDENTITY if identity is None else identity)
+    snapshot = copy.deepcopy(_MENU_SNAPSHOT if snapshot is None else snapshot)
+    return {"id": id, "location": location, "identity": identity, "snapshot": snapshot,
+            "fingerprint": snapshot.get("fingerprint") if fingerprint is None else fingerprint, "status": status,
+            "created": created, "reply": reply, "result": result, "choice": choice}
+
+
+def make_router_db(path: Path, rows: list[dict]) -> Path:
+    """A router store at `path`, made by ROUTER_DDL and holding `rows` (router_row's dicts) as the router writes
+    them: `identity` and `snapshot` as JSON (discord_qna.py:547, :559), and a `choice` as its row of `submissions`,
+    keyed and Enter sent (:776, :780). Closed before it returns."""
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(ROUTER_DDL)
+        for row in rows:
+            db.execute("INSERT INTO questions VALUES (?,?,?,?,?,?,?,?,?)",
+                       (row["id"], row["location"], json.dumps(row["identity"], sort_keys=True),
+                        json.dumps(row["snapshot"]), row["fingerprint"], row["status"], row["created"], row["reply"],
+                        row["result"]))
+            if row["choice"] is not None:
+                db.execute("INSERT INTO submissions VALUES (?,?,1)", (row["id"], row["choice"]))
+    return path
+
+
+def make_discussion_db(path: Path, discussions: list[dict], turns: list[dict], r2: bool = False) -> Path:
+    """A discussion store at `path`, made by DISCUSSION_DDL, with R2's four turn columns added when `r2`, as R2's
+    migration adds them (C8.4). Each discussion and turn is a dict of its columns, any it leaves out NULL; a
+    discussion's `identity` is stored as JSON, as direct_threads.save() stores it, and a `request` goes to
+    `request_owners` or `turn_requests`. Closed before it returns."""
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(DISCUSSION_DDL)
+        if r2:
+            for name, declared in (("wait", "TEXT"), ("wait_at", "REAL"), ("sent_at", "REAL"), ("hold", "TEXT")):
+                db.execute(f"ALTER TABLE turns ADD COLUMN {name} {declared}")
+        for discussion in discussions:
+            columns = {**discussion, "identity": json.dumps(discussion["identity"])}
+            if (request := columns.pop("request", None)) is not None:
+                db.execute("INSERT INTO request_owners VALUES (?,?)", (discussion["id"], request))
+            _insert(db, "discussions", columns)
+        for turn in turns:
+            columns = dict(turn)
+            if (request := columns.pop("request", None)) is not None:
+                db.execute("INSERT INTO turn_requests VALUES (?,?)", (turn["event"], request))
+            _insert(db, "turns", columns)
+    return path
+
+
+def _insert(db: sqlite3.Connection, table: str, columns: dict) -> None:
+    """One row of `table` with `columns` named, every other column NULL."""
+    db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+               tuple(columns.values()))
