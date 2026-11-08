@@ -40,8 +40,9 @@ def append_audit(db: sqlite3.Connection, body: dict, now: float) -> tuple[int, s
     canonical JSON (C5.2) of the body with its `seq` added, and that text is the record's body; the `op`,
     `device_id`, `answer_id` and `message_id` columns are copied from it and `at` is the time of the append. The
     newest record is read and the new one written in one transaction, so two writers never link from the same
-    record. An op that is not text, an id that is neither text nor absent, or a float anywhere in the body (C0.3)
-    is a TypeError, and nothing is appended."""
+    record: the caller's, when it has one open, so that the change the record tells of commits with it or not at
+    all (§12.9), and else one of its own. An op that is not text, an id that is neither text nor absent, or a
+    float anywhere in the body (C0.3) is a TypeError, and nothing is appended."""
     op, ids = body.get("op"), [body.get(name) for name in ID_COLUMNS]
     if not isinstance(op, str) or not all(value is None or isinstance(value, str) for value in ids):
         raise TypeError("an audit body's op is text, and its device_id, answer_id and message_id text or absent")

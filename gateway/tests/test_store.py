@@ -115,6 +115,55 @@ def test_txn_commits_whole_or_rolls_back_whole(store):
     assert meta_get(store, "note") == "2" and meta_get(store, "absent") is None
 
 
+# The coordinator's ruling on Tasks 6 and 10: txn nests, so a change and its audit record are written in one
+# transaction. An inner call joins the open one through a savepoint.
+
+def test_an_inner_txn_joins_the_open_one_and_commits_or_rolls_back_with_it(store, tmp_path):
+    with closing(open_store(tmp_path / "inbox.sqlite3")) as other:  # opened first: open_store writes
+        with txn(store):
+            meta_set(store, "outer", "1")
+            with txn(store):
+                with txn(store):
+                    meta_set(store, "inner", "1")
+            assert store.in_transaction and meta_get(other, "inner") is None  # nothing committed on its own
+        assert (meta_get(other, "outer"), meta_get(other, "inner")) == ("1", "1")
+    with pytest.raises(KeyError):
+        with txn(store):
+            meta_set(store, "outer", "2")
+            with txn(store):
+                meta_set(store, "inner", "2")
+            raise KeyError("after the inner block")
+    assert (meta_get(store, "outer"), meta_get(store, "inner"), store.in_transaction) == ("1", "1", False)
+
+
+def test_a_failure_inside_an_inner_txn_undoes_that_block_alone_and_is_raised(store):
+    with txn(store):
+        meta_set(store, "before", "1")
+        with pytest.raises(KeyError):
+            with txn(store):
+                meta_set(store, "inner", "1")
+                with txn(store):
+                    meta_set(store, "innermost", "1")
+                raise KeyError("in the inner block")
+        assert store.in_transaction
+        with txn(store):
+            meta_set(store, "after", "1")
+    assert [meta_get(store, key) for key in ("before", "inner", "innermost", "after")] == ["1", None, None, "1"]
+    assert not store.in_transaction
+
+
+def test_when_sqlite_has_rolled_the_whole_transaction_back_the_blocks_own_error_is_raised(store):
+    # SQLite ends a transaction itself on some failures, a full disk among them; the inner block then has no
+    # savepoint to return to, and its error, not a missing savepoint's, reaches the caller.
+    with pytest.raises(KeyError):
+        with txn(store):
+            meta_set(store, "outer", "1")
+            with txn(store):
+                store.execute("ROLLBACK")  # as SQLite does on SQLITE_FULL
+                raise KeyError("disk full")
+    assert (meta_get(store, "outer"), store.in_transaction) == (None, False)
+
+
 def test_append_event_returns_its_seq_and_takes_only_c21_types(store):
     assert append_event(store, "roster", DEVICE, {"device_id": DEVICE}, T0) == 1
     assert append_event(store, "hold", "qna:2b3b5c56de32", {"state": "held"}, T0 + 0.5) == 2

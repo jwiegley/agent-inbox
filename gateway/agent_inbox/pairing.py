@@ -8,10 +8,10 @@ devices and their keys, and the key that a request's key id names.
 terminal confirms. A pending device is dropped 10 minutes after its POST (`expire_pending`). A revoked device stays
 in the roster (`revoke_device`). No key is ever enrolled twice, whatever became of its device (`key_reused`).
 
-Each change to a device is one `roster` event (C2.1), written in the transaction that makes the change, and then one
-audit record: `pair-begin`, `pair-confirm`, `device-approve` or `device-revoke`. `append_audit` opens a transaction
-of its own and transactions do not nest, so the record follows the change's commit: a crash between the two leaves
-the change without its record. Nothing here logs, and a pairing code is kept only as its SHA-256 (design §12.9).
+Each change to a device is one `roster` event (C2.1) and one audit record (`pair-begin`, `pair-confirm`,
+`device-approve` or `device-revoke`), both written in the transaction that makes the change, so a change is never
+committed without its record (§12.9). Nothing here logs, and a pairing code is kept only as its SHA-256 (design
+§12.9).
 """
 import hashlib
 import json
@@ -145,9 +145,9 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
         db.execute("UPDATE pair_codes SET used_at = ?, device_id = ? WHERE code_sha256 = ?",
                    (now, device_id, code_sha256))
         _announce(db, device_id, now)
-    append_audit(db, audit_body("pair-begin", now, device_id=device_id, keyid=keyid, rekey=rekey, platform=platform,
-                                key_storage=key_storage, sig_key_sha256=sha256_hex(sig),
-                                roster_key_sha256=sha256_hex(roster_key)), now)
+        append_audit(db, audit_body("pair-begin", now, device_id=device_id, keyid=keyid, rekey=rekey,
+                                    platform=platform, key_storage=key_storage, sig_key_sha256=sha256_hex(sig),
+                                    roster_key_sha256=sha256_hex(roster_key)), now)
     return {"device_id": device_id, "state": "pending", "awaiting": awaiting, "comparison_code": shown,
             "gateway": cfg.name, "env": cfg.env}
 
@@ -168,7 +168,8 @@ def confirm_pairing(db: sqlite3.Connection, device_id: str, now: float) -> dict:
         else:
             _activate(db, device_id, "terminal", now)
         device = _announce(db, device_id, now)
-    append_audit(db, audit_body("pair-confirm", now, device_id=device_id, by="terminal", state=device["state"]), now)
+        append_audit(db, audit_body("pair-confirm", now, device_id=device_id, by="terminal", state=device["state"]),
+                     now)
     return device
 
 
@@ -185,7 +186,7 @@ def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: 
             raise GatewayError("not_pending")
         _activate(db, device_id, f"device:{by_device}", now)
         device = _announce(db, device_id, now)
-    append_audit(db, audit_body("device-approve", now, device_id=device_id, by=f"device:{by_device}"), now)
+        append_audit(db, audit_body("device-approve", now, device_id=device_id, by=f"device:{by_device}"), now)
     return device
 
 
@@ -211,7 +212,7 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float) -
         db.execute("UPDATE devices SET state = 'revoked', awaiting = '[]', revoked_at = ? WHERE device_id = ?",
                    (now, device_id))
         device = _announce(db, device_id, now)
-    append_audit(db, audit_body("device-revoke", now, device_id=device_id, by=by), now)
+        append_audit(db, audit_body("device-revoke", now, device_id=device_id, by=by), now)
     return device
 
 

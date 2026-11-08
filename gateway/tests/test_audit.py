@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 from agent_inbox import cli
 from agent_inbox.canonical import canonical_json, sha256_hex
-from agent_inbox.store import meta_set, prune
+from agent_inbox.store import meta_get, meta_set, prune, txn
 
 
 @pytest.fixture(autouse=True)
@@ -293,6 +293,22 @@ def test_an_op_or_an_id_that_is_not_text_is_refused(tmp_path, body):
     with pytest.raises(TypeError):
         append_audit(db, body, T0)
     assert verify_chain(db) == (True, None, 0)
+
+
+def test_a_change_and_its_audit_record_commit_or_roll_back_together(store):
+    # The coordinator's ruling on Tasks 6 and 10: append_audit joins the transaction a caller has open, so a
+    # change that §12.9 records is never committed without its record, nor the record without the change.
+    with pytest.raises(KeyError):
+        with txn(store):
+            meta_set(store, "revoked", DEVICE)
+            append_audit(store, audit_body("device-revoke", T0, device_id=DEVICE, by="terminal"), T0)
+            raise KeyError("after the append")
+    assert meta_get(store, "revoked") is None and verify_chain(store) == (True, None, 0)
+    with txn(store):
+        meta_set(store, "revoked", DEVICE)
+        seq, _ = append_audit(store, audit_body("device-revoke", T0, device_id=DEVICE, by="terminal"), T0)
+    assert (seq, meta_get(store, "revoked"), verify_chain(store)) == (1, DEVICE, (True, None, 1))
+    assert append_audit(store, {"op": "pair"}, T0)[0] == 2  # and with no transaction open, it opens its own
 
 
 def test_cli_audit_verify_names_the_first_break(tmp_path, capsys):

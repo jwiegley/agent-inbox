@@ -511,6 +511,49 @@ def test_a_refusal_writes_nothing(tmp_path):
     assert tables(db) == before
 
 
+def configured(tmp_path, env="prod"):
+    """The configuration `setup` makes, for a test that takes its store from the `store` fixture."""
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    return load_config(env, state_dir=tmp_path)
+
+
+def a_change_of_each_kind(db, cfg, op):
+    """A call that makes one change §12.9 records, `op`, and the device it changes, the state having been readied."""
+    if op == "pair-begin":
+        code = issue_pair_code(db, cfg, PIN, T0).code
+        return lambda: begin_pairing(db, cfg, body(code), "pair:" + SIG, PIN, T0)["device_id"]
+    if op == "pair-confirm":
+        device = pair(db, cfg, (1, 2))["device_id"]
+        return lambda: confirm_pairing(db, device, T0)["device_id"]
+    first = enrolled(db, cfg, (1, 2))
+    if op == "device-approve":
+        second = pair(db, cfg, (4, 5))["device_id"]
+        confirm_pairing(db, second, T0)
+        return lambda: approve_device(db, second, first, T0)["device_id"]
+    return lambda: revoke_device(db, first, "terminal", T0)["device_id"]
+
+
+@pytest.mark.parametrize("op,state", [("pair-begin", "pending"), ("pair-confirm", "active"),
+                                      ("device-approve", "active"), ("device-revoke", "revoked")])
+def test_a_change_and_its_audit_record_are_written_together_or_not_at_all(store, tmp_path, op, state):
+    # The coordinator's ruling on Tasks 6 and 10: each change writes its roster event and its audit record inside
+    # its own transaction. An audit insert that fails, as on a full disk, leaves no change behind, and the call
+    # made again writes both.
+    change = a_change_of_each_kind(store, configured(tmp_path), op)
+    before = tables(store)
+    store.execute("CREATE TEMP TRIGGER audit_insert_fails BEFORE INSERT ON audit "
+                  "BEGIN SELECT RAISE(ABORT, 'the audit insert failed'); END")
+    with pytest.raises(sqlite3.IntegrityError):
+        change()
+    assert tables(store) == before and not store.in_transaction
+    store.execute("DROP TRIGGER audit_insert_fails")
+    device = change()
+    row = store.execute("SELECT * FROM devices WHERE device_id = ?", (device,)).fetchone()
+    newest = store.execute("SELECT op, device_id FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+    assert (row["state"], newest["op"], newest["device_id"], verify_chain(store)[0]) == (state, op, device, True)
+    assert events_after(store, 0, 100)[-1]["data"] == device_json(row)
+
+
 # `agent-inbox pair` and `agent-inbox revoke`.
 
 class FakeFactor:

@@ -123,7 +123,23 @@ def open_store(path: Path) -> sqlite3.Connection:
 @contextmanager
 def txn(db: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """One write transaction: `BEGIN IMMEDIATE`, which takes the write lock at once, then a commit, or a rollback
-    when the block raises. Transactions do not nest: one begun inside another is an error."""
+    when the block raises. A call inside an open transaction joins it through a savepoint: when its block raises,
+    what the block wrote is rolled back and the error raised on, and otherwise the outer commit commits it with the
+    rest. So a change and its audit record, each written in a `txn`, are committed together or not at all.
+
+    A block must not await: on a connection that tasks share, another task's `txn` would join it meanwhile."""
+    if db.in_transaction:
+        # SQLite matches a savepoint by the most recent of its name, so one name serves every depth.
+        db.execute("SAVEPOINT txn")
+        try:
+            yield db
+        except BaseException:
+            if db.in_transaction:  # SQLite ends the whole transaction itself on some failures, a full disk among them
+                db.execute("ROLLBACK TO SAVEPOINT txn")
+                db.execute("RELEASE SAVEPOINT txn")
+            raise
+        db.execute("RELEASE SAVEPOINT txn")
+        return
     db.execute("BEGIN IMMEDIATE")
     try:
         yield db
