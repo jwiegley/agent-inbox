@@ -1,6 +1,9 @@
 """The refresh run, end to end, with fakes on PATH (design §14.3; contracts C9)."""
+import contextlib
 import fcntl
 import hashlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import fakes
 
@@ -23,6 +27,25 @@ REQUEST = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
 
 def stamp_in(seconds):
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def load_script():
+    """The script as a fresh module, for runs in this process."""
+    spec = importlib.util.spec_from_file_location("agent_inbox_refresh", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def tool_step(argv):
+    """A tool call's tool and step: `xcodebuild build`, `git archive`, `devicectl install app`, and so on."""
+    if argv[0] == "xcrun":
+        return " ".join(argv[1:2] + argv[3:5])
+    if argv[0] == "xcodebuild":
+        return "xcodebuild " + ("-version" if argv[1:] == ["-version"] else argv[-1])
+    if argv[0] == "git":
+        return "git " + argv[3]
+    return " ".join(argv[:2])
 
 
 class RunTests(unittest.TestCase):
@@ -70,6 +93,18 @@ class RunTests(unittest.TestCase):
                                "--developer-dir", str(self.devdir), "--xcode-version", "27.2", "--xcode-build", "27B52"],
                               env={"PATH": f"{self.tmp / 'bin'}:/usr/bin:/bin", "HOME": str(self.tmp), "TZ": "UTC", **env},
                               capture_output=True, text=True, timeout=120)
+
+    def run_in_process(self, refresh, *patches):
+        """main() in this process, the fakes first on PATH and the patches applied: its exit status."""
+        (self.tmp / "behaviour.json").write_text(json.dumps(self.behaviour))
+        env = {"PATH": f"{self.tmp / 'bin'}:/usr/bin:/bin", "HOME": str(self.tmp), "TZ": "UTC"}
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            for patch in patches:
+                stack.enter_context(patch)
+            return refresh.main(["--repo", str(self.repo), "--state-dir", str(self.state), "--developer-dir", str(self.devdir),
+                                 "--xcode-version", "27.2", "--xcode-build", "27B52"])
 
     def results(self):
         found = [json.loads(p.read_text()) for p in (self.state / "refresh" / "results").glob("*.json")]
@@ -220,7 +255,7 @@ class RunTests(unittest.TestCase):
     def test_never_over_ssh(self):
         proc = self.run_refresh(SSH_CONNECTION="10.55.0.9 51022 10.55.0.1 22")
         self.assertEqual(proc.returncode, 2)
-        self.assertIn("SSH", proc.stderr)
+        self.assertIn("refused (ssh)", proc.stderr)
         self.assertFalse((self.state / "refresh" / "results").exists() and any((self.state / "refresh" / "results").iterdir()))
         self.assertEqual(self.calls(), [])
 
@@ -237,6 +272,95 @@ class RunTests(unittest.TestCase):
             proc = self.run_refresh()
         self.assertEqual((proc.returncode, proc.stderr.strip()), (0, "another refresh is running"))
         self.assertEqual(self.results(), [])
+
+    def test_the_build_resolves_no_packages(self):
+        # The app plan's command (Task 29): the commit's own Package.resolved, never a resolution made that night.
+        self.run_refresh()
+        builds = self.calls("xcodebuild", "build")
+        self.assertEqual(len(builds), 2)
+        for build in builds:
+            self.assertEqual(build["argv"][build["argv"].index("-allowProvisioningDeviceRegistration") + 1],
+                             "-disableAutomaticPackageResolution")
+
+    def test_a_compile_failure_naming_a_pairing_source(self):
+        # Final review I1 and M3: the build's own cause, and the failing file named without the work directory.
+        self.behaviour.update(build_rc=65, build_output=(
+            "CompileSwift normal arm64 {src}/app/AgentInbox/Views/PairingView.swift (in target 'AgentInbox')\n"
+            "{src}/app/AgentInbox/Views/StreamView.swift:42:7: error: cannot find 'streamRow' in scope\n** BUILD FAILED **"))
+        self.request()
+        self.run_refresh()
+        iphone = self.device(self.results()[0], "iPhone")
+        self.assertEqual((iphone["status"], iphone["cause"]), ("failed", "build_failed"))
+        self.assertIn("src/app/AgentInbox/Views/StreamView.swift:42:7: error: cannot find 'streamRow' in scope", iphone["detail"])
+        self.assertNotIn(str(self.tmp), iphone["detail"])
+
+    def test_a_device_to_pair_again_fails_even_when_only_due(self):
+        # Final review I2: info details' own answer names a cause only John can fix, so a nightly run reports it.
+        self.installs(**{"7c1e2b9a40d3": self.fresh(7)})
+        for output, cause in (("ERROR: The device must be paired before it can be used.", "device_unpaired"),
+                              ("ERROR: The tunnel connection failed while the system tried to connect.", "tunnel_failed")):
+            with self.subTest(cause=cause):
+                shutil.rmtree(self.state / "refresh" / "results", ignore_errors=True)
+                self.behaviour.update(online=[IPHONE], details_output=output)
+                self.run_refresh()
+                [result] = self.results()
+                ipad = self.device(result, "iPad")
+                self.assertEqual((result["status"], ipad["status"], ipad["cause"]), ("failed", "failed", cause))
+                self.assertEqual(self.calls("xcodebuild", "build"), [])
+
+    def test_every_tool_call_has_its_time_limit(self):
+        # Final review I3: devicectl gets its own --timeout and 60 s more; xcodebuild -version, git and security 120 s.
+        refresh, seen = load_script(), []
+        real = refresh._run
+
+        def recording(argv, timeout, **kwargs):
+            seen.append((tool_step(argv), timeout))
+            return real(argv, timeout, **kwargs)
+        self.installs(**{"5a6b7c8d9e0f": self.fresh(7)})
+        self.request()
+        self.assertEqual(self.run_in_process(refresh, mock.patch.object(refresh, "_run", recording)), 0)
+        self.assertEqual(seen, [("xcodebuild -version", 120), ("git cat-file", 120), ("git archive", 120),
+                                ("devicectl info details", 90), ("xcodebuild build", 3600), ("security cms", 120),
+                                ("devicectl install app", 660), ("devicectl info apps", 180)])
+
+    def test_devicectl_past_its_time(self):
+        # Final review I3: a timed-out info details is not_on_wifi; a timed-out install or confirmation install_failed.
+        for step, cause, limit in (("info details", "not_on_wifi", 90), ("install app", "install_failed", 660),
+                                   ("info apps", "install_failed", 180)):
+            with self.subTest(step=step):
+                shutil.rmtree(self.state / "refresh" / "results", ignore_errors=True)
+                (self.state / "refresh" / "installs.json").unlink(missing_ok=True)
+                refresh = load_script()
+                real = refresh._run
+
+                def hung(argv, timeout, _step=f"devicectl {step}", **kwargs):
+                    return (None, b"", b"") if tool_step(argv) == _step else real(argv, timeout, **kwargs)
+                self.request()
+                self.run_in_process(refresh, mock.patch.object(refresh, "_run", hung))
+                iphone = self.device(self.results()[0], "iPhone")
+                self.assertEqual((iphone["status"], iphone["cause"], iphone["detail"]),
+                                 ("failed", cause, f"timed out after {limit} s"))
+
+    def test_an_unexpected_error_is_reported_and_ends_with_1(self):
+        refresh = load_script()
+        self.installs(**{"5a6b7c8d9e0f": self.fresh(7)})
+        self.request()
+        boom = mock.patch.object(refresh.Pass, "refresh_device", side_effect=RuntimeError("boom"))
+        self.assertEqual(self.run_in_process(refresh, boom), 1)
+        [result] = self.results()
+        iphone = self.device(result, "iPhone")
+        self.assertEqual((result["status"], iphone["status"], iphone["cause"], iphone["detail"]),
+                         ("failed", "failed", "other", "unexpected error: RuntimeError: boom"))
+        self.assertEqual(list((self.state / "refresh" / "work").iterdir()), [])
+
+    def test_a_killed_run_leaves_no_work_behind(self):
+        # Final review M1: a run killed in a pass leaves its work directory, and the next run removes it.
+        stale = self.state / "refresh" / "work" / "0b9c4f7e-1d2a-4c3b-8e5f-6a7b8c9d0e1f" / "7c1e2b9a40d3" / "DerivedData"
+        stale.mkdir(parents=True)
+        (stale / "Build.db").write_bytes(b"x" * 1024)
+        self.installs(**{k: self.fresh(7) for k in ("7c1e2b9a40d3", "5a6b7c8d9e0f")})
+        self.assertEqual(self.run_refresh().returncode, 0)
+        self.assertEqual(list((self.state / "refresh" / "work").iterdir()), [])
 
 
 if __name__ == "__main__":

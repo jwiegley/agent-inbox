@@ -28,6 +28,8 @@ class LaunchAgentTests(unittest.TestCase):
         self.assertEqual(self.job["EnvironmentVariables"], {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
         self.assertEqual((self.job["StandardOutPath"], self.job["StandardErrorPath"]), (f"{STATE}/refresh/launchd.log",) * 2)
         self.assertFalse({"UserName", "GroupName", "RootDirectory", "KeepAlive"} & set(self.job))
+        self.assertEqual(set(self.job), {"Label", "ProgramArguments", "StartCalendarInterval", "WatchPaths", "LimitLoadToSessionType",
+                                         "RunAtLoad", "EnvironmentVariables", "StandardOutPath", "StandardErrorPath"})
 
     def test_its_arguments_parse(self):
         spec = importlib.util.spec_from_file_location("agent_inbox_refresh", TOOLS / "agent_inbox_refresh.py")

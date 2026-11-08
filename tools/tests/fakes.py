@@ -11,7 +11,7 @@ TOOLS = ("xcodebuild", "xcrun", "security")
 
 DEFAULTS = {"xcode": ["27.2", "27B52"], "online": [], "build_output": "** BUILD SUCCEEDED **", "build_rc": 0,
             "embed_commit": True, "profile_seconds": 604800, "install_output": "", "install_rc": 0,
-            "confirm": "built", "request_during_build": None, "state_dir": None}
+            "confirm": "built", "request_during_build": None, "state_dir": None, "details_output": None}
 
 # The body every tool shares, after the lines that name TOOL, BEHAVIOUR_FILE, CALLS_FILE and DEFAULTS.
 _BODY = r'''
@@ -50,6 +50,11 @@ def say(text, stream=sys.stdout):
         print(text, file=stream)
 
 
+def build_output():
+    # "{src}" stands for the extracted tree, <work>/src, as a compiler's paths name it.
+    return BEHAVIOUR["build_output"].replace("{src}", str(Path(after("-project")).parents[1]))
+
+
 def xcodebuild():
     if ARGV == ["-version"]:
         version, build = BEHAVIOUR["xcode"]
@@ -63,7 +68,7 @@ def xcodebuild():
         request = Path(BEHAVIOUR["state_dir"]) / "refresh" / "request.json"
         request.write_text(json.dumps(BEHAVIOUR["request_during_build"]))
     if BEHAVIOUR["build_rc"] != 0:
-        say(BEHAVIOUR["build_output"])
+        say(build_output())
         return BEHAVIOUR["build_rc"]
     settings = dict(re.fullmatch(r"([A-Z_][A-Z0-9_]*)=(.*)", word).groups()
                     for word in ARGV if re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", word))
@@ -73,7 +78,7 @@ def xcodebuild():
             "AIBuildCommit": settings["AI_BUILD_COMMIT"] if BEHAVIOUR["embed_commit"] else "dev"}
     (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
     (app / "embedded.mobileprovision").write_text("FAKE-PROFILE\n")
-    say(BEHAVIOUR["build_output"])
+    say(build_output())
     return 0
 
 
@@ -96,7 +101,7 @@ def xcrun():
     if command == ["devicectl", "device", "info", "details"]:
         udid = after("--device")
         if udid not in BEHAVIOUR["online"]:
-            say(f"ERROR: The device {udid} did not answer.", sys.stderr)
+            say(BEHAVIOUR["details_output"] or f"ERROR: The device {udid} did not answer.", sys.stderr)
             return 1
         details = {"result": {"deviceProperties": {"developerModeStatus": "enabled"}}}
         Path(after("--json-output")).write_text(json.dumps(details))

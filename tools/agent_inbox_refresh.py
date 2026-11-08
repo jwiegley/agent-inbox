@@ -7,6 +7,7 @@ git objects, built with the pinned Xcode once per device, checked, installed and
 C9.3 result written for every pass. Nothing runs on import.
 """
 import argparse
+import contextlib
 import fcntl
 import io
 import json
@@ -14,6 +15,7 @@ import os
 import plistlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -29,20 +31,26 @@ DUE_WITHIN = timedelta(days=4)
 DETAIL_LIMIT = 2000
 DETAIL_LINES = 40
 BUILD_TIMEOUT_S = 3600
+COMMAND_TIMEOUT_S = 120  # xcodebuild -version, git and security
+DEVICECTL_GRACE_S = 60  # beyond devicectl's own --timeout
+REAP_TIMEOUT_S = 5  # for a killed tool's last output
 MAX_PASSES = 3
 TRIGGERS = ("device", "approval", "manual")
 
 CAUSES = ("session_expired", "device_unpaired", "tunnel_failed", "keychain_locked", "build_failed",
           "ppq_unavailable", "profile_too_short", "not_on_wifi", "xcode_mismatch", "install_failed", "other")
 
-# Starting values: a string first met on a real run is added here with its fixture.
+# Starting values: a string first met on a real run is added here with its fixture. Each is a regular expression,
+# searched in the lowercased output.
 CAUSE_PATTERNS = (
     ("session_expired", ("your session has expired", "please log in", "no account for team", "unable to log in")),
     ("keychain_locked", ("errsecinternalcomponent", "user interaction is not allowed")),
     ("tunnel_failed", ("tunnel connection failed",)),
-    ("device_unpaired", ("not paired", "pairing")),
-    ("ppq_unavailable", ("ppq", "unable to verify app")),
+    ("device_unpaired", ("not paired", "pairing record", "must be paired")),
+    ("ppq_unavailable", (r"\bppq\b", "unable to verify app")),
 )
+# Read from devicectl's output only: a build's log names the app's own Pairing sources, and hashes that hold "ppq".
+_DEVICECTL_CAUSES = ("device_unpaired", "tunnel_failed", "ppq_unavailable")
 
 _STEP_CAUSES = {"build": "build_failed", "install": "install_failed"}
 
@@ -65,7 +73,7 @@ _MASKS = (
     (re.compile(r"-----BEGIN [^\n]*?-----.*?(?:-----END [^\n]*?-----|\Z)", re.DOTALL), "<pem>"),
     # The lookbehind starts a match only at the head of a run, which keeps a long run linear.
     (re.compile(r"(?<![\w.%+-])[\w.%+-]+@[\w-]+(?:\.[\w-]+)+"), "<email>"),
-    (re.compile(r"(?:password|passwd|token|secret|api_key|apikey)[ \t]*[=:][ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\S+)",
+    (re.compile(r"(?:password|passwd|token|secret|api_key|apikey)[\"']?[ \t]*[=:][ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\S+)",
                 re.IGNORECASE), "<key>=<redacted>"),
     (re.compile(r"[A-Za-z0-9+/=_-]{40,}"), "<redacted>"),
 )
@@ -116,11 +124,13 @@ def due(record: dict | None, approved_commit: str, now: datetime) -> bool:
 
 
 def classify(output: str, step: str) -> str:
-    """The C9.3 cause of a failed `build` or `install` step, read from its output."""
+    """The C9.3 cause of a failed `build`, or of a failed `install` (any devicectl call), read from its output."""
     fallback = _STEP_CAUSES[step]
     lowered = output.lower()
     for cause, needles in CAUSE_PATTERNS:
-        if any(needle in lowered for needle in needles):
+        if step == "build" and cause in _DEVICECTL_CAUSES:
+            continue
+        if any(re.search(needle, lowered) for needle in needles):
             return cause
     return fallback
 
@@ -242,15 +252,33 @@ def _decode(output: bytes | None) -> str:
     return output.decode("utf-8", "replace") if output else ""
 
 
-def run_command(argv: list[str], env: Mapping[str, str] | None = None,
-                timeout: int | None = None) -> tuple[int | None, str]:
-    """Run argv, never through a shell: its exit status (None when it timed out) and its output, stderr with stdout."""
-    try:
-        done = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=timeout)
-    except subprocess.TimeoutExpired as expired:
-        return None, _decode(expired.output)
-    return done.returncode, _decode(done.stdout)
+def timed_out(limit: int) -> str:
+    return f"timed out after {limit} s"
+
+
+def _run(argv: list[str], timeout: int, env: Mapping[str, str] | None = None,
+         stderr: int = subprocess.STDOUT) -> tuple[int | None, bytes, bytes]:
+    """Run argv, never through a shell, in a session of its own: its exit status (None when it ran past timeout, its
+    whole process group then killed), its stdout, and its stderr (empty when stderr joins stdout)."""
+    with subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr,
+                          start_new_session=True) as process:
+        try:
+            out, err = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            try:
+                out, err = process.communicate(timeout=REAP_TIMEOUT_S)
+            except subprocess.TimeoutExpired as again:  # a process outside the group still holds the pipe
+                out, err = again.output, again.stderr
+            return None, out or b"", err or b""
+    return process.returncode, out or b"", err or b""
+
+
+def run_command(argv: list[str], timeout: int, env: Mapping[str, str] | None = None) -> tuple[int | None, str]:
+    """Run argv as _run does: its exit status (None when it timed out) and its output, stderr with stdout."""
+    code, output, _ = _run(argv, timeout, env=env)
+    return code, _decode(output)
 
 
 def device_entry(device: dict, status: str, expires_at: str | None, cause: str | None = None,
@@ -303,9 +331,10 @@ class Pass:
         return record["expires_at"] if record else None
 
     def fail(self, devices: list[dict], cause: str, output: str, status: str = "failed") -> None:
+        # Without the work directory's prefix, a source path is short enough to keep its name through scrub().
+        detail = scrub(output.replace(f"{self.work}/", "")) or None
         for device in devices:
-            self.entries[device["device_id"]] = device_entry(device, status, self.held_expiry(device), cause,
-                                                             scrub(output) or None)
+            self.entries[device["device_id"]] = device_entry(device, status, self.held_expiry(device), cause, detail)
 
     def refresh_scope(self) -> None:
         problem = self.check_xcode()
@@ -325,7 +354,9 @@ class Pass:
         args = self.refresh.args
         if not Path(args.developer_dir).is_dir():
             return f"{args.developer_dir} is not a directory"
-        code, output = run_command(["xcodebuild", "-version"], env=self.refresh.xcode_env)
+        code, output = run_command(["xcodebuild", "-version"], COMMAND_TIMEOUT_S, env=self.refresh.xcode_env)
+        if code is None:
+            return f"xcodebuild -version {timed_out(COMMAND_TIMEOUT_S)}"
         version, build = _XCODE_VERSION.search(output), _XCODE_BUILD.search(output)
         self.xcode.update(version=version[1] if version else None, build=build[1] if build else None)
         if code == 0 and (self.xcode["version"], self.xcode["build"]) == (args.xcode_version, args.xcode_build):
@@ -337,25 +368,33 @@ class Pass:
         if self.commit is None:
             return "builds/approved.json names no approved commit"
         code, output = run_command(["git", "-C", str(self.refresh.args.repo), "cat-file", "-e",
-                                    f"{self.commit}^{{commit}}"])
+                                    f"{self.commit}^{{commit}}"], COMMAND_TIMEOUT_S)
+        if code is None:
+            return f"git cat-file {timed_out(COMMAND_TIMEOUT_S)}"
         return None if code == 0 else output or "the approved commit is not in the repository"
 
     def extract(self, src: Path) -> str | None:
         """The approved commit's tree from git objects, never a working tree, into src; None, else why not."""
-        archive = subprocess.run(["git", "-C", str(self.refresh.args.repo), "archive", "--format=tar", self.commit],
-                                 stdin=subprocess.DEVNULL, capture_output=True)
-        if archive.returncode != 0:
-            return _decode(archive.stderr) or "git archive failed"
+        code, archive, errors = _run(["git", "-C", str(self.refresh.args.repo), "archive", "--format=tar", self.commit],
+                                     COMMAND_TIMEOUT_S, stderr=subprocess.PIPE)
+        if code is None:
+            return f"git archive {timed_out(COMMAND_TIMEOUT_S)}"
+        if code != 0:
+            return _decode(errors) or "git archive failed"
         src.mkdir(mode=0o700)
         try:
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
                 tar.extractall(src, filter="data")
         except tarfile.TarError as error:
             return f"the approved commit's archive did not extract: {error}"
         return None
 
     def devicectl(self, *words: str) -> tuple[int | None, str]:
-        return run_command(["xcrun", "devicectl", "device", *words], env=self.refresh.xcode_env)
+        """`xcrun devicectl device <words>`, given its own --timeout and DEVICECTL_GRACE_S more: its exit status and
+        output, or None and the time it ran out of."""
+        limit = int(words[words.index("--timeout") + 1]) + DEVICECTL_GRACE_S
+        code, output = run_command(["xcrun", "devicectl", "device", *words], limit, env=self.refresh.xcode_env)
+        return code, timed_out(limit) if code is None else output
 
     def refresh_device(self, device: dict) -> None:
         """One device (§14.3 steps 1 to 3): it answers, one build for it, the build checked, installed and confirmed."""
@@ -365,19 +404,23 @@ class Pass:
         code, output = self.devicectl("info", "details", "--device", udid, "--timeout", "30",
                                       "--json-output", str(work / "details.json"))
         if code != 0:
-            self.fail([device], "not_on_wifi", output, "failed" if device_id in self.requested else "skipped")
+            # A device that must be paired again, or whose tunnel failed, says so here; only John can act on it.
+            cause = "not_on_wifi" if code is None else classify(output, "install")
+            if cause in ("device_unpaired", "tunnel_failed"):
+                self.fail([device], cause, output)
+            else:
+                self.fail([device], "not_on_wifi", output, "failed" if device_id in self.requested else "skipped")
             return
         derived = work / "DerivedData"
         code, output = run_command(
             ["xcodebuild", "-project", str(self.work / "src" / args.project), "-scheme", args.scheme,
              "-configuration", "Release", "-destination", f"platform=iOS,id={udid}", "-derivedDataPath", str(derived),
-             "-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration",
+             "-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration", "-disableAutomaticPackageResolution",
              f"DEVELOPMENT_TEAM={self.refresh.team_id}", f"AI_BUILD_COMMIT={self.commit}",
              f"CURRENT_PROJECT_VERSION={int(self.started.timestamp())}", "build"],
-            env=self.refresh.xcode_env, timeout=BUILD_TIMEOUT_S)
+            BUILD_TIMEOUT_S, env=self.refresh.xcode_env)
         if code != 0:
-            self.fail([device], classify(output, "build"),
-                      f"timed out after {BUILD_TIMEOUT_S} s" if code is None else output)
+            self.fail([device], classify(output, "build"), timed_out(BUILD_TIMEOUT_S) if code is None else output)
             return
         apps = list((derived / "Build" / "Products" / "Release-iphoneos").glob("*.app"))
         if len(apps) != 1:
@@ -388,15 +431,15 @@ class Pass:
             self.fail([device], "build_failed", f"the built app's AIBuildCommit is {info.get('AIBuildCommit')!r}, "
                                                 "not the approved commit")
             return
-        profile = subprocess.run(["security", "cms", "-D", "-i", str(app / "embedded.mobileprovision")],
-                                 stdin=subprocess.DEVNULL, capture_output=True)
+        code, profile, errors = _run(["security", "cms", "-D", "-i", str(app / "embedded.mobileprovision")],
+                                     COMMAND_TIMEOUT_S, stderr=subprocess.PIPE)
         try:
-            expires = profile_expiry(profile.stdout) if profile.returncode == 0 else None
+            expires = profile_expiry(profile) if code == 0 else None
         except _PLIST_ERRORS:
             expires = None
         if expires is None:  # security's own messages only: the decoded profile never enters a detail
-            self.fail([device], "build_failed", f"the built app's profile has no readable ExpirationDate\n"
-                                                f"{_decode(profile.stderr)}")
+            self.fail([device], "build_failed", "the built app's profile has no readable ExpirationDate\n"
+                      + (f"security cms {timed_out(COMMAND_TIMEOUT_S)}" if code is None else _decode(errors)))
             return
         if not long_enough(expires, datetime.now(timezone.utc)):
             self.fail([device], "profile_too_short",
@@ -404,7 +447,7 @@ class Pass:
             return
         code, output = self.devicectl("install", "app", "--device", udid, "--timeout", "600", str(app))
         if code != 0:
-            self.fail([device], classify(output, "install"), output)
+            self.fail([device], "install_failed" if code is None else classify(output, "install"), output)
             return
         code, output = self.devicectl("info", "apps", "--device", udid, "--timeout", "120",
                                       "--json-output", str(work / "apps.json"))
@@ -508,6 +551,11 @@ def main(argv: list[str] | None = None) -> int:
         if setup is None:
             print(f"agent_inbox_refresh: refused: {devices_file} is not a readable devices file", file=sys.stderr)
             return 2
+        for leftover in (refresh_dir / "work").iterdir():  # what a run killed during a pass left behind
+            if leftover.is_dir() and not leftover.is_symlink():
+                shutil.rmtree(leftover, ignore_errors=True)
+            else:
+                leftover.unlink(missing_ok=True)
         return Refresh(args, setup).run()
     finally:
         os.close(lock)

@@ -3,8 +3,10 @@ import importlib.util
 import json
 import os
 import plistlib
+import signal
 import stat
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +18,13 @@ _spec.loader.exec_module(r)
 
 NOW = datetime(2026, 11, 8, 11, 30, tzinfo=timezone.utc)
 COMMIT = "f2a6152a425ce760d7972b61b791453e3ea785be"
+
+
+def kill_group(group):
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 class RefreshRuleTests(unittest.TestCase):
@@ -54,9 +63,27 @@ class RefreshRuleTests(unittest.TestCase):
                                     ("The device is not paired with this Mac", "install", "device_unpaired"),
                                     ("Unable to Verify App: an internet connection is required", "install", "ppq_unavailable"),
                                     ("** BUILD FAILED **", "build", "build_failed"),
-                                    ("ERROR: Failed to install the app on the device", "install", "install_failed")):
-            with self.subTest(output=output):
+                                    ("ERROR: Failed to install the app on the device", "install", "install_failed"),
+                                    ("ERROR: Could not find the pairing record for this device", "install", "device_unpaired"),
+                                    ("The device must be paired before it can be used", "install", "device_unpaired"),
+                                    ("PPQ did not answer", "install", "ppq_unavailable"),
+                                    # Final review I1: devicectl's causes come from devicectl's output only.
+                                    ("ERROR: The tunnel connection failed", "build", "build_failed"),
+                                    ("The device is not paired with this Mac", "build", "build_failed"),
+                                    ("Unable to Verify App", "build", "build_failed"),
+                                    ("Starting the pairing session", "install", "install_failed"),
+                                    ("ModuleCache.noindex/3PPQ5XKZ2/Foundation.pcm is stale", "install", "install_failed")):
+            with self.subTest(output=output, step=step):
                 self.assertEqual(r.classify(output, step), cause)
+
+    def test_a_compile_failure_that_names_a_pairing_source_is_build_failed(self):
+        # Final review I1: the app's own Pairing sources and the module cache's hashes are no device's cause.
+        log = ("CompileSwift normal arm64 /w/src/app/AgentInbox/Views/PairingView.swift (in target 'AgentInbox')\n"
+               "CompileSwift normal arm64 /w/src/app/AgentInboxCore/App/PairingFlow.swift (in target 'AgentInboxCore')\n"
+               "/w/DerivedData/ModuleCache.noindex/3PPQ5XKZ2/Foundation.pcm\n"
+               "/w/src/app/AgentInbox/Views/StreamView.swift:42:7: error: cannot find 'streamRow' in scope\n"
+               "** BUILD FAILED **")
+        self.assertEqual(r.classify(log, "build"), "build_failed")
 
     def test_scrub_keeps_the_tail_and_no_secrets(self):
         secrets = ("johnw@example.com", "MIIBszCCAVmgAwIBAgIU", "ghp_A1b2C3d4E5f6G7h8I9j0",
@@ -101,6 +128,36 @@ class RefreshRuleTests(unittest.TestCase):
         for text in ("Password: example-only", "API_KEY = example-only", 'secret="two words"'):
             with self.subTest(text=text):
                 self.assertEqual(r.scrub(text), "<key>=<redacted>")
+
+    def test_scrub_masks_a_json_quoted_key(self):
+        # Final review M3: the key's own closing quote comes before the colon.
+        self.assertEqual(r.scrub('{"password": "hunter2", "api_key": "abc123"}'), '{"<key>=<redacted>, "<key>=<redacted>}')
+
+    def test_scrub_keeps_the_last_40_lines(self):
+        detail = r.scrub("\n".join(f"line {i}" for i in range(100)))
+        self.assertEqual(detail.splitlines(), [f"line {i}" for i in range(60, 100)])
+
+    def test_scrub_keeps_the_tail_of_a_long_line(self):
+        detail = r.scrub("".join(f"{i:03d} " for i in range(200)), limit=40)
+        self.assertEqual(detail, "".join(f"{i:03d} " for i in range(190, 200)).strip())
+
+    def test_run_command_kills_the_whole_group_on_timeout(self):
+        # Final review I3: a tool that outlives its time is killed with every process it started.
+        started = time.monotonic()
+        code, output = r.run_command(["/bin/sh", "-c", "echo $$; sleep 30 & sleep 30"], 1)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIsNone(code)
+        group = int(output.split()[0])
+        self.addCleanup(kill_group, group)  # nothing outlives the test, even when it fails
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(group, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(group, 0)
 
     def test_scrub_masks_an_unterminated_pem_block_to_the_end(self):
         # A block cut off before its END line: its short last line is under the 40-character rule.
