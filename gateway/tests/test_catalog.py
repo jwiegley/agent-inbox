@@ -518,6 +518,56 @@ def test_remotes_that_fail_keep_their_rows_and_those_no_longer_listed_go(tmp_pat
     assert cat.session("9b8a7c6d-1794005000") is None
 
 
+# An envelope the reader cannot read, as after agent-deck changes its format, is a call that failed, as a listing hera
+# cannot read is: the remote keeps its last rows and is unreachable. The CLI always writes `sessions`, and as a list,
+# so none of these is a remote that has no sessions.
+@pytest.mark.parametrize("envelope", [
+    pytest.param({"sessions": ["junk"], "errors": []}, id="a row that is no object"),
+    pytest.param({"sessions": ["junk", 7, None], "errors": []}, id="no row an object"),
+    pytest.param({"sessions": [[ROWS[1]]], "errors": []}, id="a row as a list"),
+    pytest.param({"sessions": [{"session_id": "9b8a7c6d-1794005000"}], "errors": []}, id="rows without an id"),
+    pytest.param({"sessions": "x", "errors": []}, id="sessions as text"),
+    pytest.param({"sessions": {"andoria-08": [ROWS[1]]}, "errors": []}, id="sessions by host"),
+    pytest.param({"sessions": {}, "errors": []}, id="sessions by host, with no host"),
+    pytest.param({"sessions": 7, "errors": []}, id="sessions as a number"),
+    pytest.param({"items": [ROWS[1]], "errors": []}, id="the key renamed"),
+    pytest.param({"errors": []}, id="no sessions key"),
+    pytest.param({}, id="an empty object"),
+    pytest.param([ROWS[1]], id="a bare array, as without --with-errors"),
+    pytest.param(None, id="exit 0 and no JSON")])
+def test_a_remote_envelope_that_cannot_be_read_is_a_failed_call_not_a_remote_with_no_sessions(tmp_path, envelope):
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    clock.advance(60)
+    replies[("remote", "sessions", "andoria-08")] = envelope
+    run(cat.refresh_remotes())
+    assert cat.hosts() == {"andoria-08": HostState(False, T0 + 60, T0), "clio": HostState(True, T0, T0 + 60)}
+    assert sorted(cat.sessions()) == ["5e6f7a8b-1794003600", "9b8a7c6d-1794005000"]  # what was last read stays
+    assert cat.session("9b8a7c6d-1794005000").host == "andoria-08"
+    # The next good envelope ends the failure.
+    clock.advance(60)
+    replies[("remote", "sessions", "andoria-08")] = {"sessions": [ROWS[1]], "errors": []}
+    run(cat.refresh_remotes())
+    assert cat.hosts()["andoria-08"] == HostState(True, T0 + 120, T0 + 120)
+
+
+def test_a_remote_envelope_that_lists_nothing_or_some_readable_rows_is_still_a_listing(tmp_path):
+    replies = replies_for()
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    for envelope, held in (({"sessions": None, "errors": None}, []),  # Go's empty slices
+                           ({"sessions": [], "errors": []}, []),
+                           ({"sessions": [ROWS[1], "junk", 7, [ROWS[0]]], "errors": []}, ["9b8a7c6d-1794005000"]),
+                           ({"sessions": [ROWS[0]], "errors": None}, ["0a1b2c3d-1794000000"])):
+        clock.advance(60)
+        replies[("remote", "sessions", "andoria-08")] = envelope
+        run(cat.refresh_remotes())
+        state = cat.hosts()["andoria-08"]
+        assert (state.reachable, state.listed_at) == (True, clock.now())
+        assert sorted(s.id for s in cat.sessions().values() if s.host == "andoria-08") == held  # the rows it listed
+
+
 def test_the_remotes_are_called_together_so_that_a_dead_one_holds_up_no_other(tmp_path):
     async def go():
         calling, together = set(), asyncio.Event()

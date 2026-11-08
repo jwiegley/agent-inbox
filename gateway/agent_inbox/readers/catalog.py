@@ -150,12 +150,19 @@ def _remote_names(data: object) -> list[str] | None:
 
 
 def _remote_listing(result: RunResult, name: str) -> dict[str, Session] | None:
-    """A remote's sessions by id; None when its call failed, as when it did not exit 0, printed no envelope or
-    reported an error."""
-    if result.code != 0 or not isinstance(result.data, dict):
+    """A remote's sessions by id; None when its call failed: it did not exit 0, printed no envelope, reported an error,
+    or printed an envelope that cannot be read, as after agent-deck changes its format. Such an envelope has no
+    `sessions`, a `sessions` that is no list, or a list of which no row can be read (`_listing`). agent-deck always
+    writes `sessions` as a list, so none of these is a remote with no sessions; only a null, which is how Go writes an
+    empty list, is read as an empty one."""
+    if result.code != 0 or not isinstance(result.data, dict) or "sessions" not in result.data:
         return None
-    rows, error = parse_envelope(result.data)
-    return None if error is not None else _listing(rows, name, name)
+    _, error = parse_envelope(result.data)
+    if error is not None:
+        return None
+    # The raw rows, not parse_envelope's: it drops what is no object, and with that the sign that none could be read.
+    rows = result.data["sessions"]
+    return _listing([] if rows is None else rows, name, name)
 
 
 def _conductor(row: object) -> dict | None:
