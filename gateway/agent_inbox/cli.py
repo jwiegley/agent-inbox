@@ -1,14 +1,24 @@
 """The command-line tool: the global options, and the registry that each task's commands join."""
 import argparse
+import sqlite3
+import subprocess
+import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from agent_inbox.audit import verify_chain
 from agent_inbox.config import Config, load_config
+from agent_inbox.factor import factor_for
+from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.store import open_store
+from agent_inbox.tlsid import ensure_tls, leaf_pin
+from agent_inbox.vocab import GatewayError, error_body
 
 Handler = Callable[[argparse.Namespace, Config], int]
+QRENCODE_TIMEOUT_S = 10
+CONFIRMATIONS = ("y", "yes")  # what John types when the codes match; anything else, nothing included, is no
 
 
 @dataclass(frozen=True)
@@ -75,3 +85,102 @@ def audit_verify(args: argparse.Namespace, cfg: Config) -> int:
         db.close()
     print(f"ok {count} records" if ok else f"broken at {broken}")
     return 0 if ok else 1
+
+
+@command("pair", "pair a device, or with --rekey register an enrolled device's new roster key",
+         (("--name",), {"required": True, "help": "the device, as hera's factor names it"}),
+         (("--rekey",), {"metavar": "DEVICE", "help": "the active device whose roster key is replaced (C6.4)"}))
+def pair(args: argparse.Namespace, cfg: Config) -> int:
+    """Pair a device, or rekey one (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for
+    the device's request until the code expires, then the comparison code, which John confirms at the terminal and
+    with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
+    factor is asked for when its device is not active."""
+    db = open_store(cfg.store_path)
+    try:
+        return _pair(db, cfg, args.name, args.rekey)
+    finally:
+        db.close()
+
+
+def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> int:
+    if rekey is not None and not any(d["device_id"] == rekey and d["state"] == "active" for d in roster(db)):
+        print(f"no active device {rekey} to rekey", file=sys.stderr)
+        return 1
+    factor, reason = factor_for(cfg), f"Pair {name} with the agent inbox"
+    if not factor.confirm(reason):
+        print("hera's factor was not given: nothing paired", file=sys.stderr)
+        return 1
+    now = time.time()
+    pin = leaf_pin(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now))
+    ticket = issue_pair_code(db, cfg, pin, now, rekey=rekey)
+    _show_link(ticket.url)
+    used = _wait_for_device(db, ticket)
+    if used is None:
+        print("the code expired: run agent-inbox pair again", file=sys.stderr)
+        return 1
+    device_id, shown = used
+    try:
+        answer = input(f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in CONFIRMATIONS:
+        print(f"not confirmed: {device_id} stays pending until it is dropped", file=sys.stderr)
+        return 1
+    if not factor.confirm(reason):
+        print(f"hera's factor was not given: {device_id} stays pending", file=sys.stderr)
+        return 1
+    try:
+        device = confirm_pairing(db, device_id, time.time())
+    except GatewayError as err:  # the device was revoked, or dropped, while John looked
+        print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
+        return 1
+    if device["state"] == "active":
+        print(f"paired {device_id}")
+    else:
+        print(f"confirmed {device_id}: approve it from an enrolled device")
+    return 0
+
+
+def _show_link(url: str) -> None:
+    """The link as a QR code, when qrencode can draw it, then the link itself on its own line in any case (C6.1),
+    for a device without a camera, such as the Simulator. Both are flushed before the wait that follows, as output
+    to a pipe is otherwise held back."""
+    try:
+        drawn = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-", url], stdout=subprocess.PIPE,
+                               encoding="utf-8", timeout=QRENCODE_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError, ValueError):  # missing, too slow, or not UTF-8
+        drawn = None
+    if drawn is not None and drawn.returncode == 0:
+        print(drawn.stdout, end="")
+    else:
+        print("qrencode could not draw the QR code: open the link on the device", file=sys.stderr)
+    print(url, flush=True)
+
+
+def _wait_for_device(db: sqlite3.Connection, ticket: PairTicket) -> tuple[str, str] | None:
+    """Look once a second for the device that used the code, until the code expires: its id and the comparison code,
+    or None. The last look comes after the expiry, so a device that posted in the code's last second is seen."""
+    while True:
+        used = code_used_by(db, ticket.code)
+        if used is not None or time.time() > ticket.expires_at:
+            return used
+        time.sleep(1)
+
+
+@command("revoke", "revoke a device at hera, which needs no factor",
+         (("device",), {"metavar": "DEVICE", "help": "the device's id"}))
+def revoke(args: argparse.Namespace, cfg: Config) -> int:
+    """Revoke DEVICE as the terminal (C3.6, design §13.8): print `revoked <id>` and return 0, or say that there is no
+    such device and return 1."""
+    db = open_store(cfg.store_path)
+    try:
+        device = revoke_device(db, args.device, "terminal", time.time())
+    except GatewayError as err:
+        if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
+            raise
+        print(f"no device {args.device}", file=sys.stderr)
+        return 1
+    finally:
+        db.close()
+    print(f"revoked {device['device_id']}")
+    return 0

@@ -1,0 +1,350 @@
+"""Pairing and the roster (C6, design §13.3; CC-29 to CC-31): the one-time code and its link, the comparison code, the
+devices and their keys, and the key that a request's key id names.
+
+`agent-inbox pair`, after hera's factor, issues a code (`issue_pair_code`). A device posts its two new keys with it
+(`begin_pairing`) and stays `pending` until the terminal confirms the comparison code, after the factor again
+(`confirm_pairing`), and, when another device was active, until that one approves it with its roster key
+(`approve_device`). A rekey (C6.4) registers a new roster key the same way: the device is pending again until the
+terminal confirms. A pending device is dropped 10 minutes after its POST (`expire_pending`). A revoked device stays
+in the roster (`revoke_device`). No key is ever enrolled twice, whatever became of its device (`key_reused`).
+
+Each change to a device is one `roster` event (C2.1), written in the transaction that makes the change, and then one
+audit record: `pair-begin`, `pair-confirm`, `device-approve` or `device-revoke`. `append_audit` opens a transaction
+of its own and transactions do not nest, so the record follows the change's commit: a crash between the two leaves
+the change without its record. Nothing here logs, and a pairing code is kept only as its SHA-256 (design §12.9).
+"""
+import hashlib
+import json
+import re
+import sqlite3
+import urllib.parse
+from dataclasses import dataclass
+
+from agent_inbox import ids
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.canonical import sha256_hex
+from agent_inbox.clock import parse_ts, ts
+from agent_inbox.config import Config
+from agent_inbox.sanitize import sanitize
+from agent_inbox.sigs import point_from_b64url
+from agent_inbox.store import append_event, txn
+from agent_inbox.vocab import GatewayError
+
+PAIR_CODE_TTL_S = 300  # C6.1: a code is valid 5 minutes
+PENDING_TTL_S = 600  # C6.3: a pending device is dropped 10 minutes after its POST
+PLATFORMS = ("ios", "ipados", "simulator")  # C6.2
+KEY_STORAGES = ("secure-enclave", "software")  # C6.5
+COMPARISON_TEXT = "agent-inbox pair v1"  # the first line of C6.3's input
+_DEVICE_KEY = re.compile(r"([0-9a-f]{12})\.(sig|roster)")  # C0.5's key id of a device's key
+
+
+@dataclass(frozen=True)
+class PairTicket:
+    """A code as `issue_pair_code` made it, for `agent-inbox pair` to show: the code, its link (C6.1), when it
+    expires and the device a rekey code is for."""
+    code: str
+    url: str
+    expires_at: float
+    rekey: str | None
+
+
+@dataclass(frozen=True)
+class KeyRef:
+    """The key a key id names (C0.5, C4.4). A device's `sig` or `roster` key comes with the device's state and what
+    it awaits. The new `sig` key that a `pair:` key id spells is no device's yet: its `device_id` and `state` are
+    None."""
+    device_id: str | None
+    kind: str  # "sig", "roster" or "pair"
+    point: bytes  # the key's 65-byte uncompressed point
+    state: str | None  # "pending", "active" or "revoked"
+    awaiting: list[str]
+
+
+def pair_url(cfg: Config, code: str, pin: str, exp: int) -> str:
+    """C6.1's link: its fields in C6.1's order, each value percent-encoded where a URL needs it (a gateway name with
+    a space or an `&`), the `:` of an address and port kept."""
+    query = urllib.parse.urlencode(
+        [("v", 1), ("env", cfg.env), ("gw", cfg.name), ("code", code), ("lan", f"{cfg.lan}:{cfg.port}"),
+         ("wg", f"{cfg.wg}:{cfg.port}"), ("pin", pin), ("exp", exp)], safe=":", quote_via=urllib.parse.quote)
+    return f"agentinbox://pair?{query}"
+
+
+def issue_pair_code(db: sqlite3.Connection, cfg: Config, pin: str, now: float, rekey: str | None = None) -> PairTicket:
+    """A new one-time code, valid 5 minutes from `now`, for a pairing, or for a rekey of the device `rekey`. Only
+    the code's SHA-256 is stored. The link's `exp` is the expiry's whole second, so the device never takes the
+    code to live longer than the gateway does."""
+    code = ids.new_token()
+    expires_at = now + PAIR_CODE_TTL_S
+    db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey) VALUES (?, ?, ?)",
+               (sha256_hex(code.encode("ascii")), expires_at, rekey))
+    return PairTicket(code=code, url=pair_url(cfg, code, pin, int(expires_at)), expires_at=expires_at, rekey=rekey)
+
+
+def comparison_code(code: str, sig_key: str, roster_key: str, pin: str) -> str:
+    """C6.3's six digits: the first 8 bytes of the SHA-256 of the five lines, as a big-endian integer, modulo
+    1,000,000, with leading zeros."""
+    digest = hashlib.sha256("\n".join((COMPARISON_TEXT, code, sig_key, roster_key, pin)).encode("utf-8")).digest()
+    return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
+
+
+def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, pin: str, now: float) -> dict:
+    """`POST /v1/pair` (C6.2), signed under `keyid`, which the caller has verified: C6.2's 202 body.
+
+    A body out of C6.2's shape is `malformed`; a missing key reads as null and an unknown one is left out (CC-3).
+    Then, in this order, the first failure is the refusal:
+    - the code: one issued, unused and unexpired, whose rekey is the body's `rekey` (a rekey code names the device,
+      any other code names none); else `pair_code_invalid`, the one code for all of these;
+    - in production, `key_storage` `software` (`software_key_refused`), then `platform` `simulator`
+      (`simulator_refused`), C4.6;
+    - both keys points on P-256 (`malformed_key`);
+    - the signer: `pair:<sig_key>` for a pairing, and for a rekey `<device>.sig` with `sig_key` the device's
+      enrolled key; else `signature_invalid`. A rekey's device must be active, and is refused as a request it signed
+      would be: `unknown_key`, `device_pending` or `device_revoked`;
+    - no key enrolled before, revoked and dropped devices' included, and not one key in both roles; for a rekey only
+      the roster key must be new; else `key_reused`.
+
+    A new device takes a new id and is `pending`, awaiting `["terminal"]`, or `["terminal", "device"]` while an
+    active device exists. A rekey replaces the device's roster key and sets it `pending`, awaiting `["terminal"]`
+    (C6.4), so it signs only `GET /v1/sync` until the terminal confirms (C4.4); its 10 minutes count from this POST.
+    It keeps the device's name, platform, key storage and build, and its `paired_at` and `approved_by` until the
+    terminal confirms. A new device's name is kept as `sanitize` leaves it. The code is marked used, with the
+    device's id."""
+    name, platform, key_storage, build = _pairing_fields(body)
+    with txn(db):
+        code_sha256, rekey = _usable_code(db, body.get("code"), body.get("rekey"), now)
+        if cfg.env != "dev" and key_storage == "software":
+            raise GatewayError("software_key_refused")
+        if cfg.env != "dev" and platform == "simulator":
+            raise GatewayError("simulator_refused")
+        sig, roster_key = point_from_b64url(body.get("sig_key")), point_from_b64url(body.get("roster_key"))
+        if rekey is None:
+            signed_with_sig_key = keyid == "pair:" + body["sig_key"]
+        else:
+            signed_with_sig_key = keyid == f"{rekey}.sig" and _active_device(db, rekey)["sig_key"] == sig
+        if not signed_with_sig_key:
+            raise GatewayError("signature_invalid")
+        new_keys = (roster_key,) if rekey is not None else (sig, roster_key)
+        if sig == roster_key or any(_enrolled(db, key) for key in new_keys):
+            raise GatewayError("key_reused")
+        shown = comparison_code(body["code"], body["sig_key"], body["roster_key"], pin)
+        if rekey is None:
+            device_id = ids.new_device_id()
+            awaiting = ["terminal", "device"] if _an_active_device(db) else ["terminal"]
+            db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, "
+                       "roster_key, comparison_code, created_at, build) "
+                       "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
+                       (device_id, name, platform, key_storage, json.dumps(awaiting), sig, roster_key, shown, now,
+                        None if build is None else json.dumps(build)))
+        else:
+            device_id, awaiting = rekey, ["terminal"]
+            # created_at is when the device's latest POST arrived, from which expire_pending counts
+            db.execute("UPDATE devices SET roster_key = ?, state = 'pending', awaiting = ?, comparison_code = ?, "
+                       "created_at = ? WHERE device_id = ?", (roster_key, json.dumps(awaiting), shown, now, device_id))
+        db.executemany("INSERT INTO enrolled_keys (key_sha256, device_id) VALUES (?, ?)",
+                       [(sha256_hex(key), device_id) for key in new_keys])
+        db.execute("UPDATE pair_codes SET used_at = ?, device_id = ? WHERE code_sha256 = ?",
+                   (now, device_id, code_sha256))
+        _announce(db, device_id, now)
+    append_audit(db, audit_body("pair-begin", now, device_id=device_id, keyid=keyid, rekey=rekey, platform=platform,
+                                key_storage=key_storage, sig_key_sha256=sha256_hex(sig),
+                                roster_key_sha256=sha256_hex(roster_key)), now)
+    return {"device_id": device_id, "state": "pending", "awaiting": awaiting, "comparison_code": shown,
+            "gateway": cfg.name, "env": cfg.env}
+
+
+def confirm_pairing(db: sqlite3.Connection, device_id: str, now: float) -> dict:
+    """The terminal's confirmation of the comparison code, which `agent-inbox pair` makes only after hera's factor
+    (CC-31), and the device as it then is (C6.5). A device that awaits nothing else is `active` from `now`, approved
+    by the terminal; one that awaits an enrolled device too stays `pending`, awaiting `["device"]` (C6.4). A device
+    that is not pending and awaiting the terminal, an unknown one included, is `not_pending`."""
+    with txn(db):
+        row = _device_row(db, device_id)
+        awaiting = [] if row is None else json.loads(row["awaiting"])
+        if row is None or row["state"] != "pending" or "terminal" not in awaiting:
+            raise GatewayError("not_pending")
+        rest = [party for party in awaiting if party != "terminal"]
+        if rest:
+            db.execute("UPDATE devices SET awaiting = ? WHERE device_id = ?", (json.dumps(rest), device_id))
+        else:
+            _activate(db, device_id, "terminal", now)
+        device = _announce(db, device_id, now)
+    append_audit(db, audit_body("pair-confirm", now, device_id=device_id, by="terminal", state=device["state"]), now)
+    return device
+
+
+def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: float) -> dict:
+    """An enrolled device's approval of a second device with its roster key (C6.4, C3.6), and the device as it then
+    is: `active` from `now`, approved by `device:<by_device>`. The approver must be active, and is refused as a
+    request it signed would be (`unknown_key`, `device_pending`, `device_revoked`); so a device never approves
+    itself. The device must be pending and await only this approval, the terminal having confirmed it first
+    (C6.4), else `not_pending`."""
+    with txn(db):
+        _active_device(db, by_device)
+        row = _device_row(db, device_id)
+        if row is None or row["state"] != "pending" or json.loads(row["awaiting"]) != ["device"]:
+            raise GatewayError("not_pending")
+        _activate(db, device_id, f"device:{by_device}", now)
+        device = _announce(db, device_id, now)
+    append_audit(db, audit_body("device-approve", now, device_id=device_id, by=f"device:{by_device}"), now)
+    return device
+
+
+def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float) -> dict:
+    """Revoke a device from `now` (C3.6, design §13.8), and return it as it then is. `by` is `terminal`, which
+    revokes any device, or `device:<id>`, an active device revoking another one: itself is `self_revoke`, and one
+    not active is refused as a request it signed would be. A pending device may be revoked. An unknown device is
+    `not_found`. A device revoked already is returned as it is, and nothing is written. Any other `by` is a
+    ValueError."""
+    revoker = None if by == "terminal" else by.removeprefix("device:")
+    if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
+        raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
+    if revoker == device_id:
+        raise GatewayError("self_revoke")
+    with txn(db):
+        if revoker is not None:
+            _active_device(db, revoker)
+        row = _device_row(db, device_id)
+        if row is None:
+            raise GatewayError("not_found")
+        if row["state"] == "revoked":
+            return device_json(row)
+        db.execute("UPDATE devices SET state = 'revoked', awaiting = '[]', revoked_at = ? WHERE device_id = ?",
+                   (now, device_id))
+        device = _announce(db, device_id, now)
+    append_audit(db, audit_body("device-revoke", now, device_id=device_id, by=by), now)
+    return device
+
+
+def expire_pending(db: sqlite3.Connection, now: float) -> int:
+    """Drop every pending device whose latest POST is more than 10 minutes before `now` (C6.3), a rekey's included,
+    and return how many went. Their keys stay enrolled, so they never return (CC-31)."""
+    return db.execute("DELETE FROM devices WHERE state = 'pending' AND created_at < ?", (now - PENDING_TTL_S,)).rowcount
+
+
+def lookup_key(db: sqlite3.Connection, keyid: str) -> KeyRef | None:
+    """The key `keyid` names, or None when it names no device's key. A `pair:` key id is the point it spells, and one
+    that spells no point on P-256 is `malformed_key`, as its key in the body would be (C6.2)."""
+    if keyid.startswith("pair:"):
+        return KeyRef(device_id=None, kind="pair", point=point_from_b64url(keyid.removeprefix("pair:")), state=None,
+                      awaiting=[])
+    match = _DEVICE_KEY.fullmatch(keyid)
+    row = None if match is None else _device_row(db, match[1])
+    if row is None:
+        return None
+    return KeyRef(device_id=row["device_id"], kind=match[2], point=row[f"{match[2]}_key"], state=row["state"],
+                  awaiting=json.loads(row["awaiting"]))
+
+
+def device_json(row: sqlite3.Row) -> dict:
+    """A row of `devices` as C6.5's Device, every key in C6.5's order."""
+    return {"device_id": row["device_id"], "name": row["name"], "platform": row["platform"],
+            "key_storage": row["key_storage"], "state": row["state"], "awaiting": json.loads(row["awaiting"]),
+            "paired_at": None if row["paired_at"] is None else ts(row["paired_at"]),
+            "revoked_at": None if row["revoked_at"] is None else ts(row["revoked_at"]),
+            "approved_by": row["approved_by"], "sig_key_sha256": sha256_hex(row["sig_key"]),
+            "roster_key_sha256": sha256_hex(row["roster_key"]),
+            "build": None if row["build"] is None else json.loads(row["build"])}
+
+
+def roster(db: sqlite3.Connection) -> list[dict]:
+    """Every device, revoked ones included, as C6.5's Devices, in the order of their first requests to pair."""
+    return [device_json(row) for row in db.execute("SELECT * FROM devices ORDER BY rowid")]
+
+
+def code_used_by(db: sqlite3.Connection, code: str) -> tuple[str, str] | None:
+    """The device that `code` paired or rekeyed and the comparison code that the terminal shows for it, or None
+    while the code is unused: what `agent-inbox pair` waits for."""
+    row = db.execute("SELECT device_id, d.comparison_code FROM pair_codes JOIN devices AS d USING (device_id) "
+                     "WHERE code_sha256 = ?", (sha256_hex(code.encode("ascii")),)).fetchone()
+    return None if row is None else (row["device_id"], row["comparison_code"])
+
+
+def _pairing_fields(body: object) -> tuple[str, str, str, dict | None]:
+    """The name (sanitized), platform, key storage and build of C6.2's body, or `malformed`: a body that is not an
+    object, a name that is not text or keeps nothing visible once sanitized, or a platform or a key storage outside
+    its list (C0.2)."""
+    if not isinstance(body, dict):
+        raise GatewayError("malformed")
+    name, platform, key_storage = body.get("name"), body.get("platform"), body.get("key_storage")
+    name = sanitize(name) if isinstance(name, str) else ""
+    if not name.strip() or platform not in PLATFORMS or key_storage not in KEY_STORAGES:
+        raise GatewayError("malformed")
+    return name, platform, key_storage, _build_report(body.get("build"))
+
+
+def _build_report(build: object) -> dict | None:
+    """C6.5's `build` from the body's: null, or its commit (40 hex, or `dev`) and its profile's expiry (a
+    timestamp, or null) and nothing else. Anything else is `malformed`."""
+    if build is None:
+        return None
+    if not isinstance(build, dict):
+        raise GatewayError("malformed")
+    commit, expires = build.get("commit"), build.get("profile_expires_at")
+    if not (commit == "dev" or isinstance(commit, str) and ids.COMMIT.fullmatch(commit)):
+        raise GatewayError("malformed")
+    if expires is not None and not _is_timestamp(expires):
+        raise GatewayError("malformed")
+    return {"commit": commit, "profile_expires_at": expires}
+
+
+def _is_timestamp(value: object) -> bool:
+    """Whether `value` is C0.3's timestamp text."""
+    if not isinstance(value, str):
+        return False
+    try:
+        parse_ts(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _usable_code(db: sqlite3.Connection, code: object, rekey: object, now: float) -> tuple[str, str | None]:
+    """The SHA-256 of `code` and the device it rekeys, when it was issued, is unused and unexpired (it is valid
+    through its last second), and is for the call: for a rekey of `rekey`, or for a pairing when `rekey` is None.
+    Anything else is `pair_code_invalid`."""
+    if not isinstance(code, str) or ids.NONCE.fullmatch(code) is None:  # a code has a nonce's shape (C0.5, C6.1)
+        raise GatewayError("pair_code_invalid")
+    code_sha256 = sha256_hex(code.encode("ascii"))
+    row = db.execute("SELECT expires_at, rekey, used_at FROM pair_codes WHERE code_sha256 = ?",
+                     (code_sha256,)).fetchone()
+    if row is None or row["used_at"] is not None or now > row["expires_at"] or row["rekey"] != rekey:
+        raise GatewayError("pair_code_invalid")
+    return code_sha256, row["rekey"]
+
+
+def _device_row(db: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:
+    return db.execute("SELECT * FROM devices WHERE device_id = ?", (device_id,)).fetchone()
+
+
+def _active_device(db: sqlite3.Connection, device_id: str) -> sqlite3.Row:
+    """The row of an active device, or the refusal that a request signed by the device would get (C4.3, C4.4):
+    `unknown_key`, `device_pending` with what it awaits, or `device_revoked`."""
+    row = _device_row(db, device_id)
+    if row is None:
+        raise GatewayError("unknown_key")
+    if row["state"] == "pending":
+        raise GatewayError("device_pending", awaiting=json.loads(row["awaiting"]))
+    if row["state"] == "revoked":
+        raise GatewayError("device_revoked")
+    return row
+
+
+def _an_active_device(db: sqlite3.Connection) -> bool:
+    return db.execute("SELECT 1 FROM devices WHERE state = 'active' LIMIT 1").fetchone() is not None
+
+
+def _enrolled(db: sqlite3.Connection, point: bytes) -> bool:
+    """Whether the key was ever enrolled, with any device, in either role."""
+    return db.execute("SELECT 1 FROM enrolled_keys WHERE key_sha256 = ?", (sha256_hex(point),)).fetchone() is not None
+
+
+def _activate(db: sqlite3.Connection, device_id: str, approved_by: str, now: float) -> None:
+    db.execute("UPDATE devices SET state = 'active', awaiting = '[]', approved_by = ?, paired_at = ? "
+               "WHERE device_id = ?", (approved_by, now, device_id))
+
+
+def _announce(db: sqlite3.Connection, device_id: str, now: float) -> dict:
+    """Append the `roster` event that carries the device as it now is (C2.1), and return the device."""
+    device = device_json(_device_row(db, device_id))
+    append_event(db, "roster", device_id, device, now)
+    return device

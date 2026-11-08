@@ -26,6 +26,11 @@ def point_of(scalar: int) -> bytes:
     return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
 
 
+def b64url(point: bytes) -> str:
+    """`point` in base64url without padding, as a pairing's keys and its `pair:` key id carry it (C0.5, C6.2)."""
+    return base64.urlsafe_b64encode(point).rstrip(b"=").decode("ascii")
+
+
 def sign_headers(method: str, path: str, query: str, body: bytes, keyid: str, scalar: int, created: int,
                  nonce: str) -> dict[str, str]:
     """The three headers of C4.1 for a request signed as the app signs it, by the key whose private scalar is

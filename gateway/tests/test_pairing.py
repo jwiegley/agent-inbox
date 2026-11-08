@@ -1,0 +1,778 @@
+# gateway/tests/test_pairing.py
+import pytest
+from agent_inbox.config import load_config
+from agent_inbox.store import open_store
+from agent_inbox.pairing import (pair_url, issue_pair_code, comparison_code, begin_pairing, confirm_pairing,
+                                 approve_device, revoke_device, expire_pending, lookup_key)
+from agent_inbox.vocab import GatewayError
+from tests.helpers import point_of, b64url
+import hashlib, io, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, types, urllib.parse
+from pathlib import Path
+from agent_inbox import cli
+from agent_inbox.audit import verify_chain
+from agent_inbox.cli import main
+from agent_inbox.clock import FakeClock
+from agent_inbox.pairing import PAIR_CODE_TTL_S, PENDING_TTL_S, KeyRef, code_used_by, device_json, roster
+from agent_inbox.sanitize import sanitize
+from agent_inbox.store import events_after
+from agent_inbox.tlsid import ensure_tls, leaf_pin
+
+
+@pytest.fixture(autouse=True)
+def stores_closed_after_each_test(monkeypatch):
+    """Close every store a test opens once the test ends, pass or fail, as test_store.py does: a connection the
+    garbage collector closes at no fixed time fails whichever test runs then under `-W error`. The tests call
+    `open_store` as written; for each test the name is bound to a wrapper that keeps what the real one returns."""
+    opened = []
+    real = open_store
+
+    def open_and_keep(path):
+        db = real(path)
+        opened.append(db)
+        return db
+
+    monkeypatch.setitem(globals(), "open_store", open_and_keep)
+    yield
+    for db in opened:
+        db.close()
+
+
+PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
+SIG, ROSTER = b64url(point_of(1)), b64url(point_of(2))
+T0 = 1794090000.0
+
+def setup(tmp_path, env="prod"):
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    return open_store(tmp_path / "inbox.sqlite3"), load_config(env, state_dir=tmp_path)
+
+def body(code, sig=SIG, roster=ROSTER, **kw):
+    return {"code": code, "name": "iPhone", "platform": "ios", "model": "iPhone17,1", "os": "26.2",
+            "key_storage": "secure-enclave", "sig_key": sig, "roster_key": roster,
+            "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None, **kw}
+
+def code_of(e):
+    return e.value.code
+
+def test_vectors():
+    assert SIG == "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"
+    assert comparison_code("day6-mTEWr8OgGabwfPAjg", SIG, ROSTER, PIN) == "239620"
+
+def test_pair_url(tmp_path):
+    _, cfg = setup(tmp_path)
+    assert pair_url(cfg, "day6-mTEWr8OgGabwfPAjg", PIN, 1794090300) == (
+        "agentinbox://pair?v=1&env=prod&gw=hera&code=day6-mTEWr8OgGabwfPAjg"
+        "&lan=192.168.1.20:7443&wg=10.6.0.1:7443&pin=" + PIN + "&exp=1794090300")
+
+def test_first_device_pairs_after_the_terminal_confirms(tmp_path):
+    db, cfg = setup(tmp_path)
+    t = issue_pair_code(db, cfg, PIN, T0)
+    r = begin_pairing(db, cfg, body(t.code), "pair:" + SIG, PIN, T0 + 10)
+    assert (r["state"], r["awaiting"], r["gateway"], r["env"]) == ("pending", ["terminal"], "hera", "prod")
+    assert r["comparison_code"] == comparison_code(t.code, SIG, ROSTER, PIN)
+    assert lookup_key(db, r["device_id"] + ".sig").state == "pending"
+    dev = confirm_pairing(db, r["device_id"], T0 + 20)
+    assert (dev["state"], dev["awaiting"], dev["approved_by"]) == ("active", [], "terminal")
+    assert lookup_key(db, r["device_id"] + ".roster").point == point_of(2)
+
+def test_code_is_single_use_and_expires(tmp_path):
+    db, cfg = setup(tmp_path)
+    t = issue_pair_code(db, cfg, PIN, T0)
+    begin_pairing(db, cfg, body(t.code), "pair:" + SIG, PIN, T0 + 10)
+    with pytest.raises(GatewayError) as e:
+        begin_pairing(db, cfg, body(t.code, b64url(point_of(4)), b64url(point_of(5))), "pair:" + b64url(point_of(4)), PIN, T0 + 11)
+    assert code_of(e) == "pair_code_invalid"
+    late = issue_pair_code(db, cfg, PIN, T0)
+    with pytest.raises(GatewayError) as e:
+        begin_pairing(db, cfg, body(late.code, b64url(point_of(4)), b64url(point_of(5))), "pair:" + b64url(point_of(4)), PIN, T0 + 301)
+    assert code_of(e) == "pair_code_invalid"
+
+@pytest.mark.parametrize("field,value,code", [("key_storage", "software", "software_key_refused"),
+                                               ("platform", "simulator", "simulator_refused")])
+def test_production_refuses_what_development_accepts(tmp_path, field, value, code):
+    db, cfg = setup(tmp_path)
+    with pytest.raises(GatewayError) as e:
+        begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code, **{field: value}), "pair:" + SIG, PIN, T0 + 1)
+    assert code_of(e) == code
+    (tmp_path / "dev").mkdir()
+    db2, dev = setup(tmp_path / "dev", env="dev")
+    assert begin_pairing(db2, dev, body(issue_pair_code(db2, dev, PIN, T0).code, **{field: value}),
+                         "pair:" + SIG, PIN, T0 + 1)["state"] == "pending"
+
+def test_second_device_reuse_approval_and_revocation(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code), "pair:" + SIG, PIN, T0 + 1)["device_id"]
+    confirm_pairing(db, first, T0 + 2)
+    with pytest.raises(GatewayError) as e:
+        begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code), "pair:" + SIG, PIN, T0 + 3)
+    assert code_of(e) == "key_reused"
+    s4, r5 = b64url(point_of(4)), b64url(point_of(5))
+    second = begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code, s4, r5, name="iPad", platform="ipados"),
+                           "pair:" + s4, PIN, T0 + 4)
+    assert second["awaiting"] == ["terminal", "device"]
+    assert confirm_pairing(db, second["device_id"], T0 + 5)["awaiting"] == ["device"]
+    dev = approve_device(db, second["device_id"], first, T0 + 6)
+    assert (dev["state"], dev["approved_by"]) == ("active", "device:" + first)
+    with pytest.raises(GatewayError) as e:
+        revoke_device(db, first, "device:" + first, T0 + 7)
+    assert code_of(e) == "self_revoke"
+    assert revoke_device(db, first, "terminal", T0 + 8)["state"] == "revoked"
+    assert lookup_key(db, first + ".sig").state == "revoked"
+
+def test_rekey_is_pending_until_the_terminal_confirms(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code), "pair:" + SIG, PIN, T0 + 1)["device_id"]
+    confirm_pairing(db, first, T0 + 2)
+    r6 = b64url(point_of(6))
+    t = issue_pair_code(db, cfg, PIN, T0 + 3, rekey=first)
+    r = begin_pairing(db, cfg, body(t.code, SIG, r6, rekey=first), first + ".sig", PIN, T0 + 4)
+    assert (r["device_id"], r["state"], r["awaiting"]) == (first, "pending", ["terminal"])
+    assert r["comparison_code"] == comparison_code(t.code, SIG, r6, PIN)
+    assert lookup_key(db, first + ".sig").state == "pending" and lookup_key(db, first + ".roster").state == "pending"
+    dev = confirm_pairing(db, first, T0 + 5)
+    assert (dev["state"], dev["awaiting"]) == ("active", [])
+    assert lookup_key(db, first + ".roster").point == point_of(6)
+
+def test_pending_devices_expire(tmp_path):
+    db, cfg = setup(tmp_path)
+    begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code), "pair:" + SIG, PIN, T0)
+    assert expire_pending(db, T0 + 600) == 0 and expire_pending(db, T0 + 601) == 1
+
+
+# Beyond the brief's tests.
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def pair(db, cfg, keys=(1, 2), at=T0, **kw):
+    """A new device's POST /v1/pair with the keys whose private scalars are `keys` (sig, roster), signed as the app
+    signs it and carrying a code issued at `at`: C6.2's 202 body."""
+    s, r = (b64url(point_of(scalar)) for scalar in keys)
+    return begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, at).code, s, r, **kw), "pair:" + s, PIN, at)
+
+
+def enrolled(db, cfg, keys=(1, 2), at=T0):
+    """An active device: paired, confirmed at the terminal and, when it must be (C6.4), approved by the first active
+    device. Returns its id."""
+    approver = next((d["device_id"] for d in roster(db) if d["state"] == "active"), None)
+    device_id = pair(db, cfg, keys, at)["device_id"]
+    if confirm_pairing(db, device_id, at)["state"] == "pending":
+        approve_device(db, device_id, approver, at)
+    return device_id
+
+
+def rekey(db, cfg, device_id, keys, at, keyid=None, **kw):
+    """A rekey of `device_id` (C6.4): a rekey code for it, and a POST carrying the keys whose private scalars are
+    `keys` (its sig key, then the new roster key), signed `<device>.sig` unless `keyid` says otherwise."""
+    s, r = (b64url(point_of(scalar)) for scalar in keys)
+    code = issue_pair_code(db, cfg, PIN, at, rekey=device_id).code
+    return begin_pairing(db, cfg, body(code, s, r, rekey=device_id, **kw), keyid or device_id + ".sig", PIN, at)
+
+
+def refusal(call, *args):
+    """The refusal that `call(*args)` raises."""
+    with pytest.raises(GatewayError) as e:
+        call(*args)
+    return e.value
+
+
+def tables(db):
+    """Every table that pairing writes, row by row."""
+    return {name: [tuple(row) for row in db.execute(f"SELECT * FROM {name} ORDER BY rowid")]
+            for name in ("devices", "enrolled_keys", "pair_codes", "events", "audit")}
+
+
+def test_a_comparison_code_keeps_its_leading_zeros():
+    # The first 8 bytes of this input's SHA-256 are 0x95edef99df797ac4, 10803554525290003140 as an integer.
+    assert comparison_code("day6-mTEWr8OgGabwfPAfF", SIG, ROSTER, PIN) == "003140"
+
+
+def test_a_code_is_random_lives_5_minutes_and_is_kept_only_as_its_hash(tmp_path):
+    db, cfg = setup(tmp_path)
+    assert (PAIR_CODE_TTL_S, PENDING_TTL_S) == (300, 600)
+    t = issue_pair_code(db, cfg, PIN, T0)
+    assert re.fullmatch(r"[A-Za-z0-9_-]{22}", t.code) and issue_pair_code(db, cfg, PIN, T0).code != t.code
+    assert (t.url, t.expires_at, t.rekey) == (pair_url(cfg, t.code, PIN, 1794090300), T0 + 300, None)
+    row = db.execute("SELECT * FROM pair_codes WHERE code_sha256 = ?", (sha(t.code.encode()),)).fetchone()
+    assert (row["expires_at"], row["rekey"], row["used_at"], row["device_id"]) == (T0 + 300, None, None, None)
+    late = issue_pair_code(db, cfg, PIN, T0 + 0.5, rekey="7c1e2b9a40d3")  # `exp` is a whole second, never later
+    assert (late.rekey, late.expires_at, late.url.endswith("&exp=1794090300")) == ("7c1e2b9a40d3", T0 + 300.5, True)
+    stored = b"".join(path.read_bytes() for path in tmp_path.glob("inbox.sqlite3*"))
+    assert sha(t.code.encode()).encode() in stored
+    assert t.code.encode() not in stored and late.code.encode() not in stored
+
+
+def test_the_link_spells_any_gateway_name_and_port_as_a_url_must(tmp_path):
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera & co"\nport = 7450\n')
+    url = pair_url(load_config("dev", state_dir=tmp_path), "day6-mTEWr8OgGabwfPAjg", PIN, 1794090300)
+    assert url == ("agentinbox://pair?v=1&env=dev&gw=hera%20%26%20co&code=day6-mTEWr8OgGabwfPAjg"
+                   "&lan=192.168.1.20:7450&wg=10.6.0.1:7450&pin=" + PIN + "&exp=1794090300")
+    assert urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["gw"] == ["hera & co"]
+
+
+def test_each_change_is_one_roster_event_then_one_audit_record(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code), "pair:" + SIG, PIN, T0)["device_id"]
+    confirm_pairing(db, first, T0 + 1)
+    second = pair(db, cfg, (4, 5), T0 + 2)["device_id"]
+    confirm_pairing(db, second, T0 + 3)
+    approve_device(db, second, first, T0 + 4)
+    revoke_device(db, first, "device:" + second, T0 + 5)
+    events = events_after(db, 0, 100)
+    seen = [(e["type"], e["at"], e["data"]["device_id"], e["data"]["state"], e["data"]["awaiting"]) for e in events]
+    assert seen == [
+        ("roster", "2026-11-07T22:20:00.000Z", first, "pending", ["terminal"]),
+        ("roster", "2026-11-07T22:20:01.000Z", first, "active", []),
+        ("roster", "2026-11-07T22:20:02.000Z", second, "pending", ["terminal", "device"]),
+        ("roster", "2026-11-07T22:20:03.000Z", second, "pending", ["device"]),
+        ("roster", "2026-11-07T22:20:04.000Z", second, "active", []),
+        ("roster", "2026-11-07T22:20:05.000Z", first, "revoked", [])]
+    assert [e["data"] for e in events[-2:]] == roster(db)[::-1]
+    records = [(row["op"], row["device_id"], json.loads(row["body"]))
+               for row in db.execute("SELECT op, device_id, body FROM audit ORDER BY seq")]
+    assert [(op, device) for op, device, _ in records] == [
+        ("pair-begin", first), ("pair-confirm", first), ("pair-begin", second), ("pair-confirm", second),
+        ("device-approve", second), ("device-revoke", first)]
+    assert records[0][2] == {"op": "pair-begin", "at": "2026-11-07T22:20:00.000Z", "seq": 1, "device_id": first,
+                             "keyid": "pair:" + SIG, "rekey": None, "platform": "ios", "key_storage": "secure-enclave",
+                             "sig_key_sha256": sha(point_of(1)), "roster_key_sha256": sha(point_of(2))}
+    assert [body for _, _, body in records[1:2] + records[3:]] == [
+        {"op": "pair-confirm", "at": "2026-11-07T22:20:01.000Z", "seq": 2, "device_id": first, "by": "terminal",
+         "state": "active"},
+        {"op": "pair-confirm", "at": "2026-11-07T22:20:03.000Z", "seq": 4, "device_id": second, "by": "terminal",
+         "state": "pending"},
+        {"op": "device-approve", "at": "2026-11-07T22:20:04.000Z", "seq": 5, "device_id": second,
+         "by": "device:" + first},
+        {"op": "device-revoke", "at": "2026-11-07T22:20:05.000Z", "seq": 6, "device_id": first,
+         "by": "device:" + second}]
+    assert verify_chain(db) == (True, None, 6)
+
+
+def test_the_roster_lists_every_device_in_c65s_shape_in_the_order_they_paired(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = pair(db, cfg, (1, 2), T0)["device_id"]
+    assert roster(db) == [{"device_id": first, "name": "iPhone", "platform": "ios", "key_storage": "secure-enclave",
+                           "state": "pending", "awaiting": ["terminal"], "paired_at": None, "revoked_at": None,
+                           "approved_by": None, "sig_key_sha256": sha(point_of(1)),
+                           "roster_key_sha256": sha(point_of(2)),
+                           "build": {"commit": "dev", "profile_expires_at": None}}]
+    confirm_pairing(db, first, T0 + 20)
+    build = {"commit": "a" * 40, "profile_expires_at": "2026-11-14T22:20:00.000Z"}
+    second = pair(db, cfg, (4, 5), T0 + 30, name="iPad", platform="ipados", build=build)["device_id"]
+    revoke_device(db, first, "terminal", T0 + 40)
+    devices = roster(db)
+    assert [d["device_id"] for d in devices] == [first, second]
+    assert list(devices[0]) == ["device_id", "name", "platform", "key_storage", "state", "awaiting", "paired_at",
+                                "revoked_at", "approved_by", "sig_key_sha256", "roster_key_sha256", "build"]
+    assert {k: devices[0][k] for k in ("state", "awaiting", "paired_at", "revoked_at", "approved_by")} == {
+        "state": "revoked", "awaiting": [], "paired_at": "2026-11-07T22:20:20.000Z",
+        "revoked_at": "2026-11-07T22:20:40.000Z", "approved_by": "terminal"}
+    assert (devices[1]["name"], devices[1]["platform"], devices[1]["build"]) == ("iPad", "ipados", build)
+    assert devices == [device_json(row) for row in db.execute("SELECT * FROM devices ORDER BY rowid")]
+
+
+def test_a_new_device_awaits_a_device_only_while_one_is_active(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = pair(db, cfg, (1, 2), T0)["device_id"]
+    assert pair(db, cfg, (3, 4), T0)["awaiting"] == ["terminal"]  # the first is pending, not active
+    confirm_pairing(db, first, T0)
+    assert pair(db, cfg, (5, 6), T0)["awaiting"] == ["terminal", "device"]
+    revoke_device(db, first, "terminal", T0)
+    assert pair(db, cfg, (7, 8), T0)["awaiting"] == ["terminal"]
+
+
+def test_a_code_is_spent_only_by_the_pairing_it_starts(tmp_path):
+    db, cfg = setup(tmp_path)
+    t = issue_pair_code(db, cfg, PIN, T0)
+    request = body(t.code, key_storage="software")
+    assert refusal(begin_pairing, db, cfg, request, "pair:" + SIG, PIN, T0 + 1).code == "software_key_refused"
+    assert code_used_by(db, t.code) is None
+    r = begin_pairing(db, cfg, body(t.code), "pair:" + SIG, PIN, T0 + 2)
+    row = db.execute("SELECT used_at, device_id FROM pair_codes").fetchone()
+    assert (row["used_at"], row["device_id"]) == (T0 + 2, r["device_id"])
+    assert code_used_by(db, t.code) == (r["device_id"], r["comparison_code"])
+
+
+def test_a_code_must_be_one_issued_unused_unexpired_and_for_this_kind_of_call(tmp_path):
+    db, cfg = setup(tmp_path)
+    first, second = enrolled(db, cfg, (1, 2)), enrolled(db, cfg, (4, 5))
+    s6, r7 = b64url(point_of(6)), b64url(point_of(7))
+    plain, for_first = issue_pair_code(db, cfg, PIN, T0), issue_pair_code(db, cfg, PIN, T0, rekey=first)
+
+    def attempt(code, keyid="pair:" + s6, **kw):
+        return refusal(begin_pairing, db, cfg, body(code, s6, r7, **kw), keyid, PIN, T0 + 10).code
+
+    for code in ("AAAAAAAAAAAAAAAAAAAAAA", plain.code + "\n", plain.code[:-1], None, 7, [plain.code]):
+        assert attempt(code) == "pair_code_invalid"
+    assert attempt(for_first.code) == "pair_code_invalid"  # a rekey's code, to pair
+    assert attempt(plain.code, keyid=first + ".sig", rekey=first) == "pair_code_invalid"  # a pairing's, to rekey
+    assert attempt(for_first.code, keyid=second + ".sig", rekey=second) == "pair_code_invalid"  # another's rekey
+    assert begin_pairing(db, cfg, body(plain.code, s6, r7), "pair:" + s6, PIN, T0 + 300)["state"] == "pending"
+
+
+def test_the_checks_run_in_order_and_the_first_to_fail_refuses(tmp_path):
+    db, cfg = setup(tmp_path)
+    enrolled(db, cfg, (1, 2))
+    s9 = b64url(point_of(9))
+    request = body("AAAAAAAAAAAAAAAAAAAAAA", "not a key", b64url(point_of(10)), name=None,
+                   key_storage="software", platform="simulator")
+    assert refusal(begin_pairing, db, cfg, request, "pair:" + s9, PIN, T0).code == "malformed"
+    for field, value, code in (("name", "iPhone", "pair_code_invalid"),
+                               ("code", issue_pair_code(db, cfg, PIN, T0).code, "software_key_refused"),
+                               ("key_storage", "secure-enclave", "simulator_refused"),
+                               ("platform", "ios", "malformed_key"),
+                               ("sig_key", SIG, "signature_invalid")):
+        request[field] = value
+        assert refusal(begin_pairing, db, cfg, request, "pair:" + s9, PIN, T0).code == code
+    assert refusal(begin_pairing, db, cfg, request, "pair:" + SIG, PIN, T0).code == "key_reused"
+    request["sig_key"] = s9
+    assert begin_pairing(db, cfg, request, "pair:" + s9, PIN, T0)["state"] == "pending"
+
+
+@pytest.mark.parametrize("change", [
+    {"name": None}, {"name": 7}, {"name": ""}, {"name": " \t"}, {"name": "\u200b\u2066"}, {"platform": "android"},
+    {"platform": None},
+    {"key_storage": "keychain"}, {"key_storage": None}, {"build": "dev"},
+    {"build": {"commit": 7, "profile_expires_at": None}}, {"build": {"commit": "abc123", "profile_expires_at": None}},
+    {"build": {"profile_expires_at": None}}, {"build": {"commit": "dev", "profile_expires_at": "2026-11-14"}},
+    {"build": {"commit": "dev", "profile_expires_at": 1794090000}}],
+    ids=["no name", "a number for a name", "an empty name", "a blank name", "a name of nothing visible",
+         "an unknown platform",
+         "no platform", "an unknown key storage", "no key storage", "a build that is not an object",
+         "a number for a commit", "a short commit", "no commit", "a date for an expiry", "a number for an expiry"])
+def test_a_body_out_of_c62s_shape_is_malformed(tmp_path, change):
+    db, cfg = setup(tmp_path)
+    request = {**body(issue_pair_code(db, cfg, PIN, T0).code), **change}
+    assert refusal(begin_pairing, db, cfg, request, "pair:" + SIG, PIN, T0).code == "malformed"
+
+
+def test_a_missing_key_reads_as_null_and_an_unknown_one_is_left_out(tmp_path):
+    db, cfg = setup(tmp_path)
+    request = body(issue_pair_code(db, cfg, PIN, T0).code)
+    for key in ("build", "rekey", "model", "os"):
+        del request[key]
+    begin_pairing(db, cfg, {**request, "colour": "blue"}, "pair:" + SIG, PIN, T0)
+    build = {"commit": "a" * 40, "profile_expires_at": "2026-11-14T22:20:00.000Z"}
+    pair(db, cfg, (4, 5), T0, build={**build, "xcode": "27.2"})
+    assert [d["build"] for d in roster(db)] == [None, build]
+    assert refusal(begin_pairing, db, cfg, [request], "pair:" + SIG, PIN, T0).code == "malformed"
+
+
+def test_a_device_name_is_kept_as_the_sanitizer_leaves_it(tmp_path):
+    db, cfg = setup(tmp_path)
+    raw = "John\u2019s\u202e iPhone\r\n\x1b[31m"
+    pair(db, cfg, name=raw)
+    assert roster(db)[0]["name"] == sanitize(raw) == "John\u2019s iPhone\n[31m"
+
+
+def test_no_key_is_enrolled_twice_whatever_became_of_its_device(tmp_path):
+    db, cfg = setup(tmp_path)
+    pair(db, cfg, (1, 2), T0)
+    for keys in ((2, 3), (3, 1), (4, 4)):  # a pending device's keys, in either role, and one key in both roles
+        assert refusal(pair, db, cfg, keys, T0).code == "key_reused"
+    assert expire_pending(db, T0 + 601) == 1 and refusal(pair, db, cfg, (1, 5), T0 + 601).code == "key_reused"
+    revoked = enrolled(db, cfg, (6, 7), T0 + 601)
+    revoke_device(db, revoked, "terminal", T0 + 602)
+    assert refusal(pair, db, cfg, (8, 7), T0 + 602).code == "key_reused"
+    active = enrolled(db, cfg, (8, 9), T0 + 602)
+    for new in (8, 9, 7, 2):  # its own sig and roster keys, a revoked device's, a dropped device's
+        assert refusal(rekey, db, cfg, active, (8, new), T0 + 603).code == "key_reused"
+
+
+def test_a_rekey_replaces_the_roster_key_alone_and_awaits_the_terminal_again(tmp_path):
+    db, cfg = setup(tmp_path)
+    first, second = enrolled(db, cfg, (1, 2), T0), enrolled(db, cfg, (4, 5), T0)
+    before = roster(db)[0]
+    rekey(db, cfg, first, (1, 6), T0 + 10, name="Another name", build=None)
+    during = roster(db)[0]
+    assert [d["device_id"] for d in roster(db)] == [first, second]
+    assert during == {**before, "state": "pending", "awaiting": ["terminal"], "roster_key_sha256": sha(point_of(6))}
+    assert lookup_key(db, first + ".roster") == KeyRef(first, "roster", point_of(6), "pending", ["terminal"])
+    assert refusal(pair, db, cfg, (7, 2), T0 + 11).code == "key_reused"  # the key it replaced never returns
+    assert confirm_pairing(db, first, T0 + 20) == {**during, "state": "active", "awaiting": [],
+                                                   "approved_by": "terminal", "paired_at": "2026-11-07T22:20:20.000Z"}
+
+
+def test_an_unconfirmed_rekey_is_dropped_10_minutes_after_its_own_post(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2), T0)
+    rekey(db, cfg, first, (1, 3), T0 + 5000)
+    assert expire_pending(db, T0 + 5600) == 0 and expire_pending(db, T0 + 5601) == 1
+    assert roster(db) == [] and lookup_key(db, first + ".sig") is None
+
+
+def test_a_rekey_is_for_an_active_device_alone(tmp_path):
+    db, cfg = setup(tmp_path)
+    device = pair(db, cfg, (1, 2), T0)["device_id"]
+    e = refusal(rekey, db, cfg, device, (1, 3), T0)
+    assert (e.code, e.args_) == ("device_pending", {"awaiting": ["terminal"]})
+    confirm_pairing(db, device, T0)
+    revoke_device(db, device, "terminal", T0)
+    assert refusal(rekey, db, cfg, device, (1, 3), T0).code == "device_revoked"
+    assert refusal(rekey, db, cfg, "ffffffffffff", (4, 5), T0).code == "unknown_key"
+
+
+def test_the_signer_holds_the_sig_key_the_body_names(tmp_path):
+    db, cfg = setup(tmp_path)
+    first, second = enrolled(db, cfg, (1, 2)), enrolled(db, cfg, (4, 5))
+    s6, r7 = b64url(point_of(6)), b64url(point_of(7))
+    for keyid in ("pair:" + b64url(point_of(8)), first + ".sig", first + ".roster"):  # another new key, a device's
+        request = body(issue_pair_code(db, cfg, PIN, T0).code, s6, r7)
+        assert refusal(begin_pairing, db, cfg, request, keyid, PIN, T0).code == "signature_invalid"
+    for keys, keyid in (((1, 6), "pair:" + SIG), ((1, 6), second + ".sig"), ((1, 6), first + ".roster"),
+                        ((4, 6), None)):  # the last names the second device's sig key as the first's
+        assert refusal(rekey, db, cfg, first, keys, T0, keyid).code == "signature_invalid"
+
+
+def test_the_terminal_confirms_only_a_device_that_awaits_it(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    second = pair(db, cfg, (4, 5))["device_id"]
+    confirm_pairing(db, second, T0)
+    third = enrolled(db, cfg, (6, 7))
+    revoke_device(db, third, "terminal", T0)
+    for device in (first, second, third, "ffffffffffff"):  # active, confirmed already, revoked, unknown
+        assert refusal(confirm_pairing, db, device, T0).code == "not_pending"
+
+
+def test_an_active_device_approves_a_device_the_terminal_has_confirmed(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    gone = enrolled(db, cfg, (4, 5))
+    revoke_device(db, gone, "terminal", T0)
+    waiting = pair(db, cfg, (6, 7))["device_id"]
+    assert refusal(approve_device, db, waiting, first, T0).code == "not_pending"  # the terminal comes first (C6.4)
+    confirm_pairing(db, waiting, T0)
+    for approver, code in ((waiting, "device_pending"), (gone, "device_revoked"), ("ffffffffffff", "unknown_key")):
+        assert refusal(approve_device, db, waiting, approver, T0).code == code
+    for device in (first, gone, "ffffffffffff"):
+        assert refusal(approve_device, db, device, first, T0).code == "not_pending"
+    assert approve_device(db, waiting, first, T0)["approved_by"] == "device:" + first
+
+
+def test_revocation(tmp_path):
+    db, cfg = setup(tmp_path)
+    first, second = enrolled(db, cfg, (1, 2)), enrolled(db, cfg, (4, 5))
+    waiting = pair(db, cfg, (6, 7))["device_id"]
+    assert refusal(revoke_device, db, "ffffffffffff", "terminal", T0).code == "not_found"
+    for by, code in (("device:" + waiting, "device_pending"), ("device:ffffffffffff", "unknown_key")):
+        assert refusal(revoke_device, db, second, by, T0).code == code
+    revoked = revoke_device(db, waiting, "device:" + second, T0 + 10)  # a pending device too
+    assert (revoked["state"], revoked["awaiting"], revoked["revoked_at"]) == ("revoked", [], "2026-11-07T22:20:10.000Z")
+    assert lookup_key(db, waiting + ".roster").state == "revoked"
+    written = tables(db)
+    assert revoke_device(db, waiting, "terminal", T0 + 20) == revoked and tables(db) == written  # again: no change
+    revoke_device(db, second, "terminal", T0 + 30)
+    assert refusal(revoke_device, db, first, "device:" + second, T0 + 40).code == "device_revoked"
+    for by in ("hera", "Terminal", "device:", "device:ABCDEF012345", second):
+        with pytest.raises(ValueError):
+            revoke_device(db, first, by, T0)
+
+
+def test_lookup_key_names_a_device_key_or_a_new_one(tmp_path):
+    db, cfg = setup(tmp_path)
+    device = pair(db, cfg, (1, 2))["device_id"]
+    assert lookup_key(db, device + ".sig") == KeyRef(device, "sig", point_of(1), "pending", ["terminal"])
+    assert lookup_key(db, device + ".roster") == KeyRef(device, "roster", point_of(2), "pending", ["terminal"])
+    assert lookup_key(db, "pair:" + b64url(point_of(4))) == KeyRef(None, "pair", point_of(4), None, [])
+    for keyid in ("", device, device + ".enc", "ABCDEF012345.sig", "ffffffffffff.sig", device + ".sig\n",
+                  "x" + device + ".sig"):
+        assert lookup_key(db, keyid) is None
+    for keyid in ("pair:", "pair:" + SIG[:-1], "pair:" + "A" * 87):
+        assert refusal(lookup_key, db, keyid).code == "malformed_key"
+
+
+def test_expire_pending_drops_pending_devices_alone_10_minutes_after_their_post(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2), T0)
+    revoked = pair(db, cfg, (3, 4), T0)["device_id"]
+    revoke_device(db, revoked, "terminal", T0)
+    confirmed = pair(db, cfg, (5, 6), T0 + 100)["device_id"]
+    confirm_pairing(db, confirmed, T0 + 100)  # it awaits a device now
+    pair(db, cfg, (7, 8), T0 + 200)
+    assert [expire_pending(db, T0 + t) for t in (700, 701, 800, 801)] == [0, 1, 0, 1]
+    assert [d["device_id"] for d in roster(db)] == [first, revoked]
+
+
+def test_a_refusal_writes_nothing(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    waiting = pair(db, cfg, (4, 5))["device_id"]
+    codes = [issue_pair_code(db, cfg, PIN, T0).code for _ in range(2)]
+    for_first = issue_pair_code(db, cfg, PIN, T0, rekey=first).code
+    before = tables(db)
+    for call, *args in (
+            (begin_pairing, db, cfg, body(codes[0]), "pair:" + SIG, PIN, T0),
+            (begin_pairing, db, cfg, body(codes[1], b64url(point_of(6)), b64url(point_of(7))), "pair:" + SIG, PIN, T0),
+            (begin_pairing, db, cfg, body(for_first, SIG, ROSTER, rekey=first), first + ".sig", PIN, T0),
+            (confirm_pairing, db, first, T0), (approve_device, db, waiting, first, T0),
+            (revoke_device, db, first, "device:" + first, T0), (revoke_device, db, "ffffffffffff", "terminal", T0)):
+        refusal(call, *args)
+    assert tables(db) == before
+
+
+# `agent-inbox pair` and `agent-inbox revoke`.
+
+class FakeFactor:
+    """Hera's factor as a test gives it: its answers in turn, and each reason it was asked with."""
+
+    name = "fake"
+
+    def __init__(self, *answers):
+        self.answers, self.reasons = list(answers), []
+
+    def confirm(self, reason):
+        self.reasons.append(reason)
+        return self.answers.pop(0)
+
+
+def qrencode_on_path(tmp_path, monkeypatch, script):
+    """Make the PATH one directory, holding a `qrencode` that runs `script`, or nothing when `script` is None."""
+    path = tmp_path / "path"
+    path.mkdir()
+    if script is not None:
+        (path / "qrencode").write_text("#!/bin/sh\n" + script + "\n")
+        (path / "qrencode").chmod(0o755)
+    monkeypatch.setenv("PATH", str(path))
+
+
+def scanning_device(db, cfg, keys=(1, 2), rekey=None, keyid=None):
+    """A device that scans the link `agent-inbox pair` printed and posts the keys whose private scalars are `keys`
+    (C6.2), with `rekey` for a rekey (C6.4). It keeps the 202 body it got as `accepted`."""
+    def post(url, now):
+        fields = {name: values[0] for name, values in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+        s, r = (b64url(point_of(scalar)) for scalar in keys)
+        post.accepted = begin_pairing(db, cfg, body(fields["code"], s, r, rekey=rekey), keyid or "pair:" + s,
+                                      fields["pin"], now)
+    return post
+
+
+def at_hera(tmp_path, monkeypatch, capsys, argv, factor, typed="", device=None, device_at=0, slept=None):
+    """Run `agent-inbox ARGV` on the state in `tmp_path`, with `factor` for hera's factor, `typed` (text, or a file to
+    read it from) on stdin and a clock that stands at T0 and moves only while the command sleeps, each sleep noted in
+    `slept`. At its first sleep from `T0 + device_at` on, `device(url, now)` scans the link printed so far. Returns
+    the exit status, stdout and stderr."""
+    clock, seen = FakeClock(T0), []
+
+    def sleep(seconds):
+        if slept is not None:
+            slept.append(seconds)
+        if device is not None and not seen and clock.now() >= T0 + device_at:
+            seen.append(capsys.readouterr())
+            device(next(line for line in seen[0].out.splitlines() if line.startswith("agentinbox://")), clock.now())
+        clock.advance(seconds)
+
+    monkeypatch.setattr(cli, "factor_for", lambda cfg: factor)
+    monkeypatch.setattr(cli, "time", types.SimpleNamespace(time=clock.now, sleep=sleep))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(typed) if isinstance(typed, str) else typed)
+    status = main(["--state-dir", str(tmp_path), *argv])
+    printed = [*seen, capsys.readouterr()]
+    return status, "".join(part.out for part in printed), "".join(part.err for part in printed)
+
+
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_pair_shows_the_qr_code_then_the_link_and_confirms_after_the_factor_again(tmp_path, monkeypatch, capsys, env):
+    db, cfg = setup(tmp_path, env)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR[%s]\\n" "$*"')
+    factor, device = FakeFactor(True, True), scanning_device(db, cfg)
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["--env", env, "pair", "--name", "iPhone"], factor,
+                               "y\n", device)
+    url = out.splitlines()[1]
+    code = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["code"][0]
+    pin = leaf_pin(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), T0))
+    shown = comparison_code(code, SIG, ROSTER, pin)
+    assert url == pair_url(cfg, code, pin, 1794090300)
+    assert out.splitlines() == [f"QR[-t ANSIUTF8 -o - {url}]", url,
+                                f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] "
+                                f"paired {device.accepted['device_id']}"]
+    assert (status, err, factor.reasons) == (0, "", ["Pair iPhone with the agent inbox"] * 2)
+    assert (roster(db)[0]["state"], roster(db)[0]["approved_by"]) == ("active", "terminal")
+
+
+@pytest.mark.parametrize("script", [None, 'printf "half a code"; exit 1'], ids=["absent", "failing"])
+def test_pair_prints_the_link_on_its_own_line_whatever_qrencode_does(tmp_path, monkeypatch, capsys, script):
+    db, cfg = setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, script)
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPad"], FakeFactor(True, True),
+                               "y\n", scanning_device(db, cfg))
+    assert status == 0 and out.splitlines()[0].startswith("agentinbox://pair?v=1&env=prod&gw=hera&code=")
+    assert "half a code" not in out and err == "qrencode could not draw the QR code: open the link on the device\n"
+
+
+@pytest.mark.skipif(shutil.which("qrencode") is None, reason="needs qrencode, which hera has")
+def test_pair_draws_the_qr_code_with_qrencode(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], FakeFactor(True, True),
+                               "y\n", scanning_device(db, cfg))
+    lines = out.splitlines()
+    link = next(i for i, line in enumerate(lines) if line.startswith("agentinbox://"))
+    assert (status, err) == (0, "") and link > 10 and all(line.startswith("\x1b[") for line in lines[:link])
+
+
+def test_pair_issues_and_shows_no_code_without_heras_factor(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    factor = FakeFactor(False)
+    assert at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], factor) == (
+        1, "", "hera's factor was not given: nothing paired\n")
+    assert factor.reasons == ["Pair iPhone with the agent inbox"]
+    assert db.execute("SELECT COUNT(*) FROM pair_codes").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("typed", ["y\n", "Y\n", "yes\n", " Yes \n"])
+def test_pair_takes_y_or_yes(tmp_path, monkeypatch, capsys, typed):
+    db, cfg = setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    status, _, _ = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], FakeFactor(True, True), typed,
+                           scanning_device(db, cfg))
+    assert status == 0 and roster(db)[0]["state"] == "active"
+
+
+@pytest.mark.parametrize("typed,answers", [("n\n", [True]), ("\n", [True]), ("", [True]), ("yes please\n", [True]),
+                                           ("y\n", [True, False])],
+                         ids=["n", "enter", "end of input", "something else", "y without the factor"])
+def test_pair_leaves_the_device_pending_without_a_y_and_the_factor_again(tmp_path, monkeypatch, capsys, typed,
+                                                                          answers):
+    db, cfg = setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    factor, device = FakeFactor(*answers), scanning_device(db, cfg)
+    status, _, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], factor, typed, device)
+    device_id = device.accepted["device_id"]
+    assert (status, err) == (1, f"hera's factor was not given: {device_id} stays pending\n" if len(answers) == 2 else
+                             f"not confirmed: {device_id} stays pending until it is dropped\n")
+    assert factor.reasons == ["Pair iPhone with the agent inbox"] * len(answers)
+    assert lookup_key(db, device_id + ".sig").awaiting == ["terminal"]
+
+
+def test_pair_gives_up_once_the_code_expires_unused(tmp_path, monkeypatch, capsys):
+    setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    factor, slept = FakeFactor(True), []
+    status, _, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], factor, slept=slept)
+    assert (status, err, len(factor.reasons)) == (1, "the code expired: run agent-inbox pair again\n", 1)
+    assert slept == [1] * 301  # a look at T0, one a second to T0 + 300, and a last one once the code has expired
+
+
+def test_pair_sees_a_device_that_posted_in_the_codes_last_second(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    status, _, _ = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], FakeFactor(True, True), "y\n",
+                           scanning_device(db, cfg), device_at=300)
+    assert status == 0 and roster(db)[0]["state"] == "active"
+
+
+def test_pair_prints_the_refusal_when_the_device_went_before_john_answered(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    device = scanning_device(db, cfg)
+
+    class RevokedWhileJohnReads(io.StringIO):
+        def readline(self, *args):
+            revoke_device(db, device.accepted["device_id"], "terminal", T0)
+            return "y\n"
+
+    status, _, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], FakeFactor(True, True),
+                             RevokedWhileJohnReads(), device)
+    assert (status, err) == (1, "That device is not waiting for approval.\n")
+
+
+def test_pair_rekey_registers_the_new_roster_key_once_the_terminal_confirms(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    device = scanning_device(db, cfg, (1, 6), rekey=first, keyid=first + ".sig")
+    factor = FakeFactor(True, True)
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone", "--rekey", first], factor,
+                               "y\n", device)
+    fields = urllib.parse.parse_qs(urllib.parse.urlsplit(out.splitlines()[1]).query)
+    shown = comparison_code(fields["code"][0], SIG, b64url(point_of(6)), fields["pin"][0])
+    assert (status, err) == (0, "") and out.endswith(f"{shown[:3]} {shown[3:]} matches? [y/N] paired {first}\n")
+    assert lookup_key(db, first + ".roster") == KeyRef(first, "roster", point_of(6), "active", [])
+    assert factor.reasons == ["Pair iPhone with the agent inbox"] * 2
+
+
+@pytest.mark.parametrize("which", ["unknown", "pending", "revoked"])
+def test_pair_rekey_refuses_a_device_not_active_before_asking_the_factor(tmp_path, monkeypatch, capsys, which):
+    db, cfg = setup(tmp_path)
+    pending = pair(db, cfg, (1, 2))["device_id"]
+    revoked = pair(db, cfg, (3, 4))["device_id"]
+    revoke_device(db, revoked, "terminal", T0)
+    device_id = {"unknown": "ffffffffffff", "pending": pending, "revoked": revoked}[which]
+    factor, codes = FakeFactor(), tables(db)["pair_codes"]
+    assert at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone", "--rekey", device_id], factor) == (
+        1, "", f"no active device {device_id} to rekey\n")
+    assert factor.reasons == [] and tables(db)["pair_codes"] == codes
+
+
+def test_pair_leaves_a_second_device_to_an_enrolled_devices_approval(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    enrolled(db, cfg, (1, 2))
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    device = scanning_device(db, cfg, (4, 5))
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPad"], FakeFactor(True, True),
+                               "y\n", device)
+    second = device.accepted["device_id"]
+    assert (status, err) == (0, "") and out.endswith(f"[y/N] confirmed {second}: approve it from an enrolled device\n")
+    assert lookup_key(db, second + ".sig").awaiting == ["device"]
+
+
+def test_revoke_at_hera_takes_no_factor(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    monkeypatch.setattr(cli, "factor_for", lambda cfg: pytest.fail("revoke asked for hera's factor"))
+    assert main(["--state-dir", str(tmp_path), "revoke", first]) == 0
+    assert capsys.readouterr() == (f"revoked {first}\n", "")
+    last = db.execute("SELECT op, body FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+    assert (last["op"], json.loads(last["body"])["by"], lookup_key(db, first + ".sig").state) == (
+        "device-revoke", "terminal", "revoked")
+    assert main(["--state-dir", str(tmp_path), "revoke", "ffffffffffff"]) == 1
+    assert capsys.readouterr() == ("", "no device ffffffffffff\n")
+
+
+def test_pair_and_revoke_close_the_store_they_open(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    opened = []
+
+    def open_and_note(path):
+        opened.append(open_store(path))
+        return opened[-1]
+
+    monkeypatch.setattr(cli, "open_store", open_and_note)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], FakeFactor(False))
+    at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone"], FakeFactor(True, True), "y\n",
+            scanning_device(db, cfg))
+    main(["--state-dir", str(tmp_path), "revoke", "ffffffffffff"])
+    assert len(opened) == 3
+    for store in opened:
+        with pytest.raises(sqlite3.ProgrammingError):
+            store.execute("SELECT 1")
+
+
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / ".venv/bin/python").exists(),
+                    reason="the wrapper runs the venv's interpreter")
+def test_pair_end_to_end_through_a_pipe_with_the_device_in_another_process(tmp_path):
+    """`agent-inbox pair` as the wrapper runs it, on the development gateway (whose factor is none), its output a pipe
+    rather than a terminal, which Python buffers unless PYTHONUNBUFFERED says otherwise: the link shows before the
+    wait, and the device's request, written by another process, is seen within a second or so."""
+    db, cfg = setup(tmp_path, "dev")
+    wrapper = Path(__file__).resolve().parents[1] / "bin" / "agent-inbox"
+    argv = [str(wrapper), "--env", "dev", "--state-dir", str(tmp_path), "pair", "--name", "Simulator"]
+    env = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          env=env) as process:
+        watchdog = threading.Timer(20, process.kill)  # a link that never shows ends the run, not the suite
+        watchdog.start()
+        try:
+            url = next(line.rstrip("\n") for line in process.stdout if line.startswith("agentinbox://"))
+            fields = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+            request = body(fields["code"], name="Simulator", platform="simulator", key_storage="software")
+            accepted = begin_pairing(db, cfg, request, "pair:" + SIG, fields["pin"], time.time())
+            out, _ = process.communicate("y\n", timeout=20)
+        finally:
+            watchdog.cancel()
+            if process.poll() is None:
+                process.kill()
+    shown = accepted["comparison_code"]
+    assert process.returncode == 0
+    assert out.endswith(f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] paired {accepted['device_id']}\n")
+    assert lookup_key(db, accepted["device_id"] + ".sig").state == "active"
