@@ -1,4 +1,5 @@
 # gateway/tests/test_sanitize.py
+import itertools
 import random
 import string
 import pytest
@@ -250,9 +251,9 @@ def test_a_password_in_a_url_is_masked(url, masked):
     # once, with no path (a query or a fragment, or an address glued on with a comma), and holds an @ of its own, that
     # run takes in the host and the start of what follows, and a mask of all of it would show the first four
     # characters of what it covers: a short password's own. So when more than a host name comes after the run's first
-    # @, the run is split there. The password up to that @ is masked as the value it is (its first and last four show
-    # only from 16 characters), and what follows it, the host or the rest of a password that holds an @, is masked
-    # whole with no ends.
+    # @ and something comes before it, the run is split there. The password up to that @ is masked as the value it is
+    # (its first and last four show only from 16 characters), and what follows it, the host or the rest of a password
+    # that holds an @, is masked whole with no ends. A run that begins with that @ is the next test's.
     ("mailtos://john:hunter2pw@smtp.gmail.com?to=alerts@example.com",
      "mailtos://john:⟨masked 9⟩@⟨masked 24⟩@example.com"),
     ("mailtos://userid:Tr0ub4dor@server.com?smtp=smtp.server.com&from=noreply@server.com&to=me@server.com",
@@ -287,11 +288,34 @@ def test_a_password_followed_by_more_than_a_host_name_is_masked_apart_from_it(ur
 
 
 @pytest.mark.parametrize("url,masked", [
+    # A password may begin with an @, and then the run's first @ is its first character: nothing comes before it to
+    # split off, and a mask of the run with its ends would show its first four characters, the password's own (all of
+    # one of four or fewer). So all of the run is masked whole, with no ends.
+    ("mailtos://john:@dminPass@smtp.gmail.com?to=alerts@example.com", "mailtos://john:⟨masked 34⟩@example.com"),
+    ("smtp://app:@pw@smtp.example.com:587?from=noreply@example.com", "smtp://app:⟨masked 37⟩@example.com"),
+    ("https://admin:@x7!@jenkins.local:8080#user@x.test", "https://admin:⟨masked 28⟩@x.test"),
+    ("https://u:@bc@host.example.com?to=me@x.test", "https://u:⟨masked 26⟩@x.test"),
+    ("https://u:@bc@host.example.com,me@x.test", "https://u:⟨masked 23⟩@x.test"),  # an address glued on
+    ("mailtos://user:@@@smtp.example.com?to=me@x.test", "mailtos://user:⟨masked 25⟩@x.test"),  # a password of @@
+    # a long one shows no ends, as a long password does whose part before its first @ is short
+    ("mailtos://john:@bcdefghijklmnopqrstu@smtp.gmail.com?to=alerts@example.com",
+     "mailtos://john:⟨masked 46⟩@example.com"),
+])
+def test_a_password_that_begins_with_an_at_is_masked_whole_before_more_than_a_host_name(url, masked):
+    once = mask_credentials(url)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+@pytest.mark.parametrize("url,masked", [
     # a port and a query or fragment with an @, and no password at all: the run is read as a password and masked, which
     # the contracts accept (a label the sanitizer changed is refused, C8.2, so this fails closed)
     ("https://example.com:8080?email=a@b.com", "https://example.com:⟨masked 12⟩@b.com"),
     ("https://example.com:8080#me@here", "https://example.com:⟨masked 7⟩@here"),
-    ("https://u:@host?next=me@x.test", "https://u:⟨masked 13⟩@x.test"),  # an empty password: nothing to split off
+    # an empty password: the run begins with its first @, so nothing comes before it to split off, and all of the run
+    # is masked whole, with no ends whatever its length
+    ("https://u:@host?next=me@x.test", "https://u:⟨masked 13⟩@x.test"),
+    ("https://u:@host.example.com?next=me@x.test", "https://u:⟨masked 25⟩@x.test"),
     # a path ends the run: nothing after the first / belongs to the userinfo
     ("https://u:pw@host/x?next=me@x.test", "https://u:⟨masked 2⟩@host/x?next=me@x.test"),
     ("https://u:pw@host/#me@x.test", "https://u:⟨masked 2⟩@host/#me@x.test"),
@@ -304,10 +328,12 @@ def test_where_a_url_password_run_ends_and_what_it_costs(url, masked):
     assert mask_credentials(once) == once
 
 
-# characters that no URL below holds, so that a run of them in the output is the password's own
+# passwords none of whose runs of three characters a URL below holds, so that such a run in the output is the
+# password's own; the last begins with an @, as a password may
 SECRET = "Zq7~Vw9^Lk3%Xj5"
 WITH_AT = "Zq7@Vw9^Lk3%Xj5"
 WITH_SYMBOLS = "Zq7#Vw9@Lk3?Xj5"
+AT_FIRST = "@q7~Vw9^Lk3%Xj5"
 BEFORE_QUERY = [
     "https://u:{}@host.example.com?to=me@x.test",
     "https://u:{}@host.example.com#me@x.test",
@@ -334,13 +360,30 @@ def test_whatever_glues_an_address_to_a_host_the_short_password_stays_hidden(glu
 
 
 @pytest.mark.parametrize("template", BEFORE_QUERY)
-@pytest.mark.parametrize("secret", [SECRET, WITH_AT, WITH_SYMBOLS])
+@pytest.mark.parametrize("secret", [SECRET, WITH_AT, WITH_SYMBOLS, AT_FIRST])
 def test_no_part_of_a_short_url_password_shows_before_more_than_a_host_with_an_at(template, secret):
+    colon = template[:template.index("{}")]  # the URL up to the user's colon
     for length in range(1, 16):  # every length from 1 to 15, which a mask hides whole
         password = secret[:length]
         once = mask_credentials(template.format(password))
-        assert once != template.format(password), password
-        assert all(password[i:i + 3] not in once for i in range(max(length - 2, 1))), (password, once)
+        # a mask comes right after the colon: the runs of three below cannot see a password of one or two characters,
+        # and an @ of its own is in every URL
+        assert once.startswith(colon + "⟨"), (password, once)
+        assert all(password[i:i + 3] not in once for i in range(length - 2)), (password, once)
+        assert mask_credentials(once) == once, (password, once)
+
+
+# every password of one to four characters over a letter and the symbols that shape a run: an @, a # and a ?, a colon,
+# and a ! for any other character that no host name holds
+SHORT_PASSWORDS = ["".join(chars) for n in range(1, 5) for chars in itertools.product("a@#?:!", repeat=n)]
+
+
+@pytest.mark.parametrize("template", BEFORE_QUERY)
+def test_a_mask_comes_right_after_the_colon_for_every_short_password_of_symbols(template):
+    colon = template[:template.index("{}")]
+    for password in SHORT_PASSWORDS:
+        once = mask_credentials(template.format(password))
+        assert once.startswith(colon + "⟨"), (password, once)
         assert mask_credentials(once) == once, (password, once)
 
 

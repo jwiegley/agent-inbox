@@ -52,9 +52,10 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
 # holds: the longest reading, which covers all of a password (the shortest would stop at its first "@"). Where more than
 # a host name comes after the run's first "@" (a "?" or "#" and a query or fragment, as in https://u:pw@host?a=b@c, or
 # any other character that a host name cannot hold), the run can take in more than the password: the host and the
-# start of what follows it, and `_mask_url_password` masks the two sides of that "@" apart. The lookahead, whose class
-# is the password's, is for a second pass: the four characters that a mask keeps at its start, and then its "⟨", are
-# not a password, even when an "@" among the four would end a short one there.
+# start of what follows it, and `_mask_url_password` masks the two sides of that "@" apart, or all of the run with no
+# ends when it begins with that "@". The lookahead, whose class is the password's, is for a second pass: the four
+# characters that a mask keeps at its start, and then its "⟨", are not a password, even when an "@" among the four
+# would end a short one there.
 _URL_PASSWORD = re.compile(r"""://[^\s/:@"'⟨]*:(?![^\s/"'⟨]{4}⟨)([^\s/"'⟨]+)@""")
 _HOST_NAME = re.compile(r"[A-Za-z0-9._-]*")  # what can stand between a run's first "@" and the "@" that ends the run
 
@@ -89,14 +90,17 @@ def _mask_url_password(match: re.Match[str]) -> str:
     """The URL rule's replacement. The run it read is masked as one value, unless more than a host name comes after
     its first "@". Then the run can be a short password, the "@" that ends it, the host and the start of what follows
     the host (a query, a fragment, an address glued on with a comma), and a mask of all of it would show the first
-    four characters of the run: the password's own. So the run is split at that "@": what comes before is masked as
-    the value it is, and what comes after, which can be the rest of a password that holds an "@", is masked whole,
-    with no ends."""
+    four characters of the run: the password's own. So where something comes before that "@", the run is split there:
+    what comes before is masked as the value it is, and what comes after, which can be the rest of a password that
+    holds an "@", is masked whole, with no ends. A run that begins with that "@", as a password may, has nothing to
+    split off, and all of it is masked whole, with no ends."""
     run = match.group(1)
     password, _, after = run.partition("@")
-    if password and not _HOST_NAME.fullmatch(after):
+    if _HOST_NAME.fullmatch(after):  # no "@" in the run, or no more than a host name after the first
+        return _replace_group(match, _mask(run))
+    if password:
         return _replace_group(match, _mask(password) + "@" + _label(after))
-    return _replace_group(match, _mask(run))
+    return _replace_group(match, _label(run))
 
 
 def mask_credentials(text: str) -> str:
