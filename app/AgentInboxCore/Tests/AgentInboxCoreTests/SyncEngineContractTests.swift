@@ -290,6 +290,7 @@ import AgentInboxFixtures
         struct NoDevice: DeviceIdentity {
             func deviceId() async -> String? { nil }
             func keys() async throws -> DeviceKeys { try await TestIdentity().keys() }
+            func signingKey() async throws -> any SigningKey { try await TestIdentity().signingKey() }
         }
         let t = ScriptedTransport(), s = try InboxStore.inMemory(), r = Recorder()
         #expect(await engine(t, s, r, identity: NoDevice()).syncNow() == .offline && t.sent.isEmpty)

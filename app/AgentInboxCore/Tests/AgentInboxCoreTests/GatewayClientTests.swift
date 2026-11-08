@@ -9,6 +9,7 @@ struct TestIdentity: DeviceIdentity {
         DeviceKeys(sig: try SoftwareSigningKey(rawScalar: Data(repeating: 0, count: 31) + Data([1])),
                    roster: try SoftwareSigningKey(rawScalar: Data(repeating: 0, count: 31) + Data([2])), storage: .software)
     }
+    func signingKey() async throws -> any SigningKey { try await keys().sig }
 }
 
 @Suite struct GatewayClientTests {

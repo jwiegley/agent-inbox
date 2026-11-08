@@ -5,8 +5,13 @@ public protocol DeviceIdentity: Sendable {
     /// The device's id, 12 lowercase hex (C0.5); `nil` until a pairing has given it one.
     func deviceId() async -> String?
 
-    /// The device's `sig` and `roster` keys.
+    /// The device's `sig` and `roster` keys, for the three roster calls: over a `KeyRing`, `KeyRing.current()`.
     func keys() async throws -> DeviceKeys
+
+    /// The device's `sig` key alone, for every other call, a pairing's included: over a `KeyRing`, `KeyRing.signingKey()`,
+    /// which never restores `roster`, so a `roster` key that cannot be restored after a change of Face ID's enrolment (§13.3)
+    /// stops only the roster calls.
+    func signingKey() async throws -> any SigningKey
 }
 
 /// Why a call to hera failed.
@@ -126,16 +131,17 @@ public actor GatewayClient {
         throw GatewayError.transport(failure)
     }
 
-    /// The key that signs under `signWith`, and its key id (C4.4). Throws `notPaired` for a key id that needs the device's
-    /// id when it has none, before any key is asked for.
+    /// The key that signs under `signWith`, and its key id (C4.4): the identity's `sig` alone for every call but the roster
+    /// calls, which alone ask it for both keys. Throws `notPaired` for a key id that needs the device's id when it has none,
+    /// before any key is asked for.
     private func signingKey(for signWith: SignWith) async throws -> (keyId: String, key: any SigningKey) {
         switch signWith {
         case .pairing:
-            let sig = try await identity.keys().sig
+            let sig = try await identity.signingKey()
             return ("pair:" + RequestSigning.base64url(sig.publicKeyX963), sig)
         case .sig, .rekey:
             let device = try await pairedDeviceId()
-            return ("\(device).sig", try await identity.keys().sig)
+            return ("\(device).sig", try await identity.signingKey())
         case .roster:
             let device = try await pairedDeviceId()
             return ("\(device).roster", try await identity.keys().roster)

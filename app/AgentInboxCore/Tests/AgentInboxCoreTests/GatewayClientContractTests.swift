@@ -44,7 +44,8 @@ import Testing
     struct Broken: Error, Equatable {}
 
     /// The device `7c1e2b9a40d3`, or a device not paired yet when `device` is `nil`, with the scalar-1 `sig` and scalar-2
-    /// `roster` keys, which log each signature; each handing out of the keys is logged too, and `broken` keys cannot be had.
+    /// `roster` keys, which log each signature; each handing out of both keys (`keys`) or of `sig` alone (`sig key`) is
+    /// logged too, and `broken` keys cannot be had.
     struct Identity: DeviceIdentity {
         var device: String? = "7c1e2b9a40d3"
         var log = Log()
@@ -55,6 +56,11 @@ import Testing
             log.append("keys")
             return DeviceKeys(sig: LoggedKey(key: GatewayClientContractTests.sigKey, name: "sig", log: log),
                               roster: LoggedKey(key: GatewayClientContractTests.rosterKey, name: "roster", log: log), storage: .software)
+        }
+        func signingKey() async throws -> any SigningKey {
+            if broken { throw Broken() }
+            log.append("sig key")
+            return LoggedKey(key: GatewayClientContractTests.sigKey, name: "sig", log: log)
         }
     }
 
@@ -224,7 +230,7 @@ import Testing
     // MARK: Keys and the journal
 
     @Test func eachCallSignsWithItsKey() async throws {
-        let t = ScriptedTransport(), c = client(t)
+        let t = ScriptedTransport(), identity = Identity(), c = client(t, identity)
         _ = try? await c.call(.approveDevice(id: "111111111111"))
         _ = try? await c.call(.revokeDevice(id: "111111111111"))
         _ = try? await c.call(.resetBreaker())
@@ -238,6 +244,8 @@ import Testing
         #expect(requests.map(keyId) == [roster, roster, roster, pair, sig, sig])
         #expect(requests.map { verifies($0, Self.rosterKey) } == [true, true, true, false, false, false])
         #expect(requests.map { verifies($0, Self.sigKey) } == [false, false, false, true, true, true])
+        // Only the roster calls ask for both keys; every other call takes `sig` alone (ruling 10b P3).
+        #expect(identity.log.all.filter { !$0.hasPrefix("sign ") } == ["keys", "keys", "keys", "sig key", "sig key", "sig key"])
     }
 
     @Test func aDeviceNotPairedSignsOnlyItsPairing() async throws {
@@ -257,16 +265,16 @@ import Testing
         t.fail(.lan, with: .lost)
         t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
         _ = try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: answer()))
-        #expect(log.all == ["keys", "record answer \(Self.answerId)", "sign sig", "sign sig"])
+        #expect(log.all == ["sig key", "record answer \(Self.answerId)", "sign sig", "sign sig"])
         let message = MessageBody(messageId: Self.messageId, text: "Yes", asCommand: false, confirm: nil, holdMs: 3000)
         _ = try? await c.call(.postMessage(chatId: Self.chat, body: message))
         let resend = ResendBody(resendId: Self.resendId, holdMs: 3000)
         _ = try? await c.call(.resend(chatId: Self.chat, messageId: Self.messageId, body: resend))
         _ = try? await c.call(.more(itemId: "stq:ingest-steward:ingest-2", body: HoldBody(holdMs: 3000)))
         _ = try? await c.call(.router())
-        #expect(log.all.dropFirst(4) == ["keys", "record message \(Self.messageId)", "sign sig",
-                                         "keys", "record resend \(Self.resendId)", "sign sig",
-                                         "keys", "sign sig", "keys", "sign sig"])
+        #expect(log.all.dropFirst(4) == ["sig key", "record message \(Self.messageId)", "sign sig",
+                                         "sig key", "record resend \(Self.resendId)", "sign sig",
+                                         "sig key", "sign sig", "sig key", "sign sig"])
         // Without a journal the same answer goes as well.
         t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
         _ = try await client(t, identity, journal: nil).call(.answer(itemId: "qna:2b3b5c56de32", body: answer()))

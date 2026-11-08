@@ -78,12 +78,22 @@ public final class KeyRing: Sendable {
         self.factory = factory
     }
 
-    /// The keys the ring holds, made and kept now for each slot that holds none. A staged pair is not among them until it is
-    /// committed.
+    /// The keys the ring holds, made and kept now for each slot that holds none: for the three roster calls, the only calls
+    /// that need `roster` (every other call takes `signingKey()`). A staged pair is not among them until it is committed.
     ///
     /// Throws when the store or the factory does, and when a slot holds a key of another kind than the factory makes.
     public func current() throws -> DeviceKeys {
         try staging.withLock { _ in try held() }
+    }
+
+    /// The `sig` key alone, made and kept now when the ring holds none: for every call but the three roster calls (C4.4).
+    /// It never restores `roster`, which CryptoKit may refuse to restore once Face ID's enrolment has changed (§13.3), so
+    /// such a `roster` stops only the roster calls. Until a staged pair is committed, it is the `sig` that `current()` gives.
+    ///
+    /// Throws when the store or the factory does for `sig`, and when its slot holds a key of another kind than the factory
+    /// makes.
+    public func signingKey() throws -> any SigningKey {
+        try staging.withLock { _ in try stored(.sig) }
     }
 
     /// The keys to pair with. `enrolledBefore` says whether the ring's keys have been sent in a pairing before (the stored
@@ -106,13 +116,22 @@ public final class KeyRing: Sendable {
     /// Adopts the pair that `keysForPairing(enrolledBefore: true)` staged, once hera has taken it (the pairing reached
     /// `.paired`): `current()` gives it from now on, across launches. With nothing staged, it does nothing.
     ///
-    /// Throws when the store does. `sig` is written first, and the staged pair is kept until both are written, so a second
-    /// call finishes a commit that failed halfway.
+    /// Throws when the store does. A commit that throws is retried, never discarded: hera holds the staged keys by then.
+    /// `sig` is written first, and when `roster`'s write then fails, the enrolled `sig` record is written back, so the store
+    /// never holds the staged `sig` beside the enrolled `roster`: `current()`, a relaunch, and a `discardPairing()` after the
+    /// throw all find the enrolled pair (unless writing it back fails too). The staged pair is kept until both are written,
+    /// so the retried commit finishes the job.
     public func commitPairing() throws {
         try staging.withLock { staged in
             guard let pair = staged else { return }
+            let enrolledSig = try store.read(KeySlot.sig.rawValue)
             try keep(.sig, pair.sig.persisted)
-            try keep(.roster, pair.roster.persisted)
+            do {
+                try keep(.roster, pair.roster.persisted)
+            } catch {
+                try? put(.sig, enrolledSig)
+                throw error
+            }
             staged = nil
         }
     }
@@ -166,6 +185,15 @@ public final class KeyRing: Sendable {
     /// Keeps `persisted`, the bytes of a key the factory made, as `slot`'s record in place of the old.
     private func keep(_ slot: KeySlot, _ persisted: Data) throws {
         try store.write(slot.rawValue, JSONEncoder().encode(Record(storage: factory.storage, persisted: persisted)))
+    }
+
+    /// Puts back `record`, `slot`'s record as the store gave it, or empties the slot when it held none.
+    private func put(_ slot: KeySlot, _ record: Data?) throws {
+        if let record {
+            try store.write(slot.rawValue, record)
+        } else {
+            try store.delete(slot.rawValue)
+        }
     }
 
     /// What the ring keeps for a slot.
