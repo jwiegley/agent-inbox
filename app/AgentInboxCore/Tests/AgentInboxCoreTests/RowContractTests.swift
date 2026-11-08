@@ -33,8 +33,8 @@ import AgentInboxFixtures
         RowPresentation.make(item: item, local: local ?? none, now: t0, timeZone: zone ?? tz)
     }
 
-    func actions(_ item: Item, fullSwipe: Bool = true) -> RowActions {
-        RowActions.make(item: item, fullSwipeEnabled: fullSwipe)
+    func actions(_ item: Item, local: LocalState? = nil, fullSwipe: Bool = true) -> RowActions {
+        RowActions.make(item: item, local: local ?? none, fullSwipeEnabled: fullSwipe)
     }
 
     func option(_ key: String, _ label: String, recommended: Bool = false, enabled: Bool = true) -> ItemOption {
@@ -502,6 +502,35 @@ import AgentInboxFixtures
             let a = actions(item)
             #expect(!a.leadingFullSwipe && !a.trailingFullSwipe, "\(name)")
         }
+    }
+
+    // MARK: A row whose answer is on its way
+
+    /// Ruling on Task 17's queued rows (Task 20b): an item whose id is `sending` or `queued` has an answer on its way, and a
+    /// second answer for it is refused, so its row offers none and no full swipe either way; Read, Chat and the menu's own
+    /// entries stay. The marks of other items change nothing.
+    @Test func aRowWhoseItemIsSendingOrQueuedOffersNoAnswerAndNoFullSwipe() {
+        func marks(sending: Set<String> = [], queued: Set<String> = []) -> LocalState {
+            LocalState(sending: sending, queued: queued, notSent: [:], opened: [])
+        }
+        func isAnswer(_ action: RowAction) -> Bool {
+            if case .answer = action { true } else { false }
+        }
+        let chatClosing = item(chatId) { $0.ask = nil }
+        #expect(actions(poll()).leadingFullSwipe && actions(item(noticeId)).trailingFullSwipe && actions(chatClosing).trailingFullSwipe)
+        for (name, local) in [("sending", marks(sending: [pollId, noticeId, chatId])), ("queued", marks(queued: [pollId, noticeId, chatId]))] {
+            for fullSwipe in [true, false] {
+                let a = actions(poll(), local: local, fullSwipe: fullSwipe)
+                #expect(a.leading == [.open] && !a.leadingFullSwipe && a.trailing == [.read] && !a.trailingFullSwipe, "\(name)")
+                #expect(a.menu == [.open, .read, .openPane, .notAQuestion, .copyId] && !a.menu.contains(where: isAnswer), "\(name)")
+            }
+            let notice = actions(item(noticeId), local: local)
+            #expect(notice.trailing == [.read] && !notice.trailingFullSwipe, "\(name)")
+            let chat = actions(chatClosing, local: local)
+            #expect(chat.trailing == [.doneForNow, .chat] && !chat.trailingFullSwipe, "\(name)")
+        }
+        let others = LocalState(sending: [noticeId], queued: [chatId], notSent: [.blocking: 1, .rest: 1], opened: [pollId])
+        #expect(actions(poll(), local: others) == actions(poll()))
     }
 
     // MARK: The menu

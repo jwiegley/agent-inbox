@@ -38,7 +38,8 @@ public enum RowAction: Equatable, Sendable {
 ///
 /// A full swipe commits the first action on its edge. It is never offered for an item that is risky or protected, that needs
 /// the pane, that holds a value this build does not know, or whose text the device cannot yet bind an answer to (a Positron
-/// item before its text is fetched), so a swipe cannot answer, or close, what John has not read.
+/// item before its text is fetched), so a swipe cannot answer, or close, what John has not read. Nor is it, or any answer,
+/// offered for an item whose answer is already on its way, sending or queued: a second answer for it is refused.
 public struct RowActions: Equatable, Sendable {
     /// The swipe from the leading edge: the item's answers, or only `Open`.
     public let leading: [RowAction]
@@ -59,13 +60,15 @@ public struct RowActions: Equatable, Sendable {
         self.menu = menu
     }
 
-    /// The actions of `item`'s row. `fullSwipeEnabled` is the setting §5.6's 2% rule turns off: it governs the leading full
-    /// swipe, which answers, and not the trailing one, which only marks a notice read or a chat done.
-    public static func make(item: Item, fullSwipeEnabled: Bool) -> RowActions {
-        // Whether the row may answer the item, or close it by a full swipe (§5.6): the device holds all it needs to act, and
-        // the gateway classes the item as routine. The check for values this build does not know comes first, as on every
-        // path to an answer. A risky or protected item is opened to be answered.
-        let mayAct = item.deviceCanAct && item.risk.level == .routine
+    /// The actions of `item`'s row, given the device's own marks in `local`. `fullSwipeEnabled` is the setting §5.6's 2% rule
+    /// turns off: it governs the leading full swipe, which answers, and not the trailing one, which only marks a notice read or
+    /// a chat done.
+    public static func make(item: Item, local: LocalState, fullSwipeEnabled: Bool) -> RowActions {
+        // Whether the row may answer the item, or close it by a full swipe (§5.6): the device holds all it needs to act, the
+        // gateway classes the item as routine, and no answer to it is sending or queued. The check for values this build does
+        // not know comes first, as on every path to an answer. A risky or protected item is opened to be answered.
+        let onItsWay = local.sending.contains(item.id) || local.queued.contains(item.id)
+        let mayAct = item.deviceCanAct && item.risk.level == .routine && !onItsWay
 
         var leading: [RowAction] = [.open]
         var leadingFullSwipe = false
@@ -102,10 +105,11 @@ public struct RowActions: Equatable, Sendable {
 }
 
 extension Item {
-    /// Whether the device holds all it needs to act on the item from its row (§5.6): it holds no value this build does not
-    /// know, the item does not need the pane, and its digest can be computed, which a Positron item's can only once its text
-    /// is loaded. Neither full swipe is offered without it, and no swipe answers.
-    fileprivate var deviceCanAct: Bool {
+    /// Whether the device holds all it needs to act on the item (§5.6, §6.4): it holds no value this build does not know,
+    /// the item does not need the pane, and its digest can be computed, which a Positron item's can only once its text is
+    /// loaded. It is the one source of these three conditions for every path to an answer: the row's swipes, the item
+    /// screen's answer bar and the flow's refusal. Without it a row offers no full swipe and no answer.
+    var deviceCanAct: Bool {
         !hasUnknownValues && marks.needsPane == nil && DisplayDigest.document(for: self) != nil
     }
 
