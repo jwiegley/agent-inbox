@@ -7,12 +7,16 @@ from agent_inbox.limits import Switches, TokenBucket
 from agent_inbox.vocab import GatewayError
 from agent_inbox.cli import main
 import json, os, sqlite3
+import errno
+import subprocess
 from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
 from agent_inbox import cli, limits
-from agent_inbox.audit import verify_chain
+from agent_inbox.audit import append_audit, verify_chain
 from agent_inbox.clock import ts
-from agent_inbox.limits import AddressLimiter, set_kill_switch
-from agent_inbox.store import meta_get
+from agent_inbox.limits import AddressLimiter, make_kill_switch
+from agent_inbox.store import meta_get, meta_set
 from agent_inbox.vocab import error_body
 
 T0 = 1794090000.0
@@ -324,7 +328,7 @@ def test_a_reset_of_an_untripped_breaker_writes_nothing(tmp_path, store):
 def test_a_reset_leaves_the_kill_switch_set(tmp_path, store):
     s, cfg = make(tmp_path, store)
     trip_by_roster(s)
-    set_kill_switch(store, cfg, True, T0 + 3)
+    make_kill_switch(cfg)
     s.reset_breaker(T0 + 4)
     assert s.kill_switch_on() and refused(s.check_writes, T0 + 5) == "writes_disabled"
 
@@ -474,30 +478,188 @@ def test_the_kill_switch_is_made_0600_whatever_the_umask(tmp_path, store):
     s, cfg = make(tmp_path, store)
     old = os.umask(0o277)
     try:
-        assert set_kill_switch(store, cfg, True, T0) is True
+        assert make_kill_switch(cfg) is True
     finally:
         os.umask(old)
     assert stat.S_IMODE(cfg.kill_switch_path.stat().st_mode) == 0o600
+    assert make_kill_switch(cfg) is False and audit_bodies(store) == []  # on already; and the store is the CLI's
+
+
+# The kill switch's record: set first and recorded after, recorded first and cleared after, so a failure leaves it on
+
+def fail_at_commit(db):
+    """Make the next audit record fail at COMMIT, where SQLite in WAL mode reports a full disk: a foreign key
+    checked only at COMMIT, which a trigger on the audit breaks."""
+    db.executescript("CREATE TABLE parent (id INTEGER PRIMARY KEY);"
+                     "CREATE TABLE child (parent INTEGER REFERENCES parent (id) DEFERRABLE INITIALLY DEFERRED);"
+                     "CREATE TRIGGER fail_at_commit AFTER INSERT ON audit BEGIN INSERT INTO child VALUES (1); END;")
+
+
+RECORD_FAILURES = {  # how the record fails, with the store open beside the command, and the line's account of it
+    "append": (lambda store, monkeypatch: monkeypatch.setattr(cli, "append_audit", no_audit), "disk I/O error"),
+    "commit": (lambda store, monkeypatch: fail_at_commit(store), "FOREIGN KEY constraint failed"),
+    "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
+                "the store has schema version 0; this gateway reads version 1"),
+}
+
+
+@pytest.mark.parametrize("failure", RECORD_FAILURES)
+def test_disable_sets_the_switch_though_its_record_cannot_be_written(tmp_path, store, monkeypatch, capsys, failure):
+    s, cfg = make(tmp_path, store)
+    break_record, why = RECORD_FAILURES[failure]
+    break_record(store, monkeypatch)
+    assert main([*ARGV, "--state-dir", str(tmp_path), "disable"]) == 1
+    assert capsys.readouterr() == ("kill switch on: every write is refused until agent-inbox enable\n",
+                                   f"the kill switch is on at {cfg.kill_switch_path}, but its record could not be "
+                                   f"written to {cfg.store_path}: {why}\n")
+    assert stat.S_IMODE(cfg.kill_switch_path.stat().st_mode) == 0o600 and audit_bodies(store) == []
+    assert refused(s.check_writes, T0) == "writes_disabled"
+
+
+@pytest.mark.parametrize("failure", RECORD_FAILURES)
+def test_enable_leaves_the_switch_on_when_its_record_cannot_be_written(tmp_path, store, monkeypatch, capsys, failure):
+    s, cfg = make(tmp_path, store)
+    assert make_kill_switch(cfg)
+    break_record, why = RECORD_FAILURES[failure]
+    break_record(store, monkeypatch)
+    assert main([*ARGV, "--state-dir", str(tmp_path), "enable"]) == 1
+    assert capsys.readouterr() == ("", f"cannot clear the kill switch at {cfg.kill_switch_path}: its record could "
+                                       f"not be written to {cfg.store_path}: {why}\n")
+    assert s.kill_switch_on() and audit_bodies(store) == []
+    assert refused(s.check_writes, T0) == "writes_disabled"
+
+
+def test_the_switch_is_set_and_kept_on_when_the_store_cannot_be_opened(tmp_path, capsys):
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    cfg.store_path.mkdir()  # where the store belongs, something open_store cannot open
+    argv = [*ARGV, "--state-dir", str(tmp_path)]
+    assert main([*argv, "disable"]) == 1 and main([*argv, "enable"]) == 1
+    assert cfg.kill_switch_path.is_file()
+    unwritten = f"its record could not be written to {cfg.store_path}: Is a directory"
+    assert capsys.readouterr() == ("kill switch on: every write is refused until agent-inbox enable\n",
+                                   f"the kill switch is on at {cfg.kill_switch_path}, but {unwritten}\n"
+                                   f"cannot clear the kill switch at {cfg.kill_switch_path}: {unwritten}\n")
+
+
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / ".venv/bin/python").exists(),
+                    reason="the wrapper runs the venv's interpreter")
+def test_disable_through_a_pipe_says_the_switch_is_on_before_the_store_is_tried(tmp_path):
+    """`agent-inbox disable` as the wrapper runs it, its output and its errors one pipe, which Python buffers unless
+    PYTHONUNBUFFERED says otherwise: the line that the switch is on comes first, as it would before a wait for the
+    store's lock."""
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    (tmp_path / "inbox.sqlite3").mkdir()  # a store that cannot be opened
+    wrapper = Path(__file__).resolve().parents[1] / "bin" / "agent-inbox"
+    env = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
+    done = subprocess.run([str(wrapper), "--env", "dev", "--state-dir", str(tmp_path), "disable"], env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    assert (done.returncode, done.stdout) == (
+        1, "kill switch on: every write is refused until agent-inbox enable\n"
+           f"the kill switch is on at {tmp_path / 'WRITES-DISABLED'}, but its record could not be written to "
+           f"{tmp_path / 'inbox.sqlite3'}: Is a directory\n")
+
+
+def test_disable_makes_the_file_before_it_opens_the_store(tmp_path, store, monkeypatch):
+    s, cfg = make(tmp_path, store)
+    on_when_opened = []
+
+    def note_and_open(path):
+        on_when_opened.append(s.kill_switch_on())
+        return open_store(path)
+
+    monkeypatch.setattr(cli, "open_store", note_and_open)
+    monkeypatch.setattr(cli, "time", SimpleNamespace(time=lambda: T0))
+    assert main([*ARGV, "--state-dir", str(tmp_path), "disable"]) == 0
+    assert on_when_opened == [True]
     assert audit_bodies(store) == [{"op": "kill-switch", "at": ts(T0), "on": True, "seq": 1}]
 
 
-@pytest.mark.parametrize("on", [True, False])
-def test_a_kill_switch_change_whose_record_fails_is_not_made(tmp_path, store, monkeypatch, on):
+def test_enable_commits_its_record_before_it_removes_the_file(tmp_path, store, monkeypatch):
     s, cfg = make(tmp_path, store)
-    if not on:
-        set_kill_switch(store, cfg, True, T0)
-    monkeypatch.setattr(limits, "append_audit", no_audit)
-    with pytest.raises(sqlite3.OperationalError):
-        set_kill_switch(store, cfg, on, T0 + 1)
-    assert s.kill_switch_on() is not on and len(audit_bodies(store)) == (0 if on else 1)
+    make_kill_switch(cfg)
+    committed_when_removed = []
+    unlink = Path.unlink
+
+    def note_and_unlink(path, missing_ok=False):
+        if path == cfg.kill_switch_path:  # the store fixture's connection reads only what is committed
+            committed_when_removed.append([(body["op"], body["on"]) for body in audit_bodies(store)])
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", note_and_unlink)
+    monkeypatch.setattr(cli, "time", SimpleNamespace(time=lambda: T0))
+    assert main([*ARGV, "--state-dir", str(tmp_path), "enable"]) == 0
+    assert committed_when_removed == [[("kill-switch", False)]] and not s.kill_switch_on()
+    assert audit_bodies(store) == [{"op": "kill-switch", "at": ts(T0), "on": False, "seq": 1}]
 
 
-def test_enable_that_cannot_clear_the_switch_says_so_and_records_nothing(tmp_path, store, capsys):
+def test_enable_takes_a_file_gone_meanwhile_as_removed(tmp_path, store, monkeypatch, capsys):
     s, cfg = make(tmp_path, store)
-    cfg.kill_switch_path.mkdir()  # something enable cannot remove
+    make_kill_switch(cfg)
+
+    def removed_by_hand_meanwhile(db, body, now):
+        cfg.kill_switch_path.unlink()  # John's rm, while enable writes its record
+        return append_audit(db, body, now)
+
+    monkeypatch.setattr(cli, "append_audit", removed_by_hand_meanwhile)
+    assert main([*ARGV, "--state-dir", str(tmp_path), "enable"]) == 0
+    assert capsys.readouterr() == ("kill switch off\n", "")
+    assert [(body["op"], body["on"]) for body in audit_bodies(store)] == [("kill-switch", False)]
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="no file flags on this system")
+def test_enable_whose_removal_fails_after_its_record_says_so_and_leaves_the_switch_on(tmp_path, store, capsys):
+    s, cfg = make(tmp_path, store)
+    make_kill_switch(cfg)
+    argv = [*ARGV, "--state-dir", str(tmp_path)]
+    os.chflags(cfg.kill_switch_path, stat.UF_IMMUTABLE)  # a file nothing removes while the flag stands
+    try:
+        assert main([*argv, "enable"]) == 1 and s.kill_switch_on()
+    finally:
+        os.chflags(cfg.kill_switch_path, 0)
+    assert capsys.readouterr() == ("", f"cannot clear the kill switch: {cfg.kill_switch_path}: Operation not "
+                                       "permitted; its clearing is recorded, but writes stay refused until the file "
+                                       "is gone\n")
+    assert [(body["op"], body["on"]) for body in audit_bodies(store)] == [("kill-switch", False)]
+    assert main([*argv, "enable"]) == 0 and not s.kill_switch_on()  # once the file can go; each clearing on record
+    assert [(body["op"], body["on"]) for body in audit_bodies(store)] == [("kill-switch", False)] * 2
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into any directory")
+def test_disable_that_cannot_make_the_file_says_so_and_records_nothing(tmp_path, store, capsys):
+    s, cfg = make(tmp_path, store)
+    tmp_path.chmod(0o500)  # the state directory, gateway.toml in it, can be read but not written
+    try:
+        assert main([*ARGV, "--state-dir", str(tmp_path), "disable"]) == 1
+    finally:
+        tmp_path.chmod(0o700)
+    assert capsys.readouterr() == ("", f"cannot set the kill switch: {cfg.kill_switch_path}: Permission denied\n")
+    assert not s.kill_switch_on() and audit_bodies(store) == []
+
+
+def test_enable_refuses_a_directory_at_the_path_and_records_nothing(tmp_path, store, capsys):
+    s, cfg = make(tmp_path, store)
+    cfg.kill_switch_path.mkdir()  # the switch set by hand, as anything at the path sets it, with no file to remove
     assert main([*ARGV, "--state-dir", str(tmp_path), "enable"]) == 1
-    out, err = capsys.readouterr()
-    assert out == "" and err.startswith("cannot clear the kill switch: ")
+    assert capsys.readouterr() == ("", f"cannot clear the kill switch: {cfg.kill_switch_path}: is a directory, "
+                                       "which enable does not remove\n")
+    assert s.kill_switch_on() and audit_bodies(store) == []
+
+
+def test_enable_that_cannot_look_at_the_path_records_nothing(tmp_path, store, monkeypatch, capsys):
+    s, cfg = make(tmp_path, store)
+    make_kill_switch(cfg)
+    lstat = Path.lstat
+
+    def denied(path):
+        if path == cfg.kill_switch_path:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        return lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", denied)
+    assert main([*ARGV, "--state-dir", str(tmp_path), "enable"]) == 1
+    monkeypatch.undo()
+    assert capsys.readouterr() == ("", f"cannot clear the kill switch: {cfg.kill_switch_path}: Permission denied\n")
     assert s.kill_switch_on() and audit_bodies(store) == []
 
 
@@ -512,10 +674,13 @@ def test_disable_and_enable_close_the_store_they_open(tmp_path, monkeypatch, cap
     monkeypatch.setattr(cli, "open_store", open_and_note)
     argv = [*ARGV, "--state-dir", str(tmp_path)]
     assert main([*argv, "disable"]) == 0
-    (tmp_path / "WRITES-DISABLED").unlink()
-    (tmp_path / "WRITES-DISABLED").mkdir()
-    assert main([*argv, "enable"]) == 1
-    assert len(opened) == 2
+    with monkeypatch.context() as failing:
+        failing.setattr(cli, "append_audit", no_audit)
+        assert main([*argv, "enable"]) == 1  # its record fails, and the switch stays on
+        (tmp_path / "WRITES-DISABLED").unlink()
+        assert main([*argv, "disable"]) == 1  # this one's too, and the switch is on all the same
+    assert main([*argv, "enable"]) == 0
+    assert len(opened) == 4
     for db in opened:  # closed, whichever way the command went
         with pytest.raises(sqlite3.ProgrammingError):
             db.execute("SELECT 1")

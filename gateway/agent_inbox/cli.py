@@ -1,6 +1,7 @@
 """The command-line tool: the global options, and the registry that each task's commands join."""
 import argparse
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -8,10 +9,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_inbox.audit import verify_chain
+from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.factor import factor_for, install_helper
-from agent_inbox.limits import set_kill_switch
+from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.store import open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
@@ -217,32 +218,76 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
 
 @command("disable", "set the kill switch: every write is refused, answers and messages alike, until enable")
 def disable(args: argparse.Namespace, cfg: Config) -> int:
-    """Set the kill switch (§13.10), which only the terminal sets or clears. Return 0 once it is set, or 1 when it
-    cannot be."""
-    return _kill_switch(cfg, True)
+    """Set the kill switch (§13.10), which only the terminal sets or clears, then record the change (§12.9). The
+    file comes first and the store only after it, so that a store that cannot be opened or written never stands in
+    the way of the stop: the switch is on all the same, and a line on stderr says that its record is not written.
+    Return 0 once the switch is on and recorded, or when it was on already, and 1 otherwise; each failure's line names
+    the file."""
+    path, now = cfg.kill_switch_path, time.time()
+    try:
+        made = make_kill_switch(cfg)
+    except OSError as err:
+        print(f"cannot set the kill switch: {path}: {_why(err)}", file=sys.stderr)
+        return 1
+    if not made:
+        print("the kill switch was already on")
+        return 0
+    # Said at once, before any wait for the store's lock
+    print("kill switch on: every write is refused until agent-inbox enable", flush=True)
+    try:
+        _record_kill_switch(cfg, True, now)
+    except Exception as err:  # whatever stops the record: the store busy, read-only, corrupt or of another version
+        print(f"the kill switch is on at {path}, but its record could not be written to {cfg.store_path}: "
+              f"{_why(err)}", file=sys.stderr)
+        return 1
+    return 0
 
 
 @command("enable", "clear the kill switch that disable set")
 def enable(args: argparse.Namespace, cfg: Config) -> int:
-    """Clear the kill switch. Return 0 once it is clear, or 1 when it cannot be. The breaker and the paused paths
-    stay as they are."""
-    return _kill_switch(cfg, False)
+    """Clear the kill switch: record the change (§12.9), then remove the file. The record is committed before the
+    file goes, so that no clearing goes unrecorded: a record that cannot be written leaves the switch on. A removal
+    that fails after its record leaves the switch on as well, recorded as cleared, and its line says so. A
+    directory at the path, which nothing here removes, is refused before anything is recorded. Return 0 once the
+    switch is off, or when it was off already, and 1 while it stays on; each failure's line names the file. The
+    breaker and the paused paths stay as they are."""
+    path, now = cfg.kill_switch_path, time.time()
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        print("the kill switch was already off")
+        return 0
+    except OSError as err:  # what cannot be looked at counts as set (Switches.kill_switch_on), and stays so
+        print(f"cannot clear the kill switch: {path}: {_why(err)}", file=sys.stderr)
+        return 1
+    if stat.S_ISDIR(entry.st_mode):
+        print(f"cannot clear the kill switch: {path}: is a directory, which enable does not remove", file=sys.stderr)
+        return 1
+    try:
+        _record_kill_switch(cfg, False, now)
+    except Exception as err:  # whatever stops the record, as for disable: the switch stays on
+        print(f"cannot clear the kill switch at {path}: its record could not be written to {cfg.store_path}: "
+              f"{_why(err)}", file=sys.stderr)
+        return 1
+    try:
+        path.unlink(missing_ok=True)  # gone already, as by hand meanwhile, is as good as removed
+    except OSError as err:
+        print(f"cannot clear the kill switch: {path}: {_why(err)}; its clearing is recorded, but writes stay refused "
+              "until the file is gone", file=sys.stderr)
+        return 1
+    print("kill switch off")
+    return 0
 
 
-def _kill_switch(cfg: Config, on: bool) -> int:
+def _record_kill_switch(cfg: Config, on: bool, now: float) -> None:
+    """Append `kill-switch` with `on` to the audit (§12.9), committed by the time this returns."""
     db = open_store(cfg.store_path)
     try:
-        changed = set_kill_switch(db, cfg, on, time.time())
-    except OSError as err:
-        print(f"cannot {'set' if on else 'clear'} the kill switch: {err.strerror or type(err).__name__}",
-              file=sys.stderr)
-        return 1
+        append_audit(db, audit_body("kill-switch", now, on=on), now)
     finally:
         db.close()
-    if not changed:
-        print(f"the kill switch was already {'on' if on else 'off'}")
-    elif on:
-        print("kill switch on: every write is refused until agent-inbox enable")
-    else:
-        print("kill switch off")
-    return 0
+
+
+def _why(err: Exception) -> str:
+    """What went wrong, for a line on stderr: an OSError's strerror, or else the error's own text."""
+    return getattr(err, "strerror", None) or str(err) or type(err).__name__

@@ -226,27 +226,19 @@ class Switches:
         return {} if value is None else json.loads(value)
 
 
-def set_kill_switch(db: sqlite3.Connection, cfg: Config, on: bool, now: float) -> bool:
-    """Set the kill switch, or clear it, as the terminal's `disable` and `enable` do (§13.10), and say whether that
-    changed it. Setting makes the file `cfg.kill_switch_path`, mode 0600 whatever the umask; clearing removes it. A
-    change is recorded as `kill-switch` with `on`, appended in a transaction that commits only once the file is made
-    or removed, so that one that cannot be made leaves no record, and a record that cannot be written leaves the
-    switch as it was. A switch already as asked is left as it is, and nothing is recorded."""
-    path = cfg.kill_switch_path
-    already = FileExistsError if on else FileNotFoundError
+def make_kill_switch(cfg: Config) -> bool:
+    """Set the kill switch, as `agent-inbox disable` does (§13.10): make the file `cfg.kill_switch_path`, empty and
+    mode 0600 whatever the umask, and say whether it was made. Something at the path already, a link to nothing
+    included, is the switch on, and is left as it is. Nothing here touches the store: `disable` records the change
+    once the file is made, so that a store that cannot be opened or written never stands in the way of the stop."""
     try:
-        with txn(db):
-            append_audit(db, audit_body("kill-switch", now, on=on), now)
-            if on:
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                try:
-                    os.fchmod(fd, 0o600)
-                finally:
-                    os.close(fd)
-            else:
-                path.unlink()
-    except already:
+        fd = os.open(cfg.kill_switch_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
         return False
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
     return True
 
 
