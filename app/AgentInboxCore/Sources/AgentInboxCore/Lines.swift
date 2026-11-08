@@ -84,6 +84,12 @@ public enum Lines {
         "Filtered: \(what) · \(hidden) hidden (\(blocking) blocking) · Clear"
     }
 
+    // MARK: The row (§5.2, §13.13; appendix A)
+
+    /// The title of an item whose text set is withheld (C1.6, §13.13), on its row and on the item screen (appendix A) until
+    /// the text is fetched.
+    public static let positronItem = "Positron item"
+
     // MARK: The device's alarms (§12.9, §13.3; appendix A)
 
     public static func auditChainBroke(seq: Int) -> String {
