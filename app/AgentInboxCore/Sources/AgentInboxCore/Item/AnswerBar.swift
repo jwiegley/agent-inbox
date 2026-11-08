@@ -1,0 +1,212 @@
+import Foundation
+
+/// One option as a button: on the answer bar, in its "More options" sheet, and in the scrolling Options block (§6.2 to
+/// §6.4). The key, the label and the detail are the option's own strings as the gateway sent them (C0.4), never trimmed,
+/// normalized or re-wrapped; the view shows them with `Text(verbatim:)`.
+public struct OptionButton: Equatable, Sendable {
+    /// The router's number or the steward's letter, which the answer carries wherever the button stands (§6.2).
+    public let key: String
+    /// The option's label, or its key when the item gives it none.
+    public let label: String
+    /// The option's description: its first line on the bar and in the sheet (§6.3), the whole of it in the Options block
+    /// (C1.2). `nil` when the option has none.
+    public let detail: String?
+    /// Filled, with a ★, and read as "recommended" (§6.2).
+    public let recommended: Bool
+    public let enabled: Bool
+    /// The gateway's line under a disabled option (C11).
+    public let disabledReason: String?
+
+    public init(key: String, label: String, detail: String?, recommended: Bool, enabled: Bool, disabledReason: String?) {
+        self.key = key
+        self.label = label
+        self.detail = detail
+        self.recommended = recommended
+        self.enabled = enabled
+        self.disabledReason = disabledReason
+    }
+}
+
+/// Reply, Chat or More: a way out of a form other than an option (§6.4, §6.9).
+public struct EscapeButton: Equatable, Sendable {
+    public let title: String
+    public let enabled: Bool
+    /// Why it is disabled; `nil` while it is enabled.
+    public let reason: String?
+
+    public init(title: String, enabled: Bool, reason: String?) {
+        self.title = title
+        self.enabled = enabled
+        self.reason = reason
+    }
+}
+
+/// How the bar lays out its option buttons (§6.2).
+public enum PanelStyle: Equatable, Sendable {
+    /// Two buttons, side by side.
+    case sideBySide
+    /// One, three or four buttons, stacked as two-line buttons.
+    case stacked
+    /// From AX3 on, whatever the count: stacked at full width, with the context behind a Context button.
+    case fullWidth
+}
+
+/// What the pinned panel offers under the question (§6.4, §6.8): the item's answers, or the line that stands in their place.
+public enum AnswerBar: Equatable, Sendable {
+    /// A poll's or a yes/no's options, then its escapes. `moreSheet` lists every option when there are more than four and the
+    /// bar shows four of them; `more` is a steward's More. `armed` is set for a risky or protected item, on which a key arms
+    /// an answer and Return confirms it (§6.7).
+    case options(
+        buttons: [OptionButton], moreSheet: [OptionButton]?, reply: EscapeButton?, chat: EscapeButton?, more: EscapeButton?,
+        style: PanelStyle, armed: Bool)
+    /// A steward question whose steward has not read S2 and S3: its options disabled under `reason`, with More, which answers
+    /// nothing (§6.4, C1.2).
+    case stewardNotReady(reason: String, buttons: [OptionButton], more: EscapeButton?)
+    /// No answers: `Answer in the pane`, with `reason`, the Pane button and Not a question (§6.4).
+    case needsPane(reason: String)
+    /// A notice: Next, and Chat where the session can take one (§6.4).
+    case notice(chat: EscapeButton?)
+    /// An item still in the stream whose answer has settled where John must look, or that is being read again: the line
+    /// stands in place of the answers.
+    case settled(line: String)
+    /// An item that left the stream while John read it: the line in place of the answers, with Next as the primary button
+    /// (§6.8).
+    case resolved(line: String)
+    /// The item changed on screen: the panel reads `Changed · Show new version`, and the answers stay disabled until John
+    /// takes the new version (§6.8).
+    case changed
+    /// A Positron item whose text is not fetched yet (C1.6): nothing can be answered from what the device holds.
+    case loading
+}
+
+extension AnswerBar {
+    /// The bar of `item`, by the first rule that applies (§6.4, §6.8, C1.2, CC-12). `displayedDigest` is the digest of the
+    /// version the screen shows, `nil` before it shows one.
+    ///
+    /// 1. Out of the stream: `.resolved`, on the gateway's reason, else on its receipt's line.
+    /// 2. A shown version whose digest is not the item's: `.changed`.
+    /// 3. An item the device cannot act on (`deviceCanAct`, the one source of these conditions for every path to an answer):
+    ///    a value this build does not know needs the pane, with C11.1's `Answer in the pane.`; the gateway's `needs_pane` mark
+    ///    needs it with the mark's line; a withheld item is `.loading`; and a digest the device cannot compute, a router card
+    ///    without its row id or fingerprint, needs the pane with `Answer in the pane.` again.
+    /// 4. `uncertain` or `not_applied`: `.settled`, on the gateway's reason, else on its receipt's line. Being re-read:
+    ///    `.settled`, on `Changed in the pane: re-reading`.
+    /// 5. A notice: `.notice`, with its Chat.
+    /// 6. A steward question whose options are all disabled: `.stewardNotReady`, under its first option's reason.
+    /// 7. Otherwise `.options`. Past four options the buttons are the first three, then the first recommended option when it
+    ///    is not among them, else the fourth, and the sheet lists them all (UX-17). A risky or protected yes/no puts its
+    ///    refusing option, the one whose label begins with the word `no` or `cancel` in any case, first, its key unchanged.
+    ///    Reply is `Reply (letter, condition)` for a steward's condition, Chat is `Chat (No, then chat)` for that `via`, and a
+    ///    steward question has More. Each is enabled only when the gateway enables it and its `via` is one slice 1 carries
+    ///    out: a steward's condition for Reply, the conductor or a discussion for Chat, the conductor for More. Any other
+    ///    `via`, one this build does not know among them, shows disabled with `Needs the pane for now`; a disabled one keeps
+    ///    the gateway's reason.
+    static func make(item: Item, displayedDigest: String?, size: TypeSize) -> AnswerBar {
+        if item.stream == nil {
+            return .resolved(line: item.reason?.text ?? item.answer?.receipt.text ?? "")
+        }
+        if let displayedDigest, displayedDigest != item.displayDigest {
+            return .changed
+        }
+        guard item.deviceCanAct else {
+            if item.hasUnknownValues { return .needsPane(reason: Lines.answerInThePane) }
+            if let reason = item.marks.needsPane { return .needsPane(reason: reason) }
+            if item.withheld { return .loading }
+            return .needsPane(reason: Lines.answerInThePane)
+        }
+        if item.state == .uncertain || item.state == .notApplied {
+            return .settled(line: item.reason?.text ?? item.answer?.receipt.text ?? "")
+        }
+        if item.marks.rereading {
+            return .settled(line: Lines.changedInThePane)
+        }
+        if item.kind == .notice {
+            return .notice(chat: item.escapes.chat.map(chatButton))
+        }
+
+        let options = item.options ?? []
+        let isSteward = item.source == .steward
+        let more = isSteward ? item.escapes.more.map { button($0, title: "More", carriedBy: [.conductor]) } : nil
+        let buttons = barButtons(of: item, options: options)
+        if isSteward, let first = options.first, options.allSatisfy({ !$0.enabled }) {
+            return .stewardNotReady(reason: first.disabledReason ?? Lines.answerInThePane, buttons: buttons, more: more)
+        }
+        let reply = item.escapes.reply.map { escape in
+            button(
+                escape, title: escape.via == .stewardCondition ? "Reply (letter, condition)" : "Reply",
+                carriedBy: [.stewardCondition])
+        }
+        return .options(
+            buttons: buttons,
+            moreSheet: options.count > 4 ? options.map(barButton) : nil,
+            reply: reply,
+            chat: item.escapes.chat.map(chatButton),
+            more: more,
+            style: size == .accessibility3OrLarger ? .fullWidth : (buttons.count == 2 ? .sideBySide : .stacked),
+            armed: item.isRiskyOrProtected)
+    }
+
+    /// The options the bar shows, in the producer's order (§6.2) but for two rules: past four, the first three, then the first
+    /// recommended option when it is not among them, else the fourth (§6.4, UX-17); and a risky or protected yes/no puts its
+    /// refusing option first (§6.4).
+    private static func barButtons(of item: Item, options: [ItemOption]) -> [OptionButton] {
+        var shown = options
+        if options.count > 4 {
+            let recommended = options.firstIndex(where: \.recommended)
+            let fourth = recommended.flatMap { $0 >= 3 ? options[$0] : nil } ?? options[3]
+            shown = Array(options.prefix(3)) + [fourth]
+        }
+        if item.kind == .yesno && item.isRiskyOrProtected, let refusing = shown.firstIndex(where: isRefusing) {
+            shown.insert(shown.remove(at: refusing), at: 0)
+        }
+        return shown.map(barButton)
+    }
+
+    /// Whether `option` refuses: its label begins with the word `no` or `cancel`, in any case. `\b` is the usual boundary
+    /// between a word character and any other, so `No, then chat` and `Cancel` refuse, and `Nope` and `Cancelled` do not.
+    private static func isRefusing(_ option: ItemOption) -> Bool {
+        guard let label = option.label else { return false }
+        return label.firstMatch(of: #/^(no|cancel)\b/#.ignoresCase().wordBoundaryKind(.simple)) != nil
+    }
+
+    /// `option` as the bar and its sheet show it: its description cut to the first line (§6.3).
+    private static func barButton(_ option: ItemOption) -> OptionButton {
+        OptionButton(option, detail: option.description.map(firstLine))
+    }
+
+    /// `text` up to its first line break, any of Unicode's, the break left out. The bytes before it are kept as they are.
+    private static func firstLine(_ text: String) -> String {
+        guard let end = text.firstIndex(where: \.isNewline) else { return text }
+        return String(text[..<end])
+    }
+
+    private static func chatButton(_ escape: Escape) -> EscapeButton {
+        button(escape, title: escape.via == .noThenChat ? "Chat (No, then chat)" : "Chat", carriedBy: [.conductor, .discussion])
+    }
+
+    /// `escape` as a button titled `title`: enabled only when the gateway enables it and it goes by one of `carriedBy`, the
+    /// ways slice 1 carries it out.
+    private static func button(_ escape: Escape, title: String, carriedBy: Set<EscapeVia>) -> EscapeButton {
+        guard escape.enabled else { return EscapeButton(title: title, enabled: false, reason: escape.reason) }
+        guard let via = escape.via, carriedBy.contains(via) else {
+            return EscapeButton(title: title, enabled: false, reason: Lines.needsThePaneForNow)
+        }
+        return EscapeButton(title: title, enabled: true, reason: nil)
+    }
+}
+
+extension OptionButton {
+    /// `option` as a button showing `detail`, its label in place of a missing one being its key.
+    init(_ option: ItemOption, detail: String?) {
+        self.init(
+            key: option.key, label: option.label ?? option.key, detail: detail, recommended: option.recommended,
+            enabled: option.enabled, disabledReason: option.disabledReason)
+    }
+}
+
+extension Item {
+    /// `true` for a risky or a protected item, which is answered only by a deliberate tap on the item screen (§6.7).
+    fileprivate var isRiskyOrProtected: Bool {
+        risk.level == .risky || risk.level == .protected
+    }
+}

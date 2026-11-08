@@ -202,6 +202,26 @@ public enum Lines {
     /// The tail once the deadline has passed.
     public static let dueNow = "due now"
 
+    // MARK: The answer bar (§6.4, §6.8, §6.11; C1.2, C11.1; appendix A)
+
+    /// C11.1's `needs_pane` line, shown verbatim where the device refuses locally what the gateway would refuse with it: the
+    /// bar of an item that holds a value this build does not know, or whose digest the device cannot compute (§6.4).
+    public static let answerInThePane = "Answer in the pane."
+
+    /// Why an escape the gateway enables still shows disabled, when it goes by a `via` that slice 1 has no path for: the
+    /// words the gateway gives the escapes it disables itself (C1.2, §6.4).
+    public static let needsThePaneForNow = "Needs the pane for now"
+
+    /// The line of an item refused while its question is open, until the pane is read again (C1.2's `marks.rereading`):
+    /// the row's dimmed line, and the answer bar's in place of the answers.
+    public static let changedInThePane = "Changed in the pane: re-reading"
+
+    /// A multi-question form's step in the pinned panel, `1 of 3` (§6.11). `step` counts from 1, and `steps` counts the
+    /// questions and the review.
+    public static func formStep(_ step: Int, of steps: Int) -> String {
+        "\(step) of \(steps)"
+    }
+
     // MARK: The row (§5.2, §13.13; appendix A)
 
     /// The title of an item whose text set is withheld (C1.6, §13.13), on its row and on the item screen (appendix A) until
