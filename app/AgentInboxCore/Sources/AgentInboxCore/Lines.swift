@@ -121,6 +121,87 @@ public enum Lines {
         "\(place) of \(total)"
     }
 
+    // MARK: The item screen's header (§4.6, §6.2; appendix A)
+
+    // The status line is the segments of one source's rule, joined by ` · `: `HeaderLines` picks them by the item's `source`.
+
+    /// The segment for an item waiting at a dialog of its session's: `Waiting at a menu for 11 min`. `place` is the dialog's
+    /// name, `menu`, `review`, `goal draft`, `prompt` or `permission dialog`, and `age` is `Ages.long`.
+    public static func waitingAt(_ place: String, for age: String) -> String {
+        "Waiting at a \(place) for \(age)"
+    }
+
+    /// The segment for a chat or a page's question, whose asker waits on John: `Waiting for you for 48 min`. `age` is
+    /// `Ages.long`.
+    public static func waitingForYou(for age: String) -> String {
+        "Waiting for you for \(age)"
+    }
+
+    /// The tool a session runs, as the status line names it: `Claude`, `Codex` or `Pi` for `claude`, `codex` and `pi`. A tool
+    /// this build does not know is shown as the gateway wrote it, and not guessed at.
+    public static func toolName(_ tool: String) -> String {
+        switch tool {
+        case "claude": "Claude"
+        case "codex": "Codex"
+        case "pi": "Pi"
+        default: tool
+        }
+    }
+
+    /// The segment for a steward question: `Q nix-4`.
+    public static func stewardQuestion(_ qId: String) -> String {
+        "Q \(qId)"
+    }
+
+    /// The segment for the items a steward question blocks, `blocks 2 items`, and `blocks 1 item`. `n` is the item's
+    /// `blocking.blocks`.
+    public static func blocksItems(_ n: Int) -> String {
+        n == 1 ? "blocks 1 item" : "blocks \(n) items"
+    }
+
+    /// The segment for a notice, and for the gateway's own: `since 11:20`. `time` is the `{time}` of C11.0, from `hm`.
+    public static func since(_ time: String) -> String {
+        "since \(time)"
+    }
+
+    /// The mark under the header for an action word found only in the context (§4.6): `Context mentions push`. `word` is
+    /// `risk.contextWord`, as it stands.
+    public static func contextMentions(_ word: String) -> String {
+        "Context mentions \(word)"
+    }
+
+    // MARK: The default line (§4.6, §6.1; appendix A)
+
+    // The line is `defaultBy(_:text:)`, `defaultWithoutTime(_:)` or `deadline(_:)`, then `dueIn(_:)` or `dueNow` when the item
+    // has a deadline, joined by ` · `. `noDeadline` stands alone.
+
+    /// The line for a default with a time: `Default by 17:00Z: hold`. `by` is the asker's own cell (`17:00Z`), else the
+    /// deadline as `{time}` from `hm`, and `text` is the default's words as written.
+    public static func defaultBy(_ by: String, text: String) -> String {
+        "Default by \(by): \(text)"
+    }
+
+    /// The line for a default that gives neither its own cell nor a deadline, so that it has no time to name: `Default: hold`.
+    public static func defaultWithoutTime(_ text: String) -> String {
+        "Default: \(text)"
+    }
+
+    /// The line for a deadline without a default: `Deadline 17:00`. `time` is the `{time}` of C11.0, from `hm`.
+    public static func deadline(_ time: String) -> String {
+        "Deadline \(time)"
+    }
+
+    /// The line for an item with neither a default nor a deadline, which is what interactive Claude does (§4.6).
+    public static let noDeadline = "No deadline. The session waits."
+
+    /// The tail while the deadline is ahead: `in 18 h 39 min`. `rel` is `{m} min`, `{h} h` or `{h} h {m} min`.
+    public static func dueIn(_ rel: String) -> String {
+        "in \(rel)"
+    }
+
+    /// The tail once the deadline has passed.
+    public static let dueNow = "due now"
+
     // MARK: The row (§5.2, §13.13; appendix A)
 
     /// The title of an item whose text set is withheld (C1.6, §13.13), on its row and on the item screen (appendix A) until
