@@ -1,0 +1,469 @@
+"""The topic stewards' files (design §12.3, §12.4 B; contracts C8.5), read and never written: each steward's are in
+`<conductor>/<name>/`, its name ending in `-steward`.
+
+Their forms are steward/CLAUDE.md's: STATUS, the one line a steward rewrites at the end of every turn (section 12);
+LEDGER.md, whose Items and Questions tables are read (section 11); DECISIONS.md, one line for each decision, kept from
+topic to topic (section 11); steward-state.json, of whose keys the gateway reads `text_version`, `closed` and
+`topic_since` (section 11, C8.5); TOPIC.md, whose heading names the channel (section 3); the question line a turn ends
+with (section 9); and the receipt a steward prints once it has applied an answer, or S2's line for an answer to a
+question already closed (section 10, C8.5).
+
+What a steward wrote is kept as written; whoever serves it sanitizes it first (§12.2 item 2). Reading never withdraws
+anything (§4.8): a LEDGER.md that is missing or cannot be read is no ledger, never an empty one, and every other file
+that is missing or cannot be read reads as empty."""
+import json
+import os
+import re
+import stat
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+from typing import Any
+
+# A steward's stamp, `date -u +%Y%m%dT%H%M%SZ`, which the director's scanner also takes with six digits of fraction.
+_STAMP = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})(?:\.([0-9]{6}))?Z")
+
+
+def _stamp_time(text: str) -> float | None:
+    """Unix seconds for a steward's stamp; None for anything else, a date or time that does not exist included."""
+    m = _STAMP.fullmatch(text)
+    if m is None:
+        return None
+    try:
+        return datetime(*(int(part or 0) for part in m.groups()), tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class StewardStatus:
+    stamp: float  # Unix seconds: when the steward wrote the line, at the end of a turn
+    tick: int  # the cadence, in minutes, of the tick it armed
+    open: int
+    active: int
+    waiting_john: int
+    last_post: float | None  # the newest post on its channel that it knows of; None when the line gives no stamp
+    doorbell: str  # `ok` or `missing`, as written
+
+
+_COUNT = re.compile(r"[0-9]{1,6}")  # a STATUS count, as the scanner bounds it
+_COUNTS = ("tick", "open", "active", "waiting-john")
+
+
+def parse_status(text: str) -> StewardStatus | None:
+    """STATUS's line, `<UTC> tick=<min> open=<n> active=<n> waiting-john=<n> last-post=<UTC> doorbell=<ok|missing>`,
+    read as the director's scanner reads it: the file's first line, its first word the stamp and the others `key=value`
+    in any order, words of other keys passed over. None for a line out of that form: a first word that is no stamp, a
+    count that is not 1 to 6 digits, a tick of 0 (a steward's tick is always armed), or a key missing or `doorbell`
+    empty. `last_post` is None when its value is no stamp."""
+    words = text.partition("\n")[0].split()
+    if not words:
+        return None
+    fields = dict(word.split("=", 1) for word in words[1:] if "=" in word)
+    counts = [fields.get(key, "") for key in _COUNTS]
+    stamp = _stamp_time(words[0])
+    if (stamp is None or not all(_COUNT.fullmatch(count) for count in counts) or int(counts[0]) == 0
+            or "last-post" not in fields or not fields.get("doorbell")):
+        return None
+    tick, opened, active, waiting = (int(count) for count in counts)
+    return StewardStatus(stamp, tick, opened, active, waiting, _stamp_time(fields["last-post"]), fields["doorbell"])
+
+
+@dataclass(frozen=True)
+class ItemRow:
+    slug: str
+    owner: str
+    state: str  # one of the seven: unclaimed, active, blocked, waiting-john, done, dropped, orphaned
+    cells: tuple[str, ...]  # the whole row, in its header's order, these three among them
+
+
+@dataclass(frozen=True)
+class QuestionRow:
+    q: str  # the q-id, `nix-4`
+    frm: str  # the `from` cell: who asked
+    protected: str  # as written: `yes`, `no`, or anything else, which the shaper takes for unparsed
+    since: str  # `HH:MMZ`, as written
+    rung: str  # `posted`, `routed` or `john`
+    default_by: str  # the `default by` cell, as written (parse_default_by)
+    summary: str
+    refs: str
+
+
+@dataclass(frozen=True)
+class Ledger:
+    items: tuple[ItemRow, ...]
+    questions: tuple[QuestionRow, ...]
+
+
+_ITEM_COLUMNS = ("slug", "owner", "state")
+_QUESTION_COLUMNS = ("q", "from", "protected", "since", "rung", "default by", "summary", "refs")  # QuestionRow's order
+_SEPARATOR = re.compile(r":?-+:?")  # a cell of the row under a table's header
+
+
+def _words(text: str) -> str:
+    """`text` as a heading or a header cell is compared: its runs of white space one space, its ends trimmed, its case
+    folded."""
+    return " ".join(text.split()).casefold()
+
+
+def _cells(line: str) -> tuple[str, ...]:
+    """The cells of a table row: the line split on its bars, the outer two dropped, each cell trimmed."""
+    return tuple(cell.strip() for cell in line.strip().removeprefix("|").removesuffix("|").split("|"))
+
+
+def _table(lines: list[str], heading: str, columns: tuple[str, ...]) -> tuple[dict[str, int], list[tuple[str, ...]]]:
+    """The table under the one `heading` of `lines`: where its header puts each of `columns`, and its rows, each as its
+    cells. The table is the run of lines under the heading that start with a bar, the first of them its header; a
+    separator row and a row whose cell count is not its header's are passed over. A ValueError when the heading is
+    missing or given twice, when no table stands under it, when the header lacks one of `columns`, and when a line that
+    starts with a bar stands under the heading after the table has ended (a blank line inside it, or a second table): a
+    ledger caught half written, or out of its template, is no ledger, since a row it lost would read as a question
+    gone."""
+    starts = [n for n, line in enumerate(lines) if _words(line) == heading]
+    if len(starts) != 1:
+        raise ValueError(f"LEDGER.md gives the heading {heading} {len(starts)} times")
+    section = []
+    for line in lines[starts[0] + 1:]:
+        if line.lstrip().startswith("#"):
+            break
+        section.append(line.strip())
+    rows = [n for n, line in enumerate(section) if line.startswith("|")]
+    if not rows:
+        raise ValueError(f"LEDGER.md has no table under {heading}")
+    if rows[-1] - rows[0] + 1 != len(rows):
+        raise ValueError(f"LEDGER.md's table under {heading} is broken")
+    header, *body = (_cells(section[n]) for n in rows)
+    names = [_words(cell) for cell in header]
+    return ({name: names.index(name) for name in columns},  # a column the header lacks: list.index's ValueError
+            [row for row in body if len(row) == len(header) and not all(_SEPARATOR.fullmatch(cell) for cell in row)])
+
+
+def parse_ledger(text: str) -> Ledger:
+    """LEDGER.md's Items and Questions tables (steward/CLAUDE.md section 11), each cell as written, each column found by
+    its header in any case. A ValueError when either table cannot be found (`_table`): the reader then gives no ledger,
+    never an empty one."""
+    lines = text.splitlines()
+    where, rows = _table(lines, "## items", _ITEM_COLUMNS)
+    items = tuple(ItemRow(row[where["slug"]], row[where["owner"]], row[where["state"]], row) for row in rows)
+    where, rows = _table(lines, "## questions", _QUESTION_COLUMNS)
+    return Ledger(items, tuple(QuestionRow(*(row[where[name]] for name in _QUESTION_COLUMNS)) for row in rows))
+
+
+@dataclass(frozen=True)
+class Decision:
+    n: int  # its D-n
+    at: float  # Unix seconds, the line's stamp
+    q_id: str | None  # None for `-`: a decision that answers no question, such as a worker's
+    letter: str | None  # the option's letter, `drop`, or None for `-`
+    option: str  # the option's text; "" when the line gives none
+    who: str  # the `by:` field, as written
+    who_kind: str  # `john`, `default`, `worker` or `other`
+    post: str  # the DECISION post's id; `-` for none
+    mail: str  # the mail's id; `-` for none
+
+
+_DECISION = re.compile(r"(?P<head>D-[0-9]{1,9} .*?) \| by: (?P<who>.*) \| post: (?P<post>\S*) \| mail: (?P<mail>\S*)")
+# John's relay label since S3, the one before it (C8.5) and that one's short form, each with its time after it or not.
+_JOHN = re.compile(r"John, in my session \((?:pane, Discord or app, not distinguishable|pane or Discord, not "
+                   r"distinguishable|pane or Discord)\)(?:[ ,].*)?")
+_DEFAULT = re.compile(r"steward default(?:[ ,(].*)?")
+_WORKER = re.compile(r"[^\s,]+, asserted(?:[ ,(].*)?")
+
+
+def _who_kind(who: str) -> str:
+    for kind, label in (("john", _JOHN), ("default", _DEFAULT), ("worker", _WORKER)):
+        if label.fullmatch(who):
+            return kind
+    return "other"
+
+
+def parse_decisions(text: str) -> list[Decision]:
+    """DECISIONS.md's lines, `D-<n> <UTC> <q-id> <letter> <option text> | by: <who> | post: <id> | mail: <id>`
+    (steward/CLAUDE.md section 11), in the file's order; a line out of that form, or whose stamp is no time, is passed
+    over. `who_kind` is `john` for either of John's relay labels (C8.5), whatever follows it; `default` for `steward
+    default`; `worker` for `<worker>, asserted`; `other` for anything else."""
+    found = []
+    for line in text.splitlines():
+        m = _DECISION.fullmatch(line.strip())
+        if m is None:
+            continue
+        head = m["head"].split(None, 4)
+        at = _stamp_time(head[1]) if len(head) >= 4 else None
+        if at is None:
+            continue
+        q_id, letter = (None if word == "-" else word for word in head[2:4])
+        who = m["who"].strip()
+        found.append(Decision(int(head[0][2:]), at, q_id, letter, head[4] if len(head) == 5 else "", who,
+                              _who_kind(who), m["post"], m["mail"]))
+    return found
+
+
+@dataclass(frozen=True)
+class StewardState:
+    text_version: int | None  # the version of the steward text it read (C8.5); None when unknown
+    closed: bool  # the file holds `closed`: the topic is closed
+    topic_since: float | None = None  # when the topic began, Unix seconds; None when the file gives no time
+
+
+_DIGITS = re.compile(r"[0-9]+")
+_NO_STATE = StewardState(None, False)
+
+
+def _since(value: object) -> float | None:
+    """Unix seconds for `topic_since` as steward-signals reads it: a steward's stamp, or an ISO 8601 time that names its
+    zone; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    when = _stamp_time(value)
+    if when is None:
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        when = parsed.timestamp() if parsed.tzinfo is not None else None
+    return when
+
+
+def _state(text: str) -> StewardState:
+    """`parse_state`'s reading, raising for a file that holds no JSON object: a ValueError, or a RecursionError for one
+    nested deeper than the decoder's stack."""
+    raw = json.loads(text)
+    if not isinstance(raw, dict):
+        raise ValueError("steward-state.json holds no JSON object")
+    version = raw.get("text_version")
+    if isinstance(version, str):
+        version = int(version) if _DIGITS.fullmatch(version) else None
+    elif isinstance(version, bool) or not isinstance(version, int):
+        version = None
+    return StewardState(version, "closed" in raw, _since(raw.get("topic_since")))
+
+
+def parse_state(text: str) -> StewardState:
+    """steward-state.json (steward/CLAUDE.md section 11): `text_version` as an integer, from a JSON integer or a string
+    of ASCII digits, else None; `closed` when the key is there, whatever it holds; `topic_since` in Unix seconds. A file
+    that holds no JSON object reads as a state with none of them, which is not ready."""
+    try:
+        return _state(text)
+    except (ValueError, RecursionError):
+        return _NO_STATE
+
+
+def ready(state: StewardState) -> bool:
+    """Whether the steward takes answers from the app (C8.5): a `text_version` of 1 or more, and no `closed`."""
+    return state.text_version is not None and state.text_version >= 1 and not state.closed
+
+
+@dataclass(frozen=True)
+class QLine:
+    q_id: str
+    text: str
+    options: tuple[tuple[str, str], ...]  # (letter, words), from A on
+    still_open: bool  # the line's 4-hour form, `still open 4h`
+
+
+_Q_LINE = re.compile(r"Q (?P<q>[a-z0-9][a-z0-9-]{0,40}-[1-9][0-9]{0,5})(?P<still> still open 4h)?: (?P<text>.+): "
+                     r"(?P<opts>A .+)\?")
+_NEXT_OPTION = re.compile(r", (?=[B-D] )")
+
+
+def parse_q_line(line: str) -> QLine | None:
+    """The question line a steward's turn ends with (steward/CLAUDE.md section 9), `Q <q-id>: <text>: A <x>, B <y>?`, or
+    its 4-hour form `Q <q-id> still open 4h: ...`, the white space around the line aside. The text is greedy, so the
+    last `: A ` starts the options, which split at each `, ` before `B `, `C ` or `D `. None for any other line, and for
+    one whose letters do not run from A in order or one of whose options has no words."""
+    m = _Q_LINE.fullmatch(line.strip())
+    if m is None:
+        return None
+    options = tuple((part[0], part[2:].strip()) for part in _NEXT_OPTION.split(m["opts"]))
+    if [letter for letter, _ in options] != list("ABCD"[:len(options)]) or not all(words for _, words in options):
+        return None
+    return QLine(m["q"], m["text"], options, m["still"] is not None)
+
+
+_FULL = re.compile(r"[0-9]{8}T[0-9]{6}Z")
+_ISO_MINUTE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})Z")
+_HHMM = re.compile(r"([0-9]{2}):([0-9]{2})Z")
+
+
+def _deadline(word: str, ref: float) -> float | None:
+    """The time `word` names when it is a stamp a `default by` cell may hold, else None: `YYYYMMDDTHHMMSSZ` and
+    `YYYY-MM-DDTHH:MMZ` are their own times, and `HH:MMZ` is the first UTC instant with that time at or after `ref`."""
+    try:
+        if _FULL.fullmatch(word):
+            return _stamp_time(word)
+        if m := _ISO_MINUTE.fullmatch(word):
+            return datetime(*(int(part) for part in m.groups()), tzinfo=UTC).timestamp()
+        if m := _HHMM.fullmatch(word):
+            start = datetime.fromtimestamp(ref, UTC)
+            at = datetime.combine(start.date(), time(int(m[1]), int(m[2])), UTC)
+            return (at if at >= start else at + timedelta(days=1)).timestamp()
+    except ValueError:  # a date or a time that does not exist
+        return None
+    return None
+
+
+def parse_default_by(cell: str, ref: float) -> tuple[str | None, str | None, float | None]:
+    """A Questions row's `default by` cell: (the default's words, the stamp as written, the deadline). The stamp is the
+    cell's first word that is one (`_deadline`, `HH:MMZ` counted from `ref`, the item's `since`); the words are the
+    others, less a `by` just before the stamp, or None when none is left. A cell with no stamp is its words alone, and
+    `-`, which a steward writes for nothing, is (None, None, None)."""
+    words = cell.split()
+    if words in ([], ["-"]):
+        return None, None, None
+    for n, word in enumerate(words):
+        deadline = _deadline(word, ref)
+        if deadline is not None:
+            before = words[:n - 1] if n and words[n - 1] == "by" else words[:n]
+            return " ".join(before + words[n + 1:]) or None, word, deadline
+    return " ".join(words), None, None
+
+
+_APPLIED = re.compile(r"applied ([a-z0-9-]+-[0-9]+) ([A-Z]|drop) at ([0-2][0-9]:[0-5][0-9])Z")
+_CLOSED = re.compile(r"closed ([a-z0-9-]+-[0-9]+) (D-[0-9]+), nothing applied")
+
+
+def parse_receipt(text: str) -> tuple[str, str, str | None, str | None] | None:
+    """The steward's receipt in its reply (C8.5), on whichever line it stands, the white space around that line aside:
+    `("applied", q_id, letter, "HH:MM")` for `applied <q-id> <letter> at <HH:MM>Z`, or `("closed", q_id, None, "D-<n>")`
+    for S2's `closed <q-id> D-<n>, nothing applied`; the first line that is either, or None. A steward with another
+    question open ends its turn with that question's line, so the reply as a whole is never the receipt."""
+    for line in text.splitlines():
+        line = line.strip()
+        if m := _APPLIED.fullmatch(line):
+            return "applied", m[1], m[2], m[3]
+        if m := _CLOSED.fullmatch(line):
+            return "closed", m[1], None, m[2]
+    return None
+
+
+# TOPIC.md's heading, `# +<channel>`: an agent-mail name, at most 64 characters, with no `--` and no `-` last.
+_HEADING = re.compile(r"# \+([a-z0-9](?:[a-z0-9.]|-(?!-)){0,63})")
+_VERSION_LINE = re.compile(r"Text version: ([0-9]{1,9})")
+
+
+def _channel(text: str) -> str | None:
+    """The channel TOPIC.md's first line names, `# +nix-config`; None when it names none."""
+    m = _HEADING.fullmatch(text.partition("\n")[0].strip())
+    return m[1] if m and not m[1].endswith("-") else None
+
+
+def _text_version(text: str) -> int | None:
+    """The number on the steward text's first `Text version:` line, a line that holds nothing else, as steward-signals
+    pins it; None when it has none."""
+    for line in text.splitlines():
+        if m := _VERSION_LINE.fullmatch(line):
+            return int(m[1])
+    return None
+
+
+@dataclass(frozen=True)
+class StewardFiles:
+    name: str  # the directory's name, `nix-steward`
+    dir: Path
+    channel: str | None  # TOPIC.md's heading while the topic is open; None while it is closed, or with no heading
+    status: StewardStatus | None
+    status_mtime: float | None  # STATUS's mtime, Unix seconds; None when there was no regular file to read
+    ledger: Ledger | None  # None when LEDGER.md is missing or cannot be read, never an empty Ledger
+    decisions: tuple[Decision, ...]  # the topic's own: those stamped at or after its topic_since
+    state: StewardState  # text_version None as well when the steward's own text has no version line of 1 or more
+
+
+_UNREAD = object()  # what StewardReader._read gives for a file it could not read, decode or parse
+
+
+def _read_regular(path: Path, known: tuple[int, int] | None) -> tuple[tuple[int, int], bytes | None]:
+    """The stamp of the regular file at `path`, its `(st_mtime_ns, st_size)` taken from the handle before the read, and
+    its bytes, or None for them when the stamp is `known`. An OSError when there is no file to open and for one that is
+    not a regular file: a FIFO is opened without waiting for a writer and never read, so a stray one cannot hold up a
+    scan."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(f"{path.name} is not a regular file")
+        stamp = (info.st_mtime_ns, info.st_size)
+        if stamp == known:
+            return stamp, None
+        chunks = []
+        while chunk := os.read(fd, 1 << 16):
+            chunks.append(chunk)
+        return stamp, b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+class StewardReader:
+    """The stewards under `conductor_dir`, each a directory named `*-steward`, read by `scan`. A file is read again only
+    when its stamp, `(st_mtime_ns, st_size)`, moves; a file that could not be read, decoded or parsed records no stamp,
+    so the next scan reads it again. A scan reads, never waits, and keeps its cache in the reader: one scan at a
+    time."""
+
+    def __init__(self, conductor_dir: Path) -> None:
+        self._dir = conductor_dir
+        self._names: list[str] = []  # the stewards of the last listing that worked
+        self._cache: dict[Path, tuple[tuple[int, int], Any]] = {}  # each file's stamp and parse, from the last scan
+        self._kept: dict[Path, tuple[tuple[int, int], Any]] = {}  # the same, as this scan finds them
+
+    def scan(self) -> dict[str, StewardFiles]:
+        """Every steward's files, by its directory's name, in name order. When the conductor directory cannot be listed,
+        the stewards of the last listing are read again, as their files allow, so that a failed listing withdraws no
+        steward; a reader that has never listed one has none."""
+        try:
+            with os.scandir(self._dir) as entries:
+                self._names = sorted(entry.name for entry in entries
+                                     if entry.name.endswith("-steward") and entry.is_dir())
+        except OSError:
+            pass
+        self._kept = {}
+        found = {name: self._steward(self._dir / name) for name in self._names}
+        self._cache = self._kept
+        return found
+
+    def _read(self, path: Path, parse: Callable[[str], Any], *,
+              keep_last_good: bool = False) -> tuple[float | None, Any]:
+        """(the file's mtime, `parse` of its text), the last parse standing while the file's stamp has not moved.
+        (None, _UNREAD) when there is no regular file to open and read. For one whose text could not be decoded or
+        parsed, its mtime and _UNREAD, or with `keep_last_good` its last good parse when there is one (C8.5)."""
+        known = self._cache.get(path)
+        try:
+            stamp, data = _read_regular(path, known[0] if known else None)
+        except OSError:
+            return None, _UNREAD
+        mtime = stamp[0] / 1_000_000_000
+        if data is None:
+            self._kept[path] = known
+            return mtime, known[1]
+        try:
+            value = parse(data.decode("utf-8"))
+        except (ValueError, RecursionError):  # bytes that are no text, or a file out of its form
+            if keep_last_good and known is not None:
+                self._kept[path] = known
+                return mtime, known[1]
+            return mtime, _UNREAD
+        self._kept[path] = (stamp, value)
+        return mtime, value
+
+    def _steward(self, path: Path) -> StewardFiles:
+        """One steward's files. The state is steward-state.json's, its last good read kept through a read that does not
+        parse (C8.5); its `text_version` is None as well when the steward's own CLAUDE.md, read through its link, has no
+        `Text version:` line of 1 or more, since that steward reads a text without S2 and S3, and a CLAUDE.md that
+        cannot be read leaves the state to decide. DECISIONS.md is kept from topic to topic while q-ids start again at
+        1, so the lines stamped before `topic_since` are another topic's and are left out."""
+        status_mtime, status = self._read(path / "STATUS", parse_status)
+        _, channel = self._read(path / "TOPIC.md", _channel)
+        _, ledger = self._read(path / "LEDGER.md", parse_ledger)
+        _, decisions = self._read(path / "DECISIONS.md", lambda text: tuple(parse_decisions(text)))
+        _, state = self._read(path / "steward-state.json", _state, keep_last_good=True)
+        _, version = self._read(path / "CLAUDE.md", _text_version)
+        if state is _UNREAD:
+            state = _NO_STATE
+        if version is not _UNREAD and (version is None or version < 1):
+            state = replace(state, text_version=None)
+        if decisions is _UNREAD:
+            decisions = ()
+        elif state.topic_since is not None:
+            decisions = tuple(decision for decision in decisions if decision.at >= state.topic_since)
+        return StewardFiles(path.name, path, None if channel is _UNREAD or state.closed else channel,
+                            None if status is _UNREAD else status, status_mtime,
+                            None if ledger is _UNREAD else ledger, decisions, state)
