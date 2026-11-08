@@ -104,8 +104,8 @@ def test_default_state_directories_and_derived_paths(tmp_path, monkeypatch):
 
 def test_optional_keys_and_their_defaults(tmp_path):
     write_toml(tmp_path)
-    plain = load_config("prod", state_dir=tmp_path)
-    assert (plain.app_repo, plain.agent_deck, plain.tmux_tmpdir, plain.remote_delivery_proven) == (
+    defaults = load_config("prod", state_dir=tmp_path)
+    assert (defaults.app_repo, defaults.agent_deck, defaults.tmux_tmpdir, defaults.remote_delivery_proven) == (
         Path("/Users/johnw/src/sys/agent-inbox"), "agent-deck", None, False)
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera-test"\nport = 8443\ntz = "UTC"\n'
                          'positron_hosts = ["andoria-08", "andoria-t2"]\nconductor_dir = "~/conductor"\n'
