@@ -23,11 +23,11 @@ _CLEAN.update({code: "\N{REPLACEMENT CHARACTER}" for code in range(0xD800, 0xE00
 _MASK_ENDS_FROM = 16
 _VALUE = r"""([^\s"'⟨]{8,})"""  # what the Bearer rule and the key-word rule take as a value
 
-# The credential rules, applied in this order. Each pattern has one group, the value that is masked; what the pattern
-# matches around the group stays. No value class admits "⟨", which opens every mask, so a second pass finds no value
-# in a mask: a mask's four-character head is under the eight that `_VALUE` needs, and the URL rule, which has no
-# minimum, refuses the head itself. A mask's four-character tail is another matter, since it can make a value of its
-# own with the text that follows it.
+# The credential rules, applied in this order, and after them the URL rule (`_URL_PASSWORD`). Each pattern has one
+# group, the value that is masked; what the pattern matches around the group stays. No value class admits "⟨", which
+# opens every mask, so a second pass finds no value in a mask: a mask's four-character head is under the eight that
+# `_VALUE` needs, and the URL rule, which has no minimum, refuses the head itself. A mask's four-character tail is
+# another matter, since it can make a value of its own with the text that follows it.
 _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     # a private-key block, from its BEGIN line to its END line
     r"(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?s:.*?)-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)",
@@ -46,33 +46,54 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     r"Bearer " + _VALUE,
     r"""(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*"?"""
     + _VALUE,
-    # the password of scheme://user:password@host. It may hold ":", "@", "?" and "#", which people leave raw in a
-    # hand-written URL, and it runs to the last "@" before the next "/", white space or quote: the longest reading, the
-    # one that hides all of a password whatever it holds. The price is paid where a query or fragment follows the host
-    # at once, with no path, and holds an "@" of its own (https://u:pw@host?a=b@c): the host and the start of the query
-    # are masked with the password, and a mask of 16 or more characters shows the first four of what it covers, the
-    # password's own among them. The lookahead, whose class is the password's, is for a second pass: the four characters
-    # that a mask keeps at its start, and then its "⟨", are not a password, even when an "@" among the four would end a
-    # short one there.
-    r"""://[^\s/:@"'⟨]*:(?![^\s/"'⟨]{4}⟨)([^\s/"'⟨]+)@""",
 ))
+# The last rule: the password of scheme://user:password@host. It may hold ":", "@", "?" and "#", which people leave raw
+# in a hand-written URL, so the run it reads goes to the last "@" before the next "/", white space or quote, whatever it
+# holds: the longest reading, which covers all of a password (the shortest would stop at its first "@"). Where a "?" or
+# "#" comes after the run's first "@", the run can take in more than the password: the host and the start of a query or
+# fragment (https://u:pw@host?a=b@c), and `_mask_url_password` masks the two sides of that "@" apart. The lookahead,
+# whose class is the password's, is for a second pass: the four characters that a mask keeps at its start, and then its
+# "⟨", are not a password, even when an "@" among the four would end a short one there.
+_URL_PASSWORD = re.compile(r"""://[^\s/:@"'⟨]*:(?![^\s/"'⟨]{4}⟨)([^\s/"'⟨]+)@""")
 
 # What `strip_ansi` removes: a CSI sequence (colours, the cursor, erasing), an OSC sequence (a title, a hyperlink),
 # and a two-character escape, ESC and one final character other than "[", which opens a CSI.
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[0-Z\\-~]")
 
 
+def _label(value: str) -> str:
+    """The mask without its ends: the length of `value` and nothing of it."""
+    return f"⟨masked {len(value)}⟩"
+
+
 def _mask(value: str) -> str:
-    masked = f"⟨masked {len(value)}⟩"
-    return value[:4] + masked + value[-4:] if len(value) >= _MASK_ENDS_FROM else masked
+    label = _label(value)
+    return value[:4] + label + value[-4:] if len(value) >= _MASK_ENDS_FROM else label
 
 
-def _mask_group(match: re.Match[str]) -> str:
-    """The text `match` covers with its one group masked."""
+def _replace_group(match: re.Match[str], replacement: str) -> str:
+    """The text `match` covers with its one group replaced."""
     first = match.start()
     start, end = match.span(1)
     whole = match.group()
-    return whole[:start - first] + _mask(match.group(1)) + whole[end - first:]
+    return whole[:start - first] + replacement + whole[end - first:]
+
+
+def _mask_group(match: re.Match[str]) -> str:
+    return _replace_group(match, _mask(match.group(1)))
+
+
+def _mask_url_password(match: re.Match[str]) -> str:
+    """The URL rule's replacement. The run it read is masked as one value, unless a "?" or "#" comes after its first
+    "@". Then the run can be a short password, the "@" that ends it, the host and the start of a query or fragment,
+    and a mask of all of it would show the first four characters of the run: the password's own. So the run is split
+    at that "@": what comes before is masked as the value it is, and what comes after, which can be the rest of a
+    password that holds an "@", is masked whole, with no ends."""
+    run = match.group(1)
+    password, _, after = run.partition("@")
+    if password and ("?" in after or "#" in after):
+        return _replace_group(match, _mask(password) + "@" + _label(after))
+    return _replace_group(match, _mask(run))
 
 
 def mask_credentials(text: str) -> str:
@@ -81,7 +102,7 @@ def mask_credentials(text: str) -> str:
     break a credential in two."""
     for rule in _CREDENTIALS:
         text = rule.sub(_mask_group, text)
-    return text
+    return _URL_PASSWORD.sub(_mask_url_password, text)
 
 
 def strip_ansi(text: str) -> str:

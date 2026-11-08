@@ -220,7 +220,8 @@ def test_bearer_masks_the_value_after_it():
     ("redis://:s3cr@tvalue99@cache:6379/0", "redis://:⟨masked 13⟩@cache:6379/0"),
     ("https://u:pw@@host/x", "https://u:⟨masked 3⟩@host/x"),  # one that ends in an @
     ("ftp://u:abcd@efghijklmnopqrstuvwxyz@host/dir", "ftp://u:abcd⟨masked 27⟩wxyz@host/dir"),
-    # a # or a ? as well, which people leave raw in a connection string: none of the password is left showing
+    # a # or a ? as well, which people leave raw in a connection string: masked whole, and a password of 16 or more
+    # keeps its first and last four like any value
     ("DATABASE_URL=postgres://admin:Sup3r#Secret@db.example.com:5432/app",
      "DATABASE_URL=postgres://admin:⟨masked 12⟩@db.example.com:5432/app"),
     ("redis://:my#pass@cache:6379/0", "redis://:⟨masked 7⟩@cache:6379/0"),
@@ -228,34 +229,90 @@ def test_bearer_masks_the_value_after_it():
      "REDIS_URL=redis://default:⟨masked 10⟩@redis.example.com:6379"),
     ("postgres://app:what?now@db/x", "postgres://app:⟨masked 8⟩@db/x"),
     ("postgres://app:abcdefgh#ijklmnopqr@db/x", "postgres://app:abcd⟨masked 19⟩opqr@db/x"),
-    # and an @ together with a # or a ?, in each order: nothing after the first symbol is left showing either
-    ("postgres://app:P@ss#w0rd@db/x", "postgres://app:⟨masked 9⟩@db/x"),  # an @, then a #
+    # and an @ together with a # or a ?, when the # or ? comes first: one value, one mask
     ("postgres://admin:Xk9#mP2@vL7q@db/app", "postgres://admin:⟨masked 12⟩@db/app"),  # a #, then an @
-    ("postgres://admin:ab@cd?ef@db/app", "postgres://admin:⟨masked 8⟩@db/app"),  # an @, then a ?
     ("postgres://admin:ab?cd@ef@db/app", "postgres://admin:⟨masked 8⟩@db/app"),  # a ?, then an @
 ])
 def test_a_password_in_a_url_is_masked(url, masked):
-    assert mask_credentials(url) == masked
+    once = mask_credentials(url)
+    assert once == masked
+    assert mask_credentials(once) == once
 
 
 @pytest.mark.parametrize("url,masked", [
-    # The longest reading of the userinfo is the one that hides all of a password, whatever it holds. Its price: where a
-    # query or a fragment comes straight after the host, with no path, and holds an @ of its own, the userinfo is taken
-    # to end at that @, and the host and the start of the query go into the mask. The contracts refuse a label the
-    # sanitizer changed (C8.2), so this fails closed.
-    ("https://u:pw@host?next=me@x.test", "https://u:⟨masked 15⟩@x.test"),
-    ("https://u:pw@host#me@x.test", "https://u:⟨masked 10⟩@x.test"),
-    ("https://example.com:8080?email=a@b.com", "https://example.com:⟨masked 12⟩@b.com"),  # a port, and no password
+    # A password may hold an @, so the userinfo runs to the last @ before a path. Where a query or a fragment follows
+    # the host at once, with no path, and holds an @ of its own, that run takes in the host and the start of the query
+    # too, and a mask of all of it would show the first four characters of what it covers: a short password's own. So
+    # a ? or # after the first @ splits the run there. The password up to that @ is masked as the value it is (its
+    # first and last four show only from 16 characters), and what follows it, the host or the rest of a password that
+    # holds an @, is masked whole with no ends.
+    ("mailtos://john:hunter2pw@smtp.gmail.com?to=alerts@example.com",
+     "mailtos://john:⟨masked 9⟩@⟨masked 24⟩@example.com"),
+    ("mailtos://userid:Tr0ub4dor@server.com?smtp=smtp.server.com&from=noreply@server.com&to=me@server.com",
+     "mailtos://userid:⟨masked 9⟩@⟨masked 61⟩@server.com"),
+    ("https://admin:hunter2@api.example.com?email=me@x.test", "https://admin:⟨masked 7⟩@⟨masked 24⟩@x.test"),
+    ("smtp://app:abc@smtp.example.com:587?from=noreply@example.com", "smtp://app:⟨masked 3⟩@⟨masked 33⟩@example.com"),
+    ("https://admin:pass@jenkins.local:8080#user@x.test", "https://admin:⟨masked 4⟩@⟨masked 23⟩@x.test"),
+    ("postgres://app:s3cret@db:5432?sslmode=require&contact=me@x.test",
+     "postgres://app:⟨masked 6⟩@⟨masked 34⟩@x.test"),
+    ("https://u:pw@host?next=me@x.test", "https://u:⟨masked 2⟩@⟨masked 12⟩@x.test"),
+    ("https://u:pw@host#me@x.test", "https://u:⟨masked 2⟩@⟨masked 7⟩@x.test"),
+    ("mailtos://u:pw@gmail.com?to=a@b.com,c@d.com", "mailtos://u:⟨masked 2⟩@⟨masked 22⟩@d.com"),  # two addresses
+    # a password of 16 or more keeps its ends, and what follows its @ still has none
+    ("postgres://app:abcdefghijklmnopqrst@db.internal:5432?contact=me@x.test",
+     "postgres://app:abcd⟨masked 20⟩qrst@⟨masked 27⟩@x.test"),
+    # a password that holds an @ and a # or ? after it is the same shape: nothing of it shows, whichever way it reads
+    ("postgres://app:P@ss#w0rd@db/x", "postgres://app:⟨masked 1⟩@⟨masked 7⟩@db/x"),  # an @, then a #
+    ("postgres://admin:ab@cd?ef@db/app", "postgres://admin:⟨masked 2⟩@⟨masked 5⟩@db/app"),  # an @, then a ?
+    ("https://u:Zq7@Vw9@host.example.com?to=me@x.test", "https://u:⟨masked 3⟩@⟨masked 26⟩@x.test"),  # two @
+])
+def test_a_password_before_a_query_or_fragment_with_an_at_shows_nothing(url, masked):
+    once = mask_credentials(url)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+@pytest.mark.parametrize("url,masked", [
+    # a port and a query or fragment with an @, and no password at all: the run is read as a password and masked, which
+    # the contracts accept (a label the sanitizer changed is refused, C8.2, so this fails closed)
+    ("https://example.com:8080?email=a@b.com", "https://example.com:⟨masked 12⟩@b.com"),
     ("https://example.com:8080#me@here", "https://example.com:⟨masked 7⟩@here"),
-    # and a group of 16 or more is masked like any value: four characters at each end show, the password's first four
-    # among them, where the shapes above hid it whole
-    ("postgres://app:s3cret@db:5432?sslmode=require&contact=me@x.test", "postgres://app:s3cr⟨masked 41⟩t=me@x.test"),
-    # a path ends it: nothing after the first / belongs to the userinfo
+    ("https://u:@host?next=me@x.test", "https://u:⟨masked 13⟩@x.test"),  # an empty password: nothing to split off
+    # a path ends the run: nothing after the first / belongs to the userinfo
     ("https://u:pw@host/x?next=me@x.test", "https://u:⟨masked 2⟩@host/x?next=me@x.test"),
     ("https://u:pw@host/#me@x.test", "https://u:⟨masked 2⟩@host/#me@x.test"),
+    ("mailtos://john:hunter2pw@smtp.gmail.com/?to=alerts@example.com",
+     "mailtos://john:⟨masked 9⟩@smtp.gmail.com/?to=alerts@example.com"),
 ])
-def test_a_url_password_runs_to_the_last_at_before_the_path(url, masked):
-    assert mask_credentials(url) == masked
+def test_where_a_url_password_run_ends_and_what_it_costs(url, masked):
+    once = mask_credentials(url)
+    assert once == masked
+    assert mask_credentials(once) == once
+
+
+# characters that no URL below holds, so that a run of them in the output is the password's own
+SECRET = "Zq7~Vw9^Lk3%Xj5"
+WITH_AT = "Zq7@Vw9^Lk3%Xj5"
+WITH_SYMBOLS = "Zq7#Vw9@Lk3?Xj5"
+BEFORE_QUERY = [
+    "https://u:{}@host.example.com?to=me@x.test",
+    "https://u:{}@host.example.com#me@x.test",
+    "smtp://app:{}@smtp.example.com:587?from=noreply@example.com",
+    "mailtos://john:{}@smtp.gmail.com?to=alerts@example.com",
+    "postgres://app:{}@db:5432?sslmode=require&contact=me@x.test",
+    "https://u:{}@h?x=y@z",
+]
+
+
+@pytest.mark.parametrize("template", BEFORE_QUERY)
+@pytest.mark.parametrize("secret", [SECRET, WITH_AT, WITH_SYMBOLS])
+def test_no_part_of_a_short_url_password_shows_before_a_query_with_an_at(template, secret):
+    for length in range(1, 16):  # every length from 1 to 15, which a mask hides whole
+        password = secret[:length]
+        once = mask_credentials(template.format(password))
+        assert once != template.format(password), password
+        assert all(password[i:i + 3] not in once for i in range(max(length - 2, 1))), (password, once)
+        assert mask_credentials(once) == once, (password, once)
 
 
 def test_a_long_url_password_is_masked_whole():
@@ -303,7 +360,12 @@ def test_a_url_without_a_password_is_left_alone(text):
     ("a?b@defghijklmnopqrs", "a?b@⟨masked 20⟩pqrs"),  # a ? and an @ together: the @ would end a short password
     ("abcdefghijklmnopq#rs", "abcd⟨masked 20⟩q#rs"),
     ("abcdefghijklmnopqrs?", "abcd⟨masked 20⟩qrs?"),
-    ("abcdefghijklmnop#?@#", "abcd⟨masked 20⟩#?@#"),
+    ("abcdefghijklmnop#?#@", "abcd⟨masked 20⟩#?#@"),
+    # an @ followed by a # or a ? splits the run: the password before the @ keeps its ends from 16 characters, what
+    # follows has none
+    ("abcdefghijklmnop#?@#", "abcd⟨masked 18⟩op#?@⟨masked 1⟩"),
+    ("abcdefghijklmnopq@r?s", "abcd⟨masked 17⟩nopq@⟨masked 3⟩"),
+    ("abcdefghijklmnop@?", "abcd⟨masked 16⟩mnop@⟨masked 1⟩"),
 ])
 def test_a_second_pass_finds_no_password_in_a_masked_url(password, masked):
     once = mask_credentials(f"postgres://app:{password}@db.internal:5432/app")
@@ -344,6 +406,11 @@ def test_the_token_rules_apply_before_the_key_word_rule():
     assert mask_credentials(f"password=abc:{token}") == "password=⟨masked 8⟩⟨masked 44⟩C3d4"
 
 
+def test_the_url_rule_applies_after_the_key_word_rule():
+    # the key word's value is the whole URL, masked once; the URL rule then finds no password left in it
+    assert mask_credentials("password=https://u:pw@host/x") == "password=http⟨masked 19⟩st/x"
+
+
 def test_sanitize_cleans_before_it_masks_so_an_invisible_character_hides_nothing():
     split = "ghp_A1b2C3d4A1b2C3d4" + ZWSP + "A1b2C3d4A1b2C3d4" + WORD_JOINER + "A1b2C3d4"
     assert sanitize(split) == "ghp_⟨masked 44⟩C3d4"
@@ -375,6 +442,8 @@ def random_text(rng):
         lambda: "Authorization: Bearer " + rng.choice(values),
         lambda: f"https://user:{rng.choice(values + SYMBOL_PASSWORDS)}@host/path",
         lambda: f"redis://:{rng.choice(values + SYMBOL_PASSWORDS)}@host:6379/0",
+        lambda: f"mailtos://user:{rng.choice(values + SYMBOL_PASSWORDS)}@smtp.example.com?to=me@x.test",
+        lambda: f"https://user:{rng.choice(values + SYMBOL_PASSWORDS)}@host.example.com#me@x.test",
         lambda: f"-----BEGIN PRIVATE KEY-----\n{rng.choice(values)}\n-----END PRIVATE KEY-----",
         lambda: rng.choice(["Should I run git push?", "token", "Bearer", "password:", "see https://github.com/org"]),
         lambda: rng.choice(["⟨masked 14⟩", "abcd⟨masked 20⟩wxyz", "password=⟨masked 14⟩"]),
