@@ -41,10 +41,11 @@ import AgentInboxFixtures
         var arrival = items[0]; arrival.id = "qna:0a0a0a0a0a0a"; arrival.tag = "0a0a0a0a0a0a0a0a"
         m.update(items: items + [arrival], counts: Fixtures.streamBasicCounts, health: Fixtures.streamBasicHealth,
                  local: LocalState(sending: [], queued: [], notSent: [:], opened: []))
+        // Ruling on Task 16's I1 (Task 20b): only the arrival is held; the change shows at once, and orderedIDs is the true order.
         guard case .item(let shown) = m.blocking[0] else { Issue.record("row"); return }
-        #expect(shown.rev == 1 && m.pill == "1 new blocking ↑" && !m.orderedIDs.contains("qna:0a0a0a0a0a0a"))
+        #expect(shown.rev == 2 && m.pill == "1 new blocking ↑" && !m.displayedIDs.contains("qna:0a0a0a0a0a0a") && m.orderedIDs.contains("qna:0a0a0a0a0a0a"))
         m.releaseHeld()
         guard case .item(let now) = m.blocking[0] else { Issue.record("row"); return }
-        #expect(now.rev == 2 && m.pill == nil && m.orderedIDs.contains("qna:0a0a0a0a0a0a"))
+        #expect(now.rev == 2 && m.pill == nil && m.displayedIDs.contains("qna:0a0a0a0a0a0a"))
     }
 }

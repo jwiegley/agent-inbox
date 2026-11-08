@@ -4,7 +4,8 @@ import Observation
 /// The device's own marks on the stream. The gateway decides each item's state, its run and every number shown (C1.1,
 /// C2.5), and these are what the device knows that the gateway's snapshots do not say yet.
 public struct LocalState: Equatable, Sendable {
-    /// The items with a write in flight: their rows leave the stream until a snapshot settles them (§6.5).
+    /// The items with a write in flight: their rows leave the stream at once, even while the list holds its arrivals, until a
+    /// snapshot settles them (§6.5).
     public var sending: Set<String>
     /// The items whose answer waits in the outbox: their rows stay, marked `queued` (§9.5).
     public var queued: Set<String>
@@ -55,15 +56,23 @@ public enum StreamRow: Identifiable, Equatable, Sendable {
 ///
 /// The gateway decides which items are in the stream and every number shown (C1.1, C2.5, C2.6). The model draws the rows
 /// from the items whose `stream` is not `nil`, takes the numbers from `counts`, and adds only the device's own marks.
+///
+/// Holding keeps only arrivals off the list (§5.7). Everything else in an update applies at once, holding or not: a row whose
+/// item left the stream goes, a row goes and comes back with the device's own `sending` mark, a changed item shows its new
+/// version in its row, and the outbox's row and the numbers follow the newest update.
 @MainActor @Observable
 public final class StreamModel {
-    /// The blocking run's rows as shown: the update John sees, under the filter.
+    /// The blocking run's rows as shown: the newest update without its held arrivals, under the filter.
     public private(set) var blocking: [StreamRow] = []
-    /// The other run's rows as shown: the update John sees, under the filter.
+    /// The other run's rows as shown: the newest update without its held arrivals, under the filter.
     public private(set) var rest: [StreamRow] = []
     /// `{n} new blocking ↑` over held arrivals, or `{n} new ↑` when none of them is blocking; `nil` when no arrival is held
     /// (§5.7).
     public private(set) var pill: String?
+    /// The ids of the items whose rows were shown when the last update came and that left the stream in it, resolved
+    /// elsewhere. A row the device's `sending` mark took is not among them. The stream screen cancels a swipe on such a row
+    /// and shows its `reason.text` before the row fades (§5.7).
+    public private(set) var departed: Set<String> = []
     /// The filter on the stream, or `nil`. A new model has none, so every launch clears it (§5.5). Setting it counts as a
     /// touch for its idle clock.
     public var filter: StreamFilter? {
@@ -77,10 +86,14 @@ public final class StreamModel {
     private static let filterIdleSeconds: TimeInterval = 600
 
     private let now: @Sendable () -> Date
-    /// The update John sees, before the filter.
+    /// The newest update, before the filter.
+    private var latest = Arranged()
+    /// The rows shown, before the filter: `latest` without its held arrivals.
     private var shown = Arranged()
-    /// The newest update that came while holding, until it is shown.
-    private var held: Arranged?
+    /// The ids in the stream that John has been shown, those the `sending` mark keeps off the list among them, so that a
+    /// lifted mark brings its row back at once. An item of `latest` that is not among them is an arrival, held while holding
+    /// is on.
+    private var seen: Set<String> = []
     private var holding = false
     private var lastTouch: Date?
 
@@ -88,34 +101,37 @@ public final class StreamModel {
         self.now = now
     }
 
-    /// Takes the stream as the gateway and the device's marks now give it. While holding, it is kept for later and only the
-    /// pill changes.
+    /// Takes the stream as the gateway and the device's marks now give it. While holding, its arrivals wait behind the pill
+    /// and the rest of it shows at once.
     public func update(items: [Item], counts: Counts?, health: Health?, local: LocalState) {
-        let next = Arranged(items: items, counts: counts, health: health, local: local)
-        if holding {
-            held = next
-            pill = pillText(for: next)
-        } else {
-            show(next)
-        }
+        let wasShown = Set(displayedIDs)
+        latest = Arranged(items: items, counts: counts, health: health, local: local)
+        departed = wasShown.subtracting(latest.members)
+        seen = holding ? seen.intersection(latest.members) : latest.members
+        arrange()
     }
 
-    /// `Inbox {unread}`, then ` · {n} on {host}` for each unreachable host, from the counts of the update John sees.
+    /// `Inbox {unread}`, then ` · {n} on {host}` for each unreachable host, from the newest counts.
     public var title: String {
-        Lines.inboxTitle(unread: shown.counts?.unread, unreachable: shown.counts?.unreachable ?? [:])
+        Lines.inboxTitle(unread: latest.counts?.unread, unreachable: latest.counts?.unreachable ?? [:])
     }
 
     public var blockingHeader: String {
-        Lines.blockingHeader(shown.counts?.blocking)
+        Lines.blockingHeader(latest.counts?.blocking)
     }
 
     public var restHeader: String {
-        Lines.restHeader(shown.counts?.rest)
+        Lines.restHeader(latest.counts?.rest)
     }
 
-    /// The ids of the items shown, in display order: the blocking run, then the rest, each with its unreachable groups'
-    /// items last.
+    /// The stream's true order, which the pass and the pager take (§5.7): the ids of the newest update's items under the
+    /// filter, the held arrivals among them, the blocking run, then the rest, each with its unreachable groups' items last.
     public var orderedIDs: [String] {
+        (latest.blocking.filtered(by: filter).items + latest.rest.filtered(by: filter).items).map(\.id)
+    }
+
+    /// The ids of the items shown, in display order: `orderedIDs` without the arrivals held behind the pill.
+    public var displayedIDs: [String] {
         (blocking.items + rest.items).map(\.id)
     }
 
@@ -139,22 +155,22 @@ public final class StreamModel {
     }
 
     /// Holds arrivals while `holding` is true: while a touch is down, or while the list is scrolled away from its top
-    /// (§5.7). Turning it off shows the newest update.
+    /// (§5.7). Turning it off shows them.
     public func setHolding(_ holding: Bool) {
         self.holding = holding
         if !holding { releaseHeld() }
     }
 
-    /// Shows the newest update and clears the pill.
+    /// Shows the held arrivals and clears the pill; holding stays as it is.
     public func releaseHeld() {
-        guard let held else { return }
-        show(held)
+        seen = latest.members
+        arrange()
     }
 
-    private func show(_ arranged: Arranged) {
-        shown = arranged
-        held = nil
-        pill = nil
+    /// Shows `latest` without the arrivals John has not been shown, and counts them in the pill.
+    private func arrange() {
+        shown = latest.keeping { seen.contains($0.id) }
+        pill = pillText()
         showRows()
     }
 
@@ -163,22 +179,22 @@ public final class StreamModel {
         rest = shown.rest.filtered(by: filter)
     }
 
-    /// The pill while `next` is held: its arrivals are the items it has and the update John sees does not, filter or no
-    /// filter.
-    private func pillText(for next: Arranged) -> String? {
-        let seen = Set((shown.blocking.items + shown.rest.items).map(\.id))
-        let newBlocking = next.blocking.items.count { !seen.contains($0.id) }
-        let newRest = next.rest.items.count { !seen.contains($0.id) }
+    /// The pill over the held arrivals, the items of `latest` that John has not been shown, filter or no filter.
+    private func pillText() -> String? {
+        let newBlocking = latest.blocking.items.count { !seen.contains($0.id) }
+        let newRest = latest.rest.items.count { !seen.contains($0.id) }
         if newBlocking > 0 { return Lines.newBlocking(newBlocking) }
         return newRest > 0 ? Lines.newArrivals(newRest) : nil
     }
 }
 
-/// One update's rows before the filter, and its counts.
+/// One update's rows before the filter, its counts, and the ids of its items in the stream.
 private struct Arranged {
     var blocking: [StreamRow] = []
     var rest: [StreamRow] = []
     var counts: Counts?
+    /// The ids of the items whose `stream` is not `nil`, the ones being sent among them.
+    var members: Set<String> = []
 
     init() {}
 
@@ -188,11 +204,12 @@ private struct Arranged {
     init(items: [Item], counts: Counts?, health: Health?, local: LocalState) {
         let down = health?.hosts?.filter { !$0.reachable } ?? []
         let downHosts = Set(down.map(\.host))
-        let members = items.filter { $0.stream != nil && !local.sending.contains($0.id) }
+        let inStream = items.filter { $0.stream != nil }
+        let listed = inStream.filter { !local.sending.contains($0.id) }
             .sorted { ($0.since, $0.id) < ($1.since, $1.id) }
 
         func rows(of run: StreamRun) -> [StreamRow] {
-            let inRun = members.filter { $0.run == run }
+            let inRun = listed.filter { $0.run == run }
             var rows: [StreamRow] = []
             if let count = local.notSent[run], count > 0 {
                 rows.append(.notSent(run: run, count: count))
@@ -210,6 +227,15 @@ private struct Arranged {
         blocking = rows(of: .blocking)
         rest = rows(of: .rest)
         self.counts = counts
+        members = Set(inStream.map(\.id))
+    }
+
+    /// The arrangement with only the items `keep` accepts.
+    func keeping(_ keep: (Item) -> Bool) -> Arranged {
+        var kept = self
+        kept.blocking = blocking.keeping(keep)
+        kept.rest = rest.keeping(keep)
+        return kept
     }
 }
 
@@ -219,21 +245,27 @@ extension [StreamRow] {
         flatMap(\.items)
     }
 
-    /// The rows `filter` leaves: the items it matches, each group cut to its items that match and dropped when none does,
+    /// The rows with only the items `keep` accepts: each group cut to the items it accepts and dropped when none is left,
     /// and the outbox's rows, which are no items.
-    fileprivate func filtered(by filter: StreamFilter?) -> [StreamRow] {
-        guard let filter else { return self }
-        return compactMap { row in
+    fileprivate func keeping(_ keep: (Item) -> Bool) -> [StreamRow] {
+        compactMap { row in
             switch row {
             case .item(let item):
-                return filter.matches(item) ? row : nil
+                return keep(item) ? row : nil
             case .unreachable(let host, let since, let items):
-                let kept = items.filter(filter.matches)
+                let kept = items.filter(keep)
                 return kept.isEmpty ? nil : .unreachable(host: host, since: since, items: kept)
             case .notSent:
                 return row
             }
         }
+    }
+
+    /// The rows `filter` leaves: the items it matches, each group cut to its items that match and dropped when none does,
+    /// and the outbox's rows.
+    fileprivate func filtered(by filter: StreamFilter?) -> [StreamRow] {
+        guard let filter else { return self }
+        return keeping(filter.matches)
     }
 }
 

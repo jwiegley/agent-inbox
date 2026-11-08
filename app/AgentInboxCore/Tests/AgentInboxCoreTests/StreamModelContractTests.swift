@@ -4,7 +4,8 @@ import AgentInboxCore
 import AgentInboxFixtures
 
 /// The stream model's rules beyond `StreamModelTests`: the fixture as a sync serves it, the order and the groups, the numbers
-/// that only `counts` gives, every part of a filter and its idle clock, and what holding keeps.
+/// that only `counts` gives, every part of a filter and its idle clock, and what holding holds, which is arrivals alone (ruling
+/// on Task 16's I1, Task 20b).
 ///
 /// The app imports `AgentInboxCore` without `@testable` (PP-20), and so does this file: it compiles only while every type and
 /// member it uses is `public`, `StreamFilter`'s and `LocalState`'s initializers among them.
@@ -244,33 +245,96 @@ import AgentInboxFixtures
         #expect(m.filter == nil)
     }
 
-    // MARK: Holding
+    // MARK: Holding (§5.7; ruling on Task 16's I1: only arrivals are held)
 
     @Test func arrivalsInTheRestAloneReadNew() throws {
         let m = model()
         m.setHolding(true)
         let two = [try arrival("page:0123456789abcdef0123456789abcdef", as: newPage), try arrival("chat:48d63b54-1793914207", as: newChat)]
         update(m, Fixtures.streamBasicItems() + two)
-        #expect(m.pill == "2 new ↑" && !m.orderedIDs.contains(newPage))
+        #expect(m.pill == "2 new ↑" && !m.displayedIDs.contains(newPage) && !m.displayedIDs.contains(newChat))
         update(m, Fixtures.streamBasicItems() + two + [try arrival("qna:2b3b5c56de32", as: "qna:0c0c0c0c0c0c")])
         #expect(m.pill == "1 new blocking ↑")
         m.setHolding(false)
-        #expect(m.pill == nil && m.orderedIDs.contains(newPage) && m.orderedIDs.contains(newChat) && m.orderedIDs.contains("qna:0c0c0c0c0c0c"))
+        #expect(m.pill == nil && m.displayedIDs.contains(newPage) && m.displayedIDs.contains(newChat)
+                && m.displayedIDs.contains("qna:0c0c0c0c0c0c"))
     }
 
-    @Test func holdingKeepsDeparturesAndNumbersUntilReleased() throws {
+    /// The pass and the pager take `orderedIDs`, so it holds nothing back: it is the order a model that never held would show.
+    @Test func theTrueOrderHasTheHeldArrivalsInPlaceAndTheShownOrderLacksThem() throws {
+        let m = model()
+        m.setHolding(true)
+        let arrivals = [try arrival("qna:2b3b5c56de32", as: "qna:0c0c0c0c0c0c"), try arrival("page:0123456789abcdef0123456789abcdef", as: newPage)]
+        update(m, Fixtures.streamBasicItems() + arrivals)
+        #expect(m.orderedIDs == model(Fixtures.streamBasicItems() + arrivals).orderedIDs && m.orderedIDs.first == "qna:0c0c0c0c0c0c")
+        #expect(m.displayedIDs == model().orderedIDs && m.pill == "1 new blocking ↑")
+        m.releaseHeld()
+        #expect(m.displayedIDs == m.orderedIDs && m.pill == nil)
+    }
+
+    @Test func whileHoldingADepartureAndTheDevicesOwnMarksApplyAtOnceWithTheNewNumbers() throws {
         let m = model()
         m.setHolding(true)
         let fewer = Counts(unread: 9, blocking: 5, rest: 4, badge: 4, check: 0, unreachable: ["clio": 2])
-        let sending = LocalState(sending: ["qna:4a5b6c7d8e9f"], queued: [], notSent: [:], opened: [])
-        update(m, fixture(changing: "qna:2b3b5c56de32") { $0.stream = nil }, counts: fewer, local: sending)
-        #expect(m.pill == nil && m.orderedIDs == model().orderedIDs)
-        #expect(m.title == "Inbox 11 · 2 on clio" && m.blockingHeader == "BLOCKING 7")
-        m.setHolding(false)
-        #expect(!m.orderedIDs.contains("qna:2b3b5c56de32") && !m.orderedIDs.contains("qna:4a5b6c7d8e9f") && m.orderedIDs.count == 9)
-        #expect(m.title == "Inbox 9 · 2 on clio" && m.blockingHeader == "BLOCKING 5" && m.pill == nil)
+        let marks = LocalState(sending: ["qna:4a5b6c7d8e9f"], queued: [], notSent: [.blocking: 2], opened: [])
+        update(m, fixture(changing: "qna:2b3b5c56de32") { $0.stream = nil }, counts: fewer, local: marks)
+        let left = model().orderedIDs.filter { $0 != "qna:2b3b5c56de32" && $0 != "qna:4a5b6c7d8e9f" }
+        #expect(m.displayedIDs == left && m.orderedIDs == left && rows(m.blocking).first == "notSent:blocking:2" && m.pill == nil)
+        // Only the row that left the stream departed; the device's own answer took the other away.
+        #expect(m.departed == ["qna:2b3b5c56de32"])
+        #expect(m.title == "Inbox 9 · 2 on clio" && m.blockingHeader == "BLOCKING 5" && m.restHeader == "THE REST 4")
+    }
+
+    /// A row the `sending` mark took away comes back in place at once when the mark is lifted (Undo, or a refusal): it never
+    /// left the stream. An item that left the stream and comes back is an arrival, held like any other.
+    @Test func whileHoldingALiftedSendingMarkReturnsItsRowAndAReturnToTheStreamIsHeld() throws {
+        let m = model()
+        m.setHolding(true)
+        update(m, fixture(changing: "qna:2b3b5c56de32") { $0.stream = nil },
+               local: LocalState(sending: ["qna:4a5b6c7d8e9f"], queued: [], notSent: [:], opened: []))
         update(m, Fixtures.streamBasicItems())
-        #expect(m.orderedIDs == model().orderedIDs && m.title == "Inbox 11 · 2 on clio")
+        #expect(m.displayedIDs == model().orderedIDs.filter { $0 != "qna:2b3b5c56de32" } && m.orderedIDs == model().orderedIDs)
+        #expect(m.pill == "1 new blocking ↑" && m.departed.isEmpty)
+        m.setHolding(false)
+        #expect(m.displayedIDs == model().orderedIDs && m.pill == nil)
+    }
+
+    /// A change to an item shown is no arrival: its row shows the new version at once, in its own place.
+    @Test func whileHoldingAChangedItemShowsItsNewVersionInItsOwnRow() throws {
+        let m = model()
+        m.setHolding(true)
+        let changed = fixture(changing: "qna:9f3c0d1e2a4b") { $0.rev = 2; $0.ask = "Restart it now?" }
+        update(m, changed + [try arrival("qna:2b3b5c56de32", as: "qna:0c0c0c0c0c0c")])
+        let shown = m.blocking.compactMap { row -> Item? in
+            if case .item(let item) = row, item.id == "qna:9f3c0d1e2a4b" { item } else { nil }
+        }
+        #expect(shown.map(\.rev) == [2] && shown.map(\.ask) == ["Restart it now?"])
+        #expect(m.displayedIDs == model().orderedIDs && m.pill == "1 new blocking ↑" && m.departed.isEmpty)
+    }
+
+    /// `departed` names the rows shown when an update came whose items left the stream in it. A row the filter hides, a held
+    /// arrival and a row the `sending` mark took away were not shown, so their leaving names nothing; each update names only
+    /// its own.
+    @Test func departedNamesOnlyTheShownRowsWhoseItemsLeftTheStreamInTheLastUpdate() throws {
+        func without(_ ids: Set<String>) -> [Item] {
+            Fixtures.streamBasicItems().filter { !ids.contains($0.id) }
+        }
+        let m = model()
+        m.filter = StreamFilter(kinds: [], host: "andoria-08", group: nil, steward: nil, topic: nil, riskyOnly: false)
+        // qna:7d0e4b1c9a2f is on hera, so the filter hides its row.
+        update(m, without(["qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b"]))
+        #expect(m.departed == ["qna:9f3c0d1e2a4b"] && m.displayedIDs == ["qna:4a5b6c7d8e9f"])
+        m.setHolding(true)
+        let sending = LocalState(sending: ["qna:4a5b6c7d8e9f"], queued: [], notSent: [:], opened: [])
+        let late = try arrival("qna:4a5b6c7d8e9f", as: "qna:0e0e0e0e0e0e")
+        update(m, without(["qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b"]) + [late], local: sending)
+        #expect(m.departed.isEmpty && m.displayedIDs.isEmpty && m.pill == "1 new blocking ↑")
+        // The answer is applied, and the arrival is closed elsewhere before John saw it.
+        update(m, without(["qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f"]), local: sending)
+        #expect(m.departed.isEmpty && m.pill == nil)
+        m.filter = nil
+        update(m, without(["qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b", "qna:4a5b6c7d8e9f", "stq:nix-steward:nix-4"]))
+        #expect(m.departed == ["stq:nix-steward:nix-4"] && !m.displayedIDs.contains("stq:nix-steward:nix-4"))
     }
 
     @Test func theNewestHeldUpdateIsTheOneShown() throws {
@@ -285,7 +349,7 @@ import AgentInboxFixtures
         #expect(m.pill == nil)
         update(m, Fixtures.streamBasicItems() + [page])
         m.releaseHeld()
-        #expect(m.orderedIDs.contains(newPage) && !m.orderedIDs.contains("qna:0c0c0c0c0c0c") && m.pill == nil)
+        #expect(m.displayedIDs.contains(newPage) && !m.displayedIDs.contains("qna:0c0c0c0c0c0c") && m.pill == nil)
     }
 
     @Test func releasingShowsWhatIsHeldAndKeepsHolding() throws {
@@ -293,31 +357,33 @@ import AgentInboxFixtures
         m.setHolding(true)
         update(m, Fixtures.streamBasicItems() + [try arrival("qna:2b3b5c56de32", as: "qna:0c0c0c0c0c0c")])
         m.releaseHeld()
-        #expect(m.orderedIDs.contains("qna:0c0c0c0c0c0c") && m.pill == nil)
-        let shown = m.orderedIDs
+        #expect(m.displayedIDs.contains("qna:0c0c0c0c0c0c") && m.pill == nil)
+        let shown = m.displayedIDs
         update(m, Fixtures.streamBasicItems() + [try arrival("qna:2b3b5c56de32", as: "qna:0c0c0c0c0c0c"),
                                                  try arrival("qna:9f3c0d1e2a4b", as: "qna:0d0d0d0d0d0d")])
-        #expect(m.pill == "1 new blocking ↑" && m.orderedIDs == shown)
+        #expect(m.pill == "1 new blocking ↑" && m.displayedIDs == shown)
         m.releaseHeld()
         m.releaseHeld()
-        #expect(m.orderedIDs.contains("qna:0d0d0d0d0d0d") && m.pill == nil)
-        // Once shown, a held update is gone: holding again and letting go shows the newest update, not it.
+        #expect(m.displayedIDs.contains("qna:0d0d0d0d0d0d") && m.pill == nil)
+        // Arrivals that left before the next hold are gone: holding again and letting go shows the newest update.
         m.setHolding(false)
         update(m, Fixtures.streamBasicItems())
         m.setHolding(true)
         m.setHolding(false)
-        #expect(m.orderedIDs == model().orderedIDs && m.pill == nil)
+        #expect(m.displayedIDs == model().orderedIDs && m.pill == nil)
     }
 
-    @Test func aFilterWhileHoldingShowsTheHeldSnapshot() throws {
+    /// A filter set while holding narrows the rows shown and the true order alike; the bar counts the rows shown.
+    @Test func aFilterWhileHoldingNarrowsTheShownRowsAndTheTrueOrder() throws {
         let m = model()
         m.setHolding(true)
         update(m, Fixtures.streamBasicItems() + [try arrival("qna:4a5b6c7d8e9f", as: "qna:0e0e0e0e0e0e")])
         m.filter = StreamFilter(kinds: [], host: "andoria-08", group: nil, steward: nil, topic: nil, riskyOnly: false)
-        #expect(m.orderedIDs == ["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"] && m.pill == "1 new blocking ↑")
+        #expect(m.displayedIDs == ["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"] && m.pill == "1 new blocking ↑")
+        #expect(m.orderedIDs == ["qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"])
         #expect(m.filterBar == "Filtered: andoria-08 · 9 hidden (5 blocking) · Clear")
         m.setHolding(false)
-        #expect(m.orderedIDs == ["qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"])
+        #expect(m.displayedIDs == ["qna:0e0e0e0e0e0e", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"])
         #expect(m.filterBar == "Filtered: andoria-08 · 9 hidden (5 blocking) · Clear")
     }
 
@@ -328,6 +394,7 @@ import AgentInboxFixtures
         late.since = try time("2026-11-07T21:30:00.000Z")
         update(m, Fixtures.streamBasicItems() + [late])
         #expect(m.pill == "1 new blocking ↑" && rows(m.blocking).last == "clio:qna:c1c2c3c4c5c6")
+        #expect(m.orderedIDs.contains("qna:0f0f0f0f0f0f") && !m.displayedIDs.contains("qna:0f0f0f0f0f0f"))
         m.setHolding(false)
         #expect(rows(m.blocking).last == "clio:qna:c1c2c3c4c5c6,qna:0f0f0f0f0f0f")
     }
