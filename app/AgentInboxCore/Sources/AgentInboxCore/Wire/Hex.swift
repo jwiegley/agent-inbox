@@ -1,7 +1,8 @@
 import CryptoKit
 import Foundation
 
-// Lowercase hex, the only spelling the contracts give a hash, a key or a fingerprint (C0.1, C0.5, C5.1).
+// Lowercase hex, the spelling the contracts give a hash: the pin, the ids, the audit chain and the display digest
+// (C0.1, C0.5, C4.5, C5.1).
 
 extension Data {
     /// The bytes that `hex` spells, two lowercase hex digits to a byte; `""` gives empty data.

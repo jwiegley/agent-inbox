@@ -3,8 +3,9 @@ import CryptoKit
 /// The display digest (C5, §4.9): the SHA-256, as 64 lowercase hex, of the canonical JSON (C5.2) of what the device
 /// rendered and what an answer will touch.
 ///
-/// An answer carries it. The gateway recomputes it from the item as it stands and refuses a mismatch with "Item
-/// changed: look again", so a tap is bound to the text John read and to the session he thinks he is answering (§13.5).
+/// An answer carries it. The gateway recomputes it from the item as it stands and refuses a mismatch with C11.1's
+/// `Item changed: look again.`, so a tap is bound to the text John read and to the session he thinks he is answering
+/// (§13.5).
 public enum DisplayDigest {
     /// C5.1's object for `item`, every key present:
     ///
@@ -14,15 +15,15 @@ public enum DisplayDigest {
     ///   are none. Descriptions and recommendation marks are left out, as C5.1 lists only keys and labels.
     /// - `command`: `{text, warning}` for a permission dialog that has one, else `null`.
     /// - `asker`: `{session_id, title, host}`.
-    /// - `router`: `{row_id, question_index, fingerprint}` for a router card, else `null`. The `question_index` of a
-    ///   card that is no form is 0.
+    /// - `router`: `{row_id, question_index, fingerprint}` for a router card, else `null`. An unset `question_index` is
+    ///   0, as for a card that is no form (C1.2).
     /// - `binding`: the chat's discussion binding, else `null`.
     ///
     /// Text goes in as it arrived (C5.2 rule 5), and a field that is `nil` is written as `null`.
     ///
-    /// The result is `nil` when the item cannot be answered from what the device holds, and callers treat it so. That is
-    /// a withheld item (a Positron item before its text is fetched, C1.6), or a router card without `native.routerId`
-    /// or `fingerprint`, which its `router` member needs.
+    /// `nil` means the item cannot be answered from what the device holds: it is withheld (a Positron item before its
+    /// text is fetched, C1.6), or it is a router card without the `native.routerId` or the `fingerprint` that its
+    /// `router` member needs.
     public static func document(for item: Item) -> JSONValue? {
         guard !item.withheld else { return nil }
         var router = JSONValue.null
