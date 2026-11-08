@@ -20,7 +20,8 @@ public enum SyncOutcome: Equatable, Sendable {
     case revoked
     /// hera refused the sync with C11.1's `code`; `line` is its `error.reason`, shown as it stands (C11.0).
     case refused(code: String, line: String)
-    /// No listener answered, hera's answer could not be read, or the device has not paired.
+    /// No listener answered, hera's answer could not be read, the device has not paired, or the store failed: a revoked
+    /// device whose wipe failed is offline, and the next sync wipes again.
     case offline
 }
 
@@ -140,8 +141,9 @@ public actor SyncEngine {
     /// the badge to the last page's `counts.badge` (§9.8).
     ///
     /// A `410 resync` replaces the cache and goes on from the open items' `head` (C2.5). A `403 device_pending` is `.pending`;
-    /// a `403 device_revoked` wipes the store, clears the badge and reports a change with `revoked` (§13.7). Any other refusal
-    /// is `.refused`, and its line stays in `lastRefusalLine` until a sync succeeds; anything else that fails is `.offline`.
+    /// a `403 device_revoked` wipes the store, clears the badge and reports a change with `revoked` (§13.7), and is `.offline`
+    /// when the wipe fails. Any other refusal is `.refused`, and its line stays in `lastRefusalLine` until a sync succeeds;
+    /// anything else that fails is `.offline`.
     public func syncNow() async -> SyncOutcome {
         do {
             let (head, resynced) = try await catchUp()
@@ -264,10 +266,15 @@ public actor SyncEngine {
     }
 
     /// hera revoked the device (C4.4): everything the device stored goes, its badge is cleared, and the change says so, so
-    /// that the app discards the keys and shows pairing (§13.7). A wipe that fails is tried again at the next sync, which
-    /// hera refuses in the same way.
+    /// that the app discards the keys and shows pairing (§13.7). Only a wipe that worked is reported: one that failed is
+    /// `.offline`, which leaves the device its keys, so that the next sync, which hera refuses in the same way, wipes again.
     private func revoked() async -> SyncOutcome {
-        try? store.wipe()
+        do {
+            try store.wipe()
+        } catch {
+            wentOffline()
+            return .offline
+        }
         unreadable = 0
         lastHeard = nil
         connection = .offline(lastSynced: nil)
