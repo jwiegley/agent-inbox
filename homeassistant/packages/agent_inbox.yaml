@@ -8,10 +8,17 @@ rest_command:
     headers:
       X-Agent-Inbox-Secret: !secret agent_inbox_secret
     content_type: application/json
+    # Each field arrives as to_json wrote it, and from_json reads it back: Home Assistant types a rendered value that
+    # looks like a Python literal, which would turn a reply of 1.50 into a number or None into null. A field it has
+    # typed anyway was a JSON object or number, which it leaves equal, and is taken as it is.
     payload: >-
-      {{ {"v": 1, "action": action, "reply_text": reply_text, "action_data": action_data,
-          "user_id": user_id, "source_device_id": source_device_id,
-          "source_device_name": source_device_name} | to_json }}
+      {{ {"v": 1, "action": action | from_json if action is string else action,
+          "reply_text": reply_text | from_json if reply_text is string else reply_text,
+          "action_data": action_data | from_json if action_data is string else action_data,
+          "user_id": user_id | from_json if user_id is string else user_id,
+          "source_device_id": source_device_id | from_json if source_device_id is string else source_device_id,
+          "source_device_name": source_device_name | from_json if source_device_name is string else source_device_name}
+         | to_json }}
     timeout: 20
     verify_ssl: true
   agent_inbox_report:
@@ -21,7 +28,8 @@ rest_command:
       X-Agent-Inbox-Secret: !secret agent_inbox_secret
     content_type: application/json
     payload: >-
-      {{ {"v": 1, "kind": kind, "detail": (detail | string)[:300], "tag": tag} | to_json }}
+      {{ {"v": 1, "kind": kind, "detail": (detail | string)[:300],
+          "tag": tag | from_json if tag is string else tag} | to_json }}
     timeout: 20
     verify_ssl: true
 
@@ -94,17 +102,15 @@ script:
             data:
               kind: invalid_call
               detail: "{{ 'refused: ' ~ (problems | join(', ')) }}"
-              tag: "{{ call.tag if call is mapping and call.tag is string and call.tag | regex_match(tag_re) else none }}"
+              tag: "{{ (call.tag if call is mapping and call.tag is string and call.tag | regex_match(tag_re) else none) | to_json }}"
           - stop: Refused a call outside the inbox's patterns
       - if:
           - condition: template
             value_template: "{{ call.op == 'clear' }}"
         then:
+          # Each notify call's data is one rendered mapping, inside which a tag of sixteen digits stays a string.
           - action: !secret agent_inbox_notify_action
-            data:
-              message: clear_notification
-              data:
-                tag: "{{ call.tag }}"
+            data: "{{ {'message': 'clear_notification', 'data': {'tag': call.tag}} }}"
           - stop: Cleared
       - variables:
           actions: >-
@@ -130,21 +136,16 @@ script:
             value_template: "{{ call.title | length > 0 }}"
         then:
           - action: !secret agent_inbox_notify_action
-            data:
-              title: "{{ call.title }}"
-              message: "{{ call.body }}"
-              data: &agent_inbox_notify_data
-                push: "{{ push }}"
-                tag: "{{ call.tag }}"
-                group: "{{ call.group }}"
-                url: "{{ call.url }}"
-                action_data: "{{ call.action_data }}"
-                actions: "{{ actions }}"
+            data: >-
+              {{ {'title': call.title, 'message': call.body,
+                  'data': {'push': push, 'tag': call.tag, 'group': call.group, 'url': call.url,
+                           'action_data': call.action_data, 'actions': actions}} }}
         else:
           - action: !secret agent_inbox_notify_action
-            data:
-              message: "{{ call.body }}"
-              data: *agent_inbox_notify_data
+            data: >-
+              {{ {'message': call.body,
+                  'data': {'push': push, 'tag': call.tag, 'group': call.group, 'url': call.url,
+                           'action_data': call.action_data, 'actions': actions}} }}
 
 automation:
   - id: agent_inbox_webhook
@@ -181,12 +182,12 @@ automation:
     actions:
       - action: rest_command.agent_inbox_answer
         data:
-          action: "{{ trigger.event.data.action }}"
-          reply_text: "{{ trigger.event.data.reply_text | default(none) }}"
-          action_data: "{{ trigger.event.data.action_data | default(none) }}"
-          user_id: "{{ trigger.event.context.user_id }}"
-          source_device_id: "{{ trigger.event.data.sourceDeviceID | default(none) }}"
-          source_device_name: "{{ trigger.event.data.sourceDeviceName | default(none) }}"
+          action: "{{ trigger.event.data.action | to_json }}"
+          reply_text: "{{ trigger.event.data.reply_text | default(none) | to_json }}"
+          action_data: "{{ trigger.event.data.action_data | default(none) | to_json }}"
+          user_id: "{{ trigger.event.context.user_id | to_json }}"
+          source_device_id: "{{ trigger.event.data.sourceDeviceID | default(none) | to_json }}"
+          source_device_name: "{{ trigger.event.data.sourceDeviceName | default(none) | to_json }}"
         response_variable: result
         continue_on_error: true
       - variables:
@@ -202,27 +203,35 @@ automation:
             value_template: "{{ fallback | length > 0 }}"
         then:
           - action: !secret agent_inbox_notify_action
-            data:
-              message: "{{ fallback }}"
-              data:
-                tag: "{{ trigger.event.data.action.split(':')[1] }}"
-                push:
-                  interruption-level: passive
-                  sound: none
+            data: >-
+              {{ {'message': fallback, 'data': {'tag': trigger.event.data.action.split(':')[1],
+                                                'push': {'interruption-level': 'passive', 'sound': 'none'}}} }}
 
   - id: agent_inbox_notify_failures
     alias: Agent inbox notify failures
     mode: queued
     max: 20
+    # The companion app's notify module, and the script's and the answer automation's own lines (a notify action
+    # that is gone fails there); README step 8 confirms the two names.
     triggers:
       - trigger: event
         event_type: system_log_event
         event_data:
           name: homeassistant.components.mobile_app.notify
+      - trigger: event
+        event_type: system_log_event
+        event_data:
+          name: homeassistant.components.script.agent_inbox_notify
+      - trigger: event
+        event_type: system_log_event
+        event_data:
+          name: homeassistant.components.automation.agent_inbox_answers
     actions:
       - action: rest_command.agent_inbox_report
         continue_on_error: true
         data:
-          kind: "{{ 'rate_limited' if trigger.event.data.level == 'WARNING' else 'notify_failed' }}"
+          kind: >-
+            {{ 'rate_limited' if trigger.event.data.name == 'homeassistant.components.mobile_app.notify'
+                                 and trigger.event.data.level == 'WARNING' else 'notify_failed' }}
           detail: "{{ (trigger.event.data.message | join(' '))[:300] }}"
           tag: null
