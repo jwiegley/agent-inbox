@@ -11,7 +11,9 @@ let package = Package(
     dependencies: [.package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.11.1")],
     targets: [
         .target(name: "AgentInboxCore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
-        .target(name: "AgentInboxFixtures", dependencies: ["AgentInboxCore"], resources: [.copy("Resources")]),
+        // .process, not .copy("Resources"): .copy gives an iOS bundle a top-level Resources directory,
+        // which codesign refuses ("bundle format unrecognized, invalid, or unsuitable").
+        .target(name: "AgentInboxFixtures", dependencies: ["AgentInboxCore"], resources: [.process("Resources")]),
         .testTarget(name: "AgentInboxCoreTests", dependencies: ["AgentInboxCore", "AgentInboxFixtures"]),
     ],
     swiftLanguageModes: [.v6]
