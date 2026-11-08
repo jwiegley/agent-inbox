@@ -148,11 +148,14 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
         answer = input(f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] ")
     except EOFError:
         answer = ""
+    # An unconfirmed rekey leaves its device active with the roster key it had (the coordinator's ruling on Task 10)
     if answer.strip().lower() not in CONFIRMATIONS:
-        print(f"not confirmed: {device_id} stays pending until it is dropped", file=sys.stderr)
+        left = "keeps its old roster key" if rekey is not None else "stays pending until it is dropped"
+        print(f"not confirmed: {device_id} {left}", file=sys.stderr)
         return 1
     if not factor.confirm(reason):
-        print(f"hera's factor was not given: {device_id} stays pending", file=sys.stderr)
+        left = "keeps its old roster key" if rekey is not None else "stays pending"
+        print(f"hera's factor was not given: {device_id} {left}", file=sys.stderr)
         return 1
     try:
         device = confirm_pairing(db, device_id, time.time())

@@ -12,7 +12,7 @@ from agent_inbox import cli
 from agent_inbox.audit import verify_chain
 from agent_inbox.cli import main
 from agent_inbox.clock import FakeClock
-from agent_inbox.pairing import PAIR_CODE_TTL_S, PENDING_TTL_S, KeyRef, code_used_by, device_json, roster
+from agent_inbox.pairing import PAIR_CODE_TTL_S, PENDING_TTL_S, KeyRef, code_used_by, device_json, rekey_pending, roster
 from agent_inbox.sanitize import sanitize
 from agent_inbox.store import events_after
 from agent_inbox.tlsid import ensure_tls, leaf_pin
@@ -127,7 +127,10 @@ def test_rekey_is_pending_until_the_terminal_confirms(tmp_path):
     r = begin_pairing(db, cfg, body(t.code, SIG, r6, rekey=first), first + ".sig", PIN, T0 + 4)
     assert (r["device_id"], r["state"], r["awaiting"]) == (first, "pending", ["terminal"])
     assert r["comparison_code"] == comparison_code(t.code, SIG, r6, PIN)
-    assert lookup_key(db, first + ".sig").state == "pending" and lookup_key(db, first + ".roster").state == "pending"
+    # Amended for ruling S110-8 as the coordinator amended it (Task 10, P1): the rekey is pending, never the device,
+    # which stays active with its old roster key until the terminal confirms the new one.
+    assert lookup_key(db, first + ".sig").state == "active" and lookup_key(db, first + ".roster").point == point_of(2)
+    assert rekey_pending(db, first)
     dev = confirm_pairing(db, first, T0 + 5)
     assert (dev["state"], dev["awaiting"]) == ("active", [])
     assert lookup_key(db, first + ".roster").point == point_of(6)
@@ -379,26 +382,85 @@ def test_no_key_is_enrolled_twice_whatever_became_of_its_device(tmp_path):
         assert refusal(rekey, db, cfg, active, (8, new), T0 + 603).code == "key_reused"
 
 
-def test_a_rekey_replaces_the_roster_key_alone_and_awaits_the_terminal_again(tmp_path):
+def test_a_rekey_changes_the_roster_key_alone_and_only_once_the_terminal_confirms(tmp_path):
+    # Amended for ruling S110-8 as the coordinator amended it (Task 10, P1): until the terminal confirms, the device
+    # is as it was, so no roster event; then its roster key alone changes, in one event.
     db, cfg = setup(tmp_path)
     first, second = enrolled(db, cfg, (1, 2), T0), enrolled(db, cfg, (4, 5), T0)
-    before = roster(db)[0]
+    before, seen = roster(db), len(events_after(db, 0, 100))
     rekey(db, cfg, first, (1, 6), T0 + 10, name="Another name", build=None)
-    during = roster(db)[0]
+    assert roster(db) == before and len(events_after(db, 0, 100)) == seen
     assert [d["device_id"] for d in roster(db)] == [first, second]
-    assert during == {**before, "state": "pending", "awaiting": ["terminal"], "roster_key_sha256": sha(point_of(6))}
-    assert lookup_key(db, first + ".roster") == KeyRef(first, "roster", point_of(6), "pending", ["terminal"])
-    assert refusal(pair, db, cfg, (7, 2), T0 + 11).code == "key_reused"  # the key it replaced never returns
-    assert confirm_pairing(db, first, T0 + 20) == {**during, "state": "active", "awaiting": [],
-                                                   "approved_by": "terminal", "paired_at": "2026-11-07T22:20:20.000Z"}
+    assert lookup_key(db, first + ".roster") == KeyRef(first, "roster", point_of(2), "active", [])
+    assert refusal(pair, db, cfg, (7, 6), T0 + 11).code == "key_reused"  # the new key is enrolled from its POST
+    after = confirm_pairing(db, first, T0 + 20)
+    assert after == {**before[0], "roster_key_sha256": sha(point_of(6))} and roster(db) == [after, before[1]]
+    assert [e["data"] for e in events_after(db, seen, 100)] == [after]
+    assert lookup_key(db, first + ".roster") == KeyRef(first, "roster", point_of(6), "active", [])
+    assert refusal(pair, db, cfg, (7, 2), T0 + 21).code == "key_reused"  # the key it replaced never returns
 
 
 def test_an_unconfirmed_rekey_is_dropped_10_minutes_after_its_own_post(tmp_path):
+    # Amended for ruling S110-8 as the coordinator amended it (Task 10, P1): only the rekey is dropped; the device
+    # stays active with the roster key it had.
     db, cfg = setup(tmp_path)
     first = enrolled(db, cfg, (1, 2), T0)
+    before = roster(db)
     rekey(db, cfg, first, (1, 3), T0 + 5000)
-    assert expire_pending(db, T0 + 5600) == 0 and expire_pending(db, T0 + 5601) == 1
-    assert roster(db) == [] and lookup_key(db, first + ".sig") is None
+    assert expire_pending(db, T0 + 5600) == 0 and rekey_pending(db, first)
+    assert expire_pending(db, T0 + 5601) == 1 and not rekey_pending(db, first) and roster(db) == before
+    assert lookup_key(db, first + ".roster") == KeyRef(first, "roster", point_of(2), "active", [])
+    assert refusal(confirm_pairing, db, first, T0 + 5602).code == "not_pending"
+    assert refusal(pair, db, cfg, (4, 3), T0 + 5602).code == "key_reused"  # the dropped key never returns
+
+
+# The coordinator's ruling on Task 10 (P1), which amends S110-8: a rekey never sets the device pending. It goes on
+# signing with its sig key; its roster calls are refused roster_required while the rekey awaits the terminal, as its
+# old roster key died with the Face ID enrolment; the pending rekey is its code's own pair_codes row.
+
+def test_a_device_whose_rekey_is_pending_stays_active_but_makes_no_roster_call(store, tmp_path):
+    cfg = configured(tmp_path)
+    first, second = enrolled(store, cfg, (1, 2)), enrolled(store, cfg, (4, 5))
+    waiting = pair(store, cfg, (6, 7))["device_id"]
+    confirm_pairing(store, waiting, T0)  # it awaits an enrolled device's approval now
+    code, r8 = issue_pair_code(store, cfg, PIN, T0 + 1, rekey=first).code, b64url(point_of(8))
+    begin_pairing(store, cfg, body(code, SIG, r8, rekey=first), first + ".sig", PIN, T0 + 2)
+    assert lookup_key(store, first + ".sig") == KeyRef(first, "sig", point_of(1), "active", [])  # its sync is accepted
+    assert (rekey_pending(store, first), rekey_pending(store, second)) == (True, False)
+    for call, *args in ((approve_device, store, waiting, first, T0 + 3),
+                        (revoke_device, store, second, "device:" + first, T0 + 3)):
+        assert refusal(call, *args).code == "roster_required"
+    assert code_used_by(store, code) == (first, comparison_code(code, SIG, r8, PIN))
+    confirm_pairing(store, first, T0 + 4)
+    assert lookup_key(store, first + ".roster").point == point_of(8) and not rekey_pending(store, first)
+    (record,) = store.execute("SELECT body FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+    assert json.loads(record) == {"op": "pair-confirm", "at": "2026-11-07T22:20:04.000Z", "seq": 9, "device_id": first,
+                                  "by": "terminal", "state": "active", "roster_key_sha256": sha(point_of(8))}
+    assert store.execute("SELECT 1 FROM pair_codes WHERE code_sha256 = ?", (sha(code.encode()),)).fetchone() is None
+    assert approve_device(store, waiting, first, T0 + 5)["approved_by"] == "device:" + first  # roster calls again
+
+
+def test_a_later_rekey_takes_the_place_of_one_still_pending(store, tmp_path):
+    cfg = configured(tmp_path)
+    first = enrolled(store, cfg, (1, 2))
+    earlier, later = (issue_pair_code(store, cfg, PIN, T0, rekey=first).code for _ in range(2))
+    begin_pairing(store, cfg, body(earlier, SIG, b64url(point_of(3)), rekey=first), first + ".sig", PIN, T0 + 1)
+    shown = begin_pairing(store, cfg, body(later, SIG, b64url(point_of(4)), rekey=first), first + ".sig", PIN,
+                          T0 + 2)["comparison_code"]
+    assert (code_used_by(store, earlier), code_used_by(store, later)) == (None, (first, shown))
+    confirm_pairing(store, first, T0 + 3)
+    assert lookup_key(store, first + ".roster").point == point_of(4) and not rekey_pending(store, first)
+    assert expire_pending(store, T0 + 1000) == 0  # nothing is left to drop
+    assert refusal(rekey, store, cfg, first, (1, 3), T0 + 4).code == "key_reused"  # the earlier key never returns
+
+
+def test_the_rekey_of_a_device_revoked_while_it_waited_is_never_confirmed(store, tmp_path):
+    cfg = configured(tmp_path)
+    first = enrolled(store, cfg, (1, 2))
+    rekey(store, cfg, first, (1, 3), T0)
+    revoke_device(store, first, "terminal", T0 + 1)
+    assert refusal(confirm_pairing, store, first, T0 + 2).code == "not_pending"
+    assert lookup_key(store, first + ".roster") == KeyRef(first, "roster", point_of(2), "revoked", [])
 
 
 def test_a_rekey_is_for_an_active_device_alone(tmp_path):
@@ -744,6 +806,28 @@ def test_pair_rekey_refuses_a_device_not_active_before_asking_the_factor(tmp_pat
     assert at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPhone", "--rekey", device_id], factor) == (
         1, "", f"no active device {device_id} to rekey\n")
     assert factor.reasons == [] and tables(db)["pair_codes"] == codes
+
+
+@pytest.mark.parametrize("typed,answers,why", [("n\n", [True], "not confirmed"),
+                                               ("y\n", [True, False], "hera's factor was not given")],
+                         ids=["n", "y without the factor"])
+def test_pair_rekey_runs_again_once_an_unconfirmed_rekey_is_dropped(store, tmp_path, monkeypatch, capsys, typed,
+                                                                     answers, why):
+    # The coordinator's ruling on Task 10 (P1): an unconfirmed rekey leaves the device active with its old roster key,
+    # and `agent-inbox pair --rekey` may be run again.
+    cfg = configured(tmp_path)
+    first = enrolled(store, cfg, (1, 2))
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    argv = ["pair", "--name", "iPhone", "--rekey", first]
+    status, _, err = at_hera(tmp_path, monkeypatch, capsys, argv, FakeFactor(*answers), typed,
+                             scanning_device(store, cfg, (1, 6), rekey=first, keyid=first + ".sig"))
+    assert (status, err) == (1, f"{why}: {first} keeps its old roster key\n")
+    assert lookup_key(store, first + ".roster") == KeyRef(first, "roster", point_of(2), "active", [])
+    assert rekey_pending(store, first) and expire_pending(store, T0 + PENDING_TTL_S + 1) == 1
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, argv, FakeFactor(True, True), "y\n",
+                               scanning_device(store, cfg, (1, 7), rekey=first, keyid=first + ".sig"))
+    assert (status, err, out.endswith(f"[y/N] paired {first}\n")) == (0, "", True)
+    assert lookup_key(store, first + ".roster") == KeyRef(first, "roster", point_of(7), "active", [])
 
 
 def test_pair_leaves_a_second_device_to_an_enrolled_devices_approval(tmp_path, monkeypatch, capsys):

@@ -4,9 +4,12 @@ devices and their keys, and the key that a request's key id names.
 `agent-inbox pair`, after hera's factor, issues a code (`issue_pair_code`). A device posts its two new keys with it
 (`begin_pairing`) and stays `pending` until the terminal confirms the comparison code, after the factor again
 (`confirm_pairing`), and, when another device was active, until that one approves it with its roster key
-(`approve_device`). A rekey (C6.4) registers a new roster key the same way: the device is pending again until the
-terminal confirms. A pending device is dropped 10 minutes after its POST (`expire_pending`). A revoked device stays
-in the roster (`revoke_device`). No key is ever enrolled twice, whatever became of its device (`key_reused`).
+(`approve_device`). A rekey (C6.4) registers a new roster key, which waits in its code's row of `pair_codes` until
+the terminal confirms it the same way; meanwhile the device stays active and signs as before, but makes no roster
+call (`rekey_pending`; the coordinator's ruling on Task 10, which amends S110-8). A pending device, or a pending
+rekey, is dropped 10 minutes after its POST (`expire_pending`), a dropped rekey leaving its device as it was. A
+revoked device stays in the roster (`revoke_device`). No key is ever enrolled twice, whatever became of its device
+(`key_reused`).
 
 Each change to a device is one `roster` event (C2.1) and one audit record (`pair-begin`, `pair-confirm`,
 `device-approve` or `device-revoke`), both written in the transaction that makes the change, so a change is never
@@ -104,11 +107,12 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
       the roster key must be new; else `key_reused`.
 
     A new device takes a new id and is `pending`, awaiting `["terminal"]`, or `["terminal", "device"]` while an
-    active device exists. A rekey replaces the device's roster key and sets it `pending`, awaiting `["terminal"]`
-    (C6.4), so it signs only `GET /v1/sync` until the terminal confirms (C4.4); its 10 minutes count from this POST.
-    It keeps the device's name, platform, key storage and build, and its `paired_at` and `approved_by` until the
-    terminal confirms. A new device's name is kept as `sanitize` leaves it. The code is marked used, with the
-    device's id."""
+    active device exists. Its name is kept as `sanitize` leaves it. A rekey changes no device: the device stays
+    `active` and goes on signing with its sig key, and the new roster key waits in the code's row, in place of any
+    earlier rekey of the device still waiting, until the terminal confirms it (`confirm_pairing`) or 10 minutes
+    after this POST (`expire_pending`); the coordinator's ruling on Task 10. Its 202 body says what awaits the
+    terminal: the rekey, `pending` and awaiting `["terminal"]`. The code is marked used, with the device's id and
+    the comparison code."""
     name, platform, key_storage, build = _pairing_fields(body)
     with txn(db):
         code_sha256, rekey = _usable_code(db, body.get("code"), body.get("rekey"), now)
@@ -135,16 +139,15 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
                        "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
                        (device_id, name, platform, key_storage, json.dumps(awaiting), sig, roster_key, shown, now,
                         None if build is None else json.dumps(build)))
-        else:
+        else:  # the device is left as it is; a rekey of it posted earlier and still waiting gives way to this one
             device_id, awaiting = rekey, ["terminal"]
-            # created_at is when the device's latest POST arrived, from which expire_pending counts
-            db.execute("UPDATE devices SET roster_key = ?, state = 'pending', awaiting = ?, comparison_code = ?, "
-                       "created_at = ? WHERE device_id = ?", (roster_key, json.dumps(awaiting), shown, now, device_id))
+            db.execute("DELETE FROM pair_codes WHERE rekey = ? AND roster_key IS NOT NULL", (device_id,))
         db.executemany("INSERT INTO enrolled_keys (key_sha256, device_id) VALUES (?, ?)",
                        [(sha256_hex(key), device_id) for key in new_keys])
-        db.execute("UPDATE pair_codes SET used_at = ?, device_id = ? WHERE code_sha256 = ?",
-                   (now, device_id, code_sha256))
-        _announce(db, device_id, now)
+        db.execute("UPDATE pair_codes SET used_at = ?, device_id = ?, comparison_code = ?, roster_key = ? "
+                   "WHERE code_sha256 = ?", (now, device_id, shown, None if rekey is None else roster_key, code_sha256))
+        if rekey is None:  # a rekey changes no device, so the roster has nothing new to say until the terminal confirms
+            _announce(db, device_id, now)
         append_audit(db, audit_body("pair-begin", now, device_id=device_id, keyid=keyid, rekey=rekey,
                                     platform=platform, key_storage=key_storage, sig_key_sha256=sha256_hex(sig),
                                     roster_key_sha256=sha256_hex(roster_key)), now)
@@ -154,33 +157,41 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
 
 def confirm_pairing(db: sqlite3.Connection, device_id: str, now: float) -> dict:
     """The terminal's confirmation of the comparison code, which `agent-inbox pair` makes only after hera's factor
-    (CC-31), and the device as it then is (C6.5). A device that awaits nothing else is `active` from `now`, approved
-    by the terminal; one that awaits an enrolled device too stays `pending`, awaiting `["device"]` (C6.4). A device
-    that is not pending and awaiting the terminal, an unknown one included, is `not_pending`."""
+    (CC-31), and the device as it then is (C6.5). An active device whose rekey waits takes the rekey's roster key in
+    place of its own, the rekey's row is cleared, and nothing else of the device changes; the record names the key
+    (the coordinator's ruling on Task 10). A pending device that awaits nothing else is `active` from `now`, approved
+    by the terminal; one that awaits an enrolled device too stays `pending`, awaiting `["device"]` (C6.4). Any other
+    device, an unknown one included, is `not_pending`."""
     with txn(db):
-        row = _device_row(db, device_id)
-        awaiting = [] if row is None else json.loads(row["awaiting"])
-        if row is None or row["state"] != "pending" or "terminal" not in awaiting:
-            raise GatewayError("not_pending")
-        rest = [party for party in awaiting if party != "terminal"]
-        if rest:
-            db.execute("UPDATE devices SET awaiting = ? WHERE device_id = ?", (json.dumps(rest), device_id))
+        row, waiting = _device_row(db, device_id), _pending_rekey(db, device_id)
+        if row is not None and row["state"] == "active" and waiting is not None:
+            db.execute("UPDATE devices SET roster_key = ? WHERE device_id = ?", (waiting["roster_key"], device_id))
+            db.execute("DELETE FROM pair_codes WHERE code_sha256 = ?", (waiting["code_sha256"],))
+            named = {"roster_key_sha256": sha256_hex(waiting["roster_key"])}
         else:
-            _activate(db, device_id, "terminal", now)
+            awaiting = [] if row is None else json.loads(row["awaiting"])
+            if row is None or row["state"] != "pending" or "terminal" not in awaiting:
+                raise GatewayError("not_pending")
+            rest = [party for party in awaiting if party != "terminal"]
+            if rest:
+                db.execute("UPDATE devices SET awaiting = ? WHERE device_id = ?", (json.dumps(rest), device_id))
+            else:
+                _activate(db, device_id, "terminal", now)
+            named = {}
         device = _announce(db, device_id, now)
-        append_audit(db, audit_body("pair-confirm", now, device_id=device_id, by="terminal", state=device["state"]),
-                     now)
+        append_audit(db, audit_body("pair-confirm", now, device_id=device_id, by="terminal", state=device["state"],
+                                    **named), now)
     return device
 
 
 def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: float) -> dict:
     """An enrolled device's approval of a second device with its roster key (C6.4, C3.6), and the device as it then
     is: `active` from `now`, approved by `device:<by_device>`. The approver must be active, and is refused as a
-    request it signed would be (`unknown_key`, `device_pending`, `device_revoked`); so a device never approves
-    itself. The device must be pending and await only this approval, the terminal having confirmed it first
-    (C6.4), else `not_pending`."""
+    request it signed would be (`unknown_key`, `device_pending`, `device_revoked`, and `roster_required` while its
+    rekey waits); so a device never approves itself. The device must be pending and await only this approval, the
+    terminal having confirmed it first (C6.4), else `not_pending`."""
     with txn(db):
-        _active_device(db, by_device)
+        _roster_signer(db, by_device)
         row = _device_row(db, device_id)
         if row is None or row["state"] != "pending" or json.loads(row["awaiting"]) != ["device"]:
             raise GatewayError("not_pending")
@@ -193,9 +204,9 @@ def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: 
 def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float) -> dict:
     """Revoke a device from `now` (C3.6, design §13.8), and return it as it then is. `by` is `terminal`, which
     revokes any device, or `device:<id>`, an active device revoking another one: itself is `self_revoke`, and one
-    not active is refused as a request it signed would be. A pending device may be revoked. An unknown device is
-    `not_found`. A device revoked already is returned as it is, and nothing is written. Any other `by` is a
-    ValueError."""
+    not active, or whose rekey waits, is refused as a request it signed would be. A pending device may be revoked.
+    An unknown device is `not_found`. A device revoked already is returned as it is, and nothing is written. Any
+    other `by` is a ValueError."""
     revoker = None if by == "terminal" else by.removeprefix("device:")
     if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
@@ -203,7 +214,7 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float) -
         raise GatewayError("self_revoke")
     with txn(db):
         if revoker is not None:
-            _active_device(db, revoker)
+            _roster_signer(db, revoker)
         row = _device_row(db, device_id)
         if row is None:
             raise GatewayError("not_found")
@@ -217,9 +228,22 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float) -
 
 
 def expire_pending(db: sqlite3.Connection, now: float) -> int:
-    """Drop every pending device whose latest POST is more than 10 minutes before `now` (C6.3), a rekey's included,
-    and return how many went. Their keys stay enrolled, so they never return (CC-31)."""
-    return db.execute("DELETE FROM devices WHERE state = 'pending' AND created_at < ?", (now - PENDING_TTL_S,)).rowcount
+    """Drop what the terminal has not confirmed within 10 minutes of its POST (C6.3), and return how many went:
+    every pending device, and every pending rekey, whose device stays as it was, active with its old roster key (the
+    coordinator's ruling on Task 10). The keys they posted stay enrolled, so they never return (CC-31)."""
+    with txn(db):
+        devices = db.execute("DELETE FROM devices WHERE state = 'pending' AND created_at < ?",
+                             (now - PENDING_TTL_S,)).rowcount
+        rekeys = db.execute("DELETE FROM pair_codes WHERE roster_key IS NOT NULL AND used_at < ?",
+                            (now - PENDING_TTL_S,)).rowcount
+    return devices + rekeys
+
+
+def rekey_pending(db: sqlite3.Connection, device_id: str) -> bool:
+    """Whether the device has posted a new roster key that the terminal has yet to confirm (C6.4). While it has, its
+    roster calls are refused `roster_required`: its old roster key died with the Face ID enrolment that the rekey
+    replaces (the coordinator's ruling on Task 10)."""
+    return _pending_rekey(db, device_id) is not None
 
 
 def lookup_key(db: sqlite3.Connection, keyid: str) -> KeyRef | None:
@@ -254,8 +278,9 @@ def roster(db: sqlite3.Connection) -> list[dict]:
 
 def code_used_by(db: sqlite3.Connection, code: str) -> tuple[str, str] | None:
     """The device that `code` paired or rekeyed and the comparison code that the terminal shows for it, or None
-    while the code is unused: what `agent-inbox pair` waits for."""
-    row = db.execute("SELECT device_id, d.comparison_code FROM pair_codes JOIN devices AS d USING (device_id) "
+    while the code is unused, and once its rekey is confirmed, dropped or overtaken: what `agent-inbox pair` waits
+    for."""
+    row = db.execute("SELECT device_id, p.comparison_code FROM pair_codes AS p JOIN devices USING (device_id) "
                      "WHERE code_sha256 = ?", (sha256_hex(code.encode("ascii")),)).fetchone()
     return None if row is None else (row["device_id"], row["comparison_code"])
 
@@ -328,6 +353,23 @@ def _active_device(db: sqlite3.Connection, device_id: str) -> sqlite3.Row:
     if row["state"] == "revoked":
         raise GatewayError("device_revoked")
     return row
+
+
+def _roster_signer(db: sqlite3.Connection, device_id: str) -> sqlite3.Row:
+    """The row of a device that may sign a roster call (C4.4): an active one whose rekey is not waiting. Any other
+    is refused as a request it signed would be: as `_active_device` refuses it, or `roster_required` while its
+    rekey waits."""
+    row = _active_device(db, device_id)
+    if rekey_pending(db, device_id):
+        raise GatewayError("roster_required")
+    return row
+
+
+def _pending_rekey(db: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:
+    """The `pair_codes` row of the device's rekey that waits for the terminal, with its new roster key, or None. A
+    device has one at most, since a later rekey takes the place of an earlier one."""
+    return db.execute("SELECT code_sha256, roster_key FROM pair_codes WHERE rekey = ? AND roster_key IS NOT NULL",
+                      (device_id,)).fetchone()
 
 
 def _an_active_device(db: sqlite3.Connection) -> bool:

@@ -19,7 +19,9 @@ from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, w
 
 SCHEMA_VERSION = "1"
 
-# Version 1. Later tasks use these names; none adds a table.
+# Version 1. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
+# ruling on Task 10).
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -45,7 +47,7 @@ CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, platform T
   revoked_at REAL, approved_by TEXT, build TEXT);
 CREATE TABLE enrolled_keys (key_sha256 TEXT PRIMARY KEY, device_id TEXT NOT NULL);
 CREATE TABLE pair_codes (code_sha256 TEXT PRIMARY KEY, expires_at REAL NOT NULL, rekey TEXT, used_at REAL,
-  device_id TEXT);
+  device_id TEXT, comparison_code TEXT, roster_key BLOB);
 CREATE TABLE seen_nonces (keyid TEXT NOT NULL, nonce TEXT NOT NULL, seen_at REAL NOT NULL,
   PRIMARY KEY (keyid, nonce));
 CREATE TABLE checks (name TEXT PRIMARY KEY, episode INTEGER NOT NULL, open INTEGER NOT NULL,
