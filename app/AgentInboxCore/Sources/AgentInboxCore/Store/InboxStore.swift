@@ -4,7 +4,7 @@ import GRDB
 /// A key of the store's meta table, which keeps one value per key as JSON. The raw value is the key as stored.
 ///
 /// `InboxStore.apply(_:)` writes `cursor`, `counts`, `health`, `roster` and `audit`, and `InboxStore.prune(now:)` reads
-/// `lastSyncAt`. The other keys belong to the code that writes them.
+/// `verifiedAuditAt`. The other keys belong to the code that writes them.
 public enum MetaKey: String, Sendable {
     /// An `Int`: the `next` of the last sync page applied (C2.4). `InboxStore.cursor()` reads it as 0 until one is.
     case cursor
@@ -23,8 +23,13 @@ public enum MetaKey: String, Sendable {
     /// approves belongs in it too.
     case knownDevices
     case faceIDState, lastRefreshRequestAt
-    /// A `WireTime`: when the last sync that verified the audit to its head ended. A journal row stays until it is older.
+    /// A `WireTime`: when the last sync that verified the audit to its head ended, by the device's clock; `SyncEngine` takes
+    /// it at launch as the last time hera was heard. It is no floor for the journal: an answer signed before it can still
+    /// reach the audit after the read that sync verified.
     case lastSyncAt
+    /// A `WireTime`: hera's `server_time` on the last sync page whose audit the device verified to its head (§12.9). A
+    /// journal row stays until it was signed more than 600 s before it (`InboxStore.prune(now:)`).
+    case verifiedAuditAt
 }
 
 /// What one page of a sync, or one frame of the live stream, brings: `InboxStore.apply(_:)` writes it in one transaction.
@@ -308,7 +313,7 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// Applies `Retention`'s rules at `now`, in one transaction.
     public func prune(now: WireTime) throws {
         try writer.write { db in
-            try Retention.prune(db, now: now, lastSyncAt: Self.meta(.lastSyncAt, as: WireTime.self, in: db))
+            try Retention.prune(db, now: now, verifiedAuditAt: Self.meta(.verifiedAuditAt, as: WireTime.self, in: db))
         }
     }
 

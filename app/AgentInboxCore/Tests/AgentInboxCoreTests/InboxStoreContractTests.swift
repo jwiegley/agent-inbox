@@ -463,9 +463,9 @@ import AgentInboxFixtures
         #expect(try s.meta(.pairing, as: Pairing.self) == nil && s.cursor() == 0 && s.meta(.faceIDState, as: Data.self) == Data([1, 2]))
         #expect(try s.meta(.settings, as: Int.self) == nil)
         let keys: [MetaKey] = [.cursor, .counts, .health, .roster, .pairing, .audit, .settings, .knownDevices, .faceIDState,
-                               .lastRefreshRequestAt, .lastSyncAt]
+                               .lastRefreshRequestAt, .lastSyncAt, .verifiedAuditAt]
         #expect(keys.map(\.rawValue) == ["cursor", "counts", "health", "roster", "pairing", "audit", "settings", "knownDevices",
-                                         "faceIDState", "lastRefreshRequestAt", "lastSyncAt"])
+                                         "faceIDState", "lastRefreshRequestAt", "lastSyncAt", "verifiedAuditAt"])
     }
 
     /// Each mark is kept per id, and setting one leaves the others.
@@ -633,21 +633,23 @@ import AgentInboxFixtures
         #expect(try Set(store.alarms().map(\.id)) == ["standing", "acknowledged-at", "acknowledged-lately"])
     }
 
-    /// A journal row goes only when both hold: it is more than 30 days old, and older than the last sync that verified the
-    /// audit.
+    /// A journal row goes only when both hold: it is more than 30 days old, and it was signed before the floor, 600 s before
+    /// the audit the last sync verified to its head (`verifiedAuditAt`).
     @Test func theJournalNeedsBothConditions() throws {
+        /// The `verifiedAuditAt` whose floor is `floor`.
+        func audit(floor: WireTime) -> WireTime { WireTime(millis: floor.millis + 600_000) }
         let s = try InboxStore.inMemory()
         try s.record("31 days", kind: .message, at: ago(31))
         try s.record("30 days and 1 ms", kind: .answer, at: ago(30, plus: 1))
         try s.record("30 days", kind: .answer, at: ago(30))
         try s.record("1 day", kind: .resend, at: ago(1))
-        try s.setMeta(.lastSyncAt, ago(31, plus: 1))
+        try s.setMeta(.verifiedAuditAt, audit(floor: ago(31, plus: 1)))
         try s.prune(now: now)
-        #expect(try ["31 days", "30 days and 1 ms", "30 days", "1 day"].allSatisfy { try s.contains($0) }, "none is older than the sync")
-        try s.setMeta(.lastSyncAt, ago(30, plus: 1))
+        #expect(try ["31 days", "30 days and 1 ms", "30 days", "1 day"].allSatisfy { try s.contains($0) }, "none is older than the floor")
+        try s.setMeta(.verifiedAuditAt, audit(floor: ago(30, plus: 1)))
         try s.prune(now: now)
-        #expect(try !s.contains("31 days") && s.contains("30 days and 1 ms"), "as old as the sync is not older")
-        try s.setMeta(.lastSyncAt, now)
+        #expect(try !s.contains("31 days") && s.contains("30 days and 1 ms"), "as old as the floor is not older")
+        try s.setMeta(.verifiedAuditAt, audit(floor: now))
         try s.prune(now: now)
         #expect(try !s.contains("30 days and 1 ms") && s.contains("30 days") && s.contains("1 day"))
     }

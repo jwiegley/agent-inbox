@@ -56,7 +56,8 @@ import AgentInboxFixtures
         try s.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .answer, at: now)
         try s.prune(now: now)
         #expect(try s.contains("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"))
-        try s.setMeta(.lastSyncAt, now); try s.prune(now: now)
+        // Ruling on Task 11's M24 finding (Task 15b): the floor is the verified audit's time less 600 s, never 'now' or lastSyncAt.
+        try s.setMeta(.verifiedAuditAt, now); try s.prune(now: now)
         #expect(try !s.contains("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"))
     }
     @Test func wipeLeavesNothing() throws {

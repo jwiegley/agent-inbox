@@ -9,9 +9,12 @@ enum Retention {
     static let content = 7 * day
     /// How long an item out of the stream, and every other row, is kept at all.
     static let metadata = 30 * day
+    /// How long before `verifiedAuditAt` a journal row must have been signed to go: 600 s.
+    static let journalMargin: Int64 = 600_000
 
     /// Applies every rule at `now`, inside the caller's transaction. An age is "more than" its limit, so a row exactly 7 or 30
-    /// days old stays. `lastSyncAt` is the last sync that verified the audit to its head, or `nil` before one.
+    /// days old stays. `verifiedAuditAt` is hera's time on the last sync page whose audit the device verified to its head,
+    /// or `nil` before one.
     ///
     /// - An item out of the stream whose `leftAt` is more than 7 days old keeps only its `withheldForm()` and loses its
     ///   context (`pruned = 1`); more than 30 days old, it goes. An item in the stream has no `leftAt`, so none of this reaches
@@ -23,9 +26,10 @@ enum Retention {
     ///   is not stored has gone with it.
     /// - A hold goes 30 days after its `dueAt`, a `timing` row 30 days after its `openedAt`, and an acknowledged alarm 30 days
     ///   after its acknowledgement. An alarm that stands is kept.
-    /// - A journal row goes only when it is more than 30 days old and older than `lastSyncAt`: until a sync has checked the
-    ///   audit past it, the id may still come back in a record attributed to the device (§12.9).
-    static func prune(_ db: Database, now: WireTime, lastSyncAt: WireTime?) throws {
+    /// - A journal row goes only when it is more than 30 days old and was first signed more than 600 s before
+    ///   `verifiedAuditAt`: until a sync has checked the audit past it, the id may still come back in a record attributed to
+    ///   the device (§12.9). With no `verifiedAuditAt`, no row goes.
+    static func prune(_ db: Database, now: WireTime, verifiedAuditAt: WireTime?) throws {
         let cutoffs: StatementArguments = ["content": now.millis - content, "metadata": now.millis - metadata]
         try pruneMessages(db, cutoffs)
         try db.execute(sql: """
@@ -37,10 +41,10 @@ enum Retention {
         try db.execute(sql: "DELETE FROM hold WHERE dueAt < :metadata", arguments: cutoffs)
         try db.execute(sql: "DELETE FROM timing WHERE openedAt < :metadata", arguments: cutoffs)
         try db.execute(sql: "DELETE FROM alarm WHERE acknowledgedAt < :metadata", arguments: cutoffs)
-        if let lastSyncAt {
+        if let verifiedAuditAt {
             try db.execute(
-                sql: "DELETE FROM journal WHERE signedAt < :metadata AND signedAt < :lastSyncAt",
-                arguments: ["metadata": now.millis - metadata, "lastSyncAt": lastSyncAt.millis])
+                sql: "DELETE FROM journal WHERE signedAt < :metadata AND signedAt < :floor",
+                arguments: ["metadata": now.millis - metadata, "floor": verifiedAuditAt.millis - journalMargin])
         }
     }
 

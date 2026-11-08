@@ -183,8 +183,9 @@ public actor SyncEngine {
     }
 
     /// Applies one page. First the alarms its audit records and its roster call for, so that a failure afterwards finds them
-    /// again; then its events, roster, counts, health, cursor and audit checkpoint in one transaction; then `lastSyncAt`
-    /// when the audit was verified to its head, which the journal's retention waits for (§12.9, §13.7).
+    /// again; then its events, roster, counts, health, cursor and audit checkpoint in one transaction; then, when the audit
+    /// was verified to its head, `verifiedAuditAt`, the page's `server_time`, which the journal's retention waits for (§12.9,
+    /// §13.7), and `lastSyncAt`.
     ///
     /// An event of a type this build does not list is skipped, and one that cannot be read is skipped and counted once the
     /// page is written; either way the cursor becomes `next` (C2.4). Roster events are not read: the page's `roster` is the
@@ -211,6 +212,7 @@ public actor SyncEngine {
             health: page.health, audit: verified))
         unreadable += skipped
         if let verified, verified.seq >= page.audit.head {
+            try store.setMeta(.verifiedAuditAt, page.serverTime)
             try store.setMeta(.lastSyncAt, WireTime(date: now()))
         }
         checkDigests(items)
