@@ -1,0 +1,262 @@
+"""The HTTP app (design §12.5, §12.7 checks 0 to 2; C3.1, C4): its two TLS listeners, its three middlewares and its
+calls.
+
+Every request passes three middlewares, outermost first, and the first refusal ends it:
+- errors: a refusal (`GatewayError`) becomes C0.6's body; a request that no route takes is `not_found`; any other
+  exception is logged by its class name alone and answered 500 `internal`, so nothing of the fault reaches the client
+  or the log;
+- caps, before authentication (§12.7 check 0, C3.1): the request line and headers at most 8 KiB, the body at most
+  64 KiB, 4 KiB for a pairing (`too_large`); the requests of each source address (`rate_limited`); and `/v1/ha/*`,
+  slice 2's Home Assistant calls, `not_found` on both listeners for now (CC-1);
+- authentication, in C4.3's order (checks 1 and 2): the signature headers' grammar, `created`, the key and the state
+  of its device, the key's type for the call (CC-26), the body's digest, the signature, and last the nonce, so that
+  only a verified request takes a place in the nonce cache.
+
+A handler then finds the key id that signed (`KEYID`), its device as C6.5 shows it (`DEVICE`, None for a pairing's
+`pair:` key) and the three signature headers whole (`SIG_HEADERS`), and parses the body with `json_body`. Requests
+keep these under `web.RequestKey`s, since aiohttp warns of a plain string key.
+"""
+import json
+import math
+import ssl
+from collections.abc import Awaitable, Callable
+from functools import partial
+
+from aiohttp import web
+
+from agent_inbox import pairing
+from agent_inbox.config import Config
+from agent_inbox.context import Context
+from agent_inbox.logrule import log_event
+from agent_inbox.sigs import (ParsedSig, check_created, check_digest, nonce_fresh, parse_sig_headers, signature_base,
+                              verify_raw)
+from agent_inbox.vocab import GatewayError, error_body
+
+Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
+
+HEADERS_MAX = 8 * 1024  # the request line and the headers (C3.1)
+BODY_MAX = 64 * 1024  # a body from the app (C3.1)
+PAIR_BODY_MAX = 4 * 1024  # a pairing's body (C3.1)
+
+# CC-26: the key each call takes, by its method and its route's canonical path. `pair` is `POST /v1/pair`'s: the new
+# sig key under a `pair:` key id, or for a rekey the device's own sig key (C4.4, C6.4). Every other call takes `sig`.
+ROUTE_KEYS: dict[tuple[str, str], str] = {
+    ("POST", "/v1/pair"): "pair",
+    ("POST", "/v1/devices/{device_id}/approve"): "roster",
+    ("POST", "/v1/devices/{device_id}/revoke"): "roster",
+    ("POST", "/v1/breaker/reset"): "roster",
+}
+# C4.4: the one call a pending device may sign, which answers it `device_pending` until it is active (C6.3). Any other
+# call from a pending device is refused at its key, before its signature is checked.
+PENDING_CALL = ("GET", "/v1/sync")
+
+CTX = web.AppKey("ctx", Context)
+BODY = web.RequestKey("body", bytes)  # the body's bytes, read whole by the caps
+KEYID = web.RequestKey("keyid", str)
+DEVICE: web.RequestKey[dict | None] = web.RequestKey("device")
+SIG_HEADERS = web.RequestKey("sig_headers", dict)  # the three headers whole, for the audit (design §12.9)
+_SIG_HEADERS = (("content_digest", "Content-Digest"), ("signature_input", "Signature-Input"),
+                ("signature", "Signature"))
+
+# C0.2 and C0.3: non-ASCII characters written as they are, and no NaN or Infinity.
+_dumps = partial(json.dumps, ensure_ascii=False, allow_nan=False)
+
+
+def build_app(ctx: Context) -> web.Application:
+    """The gateway's app over `ctx`: the three middlewares and every group of calls (C3)."""
+    from agent_inbox.api import roster  # each group of calls imports this module's helpers, so it comes in here
+    app = web.Application(middlewares=[_errors(ctx), _caps(ctx), _authenticate(ctx)])
+    app[CTX] = ctx
+    app.add_routes(roster.routes(ctx))
+    return app
+
+
+async def start_listeners(app: web.Application, cfg: Config, ssl_ctx: ssl.SSLContext) -> web.AppRunner:
+    """Serve `app` with `ssl_ctx` on hera's two addresses, the LAN's and WireGuard's, at `cfg.port`, and on no other
+    (§13.1, CC-1), with aiohttp's access log off (§12.9). The runner is returned for its cleanup; when a listener
+    cannot start, what was started is cleaned up and the error raised."""
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    try:
+        for address in (cfg.lan, cfg.wg):
+            await web.TCPSite(runner, address, cfg.port, ssl_context=ssl_ctx).start()
+    except BaseException:
+        await runner.cleanup()
+        raise
+    return runner
+
+
+def listener_of(request: web.Request) -> str:
+    """The listener a request came through, by its socket's local address: `lan`, `wg`, or `other` for any other
+    address or a socket that is gone."""
+    cfg = request.app[CTX].cfg
+    sockname = None if request.transport is None else request.transport.get_extra_info("sockname")
+    address = sockname[0] if sockname else None
+    return "lan" if address == cfg.lan else "wg" if address == cfg.wg else "other"
+
+
+def json_body(request: web.Request) -> dict:
+    """The body of an authenticated request as the JSON object it must be (C4.3 parses the body last): UTF-8 with no
+    byte-order mark (C0.2), and no fraction, exponent, NaN or Infinity, since numbers are integers (C0.3). Anything
+    else is `malformed`."""
+    try:
+        body = json.loads(request[BODY].decode("utf-8"), parse_float=_not_an_integer, parse_constant=_not_an_integer)
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        raise GatewayError("malformed") from None
+    if not isinstance(body, dict):
+        raise GatewayError("malformed")
+    return body
+
+
+def json_response(body: dict, status: int = 200) -> web.Response:
+    """`body` as the JSON of C0.2: UTF-8, `Content-Type: application/json`, non-ASCII characters written as they are."""
+    return web.json_response(body, status=status, dumps=_dumps)
+
+
+def _call_of(request: web.Request) -> tuple[str, str]:
+    """The call a request makes: its method and its route's canonical path, such as
+    `/v1/devices/{device_id}/approve`, or its own path when no route takes it."""
+    resource = request.match_info.route.resource
+    return request.method, request.rel_url.path if resource is None else resource.canonical
+
+
+def _refusal(ctx: Context, err: GatewayError) -> web.Response:
+    """C0.6's response for `err`, a winner's device named by the roster (C11.1). A refusal that cannot be composed is
+    logged by its exception's class name alone and answered 500 `internal`."""
+    try:
+        names = {device["device_id"]: device["name"] for device in pairing.roster(ctx.db)}
+        status, body = error_body(err, ctx.cfg.tz, names)
+    except Exception as fault:
+        log_event("api.internal", error=type(fault).__name__.lower())
+        status, body = error_body(GatewayError("internal"), ctx.cfg.tz)
+    return json_response(body, status)
+
+
+def _errors(ctx: Context):
+    @web.middleware
+    async def errors(request: web.Request, handler: Handler) -> web.StreamResponse:
+        try:
+            return await handler(request)
+        except GatewayError as err:
+            return _refusal(ctx, err)
+        except (web.HTTPNotFound, web.HTTPMethodNotAllowed):  # aiohttp's own, when no route takes the request
+            return _refusal(ctx, GatewayError("not_found"))
+        except Exception as fault:
+            log_event("api.internal", error=type(fault).__name__.lower())
+            return _refusal(ctx, GatewayError("internal"))
+    return errors
+
+
+def _caps(ctx: Context):
+    @web.middleware
+    async def caps(request: web.Request, handler: Handler) -> web.StreamResponse:
+        """The head's size and a stated length first, so that nothing is read of a request too large already; then
+        the address's rate; then `/v1/ha/*`; then the body, read only up to its cap, since one sent in chunks states
+        no length."""
+        cap = PAIR_BODY_MAX if ROUTE_KEYS.get(_call_of(request)) == "pair" else BODY_MAX
+        if _head_size(request) > HEADERS_MAX or (request.content_length or 0) > cap:
+            raise GatewayError("too_large")
+        if not ctx.addresses.take(request.remote or "", ctx.clock.now()):
+            wait = math.ceil(60 / ctx.addresses.per_minute)  # at most this long until the address earns a request
+            raise GatewayError("rate_limited", retry_after_s=wait, n=wait)
+        if request.rel_url.path.startswith("/v1/ha/"):
+            raise GatewayError("not_found")
+        request[BODY] = await _read_body(request, cap)
+        return await handler(request)
+    return caps
+
+
+def _authenticate(ctx: Context):
+    @web.middleware
+    async def authenticate(request: web.Request, handler: Handler) -> web.StreamResponse:
+        sig = parse_sig_headers(request.headers)  # unchanged, so that a repeated header reaches its check
+        now = ctx.clock.now()
+        check_created(sig.created, now)
+        call = _call_of(request)
+        takes = ROUTE_KEYS.get(call, "sig")
+        key = _key(ctx, sig.keyid, takes)
+        if key.state == "revoked":
+            raise GatewayError("device_revoked")
+        if key.state == "pending" and call != PENDING_CALL:
+            raise GatewayError("device_pending", awaiting=key.awaiting)
+        _check_key_type(ctx, key, takes)
+        check_digest(sig.digest, request[BODY])
+        _verify(ctx, request, sig, key, now)
+        if not nonce_fresh(ctx.db, sig.keyid, sig.nonce, now):
+            raise GatewayError("nonce_replayed")
+        if key.state == "pending":  # GET /v1/sync from a pending device, now verified (C6.3)
+            raise GatewayError("device_pending", awaiting=key.awaiting)
+        request[KEYID] = sig.keyid
+        request[DEVICE] = None if key.device_id is None else _device(ctx, key.device_id)
+        request[SIG_HEADERS] = {name: request.headers[header] for name, header in _SIG_HEADERS}
+        return await handler(request)
+    return authenticate
+
+
+def _key(ctx: Context, keyid: str, takes: str) -> pairing.KeyRef:
+    """The key that `keyid` names, for a call that takes `takes`. A key id that names no enrolled device's key is
+    `unknown_key`, and so is a `pair:` key id on any call but `POST /v1/pair`, the one call it may sign (C4.3, C4.4);
+    a `pair:` key id that spells no point on P-256 is `malformed_key` (C6.2)."""
+    if keyid.startswith("pair:") and takes != "pair":
+        raise GatewayError("unknown_key")
+    key = pairing.lookup_key(ctx.db, keyid)
+    if key is None:
+        raise GatewayError("unknown_key")
+    return key
+
+
+def _check_key_type(ctx: Context, key: pairing.KeyRef, takes: str) -> None:
+    """CC-26: a roster call takes the device's roster key, and none while a rekey of the device waits, since its old
+    roster key went with the Face ID enrolment the rekey replaces (the coordinator's ruling on Task 10): else
+    `roster_required`. Every other call refuses a roster key: `sig_required`."""
+    if takes == "roster":
+        if key.kind != "roster" or pairing.rekey_pending(ctx.db, key.device_id):
+            raise GatewayError("roster_required")
+    elif key.kind == "roster":
+        raise GatewayError("sig_required")
+
+
+def _verify(ctx: Context, request: web.Request, sig: ParsedSig, key: pairing.KeyRef, now: float) -> None:
+    """The signature over C4.2's base, built from the request target as sent; `signature_invalid` when it does not
+    verify, a target outside ASCII included. A roster key's failure counts toward the breaker (§13.9)."""
+    try:
+        base = signature_base(request.method, request.rel_url.raw_path, request.rel_url.raw_query_string, sig.digest,
+                              sig.params)
+        valid = verify_raw(key.point, sig.signature, base)
+    except GatewayError:  # signature_base's signature_invalid: a base must be ASCII
+        valid = False
+    if not valid:
+        if key.kind == "roster":
+            ctx.switches.note_roster_failure(now)
+        raise GatewayError("signature_invalid")
+
+
+def _device(ctx: Context, device_id: str) -> dict:
+    """The device as C6.5 shows it, from the roster; one gone since its key was found is `unknown_key`."""
+    device = next((device for device in pairing.roster(ctx.db) if device["device_id"] == device_id), None)
+    if device is None:
+        raise GatewayError("unknown_key")
+    return device
+
+
+def _head_size(request: web.Request) -> int:
+    """The bytes of the request line and the headers as sent: `METHOD target HTTP/1.1` and each `Name: value`, each
+    with its CRLF, and the blank line that ends them."""
+    line = f"{request.method} {request.raw_path} HTTP/{request.version.major}.{request.version.minor}\r\n"
+    fields = sum(len(name) + len(value) + 4 for name, value in request.raw_headers)
+    return len(line.encode("utf-8", "surrogatepass")) + fields + 2
+
+
+async def _read_body(request: web.Request, cap: int) -> bytes:
+    """The request's body, read to its end, or `too_large` as soon as it runs past `cap` bytes, whether or not it
+    gave its length."""
+    body = bytearray()
+    while chunk := await request.content.read(cap + 1 - len(body)):
+        body += chunk
+        if len(body) > cap:
+            raise GatewayError("too_large")
+    return bytes(body)
+
+
+def _not_an_integer(text: str) -> object:
+    raise ValueError(f"not an integer: {text}")

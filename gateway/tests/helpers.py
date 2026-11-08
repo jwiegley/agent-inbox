@@ -1,12 +1,17 @@
 """Helpers the test modules share. Each name is added by the task that first needs it and reused, never redefined."""
 import asyncio
 import base64
+from collections.abc import Awaitable
 
+from aiohttp import ClientResponse, web
+from aiohttp.test_utils import TestClient, TestServer
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from yarl import URL
 
+from agent_inbox.ids import new_token
 from agent_inbox.sigs import content_digest, signature_base
 
 
@@ -44,3 +49,20 @@ def sign_headers(method: str, path: str, query: str, body: bytes, keyid: str, sc
                                          ec.ECDSA(hashes.SHA256())))
     signature = base64.b64encode(r.to_bytes(32, "big") + s.to_bytes(32, "big")).decode("ascii")
     return {"Content-Digest": digest, "Signature-Input": f"inbox={params}", "Signature": f"inbox=:{signature}:"}
+
+
+def client_for(app: web.Application) -> TestClient:
+    """A client of `app`, which is served on an ephemeral port of 127.0.0.1 while `async with` holds the client."""
+    return TestClient(TestServer(app))
+
+
+def signed(client: TestClient, method: str, path: str, *, keyid: str, scalar: int, created: int, body: bytes = b"",
+           query: str = "", nonce: str | None = None) -> Awaitable[ClientResponse]:
+    """Send a request signed as the app signs it (C4), by the key whose private scalar is `scalar`, under a fresh
+    nonce unless `nonce` is given. `path` and `query` (without its `?`) go out exactly as they were signed: the
+    target is not encoded again on its way."""
+    headers = sign_headers(method, path, query, body, keyid, scalar, created, nonce or new_token())
+    if body:
+        headers["Content-Type"] = "application/json"
+    target = URL(path + ("?" + query if query else ""), encoded=True)
+    return client.request(method, target, data=body, headers=headers)
