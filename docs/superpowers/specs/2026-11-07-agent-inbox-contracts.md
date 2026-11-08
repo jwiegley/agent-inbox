@@ -936,6 +936,7 @@ code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000,
 | `approved_by` | string | `terminal`, or `device:<id>` |
 | `sig_key_sha256`, `roster_key_sha256` | string | SHA-256 of each key's 65 bytes, hex |
 | `build` | object | `{"commit", "profile_expires_at"}` as the device last reported it, or `null` |
+| `rekey_pending` | boolean | `true` while a rekey begun at hera for this device awaits the terminal's confirmation (the device stays active for its sig key; its roster calls are refused `roster_required`), else `false`; the app ends its rekey flow when its own entry turns `false` with a changed roster key (added 2026-11-08) |
 
 ## 7. Home Assistant (§9, §14.1, §14.2; slice 2, contracted now)
 
