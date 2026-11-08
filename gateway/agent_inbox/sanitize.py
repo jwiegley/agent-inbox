@@ -46,10 +46,14 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     r"Bearer " + _VALUE,
     r"""(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*"?"""
     + _VALUE,
-    # the password of scheme://user:password@host. It may hold : and @, since the userinfo ends at the last @ before the
-    # path, the query or the fragment. The lookahead is for a second pass: the four characters that a mask keeps at its
-    # start, and then its "⟨", are not a password, even when an @ among the four would end a short one there.
-    r"""://[^\s/:@"'⟨]*:(?![^\s/?#"'⟨]{4}⟨)([^\s/?#"'⟨]+)@""",
+    # the password of scheme://user:password@host. It may hold ":", "@", "?" and "#", which people leave raw in a
+    # hand-written URL, and it runs to the last "@" before the next "/", white space or quote: the longest reading, the
+    # one that hides all of a password whatever it holds. Where a query or fragment follows the host at once, with no
+    # path, and holds an "@" of its own, that reading ends the userinfo too late and masks the host and the start of the
+    # query as well (https://u:pw@host?a=b@c), which fails closed. The lookahead, whose class is the password's, is for
+    # a second pass: the four characters that a mask keeps at its start, and then its "⟨", are not a password, even when
+    # an "@" among the four would end a short one there.
+    r"""://[^\s/:@"'⟨]*:(?![^\s/"'⟨]{4}⟨)([^\s/"'⟨]+)@""",
 ))
 
 # What `strip_ansi` removes: a CSI sequence (colours, the cursor, erasing), an OSC sequence (a title, a hyperlink),
