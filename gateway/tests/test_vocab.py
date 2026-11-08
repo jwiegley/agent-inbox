@@ -257,9 +257,21 @@ def test_a_default_that_won_prints_its_utc_time_and_its_words_only_for_a_persona
     personal = GatewayError("already_answered", {"winner": winner}, key="B", default="hold", positron=False)
     positron = GatewayError("already_answered", {"winner": winner}, key="B", default="hold", positron=True)
     assert error_body(personal, TZ)[1]["error"]["reason"] == "Default applied 22:19Z: hold."
+    assert error_body(personal, TZ)[1]["error"]["args"] == {"key": "B", "default": "hold", "positron": False}
     status, body = error_body(positron, TZ)
     assert (status, body["error"]["reason"]) == (409, "Default applied 22:19Z.")
-    assert body["error"]["args"] == {"key": "B", "default": "hold", "positron": True}  # args are left as they came
+    # the coordinator's ruling on Task 3: a Positron item's words leave the gateway in C1.6's four calls only
+    assert body["error"]["args"] == {"key": "B", "positron": True}
+
+@pytest.mark.parametrize("positron,args", [
+    (True, {"key": "B", "positron": True}),
+    (False, {"key": "B", "default": "hold", "title": "ares-pipeline", "positron": False}),
+    (None, {"key": "B", "default": "hold", "title": "ares-pipeline", "positron": None})])
+def test_args_leave_out_a_positron_items_title_and_default(positron, args):
+    err = GatewayError("item_changed", key="B", default="hold", title="ares-pipeline", positron=positron)
+    status, body = error_body(err, TZ)
+    assert (status, body["error"]["reason"], body["error"]["args"]) == (409, "Item changed: look again.", args)
+    assert err.args_ == {"key": "B", "default": "hold", "title": "ares-pipeline", "positron": positron}  # untouched
 
 @pytest.mark.parametrize("by,expected", [
     ("pane", "Already answered in the pane (B)."), ("worker", "Already answered in the pane (B)."),

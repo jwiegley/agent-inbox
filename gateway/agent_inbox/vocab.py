@@ -200,6 +200,10 @@ CONTROL_EFFECTS: dict[str, str] = {
     "channel": "change the steward's channel",
 }
 
+# The arguments of a refusal that carry a Positron item's words (C1.6's text set: `asker.title` and `default`), which
+# its body's `args` leaves out.
+_POSITRON_WORDS = ("title", "default")
+
 
 class GatewayError(Exception):
     """A refusal, raised wherever it arises and turned into C0.6's body by `error_body`.
@@ -253,10 +257,11 @@ def already_answered_line(winner: dict, device_names: dict[str, str], tz: str, *
 
 def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None) -> tuple[int, dict]:
     """The status and the body of C0.6 for `err`, with `err.extra` beside `error`. `reason` is the code's line of
-    REFUSALS filled from `err.args_`, which `args` repeats unchanged. A `device_pending` that awaits only an enrolled
-    device's approval (C6.4) takes the line for that, and an `already_answered` with a `winner` takes the winner's
-    own line, naming a device by `device_names`. A code that REFUSALS lacks, or a line with a placeholder that has no
-    value, is a KeyError."""
+    REFUSALS filled from `err.args_`, which `args` repeats, save a Positron item's title and default (`args.positron`
+    true): C1.6 lets a Positron item's words out in four calls only, and a refusal is none of them (the coordinator's
+    ruling on Task 3). A `device_pending` that awaits only an enrolled device's approval (C6.4) takes the line for
+    that, and an `already_answered` with a `winner` takes the winner's own line, naming a device by `device_names`. A
+    code that REFUSALS lacks, or a line with a placeholder that has no value, is a KeyError."""
     status, template = REFUSALS[err.code]
     args = err.args_
     if err.code == "device_pending" and tuple(args.get("awaiting") or ()) == ("device",):
@@ -266,5 +271,6 @@ def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None =
         reason = already_answered_line(winner, device_names or {}, tz, **args)
     else:
         reason = line(template, tz, **args)
-    error = {"code": err.code, "reason": reason, "args": dict(args), "retry_after_s": err.retry_after_s}
+    shown = {name: value for name, value in args.items() if not (args.get("positron") and name in _POSITRON_WORDS)}
+    error = {"code": err.code, "reason": reason, "args": shown, "retry_after_s": err.retry_after_s}
     return status, {"error": error, **err.extra}
