@@ -3,7 +3,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-build/
+/app/build/
+/gateway/build/
+.build/
+DerivedData/
 DerivedData/
 *.xcuserdata/
 *.xcuserdatad/
