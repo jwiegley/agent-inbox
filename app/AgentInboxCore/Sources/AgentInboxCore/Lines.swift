@@ -49,6 +49,24 @@ public enum Lines {
         "\(n) new blocking ↑"
     }
 
+    // MARK: The device's alarms (§12.9, §13.3; appendix A)
+
+    public static func auditChainBroke(seq: Int) -> String {
+        "The audit chain broke at record \(seq)."
+    }
+
+    /// C11.8's `answer-unsigned` line, which the device raises itself for an answer recorded in its name that its journal
+    /// lacks. `deviceName` is shown as it stands.
+    public static func strangerAnswer(deviceName: String) -> String {
+        "An answer was recorded in your \(deviceName)'s name that it did not send"
+    }
+
+    /// C11.8's `roster-unseen` line, which the device raises itself for an active device it did not see approved. `name` is
+    /// shown as it stands.
+    public static func unseenDevice(name: String) -> String {
+        "A device you did not approve is enrolled: \(name)"
+    }
+
     // MARK: The Face ID prompt (§13.3)
 
     /// The reason the Face ID prompt gives each time the `roster` key signs (C4.4).
