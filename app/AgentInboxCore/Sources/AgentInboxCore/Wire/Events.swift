@@ -64,15 +64,38 @@ public struct Event: Decodable, Sendable {
         }
     }
 
-    /// `data` as a `Payload`, or `.undecodable` with the decoding error's description.
+    /// `data` as a `Payload`, or `.undecodable` with where and how it failed.
     private static func payload<Payload: Decodable>(
         _ type: Payload.Type, in container: KeyedDecodingContainer<CodingKeys>, as wrap: (Payload) -> EventPayload
     ) -> EventPayload {
         do {
             return wrap(try container.decode(type, forKey: .data))
         } catch {
-            return .undecodable(String(describing: error))
+            return .undecodable(undecodableDescription(error))
         }
+    }
+
+    /// The kind of decoding error and the coding path where it arose, such as `dataCorrupted at data.since`, and nothing
+    /// else. A decoding error's own description can quote the value it refused (`WireTime` quotes up to 40 characters of
+    /// it), and that value can be a Positron item's text, which no log and no store may hold (C1.6). The payloads' only
+    /// dictionaries are inside a `JSONValue`, which fails at its own key, so the path names only fields and indexes.
+    private static func undecodableDescription(_ error: any Error) -> String {
+        guard let error = error as? DecodingError else { return String(describing: Swift.type(of: error)) }
+        let (kind, path): (String, [any CodingKey]) = switch error {
+        case .typeMismatch(_, let context): ("typeMismatch", context.codingPath)
+        case .valueNotFound(_, let context): ("valueNotFound", context.codingPath)
+        case .keyNotFound(let key, let context): ("keyNotFound", context.codingPath + [key])
+        case .dataCorrupted(let context): ("dataCorrupted", context.codingPath)
+        @unknown default: ("decodingError", [])
+        }
+        let place = path.reduce(into: "") { place, key in
+            if let index = key.intValue {
+                place += "[\(index)]"
+            } else {
+                place += (place.isEmpty ? "" : ".") + key.stringValue
+            }
+        }
+        return place.isEmpty ? kind : "\(kind) at \(place)"
     }
 }
 
@@ -88,7 +111,8 @@ public enum EventPayload: Sendable {
     case roster(Device)
     /// A `type` this build does not list, by its name. The event is skipped; the cursor still moves.
     case unknown(String)
-    /// A listed `type` whose `data` did not decode, with the error's description. Skipped like an unknown one.
+    /// A listed `type` whose `data` did not decode, with the kind of decoding error and where it arose
+    /// (`dataCorrupted at data.since`), never the value it refused. Skipped like an unknown one.
     case undecodable(String)
 }
 

@@ -1,7 +1,7 @@
 /// The answer of `GET /v1/sync` (C2.4). The device repeats the call until `next` equals `head`.
 ///
 /// The properties are the response's keys under their camelCase names. A damaged event is `nil` in `events` and
-/// nothing else changes (`Lossy`); any other key that cannot be read fails the response.
+/// nothing else changes (`Lossy`), and a damaged `health` is `nil`; any other key that cannot be read fails the response.
 public struct SyncResponse: Decodable, Sendable {
     public var events: [Lossy<Event>]
     /// The seq of the last event returned, or the request's `after` when there is none.
@@ -13,9 +13,30 @@ public struct SyncResponse: Decodable, Sendable {
     /// Every device, so the device can alarm on one it did not see approved (§13.3).
     public var roster: [Device]
     public var counts: Counts
-    /// C10.1's snapshot; `nil` when the gateway sends `null` or leaves the key out.
+    /// C10.1's snapshot; `nil` when the gateway sends `null`, leaves the key out, or sends one that cannot be read.
     public var health: Health?
     public var serverTime: WireTime
+
+    private enum CodingKeys: String, CodingKey {
+        case events, next, head, more, audit, roster, counts, health, serverTime
+    }
+
+    /// Reads every key as it must be but `health`, which only feeds the freshness line and the health view. C10.1 does not
+    /// say which of its keys can be `null`, and C0.2 sends a key with no value as `null`, so a snapshot that cannot be read
+    /// costs the page its health and never its events, counts, audit or roster. A stream `health` frame is read on its own,
+    /// as a `Health`, and fails alone.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        events = try container.decode([Lossy<Event>].self, forKey: .events)
+        next = try container.decode(Int.self, forKey: .next)
+        head = try container.decode(Int.self, forKey: .head)
+        more = try container.decode(Bool.self, forKey: .more)
+        audit = try container.decode(AuditPage.self, forKey: .audit)
+        roster = try container.decode([Device].self, forKey: .roster)
+        counts = try container.decode(Counts.self, forKey: .counts)
+        health = try? container.decodeIfPresent(Health.self, forKey: .health)
+        serverTime = try container.decode(WireTime.self, forKey: .serverTime)
+    }
 }
 
 /// The audit chain's next records (C2.4, C4.5): at most 1,000 summaries after the `audit_after` the device sent.

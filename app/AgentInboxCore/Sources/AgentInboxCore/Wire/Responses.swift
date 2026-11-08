@@ -319,8 +319,23 @@ public struct NoContent: Decodable, Sendable {
 /// replay. `error.reason` and `receipt.text` are the gateway's lines and are shown as they stand (C11.0).
 public struct GatewayErrorBody: Decodable, Sendable, Equatable {
     public var error: ErrorDetail
+    /// `nil` when the key is missing or `null`, or when it cannot be read.
     public var winner: Winner?
+    /// `nil` when the key is missing or `null`, or when it cannot be read.
     public var receipt: Receipt?
+
+    private enum CodingKeys: String, CodingKey {
+        case error, winner, receipt
+    }
+
+    /// Reads `error` as it must be, and `winner` and `receipt` leniently: either one that cannot be read, a `winner.at` of
+    /// `null` among them, costs only itself, and `error.reason`, the line the app shows, survives it (C0.6, C11.0).
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        error = try container.decode(ErrorDetail.self, forKey: .error)
+        winner = try? container.decodeIfPresent(Winner.self, forKey: .winner)
+        receipt = try? container.decodeIfPresent(Receipt.self, forKey: .receipt)
+    }
 }
 
 /// `error` in a refusal (C0.6).
