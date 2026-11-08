@@ -1,0 +1,72 @@
+import Foundation
+
+/// The lines the app composes itself. Lines the gateway composes (`error.reason`, `receipt.text`, `reason.text`,
+/// `delivery.line`) are shown as they stand and never pass through here (C11.0). Views call these members and compose no text.
+///
+/// This holds C11.7's device-local lines, and the tasks that add more (appendix A) extend it. C11.7's `End of stream · …`
+/// is not here yet: it is made from the counts of a pass, and arrives with the code that has them.
+public enum Lines {
+    // MARK: C11.7
+
+    public static let offlineSends = "Offline: sends within 10 min of reconnecting"
+    public static let queued = "Queued: sends when hera answers"
+
+    public static func notSentReview(_ n: Int) -> String {
+        "Not sent (\(n)) · Review"
+    }
+
+    public static let notSentSend = "Not sent · Send"
+
+    /// `lastSynced` is the `{time}` of C11.0, from `hm`; `nil` when the device has never synced.
+    public static func offline(lastSynced: String?) -> String {
+        guard let lastSynced else { return "Offline" }
+        return "Offline · last synced \(lastSynced)"
+    }
+
+    public static func live(secondsAgo: Int) -> String {
+        "Live · synced \(secondsAgo) s ago"
+    }
+
+    /// `timeS` is the `{time_s}` of C11.0, from `hms`.
+    public static func streamClear(timeS: String) -> String {
+        "Stream clear · synced \(timeS)"
+    }
+
+    public static let faceIDChanged = "Face ID changed: re-pair to approve or revoke devices"
+
+    public static func buildExpires(days: Int) -> String {
+        "This build expires in \(days) days"
+    }
+
+    public static let pairingCodesDiffer = "Pairing failed: codes differ"
+
+    /// `grouped` is the code as shown, `239 620`.
+    public static func confirmOnHera(_ grouped: String) -> String {
+        "Confirm on hera: \(grouped)"
+    }
+
+    public static func newBlocking(_ n: Int) -> String {
+        "\(n) new blocking ↑"
+    }
+
+    // MARK: Clock times (C11.0)
+
+    /// `HH:mm`, 24-hour, in `timeZone`, whatever the device's locale and clock setting.
+    public static func hm(_ date: Date, _ timeZone: TimeZone) -> String {
+        clock(date, timeZone, "HH:mm")
+    }
+
+    /// `HH:mm:ss`, 24-hour, in `timeZone`, whatever the device's locale and clock setting.
+    public static func hms(_ date: Date, _ timeZone: TimeZone) -> String {
+        clock(date, timeZone, "HH:mm:ss")
+    }
+
+    /// A formatter per call: `DateFormatter` is not `Sendable`, and these run a few times a second at most.
+    private static func clock(_ date: Date, _ timeZone: TimeZone, _ format: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = format
+        return formatter.string(from: date)
+    }
+}
