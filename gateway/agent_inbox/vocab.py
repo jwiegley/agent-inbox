@@ -1,0 +1,269 @@
+"""The app's fixed vocabulary (C11, with C1.5's history reasons) and the error body of C0.6.
+
+Each table holds the contracts' lines as they print them, with one change: a placeholder takes a Python name, so
+`{HH:MM}` is `{hhmm}`, `{device name}` is `{device}`, `{q-id}` is `{q_id}`, `{iPhone or Watch}` is `{via}` and
+`{secret or host}` is `{what}`. `line` fills a template and `error_body` makes a refusal's body. C11.5, the
+notification replacements, waits for slice 2.
+"""
+from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
+
+# C11.1: each code's status and the first line of its row. The row of `device_pending` has a second line,
+# DEVICE_PENDING_APPROVE, and the row of `already_answered` has six, which are `_WINNER_LINES`.
+REFUSALS: dict[str, tuple[int, str]] = {
+    "malformed": (400, "Malformed request."),
+    "signature_missing": (401, "Request not signed."),
+    "signature_malformed": (401, "Request signature malformed."),
+    "signature_stale": (401, "Request refused: this device's clock is off by more than a minute."),
+    "nonce_replayed": (401, "Request refused: replayed."),
+    "content_digest_mismatch": (401, "Request refused: the body does not match its digest."),
+    "unknown_key": (401, "Request refused: unknown key."),
+    "signature_invalid": (401, "Request refused: bad signature."),
+    "pair_code_invalid": (401, "Pairing code invalid or expired: run agent-inbox pair again."),
+    "device_pending": (403, "Confirm the code on hera."),
+    "device_revoked": (403, "This device was revoked."),
+    "roster_required": (403, "This needs Face ID."),
+    "sig_required": (403, "Face ID's key is only for approvals."),
+    "software_key_refused": (403, "This gateway takes Secure Enclave keys only."),
+    "simulator_refused": (403, "Pair the Simulator with the development gateway."),
+    "self_revoke": (403, "Revoke this device from another one, or at hera."),
+    "not_found": (404, "Item not found."),
+    "hold_not_found": (404, "Nothing to undo."),
+    "not_a_steward": (404, "No such steward."),
+    "unknown_decision": (404, "No such decision."),
+    "already_answered": (409, "Already answered in the pane ({key})."),
+    "item_changed": (409, "Item changed: look again."),
+    "labels_differ": (409, "Labels differ: answer in the pane."),
+    "hold_applied": (409, "Too late to undo: already sent."),
+    "resend_unavailable": (409, "Nothing to send again."),
+    "key_reused": (409, "This key is already enrolled: reset the app's keys and pair again."),
+    "not_pending": (409, "That device is not waiting for approval."),
+    "breaker_not_tripped": (409, "The breaker is not tripped."),
+    "already_approved": (409, "Already approved."),
+    "not_home": (409, "Refresh needs the home Wi-Fi."),
+    "refresh_running": (409, "A refresh is already running."),
+    "resync": (410, "Too far behind: reloading."),
+    "too_large": (413, "Request too large."),
+    "idempotency_mismatch": (422, "That answer was already sent with different content."),
+    "not_answerable": (422, "Needs the pane for now."),
+    "needs_pane": (422, "Answer in the pane."),
+    "steward_not_ready": (422, "Answer in the pane or on Discord: the steward has not read the app's label yet."),
+    "invalid_choice": (422, "Not one of its options."),
+    "choice_needs_pane": (422, "This option needs the pane."),
+    "condition_not_allowed": (422, "A condition goes only with a steward's letter."),
+    "use_answer_bar": (422, "Use the answer bar."),
+    "confirm_control": (422, "Confirm: {effect}."),
+    "confirm_command": (422, "Send as a command?"),
+    "needs_confirmation": (422, "Confirm first."),
+    "text_too_long": (422, "Too long: at most 4000 characters."),
+    "empty_text": (422, "Nothing to send."),
+    "use_done": (422, "A chat leaves with Done for now."),
+    "notices_only": (422, "Only notices can be marked read together."),
+    "chat_unavailable": (422, "Chat with this session in the pane for now."),
+    "resend_needs_pane": (422, "Session restarted: answer in the pane."),
+    "risky_path": (422, "Risky: answer it on the item screen."),
+    "risky_outbox": (422, "Offline: answer it when hera is reachable."),
+    "risky_needs_unlock": (422, "Not sent: unlock to answer this one."),
+    "malformed_key": (422, "Not a P-256 public key."),
+    "unknown_commit": (422, "Unknown commit."),
+    "invalid_hold": (422, "The hold must be 0 to 10 seconds."),
+    "rate_limited": (429, "Too many requests: wait {n} s."),
+    "device_rate": (429, "Too many answers in a minute: wait a moment."),
+    "refresh_too_soon": (429, "A refresh was asked for in the last 6 hours."),
+    "internal": (500, "Gateway error: nothing sent."),
+    "writes_disabled": (503, "Answers paused on hera."),
+    "breaker_tripped": (503, "Answers paused: too many in a short time. Clear it with Face ID."),
+    "router_drift": (503, "Answers paused on {path} until you approve the refresh."),
+    "target_paused": (503, "Answers to {title} paused after a refusal: check the pane."),
+    "host_unreachable": (503, "{host} unreachable: answer when it is back."),
+}
+# The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
+DEVICE_PENDING_APPROVE = "Approve this device from an enrolled one."
+
+# C11.1's six lines of `already_answered`, by the winner's `by` (C1.2). The pane's is the row's first line, and a
+# worker's or an unknown winner's takes it too (C11.2).
+_PANE_LINE = REFUSALS["already_answered"][1]
+_WINNER_LINES = {
+    "pane": _PANE_LINE,
+    "worker": _PANE_LINE,
+    "unknown": _PANE_LINE,
+    "discord": "Already answered on Discord: {key}.",
+    "app": "Already answered on {device}: {key}.",
+    "ha": "Already answered from a notification: {key}.",
+    "policy": "Approved by your standing policy.",
+    "steward-default": "Default applied {hhmm}Z: {default}.",
+}
+
+# C11.2, keyed (receipt.state, receipt.code). `sending` has a second line, from the outbox, which takes the variant
+# "outbox" where a code would be: the receipt's own `code` stays null. `cancelled` has no line (the strip closes).
+RECEIPTS: dict[tuple[str, str | None], str] = {
+    ("held", None): "Answered {key} · {title} · Undo",
+    ("sending", None): "Sending {key}",
+    ("sending", "outbox"): "Sending {key}, given {time} offline",
+    ("recorded", None): "✓ Recorded",
+    ("sent", None): "Sent · the steward applies it at its next turn",
+    ("applied", None): "✓ Applied",
+    ("awaiting_confirmation", None): "Sent; the display has not caught up",
+    ("unconfirmed", None): "⚠ Unconfirmed: check the pane",
+    ("uncertain", None): "Uncertain: check the session",
+    ("refused", "changed"): "That question changed or was answered locally. No input sent.",
+    ("refused", "claimed"): "Already answered in the pane",
+    ("refused", "not_pending"): "Already answered in the pane",
+    ("refused", "label_mismatch"): "Labels differ: answer in the pane",
+    ("refused", "session_changed"): "Changed in the pane: re-reading",
+    ("refused", "closed"): "Already decided: {decision}",
+    ("refused", "item_changed"): "Not sent: item changed",
+    ("refused", "not_sent"): "Not sent",
+    ("refused", "router_drift"): "Answers paused on router until you approve the refresh",
+    ("not_applied", None): "Default applied {hhmm}Z: {default}; your {key} was not applied",
+    ("dropped", "resolved"): "Not sent: already answered in the pane ({key})",
+    ("dropped", "restart"): "Not sent: gateway restarted",
+}
+
+# C1.5, each code's texts in the table's order, chosen by the index a caller passes. `answered` 1 is a
+# notification's line; `answered_in_pane` 0 is a chat's and 1 carries the key; `cleared` 0 is a stall page's,
+# 1 an error page's and 2 a stale steward page's.
+REASONS: dict[str, tuple[str, ...]] = {
+    "answered": ("Answered {key} · {secs} s", "Answered {key} from the {via}"),
+    "answered_text": ("Answered (text)",),
+    "answered_on_discord": ("Answered on Discord",),
+    "answered_in_pane": ("Answered in the pane", "Answered in the pane: {key}"),
+    "superseded": ("Superseded",),
+    "question_gone": ("Question gone",),
+    "session_ended": ("Session ended",),
+    "resolved_in_session": ("Resolved in the session",),
+    "default_applied": ("Default applied: {default}, {hhmm}Z",),
+    "dropped": ("Dropped: {default} applies",),
+    "policy": ("Approved by your standing policy",),
+    "marked_read": ("Marked read",),
+    "noise": ("Noise",),
+    "done_for_now": ("Done for now {time}",),
+    "cleared": ("Progress resumed {time}", "Running again {time}", "STATUS fresh again {time}"),
+    "not_sent_restart": ("Not sent: gateway restarted",),
+    "uncertain": ("Uncertain: check the session",),
+    "refused": ("Changed or answered in the pane; nothing sent",),
+    "not_applied": ("Default applied {hhmm}Z: {default}; your {key} was not applied",),
+    "awaiting_confirmation": ("Sent; the display has not caught up",),
+}
+
+# C11.4, keyed (delivery.state, variant). The variant is R2's `wait` for `waiting`; for `sent` the route
+# ("discussion", or "remote-unproven" for a discussion on a remote host before its supervised test, or
+# "conductor"); for `session_stopped` whether the message went out ("not-sent" or "sent"); else None.
+# `replied` has no line, and a `refused` message shows the refusal's own line, so neither is here.
+DELIVERY: dict[tuple[str, str | None], str] = {
+    ("saved", None): "Saved",
+    ("waiting", "queue-prior"): "Waiting for your previous message",
+    ("waiting", "queue-source"): "Saved; the session is working · {age}",
+    ("waiting", "queue-editor"): "Saved; a menu or a draft is open",
+    ("not_picked_up", None): "Not yet picked up: check the bridge",
+    ("sending", None): "Sending",
+    ("sent", "discussion"): "Sent {time_s}",
+    ("sent", "remote-unproven"): "Sent {time_s} · outcome may be unconfirmed",
+    ("sent", "conductor"): "Sent; no reply matched yet",
+    ("held_unsent", None): "Held: the session changed; nothing sent",
+    ("held_uncertain", None): "Held: input may have landed; check the session",
+    ("held_no_reply", None): "Held: no reply yet; check the session",
+    ("session_stopped", "not-sent"): "Session stopped {time}; your message was not sent",
+    ("session_stopped", "sent"): "Session stopped {time}; sent; no reply",
+}
+
+# C11.8, the `ask` of each gateway notice, keyed by its check, with `host-<host>` as `host`. The four `ha-` checks are
+# slice 2's.
+NOTICE_ASKS: dict[str, str] = {
+    "scanner-silent": "Scanner has not completed a pass for 5 min",
+    "host": "{host} unreachable 15 min with {n} open items",
+    "router-drift": "Router store changed: answers paused on {path} until you approve the refresh",
+    "router-changed": "Router changed: {n} files, {m} commits · Review",
+    "refresh-failed": "Refresh failed on hera: {cause} · the {name}'s build expires {date}",
+    "build-unapproved": "Installed build matches no approved commit",
+    "reconcile": "Reconciliation: {n} pages reached Discord but not the app",
+    "answer-unsigned": "An answer was recorded in your {name}'s name that it did not send",
+    "not-applied": "Default applied after your answer: {q_id}, your {key} was not applied",
+    "breaker": "Answers paused: the breaker tripped ({cause})",
+    "roster-unseen": "A device you did not approve is enrolled: {name}",
+    "ha-down": "Notifications down: Home Assistant unreachable since {time}",
+    "ha-limit": "Home Assistant's limit: {n} of 500 today",
+    "ha-refused": "Notification answer refused: {what}",
+    "ha-unsent": "Gateway restarted with {n} unsent notifications",
+}
+
+# C11.6, the effect line of a steward control, keyed by the control's own word: `drop <name>` is `drop` and
+# `D-<n> undo` is `undo`.
+CONTROL_EFFECTS: dict[str, str] = {
+    "pause": "pause {steward}: it stops nudging and offering",
+    "resume": "resume {steward}",
+    "close": "close the topic +{topic}",
+    "drop": "drop {name} from the topic and orphan its items",
+    "undo": "undo decision D-{n}",
+    "purpose": "change the topic's purpose",
+    "members": "add members to the topic",
+    "add": "add members to the topic",
+    "channel": "change the steward's channel",
+}
+
+
+class GatewayError(Exception):
+    """A refusal, raised wherever it arises and turned into C0.6's body by `error_body`.
+
+    `code` is a key of REFUSALS. `args_` holds the values that fill its line (`args` is the exception's own
+    attribute). `extra` is what goes beside `error` in the body: C3.1's `winner`, a replay's `receipt`.
+    `retry_after_s` is the body's `retry_after_s`."""
+
+    def __init__(self, code: str, extra: dict | None = None, retry_after_s: int | None = None, **args: object) -> None:
+        super().__init__(code)
+        self.code = code
+        self.args_ = args
+        self.extra = extra or {}
+        self.retry_after_s = retry_after_s
+
+
+def line(template: str, tz: str, **args: object) -> str:
+    """Fill `template` from `args`. A value for `time` or `time_s` is a C0.3 timestamp, printed as `HH:MM` or
+    `HH:MM:SS` in the zone `tz` (C11.0). A placeholder with no value, absent or None, is a KeyError."""
+    shown = {name: value for name, value in args.items() if value is not None}
+    if "time" in shown:
+        shown["time"] = local_hhmm(parse_ts(shown["time"]), tz)
+    if "time_s" in shown:
+        shown["time_s"] = local_hhmmss(parse_ts(shown["time_s"]), tz)
+    return template.format_map(shown)
+
+
+def already_answered_line(winner: dict, device_names: dict[str, str], tz: str, **args: object) -> str:
+    """C11.1's line for an answer that won, by `winner["by"]` (a `by` outside C1.2's list is a KeyError).
+
+    `winner` has C3.1's shape. `{key}` is its `choice`, `{device}` the name `device_names` gives its `device_id`
+    (else "another device") and `{hhmm}` the UTC time of its `at`, which only a steward's default prints. `{default}`
+    is `args["default"]`. A part that would need a value that is not there is left out: `: {key}` or ` ({key})` for a
+    choice that is unknown, and `: {default}` for a Positron item (`args["positron"]`, C11.0) or a default that is
+    not known."""
+    by = winner["by"]
+    template = _WINNER_LINES[by]
+    choice = winner.get("choice")
+    if choice is None or choice == "":
+        template = template.replace(": {key}", "").replace(" ({key})", "")
+    default = args.get("default")
+    if args.get("positron") or default is None:
+        template = template.replace(": {default}", "")
+    values = {"key": choice, "default": default}
+    if by == "app":
+        values["device"] = device_names.get(winner.get("device_id")) or "another device"
+    if by == "steward-default":
+        values["hhmm"] = utc_hhmm(parse_ts(winner["at"]))
+    return line(template, tz, **values)
+
+
+def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None) -> tuple[int, dict]:
+    """The status and the body of C0.6 for `err`, with `err.extra` beside `error`. `reason` is the code's line of
+    REFUSALS filled from `err.args_`, which `args` repeats unchanged. A `device_pending` that awaits only an enrolled
+    device's approval (C6.4) takes the line for that, and an `already_answered` with a `winner` takes the winner's
+    own line, naming a device by `device_names`."""
+    status, template = REFUSALS[err.code]
+    args = err.args_
+    if err.code == "device_pending" and tuple(args.get("awaiting") or ()) == ("device",):
+        template = DEVICE_PENDING_APPROVE
+    winner = err.extra.get("winner")
+    if err.code == "already_answered" and winner:
+        reason = already_answered_line(winner, device_names or {}, tz, **args)
+    else:
+        reason = line(template, tz, **args)
+    error = {"code": err.code, "reason": reason, "args": dict(args), "retry_after_s": err.retry_after_s}
+    return status, {"error": error, **err.extra}
