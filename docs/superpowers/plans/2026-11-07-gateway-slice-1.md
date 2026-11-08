@@ -485,6 +485,7 @@ Expected: 27 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/sanitize.py gateway/tests/test_sanitize.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the one sanitizer, with credential masks and outbound checks"
+```
 
 ### Task 5: The store and the event log
 
@@ -884,6 +885,7 @@ Expected: 9 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/sigs.py gateway/tests/helpers.py gateway/tests/test_sigs.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: RFC 9421 request verification and the nonce cache"
+```
 
 ### Task 9: Hera's factor
 
@@ -1311,6 +1313,7 @@ Expected: 2 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/context.py gateway/agent_inbox/api/__init__.py gateway/agent_inbox/api/app.py gateway/agent_inbox/api/roster.py gateway/tests/helpers.py gateway/tests/test_app.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the HTTP app, request authentication and the roster calls"
+```
 
 ## Phase C: the readers
 
@@ -1705,6 +1708,7 @@ Expected: 12 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/readers/stewards.py gateway/tests/fixtures/conductor gateway/tests/test_stewards.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the steward files, the Q line and the text_version gate"
+```
 
 ### Task 17: The launcher and the transcript reader
 
@@ -2121,6 +2125,7 @@ Expected: 14 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/shape/cards.py gateway/tests/fixtures/transcript_menu.json gateway/tests/helpers.py gateway/tests/test_cards.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: router cards to items, with the transcript join and forms"
+```
 
 ### Task 21: Shaping steward questions
 
@@ -2487,6 +2492,7 @@ Expected: 4 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/lifecycle.py gateway/tests/test_lifecycle.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the item lifecycle, the two runs and the counts"
+```
 
 ## Phase E: the engine
 
@@ -2742,6 +2748,7 @@ Expected: 11 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/engine.py gateway/tests/fakes.py gateway/tests/test_engine_withdraw.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: withdrawal on positive evidence, and the lifecycle timers"
+```
 
 ## Phase F: the API's reads
 
@@ -2973,6 +2980,7 @@ Expected: 4 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/api/reads.py gateway/agent_inbox/store.py gateway/agent_inbox/context.py gateway/tests/helpers.py gateway/tests/test_reads.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: item reads, history, chat messages, the pane and the conductors"
+```
 
 ## Phase G: writes and executors
 
@@ -3470,6 +3478,7 @@ Expected: 15 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/grammar.py gateway/agent_inbox/api/writes.py gateway/agent_inbox/cli.py gateway/tests/test_grammar.py gateway/tests/test_item_writes.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: the steward grammar check; read, Not a question, Reply and Chat on items"
+```
 
 ### Task 33: The discussion executor (R2) and John's chat messages
 
@@ -3838,6 +3847,7 @@ Expected: 3 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/executors/steward.py gateway/agent_inbox/api/writes.py gateway/agent_inbox/engine.py gateway/agent_inbox/context.py gateway/tests/test_steward_answers.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: steward answers with a last look and settlement from DECISIONS.md"
+```
 
 ## Phase H: health, builds and operation
 
@@ -4046,6 +4056,7 @@ Expected: 4 passed.
 ```bash
 git -C /Users/johnw/src/sys/agent-inbox add gateway/agent_inbox/builds.py gateway/agent_inbox/api/builds.py gateway/agent_inbox/api/app.py gateway/agent_inbox/api/reads.py gateway/agent_inbox/cli.py gateway/tests/helpers.py gateway/tests/test_builds.py
 git -C /Users/johnw/src/sys/agent-inbox commit -S -m "gateway: approved builds, refresh requests and refresh results"
+```
 
 ### Task 38: The server, startup recovery and the launchd agent
 
