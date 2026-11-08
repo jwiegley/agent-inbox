@@ -57,8 +57,8 @@ public enum JSONValue: Hashable, Codable, Sendable {
         }
     }
 
-    /// Writes the value as plain JSON through any `Encoder`. The bytes that are hashed or signed come from
-    /// `CanonicalJSON.encode`, not from here.
+    /// Writes the value as plain JSON through any `Encoder`. The bytes that are digested or sent as a request body come
+    /// from `CanonicalJSON.encode`, not from here.
     public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         switch self {
@@ -75,8 +75,8 @@ public enum JSONValue: Hashable, Codable, Sendable {
     private static let largestInteger: UInt64 = (1 << 53) - 1
 }
 
-/// The shape every request body takes: the JSON document the app sends, which `CanonicalJSON.encode` turns into the
-/// bytes it signs (C4, C5.2).
+/// The shape every request body takes: a value whose `json` is the document the app sends. `CanonicalJSON.encode` turns
+/// it into the body's bytes, and the request's signature covers their SHA-256 (C4, C5.2).
 public protocol JSONBody: Sendable {
     var json: JSONValue { get }
 }

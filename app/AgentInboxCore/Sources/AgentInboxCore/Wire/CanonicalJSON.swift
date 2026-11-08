@@ -1,7 +1,7 @@
 import Foundation
 
 /// The canonical JSON of C5.2: RFC 8785 restricted to the values `JSONValue` holds. Its bytes are what the display
-/// digest hashes (C5.1) and what the app sends as a request body and signs (C4).
+/// digest hashes (C5.1) and what the app sends as a request body, whose SHA-256 its signature covers (C4).
 ///
 /// Written by hand, because C5.2 rules out `JSONEncoder` and `JSONSerialization`: their key order and escaping are not
 /// this one.
