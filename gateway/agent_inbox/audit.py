@@ -1,0 +1,120 @@
+"""The audit (design §12.9): an append-only table of what the gateway was asked and what it did, each record a link
+in a hash chain (C4.5), so that a rewrite shows as a break and not as an extension. A record's body stays on hera;
+a device gets the record's summary in each sync (C2.4) and recomputes the links from the last hash it verified.
+
+A body holds ids, codes, hashes and whole signature headers, never item, chat or pane text. Prune deletes records
+after a year and keeps the last one it deleted as the chain's base (C2.4's `audit.base`). The numbering and the
+links go on from the base, so a prune that empties the audit never starts the chain again.
+"""
+import json
+import re
+import sqlite3
+
+from agent_inbox.canonical import canonical_json, sha256_hex
+from agent_inbox.clock import ts
+from agent_inbox.store import meta_get, txn
+
+ZERO_HASH = "0" * 64  # C4.5's hash_0, 32 zero bytes, in hex
+APPROVAL_OPS = frozenset({"router-approve", "build-approve"})
+ID_COLUMNS = ("device_id", "answer_id", "message_id")  # ids a body may name, which its record keeps as columns too
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def chain_link(prev_hex: str, body_sha256_hex: str) -> str:
+    """C4.5's link: the SHA-256 of the previous record's hash followed by this record's body digest, over their raw
+    32 bytes each, in lowercase hex. Anything but two SHA-256 values in lowercase hex is a ValueError."""
+    if not (_SHA256_HEX.fullmatch(prev_hex) and _SHA256_HEX.fullmatch(body_sha256_hex)):
+        raise ValueError("a link joins two SHA-256 values in lowercase hex")
+    return sha256_hex(bytes.fromhex(prev_hex) + bytes.fromhex(body_sha256_hex))
+
+
+def audit_body(op: str, now: float, **fields: object) -> dict:
+    """A record's body: what happened, when, and `fields`, which are ids, codes, hashes and whole signature headers,
+    never item, chat or pane text (§12.9). The record's seq joins it when it is appended."""
+    return {"op": op, "at": ts(now), **fields}
+
+
+def append_audit(db: sqlite3.Connection, body: dict, now: float) -> tuple[int, str]:
+    """Append `body` as the next record and return its seq and hash. The seq follows the newest record's, or the
+    base's while the audit holds none above it, and the record links from that one's hash. What is hashed is the
+    canonical JSON (C5.2) of the body with its `seq` added, and that text is the record's body; the `op`,
+    `device_id`, `answer_id` and `message_id` columns are copied from it and `at` is the time of the append. The
+    newest record is read and the new one written in one transaction, so two writers never link from the same
+    record. An op that is not text, an id that is neither text nor absent, or a float anywhere in the body (C0.3)
+    is a TypeError, and nothing is appended."""
+    op, ids = body.get("op"), [body.get(name) for name in ID_COLUMNS]
+    if not isinstance(op, str) or not all(value is None or isinstance(value, str) for value in ids):
+        raise TypeError("an audit body's op is text, and its device_id, answer_id and message_id text or absent")
+    with txn(db):
+        newest, prev = _newest(db, _base(db))
+        seq = newest + 1
+        text = canonical_json({**body, "seq": seq})
+        digest = sha256_hex(text)
+        link = chain_link(prev, digest)
+        db.execute("INSERT INTO audit (seq, at, op, device_id, answer_id, message_id, body, body_sha256, hash) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (seq, ts(now), op, *ids, text.decode("utf-8"), digest, link))
+    return seq, link
+
+
+def verify_chain(db: sqlite3.Connection) -> tuple[bool, int | None, int]:
+    """Check every record from the base to the head, and return whether all hold, the seq of the first that does
+    not, and how many records there are. A record holds when its seq follows the one before it, its body hashes to
+    its `body_sha256`, its columns say what its body says, and its `hash` is C4.5's link from the hash before it.
+    The first record follows the base: `meta.audit_base_seq` and `meta.audit_base_hash`, or 0 and 64 zeros before
+    any prune."""
+    broken, count = None, 0
+    with txn(db):  # one snapshot: a prune between the reads of the base and of the records would look like a break
+        prev_seq, prev = _base(db)
+        for row in db.execute("SELECT seq, op, device_id, answer_id, message_id, CAST(body AS BLOB) AS body, "
+                              "body_sha256, hash FROM audit ORDER BY seq"):
+            count += 1
+            if broken is None and not _holds(row, prev_seq + 1, prev):
+                broken = row["seq"]
+            prev_seq, prev = row["seq"], row["hash"]
+    return broken is None, broken, count
+
+
+def audit_summaries(db: sqlite3.Connection, after: int, limit: int = 1000) -> dict:
+    """C2.4's `audit`: the summaries of the records after seq `after`, oldest first and at most `limit` of them
+    (C2.4: 1,000), the head, whether more follow, and the base. A summary carries the record's hashes and ids,
+    never its body (C4.5). The head never goes below the base. It opens no transaction, so a caller can read it in
+    its own."""
+    base = _base(db)
+    rows = db.execute("SELECT seq, body_sha256, hash, op, device_id, answer_id, message_id FROM audit "
+                      "WHERE seq > ? ORDER BY seq LIMIT ?", (after, limit + 1)).fetchall()
+    return {"records": [dict(row) for row in rows[:limit]], "head": _newest(db, base)[0],
+            "more": len(rows) > limit, "base": {"seq": base[0], "hash": base[1]}}
+
+
+def approvals(db: sqlite3.Connection, op: str) -> list[dict]:
+    """The bodies of the records of one kind of approval, `router-approve` or `build-approve`, oldest first, each
+    with its seq. Any other op is a ValueError."""
+    if op not in APPROVAL_OPS:
+        raise ValueError(f"an approval's op is router-approve or build-approve, not {op!r}")
+    return [json.loads(row["body"]) for row in db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+
+
+def _base(db: sqlite3.Connection) -> tuple[int, str]:
+    """The seq and hash the chain goes on from (C2.4's `audit.base`): the last record prune deleted, or 0 and C4.5's
+    hash_0 before any prune."""
+    seq, value = meta_get(db, "audit_base_seq"), meta_get(db, "audit_base_hash")
+    return 0 if seq is None else int(seq), ZERO_HASH if value is None else value
+
+
+def _newest(db: sqlite3.Connection, base: tuple[int, str]) -> tuple[int, str]:
+    """The seq and hash of the newest record, or the base's while the audit holds none above it."""
+    row = db.execute("SELECT seq, hash FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+    return (row["seq"], row["hash"]) if row is not None and row["seq"] > base[0] else base
+
+
+def _holds(row: sqlite3.Row, seq: int, prev: str) -> bool:
+    """Whether `row` is the record appended as `seq` after the one whose hash is `prev`. The query hands over the
+    body as the bytes stored, so that whatever was written there is hashed as it stands rather than raising."""
+    if row["seq"] != seq or sha256_hex(row["body"]) != row["body_sha256"] or not _SHA256_HEX.fullmatch(prev):
+        return False
+    try:
+        body = json.loads(row["body"])
+    except ValueError:  # rewritten whole, digest and link included, as something that is not JSON
+        return False
+    return (isinstance(body, dict) and all(row[name] == body.get(name) for name in ("seq", "op", *ID_COLUMNS))
+            and chain_link(prev, row["body_sha256"]) == row["hash"])

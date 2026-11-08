@@ -4,7 +4,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_inbox.audit import verify_chain
 from agent_inbox.config import Config, load_config
+from agent_inbox.store import open_store
 
 Handler = Callable[[argparse.Namespace, Config], int]
 
@@ -60,3 +62,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     return args.fn(args, load_config(args.env, args.state_dir))
+
+
+@command("audit verify", "check the audit chain from its base to its head")
+def audit_verify(args: argparse.Namespace, cfg: Config) -> int:
+    """Print `ok <n> records` and return 0, or `broken at <seq>`, naming the first record that does not hold, and
+    return 1."""
+    db = open_store(cfg.store_path)
+    try:
+        ok, broken, count = verify_chain(db)
+    finally:
+        db.close()
+    print(f"ok {count} records" if ok else f"broken at {broken}")
+    return 0 if ok else 1
