@@ -281,7 +281,7 @@ def test_a_trip_and_a_reset_are_audited(tmp_path, store):
 
 
 def test_a_resets_record_names_the_device_that_cleared_the_breaker_or_the_terminal(tmp_path, store):
-    # The coordinator's ruling on Task 11 (switches' records): a reset nobody can attribute is no record of it.
+    # The coordinator's ruling on Task 11 (switches' records): the reset's record names who cleared the breaker.
     s, _ = make(tmp_path, store)
     trip_by_roster(s)
     s.reset_breaker(T0 + 3, by="7c1e2b9a40d3")

@@ -4,7 +4,8 @@ Face ID (CC-26), which the authentication middleware has checked before any of t
 
 The audit record of each call keeps the request's signature (design §12.9; the coordinator's ruling on Task 12):
 the record of the change it makes, and the record of a refusal by its handler, which names the call, its verdict
-`refused` and the refusal's code. The middleware's refusals come before any handler and write no record."""
+`refused` and the refusal's code, when an enrolled device signed the call (`_refusal_recorded`). The middleware's
+refusals come before any handler and write no record."""
 from collections.abc import Iterator
 from contextlib import contextmanager
 
