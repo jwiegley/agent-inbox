@@ -1,0 +1,237 @@
+# The agent inbox's notifier and answer intake (H1). Design §14.1, §14.2, §18; contracts C7.
+# Paste as packages/agent_inbox.yaml. The secrets it names are listed in secrets.example.yaml; README.md has the rest.
+
+rest_command:
+  agent_inbox_answer:
+    url: !secret agent_inbox_answer_url
+    method: post
+    headers:
+      X-Agent-Inbox-Secret: !secret agent_inbox_secret
+    content_type: application/json
+    # Each field arrives as to_json wrote it, and from_json reads it back: Home Assistant types a rendered value that
+    # looks like a Python literal, which would turn a reply of 1.50 into a number or None into null. A field it has
+    # typed anyway was a JSON object or number, which it leaves equal, and is taken as it is.
+    payload: >-
+      {{ {"v": 1, "action": action | from_json if action is string else action,
+          "reply_text": reply_text | from_json if reply_text is string else reply_text,
+          "action_data": action_data | from_json if action_data is string else action_data,
+          "user_id": user_id | from_json if user_id is string else user_id,
+          "source_device_id": source_device_id | from_json if source_device_id is string else source_device_id,
+          "source_device_name": source_device_name | from_json if source_device_name is string else source_device_name}
+         | to_json }}
+    timeout: 20
+    verify_ssl: true
+  agent_inbox_report:
+    url: !secret agent_inbox_report_url
+    method: post
+    headers:
+      X-Agent-Inbox-Secret: !secret agent_inbox_secret
+    content_type: application/json
+    payload: >-
+      {{ {"v": 1, "kind": kind, "detail": (detail | string)[:300],
+          "tag": tag | from_json if tag is string else tag} | to_json }}
+    timeout: 20
+    verify_ssl: true
+
+script:
+  agent_inbox_notify:
+    alias: Agent inbox notify
+    mode: queued
+    max: 50
+    trace:
+      stored_traces: 0
+    fields:
+      call:
+        description: The gateway's webhook body, C7.2's notify or clear.
+        required: true
+    variables:
+      tag_re: '^[0-9a-f]{16}\Z'
+      group_re: '^(?:[0-9a-f]{16}|health)\Z'
+      link_re: '^agentinbox://(?:item/[0-9a-f]{16}|stream)\Z'
+      level_re: '^(?:passive|active|time-sensitive)\Z'
+      title_re: '^[^\x00-\x1f\x7f]{0,100}\Z'
+      body_re: '^[^\x00-\x09\x0b-\x1f\x7f]{1,1500}\Z'
+      kind_re: '^(?:answer|reply|read|done|later|open)\Z'
+      button_id_re: '^AINBOX:[0-9a-f]{16}:(?:[1-9][0-9]?|[A-Z]|reply|read|done|later):[A-Za-z0-9_-]{22}\Z'
+      button_title_re: '^[^\x00-\x1f\x7f]{1,24}\Z'
+      placeholder_re: '^[^\x00-\x1f\x7f]{0,40}\Z'
+      problems: >-
+        {%- set ns = namespace(bad=[]) -%}
+        {%- if call is not mapping -%}{%- set ns.bad = ['call'] -%}
+        {%- else -%}
+          {%- set keys = call | list | sort -%}
+          {%- if call.v is not integer or call.v is boolean or call.v != 1 -%}{%- set ns.bad = ns.bad + ['v'] -%}{%- endif -%}
+          {%- if call.tag is not string or not call.tag | regex_match(tag_re) -%}{%- set ns.bad = ns.bad + ['tag'] -%}{%- endif -%}
+          {%- if call.op == 'clear' -%}
+            {%- if keys != ['op', 'tag', 'v'] -%}{%- set ns.bad = ns.bad + ['keys'] -%}{%- endif -%}
+          {%- elif call.op == 'notify' -%}
+            {%- if keys != ['action_data', 'body', 'buttons', 'group', 'level', 'op', 'tag', 'title', 'url', 'v'] -%}{%- set ns.bad = ns.bad + ['keys'] -%}{%- endif -%}
+            {%- if call.title is not string or not call.title | regex_match(title_re) -%}{%- set ns.bad = ns.bad + ['title'] -%}{%- endif -%}
+            {%- if call.body is not string or not call.body | regex_match(body_re) -%}{%- set ns.bad = ns.bad + ['body'] -%}{%- endif -%}
+            {%- if call.level is not string or not call.level | regex_match(level_re) -%}{%- set ns.bad = ns.bad + ['level'] -%}{%- endif -%}
+            {%- if call.group is not string or not call.group | regex_match(group_re) -%}{%- set ns.bad = ns.bad + ['group'] -%}{%- endif -%}
+            {%- if call.url is not string or not call.url | regex_match(link_re) -%}{%- set ns.bad = ns.bad + ['url'] -%}{%- endif -%}
+            {%- if call.action_data is not mapping or (call.action_data | list) != ['tag'] or call.action_data.tag != call.tag -%}{%- set ns.bad = ns.bad + ['action_data'] -%}{%- endif -%}
+            {%- if call.buttons is string or call.buttons is mapping or call.buttons is not sequence or call.buttons | length > 4 -%}
+              {%- set ns.bad = ns.bad + ['buttons'] -%}
+            {%- else -%}
+              {%- for b in call.buttons -%}
+                {%- if b is not mapping or (b | list | sort) != ['auth', 'destructive', 'id', 'kind', 'placeholder', 'title', 'uri']
+                      or b.kind is not string or not b.kind | regex_match(kind_re)
+                      or b.title is not string or not b.title | regex_match(button_title_re)
+                      or b.auth is not boolean or b.destructive is not boolean
+                      or not (b.placeholder is none or (b.placeholder is string and b.placeholder | regex_match(placeholder_re)))
+                      or (b.kind == 'open' and not (b.id is none and b.uri is string and b.uri | regex_match(link_re)))
+                      or (b.kind != 'open' and not (b.uri is none and b.id is string and b.id | regex_match(button_id_re)
+                                                    and b.id.split(':')[1] == call.tag)) -%}
+                  {%- set ns.bad = ns.bad + ['button ' ~ loop.index] -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
+          {%- else -%}{%- set ns.bad = ns.bad + ['op'] -%}
+          {%- endif -%}
+        {%- endif -%}
+        {{ ns.bad }}
+    sequence:
+      - if:
+          - condition: template
+            value_template: "{{ problems | length > 0 }}"
+        then:
+          - action: rest_command.agent_inbox_report
+            continue_on_error: true
+            data:
+              kind: invalid_call
+              detail: "{{ 'refused: ' ~ (problems | join(', ')) }}"
+              tag: "{{ (call.tag if call is mapping and call.tag is string and call.tag | regex_match(tag_re) else none) | to_json }}"
+          - stop: Refused a call outside the inbox's patterns
+      - if:
+          - condition: template
+            value_template: "{{ call.op == 'clear' }}"
+        then:
+          # Each notify call's data is one rendered mapping, inside which a tag of sixteen digits stays a string.
+          - action: !secret agent_inbox_notify_action
+            data: "{{ {'message': 'clear_notification', 'data': {'tag': call.tag}} }}"
+          - stop: Cleared
+      - variables:
+          actions: >-
+            {%- set ns = namespace(list=[]) -%}
+            {%- for b in call.buttons -%}
+              {%- if b.kind == 'open' -%}
+                {%- set ns.list = ns.list + [{'action': 'URI', 'title': 'Open', 'uri': b.uri}] -%}
+              {%- elif b.kind == 'reply' -%}
+                {%- set ns.list = ns.list + [{'action': b.id, 'title': b.title, 'authenticationRequired': b.auth,
+                    'destructive': b.destructive, 'behavior': 'textInput', 'textInputButtonTitle': 'Send',
+                    'textInputPlaceholder': b.placeholder}] -%}
+              {%- else -%}
+                {%- set ns.list = ns.list + [{'action': b.id, 'title': b.title, 'authenticationRequired': b.auth,
+                    'destructive': b.destructive}] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.list }}
+          push:
+            interruption-level: "{{ call.level }}"
+            sound: "{{ 'none' if call.level == 'passive' else 'default' }}"
+      - if:
+          - condition: template
+            value_template: "{{ call.title | length > 0 }}"
+        then:
+          - action: !secret agent_inbox_notify_action
+            data: >-
+              {{ {'title': call.title, 'message': call.body,
+                  'data': {'push': push, 'tag': call.tag, 'group': call.group, 'url': call.url,
+                           'action_data': call.action_data, 'actions': actions}} }}
+        else:
+          - action: !secret agent_inbox_notify_action
+            data: >-
+              {{ {'message': call.body,
+                  'data': {'push': push, 'tag': call.tag, 'group': call.group, 'url': call.url,
+                           'action_data': call.action_data, 'actions': actions}} }}
+
+automation:
+  - id: agent_inbox_webhook
+    alias: Agent inbox notifications
+    mode: queued
+    max: 50
+    trace:
+      stored_traces: 0
+    triggers:
+      - trigger: webhook
+        webhook_id: !secret agent_inbox_webhook_id
+        allowed_methods:
+          - POST
+        local_only: true
+    actions:
+      - action: script.agent_inbox_notify
+        data:
+          call: "{{ trigger.json }}"
+
+  - id: agent_inbox_answer
+    alias: Agent inbox answers
+    mode: queued
+    max: 50
+    trace:
+      stored_traces: 0
+    variables:
+      answer_action_re: '^AINBOX:[0-9a-f]{16}:(?:[1-9][0-9]?|[A-Z]|reply|read|done):[A-Za-z0-9_-]{22}\Z'
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.action is string and trigger.event.data.action | regex_match(answer_action_re) }}"
+    actions:
+      - action: rest_command.agent_inbox_answer
+        data:
+          action: "{{ trigger.event.data.action | to_json }}"
+          reply_text: "{{ trigger.event.data.reply_text | default(none) | to_json }}"
+          action_data: "{{ trigger.event.data.action_data | default(none) | to_json }}"
+          user_id: "{{ trigger.event.context.user_id | to_json }}"
+          source_device_id: "{{ trigger.event.data.sourceDeviceID | default(none) | to_json }}"
+          source_device_name: "{{ trigger.event.data.sourceDeviceName | default(none) | to_json }}"
+        response_variable: result
+        continue_on_error: true
+      - variables:
+          status: "{{ result.status if result is defined and result is mapping and result.status is number else none }}"
+          notified: "{{ status is not none and result.content is mapping and result.content.notified is true }}"
+          # A reply that says notified: true needs no second notice, a 503 for paused writes included (C7.3's table).
+          fallback: >-
+            {%- if status is none or (status >= 500 and not notified) -%}Not sent: hera did not answer
+            {%- elif status >= 400 and not notified -%}Not sent: hera refused the answer
+            {%- endif -%}
+      - if:
+          - condition: template
+            value_template: "{{ fallback | length > 0 }}"
+        then:
+          - action: !secret agent_inbox_notify_action
+            data: >-
+              {{ {'message': fallback, 'data': {'tag': trigger.event.data.action.split(':')[1],
+                                                'push': {'interruption-level': 'passive', 'sound': 'none'}}} }}
+
+  - id: agent_inbox_notify_failures
+    alias: Agent inbox notify failures
+    mode: queued
+    max: 20
+    # The companion app's notify module, and the script's and the answer automation's own lines (a notify action
+    # that is gone fails there); README step 8 confirms the two names.
+    triggers:
+      - trigger: event
+        event_type: system_log_event
+        event_data:
+          name: homeassistant.components.mobile_app.notify
+      - trigger: event
+        event_type: system_log_event
+        event_data:
+          name: homeassistant.components.script.agent_inbox_notify
+      - trigger: event
+        event_type: system_log_event
+        event_data:
+          name: homeassistant.components.automation.agent_inbox_answers
+    actions:
+      - action: rest_command.agent_inbox_report
+        continue_on_error: true
+        data:
+          kind: >-
+            {{ 'rate_limited' if trigger.event.data.name == 'homeassistant.components.mobile_app.notify'
+                                 and trigger.event.data.level == 'WARNING' else 'notify_failed' }}
+          detail: "{{ (trigger.event.data.message | join(' '))[:300] }}"
+          tag: null
