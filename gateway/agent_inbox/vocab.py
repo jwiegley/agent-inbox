@@ -232,9 +232,9 @@ def already_answered_line(winner: dict, device_names: dict[str, str], tz: str, *
 
     `winner` has C3.1's shape. `{key}` is its `choice`, `{device}` the name `device_names` gives its `device_id`
     (else "another device") and `{hhmm}` the UTC time of its `at`, which only a steward's default prints. `{default}`
-    is `args["default"]`. A part that would need a value that is not there is left out: `: {key}` or ` ({key})` for a
-    choice that is unknown, and `: {default}` for a Positron item (`args["positron"]`, C11.0) or a default that is
-    not known."""
+    is `args["default"]`. Two parts are left out when they cannot be printed: `: {key}` or ` ({key})` when the choice
+    is unknown, and `: {default}` when the item is a Positron one (`args["positron"]`, C11.0) or its default is not
+    known."""
     by = winner["by"]
     template = _WINNER_LINES[by]
     choice = winner.get("choice")
@@ -255,7 +255,8 @@ def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None =
     """The status and the body of C0.6 for `err`, with `err.extra` beside `error`. `reason` is the code's line of
     REFUSALS filled from `err.args_`, which `args` repeats unchanged. A `device_pending` that awaits only an enrolled
     device's approval (C6.4) takes the line for that, and an `already_answered` with a `winner` takes the winner's
-    own line, naming a device by `device_names`."""
+    own line, naming a device by `device_names`. A code that REFUSALS lacks, or a line with a placeholder that has no
+    value, is a KeyError."""
     status, template = REFUSALS[err.code]
     args = err.args_
     if err.code == "device_pending" and tuple(args.get("awaiting") or ()) == ("device",):
