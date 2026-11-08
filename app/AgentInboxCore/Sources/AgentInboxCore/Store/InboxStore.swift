@@ -72,8 +72,8 @@ public final class InboxStore: AnswerJournal, Sendable {
     }
 
     /// The store kept in `directory`, as `inbox.sqlite`. It creates the directory when it is missing and has `protector`
-    /// protect it before SQLite creates any file there, so the database's files inherit the protection (§13.7). When the
-    /// protection cannot be set, it throws without opening or creating a database.
+    /// protect it before SQLite creates any file there, so the database and its write-ahead log are made under that
+    /// protection (§13.7). When the protection cannot be set, it throws without opening or creating a database.
     public static func open(at directory: URL, protector: any FileProtector) throws -> InboxStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try protector.protect(directory: directory)
