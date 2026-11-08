@@ -513,7 +513,7 @@ A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (
 
 - `next` is the seq of the last event returned, or `after` when none is. `head` is the highest seq at the time of the read.
 - `audit.records` holds at most 1,000 summaries after `audit_after`. The device checks each link by C4.5's formula from its stored hash, and checks each `answer_id` and `message_id` attributed to it against its own journal (§12.9). A break or a stranger raises the device's own alarm.
-- `audit.base` is `{"seq": <n>, "hash": "<64 hex>"}`, the last pruned record: `0` and 64 zeros before any prune. A device whose checkpoint's seq is below `base.seq` verifies from `base`.
+- `audit.base` is `{"seq": <n>, "hash": "<64 hex>"}`, the last pruned record: `0` and 64 zeros before any prune. A device verifies from its stored checkpoint whenever the checkpoint's seq is `base.seq` or more (the base never skips a record the device could check); a device whose checkpoint is `0` verifies from `base`; a device whose checkpoint is above `0` and below `base.seq` raises the alarm `chain:<seq>` with C11.8's line `The audit was pruned past this device's checkpoint at record {seq}.` and then verifies from `base` (amended 2026-11-08 after the app's Task 10 review).
 - `roster` lists every device, so the device can alarm on one it did not see approved (§13.3). `health` is C10.1.
 
 **`GET /v1/stream?after=<seq>`** returns `text/event-stream` while the app is in front:
@@ -1585,6 +1585,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `Stream clear · synced {time_s}`;
 - `End of stream · …`;
 - `Face ID changed: re-pair to approve or revoke devices`;
+- `The audit was pruned past this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4's base rule, added 2026-11-08);
 - `This build expires in {n} days` (`This build expires in 1 day` when one);
 - `Pairing failed: codes differ`;
 - `Confirm on hera: {code}`, with the code shown as `239 620`;
