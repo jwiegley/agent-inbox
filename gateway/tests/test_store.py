@@ -9,6 +9,28 @@ from agent_inbox.model import blank_item, blank_message, snapshot
 from agent_inbox.store import (append_event, due_returns, get_messages, items_by_ids, meta_set, open_items,
                                put_message, set_return_at, txn)
 
+
+@pytest.fixture(autouse=True)
+def stores_closed_after_each_test(monkeypatch):
+    """Close every store a test opens once the test ends, pass or fail. A connection left open is closed by the
+    garbage collector at no fixed time, and its ResourceWarning, under `-W error`, fails whichever test is running
+    then. The tests call `open_store` as written: for each test the name is bound to a wrapper that keeps what the
+    real one returns. A connection that `open_store` opens and does not return is never kept, so a leak of its own
+    still shows under `-W error`."""
+    opened = []
+    real = open_store
+
+    def open_and_keep(path):
+        db = real(path)
+        opened.append(db)
+        return db
+
+    monkeypatch.setitem(globals(), "open_store", open_and_keep)
+    yield
+    for db in opened:
+        db.close()
+
+
 KEY = bytes(range(32))
 T0 = 1794090000.0
 DAY = 86400.0
