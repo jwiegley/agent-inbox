@@ -1,0 +1,37 @@
+"""C0.5's identifiers, each compiled once and used with `fullmatch`.
+
+The patterns carry no anchors: `fullmatch` is what makes each one exact. They are written once, here;
+the logging rule takes them from this module and keeps no copy.
+"""
+import re
+
+# The pieces more than one line of C0.5 builds on.
+_SESSION = r"[0-9a-f]{1,32}-[0-9]{1,12}"
+_STEWARD = r"[a-z0-9][a-z0-9-]{0,40}-steward"
+_QID = r"[a-z0-9][a-z0-9-]{0,40}-[1-9][0-9]{0,5}"
+_UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+_DEVICE = r"[0-9a-f]{12}"
+
+ITEM_ID = re.compile("|".join((
+    r"qna:[0-9a-f]{12}",
+    rf"chat:{_SESSION}",
+    rf"stq:{_STEWARD}:{_QID}",
+    r"page:[0-9a-f]{32}",
+    rf"ask:{_UUID4}",
+    rf"menu:{_SESSION}",
+    r"pipe:[a-z][a-z0-9-]{0,47}:[1-9][0-9]{0,8}",
+)))
+SESSION_ID = re.compile(_SESSION)  # agent-deck's id, e.g. 48d63b54-1793914207
+STEWARD = re.compile(_STEWARD)  # the conductor's name, e.g. nix-steward
+QID = re.compile(_QID)  # a steward's question, e.g. nix-4
+UUID4 = re.compile(_UUID4)  # lowercase, version 4: answer, message, resend, hold and request ids
+DEVICE_ID = re.compile(_DEVICE)
+KEY_ID = re.compile(rf"{_DEVICE}\.(?:sig|roster)|pair:[A-Za-z0-9_-]{{87}}")
+NONCE = re.compile(r"[A-Za-z0-9_-]{22}")  # 128 random bits, base64url without padding
+TAG = re.compile(r"[0-9a-f]{16}")  # a notification group may also be the literal "health"
+DECISION = re.compile(r"D-[1-9][0-9]{0,5}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+OPTION_KEY = re.compile(r"[1-9][0-9]?|[A-Z]")  # a router card's number, or a steward's letter
+
+# The twelve lines of C0.5, in its order.
+PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, QID, UUID4, DEVICE_ID, KEY_ID, NONCE, TAG, DECISION, COMMIT, OPTION_KEY)

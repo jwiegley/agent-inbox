@@ -1,0 +1,13 @@
+[project]
+name = "agent-inbox-gateway"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["aiohttp", "cryptography"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "hera: needs tmux and the conductor venv on hera",
+    "needs_r1r2: needs R1 and R2 in the approved router copy",
+]

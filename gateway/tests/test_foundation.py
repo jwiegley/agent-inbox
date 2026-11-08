@@ -1,0 +1,328 @@
+import asyncio, dataclasses, hashlib, json, logging, os, re, runpy, stat, subprocess, sys, time, types
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+import pytest
+from agent_inbox import cli, ids
+from agent_inbox.config import load_config, ensure_state_dir, load_tag_key
+from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, local_hhmm, local_hhmmss, utc_hhmm
+from agent_inbox.logrule import setup_logging, log_event, safe_value
+from agent_inbox.cli import main
+from tests.helpers import run
+
+GATEWAY = Path(__file__).resolve().parents[1]
+
+def write_toml(d, text='lan = "192.168.1.20"\nwg = "10.6.0.1"\n'):
+    (d / "gateway.toml").write_text(text)
+
+def plain(text):
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)  # Python 3.14's argparse colours help when FORCE_COLOR is set
+
+@pytest.fixture(autouse=True)
+def pristine_logging():
+    yield
+    logger = logging.getLogger("agent_inbox")
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        handler.close()
+    logger.setLevel(logging.NOTSET)
+    logger.propagate = True
+    logging.getLogger("aiohttp.access").disabled = False
+
+def test_config_values_and_paths(tmp_path):
+    write_toml(tmp_path)
+    cfg = load_config("prod", state_dir=tmp_path)
+    assert (cfg.port, cfg.lan, cfg.wg, cfg.tz, cfg.name, cfg.factor) == (
+        7443, "192.168.1.20", "10.6.0.1", "America/Los_Angeles", "hera", "localauth")
+    assert cfg.store_path == tmp_path / "inbox.sqlite3"
+    assert cfg.kill_switch_path == tmp_path / "WRITES-DISABLED"
+    assert cfg.conductor_dir == Path.home() / ".local/share/agent-deck/conductor"
+    assert cfg.conductor_python == cfg.conductor_dir / "venv/bin/python3"
+    assert cfg.positron_hosts == ()
+    dev = load_config("dev", state_dir=tmp_path)
+    assert (dev.env, dev.port, dev.factor) == ("dev", 7444, "none")
+
+@pytest.mark.parametrize("lan,wg", [("0.0.0.0", "10.6.0.1"), ("192.168.1.20", "fe80::1"), ("hera", "10.6.0.1")])
+def test_config_refuses_anything_but_two_unicast_ipv4(tmp_path, lan, wg):
+    write_toml(tmp_path, f'lan = "{lan}"\nwg = "{wg}"\n')
+    with pytest.raises(ValueError):
+        load_config("prod", state_dir=tmp_path)
+
+def test_state_dir_mode_and_dev_tag_key(tmp_path):
+    d = tmp_path / "s"; d.mkdir(mode=0o755); write_toml(d)
+    cfg = load_config("dev", state_dir=d)
+    ensure_state_dir(cfg)
+    assert stat.S_IMODE(d.stat().st_mode) == 0o700
+    key = load_tag_key(cfg)
+    assert len(key) == 32 and load_tag_key(cfg) == key
+    assert stat.S_IMODE((d / "tag.key").stat().st_mode) == 0o600
+
+def test_prod_tag_key_reads_the_keychain_once(tmp_path):
+    write_toml(tmp_path)
+    calls = []
+    def fake_run(argv, **kw):
+        calls.append(argv)
+        class R: returncode = 0; stdout = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\n"
+        return R()
+    assert load_tag_key(load_config("prod", state_dir=tmp_path), run=fake_run) == bytes(range(32))
+    assert calls == [["/usr/bin/security", "find-generic-password", "-s", "agent-inbox-tag-key", "-w"]]
+
+def test_timestamps_and_local_lines():
+    assert ts(1794090005.123) == "2026-11-07T22:20:05.123Z"
+    assert parse_ts("2026-11-07T22:20:05.123Z") == 1794090005.123
+    assert local_hhmm(1794090005.0, "America/Los_Angeles") == "14:20"
+    assert utc_hhmm(1794090005.0) == "22:20"
+
+def test_log_event_keeps_ids_and_hashes_everything_else(tmp_path):
+    setup_logging(tmp_path / "gateway.log")
+    log_event("answer.accepted", item="qna:2b3b5c56de32", device="7c1e2b9a40d3",
+              state="held", count=3, text="Push the fix?")
+    raw = (tmp_path / "gateway.log").read_text()
+    line = json.loads(raw.splitlines()[-1])
+    assert (line["event"], line["item"], line["device"], line["state"], line["count"]) == (
+        "answer.accepted", "qna:2b3b5c56de32", "7c1e2b9a40d3", "held", 3)
+    assert line["text"] == {"len": 13, "sha256": hashlib.sha256(b"Push the fix?").hexdigest()}
+    assert "Push" not in raw
+
+def test_cli_help_exits_zero():
+    with pytest.raises(SystemExit) as exc:
+        main(["--help"])
+    assert exc.value.code == 0
+
+# Beyond the brief's nine: the rules that later tasks lean on.
+
+def test_default_state_directories_and_derived_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for env, leaf in (("prod", "agent-inbox"), ("dev", "agent-inbox-dev")):
+        d = tmp_path / ".local/share" / leaf
+        d.mkdir(parents=True); write_toml(d)
+        cfg = load_config(env)
+        assert cfg.state_dir == d
+        assert (cfg.tls_dir, cfg.router_copy_dir, cfg.refresh_dir, cfg.builds_dir, cfg.bin_dir, cfg.log_path) == (
+            d / "tls", d / "router", d / "refresh", d / "builds", d / "bin", d / "gateway.log")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        cfg.port = 1
+
+def test_optional_keys_and_their_defaults(tmp_path):
+    write_toml(tmp_path)
+    plain = load_config("prod", state_dir=tmp_path)
+    assert (plain.app_repo, plain.agent_deck, plain.tmux_tmpdir, plain.remote_delivery_proven) == (
+        Path("/Users/johnw/src/sys/agent-inbox"), "agent-deck", None, False)
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera-test"\nport = 8443\ntz = "UTC"\n'
+                         'positron_hosts = ["andoria-08", "andoria-t2"]\nconductor_dir = "~/conductor"\n'
+                         'app_repo = "/srv/agent-inbox"\nagent_deck = "/opt/bin/agent-deck"\nremote_delivery_proven = true\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    assert (cfg.name, cfg.port, cfg.tz, cfg.positron_hosts) == ("hera-test", 8443, "UTC", ("andoria-08", "andoria-t2"))
+    assert cfg.conductor_dir == Path.home() / "conductor"
+    assert cfg.conductor_python == cfg.conductor_dir / "venv/bin/python3"
+    assert (cfg.app_repo, cfg.agent_deck, cfg.remote_delivery_proven) == (
+        Path("/srv/agent-inbox"), "/opt/bin/agent-deck", True)
+
+@pytest.mark.parametrize("line", ['positron_hosts = "andoria-08"', 'positron_hosts = [1]', 'remote_delivery_proven = "false"',
+                                  'port = "7443"', 'port = true', 'port = 70000', 'name = 7', 'tz = false'])
+def test_config_refuses_values_of_the_wrong_type(tmp_path, line):
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n' + line + "\n")
+    with pytest.raises(ValueError):
+        load_config("prod", state_dir=tmp_path)
+
+@pytest.mark.parametrize("text", ['lan = "192.168.1.20"\n', 'wg = "10.6.0.1"\n', 'lan = 7\nwg = "10.6.0.1"\n',
+                                  'lan = "224.0.0.1"\nwg = "10.6.0.1"\n', 'lan = "192.168.1.20"\nwg = "224.0.0.251"\n',
+                                  'lan = "192.168.1.20"\nwg = "0.0.0.0"\n'])
+def test_config_needs_two_unicast_addresses_that_are_named(tmp_path, text):
+    write_toml(tmp_path, text)
+    with pytest.raises(ValueError):
+        load_config("prod", state_dir=tmp_path)
+
+def test_config_refuses_an_unknown_environment(tmp_path):
+    write_toml(tmp_path)
+    with pytest.raises(ValueError):
+        load_config("staging", state_dir=tmp_path)
+
+def test_factor_is_none_in_development_and_never_none_in_production(tmp_path):
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "yubikey"\n')
+    assert load_config("prod", state_dir=tmp_path).factor == "yubikey"
+    assert load_config("dev", state_dir=tmp_path).factor == "none"
+    for refused in ("none", "touchid"):
+        write_toml(tmp_path, f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor = "{refused}"\n')
+        with pytest.raises(ValueError):
+            load_config("prod", state_dir=tmp_path)
+        assert load_config("dev", state_dir=tmp_path).factor == "none"
+
+@pytest.mark.parametrize("returncode,stdout", [(44, "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\n"), (0, "\n"),
+                                               (0, "AAEC\n"), (0, "not base64 at all!\n")])
+def test_prod_tag_key_refuses_a_failed_read_or_a_key_that_is_not_32_bytes(tmp_path, returncode, stdout):
+    write_toml(tmp_path)
+    fake_run = lambda argv, **kw: types.SimpleNamespace(returncode=returncode, stdout=stdout)
+    with pytest.raises(RuntimeError) as exc:
+        load_tag_key(load_config("prod", state_dir=tmp_path), run=fake_run)
+    assert not stdout.strip() or stdout.strip() not in str(exc.value)
+
+def test_prod_tag_key_gives_up_when_the_keychain_never_answers(tmp_path):
+    write_toml(tmp_path)
+    def hung(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    with pytest.raises(RuntimeError):
+        load_tag_key(load_config("prod", state_dir=tmp_path), run=hung)
+
+def test_dev_tag_key_that_is_not_32_bytes_is_refused(tmp_path):
+    write_toml(tmp_path)
+    (tmp_path / "tag.key").write_bytes(b"short")
+    with pytest.raises(RuntimeError):
+        load_tag_key(load_config("dev", state_dir=tmp_path))
+
+def test_timestamps_round_to_milliseconds_and_parse_strictly():
+    assert ts(0) == "1970-01-01T00:00:00.000Z"
+    assert ts(1794090005.0) == "2026-11-07T22:20:05.000Z"
+    assert ts(1794090005.9996) == "2026-11-07T22:20:06.000Z"
+    assert parse_ts(ts(1794090005.123)) == 1794090005.123
+    for bad in ("2026-11-07T22:20:05Z", "2026-11-07T22:20:05.1234Z", "2026-11-07 22:20:05.123Z",
+                "2026-11-07T22:20:05.123+00:00", "2026-1-7T22:20:05.123Z", "",
+                "2026-11-07T22:20:05.\u0661\u0662\u0663Z", "\u0662\u0660\u0662\u0666-11-07T22:20:05.123Z"):
+        with pytest.raises(ValueError):
+            parse_ts(bad)
+
+def test_local_lines_follow_the_zones_rules():
+    assert local_hhmmss(1794090005.0, "America/Los_Angeles") == "14:20:05"
+    assert local_hhmm(1782907200.0, "America/Los_Angeles") == "05:00"
+    assert local_hhmm(1794090005.0, "UTC") == "22:20"
+
+def test_fake_clock_stands_where_the_clock_does():
+    clock = FakeClock(10.0)
+    assert isinstance(clock, Clock) and clock.now() == 10.0
+    clock.advance(2.5)
+    assert clock.now() == 12.5
+    assert abs(Clock().now() - time.time()) < 5
+
+IDENTIFIERS = {
+    "ITEM_ID": (["qna:2b3b5c56de32", "chat:48d63b54-1793914207", "stq:nix-steward:nix-4", "page:" + "a" * 32,
+                 "ask:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "menu:48d63b54-1793914207", "pipe:host-clio:2"],
+                ["qna:2B3B5C56DE32", "qna:2b3b5c56de3", "chat:48d63b54", "stq:nix-4", "page:" + "a" * 31,
+                 "ask:0f8e5a52-3c1d-1b8e-9a77-5d2c8e1f6b10", "pipe:Host:1", "pipe:host-clio:0", "qna:2b3b5c56de32\n"]),
+    "SESSION_ID": (["48d63b54-1793914207", "a-1"], ["48d63b54", "48D63B54-1793914207", "-1"]),
+    "STEWARD": (["nix-steward", "a-steward"], ["steward", "-steward", "Nix-steward", "nix-steward-"]),
+    "QID": (["nix-4", "ares-1"], ["nix-0", "nix", "nix-1234567", "Nix-4"]),
+    "UUID4": (["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"], ["0F8E5A52-3C1D-4B8E-9A77-5D2C8E1F6B10",
+              "0f8e5a52-3c1d-1b8e-9a77-5d2c8e1f6b10", "0f8e5a52-3c1d-4b8e-7a77-5d2c8e1f6b10"]),
+    "DEVICE_ID": (["7c1e2b9a40d3"], ["7c1e2b9a40d", "7C1E2B9A40D3", "7c1e2b9a40d3a"]),
+    "KEY_ID": (["7c1e2b9a40d3.sig", "7c1e2b9a40d3.roster", "pair:" + "A" * 87],
+               ["7c1e2b9a40d3", "7c1e2b9a40d3.other", "pair:" + "A" * 86]),
+    "NONCE": (["IQ1fYFGJ1gIYLRsnaQhxhg"], ["IQ1fYFGJ1gIYLRsnaQhxh", "IQ1fYFGJ1gIYLRsnaQhxhgA", "IQ1fYFGJ1gIYLRsnaQhxh="]),
+    "TAG": (["2805c8d5d9dfcc11"], ["2805C8D5D9DFCC11", "2805c8d5d9dfcc1"]),
+    "DECISION": (["D-1", "D-123456"], ["D-0", "D-1234567", "d-1"]),
+    "COMMIT": (["a" * 40], ["a" * 39, "A" * 40]),
+    "OPTION_KEY": (["1", "9", "12", "A", "Z"], ["0", "100", "a", "AB", "01"]),
+}
+
+def test_ids_has_the_twelve_c05_lines_in_order():
+    assert len(IDENTIFIERS) == 12
+    assert [getattr(ids, name) for name in IDENTIFIERS] == list(ids.PATTERNS)
+
+@pytest.mark.parametrize("name", IDENTIFIERS)
+def test_identifier_patterns_follow_c05(name):
+    valid, invalid = IDENTIFIERS[name]
+    pattern = getattr(ids, name)
+    assert [v for v in valid if not pattern.fullmatch(v)] == []
+    assert [v for v in invalid if pattern.fullmatch(v)] == []
+
+@pytest.mark.parametrize("value", [None, True, False, 0, 3, -7, "qna:2b3b5c56de32", "chat:48d63b54-1793914207",
+    "stq:nix-steward:nix-4", "pipe:host-clio:2", "48d63b54-1793914207", "7c1e2b9a40d3", "7c1e2b9a40d3.sig",
+    "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "2805c8d5d9dfcc11", "a" * 40, "D-12", "A", "12",
+    "held", "answer.accepted", "router-drift", "z" * 40], ids=repr)
+def test_safe_value_passes_ids_codes_and_counts(value):
+    assert safe_value(value)
+
+@pytest.mark.parametrize("value", ["Push the fix?", "Held", "", "z" * 41, "1.5", "held\n", "qna:2b3b5c56de32\n",
+    "qna:2B3B5C56DE32", "/Users/johnw/x", 1.5, b"abc", ["held"], {"a": 1},
+    "IQ1fYFGJ1gIYLRsnaQhxhg"], ids=repr)  # the last is nonce-shaped: C7.5, nonces never appear in a log
+def test_safe_value_refuses_everything_else(value):
+    assert not safe_value(value)
+
+def test_log_event_hashes_bytes_and_text_it_cannot_encode(tmp_path):
+    setup_logging(tmp_path / "gateway.log")
+    log_event("run.done", out=b"abc", err="bad \udc80 byte", words="na\u00efve \U0001d538", code=0)
+    line = json.loads((tmp_path / "gateway.log").read_text())
+    assert line["out"] == {"len": 3, "sha256": hashlib.sha256(b"abc").hexdigest()}
+    assert line["err"]["len"] == 10 and len(line["err"]["sha256"]) == 64 and line["code"] == 0
+    assert line["words"] == {"len": 7, "sha256": hashlib.sha256("na\u00efve \U0001d538".encode()).hexdigest()}
+
+def test_log_event_keeps_its_own_time_and_holds_the_event_name_to_the_rule(tmp_path):
+    setup_logging(tmp_path / "gateway.log")
+    log_event("answer.accepted", at="2000-01-01T00:00:00.000Z")
+    log_event("Push the fix?")
+    first, second = [json.loads(line) for line in (tmp_path / "gateway.log").read_text().splitlines()]
+    assert first["event"] == "answer.accepted" and abs(parse_ts(first["at"]) - time.time()) < 5
+    assert second["event"] == {"len": 13, "sha256": hashlib.sha256(b"Push the fix?").hexdigest()}
+
+def test_setup_logging_leaves_one_handler_and_silences_aiohttp_access(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    first, second = tmp_path / "a.log", tmp_path / "b.log"
+    setup_logging(first); setup_logging(second)
+    logger = logging.getLogger("agent_inbox")
+    assert len(logger.handlers) == 1 and isinstance(logger.handlers[0], RotatingFileHandler)
+    assert (logger.handlers[0].maxBytes, logger.handlers[0].backupCount) == (10 * 1024 * 1024, 5)
+    assert logging.getLogger("aiohttp.access").disabled
+    log_event("check.done")
+    assert first.read_text() == "" and json.loads(second.read_text())["event"] == "check.done"
+    assert caplog.records == []
+
+def test_a_failed_setup_leaves_the_log_where_it_was(tmp_path):
+    setup_logging(tmp_path / "gateway.log")
+    with pytest.raises(OSError):
+        setup_logging(tmp_path / "no-such-directory" / "gateway.log")
+    log_event("check.done")
+    assert json.loads((tmp_path / "gateway.log").read_text())["event"] == "check.done"
+
+def test_commands_register_nest_and_receive_the_config(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "COMMANDS", {})
+    write_toml(tmp_path)
+    seen = []
+
+    @cli.command("shout", "say a word", (("word",), {}), (("--twice",), {"action": "store_true"}))
+    def shout(args, cfg):
+        seen.append((args.word, args.twice, cfg.env, cfg.port, args.state_dir))
+        return 3
+
+    @cli.command("fleet up", "bring the fleet up")
+    def up(args, cfg):
+        return 0
+
+    @cli.command("fleet down", "take the fleet down")
+    def down(args, cfg):
+        return 4
+
+    base = ["--env", "dev", "--state-dir", str(tmp_path)]
+    assert main(base + ["shout", "hello", "--twice"]) == 3
+    assert seen == [("hello", True, "dev", 7444, tmp_path)]
+    assert main(["--state-dir", str(tmp_path), "shout", "hi"]) == 3
+    assert seen[-1] == ("hi", False, "prod", 7443, tmp_path)
+    assert (main(base + ["fleet", "up"]), main(base + ["fleet", "down"])) == (0, 4)
+    for incomplete in (["fleet"], [], ["unknown"]):
+        with pytest.raises(SystemExit) as exc:
+            main(base + incomplete)
+        assert exc.value.code == 2
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    listing = plain(capsys.readouterr().out)
+    assert "say a word" in listing and "fleet" in listing and "--env {prod,dev}" in listing and "--state-dir PATH" in listing
+
+def test_the_main_module_exits_with_the_commands_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "COMMANDS", {})
+    write_toml(tmp_path)
+    cli.command("probe", "a probe")(lambda args, cfg: 3)
+    monkeypatch.setattr(sys, "argv", ["agent-inbox", "--env", "dev", "--state-dir", str(tmp_path), "probe"])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("agent_inbox", run_name="__main__")
+    assert exc.value.code == 3
+
+def test_run_drives_a_coroutine_to_its_result():
+    async def answer():
+        await asyncio.sleep(0)
+        return 42
+    assert run(answer()) == 42
+
+@pytest.mark.skipif(not (GATEWAY / ".venv/bin/python").exists(), reason="the wrapper runs the venv's interpreter")
+def test_wrapper_runs_the_cli_from_any_directory(tmp_path):
+    wrapper = GATEWAY / "bin" / "agent-inbox"
+    assert os.access(wrapper, os.X_OK)
+    done = subprocess.run([str(wrapper), "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and plain(done.stdout).startswith("usage: agent-inbox")
