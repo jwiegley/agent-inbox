@@ -80,7 +80,7 @@ import AgentInboxFixtures
         let cases: [(Date, String)] = [
             (t0, "Live · synced 0 s ago"), (t0 - 4, "Live · synced 4 s ago"), (t0 - 4.999, "Live · synced 4 s ago"),
             (t0 - 125, "Live · synced 125 s ago"),           // seconds, whatever the number
-            (t0 + 30, "Live · synced 0 s ago"),              // hera's clock ahead of the device's
+            (t0 + 30, "Live · synced 0 s ago"),              // the device's clock set back since it last heard hera
         ]
         for (heard, line) in cases {
             #expect(segments(.live(lastHeard: heard)) == [line], "\(line)")
