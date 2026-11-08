@@ -10,7 +10,8 @@ import Security
 public final class PinnedTransport: HTTPTransport {
     private let lan: HostPort
     private let wg: HostPort
-    private let session: URLSession
+    /// The one session every request goes through; internal, so that a test can read its configuration.
+    let session: URLSession
 
     /// How long a stream may go without a byte before it counts as lost: four of the gateway's 15-second keepalives (C2.4).
     static let streamIdleTimeout = Duration.seconds(60)
