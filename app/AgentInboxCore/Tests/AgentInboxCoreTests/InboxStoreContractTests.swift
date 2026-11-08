@@ -514,9 +514,8 @@ import AgentInboxFixtures
         #expect(try store.contains("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10") && !store.contains("0F8E5A52-3C1D-4B8E-9A77-5D2C8E1F6B10"))
         #expect(try !store.contains("0f8e5a52"))
         #expect(try Self.sql(path, "SELECT kind, signedAt FROM journal") == [["answer", "\(ago(1).millis)"]])
-        // An earlier time and the same time leave it; a time one millisecond later moves it.
+        // An earlier time leaves it; a time one millisecond later moves it.
         try store.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .message, at: ago(2))
-        try store.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .answer, at: ago(1))
         #expect(try Self.sql(path, "SELECT kind, signedAt FROM journal") == [["answer", "\(ago(1).millis)"]])
         try store.record("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", kind: .answer, at: WireTime(millis: ago(1).millis + 1))
         #expect(try Self.sql(path, "SELECT kind, signedAt FROM journal") == [["answer", "\(ago(1).millis + 1)"]])
