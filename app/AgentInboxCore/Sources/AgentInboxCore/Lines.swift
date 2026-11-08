@@ -49,6 +49,11 @@ public enum Lines {
         "\(n) new blocking ↑"
     }
 
+    // MARK: The Face ID prompt (§13.3)
+
+    /// The reason the Face ID prompt gives each time the `roster` key signs (C4.4).
+    public static let approveRosterChange = "Approve this roster change"
+
     // MARK: Clock times (C11.0)
 
     /// `HH:mm`, 24-hour, in `timeZone`, whatever the device's locale and clock setting.
