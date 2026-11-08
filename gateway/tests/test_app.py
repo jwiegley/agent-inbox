@@ -402,9 +402,9 @@ def test_approval_takes_only_a_device_that_awaits_it(tmp_path, store):
     run(go())
 
 # The coordinator's ruling on Task 12 (P1): the record of each roster call keeps the key id that signed it and its
-# three signature headers whole, as received, so that the call can be verified again off hera (design §12.9). A call
-# that its handler refuses is recorded too, with its verdict and the refusal's code; a refusal before authentication
-# is not.
+# three signature headers whole, as received, so that the call can be verified again off hera, and names its verdict
+# (design §12.9): `accepted` in the record of the change, and `refused`, with the refusal's code, in the record of a
+# call that its handler refuses. A refusal before authentication is not recorded.
 
 def newest_record(db):
     (body,) = db.execute("SELECT body FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
@@ -421,7 +421,7 @@ async def post_signed(c, path, body, keyid, scalar):
     return r, {"keyid": keyid, "signature": headers["Signature"], "signature_input": headers["Signature-Input"],
                "content_digest": headers["Content-Digest"]}
 
-def test_the_record_of_each_roster_call_keeps_its_signature_whole_and_a_refused_ones_its_verdict(tmp_path, store):
+def test_the_record_of_each_roster_call_keeps_its_signature_whole_and_names_its_verdict(tmp_path, store):
     ctx = make_ctx(tmp_path, store)
     first = enrol(ctx)  # records 1 and 2
     async def go():
@@ -432,19 +432,21 @@ def test_the_record_of_each_roster_call_keeps_its_signature_whole_and_a_refused_
             assert (r.status, newest_record(store)) == (202, {
                 "op": "pair-begin", "at": SINCE, "seq": 3, "device_id": second, "rekey": None, "platform": "ipados",
                 "key_storage": "secure-enclave", "sig_key_sha256": sha256_hex(point_of(4)),
-                "roster_key_sha256": sha256_hex(point_of(5)), **sig})
+                "roster_key_sha256": sha256_hex(point_of(5)), "verdict": "accepted", **sig})
             confirm_pairing(ctx.db, second, NOW)  # record 4
             r, sig = await post_signed(c, f"/v1/devices/{second}/approve", b"{}", first + ".roster", 2)
             assert (r.status, newest_record(store)) == (200, {
-                "op": "device-approve", "at": SINCE, "seq": 5, "device_id": second, "by": "device:" + first, **sig})
+                "op": "device-approve", "at": SINCE, "seq": 5, "device_id": second, "by": "device:" + first,
+                "verdict": "accepted", **sig})
             r, sig = await post_signed(c, f"/v1/devices/{second}/revoke", b'{"confirmed": true}', first + ".roster", 2)
             assert (r.status, newest_record(store)) == (200, {
-                "op": "device-revoke", "at": SINCE, "seq": 6, "device_id": second, "by": "device:" + first, **sig})
+                "op": "device-revoke", "at": SINCE, "seq": 6, "device_id": second, "by": "device:" + first,
+                "verdict": "accepted", **sig})
             for t in range(3):
                 ctx.switches.note_roster_failure(NOW + t)  # record 7, the trip
             r, sig = await post_signed(c, "/v1/breaker/reset", b"{}", first + ".roster", 2)
             assert (r.status, newest_record(store)) == (200, {
-                "op": "breaker", "at": SINCE, "seq": 8, "tripped": False, "by": first, **sig})
+                "op": "breaker", "at": SINCE, "seq": 8, "tripped": False, "by": first, "verdict": "accepted", **sig})
             r, sig = await post_signed(c, f"/v1/devices/{first}/approve", b"{}", first + ".roster", 2)  # active
             assert (r.status, newest_record(store)) == (409, {
                 "op": "device-approve", "at": SINCE, "seq": 9, "device_id": first, "by": "device:" + first,

@@ -2,10 +2,11 @@
 revocation of another device, and the breaker's reset. The last three take the signing device's roster key, a fresh
 Face ID (CC-26), which the authentication middleware has checked before any of these handlers runs.
 
-The audit record of each call keeps the request's signature (design §12.9; the coordinator's ruling on Task 12):
-the record of the change it makes, and the record of a refusal by its handler, which names the call, its verdict
-`refused` and the refusal's code, when an enrolled device signed the call (`_refusal_recorded`). The middleware's
-refusals come before any handler and write no record."""
+The audit record of each call keeps the request's signature and names its verdict (design §12.9; the coordinator's
+ruling on Task 12): the record of the change it makes, under the change's op with the verdict `accepted`, and the
+record of a refusal by its handler, under the same op with the verdict `refused` and the refusal's code, when an
+enrolled device signed the call (`_refusal_recorded`). The middleware's refusals come before any handler and write
+no record."""
 from collections.abc import Iterator
 from contextlib import contextmanager
 

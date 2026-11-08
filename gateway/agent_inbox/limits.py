@@ -158,17 +158,18 @@ class Switches:
     def reset_breaker(self, now: float, *, by: str, request_sig: dict | None = None) -> dict:
         """Clear the tripped breaker, as an enrolled device does with its `roster` key (C3.6), and return it as it
         then is. `by` is who cleared it, which its record names: the device's id, or `terminal`; any other is a
-        ValueError (the coordinator's ruling on Task 11). The record keeps `request_sig`, the signature of a device's
-        request (`audit_body`). The counts behind it start again, so the operations that tripped it do not trip it at
-        once again. A breaker that is not tripped is `breaker_not_tripped`. The kill switch is never touched here: no
-        device clears it (§13.10)."""
+        ValueError (the coordinator's ruling on Task 11). The record names its verdict, `accepted`, and keeps
+        `request_sig`, the signature of a device's request (`audit_body`). The counts behind it start again, so the
+        operations that tripped it do not trip it at once again. A breaker that is not tripped is
+        `breaker_not_tripped`. The kill switch is never touched here: no device clears it (§13.10)."""
         if by != "terminal" and not ids.DEVICE_ID.fullmatch(by):
             raise ValueError(f"a breaker is reset by the terminal or by a device's id, not {by!r}")
         with txn(self.db):
             if not self.breaker()["tripped"]:
                 raise GatewayError("breaker_not_tripped")
             meta_set(self.db, "breaker", _json(UNTRIPPED))
-            append_audit(self.db, audit_body("breaker", now, request_sig=request_sig, tripped=False, by=by), now)
+            append_audit(self.db, audit_body("breaker", now, request_sig=request_sig, tripped=False, by=by,
+                                             verdict="accepted"), now)
         for latest in (self._minute, self._hour, self._roster, self._digest):
             latest.clear()
         return self.breaker()
@@ -214,10 +215,10 @@ class Switches:
         return now < self._target_until.get(session_id, now)
 
     def _trip(self, cause: str, now: float) -> None:
-        """Trip the breaker for `cause`: `meta.breaker` and its audit record in one transaction, then `on_trip`. A
-        breaker tripped already keeps the time and the cause of its trip, and nothing is written or told. Called
-        while the caller holds a transaction open, the trip joins it and commits only with it, though `on_trip` is
-        told at once."""
+        """Trip the breaker for `cause`: `meta.breaker` and its audit record in one transaction, then `on_trip`. The
+        record names no verdict, since no request asked for the trip. A breaker tripped already keeps the time and the
+        cause of its trip, and nothing is written or told. Called while the caller holds a transaction open, the trip
+        joins it and commits only with it, though `on_trip` is told at once."""
         with txn(self.db):
             if self.breaker()["tripped"]:
                 return

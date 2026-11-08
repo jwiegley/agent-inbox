@@ -271,24 +271,28 @@ def test_on_trip_is_told_once_the_trip_is_committed(tmp_path, store):
 
 
 def test_a_trip_and_a_reset_are_audited(tmp_path, store):
+    # The coordinator's ruling on Task 12 (P1): the reset, a roster call, names its verdict, `accepted`. The trip is
+    # the gateway's own change, which no request asked for, and names none.
     s, _ = make(tmp_path, store)
     for t in (T0, T0 + 300, T0 + 599):
         s.note_digest_mismatch(t)
     s.reset_breaker(T0 + 700, by=BY)
     assert audit_bodies(store) == [{"op": "breaker", "at": ts(T0 + 599), "tripped": True, "cause": "digest", "seq": 1},
-                                   {"op": "breaker", "at": ts(T0 + 700), "tripped": False, "by": BY, "seq": 2}]
+                                   {"op": "breaker", "at": ts(T0 + 700), "tripped": False, "by": BY,
+                                    "verdict": "accepted", "seq": 2}]
     assert verify_chain(store) == (True, None, 2)
 
 
 def test_a_resets_record_names_the_device_that_cleared_the_breaker_or_the_terminal(tmp_path, store):
-    # The coordinator's ruling on Task 11 (switches' records): the reset's record names who cleared the breaker.
+    # The coordinator's ruling on Task 11 (switches' records): the reset's record names who cleared the breaker; and,
+    # by the ruling on Task 12 (P1), its verdict, `accepted`, the terminal's reset included.
     s, _ = make(tmp_path, store)
     trip_by_roster(s)
     s.reset_breaker(T0 + 3, by="7c1e2b9a40d3")
     trip_by_roster(s, T0 + 4)
     s.reset_breaker(T0 + 7, by="terminal")
-    assert [(body["at"], body.get("by")) for body in audit_bodies(store) if body["tripped"] is False] == [
-        (ts(T0 + 3), "7c1e2b9a40d3"), (ts(T0 + 7), "terminal")]
+    assert [(body["at"], body["by"], body["verdict"]) for body in audit_bodies(store) if body["tripped"] is False] == [
+        (ts(T0 + 3), "7c1e2b9a40d3", "accepted"), (ts(T0 + 7), "terminal", "accepted")]
     trip_by_roster(s, T0 + 8)
     written = audit_bodies(store)
     for by in ("device:7c1e2b9a40d3", "7C1E2B9A40D3", "7c1e2b9a40d", "Terminal", ""):  # neither a device's id nor it

@@ -236,18 +236,21 @@ def test_each_change_is_one_roster_event_then_one_audit_record(tmp_path):
     assert [(op, device) for op, device, _ in records] == [
         ("pair-begin", first), ("pair-confirm", first), ("pair-begin", second), ("pair-confirm", second),
         ("device-approve", second), ("device-revoke", first)]
+    # The coordinator's ruling on Task 12 (P1): the record of a roster call's change names its verdict, `accepted`,
+    # with the request's signature or without it. The terminal's confirmation is no roster call, and names none.
     assert records[0][2] == {"op": "pair-begin", "at": "2026-11-07T22:20:00.000Z", "seq": 1, "device_id": first,
                              "keyid": "pair:" + SIG, "rekey": None, "platform": "ios", "key_storage": "secure-enclave",
-                             "sig_key_sha256": sha(point_of(1)), "roster_key_sha256": sha(point_of(2))}
+                             "sig_key_sha256": sha(point_of(1)), "roster_key_sha256": sha(point_of(2)),
+                             "verdict": "accepted"}
     assert [body for _, _, body in records[1:2] + records[3:]] == [
         {"op": "pair-confirm", "at": "2026-11-07T22:20:01.000Z", "seq": 2, "device_id": first, "by": "terminal",
          "state": "active"},
         {"op": "pair-confirm", "at": "2026-11-07T22:20:03.000Z", "seq": 4, "device_id": second, "by": "terminal",
          "state": "pending"},
         {"op": "device-approve", "at": "2026-11-07T22:20:04.000Z", "seq": 5, "device_id": second,
-         "by": "device:" + first},
+         "by": "device:" + first, "verdict": "accepted"},
         {"op": "device-revoke", "at": "2026-11-07T22:20:05.000Z", "seq": 6, "device_id": first,
-         "by": "device:" + second}]
+         "by": "device:" + second, "verdict": "accepted"}]
     assert verify_chain(db) == (True, None, 6)
 
 
@@ -849,9 +852,12 @@ def test_revoke_at_hera_takes_no_factor(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "factor_for", lambda cfg: pytest.fail("revoke asked for hera's factor"))
     assert main(["--state-dir", str(tmp_path), "revoke", first]) == 0
     assert capsys.readouterr() == (f"revoked {first}\n", "")
-    last = db.execute("SELECT op, body FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
-    assert (last["op"], json.loads(last["body"])["by"], lookup_key(db, first + ".sig").state) == (
-        "device-revoke", "terminal", "revoked")
+    # The coordinator's ruling on Task 12 (P1): the terminal's revocation names its verdict, `accepted`, as a
+    # device's does, and keeps no signature, having none. Its `at` is the terminal's clock.
+    (record,) = db.execute("SELECT body FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
+    assert ({name: value for name, value in json.loads(record).items() if name != "at"},
+            lookup_key(db, first + ".sig").state) == (
+        {"op": "device-revoke", "seq": 3, "device_id": first, "by": "terminal", "verdict": "accepted"}, "revoked")
     assert main(["--state-dir", str(tmp_path), "revoke", "ffffffffffff"]) == 1
     assert capsys.readouterr() == ("", "no device ffffffffffff\n")
 
