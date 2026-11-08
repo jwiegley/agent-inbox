@@ -1,0 +1,1025 @@
+import AgentInboxCore
+import CryptoKit
+import Foundation
+
+/// The gateway on hera, in process, for the tests of everything that talks to it and for the app's fixture mode.
+///
+/// It simulates the parts of the gateway that the app sees: the event log, holds, receipts and pairing. It verifies no
+/// signature and checks no digest; it records every request that reaches it. Its log starts as the fixture's events, and
+/// every write the app makes appends events to it, which `GET /v1/sync` serves and `GET /v1/stream` pushes.
+///
+/// Time is the injected clock's, and it moves only when a test says so: a hold takes effect at the first `advance(to:)` that
+/// reaches its `due_at`. The counts and the health snapshot are the fixture's and do not follow the writes.
+///
+/// What each request does:
+/// - `GET /v1/sync`: the log's events after `after`, at most `limit`, with `next`, `head` and `more`; the fixture's counts and
+///   health; an empty audit chain and roster; `server_time` now. Between a `POST /v1/pair` and `confirmPairing()` it is refused
+///   with 403 `device_pending`.
+/// - `GET /v1/stream`: the events after `after`, then each event the log gains, as `id:`, `event:` and `data:` lines, and a
+///   `: keepalive` comment on every `advance`.
+/// - `GET /v1/items?state=open`, `/v1/history`, `/v1/items?ids=` and `/v1/items/{id}`: the log's newest snapshots. `?ids=` and
+///   `{id}` carry a Positron item's text set, and `{id}` the context.
+/// - `POST /v1/items/{id}/answer`: 202 held, and the item `held` with `stream` null. The same `answer_id` and body again is 202
+///   `replayed`; another `answer_id` on a held item is 409 `already_answered`. When the hold is due, the item is `answered`
+///   with `✓ Recorded`.
+/// - `DELETE /v1/holds/{id}`: before the hold is due by the clock, 200 `cancelled` and the item back in its run; after, 409
+///   `hold_applied`, which takes effect then if no `advance` has reached it.
+/// - `POST /v1/items/{id}/read`, `/v1/items/read`, `…/more`, `…/drop`, `/v1/chats/{id}/done`, `/v1/stewards/{name}/digest` and
+///   `/v1/decisions/{steward}/{decision}/undo`: 202 held. When the hold is due, the item is `marked_read` or `done_for_now`,
+///   or no item changes.
+/// - `POST /v1/chats/{id}/messages`: 202, a `message` event from John, `in_hold`, and `saved` when the hold is due.
+///   `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the messages posted since.
+/// - `POST /v1/items/{id}/chat` and `POST /v1/chats`: the chat of a steward, a discussion or a conductor. The conductor's chat
+///   item is logged once.
+/// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), `/v1/fleet`, `/v1/router` and `/v1/builds` (their files).
+/// - `POST /v1/router/approve` and `/v1/builds/approve` and the roster calls: 200. `POST /v1/presence`: 204.
+///   `POST /v1/refresh`: 202. `POST /v1/pair`: 202 with the comparison code of C6.3.
+///
+/// Anything scripted wins over all of it, and anything else is answered 404 `not_found`.
+public final class FakeGateway: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    // Every access goes through `lock`.
+    private var gateway: Gateway
+
+    /// A gateway whose log is the events of the fixture `<fixture>.json` (`stream-basic`, the one the plan names). `now`
+    /// stamps what the gateway stamps: `due_at`, `server_time`, `captured_at` and the events its writes append.
+    public init(fixture: String = "stream-basic", now: @escaping @Sendable () -> Date) {
+        gateway = Gateway(fixture: fixture, now: now)
+    }
+
+    /// Every request that reached the gateway, in order. An attempt that `fail` turned into a transport error is not one.
+    public var requests: [HTTPRequest] {
+        lock.withLock { gateway.requests }
+    }
+
+    /// Moves the gateway's time to `date`: every hold due by then takes effect, in the order of their due times, and a
+    /// keepalive goes to every open stream.
+    public func advance(to date: Date) {
+        lock.withLock { gateway.advance(to: date) }
+    }
+
+    /// Appends `event`, a whole event as it travels, `{"seq": 1013, "at": "…", "type": "item", "data": {…}}`, to the log and
+    /// pushes it to every open stream. Its `seq` must be above the log's head, and its `data` is kept as written. A malformed
+    /// event is a mistake in the test and stops it.
+    public func emit(_ event: String) {
+        lock.withLock { gateway.emit(event) }
+    }
+
+    /// Confirms the pairing at hera's terminal, so that `GET /v1/sync` stops answering 403 `device_pending`.
+    public func confirmPairing() {
+        lock.withLock { gateway.pairing = .confirmed }
+    }
+
+    /// Queues a response with `status` and `json` as its body, for the first request after it whose method is `method` and
+    /// whose path starts with `path`. Responses are used once each, in the order they were queued, and a request they match
+    /// gets nothing else.
+    public func script(_ method: String, _ path: String, status: Int, json: String) {
+        lock.withLock { gateway.scripted.append(Scripted(method: method, path: path, status: status, body: Data(json.utf8))) }
+    }
+
+    /// Makes the next `times` requests to `listener` fail with `error`, before the gateway sees them.
+    public func fail(_ listener: Listener, with error: TransportError, times: Int) {
+        lock.withLock { gateway.failures[listener, default: []] += Array(repeating: error, count: times) }
+    }
+
+    public func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
+        let reply = try lock.withLock { try gateway.answer(request, via: listener) }
+        return HTTPResponse(status: reply.status, body: reply.body, listener: listener)
+    }
+
+    /// `GET /v1/stream` stays open until the caller stops reading it. A scripted answer, or any other request, comes back as
+    /// `ScriptedTransport` returns one: a 2xx body as its lines, any other status with its body and no lines.
+    public func lines(_ request: HTTPRequest, via listener: Listener) async throws
+        -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>)
+    {
+        let id = UUID()
+        return try lock.withLock {
+            try gateway.open(request, via: listener, as: id) { [weak self] in self?.closeStream(id) }
+        }
+    }
+
+    private func closeStream(_ id: UUID) {
+        lock.withLock { gateway.streams[id] = nil }
+    }
+}
+
+// MARK: - The gateway's state
+
+private struct Scripted {
+    let method: String
+    let path: String
+    let status: Int
+    let body: Data
+}
+
+private struct Reply {
+    let status: Int
+    let body: Data
+}
+
+/// A refusal, as C0.6's body.
+private struct Refusal: Error {
+    let reply: Reply
+}
+
+private enum PairingState {
+    case unpaired, pending, confirmed
+}
+
+/// One entry of the event log (C2.1).
+private struct LoggedEvent {
+    let seq: Int
+    let at: WireTime
+    let type: String
+    let data: JSONValue
+
+    var json: JSONValue {
+        obj(["seq": num(seq), "at": stamp(at), "type": .string(type), "data": data])
+    }
+
+    /// The stream's frame (C2.4): `id:`, `event:`, `data:` with the whole event on one line, and the empty line that ends it.
+    var frame: [String] {
+        ["id: \(seq)", "event: \(type)", "data: " + String(decoding: CanonicalJSON.encode(json), as: UTF8.self), ""]
+    }
+}
+
+/// A write that waits out its hold (C3.1, C2.3).
+private struct HoldRecord {
+    enum Effect {
+        case answer(key: String)
+        case read(code: String, text: String)
+        case unread
+        case readBatch
+        case done
+        case message(chatId: String, messageId: String)
+        case nothing
+    }
+
+    let id: String
+    let op: String
+    let target: String
+    var targets: [String]?
+    let dueAt: WireTime
+    var state = "held"
+    let effect: Effect
+    /// The item as it was before an answer's hold: undoing the hold puts it back.
+    var before: JSONValue?
+    var answerId: String?
+    var messageId: String?
+    /// An answer's receipt text while the hold lasts.
+    var heldText: String?
+
+    init(op: String, target: String, dueAt: WireTime, effect: Effect) {
+        id = Ids.newUUID()
+        self.op = op
+        self.target = target
+        self.dueAt = dueAt
+        self.effect = effect
+    }
+}
+
+/// What an `answer_id` or a `message_id` was accepted with, and the hold it made (C3.1, CC-18).
+private struct Binding {
+    let tuple: JSONValue
+    let holdId: String
+}
+
+/// The text set of C1.6 for the Positron item of the fixture.
+private struct PositronText {
+    let id: String
+    let title: String
+    let ask: String
+    let context: String?
+    let options: JSONValue
+}
+
+private struct Gateway {
+    /// The device that is paired, and that every write of the app comes from (the id of the plan's `TestIdentity`).
+    static let deviceId = "7c1e2b9a40d3"
+    /// The leaf pin of vector P1, which the comparison code of a pairing covers.
+    static let pin = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
+    /// hera's zone, which composes the times in the gateway's lines (C11.0).
+    static let zone = TimeZone(identifier: "America/Los_Angeles")!
+
+    let now: @Sendable () -> Date
+    var requests: [HTTPRequest] = []
+    var scripted: [Scripted] = []
+    var failures: [Listener: [TransportError]] = [:]
+    var streams: [UUID: AsyncThrowingStream<String, any Error>.Continuation] = [:]
+    var pairing = PairingState.unpaired
+
+    var log: [LoggedEvent]
+    /// Each item's context, which only `GET /v1/items/{id}` carries.
+    let contexts: [String: String]
+    let counts: JSONValue
+    let health: JSONValue
+    let positron: PositronText?
+
+    var holds: [String: HoldRecord] = [:]
+    var holdOrder: [String] = []
+    var bindings: [String: Binding] = [:]
+    var approvals = 0
+
+    /// Reads the fixture's manifest: its events, each the item of a file with the event's `seq` as its own (C1.1), and the
+    /// context moved out of the snapshot (C2.1) and kept for the call that returns it.
+    init(fixture: String, now: @escaping @Sendable () -> Date) {
+        self.now = now
+        let manifest = parse(Fixtures.data(fixture))
+        guard let entries = manifest["events"]?.arrayValue, let counts = manifest["counts"] else {
+            preconditionFailure("FakeGateway: \(fixture).json holds no events and counts")
+        }
+        var log: [LoggedEvent] = []
+        var contexts: [String: String] = [:]
+        for entry in entries {
+            let item = parse(Fixtures.data(entry["item"]?.stringValue ?? ""))
+            guard let seq = entry["seq"]?.intValue, let id = item["id"]?.stringValue,
+                  let at = item["since"]?.stringValue.flatMap(WireTime.init(string:))
+            else { preconditionFailure("FakeGateway: \(fixture).json has an event that names no item file") }
+            contexts[id] = item["context"]?.stringValue
+            log.append(LoggedEvent(seq: seq, at: at, type: "item", data: item.setting("seq", num(seq)).setting("context", .null)))
+        }
+        self.log = log
+        self.contexts = contexts
+        self.counts = counts
+        health = manifest["health"] ?? .null
+        let text = parse(Fixtures.data("positron-text"))
+        positron = text["id"]?.stringValue.map {
+            PositronText(id: $0, title: text["title"]?.stringValue ?? "", ask: text["ask"]?.stringValue ?? "",
+                         context: text["context"]?.stringValue, options: text["options"] ?? .array([]))
+        }
+    }
+
+    var head: Int {
+        log.last?.seq ?? 0
+    }
+
+    var currentTime: WireTime {
+        WireTime(date: now())
+    }
+
+    // MARK: Requests
+
+    /// Records the request and answers it: a failure queued for `listener` first, which the gateway never sees; then a
+    /// scripted response; then the gateway's own behaviour.
+    mutating func answer(_ request: HTTPRequest, via listener: Listener) throws -> Reply {
+        try failIfQueued(for: listener)
+        requests.append(request)
+        return takeScripted(for: request) ?? handle(request)
+    }
+
+    mutating func open(
+        _ request: HTTPRequest, via listener: Listener, as id: UUID, onClose: @escaping @Sendable () -> Void
+    ) throws -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>) {
+        try failIfQueued(for: listener)
+        requests.append(request)
+        let reply: Reply
+        if let scripted = takeScripted(for: request) {
+            reply = scripted
+        } else if request.method == "GET" && request.path == "/v1/stream" {
+            let after = Query(request.query).int("after") ?? 0
+            let replay = log.filter { $0.seq > after }.flatMap(\.frame)
+            let stream = AsyncThrowingStream<String, any Error> { continuation in
+                replay.forEach { continuation.yield($0) }
+                streams[id] = continuation
+                continuation.onTermination = { _ in onClose() }
+            }
+            return (200, nil, stream)
+        } else {
+            reply = notFound.reply
+        }
+        guard (200..<300).contains(reply.status) else { return (reply.status, reply.body, AsyncThrowingStream { $0.finish() }) }
+        let text = String(decoding: reply.body, as: UTF8.self)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+        return (reply.status, nil, AsyncThrowingStream { continuation in
+            lines.forEach { continuation.yield(String($0)) }
+            continuation.finish()
+        })
+    }
+
+    private mutating func failIfQueued(for listener: Listener) throws {
+        if let error = failures[listener]?.first {
+            failures[listener]?.removeFirst()
+            throw error
+        }
+    }
+
+    private mutating func takeScripted(for request: HTTPRequest) -> Reply? {
+        guard let index = scripted.firstIndex(where: { $0.method == request.method && request.path.hasPrefix($0.path) }) else {
+            return nil
+        }
+        let response = scripted.remove(at: index)
+        return Reply(status: response.status, body: response.body)
+    }
+
+    private mutating func handle(_ request: HTTPRequest) -> Reply {
+        do throws(Refusal) {
+            return try route(request)
+        } catch {
+            return error.reply
+        }
+    }
+
+    /// The call of C3 that `request` is, with the ids of its path.
+    private mutating func route(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        let segments = request.path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        func path(_ pattern: String) -> [String]? {
+            let expected = pattern.split(separator: "/").map(String.init)
+            guard expected.count == segments.count else { return nil }
+            var ids: [String] = []
+            for (want, got) in zip(expected, segments) {
+                if want == "*" { ids.append(got) } else if want != got { return nil }
+            }
+            return ids
+        }
+        let query = Query(request.query)
+        switch request.method {
+        case "GET":
+            if path("v1/sync") != nil { return try sync(query) }
+            if path("v1/items") != nil { return try items(query) }
+            if let ids = path("v1/items/*") { return try item(ids[0]) }
+            if path("v1/history") != nil { return history(query) }
+            if let ids = path("v1/chats/*/messages") { return messages(chat: ids[0], query) }
+            if let ids = path("v1/sessions/*/pane") { return pane(session: ids[0]) }
+            if path("v1/fleet") != nil { return Reply(status: 200, body: Fixtures.data("fleet")) }
+            if path("v1/router") != nil { return Reply(status: 200, body: Fixtures.data("router")) }
+            if path("v1/builds") != nil { return Reply(status: 200, body: Fixtures.data("builds")) }
+        case "POST":
+            if path("v1/pair") != nil { return try pair(request) }
+            if path("v1/presence") != nil { return Reply(status: 204, body: Data()) }
+            if path("v1/refresh") != nil {
+                return reply(202, obj(["request_id": .string(Ids.newUUID()), "requested_at": stamp(currentTime)]))
+            }
+            if path("v1/router/approve") != nil || path("v1/builds/approve") != nil { return try approve(request) }
+            if let ids = path("v1/devices/*/approve") { return device(ids[0], revoked: false) }
+            if let ids = path("v1/devices/*/revoke") { return device(ids[0], revoked: true) }
+            if path("v1/breaker/reset") != nil {
+                return reply(200, obj(["breaker": obj(["tripped": .bool(false), "since": .null, "cause": .null])]))
+            }
+            if let ids = path("v1/items/*/answer") { return try answerItem(ids[0], request) }
+            if let ids = path("v1/items/*/read") { return try readItem(ids[0], request) }
+            if path("v1/items/read") != nil { return try readBatch(request) }
+            if let ids = path("v1/items/*/more") { return try holdWrite("more", ids[0], itemExists: true, request) }
+            if let ids = path("v1/items/*/drop") { return try holdWrite("drop", ids[0], itemExists: true, request) }
+            if let ids = path("v1/items/*/chat") { return try chatFromItem(ids[0]) }
+            if path("v1/chats") != nil { return try openChat(request) }
+            if let ids = path("v1/chats/*/messages") { return try postMessage(chat: ids[0], request) }
+            if let ids = path("v1/chats/*/done") { return try holdWrite("done", ids[0], itemExists: true, request) }
+            if let ids = path("v1/stewards/*/digest") { return try holdWrite("digest", ids[0], itemExists: false, request) }
+            if let ids = path("v1/decisions/*/*/undo") {
+                return try holdWrite("undo-decision", ids[0], itemExists: false, request)
+            }
+        case "DELETE":
+            if let ids = path("v1/holds/*") { return try cancelHold(ids[0]) }
+        default:
+            break
+        }
+        throw notFound
+    }
+
+    // MARK: Time
+
+    mutating func advance(to date: Date) {
+        applyDue(upTo: WireTime(date: date))
+        push([": keepalive \(WireTime(date: date).string)", ""])
+    }
+
+    mutating func emit(_ text: String) {
+        let event = parse(Data(text.utf8))
+        guard let seq = event["seq"]?.intValue, seq > head, let at = event["at"]?.stringValue.flatMap(WireTime.init(string:)),
+              let type = event["type"]?.stringValue, let data = event["data"]
+        else { preconditionFailure("FakeGateway.emit: not an event whose seq follows the log's head \(head)") }
+        add(LoggedEvent(seq: seq, at: at, type: type, data: data))
+    }
+
+    /// Takes effect every hold that is due by `time`, the earliest first.
+    private mutating func applyDue(upTo time: WireTime) {
+        let due = holdOrder.enumerated().filter { holds[$0.element]!.state == "held" && holds[$0.element]!.dueAt <= time }
+        for (_, id) in due.sorted(by: { (holds[$0.element]!.dueAt, $0.offset) < (holds[$1.element]!.dueAt, $1.offset) }) {
+            apply(id)
+        }
+    }
+
+    // MARK: The log
+
+    private mutating func add(_ event: LoggedEvent) {
+        log.append(event)
+        push(event.frame)
+    }
+
+    private mutating func append(_ type: String, _ data: JSONValue, at: WireTime) {
+        add(LoggedEvent(seq: head + 1, at: at, type: type, data: data))
+    }
+
+    private func push(_ lines: [String]) {
+        for continuation in streams.values {
+            lines.forEach { continuation.yield($0) }
+        }
+    }
+
+    /// The newest snapshot of the item `id`.
+    private func snapshot(_ id: String) -> JSONValue? {
+        log.last { $0.type == "item" && $0.data["id"]?.stringValue == id }?.data
+    }
+
+    /// The newest snapshot of each item, in the order of the events that carry them.
+    private var snapshots: [JSONValue] {
+        var newest: [String: Int] = [:]
+        for (index, event) in log.enumerated() where event.type == "item" {
+            if let id = event.data["id"]?.stringValue { newest[id] = index }
+        }
+        return newest.values.sorted().map { log[$0].data }
+    }
+
+    /// Appends the item `id` as `change` makes it, with its next `rev` and the new event's `seq`.
+    private mutating func changeItem(_ id: String, at: WireTime, _ change: (JSONValue) -> JSONValue) {
+        guard let current = snapshot(id) else { return }
+        append("item", next(change(current), after: current), at: at)
+    }
+
+    /// The newest copy of the message `messageId` of `chatId`.
+    private func message(_ chatId: String, _ messageId: String) -> JSONValue? {
+        log.last {
+            $0.type == "message" && $0.data["chat_id"]?.stringValue == chatId && $0.data["message_id"]?.stringValue == messageId
+        }?.data
+    }
+
+    private mutating func changeMessage(_ chatId: String, _ messageId: String, at: WireTime, _ change: (JSONValue) -> JSONValue) {
+        guard let current = message(chatId, messageId) else { return }
+        append("message", next(change(current), after: current), at: at)
+    }
+
+    /// `changed` as the next version of `current`: its `rev` plus 1, and the `seq` of the event that will carry it.
+    private func next(_ changed: JSONValue, after current: JSONValue) -> JSONValue {
+        changed.setting("rev", num((current["rev"]?.intValue ?? 0) + 1)).setting("seq", num(head + 1))
+    }
+
+    // MARK: Reads
+
+    private func sync(_ query: Query) throws(Refusal) -> Reply {
+        if pairing == .pending { throw pendingRefusal }
+        let after = query.int("after") ?? 0
+        let limit = min(max(query.int("limit") ?? 500, 1), 500)
+        let later = log.filter { $0.seq > after }
+        let page = Array(later.prefix(limit))
+        return reply(200, obj([
+            "events": .array(page.map(\.json)),
+            "next": num(page.last?.seq ?? after), "head": num(head), "more": .bool(later.count > page.count),
+            "audit": obj(["records": .array([]), "head": num(0), "more": .bool(false),
+                          "base": obj(["seq": num(0), "hash": .string(String(repeating: "0", count: 64))])]),
+            "roster": .array([]),
+            "counts": counts, "health": health,
+            "server_time": stamp(currentTime),
+        ]))
+    }
+
+    /// An item in the stream, or one that a hold keeps out of it for now (the gateway's `open_items`).
+    private func isOpen(_ item: JSONValue) -> Bool {
+        if item["stream"]?.isNull == false { return true }
+        return ["held", "sending", "awaiting_confirmation"].contains(item["state"]?.stringValue ?? "")
+    }
+
+    /// `item` with the text set that C1.6 withholds, when it is the Positron item whose text the fixture holds.
+    private func withText(_ item: JSONValue, context: Bool) -> JSONValue {
+        guard item["positron"] == .bool(true), let text = positron, item["id"]?.stringValue == text.id else { return item }
+        let shown = item.setting("withheld", .bool(false)).setting(["asker", "title"], .string(text.title))
+            .setting("ask", .string(text.ask)).setting("options", text.options)
+        return context ? shown.setting("context", str(text.context)) : shown
+    }
+
+    private func items(_ query: Query) throws(Refusal) -> Reply {
+        if let ids = query["ids"] {
+            let found = ids.split(separator: ",").compactMap { snapshot(String($0)) }
+            return reply(200, obj(["items": .array(found.map { withText($0, context: false) })]))
+        }
+        guard query["state"] == "open" else { throw malformed }
+        return reply(200, obj(["items": .array(snapshots.filter(isOpen)), "head": num(head)]))
+    }
+
+    private func item(_ id: String) throws(Refusal) -> Reply {
+        guard let found = snapshot(id) else { throw notFound }
+        var whole = withText(found, context: true)
+        if whole["context"]?.isNull != false, let context = contexts[id] {
+            whole = whole.setting("context", .string(context))
+        }
+        return reply(200, obj(["item": whole]))
+    }
+
+    /// The items that left the stream, newest `reason.at` first, from `since`, matching `q` in what they say.
+    private func history(_ query: Query) -> Reply {
+        let since = query["since"].flatMap(WireTime.init(string:)) ?? WireTime(millis: 0)
+        let needle = query["q"]?.lowercased()
+        let left = snapshots.filter { item in
+            guard !isOpen(item), let at = item["reason"]?["at"]?.stringValue.flatMap(WireTime.init(string:)), at >= since else {
+                return false
+            }
+            guard let needle else { return true }
+            return said(by: item).contains { $0.lowercased().contains(needle) }
+        }.sorted { ($0["reason"]?["at"]?.stringValue ?? "") > ($1["reason"]?["at"]?.stringValue ?? "") }
+        let limit = min(max(query.int("limit") ?? 100, 1), 200)
+        let start = min(max(query["cursor"].flatMap { Int($0) } ?? 0, 0), left.count)
+        let page = Array(left.dropFirst(start).prefix(limit))
+        let more = start + page.count < left.count
+        return reply(200, obj(["items": .array(page), "next_cursor": more ? .string(String(start + page.count)) : .null,
+                               "head": num(head)]))
+    }
+
+    /// What a search of the history reads: the ask, the title and the reason, and a Positron item's text set.
+    private func said(by item: JSONValue) -> [String] {
+        let shown = withText(item, context: false)
+        let labels = (shown["options"]?.arrayValue ?? []).compactMap { $0["label"]?.stringValue }
+        return [shown["ask"]?.stringValue, shown["asker"]?["title"]?.stringValue, item["reason"]?["text"]?.stringValue]
+            .compactMap { $0 } + labels
+    }
+
+    /// The messages of `chat`, newest first by `seq`, which `before` pages by (C3.2): those of `chat-messages.json` and those
+    /// posted since.
+    private func messages(chat: String, _ query: Query) -> Reply {
+        var byId: [String: JSONValue] = [:]
+        let fixture = parse(Fixtures.data("chat-messages"))["messages"]?.arrayValue ?? []
+        for message in fixture where message["chat_id"]?.stringValue == chat {
+            byId[message["message_id"]?.stringValue ?? ""] = message
+        }
+        for event in log where event.type == "message" && event.data["chat_id"]?.stringValue == chat {
+            byId[event.data["message_id"]?.stringValue ?? ""] = event.data
+        }
+        let before = query.int("before") ?? Int.max
+        let newest = byId.values.filter { ($0["seq"]?.intValue ?? 0) < before }
+            .sorted { ($0["seq"]?.intValue ?? 0) > ($1["seq"]?.intValue ?? 0) }
+        let limit = min(max(query.int("limit") ?? 200, 1), 200)
+        return reply(200, obj(["messages": .array(Array(newest.prefix(limit))), "more": .bool(newest.count > limit)]))
+    }
+
+    /// `pane.json`, as captured now from the session named in the path.
+    private func pane(session: String) -> Reply {
+        let pane = parse(Fixtures.data("pane"))
+        return reply(200, obj(["session_id": .string(session), "text": pane["text"] ?? .string(""),
+                               "captured_at": stamp(currentTime), "lines": pane["lines"] ?? num(0)]))
+    }
+
+    // MARK: Pairing, approvals and the roster
+
+    private mutating func pair(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let code = body["code"]?.stringValue, let sigKey = body["sig_key"]?.stringValue,
+              let rosterKey = body["roster_key"]?.stringValue
+        else { throw malformed }
+        pairing = .pending
+        return reply(202, obj([
+            "device_id": .string(Self.deviceId), "state": .string("pending"), "awaiting": .array([.string("terminal")]),
+            "comparison_code": .string(ComparisonCode.compute(code: code, sigKey: sigKey, rosterKey: rosterKey, pin: Self.pin)),
+            "gateway": .string("hera"), "env": .string("dev"),
+        ]))
+    }
+
+    private mutating func approve(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        guard let commit = try object(of: request)["commit"]?.stringValue else { throw malformed }
+        approvals += 1
+        return reply(200, obj(["commit": .string(commit), "approved_at": stamp(currentTime), "audit_seq": num(approvals)]))
+    }
+
+    /// The device of an approval or a revocation, made up from its id: the roster of a sync stays empty.
+    private func device(_ id: String, revoked: Bool) -> Reply {
+        let sha = { (key: String) in SHA256.hash(data: Data("\(key):\(id)".utf8)).hex }
+        return reply(200, obj(["device": obj([
+            "device_id": .string(id), "name": .string("iPad"), "platform": .string("ipados"),
+            "key_storage": .string("secure-enclave"), "state": .string(revoked ? "revoked" : "active"), "awaiting": .array([]),
+            "paired_at": stamp(currentTime), "revoked_at": revoked ? stamp(currentTime) : .null,
+            "approved_by": .string("device:\(Self.deviceId)"), "sig_key_sha256": .string(sha("sig")),
+            "roster_key_sha256": .string(sha("roster")), "build": .null,
+        ])]))
+    }
+
+    // MARK: Holds
+
+    /// `hold_ms` of a held write's body, from 0 to 10,000 (C3.1).
+    private func holdMs(_ body: JSONValue) throws(Refusal) -> Int {
+        guard let ms = body["hold_ms"]?.intValue else { throw malformed }
+        guard (0...10_000).contains(ms) else { throw refusal(422, "invalid_hold", "The hold must be 0 to 10 seconds.") }
+        return ms
+    }
+
+    private func due(in ms: Int) -> WireTime {
+        WireTime(millis: currentTime.millis + Int64(ms))
+    }
+
+    /// Takes the hold in and answers 202 with it. A hold of 0 takes effect at once (C3.1).
+    private mutating func accept(_ hold: HoldRecord) -> Reply {
+        holds[hold.id] = hold
+        holdOrder.append(hold.id)
+        if hold.dueAt <= currentTime { apply(hold.id) }
+        return reply(202, accepted(holds[hold.id]!, replayed: false))
+    }
+
+    /// C3.1's 202 body, with an answer's `receipt` (C3.3).
+    private func accepted(_ hold: HoldRecord, replayed: Bool) -> JSONValue {
+        obj(["hold_id": .string(hold.id), "due_at": stamp(hold.dueAt), "op": .string(hold.op), "target": .string(hold.target),
+             "answer_id": str(hold.answerId), "message_id": str(hold.messageId), "replayed": .bool(replayed),
+             "receipt": hold.op == "answer" ? receiptNow(of: hold) : .null])
+    }
+
+    private func receiptNow(of hold: HoldRecord) -> JSONValue {
+        switch hold.state {
+        case "applied": receiptJSON("recorded", text: "✓ Recorded", at: hold.dueAt)
+        case "cancelled": receiptJSON("cancelled", text: nil, at: nil)
+        default: receiptJSON("held", text: hold.heldText, at: nil)
+        }
+    }
+
+    /// A held write that changes no item before its due time: its op, what it names, and what happens at its due time.
+    private mutating func holdWrite(
+        _ op: String, _ target: String, itemExists: Bool, _ request: HTTPRequest
+    ) throws(Refusal) -> Reply {
+        let ms = try holdMs(try object(of: request))
+        if itemExists, snapshot(target) == nil { throw notFound }
+        return accept(HoldRecord(op: op, target: target, dueAt: due(in: ms), effect: op == "done" ? .done : .nothing))
+    }
+
+    private mutating func readItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let read = body["read"]?.boolValue else { throw malformed }
+        let ms = try holdMs(body)
+        guard snapshot(id) != nil else { throw notFound }
+        let effect: HoldRecord.Effect = if !read {
+            .unread
+        } else if body["reason"]?.stringValue == "noise" {
+            .read(code: "noise", text: "Noise")
+        } else {
+            .read(code: "marked_read", text: "Marked read")
+        }
+        return accept(HoldRecord(op: read ? "read" : "unread", target: id, dueAt: due(in: ms), effect: effect))
+    }
+
+    private mutating func readBatch(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let ids = body["ids"]?.arrayValue?.compactMap(\.stringValue), let first = ids.first else { throw malformed }
+        var hold = HoldRecord(op: "read-batch", target: first, dueAt: due(in: try holdMs(body)), effect: .readBatch)
+        hold.targets = ids
+        return accept(hold)
+    }
+
+    private mutating func answerItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let answerId = body["answer_id"]?.stringValue, let key = body["choice"]?.stringValue else { throw malformed }
+        let ms = try holdMs(body)
+        let tuple = JSONValue.array([.string(id), .string(key), body["condition"] ?? .null, body["display_digest"] ?? .null,
+                                     body["path"] ?? .null])
+        if let bound = bindings[answerId] {
+            guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
+            return reply(202, accepted(hold, replayed: true))
+        }
+        guard let item = snapshot(id) else { throw notFound }
+        if let state = item["state"]?.stringValue, state == "held" || state == "answered" {
+            throw alreadyAnswered(item)
+        }
+        let positron = item["positron"] == .bool(true)
+        let title = positron ? "Positron item" : item["asker"]?["title"]?.stringValue ?? "gateway"
+        let text = "Answered \(key) · \(title) · Undo"
+        var hold = HoldRecord(op: "answer", target: id, dueAt: due(in: ms), effect: .answer(key: key))
+        hold.before = item
+        hold.answerId = answerId
+        hold.heldText = text
+        bindings[answerId] = Binding(tuple: tuple, holdId: hold.id)
+        let given = body["given_at"] ?? stamp(currentTime)
+        let answer = obj([
+            "answer_id": .string(answerId), "by": .string("app"), "device_id": .string(Self.deviceId), "via": .null,
+            "path": body["path"] ?? .null, "choice": .string(key), "condition": positron ? .null : body["condition"] ?? .null,
+            "text": .null, "given_at": given, "hold_id": .string(hold.id), "due_at": stamp(hold.dueAt),
+            "receipt": receiptJSON("held", text: text, at: nil), "decision": .null,
+        ])
+        changeItem(id, at: currentTime) {
+            $0.setting("state", .string("held")).setting("stream", .null).setting("reason", .null).setting("answer", answer)
+        }
+        return accept(hold)
+    }
+
+    /// Whom an item was answered by already (C3.1): its own answer, as the winner.
+    private func alreadyAnswered(_ item: JSONValue) -> Refusal {
+        let answer = item["answer"]
+        let key = answer?["choice"]?.stringValue ?? ""
+        return refusal(409, "already_answered", "Already answered on iPhone: \(key).", args: obj(["key": .string(key)]), beside: [
+            "winner": obj(["by": answer?["by"] ?? .string("unknown"), "device_id": answer?["device_id"] ?? .null,
+                           "via": answer?["via"] ?? .null, "choice": answer?["choice"] ?? .null,
+                           "at": answer?["given_at"] ?? stamp(currentTime)]),
+        ])
+    }
+
+    private mutating func cancelHold(_ id: String) throws(Refusal) -> Reply {
+        guard var hold = holds[id] else { throw refusal(404, "hold_not_found", "Nothing to undo.") }
+        if hold.state == "held", hold.dueAt <= currentTime {
+            apply(id)
+            hold = holds[id]!
+        }
+        if hold.state == "applied" { throw refusal(409, "hold_applied", "Too late to undo: already sent.") }
+        if hold.state == "held" {
+            hold.state = "cancelled"
+            holds[id] = hold
+            let at = currentTime
+            switch hold.effect {
+            case .answer:
+                if let before = hold.before { changeItem(hold.target, at: at) { _ in before } }
+            case .message(let chatId, let messageId):
+                changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("cancelled")) }
+            default:
+                break
+            }
+            append("hold", holdEvent(hold), at: at)
+        }
+        return reply(200, obj(["hold_id": .string(id), "state": .string("cancelled"), "op": .string(hold.op),
+                               "target": .string(hold.target)]))
+    }
+
+    /// Takes the hold `id` effect, at its due time (C2.3).
+    private mutating func apply(_ id: String) {
+        guard var hold = holds[id], hold.state == "held" else { return }
+        hold.state = "applied"
+        holds[id] = hold
+        let at = hold.dueAt
+        switch hold.effect {
+        case .answer(let key):
+            changeItem(hold.target, at: at) {
+                $0.setting("state", .string("answered")).setting("stream", .null)
+                    .setting("reason", reasonJSON("answered", "Answered \(key) · 3 s", at: at))
+                    .setting(["answer", "receipt"], receiptJSON("recorded", text: "✓ Recorded", at: at))
+                    .setting(["answer", "hold_id"], .null).setting(["answer", "due_at"], .null)
+            }
+        case .read(let code, let text):
+            markRead(hold.target, reasonJSON(code, text, at: at), at: at)
+        case .unread:
+            changeItem(hold.target, at: at) {
+                let run = $0["blocking"]?["value"] == .bool(true) ? "blocking" : "rest"
+                return $0.setting("state", .string("open")).setting("stream", .string(run)).setting("reason", .null)
+            }
+        case .readBatch:
+            for target in hold.targets ?? [] {
+                markRead(target, reasonJSON("marked_read", "Marked read", at: at), at: at)
+            }
+        case .done:
+            let line = "Done for now \(Lines.hm(at.date, Self.zone))"
+            changeItem(hold.target, at: at) {
+                $0.setting("state", .string("done_for_now")).setting("stream", .null)
+                    .setting("reason", reasonJSON("done_for_now", line, at: at))
+            }
+        case .message(let chatId, let messageId):
+            changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("saved", line: "Saved", savedAt: at)) }
+        case .nothing:
+            break
+        }
+        append("hold", holdEvent(hold), at: at)
+    }
+
+    private mutating func markRead(_ id: String, _ reason: JSONValue, at: WireTime) {
+        changeItem(id, at: at) { $0.setting("state", .string("marked_read")).setting("stream", .null).setting("reason", reason) }
+    }
+
+    private func holdEvent(_ hold: HoldRecord) -> JSONValue {
+        obj(["hold_id": .string(hold.id), "device_id": .string(Self.deviceId), "op": .string(hold.op),
+             "target": .string(hold.target), "targets": hold.targets.map { .array($0.map(JSONValue.string)) } ?? .null,
+             "state": .string(hold.state), "due_at": stamp(hold.dueAt), "reason": .null])
+    }
+
+    // MARK: Chats
+
+    private mutating func postMessage(chat chatId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let messageId = body["message_id"]?.stringValue, let text = body["text"]?.stringValue else { throw malformed }
+        let ms = try holdMs(body)
+        let tuple = JSONValue.array([.string(chatId), .string(text)])
+        if let bound = bindings[messageId] {
+            guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
+            return reply(202, accepted(hold, replayed: true))
+        }
+        guard let chat = snapshot(chatId) else { throw notFound }
+        var hold = HoldRecord(op: "message", target: chatId, dueAt: due(in: ms),
+                              effect: .message(chatId: chatId, messageId: messageId))
+        hold.messageId = messageId
+        bindings[messageId] = Binding(tuple: tuple, holdId: hold.id)
+        append("message", obj([
+            "chat_id": .string(chatId), "message_id": .string(messageId), "seq": num(head + 1), "rev": num(1),
+            "from": .string("john"), "via": .string("app"), "device_id": .string(Self.deviceId), "at": stamp(currentTime),
+            "text": .string(text), "format": .string("plain"), "ask": .null, "binding": chat["chat"]?["binding"] ?? .null,
+            "divider": .null, "after_other_input": .bool(false),
+            "delivery": deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), "withheld": .bool(false),
+        ]), at: currentTime)
+        return accept(hold)
+    }
+
+    /// `POST /v1/items/{id}/chat`: a steward question opens its steward's chat, and an item with a discussion binding its
+    /// session's. The chat exists (`created` is false); the gateway logs the conductor's chat item the first time.
+    private mutating func chatFromItem(_ id: String) throws(Refusal) -> Reply {
+        guard let item = snapshot(id) else { throw notFound }
+        guard let session = item["asker"]?["session_id"]?.stringValue else { throw chatUnavailable }
+        if item["native"]?["steward"]?.isNull == false {
+            let asker = item["asker"]
+            logConductorChat(
+                session: session, title: asker?["title"]?.stringValue ?? session, host: asker?["host"]?.stringValue ?? "hera",
+                conductor: asker?["conductor"]?.stringValue, steward: asker?["steward"]?.stringValue,
+                topic: asker?["topic"]?.stringValue)
+        } else if item["native"]?["discussion_ids"]?.arrayValue?.isEmpty != false {
+            throw chatUnavailable
+        }
+        return reply(200, obj(["chat_id": .string("chat:\(session)"), "created": .bool(false)]))
+    }
+
+    /// `POST /v1/chats`: a chat with a conductor, found in the fleet by its session.
+    private mutating func openChat(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        guard let session = try object(of: request)["session"]?.stringValue else { throw malformed }
+        let fleet = parse(Fixtures.data("fleet"))["conductors"]?.arrayValue ?? []
+        let conductor = fleet.first { $0["session_id"]?.stringValue == session }
+        let name = conductor?["name"]?.stringValue
+        let created = logConductorChat(
+            session: session, title: conductor?["title"]?.stringValue ?? session, host: conductor?["host"]?.stringValue ?? "hera",
+            conductor: name, steward: conductor?["role"]?.stringValue == "steward" ? name : nil,
+            topic: conductor?["topic"]?.stringValue)
+        return reply(200, obj(["chat_id": .string("chat:\(session)"), "created": .bool(created)]))
+    }
+
+    /// Logs the conductor's chat item (C1.3: source `conductor`, route `conductor`, John's turn, in no run) unless the log has
+    /// that chat; says whether it did.
+    @discardableResult
+    private mutating func logConductorChat(
+        session: String, title: String, host: String, conductor: String?, steward: String?, topic: String?
+    ) -> Bool {
+        let id = "chat:\(session)"
+        guard snapshot(id) == nil else { return false }
+        let at = currentTime
+        let chat = obj([
+            "id": .string(id), "seq": num(head + 1), "rev": num(1), "kind": .string("chat"), "source": .string("conductor"),
+            "shape": .string("derived"), "positron": .bool(false), "withheld": .bool(false),
+            "asker": obj(["session_id": .string(session), "title": .string(title), "tool": .string("claude"),
+                          "host": .string(host), "group": .string("conductor"), "conductor": str(conductor),
+                          "steward": str(steward), "topic": str(topic)]),
+            "since": stamp(at), "ask": .null, "context": .null, "context_format": .string("markdown"), "options": .array([]),
+            "escapes": obj(["reply": .null, "chat": obj(["enabled": .bool(true), "via": .string("conductor"), "reason": .null]),
+                            "more": .null, "drop": .null]),
+            "blocking": obj(["value": .bool(false), "how": .null, "blocks": .null]),
+            "time_sensitive": obj(["value": .bool(false), "how": .null]), "deadline": .null, "default": .null,
+            "risk": obj(["level": .string("routine"), "rule": .null, "context_word": .null]), "command": .null,
+            "fingerprint": .null, "display_digest": .string(""),
+            "native": obj(["router_id": .null, "router_status": .null, "question_index": .null, "tool_use_id": .null,
+                           "steward": str(steward), "q_id": .null, "discussion_ids": .array([]), "request_id": .null,
+                           "dedupe_key": .null, "location": str(conductor.map { "local/conductor-\($0)" })]),
+            "form": .null,
+            "chat": obj(["session_id": .string(session), "route": .string("conductor"), "binding": .null, "turn": .string("john"),
+                         "parked": .bool(false), "live_line": .null, "quick_replies": .array([]), "last_agent_at": .null]),
+            "state": .string("open"), "stream": .null, "reason": .null, "answer": .null,
+            "marks": obj(["needs_pane": .null, "still_open": .bool(false), "reread_at": .null, "rereading": .bool(false),
+                          "returned": .bool(false)]),
+            "notice_action": .null, "tag": .string(String(SHA256.hash(data: Data(id.utf8)).hex.prefix(16))), "notified": .null,
+        ])
+        guard let typed = try? WireCoding.decoder.decode(Item.self, from: CanonicalJSON.encode(chat)),
+              let digest = DisplayDigest.compute(for: typed)
+        else { preconditionFailure("FakeGateway: the conductor's chat item has no display digest") }
+        append("item", chat.setting("display_digest", .string(digest)), at: at)
+        return true
+    }
+
+    // MARK: Refusals
+
+    private var notFound: Refusal {
+        refusal(404, "not_found", "Item not found.")
+    }
+
+    private var malformed: Refusal {
+        refusal(400, "malformed", "Malformed request.")
+    }
+
+    private var idempotencyMismatch: Refusal {
+        refusal(422, "idempotency_mismatch", "That answer was already sent with different content.")
+    }
+
+    private var chatUnavailable: Refusal {
+        refusal(422, "chat_unavailable", "Chat with this session in the pane for now.")
+    }
+
+    private var pendingRefusal: Refusal {
+        refusal(403, "device_pending", "Confirm the code on hera.", args: obj(["awaiting": .array([.string("terminal")])]))
+    }
+
+    /// The body of a request, which must be a JSON object.
+    private func object(of request: HTTPRequest) throws(Refusal) -> JSONValue {
+        guard let body = try? JSONDecoder().decode(JSONValue.self, from: request.body), body.objectValue != nil else {
+            throw malformed
+        }
+        return body
+    }
+}
+
+// MARK: - JSON
+
+/// The query of a request, percent-decoded.
+private struct Query {
+    private let pairs: [(name: String, value: String)]
+
+    init(_ raw: String) {
+        pairs = raw.split(separator: "&").map { pair in
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let value = parts.count > 1 ? parts[1] : ""
+            return (parts[0].removingPercentEncoding ?? parts[0], value.removingPercentEncoding ?? value)
+        }
+    }
+
+    subscript(name: String) -> String? {
+        pairs.first { $0.name == name }?.value
+    }
+
+    func int(_ name: String) -> Int? {
+        self[name].flatMap { Int($0) }
+    }
+}
+
+/// `data` as the JSON the wire carries. The fixture files and the events of `emit` are written by hand, so a mistake in one
+/// stops the test.
+private func parse(_ data: Data) -> JSONValue {
+    guard let value = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+        preconditionFailure("FakeGateway: not JSON the wire carries")
+    }
+    return value
+}
+
+/// A JSON object of `members`, for the bodies the gateway sends.
+private func obj(_ members: KeyValuePairs<String, JSONValue>) -> JSONValue {
+    .object(Dictionary(members.map { ($0.key, $0.value) }, uniquingKeysWith: { _, last in last }))
+}
+
+/// An integer.
+private func num(_ n: Int) -> JSONValue {
+    .int(Int64(n))
+}
+
+/// A string, or `null` for none.
+private func str(_ text: String?) -> JSONValue {
+    text.map(JSONValue.string) ?? .null
+}
+
+/// A timestamp's wire string, or `null` for none.
+private func stamp(_ time: WireTime?) -> JSONValue {
+    time.map { .string($0.string) } ?? .null
+}
+
+private func reply(_ status: Int, _ value: JSONValue) -> Reply {
+    Reply(status: status, body: CanonicalJSON.encode(value))
+}
+
+/// C0.6's body, every key present.
+private func refusal(
+    _ status: Int, _ code: String, _ reason: String, args: JSONValue = .object([:]), beside: [String: JSONValue] = [:]
+) -> Refusal {
+    var body: [String: JSONValue] = [
+        "error": obj(["code": .string(code), "reason": .string(reason), "args": args, "retry_after_s": .null]),
+    ]
+    body.merge(beside) { _, new in new }
+    return Refusal(reply: reply(status, .object(body)))
+}
+
+/// C1.2's Receipt.
+private func receiptJSON(_ state: String, text: String?, at: WireTime?) -> JSONValue {
+    obj(["state": .string(state), "code": .null, "text": str(text), "at": stamp(at)])
+}
+
+/// C1.5's Reason.
+private func reasonJSON(_ code: String, _ text: String, at: WireTime) -> JSONValue {
+    obj(["code": .string(code), "text": .string(text), "at": stamp(at)])
+}
+
+/// C2.2's Delivery of one of John's messages.
+private func deliveryJSON(
+    _ state: String, line: String? = nil, holdId: String? = nil, dueAt: WireTime? = nil, savedAt: WireTime? = nil
+) -> JSONValue {
+    obj(["state": .string(state), "wait": .null, "line": str(line), "hold_id": str(holdId), "due_at": stamp(dueAt),
+         "saved_at": stamp(savedAt), "sent_at": .null, "replied_at": .null, "resend": .bool(false)])
+}
+
+extension JSONValue {
+    fileprivate var intValue: Int? {
+        if case .int(let n) = self { Int(n) } else { nil }
+    }
+
+    fileprivate var boolValue: Bool? {
+        if case .bool(let flag) = self { flag } else { nil }
+    }
+
+    fileprivate var arrayValue: [JSONValue]? {
+        if case .array(let elements) = self { elements } else { nil }
+    }
+
+    fileprivate var objectValue: [String: JSONValue]? {
+        if case .object(let members) = self { members } else { nil }
+    }
+
+    fileprivate var isNull: Bool {
+        self == .null
+    }
+
+    /// This object with `key` set to `value`.
+    fileprivate func setting(_ key: String, _ value: JSONValue) -> JSONValue {
+        guard case .object(var members) = self else { preconditionFailure("FakeGateway: not an object") }
+        members[key] = value
+        return .object(members)
+    }
+
+    /// This object with the member at `path` set to `value`.
+    fileprivate func setting(_ path: [String], _ value: JSONValue) -> JSONValue {
+        guard let key = path.first else { return value }
+        return setting(key, path.count == 1 ? value : (self[key] ?? .object([:])).setting(Array(path.dropFirst()), value))
+    }
+}

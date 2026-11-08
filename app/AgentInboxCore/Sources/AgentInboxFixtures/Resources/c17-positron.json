@@ -15,7 +15,7 @@
   "risk": {"level": "protected", "rule": null, "context_word": null},
   "command": null,
   "fingerprint": "5f0c9d2e7b4a1c3d8e6f0a2b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d",
-  "display_digest": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
+  "display_digest": "e3ec6e04df440eb6e363e644d3fb8717365b14a0cd4b360da8c6cebfd45931d7",
   "native": {"router_id": "7d0e4b1c9a2f", "router_status": "pending", "question_index": 0,
              "tool_use_id": "toolu_01PqR7sT2uV4wX6yZ8aB0cDe", "steward": null, "q_id": null,
              "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": null},

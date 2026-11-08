@@ -1,0 +1,9 @@
+{
+  "fleet_rev": 1, "at": "2026-11-07T22:20:00.000Z",
+  "conductors": [
+    {"name": "director", "role": "director", "session_id": "0d1e2c3f-1793990000", "title": "director", "host": "hera",
+     "topic": null, "text_version": null, "answers_enabled": false, "running": true, "chat_id": null},
+    {"name": "nix-steward", "role": "steward", "session_id": "5e6f7a8b-1794003600", "title": "nix-steward", "host": "hera",
+     "topic": "nix", "text_version": null, "answers_enabled": false, "running": true, "chat_id": null}
+  ]
+}

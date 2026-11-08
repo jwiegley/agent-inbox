@@ -1,0 +1,10 @@
+{
+  "approved": {"commit": "8c0e2a4b6d1f3957a2c4e6b8d0f1a3c5e7b9d2f4", "approved_at": "2026-11-07T19:00:00.000Z", "approved_by": "terminal"},
+  "head": "e4a6c8b0d2f1357a9c1e3b5d7f9a0c2e4b6d8f10",
+  "commits": [
+    {"commit": "e4a6c8b0d2f1357a9c1e3b5d7f9a0c2e4b6d8f10",
+     "subject": "app: note how to regenerate the project after editing project.yml", "at": "2026-11-07T21:30:00.000Z"}
+  ],
+  "diff": "diff --git a/app/README.md b/app/README.md\nindex 1b2c3d4..5e6f7a8 100644\n--- a/app/README.md\n+++ b/app/README.md\n@@ -1,3 +1,4 @@\n # app\n \n The agent inbox's iPhone and iPad app.\n+Run `./scripts/generate-project.sh` after editing project.yml.\n",
+  "diff_truncated": false
+}

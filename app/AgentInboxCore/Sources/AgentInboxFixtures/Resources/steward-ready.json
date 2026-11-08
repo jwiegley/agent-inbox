@@ -1,0 +1,32 @@
+{
+  "id": "stq:ingest-steward:ingest-2", "seq": 1005, "rev": 1,
+  "kind": "poll", "source": "steward", "shape": "derived",
+  "positron": false, "withheld": false,
+  "asker": {"session_id": "6f7a8b9c-1794003700", "title": "ingest-steward", "tool": "claude", "host": "hera",
+            "group": "conductor", "conductor": "ingest-steward", "steward": "ingest-steward", "topic": "ingest"},
+  "since": "2026-11-07T22:16:00.000Z",
+  "ask": "no backlog, 2 workers idle: seed a backlog or wait?",
+  "context": null, "context_format": "markdown",
+  "options": [
+    {"key": "A", "label": "seed backlog", "description": null, "recommended": true, "enabled": true, "disabled_reason": null},
+    {"key": "B", "label": "wait", "description": null, "recommended": false, "enabled": true, "disabled_reason": null}
+  ],
+  "escapes": {"reply": {"enabled": true, "via": "steward-condition", "reason": null},
+              "chat": {"enabled": true, "via": "conductor", "reason": null},
+              "more": {"enabled": true, "via": "conductor", "reason": null},
+              "drop": {"enabled": true, "via": "conductor", "reason": null}},
+  "blocking": {"value": true, "how": "steward-items", "blocks": 1},
+  "time_sensitive": {"value": false, "how": null},
+  "deadline": "2026-11-08T17:00:00.000Z", "default": {"text": "hold", "by_text": "17:00Z"},
+  "risk": {"level": "routine", "rule": null, "context_word": null},
+  "command": null,
+  "fingerprint": null,
+  "display_digest": "51004cababf288c2aec73dd3e0a98f9d7438ca2f8b81bd876b5753d1ce8c84fe",
+  "native": {"router_id": null, "router_status": null, "question_index": null, "tool_use_id": null,
+             "steward": "ingest-steward", "q_id": "ingest-2", "discussion_ids": [], "request_id": null,
+             "dedupe_key": "90556ddbc8e84ca3fc802bc68640156facc73229dcecff330210822b89db80ea", "location": "local/conductor-ingest-steward"},
+  "form": null, "chat": null,
+  "state": "open", "stream": "blocking", "reason": null, "answer": null,
+  "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
+  "notice_action": null, "tag": "e6cf223c11fdf609", "notified": null
+}
