@@ -214,6 +214,13 @@ def test_bearer_masks_the_value_after_it():
     ("postgres://app:pw1234@db.internal:5432/app?sslmode=require",
      "postgres://app:⟨masked 6⟩@db.internal:5432/app?sslmode=require"),
     ("postgres://u:pa:ss@h/db", "postgres://u:⟨masked 5⟩@h/db"),  # the password may hold a colon
+    # the password may hold an @ too: the userinfo ends at the last @ before the path, the query or the fragment
+    ("postgres://app:P@ssw0rd@db.internal:5432/app", "postgres://app:⟨masked 8⟩@db.internal:5432/app"),
+    ("redis://:s3cr@tvalue99@cache:6379/0", "redis://:⟨masked 13⟩@cache:6379/0"),
+    ("https://u:pw@@host/x", "https://u:⟨masked 3⟩@host/x"),  # one that ends in an @
+    ("ftp://u:abcd@efghijklmnopqrstuvwxyz@host/dir", "ftp://u:abcd⟨masked 27⟩wxyz@host/dir"),
+    ("https://u:pw@host?next=me@x.test", "https://u:⟨masked 2⟩@host?next=me@x.test"),  # a query ends the userinfo
+    ("https://u:pw@host#me@x.test", "https://u:⟨masked 2⟩@host#me@x.test"),  # and so does a fragment
 ])
 def test_a_password_in_a_url_is_masked(url, masked):
     assert mask_credentials(url) == masked
@@ -226,10 +233,33 @@ def test_a_password_in_a_url_is_masked(url, masked):
     "http://localhost:3000/@vite/client",
     "https://example.com:8443/path",
     "https://example.com/docs:v2@latest",  # an @ in the path is not a user
+    "https://example.com:8080?email=a@b.com",  # nor in the query after a port
+    "https://example.com:8080#me@here",  # nor in the fragment
+    "Open http://localhost:3000 and mail me@x.test",  # white space ends the userinfo, and so does a quote
+    '["http://localhost:3000","me@x.test"]',
+    "['http://localhost:3000','me@x.test']",
+    "https://user:@example.com/x",  # an empty password is no credential
     "mailto:john@example.com",
 ])
 def test_a_url_without_a_password_is_left_alone(text):
     assert mask_credentials(text) == text
+
+
+@pytest.mark.parametrize("password,masked", [
+    # a password of 16 or more keeps four characters at each end: an @ in each place among them
+    ("P@ssw0rd-is-long-enough", "P@ss⟨masked 23⟩ough"),
+    ("@bcdefghijklmnopqrstu", "@bcd⟨masked 21⟩rstu"),
+    ("ab@defghijklmnopqrst", "ab@d⟨masked 20⟩qrst"),
+    ("abc@efghijklmnopqrst", "abc@⟨masked 20⟩qrst"),
+    ("a@b@defghijklmnopqrs", "a@b@⟨masked 20⟩pqrs"),
+    ("a:b@defghijklmnopqrstu", "a:b@⟨masked 22⟩rstu"),  # a colon as well as an @
+    ("abcdefghijklmnopq@rs", "abcd⟨masked 20⟩q@rs"),
+    ("abcdefghijklmnopqrs@", "abcd⟨masked 20⟩qrs@"),
+])
+def test_a_second_pass_finds_no_password_in_a_masked_url(password, masked):
+    once = mask_credentials(f"postgres://app:{password}@db.internal:5432/app")
+    assert once == f"postgres://app:{masked}@db.internal:5432/app"
+    assert mask_credentials(once) == once
 
 
 @pytest.mark.parametrize("label", PEM_LABELS)
@@ -276,6 +306,10 @@ def test_mask_credentials_only_masks():
     assert mask_credentials(untouched) == untouched
 
 
+# URL passwords with an @ in them: short, long, and with the @ in the part a mask keeps at its start or its end
+AT_PASSWORDS = ["P@ssw0rd-is-long-enough", "s3cr@tvalue99", "pw@", "@@", "abcdefghijklmnopq@rs", "a@b@defghijklmnopqrs"]
+
+
 def random_text(rng):
     """Words, credentials in each form the rules know (alone, after a key word, a Bearer, in a URL, in a key block),
     masks that are already there and invisible noise, with white space between any two of them as in real text."""
@@ -286,8 +320,8 @@ def random_text(rng):
         lambda: rng.choice(["password", "Password", "token", "api_key", "x-api-key", "client-secret", "pwd"])
         + rng.choice(["=", ": ", " = "]) + quote + rng.choice(values),
         lambda: "Authorization: Bearer " + rng.choice(values),
-        lambda: f"https://user:{rng.choice(values)}@host/path",
-        lambda: f"redis://:{rng.choice(values)}@host:6379/0",
+        lambda: f"https://user:{rng.choice(values + AT_PASSWORDS)}@host/path",
+        lambda: f"redis://:{rng.choice(values + AT_PASSWORDS)}@host:6379/0",
         lambda: f"-----BEGIN PRIVATE KEY-----\n{rng.choice(values)}\n-----END PRIVATE KEY-----",
         lambda: rng.choice(["Should I run git push?", "token", "Bearer", "password:", "see https://github.com/org"]),
         lambda: rng.choice(["⟨masked 14⟩", "abcd⟨masked 20⟩wxyz", "password=⟨masked 14⟩"]),

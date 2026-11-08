@@ -25,8 +25,9 @@ _VALUE = r"""([^\s"'⟨]{8,})"""  # what the Bearer rule and the key-word rule t
 
 # The credential rules, applied in this order. Each pattern has one group, the value that is masked; what the pattern
 # matches around the group stays. No value class admits "⟨", which opens every mask, so a second pass finds no value
-# in a mask: a mask's four-character head is under the eight that `_VALUE` needs. A mask's four-character tail is
-# another matter, since it can make a value of its own with the text that follows it.
+# in a mask: a mask's four-character head is under the eight that `_VALUE` needs, and the URL rule, which has no
+# minimum, refuses the head itself. A mask's four-character tail is another matter, since it can make a value of its
+# own with the text that follows it.
 _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     # a private-key block, from its BEGIN line to its END line
     r"(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?s:.*?)-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)",
@@ -45,7 +46,10 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     r"Bearer " + _VALUE,
     r"""(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*"?"""
     + _VALUE,
-    r"""://[^\s/:@"'⟨]*:([^\s/@"'⟨]+)@""",  # the password of scheme://user:password@host
+    # the password of scheme://user:password@host. It may hold : and @, since the userinfo ends at the last @ before the
+    # path, the query or the fragment. The lookahead is for a second pass: the four characters that a mask keeps at its
+    # start, and then its "⟨", are not a password, even when an @ among the four would end a short one there.
+    r"""://[^\s/:@"'⟨]*:(?![^\s/?#"'⟨]{4}⟨)([^\s/?#"'⟨]+)@""",
 ))
 
 # What `strip_ansi` removes: a CSI sequence (colours, the cursor, erasing), an OSC sequence (a title, a hyperlink),
