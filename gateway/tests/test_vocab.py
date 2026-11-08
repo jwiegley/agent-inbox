@@ -1,4 +1,5 @@
 # gateway/tests/test_vocab.py
+import json
 import re
 import string
 from pathlib import Path
@@ -272,6 +273,26 @@ def test_args_leave_out_a_positron_items_title_and_default(positron, args):
     status, body = error_body(err, TZ)
     assert (status, body["error"]["reason"], body["error"]["args"]) == (409, "Item changed: look again.", args)
     assert err.args_ == {"key": "B", "default": "hold", "title": "ares-pipeline", "positron": positron}  # untouched
+
+# The coordinator's ruling on Task 12 (P2): `reason` is composed from the args that leave out a Positron item's title
+# and default, its `{title}` read as C1.6's placeholder, so neither word reaches the phone in a refusal's line.
+
+def test_a_positron_items_target_paused_line_names_it_only_as_a_positron_item():
+    paused = (503, {"error": {"code": "target_paused",
+                              "reason": "Answers to Positron item paused after a refusal: check the pane.",
+                              "args": {"positron": True}, "retry_after_s": None}})
+    assert error_body(GatewayError("target_paused", title="ares-pipeline", positron=True), TZ) == paused
+    assert error_body(GatewayError("target_paused", title=None, positron=True), TZ) == paused  # withheld already
+    personal = GatewayError("target_paused", title="ares-pipeline", positron=False)
+    assert error_body(personal, TZ)[1]["error"]["reason"] == (
+        "Answers to ares-pipeline paused after a refusal: check the pane.")
+
+@pytest.mark.parametrize("code", REFUSALS)
+def test_no_refusal_line_carries_a_positron_items_title_or_default(code):
+    args = {name: SAMPLE[name] for name in placeholders(REFUSALS[code][1])}
+    err = GatewayError(code, **{**args, "title": "Ship ares-pipeline?", "default": "roll back ares-pipeline",
+                                "positron": True})
+    assert "ares-pipeline" not in json.dumps(error_body(err, TZ))
 
 @pytest.mark.parametrize("by,expected", [
     ("pane", "Already answered in the pane (B)."), ("worker", "Already answered in the pane (B)."),
