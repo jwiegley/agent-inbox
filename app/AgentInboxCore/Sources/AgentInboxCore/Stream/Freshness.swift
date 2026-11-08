@@ -1,0 +1,76 @@
+import Foundation
+
+/// The line under the stream's title that says whether the stream can be trusted (§5.3, C10.2): what the device hears of hera,
+/// then what the gateway's health and counts report amiss, then the device's own build. A tap on it opens the health view.
+///
+/// Every word is a `Lines` member and every number comes from the gateway's `health` and `counts` or from the device's own
+/// connection and profile; nothing here is counted from rows (C1.1).
+public enum FreshnessLine {
+    /// `scanner.silent_s` from which the line says the scanner is silent: 5 min (C10.2).
+    private static let scannerSilentSeconds = 300
+    /// The most days a build may have left for the line to show its expiry (C10.2). It is also the window in which
+    /// `RefreshPolicy` asks for a refresh (§14.3).
+    private static let buildExpiryDays = 3
+
+    /// The segments that apply, in C10.2's order.
+    ///
+    /// The first is always there: `Live · synced {n} s ago` or `Offline · last synced {HH:mm}`, which is `Offline` alone when
+    /// the device has never synced, replaced by `refusal` (hera's own line, as it stands) when the last request was refused.
+    /// Then: `Answers paused on hera` when `writes.enabled` is false; `Scanner silent {n} min: the stream may be incomplete`
+    /// from `scanner.silent_s` of 300; `{host} unreachable {age}` for each `hosts[]` entry that is not reachable, in the
+    /// gateway's order; `Notifications down since {HH:mm}` when `notifier.state` is `down`; `Build expires in {n} days` when
+    /// `buildDaysLeft` is 3 or fewer; and `{n} to check` when `counts.check` is above 0.
+    ///
+    /// A `health` or `counts` the device has not received yet adds nothing: a section the gateway left out says nothing about
+    /// itself. Times are `HH:mm` in `timeZone`.
+    public static func segments(
+        connection: ConnectionState, refusal: String?, health: Health?, counts: Counts?, buildDaysLeft: Int?, now: Date,
+        timeZone: TimeZone
+    ) -> [String] {
+        var segments = [refusal ?? connectionSegment(connection, now: now, timeZone: timeZone)]
+        if health?.writes?.enabled == false {
+            segments.append(Lines.answersPaused)
+        }
+        if let silent = health?.scanner?.silentS, silent >= scannerSilentSeconds {
+            segments.append(Lines.scannerSilent(minutes: silent / 60))
+        }
+        for host in health?.hosts ?? [] where !host.reachable {
+            segments.append(Lines.hostUnreachable(host.host, age: host.since.map { Ages.short(since: $0, now: now) }))
+        }
+        if let notifier = health?.notifier, notifier.state == "down" {
+            segments.append(Lines.notificationsDown(since: notifier.since.map { Lines.hm($0.date, timeZone) }))
+        }
+        if let days = buildDaysLeft, days <= buildExpiryDays {
+            segments.append(Lines.freshnessBuildExpires(days: days))
+        }
+        if let check = counts?.check, check > 0 {
+            segments.append(Lines.toCheck(check))
+        }
+        return segments
+    }
+
+    /// The segments as one line, joined by ` · ` (C10.2).
+    public static func text(_ segments: [String]) -> String {
+        segments.joined(separator: " · ")
+    }
+
+    /// `Live · synced {n} s ago`, the seconds read in whole units rounded down and never negative, as `Ages` reads a span,
+    /// or `Offline · last synced {HH:mm}`.
+    private static func connectionSegment(_ connection: ConnectionState, now: Date, timeZone: TimeZone) -> String {
+        switch connection {
+        case .live(let lastHeard):
+            return Lines.live(secondsAgo: Int(max(0, now.timeIntervalSince(lastHeard))))
+        case .offline(let lastSynced):
+            return Lines.offline(lastSynced: lastSynced.map { Lines.hm($0, timeZone) })
+        }
+    }
+}
+
+/// The lines of the health snapshot that other screens show, besides the freshness line.
+public enum HealthLines {
+    /// The day's reconciliation, `Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1` (§5.4), for the
+    /// history's footer and the health view. `nil` when the gateway has sent none, so a screen shows no footer.
+    public static func reconciliation(_ r: Reconciliation?) -> String? {
+        r.map { Lines.reconciliation(discordPages: $0.discordPages, appItems: $0.appItems, missedMenus: $0.missedMenus) }
+    }
+}

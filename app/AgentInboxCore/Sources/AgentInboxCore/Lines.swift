@@ -34,8 +34,10 @@ public enum Lines {
 
     public static let faceIDChanged = "Face ID changed: re-pair to approve or revoke devices"
 
+    /// The health view's line. `days` is `BuildExpiry.daysLeft`, which rounds up, so the last day of a valid build is 1 and
+    /// reads `This build expires in 1 day`, C11.7's singular.
     public static func buildExpires(days: Int) -> String {
-        "This build expires in \(days) days"
+        "This build expires in \(daysText(days))"
     }
 
     public static let pairingCodesDiffer = "Pairing failed: codes differ"
@@ -89,6 +91,57 @@ public enum Lines {
     /// The title of an item whose text set is withheld (C1.6, §13.13), on its row and on the item screen (appendix A) until
     /// the text is fetched.
     public static let positronItem = "Positron item"
+
+    // MARK: The freshness line (§5.3, C10.2)
+
+    // The first segment, `Live · synced {n} s ago` or `Offline · last synced {time}`, is `live(secondsAgo:)` or
+    // `offline(lastSynced:)`, or the gateway's own refusal line. The others follow, each when it applies.
+
+    /// The segment for `writes.enabled` false.
+    public static let answersPaused = "Answers paused on hera"
+
+    /// The segment for a scanner that has been silent 300 s or more. `minutes` is `scanner.silent_s / 60`.
+    public static func scannerSilent(minutes: Int) -> String {
+        "Scanner silent \(minutes) min: the stream may be incomplete"
+    }
+
+    /// The segment for a host with `reachable` false. `age` is `Ages.short` of its `since`, or `nil` when the snapshot gives
+    /// none, which leaves the age out and still names the host.
+    public static func hostUnreachable(_ host: String, age: String?) -> String {
+        guard let age else { return "\(host) unreachable" }
+        return "\(host) unreachable \(age)"
+    }
+
+    /// The segment for a notifier whose state is `down`. `since` is the `{time}` of C11.0, from `hm`, or `nil` when the
+    /// snapshot gives none, which leaves the time out and still says the notifications are down.
+    public static func notificationsDown(since: String?) -> String {
+        guard let since else { return "Notifications down" }
+        return "Notifications down since \(since)"
+    }
+
+    /// The segment for a build with 3 days or fewer left, `Build expires in 2 days` (C10.2), and `Build expires in 1 day` on
+    /// the last day. The health view's `buildExpires(days:)` is the same fact in C11.7's words.
+    public static func freshnessBuildExpires(days: Int) -> String {
+        "Build expires in \(daysText(days))"
+    }
+
+    /// The segment for the gateway's `counts.check`.
+    public static func toCheck(_ n: Int) -> String {
+        "\(n) to check"
+    }
+
+    /// `1 day` or `{n} days`: the singular C10.2 and C11.7 give a build's last day, for both of its lines.
+    private static func daysText(_ n: Int) -> String {
+        n == 1 ? "1 day" : "\(n) days"
+    }
+
+    // MARK: The history's footer (§5.4, C10.1)
+
+    /// The day's reconciliation of Discord pages against the app's items, from the three numbers of C10.1's
+    /// `reconciliation` that it shows.
+    public static func reconciliation(discordPages: Int, appItems: Int, missedMenus: Int) -> String {
+        "Discord pages today: \(discordPages) · in the app: \(appItems) · menus not read by the scanner: \(missedMenus)"
+    }
 
     // MARK: The device's alarms (§12.9, §13.3; appendix A)
 
