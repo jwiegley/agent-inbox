@@ -835,7 +835,7 @@ The digest is the SHA-256, as 64 lowercase hex, of the canonical JSON (C5.2) of 
 | Key | Value |
 |---|---|
 | `v` | 1. A change to the object's composition bumps it, and both sides change together |
-| `options` | every option shown, enabled or not, in display order; `[]` when none |
+| `options` | every option shown, enabled or not, in the item's order (the order the gateway serves, which the bytes of D3 fix; a screen may show one first without changing the digest); `[]` when none |
 | `command` | `null` unless the item is a permission dialog |
 | `router` | `null` unless the item is a router card; then the current step's row, its `question_index`, and the row's `fingerprint` |
 | `binding` | `chat.binding` for a chat, else `null` |
@@ -1415,7 +1415,7 @@ Segments in this order, joined by ` · `. The app shows those that apply.
 | `Scanner silent {n} min: the stream may be incomplete` | `scanner.silent_s` of 300 or more |
 | `{host} unreachable {age}` | each `hosts[]` entry with `reachable` false |
 | `Notifications down since {time}` | `notifier.state` `down` |
-| `Build expires in {n} days` | the device's own profile, 3 days or fewer |
+| `Build expires in {n} days` (`Build expires in 1 day` when one) | the device's own profile, 3 days or fewer |
 | `{n} to check` | `counts.check` |
 
 A tap on the line opens the health view, which shows the whole snapshot.
@@ -1585,7 +1585,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `Stream clear · synced {time_s}`;
 - `End of stream · …`;
 - `Face ID changed: re-pair to approve or revoke devices`;
-- `This build expires in {n} days`;
+- `This build expires in {n} days` (`This build expires in 1 day` when one);
 - `Pairing failed: codes differ`;
 - `Confirm on hera: {code}`, with the code shown as `239 620`;
 - `{n} new blocking ↑`.
