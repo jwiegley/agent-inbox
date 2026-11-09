@@ -241,6 +241,14 @@ public enum Lines {
     /// C11.1's `text_too_long` line: a chat message of more than 4,000 characters (CC-24).
     public static let textTooLong = "Too long: at most 4000 characters."
 
+    /// C11.1's `self_revoke` line: the device asked to revoke itself, which hera refuses with 403 (C3.6). The roster's revoke
+    /// shows it and sends nothing.
+    public static let selfRevoke = "Revoke this device from another one, or at hera."
+
+    /// C11.1's `chat_unavailable` line, for a conductor the fleet lists with no session, which has no chat to open (§7.8,
+    /// C3.4): the refusal hera gives a session it does not carry a chat with.
+    public static let chatUnavailable = "Chat with this session in the pane for now."
+
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 
     // The device's line for each held write, shown from the tap until the gateway's `receipt.text` replaces it. `title` is the
