@@ -331,7 +331,9 @@ def test_a_multi_select_menu_is_a_poll_that_needs_the_pane():
                                           ("2", "Permissive", None, False, False, "Answer in the pane")]
     assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
     assert item["escapes"] == {"reply": PANE, "chat": PANE, "more": None, "drop": None}
-    assert (item["native"]["question_index"], item["native"]["tool_use_id"], item["form"]) == (0, None, None)
+    # The refused join keeps its call's id (the coordinator's ruling on Task 20); a call of one question is no form.
+    assert (item["native"]["question_index"], item["native"]["tool_use_id"], item["form"]) == (
+        0, "toolu_01HxQ3sV9cK2mN8bR4tY7wZp", None)
     # Its labels need not match: should the pane draw a checkbox in each row, the card still reads as row 13.
     boxed = transcript_of("Which?", ["A", "B"])
     boxed["pending_questions"][0]["questions"][0]["multiSelect"] = True
@@ -371,3 +373,48 @@ def test_a_multi_select_tab_needs_the_pane_and_its_form_goes_on():
         odd = copy.deepcopy(TRANSCRIPT)
         odd["pending_questions"][0]["questions"][0]["multiSelect"] = value
         assert join_claude(row().snapshot, odd) == cards.JoinResult(False, None, None, None, (), (), None)
+
+
+def test_a_refused_multi_select_tab_keeps_its_place_in_its_form():
+    # The coordinator's ruling on Task 20: the join refused for a multi-select question keeps its call's tool_use_id
+    # and the question's index, so that Task 25 groups the tab into its form as step N of M (§4.3 rows 12 and 13).
+    form = copy.deepcopy(TWO)
+    form["pending_questions"][0]["questions"][1]["multiSelect"] = True
+    tab = row(id="4d5e6f7a8b9c", created=1794089350.0, snapshot=menu_snapshot("Which records?", ["All", "New"]))
+    join = join_claude(tab.snapshot, form)
+    assert join == cards.JoinResult(False, 1, 3, "toolu_01HxQ3sV9cK2mN8bR4tY7wZp", (), (), None, multi_select=True)
+    item = shape_card(tab, join=join, session=SESSION, positron_hosts=(), first_id="2b3b5c56de32",
+                      first_created=1794089290.0)
+    assert (item["id"], item["kind"], item["marks"]["needs_pane"], item["native"]["router_id"]) == (
+        "qna:2b3b5c56de32", "poll", "Answer in the pane", "4d5e6f7a8b9c")
+    assert (item["native"]["tool_use_id"], item["native"]["question_index"], item["form"]) == (
+        "toolu_01HxQ3sV9cK2mN8bR4tY7wZp", 1, {"step": 2, "steps": 3, "review": False})
+    assert [(o["enabled"], o["disabled_reason"]) for o in item["options"]] == [(False, "Answer in the pane")] * 2
+    # Only a menu takes its place from such a join: a card that needs no join, and a review step, take none from it.
+    codex = {"body": "", "question": "Apply these?", "options": {"1": "Yes", "2": "No"}, "selected": 1,
+             "tool": "codex", "fingerprint": "c" * 64}
+    for other in (row(snapshot=codex), row(snapshot=REVIEW)):
+        item = shape_card(other, join=join, session=SESSION, positron_hosts=())
+        assert (item["native"]["question_index"], item["native"]["tool_use_id"], item["form"]) == (0, None, None)
+    # A form whose first tab is the multi-select one: step 1 of 3, under the call's id.
+    first = copy.deepcopy(TWO)
+    first["pending_questions"][0]["questions"][0]["multiSelect"] = True
+    join = join_claude(row().snapshot, first)
+    assert (join.ok, join.multi_select, join.question_index, join.steps, join.tool_use_id) == (
+        False, True, 0, 3, "toolu_01HxQ3sV9cK2mN8bR4tY7wZp")
+    item = shape_card(row(), join=join, session=SESSION, positron_hosts=())
+    assert (item["native"]["question_index"], item["form"]) == (0, {"step": 1, "steps": 3, "review": False})
+
+
+@pytest.mark.parametrize("tool", ["pi", "codex"])
+def test_a_pi_or_codex_label_the_sanitizer_changes_is_served_disabled(tool):
+    # The coordinator's ruling on Task 20 (M4): R1 compares the label as served with the pane's as stored (C8.2 step
+    # 8), so a label the sanitizer changed would be refused as label_mismatch; the card says so beforehand, as a
+    # failed Claude join does. The other options stay answerable.
+    snapshot = {"body": "", "question": "Which?", "selected": 1, "tool": tool, "fingerprint": "c" * 64,
+                "options": {"1": "Main", "2": "Ship\u200b it", "3": "Use password=not-a-real-one"}}
+    item = shape_card(row(snapshot=snapshot), join=None, session=SESSION, positron_hosts=())
+    assert [(o["key"], o["label"], o["enabled"], o["disabled_reason"]) for o in item["options"]] == [
+        ("1", "Main", True, None), ("2", "Ship it", False, "Labels differ: answer in the pane"),
+        ("3", "Use password=⟨masked 14⟩", False, "Labels differ: answer in the pane")]
+    assert item["marks"]["needs_pane"] is None and item["kind"] == "poll"
