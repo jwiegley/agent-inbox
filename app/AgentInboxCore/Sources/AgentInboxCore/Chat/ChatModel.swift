@@ -1,0 +1,582 @@
+import Foundation
+import Observation
+
+/// One entry of a chat as its screen lists them, oldest first (§7.2, §7.5, §7.7; C2.2).
+public enum ChatEntry: Equatable, Identifiable, Sendable {
+    /// A message of the agent's or of John's, or one from a sender this build does not know. `folded` marks an older agent
+    /// message of more than 12 lines, which the screen shows by its first three (§7.2); the message itself stays whole.
+    case message(ChatMessage, folded: Bool)
+    /// A break in the conversation, a message's `divider`: `Session restarted 14:40: new conversation` or `Fresh context
+    /// 14:40` (§7.7).
+    case divider(id: String, text: String)
+    /// Input from outside the chat, a message `from: other`: `You, in the pane: …` or `Another session sent a message`
+    /// (§7.5).
+    case muted(id: String, text: String)
+
+    /// The `message_id` of the message the entry shows, whichever way it shows it.
+    public var id: String {
+        switch self {
+        case .message(let message, _): message.messageId
+        case .divider(let id, _), .muted(let id, _): id
+        }
+    }
+}
+
+/// What the chat's pinned bottom offers under the composer (§7.2, §6.4).
+public enum ChatBottom: Equatable, Sendable {
+    /// The composer is empty: Done for now.
+    case doneForNow
+    /// The composer holds text: Send.
+    case send
+    /// The composer is empty straight after a send: Next.
+    case next
+    /// The chat takes no text from the device, for the reason the line gives: the screen offers Pane, Mark read and Not a
+    /// question instead.
+    case needsPane(String)
+}
+
+/// A confirmation hera asks for before it takes a message (§7.4, C3.4). The screen asks it in `Lines.sendAsCommand` or
+/// `Lines.confirmControl(_:)`.
+public enum ChatPrompt: Equatable, Sendable {
+    /// Text that starts with `!` or `/`, to a Claude session: C11.1's `confirm_command`.
+    case command
+    /// A steward's control (C8.6): `name` is the control, and `effect` what it does, C11.6's `{effect}`, both as hera gave them
+    /// in C11.1's `confirm_control`.
+    case control(name: String, effect: String)
+}
+
+/// A chat as its screen shows it (§7.2 to §7.7): its messages, where reading resumes, the composer and what sits under it,
+/// and John's messages from Send to their hold (C3.4).
+///
+/// A personal chat's messages come from the store, which the syncs fill (C2.2), and `InboxApp` hands them in again after each
+/// sync change (§7.5). A Positron chat's text is fetched from hera while it is shown and held only here, in memory: its
+/// messages (`GET /v1/chats/{id}/messages`) and, when the copy held is withheld or older than the store's, the chat itself
+/// (`GET /v1/items/{id}`). Nothing of it reaches the store or the outbox, its draft included, and `forgetPositronText` drops it
+/// when the app leaves the foreground (C1.6, §13.13).
+///
+/// A message goes with a new lowercase `message_id` and the flow's `hold_ms`, which the setting and VoiceOver decide (§6.6).
+/// It shows in its hold until the store or a fetch brings hera's copy, and the flow's strip offers its Undo, which puts the
+/// text back in the composer. While hera cannot be reached, or when its answer is lost, a personal chat's message waits in the
+/// outbox under its id, and a Positron chat's stays in the composer with `Not sent · Send` (§9.5).
+@MainActor @Observable
+public final class ChatModel {
+    /// The chat's messages, oldest first, as its screen lists them.
+    public private(set) var entries: [ChatEntry] = []
+    /// The `message_id` of the first agent message John has not seen, where the chat opens (§7.2, UX-9), as of the last
+    /// `load`; `nil` when he has seen them all.
+    public private(set) var firstUnreadID: String?
+    /// The composer's text. A personal chat's is kept in the store as it changes, so that it outlives the app; a Positron
+    /// chat's stays in memory (C1.6).
+    public var draft: String = "" {
+        didSet {
+            guard draft != oldValue else { return }
+            justSent = false
+            keepDraft()
+        }
+    }
+    /// The confirmation hera asked for before it takes the message John sent, or `nil`.
+    public private(set) var prompt: ChatPrompt?
+    /// The line under the composer about the last send: why it was not sent, in the device's own words (C11.1, C11.7) or hera's
+    /// `error.reason` as it stands, or that it waits in the outbox; `nil` when there is none.
+    public private(set) var line: String?
+
+    /// Above this many code points a message is refused, as hera counts them (CC-24).
+    nonisolated private static let longestText = 4000
+    /// Above this many lines an older agent message is folded (§7.2).
+    nonisolated private static let unfoldedLines = 12
+
+    private var chat: Item
+    private let client: GatewayClient
+    private let store: InboxStore
+    private let flow: AnswerFlow
+    private let outbox: Outbox
+    private let now: @Sendable () -> Date
+    private let timeZone: TimeZone
+
+    /// The chat's messages as the store last gave them. A Positron chat's are withheld, and say only what hera has (C1.6).
+    private var stored: [ChatMessage] = []
+    /// A Positron chat's messages as hera last served them, text included, held only here (C1.6).
+    private var fetched: [ChatMessage] = []
+    /// John's messages that hera holds and that neither the store nor a fetch shows yet, in the hold's state.
+    private var echoes: [ChatMessage] = []
+    /// A message went since the composer last changed: the bottom offers Next (§7.2).
+    private var justSent = false
+    /// A message is on its way to hera: another Send waits for its answer, so that one tap sends one message.
+    private var posting = false
+    /// The message whose confirmation `prompt` asks for, sent again under its id once John confirms (C3.1).
+    private var pending: OutgoingMessage?
+    /// A message kept in the composer after a send that may have reached hera: the same text sent again goes under its id, so
+    /// that hera takes it once (CC-18).
+    private var unsent: OutgoingMessage?
+    /// Whether a Positron chat's text may be held: from `load` until `forgetPositronText` (C1.6).
+    private var holdsText = false
+    /// The fetch of a Positron chat's text on its way, and whether another was asked for meanwhile.
+    private var fetching: Task<Void, Never>?
+    private var fetchAgain = false
+
+    /// A chat for `chat`, the item as its row or `InboxApp.whole(_:)` gave it. `now` stamps what John sends, and `timeZone`
+    /// is the zone of the dividers' times.
+    public init(
+        chat: Item, client: GatewayClient, store: InboxStore, flow: AnswerFlow, outbox: Outbox,
+        now: @escaping @Sendable () -> Date, timeZone: TimeZone
+    ) {
+        self.chat = chat
+        self.client = client
+        self.store = store
+        self.flow = flow
+        self.outbox = outbox
+        self.now = now
+        self.timeZone = timeZone
+    }
+
+    // MARK: What the screen shows
+
+    /// What sits under the composer: the needs-pane line for a chat that takes no text from the device; else Done for now
+    /// while the composer is empty, Next straight after a send, and Send once it holds text (§7.2).
+    public var bottom: ChatBottom {
+        if let paneLine { return .needsPane(paneLine) }
+        if draft.isEmpty { return justSent ? .next : .doneForNow }
+        return .send
+    }
+
+    /// The chips above the composer, the chat's `quick_replies`, while the composer is empty and the chat takes text (§7.2).
+    public var quickReplies: [String] {
+        guard draft.isEmpty, paneLine == nil else { return [] }
+        return chat.chat?.quickReplies ?? []
+    }
+
+    /// agent-deck's line about the agent's work, while the turn is the agent's (§7.2).
+    public var liveLine: String? {
+        guard chat.chat?.turn == .agent else { return nil }
+        return chat.chat?.liveLine
+    }
+
+    /// Why the chat takes no text from the device, or `nil` when it takes text. A value this build does not know reads C11.1's
+    /// `Answer in the pane.`, checked first, so that nothing unknown is guessed at (C0.2). A chat whose route is `pane`, a
+    /// `page:` chat's (C3.4), one without a chat part, which names no route, and one hera marks `needs_pane` read the mark's
+    /// line, else `Answer in the pane.`
+    private var paneLine: String? {
+        if chat.hasUnknownValues { return Lines.answerInThePane }
+        if chat.chat == nil || chat.chat?.route == .pane || chat.marks.needsPane != nil {
+            return chat.marks.needsPane ?? Lines.answerInThePane
+        }
+        return nil
+    }
+
+    // MARK: Reading
+
+    /// Reads the chat as it stands, and where John's reading resumes. A personal chat's messages, its newer snapshot and its
+    /// draft come from the store. A Positron chat's text is fetched into memory, the chat itself too when the copy held is
+    /// withheld or older than the store's: the chat view calls this again when the app comes back to the foreground, after
+    /// `forgetPositronText`. A fetch hera refuses shows its `error.reason`, and one that gets no answer the offline line.
+    public func load() async {
+        if chat.positron {
+            holdsText = true
+            await fetchText().value
+        } else {
+            takeStoredSnapshot()
+            if let messages = try? store.messages(chatId: chat.id) { stored = messages }
+            if draft.isEmpty, let kept = try? store.draft(chatId: chat.id) { draft = kept }
+        }
+        firstUnreadID = firstUnread()
+        rebuild()
+    }
+
+    /// Notes that John has seen the chat: the store keeps the `seq` of its newest message, unless it keeps a higher one.
+    public func markSeen() throws {
+        guard let newest = messages.map(\.seq).max() else { return }
+        if let seen = try store.lastReadSeq(chatId: chat.id), seen >= newest { return }
+        try store.setLastReadSeq(newest, chatId: chat.id)
+    }
+
+    /// Takes the chat's whole stored list, `store.messages(chatId:)`, after a sync change (§7.5). A personal chat lists it,
+    /// and takes its newer stored snapshot. A Positron chat's stored list is withheld: when it, or the chat's stored snapshot,
+    /// shows what the text in memory lacks, the text is fetched again, unless it has been forgotten.
+    public func messagesChanged(_ messages: [ChatMessage]) {
+        stored = messages
+        if chat.positron {
+            if holdsText && storeIsAhead { fetchText() }
+            return
+        }
+        takeStoredSnapshot()
+        rebuild()
+    }
+
+    /// Drops a Positron chat's text from memory when the app leaves the foreground: its messages, John's own still in their
+    /// hold among them, and the chat's text set, `liveLine` and `quickReplies` included. The draft stays, and a fetch on its
+    /// way is dropped when it comes back (C1.6, §13.13). Any other chat is left as it is.
+    public func forgetPositronText() {
+        guard chat.positron else { return }
+        holdsText = false
+        fetchAgain = false
+        fetched = []
+        echoes = []
+        chat = chat.withheldForm()
+        rebuild()
+    }
+
+    // MARK: Sending (§7.4, C3.4)
+
+    /// Sends the composer's text as John's message.
+    ///
+    /// The device refuses first, with C11.1's line and nothing sent: a chat that takes no text (`Answer in the pane.`),
+    /// nothing to send (`Nothing to send.`), and more than 4,000 code points (`Too long: at most 4000 characters.`). While a
+    /// message is on its way, nothing else goes. Otherwise the message goes under a new lowercase `message_id`, or under the
+    /// id of the same text kept after a send that may have reached hera, with the flow's `hold_ms`.
+    ///
+    /// hera's 202 shows it in its hold, empties the composer of it, has the bottom offer Next, and puts `Message to {title} ·
+    /// Undo` on the strip, whose Undo puts the text back. A 422 `confirm_command` or `confirm_control` asks `prompt`, and
+    /// any other refusal shows its `error.reason`; the composer keeps its text either way. While hera cannot be reached, or
+    /// when its answer is lost, a personal chat's message waits in the outbox (`Queued: sends when hera answers`), and a
+    /// Positron chat's stays in the composer (`Not sent · Send`).
+    public func send() async {
+        await post(draft)
+    }
+
+    /// Sends `text`, a chip's word, as John's own message (§7.2), by `send()`'s rules. A word kept as `Not sent · Send`, or
+    /// whose hold John undoes, goes into the composer.
+    public func sendQuickReply(_ text: String) async {
+        await post(text)
+    }
+
+    /// Sends the message `prompt` asks about again, under the same `message_id`, with `as_command` or the control's name in
+    /// `confirm` (C3.1, C3.4).
+    public func confirmPrompt() async {
+        guard let asked = prompt, var message = pending, !posting else { return }
+        prompt = nil
+        pending = nil
+        switch asked {
+        case .command: message.asCommand = true
+        case .control(let name, _): message.confirm = name
+        }
+        await submit(message)
+    }
+
+    /// Sends nothing: the confirmation is closed, and the text stays in the composer.
+    public func cancelPrompt() {
+        prompt = nil
+        pending = nil
+    }
+
+    /// Asks hera to send John's held message `messageId` again, Send again under a message whose `delivery.resend` is true
+    /// (§7.7), with a new lowercase `resend_id` and the flow's `hold_ms`. hera decides whether it may go: in slice 1 it refuses
+    /// with `Session restarted: answer in the pane.`, which shows as it stands. Its 202 puts `Message to {title} · Undo` on
+    /// the strip. While hera cannot be reached, or when no answer comes, the offline line shows.
+    public func resend(_ messageId: String) async {
+        line = nil
+        if case .offline = flow.connection {
+            line = offlineLine
+            return
+        }
+        let body = ResendBody(resendId: Ids.newUUID(), holdMs: flow.holdMs)
+        do {
+            let hold = try await client.call(.resend(chatId: chat.id, messageId: messageId, body: body))
+            flow.track(hold, text: Lines.messageTo(title)) {}
+        } catch {
+            line = line(for: error)
+        }
+    }
+
+    /// Leaves the chat through the flow's held write: Done for now for a `chat:` id (§7.3), and Mark read for a `page:` chat.
+    public func leave() async {
+        _ = await flow.write(chat.isChatId ? .done(chatId: chat.id) : .read, item: chat)
+    }
+
+    /// Sends `text` as a new message, unless the device refuses it first.
+    private func post(_ text: String) async {
+        guard !posting else { return }
+        prompt = nil
+        pending = nil
+        if paneLine != nil {
+            line = Lines.answerInThePane
+        } else if text.isEmpty {
+            line = Lines.nothingToSend
+        } else if text.unicodeScalars.count > Self.longestText {
+            line = Lines.textTooLong
+        } else {
+            let id = unsent.flatMap { $0.text == text ? $0.id : nil } ?? Ids.newUUID()
+            await submit(OutgoingMessage(id: id, text: text))
+        }
+    }
+
+    /// Sends `message`, or keeps it while hera cannot be reached, and settles what hera answers.
+    private func submit(_ message: OutgoingMessage) async {
+        line = nil
+        if case .offline = flow.connection {
+            keep(message)
+            return
+        }
+        let body = MessageBody(
+            messageId: message.id, text: message.text, asCommand: message.asCommand, confirm: message.confirm,
+            holdMs: flow.holdMs)
+        posting = true
+        defer { posting = false }
+        do {
+            accepted(message, try await client.call(.postMessage(chatId: chat.id, body: body)))
+        } catch let GatewayError.refused(_, refusal) {
+            refused(message, refusal)
+        } catch {
+            // No answer that could be read: hera may hold it, so it waits under its id, as an answer does (CC-18).
+            keep(message)
+        }
+    }
+
+    /// hera holds `message` (C3.1): it shows in the hold's state, the composer empties of it, the bottom offers Next, and the
+    /// strip offers its Undo.
+    private func accepted(_ message: OutgoingMessage, _ hold: HoldAccepted) {
+        unsent = nil
+        echoes.append(echo(of: message, held: hold))
+        if draft == message.text { draft = "" }
+        justSent = true
+        rebuild()
+        flow.track(hold, text: Lines.messageTo(title)) { [weak self] in self?.undone(message) }
+    }
+
+    /// hera dropped `message`'s hold on John's Undo: its text goes back in the composer, before anything typed since.
+    private func undone(_ message: OutgoingMessage) {
+        echoes.removeAll { $0.messageId == message.id }
+        draft = draft.isEmpty ? message.text : message.text + "\n" + draft
+        rebuild()
+    }
+
+    /// hera refused `message`, which binds nothing (C3.1). A confirmation it asks for becomes `prompt`, the message waiting for
+    /// it under its id; any other refusal shows its `error.reason`.
+    private func refused(_ message: OutgoingMessage, _ refusal: GatewayErrorBody) {
+        unsent = nil
+        let args = refusal.error.args
+        if refusal.error.code == "confirm_command" {
+            ask(.command, about: message)
+        } else if refusal.error.code == "confirm_control", let name = args?["control"]?.stringValue,
+                  let effect = args?["effect"]?.stringValue {
+            ask(.control(name: name, effect: effect), about: message)
+        } else {
+            line = refusal.error.reason
+        }
+    }
+
+    private func ask(_ question: ChatPrompt, about message: OutgoingMessage) {
+        pending = message
+        prompt = question
+    }
+
+    /// Keeps a message hera did not take. A personal chat's waits in the outbox under its id, and goes by itself once hera
+    /// answers (§9.5). A Positron chat's (C1.6), a confirmed one, whose confirmation the outbox does not keep, and one the
+    /// outbox cannot take stay in the composer with `Not sent · Send`, and the same text goes again under the same id.
+    private func keep(_ message: OutgoingMessage) {
+        if !chat.positron && !message.isConfirmed && enqueue(message) {
+            unsent = nil
+            if draft == message.text { draft = "" }
+            justSent = true
+            line = Lines.queued
+        } else {
+            unsent = message
+            if draft.isEmpty { draft = message.text }
+            line = Lines.notSentSend
+        }
+    }
+
+    /// Puts `message` in the outbox, given now, with the flow's `hold_ms`. Returns whether the outbox took it.
+    private func enqueue(_ message: OutgoingMessage) -> Bool {
+        do {
+            try outbox.enqueueMessage(
+                chat: chat, messageId: message.id, text: message.text, givenAt: WireTime(date: now()), holdMs: flow.holdMs)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: The model's own state
+
+    /// hera's messages as the model holds them: a Positron chat's fetched copies, any other chat's stored ones.
+    private var messages: [ChatMessage] {
+        chat.positron ? fetched : stored
+    }
+
+    /// Lists hera's messages and John's still in their hold, each once: hera's copy replaces John's own once it comes.
+    private func rebuild() {
+        let messages = self.messages
+        let ids = Set(messages.map(\.messageId))
+        echoes.removeAll { ids.contains($0.messageId) }
+        entries = Self.entries(from: messages + echoes, timeZone: timeZone)
+    }
+
+    /// The first agent message above the stored `lastReadSeq`, in the order the screen lists them; a divider is no message.
+    private func firstUnread() -> String? {
+        let seen = try? store.lastReadSeq(chatId: chat.id)
+        return Self.ordered(messages).first { message in
+            message.from == .agent && message.divider == nil && message.seq > (seen ?? Int.min)
+        }?.messageId
+    }
+
+    /// Keeps a personal chat's draft in the store, or clears it there when the composer empties. A Positron chat's draft is
+    /// never written (C1.6).
+    private func keepDraft() {
+        guard !chat.positron else { return }
+        try? store.setDraft(draft.isEmpty ? nil : draft, chatId: chat.id)
+    }
+
+    /// Takes the store's snapshot of a personal chat when it is newer than the one held, so that whose turn it is, the live
+    /// line, the chips and the marks follow hera (§7.2). A Positron chat's stored snapshot is withheld: its text is fetched.
+    private func takeStoredSnapshot() {
+        guard !chat.positron, let snapshot = try? store.item(id: chat.id), snapshot.rev > chat.rev else { return }
+        chat = snapshot
+    }
+
+    /// The `rev` of the chat's snapshot in the store, 0 when none is stored.
+    private var storedRev: Int {
+        (try? store.item(id: chat.id))?.rev ?? 0
+    }
+
+    /// John's message as it shows while hera holds it: from the app, at the tap, in the hold's state (C2.2).
+    private func echo(of message: OutgoingMessage, held hold: HoldAccepted) -> ChatMessage {
+        ChatMessage(
+            chatId: chat.id, messageId: message.id, seq: 0, rev: 0, from: .john, via: "app", deviceId: nil,
+            at: WireTime(date: now()), text: message.text, format: .plain, ask: nil, binding: chat.chat?.binding,
+            divider: nil, afterOtherInput: false,
+            delivery: Delivery(
+                state: .inHold, wait: nil, line: nil, holdId: hold.holdId, dueAt: hold.dueAt, savedAt: nil, sentAt: nil,
+                repliedAt: nil, resend: false),
+            withheld: false)
+    }
+
+    /// The `{title}` of the strip's line: the asker's title as hera sent it, `Positron item` while the text is withheld, and
+    /// the chat's id when it gives no title.
+    private var title: String {
+        chat.withheld ? Lines.positronItem : chat.asker.title ?? chat.id
+    }
+
+    /// The line for a call that failed: hera's `error.reason` as it stands, or the offline line when no answer came that
+    /// could be read.
+    private func line(for error: any Error) -> String {
+        if case GatewayError.refused(_, let refusal) = error { return refusal.error.reason }
+        return offlineLine
+    }
+
+    /// C11.7's `Offline · last synced {time}`, from when the device last heard hera.
+    private var offlineLine: String {
+        switch flow.connection {
+        case .live(let lastHeard): Lines.offline(lastSynced: Lines.hm(lastHeard, timeZone))
+        case .offline(let lastSynced): Lines.offline(lastSynced: lastSynced.map { Lines.hm($0, timeZone) })
+        }
+    }
+
+    // MARK: A Positron chat's text (C1.6)
+
+    /// Whether the store shows what a Positron chat's text in memory lacks: a newer snapshot of the chat, a message the fetch
+    /// did not bring that is newer than the oldest it did, or a newer revision of one it brought.
+    private var storeIsAhead: Bool {
+        if storedRev > chat.rev { return true }
+        let revs = Dictionary(fetched.map { ($0.messageId, $0.rev) }, uniquingKeysWith: max)
+        let oldest = fetched.map(\.seq).min() ?? Int.min
+        return stored.contains { message in revs[message.messageId].map { message.rev > $0 } ?? (message.seq > oldest) }
+    }
+
+    /// Fetches a Positron chat's text, one fetch at a time: one asked for while another is on its way runs once that one
+    /// ends, so that it reads what hera has by then. Returns the fetch on its way.
+    @discardableResult
+    private func fetchText() -> Task<Void, Never> {
+        if let fetching {
+            fetchAgain = true
+            return fetching
+        }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            repeat {
+                fetchAgain = false
+                await fetchOnce()
+            } while fetchAgain && holdsText
+            fetching = nil
+        }
+        fetching = task
+        return task
+    }
+
+    /// One fetch of a Positron chat's text into memory: the chat itself when the copy held is withheld or older than the
+    /// store's, then its newest 200 messages. What comes back once the text may no longer be held is dropped.
+    private func fetchOnce() async {
+        if chat.withheld || storedRev > chat.rev, let whole = try? await client.call(.item(id: chat.id)).item, holdsText,
+           whole.id == chat.id, !whole.withheld, whole.rev >= chat.rev {
+            chat = whole
+        }
+        do {
+            let page = try await client.call(.messages(chatId: chat.id, before: nil, limit: 200))
+            guard holdsText else { return }
+            fetched = page.messages.compactMap(\.value)
+            rebuild()
+        } catch {
+            guard holdsText else { return }
+            line = line(for: error)
+        }
+    }
+
+    // MARK: Entries and pinned answer bars
+
+    /// The entries of `messages`, oldest first: by `at`, the time each was made, then by `seq` (§7.2).
+    ///
+    /// - A message with a `divider` shows `Session restarted {HH:mm}: new conversation` for `restarted`, `binding-lost` and a
+    ///   value this build does not know, and `Fresh context {HH:mm}` for `fresh-context`, at the message's `at` in `timeZone`.
+    /// - A message `from: other` shows `You, in the pane: {text}` when its `via` is `pane` (`You, in the pane` when it is
+    ///   withheld), else `Another session sent a message` (§7.5).
+    /// - A message of John's that was undone, whose `delivery.state` is `cancelled`, is not listed: its text went back to the
+    ///   composer (C2.2).
+    /// - Every agent message but the newest is folded when its text has more than 12 lines (§7.2).
+    nonisolated public static func entries(from messages: [ChatMessage], timeZone: TimeZone) -> [ChatEntry] {
+        let listed = ordered(messages).filter { $0.delivery?.state != .cancelled }
+        let newestAgent = listed.last { $0.from == .agent && $0.divider == nil }?.messageId
+        return listed.map { message in
+            if let divider = message.divider {
+                let time = Lines.hm(message.at.date, timeZone)
+                let text = divider == "fresh-context" ? Lines.freshContext(time) : Lines.sessionRestarted(time)
+                return .divider(id: message.messageId, text: text)
+            }
+            if message.from == .other {
+                let text = message.via == "pane"
+                    ? Lines.youInThePane(message.withheld ? nil : message.text) : Lines.anotherSessionSentAMessage
+                return .muted(id: message.messageId, text: text)
+            }
+            let folded = message.from == .agent && message.messageId != newestAgent && lineCount(message.text) > unfoldedLines
+            return .message(message, folded: folded)
+        }
+    }
+
+    /// The items pinned above the composer as answer bars (§7.1, §7.8): for a steward's chat, its `stq:` questions; for any
+    /// other chat, the polls and yes/no items of its session. Either way only those in the unread stream, which waits on John
+    /// (C1.1), in the order of `items`.
+    nonisolated public static func pinnedItems(for chat: Item, in items: [Item]) -> [Item] {
+        if let steward = chat.asker.steward {
+            return items.filter { $0.id.hasPrefix("stq:") && $0.asker.steward == steward && $0.stream != nil }
+        }
+        guard let session = chat.asker.sessionId else { return [] }
+        return items.filter { item in
+            (item.kind == .poll || item.kind == .yesno) && item.asker.sessionId == session && item.stream != nil
+        }
+    }
+
+    /// `messages` oldest first: by `at`, then by `seq`, then by id, as the store lists them.
+    nonisolated private static func ordered(_ messages: [ChatMessage]) -> [ChatMessage] {
+        messages.sorted { ($0.at.millis, $0.seq, $0.messageId) < ($1.at.millis, $1.seq, $1.messageId) }
+    }
+
+    /// The lines of `text`, split at LF, the line ending of every text hera serves (C0.4); 0 for none.
+    nonisolated private static func lineCount(_ text: String?) -> Int {
+        text?.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).count ?? 0
+    }
+}
+
+/// A message of John's on its way to hera, and what every send of it repeats (C3.4, CC-18).
+private struct OutgoingMessage {
+    /// The `message_id`: a lowercase UUID, one per message, kept for each send of it.
+    let id: String
+    /// The text as John wrote or chose it, sent as it stands.
+    let text: String
+    /// Sent as a command, once John has confirmed that.
+    var asCommand = false
+    /// The steward's control John confirmed, by name.
+    var confirm: String?
+
+    /// Whether John confirmed anything for it: the outbox keeps no confirmation.
+    var isConfirmed: Bool {
+        asCommand || confirm != nil
+    }
+}

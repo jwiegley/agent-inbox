@@ -234,8 +234,12 @@ public enum Lines {
     /// cannot be reached (§9.5, §13.13).
     public static let riskyOutbox = "Offline: answer it when hera is reachable."
 
-    /// C11.1's `empty_text` line, for a send with nothing to send: an outbox entry that is no longer there to send.
+    /// C11.1's `empty_text` line, for a send with nothing to send: a chat's empty composer, or an outbox entry that is no
+    /// longer there to send.
     public static let nothingToSend = "Nothing to send."
+
+    /// C11.1's `text_too_long` line: a chat message of more than 4,000 characters (CC-24).
+    public static let textTooLong = "Too long: at most 4000 characters."
 
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 
@@ -300,6 +304,40 @@ public enum Lines {
     /// A message to a chat in its hold.
     public static func messageTo(_ title: String) -> String {
         "Message to \(title) · Undo"
+    }
+
+    // MARK: The chat (§7.4, §7.5, §7.7; C2.2, C11.1, C11.6; appendix A)
+
+    /// The divider of a message that marks a restart, C2.2's `restarted` and `binding-lost`: `Session restarted 14:40: new
+    /// conversation`. `time` is the `{time}` of C11.0, from `hm`, of the message's `at`.
+    public static func sessionRestarted(_ time: String) -> String {
+        "Session restarted \(time): new conversation"
+    }
+
+    /// The divider of a steward's or a conductor's chat whose session began a new conversation, C2.2's `fresh-context`:
+    /// `Fresh context 14:40`. `time` is the `{time}` of C11.0, from `hm`, of the message's `at`.
+    public static func freshContext(_ time: String) -> String {
+        "Fresh context \(time)"
+    }
+
+    /// The muted line for what John typed in the session's pane (§7.5): `You, in the pane: {text}`, the text as it stands, or
+    /// `You, in the pane` when the message is withheld and its text is `nil`.
+    public static func youInThePane(_ text: String?) -> String {
+        guard let text else { return "You, in the pane" }
+        return "You, in the pane: \(text)"
+    }
+
+    /// The muted line for a message another session sent into the chat's session (§7.5).
+    public static let anotherSessionSentAMessage = "Another session sent a message"
+
+    /// C11.1's `confirm_command` line: the question asked before text that starts with `!` or `/` goes to a session as a
+    /// command (§7.4).
+    public static let sendAsCommand = "Send as a command?"
+
+    /// C11.1's `confirm_control` line: the question asked before a steward's control goes, with C11.6's `{effect}` as the
+    /// gateway gave it, `pause ingest-steward: it stops nudging and offering`.
+    public static func confirmControl(_ effect: String) -> String {
+        "Confirm: \(effect)."
     }
 
     // MARK: The row (§5.2, §13.13; appendix A)
