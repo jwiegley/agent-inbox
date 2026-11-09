@@ -25,7 +25,7 @@ public final class ReviewModel {
     /// Whether hera cut `diff` at 256 KiB. Always `false` for the router, whose files each carry their own flag.
     public private(set) var diffTruncated = false
     /// Why the last load or approval failed: hera's `error.reason` as it stands for a refusal, or the offline line when no
-    /// listener answered. `nil` when the last call worked.
+    /// answer came that could be read. `nil` when the last call worked.
     public private(set) var line: String?
 
     private let kind: Kind

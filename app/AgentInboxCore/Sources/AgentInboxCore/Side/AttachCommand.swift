@@ -7,9 +7,9 @@ public enum AttachCommand {
     /// `ssh -t {host} agent-deck session attach {id}` for a session on any other host. `host` is the session's `asker.host`
     /// and `sessionId` its agent-deck id (C0.5), both as the gateway sent them.
     ///
-    /// A host or an id holds only letters, digits, `.`, `_` and `-` in every case the contracts describe, and then it stands
-    /// in the command as it is. One that holds anything else comes out in single quotes, so that a space, a quote or a `;` in
-    /// it cannot split the line John pastes into a terminal.
+    /// An id holds only hex digits and `-` (C0.5), and the fleet's host names only letters, digits, `.`, `_` and `-`, and each
+    /// of those stands in the command as it is. A value with anything else comes out in single quotes, so that a space, a quote
+    /// or a `;` in it cannot split the line John pastes into a terminal.
     public static func make(host: String, sessionId: String) -> String {
         let attach = "agent-deck session attach \(word(sessionId))"
         return host == "hera" ? attach : "ssh -t \(word(host)) \(attach)"

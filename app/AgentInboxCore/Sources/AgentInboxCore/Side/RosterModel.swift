@@ -7,8 +7,8 @@ import Observation
 @MainActor @Observable
 public final class RosterModel {
     /// Why the last act did not happen: hera's `error.reason` as it stands for a refusal, `Lines.selfRevoke` for a revocation
-    /// of this device, which the app refuses itself, or the offline line when no listener answered. `nil` when the last act
-    /// worked, and after one that Face ID stopped, which says its own reason.
+    /// of this device, which the app refuses itself, or the offline line when no answer came that could be read. `nil` after an
+    /// act that worked, and after one that Face ID stopped, since the prompt gives its own reason.
     public private(set) var line: String?
 
     private let client: GatewayClient
