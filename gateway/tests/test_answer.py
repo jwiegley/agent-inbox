@@ -1,0 +1,603 @@
+# gateway/tests/test_answer.py
+import json
+from pathlib import Path
+import pytest
+from agent_inbox.api.app import build_app
+from agent_inbox.store import put_item, get_item
+from agent_inbox.model import blank_item, option
+from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.engine import Engine
+from tests.fakes import FakeSources
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, router_row
+
+FIX = Path(__file__).parent / "fixtures"
+NOW = 1794090010
+D1 = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a"
+RECORDED = {"router": {"handled": True, "status": "recorded", "reason": None, "row_status": "recorded",
+                       "winner": None, "replayed": False, "enter_sent": True, "response": ""}}
+
+def setup(tmp_path, **changes):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item.update(seq=0, rev=0, display_digest="", tag="", **changes)
+    put_item(ctx.db, item, float(NOW), ctx.tag_key)
+    ctx.calls = []
+    ctx.run = fake_runner(RECORDED, ctx.calls)
+    return ctx, enrol(ctx), enrol(ctx, sig=4, roster=5)
+
+def body(**kw):
+    b = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "choice": "1", "condition": None, "display_digest": D1,
+         "given_at": "2026-11-07T22:20:05.123Z", "hold_ms": 3000, "outbox": False, "path": "screen"}
+    return json.dumps({**b, **kw}).encode()
+
+def post(c, d, scalar=1, **kw):
+    return signed(c, "POST", "/v1/items/qna:2b3b5c56de32/answer", body=body(**kw), keyid=d + ".sig", scalar=scalar, created=NOW)
+
+def routed(ctx):
+    return [c for c in ctx.calls if c[0][-1] == "router"]
+
+def test_accept_hold_then_router(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d)
+            got = await r.json()
+            assert (r.status, got["op"], got["replayed"], got["receipt"]["state"]) == (202, "answer", False, "held")
+            assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "held"
+            again = await (await post(c, d)).json()
+            assert again["replayed"] is True and again["hold_id"] == got["hold_id"]
+            r = await post(c, d, choice="2")
+            assert (r.status, (await r.json())["error"]["code"]) == (422, "idempotency_mismatch")
+            await ctx.holds.tick(NOW + 4)
+            assert len(routed(ctx)) == 1 and get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "answered"
+    run(go())
+
+@pytest.mark.parametrize("kw,status,code", [
+    ({"answer_id": "0F8E5A52-3C1D-4B8E-9A77-5D2C8E1F6B10"}, 400, "malformed"),
+    ({"display_digest": "0" * 64}, 409, "item_changed"),
+    ({"choice": "9"}, 422, "invalid_choice"),
+    ({"condition": "only on hera"}, 422, "condition_not_allowed"),
+    ({"hold_ms": 10001}, 422, "invalid_hold")])
+def test_refusals(tmp_path, kw, status, code):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, **kw)
+            assert (r.status, (await r.json())["error"]["code"]) == (status, code)
+    run(go())
+
+def test_risky_paths_and_switches(tmp_path):
+    ctx, d, _ = setup(tmp_path, risk={"level": "protected", "rule": "vocab:push", "context_word": None})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await (await post(c, d, path="swipe")).json())["error"]["code"] == "risky_path"
+            assert (await (await post(c, d, outbox=True)).json())["error"]["code"] == "risky_outbox"
+            ctx.cfg.kill_switch_path.write_text("")
+            r = await post(c, d)
+            assert (r.status, (await r.json())["error"]["code"]) == (503, "writes_disabled")
+    run(go())
+
+def test_hold_dropped_when_router_row_leaves_pending(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    discord = RouterRow(**router_row(status="recorded", reply="1435990000000000000", choice=2))
+    engine = Engine(ctx, FakeSources(now=NOW + 1, router_rows=[discord], stewards={}))
+    ctx.holds.attach(engine)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            await engine.tick()                          # the Discord answer lands inside the hold
+            await ctx.holds.tick(NOW + 4)
+            assert routed(ctx) == []
+            got = await (await post(c, d)).json()
+            assert got["receipt"]["state"] == "dropped" and got["receipt"]["text"] == "Not sent: already answered on Discord: 2"
+    run(go())
+
+def test_second_device_inside_hold_gets_409_with_winner(tmp_path):
+    ctx, d, ipad = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            r = await post(c, ipad, scalar=4, answer_id="1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", choice="2")
+            got = await r.json()
+            assert (r.status, got["error"]["code"], got["winner"]["by"], got["winner"]["device_id"]) == (409, "already_answered", "app", d)
+            assert got["error"]["reason"] == "Already answered on iPhone: 1."
+            assert set(got["winner"]) == {"by", "device_id", "via", "choice", "at"} and got["winner"]["at"] == "2026-11-07T22:20:05.123Z"
+            await ctx.holds.tick(NOW + 4)
+            assert len(routed(ctx)) == 1
+    run(go())
+
+def test_answer_refused_on_unreachable_host(tmp_path):
+    ctx, d, _ = setup(tmp_path, asker={**json.loads((FIX / "item_d1.json").read_text())["asker"], "host": "clio"})
+    ctx.catalog.set_hosts({"hera": HostState(True, 0.0, NOW), "clio": HostState(False, NOW - 600, None)})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d)
+            got = await r.json()
+            assert (r.status, got["error"]["code"], got["error"]["args"]["host"]) == (503, "host_unreachable", "clio")
+    run(go())
+
+def test_permission_dialog_needs_the_pane(tmp_path):
+    three = [option("1", "Yes"), option("2", "Yes, and don't ask again for git push commands"), option("3", "No")]
+    ctx, d, _ = setup(tmp_path, source="permission", kind="yesno", options=three,
+                      command={"text": "git push origin main", "warning": None, "clipped": False},
+                      marks={"needs_pane": "Answer in the pane", "still_open": False, "reread_at": None,
+                             "rereading": False, "returned": False})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d)
+            assert (r.status, (await r.json())["error"]["code"]) == (422, "needs_pane") and routed(ctx) == []
+    run(go())
+
+def test_condition_with_a_line_break_is_malformed(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    stq = blank_item("stq:nix-steward:nix-4", "poll", "steward")
+    stq.update(since="2026-11-07T22:10:00.000Z", stream="rest", ask="pin nixpkgs to 24.11",
+               options=[option("A", "pin"), option("B", "follow unstable")])
+    stq["asker"].update(session_id="5e6f7a8b-1794003600", title="nix-steward", steward="nix-steward", conductor="nix-steward")
+    stq["native"].update(steward="nix-steward", q_id="nix-4")
+    digest = put_item(ctx.db, stq, float(NOW), ctx.tag_key)["display_digest"]    # the fixture's nix-steward is ready
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", "/v1/items/stq:nix-steward:nix-4/answer", keyid=d + ".sig", scalar=1, created=NOW,
+                             body=body(choice="A", condition="only if CI passes\nand on hera", display_digest=digest))
+            assert (r.status, (await r.json())["error"]["code"]) == (400, "malformed")
+    run(go())
+
+def test_positron_receipt_leaves_out_the_title(tmp_path):
+    ctx, d, _ = setup(tmp_path, positron=True)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = await (await post(c, d)).json()
+            assert got["receipt"]["text"] == "Answered 1 · Undo"
+            assert get_item(ctx.db, "qna:2b3b5c56de32")["answer"]["receipt"]["text"] == "Answered 1 · Undo"
+            assert "ares-pipeline" not in ctx.db.execute("SELECT receipt FROM answers").fetchone()[0]
+    run(go())
+
+
+# Beyond the brief: the body's shape, the binding and the 202; the records and the answer's row; the applier, its
+# receipts, a hold of 0, an item that left its hold and a steward question before Task 35's executor; the switches before
+# the item; the winners of decided items and of cards marked read (the rulings carried to Task 31); an option refused by
+# its own reason; a form's later tab; the steward's gate and the condition; and the device's rate, taken last.
+
+import asyncio
+import hashlib
+from agent_inbox.api.writes import binding_sha256
+from agent_inbox.clock import ts
+from agent_inbox.lifecycle import close, mark_read
+from agent_inbox.readers.run import RunResult
+
+ITEM = "qna:2b3b5c56de32"
+ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+OTHER_ID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+TZ = "America/Los_Angeles"
+DISCORD = "1435990000000000000"
+
+async def refusal(r):
+    got = await r.json()
+    return r.status, got["error"]["code"]
+
+def stored(ctx, item_id=ITEM):
+    return get_item(ctx.db, item_id)
+
+def rewrite(ctx, item_id=ITEM, **changes):
+    """The stored item with `changes`, written back, as the engine or the lifecycle would leave it."""
+    return put_item(ctx.db, {**stored(ctx, item_id), **changes}, float(NOW), ctx.tag_key)
+
+def answers(ctx):
+    return [dict(row) for row in ctx.db.execute("SELECT * FROM answers ORDER BY created_at, rowid")]
+
+def records(ctx, op="answer"):
+    rows = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
+    return [json.loads(row["body"]) for row in rows]
+
+def card(ctx, n, **changes):
+    """Another copy of D1, `qna:<n>`, a card of its own row, stored; its display digest."""
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item.update(seq=0, rev=0, display_digest="", tag="", id=f"qna:{n:012x}", **changes)
+    item["native"] = {**item["native"], "router_id": f"{n:012x}"}
+    return put_item(ctx.db, item, float(NOW), ctx.tag_key)["display_digest"]
+
+def steward_question(ctx, **changes):
+    """The test's own nix-4 of the fixture's nix-steward, stored, open; its display digest."""
+    stq = blank_item("stq:nix-steward:nix-4", "poll", "steward")
+    stq.update(since="2026-11-07T22:10:00.000Z", stream="rest", ask="pin nixpkgs to 24.11",
+               options=[option("A", "pin"), option("B", "follow unstable")], **changes)
+    stq["asker"].update(session_id="5e6f7a8b-1794003600", title="nix-steward", steward="nix-steward",
+                        conductor="nix-steward")
+    stq["native"].update(steward="nix-steward", q_id="nix-4")
+    return put_item(ctx.db, stq, float(NOW), ctx.tag_key)["display_digest"]
+
+def post_to(c, d, item_id, scalar=1, **kw):
+    return signed(c, "POST", f"/v1/items/{item_id}/answer", body=body(**kw), keyid=d + ".sig", scalar=scalar,
+                  created=NOW)
+
+async def until(done, timeout=5.0):
+    async with asyncio.timeout(timeout):
+        while not done():
+            await asyncio.sleep(0.01)
+
+# The body, the binding and the 202.
+
+@pytest.mark.parametrize("kw", [{"answer_id": None}, {"choice": 1}, {"condition": 5}, {"display_digest": "3AD3"},
+                                {"display_digest": None}, {"given_at": "2026-11-07T22:20:05Z"}, {"outbox": "no"},
+                                {"path": "text"}, {"path": None}])
+def test_a_body_out_of_c3_3s_shape_is_malformed(tmp_path, kw):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await post(c, d, **kw)) == (400, "malformed")
+            r = await signed(c, "POST", f"/v1/items/{ITEM}/answer", body=b"[]", keyid=d + ".sig", scalar=1, created=NOW)
+            assert await refusal(r) == (400, "malformed")
+    run(go())
+    assert answers(ctx) == [] and stored(ctx)["state"] == "open"
+
+@pytest.mark.parametrize("hold_ms", [-1, "3000", True, None, 3000.5])
+def test_a_hold_outside_0_to_10_s_is_invalid_and_nothing_is_held(tmp_path, hold_ms):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, hold_ms=hold_ms)
+            assert await refusal(r) == ((400, "malformed") if hold_ms == 3000.5 else (422, "invalid_hold"))
+    run(go())
+    assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+
+def test_the_binding_is_the_sha256_of_the_canonical_json_of_its_tuple():
+    text = f'["{ITEM}","1",null,"{D1}","screen"]'.encode()
+    assert binding_sha256(ITEM, "1", None, D1, "screen") == hashlib.sha256(text).hexdigest()
+
+def test_the_202_is_c3_1s_body_with_the_receipt_and_the_item_holds_the_answer(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await (await post(c, d)).json()
+    got = run(go())
+    held = {"state": "held", "code": None, "text": "Answered 1 · ares-pipeline · Undo", "at": ts(NOW)}
+    assert list(got) == ["hold_id", "due_at", "op", "target", "answer_id", "message_id", "replayed", "receipt"]
+    assert got == {"hold_id": got["hold_id"], "due_at": "2026-11-07T22:20:13.000Z", "op": "answer", "target": ITEM,
+                   "answer_id": ANSWER_ID, "message_id": None, "replayed": False, "receipt": held}
+    item = stored(ctx)
+    assert (item["state"], item["stream"], item["reason"]) == ("held", None, None)
+    assert item["answer"] == {"answer_id": ANSWER_ID, "by": "app", "device_id": d, "via": None, "path": "screen",
+                              "choice": "1", "condition": None, "text": None, "given_at": "2026-11-07T22:20:05.123Z",
+                              "hold_id": got["hold_id"], "due_at": got["due_at"], "receipt": held, "decision": None}
+
+# The records and the answer's row.
+
+def test_each_answer_and_each_refusal_is_recorded_with_the_requests_signature(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, display_digest="0" * 64)).status == 409
+            assert (await post(c, d)).status == 202
+            assert (await post(c, d)).status == 202  # the replay
+            assert (await post(c, d, path="keyboard")).status == 422  # another tuple
+            assert (await post(c, d, answer_id="not-a-uuid", path="sideways")).status == 400
+            r = await signed(c, "POST", f"/v1/items/{ITEM}/answer", body=b"{", keyid=d + ".sig", scalar=1, created=NOW)
+            assert await refusal(r) == (400, "malformed")
+            # a bound id names its item too: sent to another one it is no replay (CC-18), before the item is looked for
+            r = await signed(c, "POST", "/v1/items/qna:x/answer", body=body(), keyid=d + ".sig", scalar=1, created=NOW)
+            assert await refusal(r) == (422, "idempotency_mismatch")
+            r = await signed(c, "POST", "/v1/items/qna:x/answer", body=body(answer_id=OTHER_ID), keyid=d + ".sig",
+                             scalar=1, created=NOW)
+            assert await refusal(r) == (404, "not_found")
+    run(go())
+    got = records(ctx)
+    assert [(r["verdict"], r.get("code"), r.get("replayed"), r["answer_id"], r["target"], r["path"]) for r in got] == [
+        ("refused", "item_changed", None, ANSWER_ID, ITEM, "screen"),
+        ("accepted", None, None, ANSWER_ID, ITEM, "screen"),
+        ("accepted", None, True, ANSWER_ID, ITEM, "screen"),
+        ("refused", "idempotency_mismatch", None, ANSWER_ID, ITEM, "keyboard"),
+        ("refused", "malformed", None, None, ITEM, None),
+        ("refused", "malformed", None, None, ITEM, None),  # a body that is no JSON names nothing
+        ("refused", "idempotency_mismatch", None, ANSWER_ID, None, "screen"),
+        ("refused", "not_found", None, OTHER_ID, None, "screen")]
+    assert all(r["device_id"] == d and r["keyid"] == d + ".sig" and r["signature"].startswith("inbox=:")
+               and r["signature_input"].startswith("inbox=(") and r["content_digest"].startswith("sha-256=:")
+               for r in got)
+    (row,) = answers(ctx)
+    receipt = json.loads(row["receipt"])
+    assert (row["op"], row["target"], row["state"], receipt["state"]) == ("answer", ITEM, "held", "held")
+    assert row["binding_sha256"] == binding_sha256(ITEM, "1", None, D1, "screen")
+    assert json.loads(row["signature"])["keyid"] == d + ".sig"
+    assert json.loads(row["payload"]) == {"choice": "1", "condition": None, "display_digest": D1,
+                                          "given_at": "2026-11-07T22:20:05.123Z", "hold_ms": 3000, "outbox": False,
+                                          "path": "screen"}
+
+def test_a_refused_answer_binds_nothing_and_its_id_is_taken_once_corrected(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await post(c, d, choice="9")) == (422, "invalid_choice")
+            got = await (await post(c, d)).json()
+            assert (got["replayed"], got["receipt"]["state"]) == (False, "held")
+    run(go())
+
+def test_an_answer_id_is_bound_for_its_own_device_only(tmp_path):
+    ctx, d, ipad = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            r = await post(c, ipad, scalar=4)  # the iPhone's answer id from the iPad is no replay of it
+            assert await refusal(r) == (409, "already_answered")
+    run(go())
+
+# The applier.
+
+def test_the_item_is_sending_with_its_receipt_before_r1_is_called_and_answered_after(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    seen = []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        item, (row,) = stored(ctx), answers(ctx)
+        seen.append((item["state"], item["answer"]["receipt"]["text"], item["answer"]["hold_id"], row["state"],
+                     json.loads(stdin)))
+        return RunResult(0, RECORDED["router"], 1, "0" * 64, False)
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    ((state, text, hold_id, row_state, payload),) = seen
+    assert (state, text, hold_id, row_state) == ("sending", "Sending 1", None, "sending")
+    assert (payload["message"], payload["expected_label"]) == (f"app:{d}:screen:{ANSWER_ID}", "File (2) only")
+    assert payload["signature"]["keyid"] == d + ".sig" and payload["signature"]["signature"].startswith("inbox=:")
+    item = stored(ctx)
+    assert (item["state"], item["reason"]["text"], item["answer"]["receipt"]["text"]) == (
+        "answered", "Answered 1 · 5 s", "✓ Recorded")
+    assert json.loads(answers(ctx)[0]["receipt"])["state"] == "recorded"
+
+def test_an_answer_from_the_outbox_is_sending_with_the_time_it_was_given(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    texts = []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        texts.append(stored(ctx)["answer"]["receipt"]["text"])
+        return RunResult(0, RECORDED["router"], 1, "0" * 64, False)
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, outbox=True)).status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert texts == ["Sending 1, given 14:20 offline"]  # 22:20:05Z in hera's zone
+
+def test_a_hold_of_0_is_carried_without_waiting_for_the_loop(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = await (await post(c, d, hold_ms=0)).json()
+            assert (got["due_at"], got["receipt"]["state"]) == (ts(NOW), "held")
+            await until(lambda: stored(ctx)["state"] == "answered")
+    run(go())
+    assert len(routed(ctx)) == 1
+
+def test_an_item_that_left_its_hold_before_it_fell_due_is_sent_nothing(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            # closed by outside evidence that no listener heard, so the hold is still pending when it falls due
+            rewrite(ctx, **close(stored(ctx), "answered_on_discord", "answered_on_discord", NOW, TZ))
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(NOW)}
+    item = stored(ctx)
+    assert routed(ctx) == [] and (item["state"], item["answer"]["receipt"]) == ("answered_on_discord", not_sent)
+    assert (answers(ctx)[0]["state"], json.loads(answers(ctx)[0]["receipt"])) == ("refused", not_sent)
+
+# The switches, before the item.
+
+def test_no_approved_router_copy_pauses_answers_to_cards_and_not_to_a_steward(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    ctx.copy = None
+    digest = steward_question(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d)
+            got = await r.json()
+            assert (r.status, got["error"]["code"], got["error"]["reason"]) == (
+                503, "router_drift", "Answers paused on router until you approve the refresh.")
+            assert (await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)).status == 202
+    run(go())
+
+def test_a_paused_router_path_and_a_paused_session_refuse_in_that_order(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    for _ in range(3):  # the router's third refusal within 10 minutes pauses answers to the session (§13.9)
+        ctx.switches.note_refusal("0a1b2c3d-1794000000", NOW)
+    ctx.switches.pause_path("router", "router_drift", NOW)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await post(c, d)) == (503, "router_drift")
+            ctx.switches.resume_path("router")
+            r = await post(c, d)
+            assert (await r.json())["error"] == {
+                "code": "target_paused", "reason": "Answers to ares-pipeline paused after a refusal: check the pane.",
+                "args": {"title": "ares-pipeline", "positron": False}, "retry_after_s": None}
+    run(go())
+
+def test_a_host_the_catalog_has_not_tried_is_no_host_known_to_be_down(tmp_path):
+    # As the counts read the catalog (C2.6): only a host whose last listing failed is unreachable.
+    ctx, d, _ = setup(tmp_path, asker={**json.loads((FIX / "item_d1.json").read_text())["asker"], "host": "andoria-08"})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, display_digest=stored(ctx)["display_digest"])
+            assert (r.status, "andoria-08" in ctx.catalog.hosts()) == (202, False)
+    run(go())
+
+def test_three_digest_mismatches_trip_the_breaker_and_the_next_answer_meets_it(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for _ in range(3):
+                assert await refusal(await post(c, d, display_digest="0" * 64)) == (409, "item_changed")
+            assert await refusal(await post(c, d)) == (503, "breaker_tripped")
+    run(go())
+    assert ctx.switches.breaker()["cause"] == "digest"
+
+# The winners of decided items, and cards marked read.
+
+def test_a_card_decided_on_discord_names_the_router_rows_winner(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    rewrite(ctx, **close(stored(ctx), "answered_on_discord", "answered_on_discord", NOW - 30, TZ))
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=DISCORD, choice=2))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await (await post(c, d)).json()
+    got = run(go())
+    assert got["winner"] == {"by": "discord", "device_id": None, "via": None, "choice": "2", "at": ts(NOW - 30)}
+    assert got["error"] == {"code": "already_answered", "reason": "Already answered on Discord: 2.",
+                            "args": {"key": "2", "default": None, "positron": False}, "retry_after_s": None}
+
+def test_a_decided_card_whose_row_cannot_be_read_is_refused_all_the_same(tmp_path):
+    ctx, d, _ = setup(tmp_path)  # make_ctx's router store is not there: no row can be read
+    rewrite(ctx, **close(stored(ctx), "policy", "policy", NOW - 30, TZ))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await (await post(c, d)).json()
+    got = run(go())
+    assert (got["error"]["reason"], got["winner"]) == ("Already answered in the pane.", {
+        "by": "unknown", "device_id": None, "via": None, "choice": None, "at": ts(NOW - 30)})
+
+def test_a_card_marked_read_is_answerable_from_the_history_until_its_row_leaves_pending(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    rewrite(ctx, **mark_read(stored(ctx), NOW - 60, TZ, noise=False)[0])
+    row = {"status": "pending", "reply": None, "choice": None}
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, **row))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            row.update(status="recorded", reply=DISCORD, choice=2)
+            r = await post(c, d)
+            got = await r.json()
+            assert (r.status, got["error"]["reason"], got["winner"]["at"]) == (
+                409, "Already answered on Discord: 2.", ts(NOW - 60))
+            row.update(status="pending", reply=None, choice=None)
+            assert (await post(c, d)).status == 202
+    run(go())
+    assert stored(ctx)["state"] == "held" and stored(ctx)["reason"] is None
+
+def test_an_uncertain_answer_is_the_winner_and_is_never_answered_again(tmp_path):
+    ctx, d, ipad = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            rewrite(ctx, **close(stored(ctx), "uncertain", "uncertain", NOW, TZ))
+            r = await post(c, ipad, scalar=4, answer_id=OTHER_ID)
+            got = await r.json()
+            assert (r.status, got["error"]["reason"], got["winner"]["at"]) == (
+                409, "Already answered on iPhone: 1.", "2026-11-07T22:20:05.123Z")
+    run(go())
+
+def test_a_steward_question_decided_by_its_default_prints_the_defaults_time(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    digest = steward_question(ctx, default={"text": "hold", "by_text": "17:00Z"})
+    line = ("D-4 20261107T221500Z nix-4 A hold | by: steward default | post: - | mail: -\n")
+    with (ctx.cfg.conductor_dir / "nix-steward/DECISIONS.md").open("a") as f:
+        f.write(line)
+    rewrite(ctx, "stq:nix-steward:nix-4", **close(stored(ctx, "stq:nix-steward:nix-4"), "defaulted",
+                                                  "default_applied", NOW, TZ, default="hold", hhmm="22:15"))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await (await post_to(c, d, "stq:nix-steward:nix-4", choice="B", display_digest=digest)).json()
+    got = run(go())
+    assert got["winner"] == {"by": "steward-default", "device_id": None, "via": None, "choice": "A",
+                             "at": "2026-11-07T22:15:00.000Z"}
+    assert got["error"]["reason"] == "Default applied 22:15Z: hold."
+
+# The item.
+
+def test_an_option_is_refused_by_its_own_reason_where_the_item_has_no_mark(tmp_path):
+    options = json.loads((FIX / "item_d1.json").read_text())["options"]
+    options[1] = {**options[1], "enabled": False, "disabled_reason": "Labels differ: answer in the pane"}
+    options[2] = {**options[2], "enabled": False, "disabled_reason": "This option needs the pane."}
+    ctx, d, _ = setup(tmp_path, options=options)  # a Pi card's: the keys and labels are D1's, so is its digest
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await post(c, d, choice="2")) == (409, "labels_differ")
+            assert await refusal(await post(c, d, choice="3")) == (422, "choice_needs_pane")
+            assert (await post(c, d, choice="1")).status == 202
+    run(go())
+
+def test_the_labels_mark_is_labels_differ_and_a_notice_is_not_answerable(tmp_path):
+    marks = {"needs_pane": "Labels differ: answer in the pane", "still_open": False, "reread_at": None,
+             "rereading": False, "returned": False}
+    ctx, d, _ = setup(tmp_path, marks=marks)
+    card(ctx, 1, kind="notice", source="page", options=[])
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await post(c, d)) == (409, "labels_differ")
+            assert await refusal(await post_to(c, d, "qna:000000000001")) == (422, "not_answerable")
+    run(go())
+
+def test_a_forms_later_tab_is_answerable_though_it_carries_step_1s_recorded_receipt(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    step_1 = {"answer_id": OTHER_ID, "by": "app", "device_id": d, "via": None, "path": "screen", "choice": "2",
+              "condition": None, "text": None, "given_at": ts(NOW - 60), "hold_id": None, "due_at": None,
+              "receipt": {"state": "recorded", "code": None, "text": "✓ Recorded", "at": ts(NOW - 55)},
+              "decision": None}
+    rewrite(ctx, answer=step_1, form={"step": 2, "steps": 3, "review": False})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+    run(go())
+    assert stored(ctx)["answer"]["answer_id"] == ANSWER_ID
+
+def test_a_steward_that_has_not_read_s2_and_s3_or_could_not_be_read_takes_no_answer(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    digest = steward_question(ctx)
+    (ctx.cfg.conductor_dir / "nix-steward/steward-state.json").write_text('{"text_version": 0}')
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)
+            got = await r.json()
+            assert (r.status, got["error"]["reason"]) == (
+                422, "Answer in the pane or on Discord: the steward has not read the app's label yet.")
+            (ctx.cfg.conductor_dir / "nix-steward/steward-state.json").write_text('{"text_version": 1}')
+            ctx.sources = None  # no reader of the stewards' files: fails closed
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)
+            assert await refusal(r) == (422, "steward_not_ready")
+    run(go())
+
+@pytest.mark.parametrize("condition,refused", [("x" * 301, (422, "text_too_long")), (" \n ", (422, "empty_text")),
+                                               ("only if CI passes\r", (400, "malformed"))])
+def test_a_condition_is_outbound_text_of_one_line_of_at_most_300(tmp_path, condition, refused):
+    ctx, d, _ = setup(tmp_path)
+    digest = steward_question(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", condition=condition, display_digest=digest)
+            assert await refusal(r) == refused
+    run(go())
+
+def test_a_steward_answer_is_held_with_its_condition_sanitized_and_sent_nothing_until_task_35(tmp_path):
+    # Task 35 brings the steward's executor; until then the applier sends nothing, says so, and puts the question back.
+    ctx, d, _ = setup(tmp_path)
+    digest = steward_question(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", condition="only if CI​ passes",
+                              display_digest=digest)
+            assert (r.status, (await r.json())["receipt"]["text"]) == (202, "Answered A · nix-steward · Undo")
+            assert stored(ctx, "stq:nix-steward:nix-4")["answer"]["condition"] == "only if CI passes"
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    item = stored(ctx, "stq:nix-steward:nix-4")
+    assert ctx.calls == [] and (item["state"], item["answer"]["receipt"]["text"]) == ("open", "Not sent")
+
+# The device's rate, taken last.
+
+def test_the_devices_rate_is_taken_last_and_a_protected_answer_spends_no_risky_token(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    protected = {"level": "protected", "rule": "vocab:push", "context_word": None}
+    digests = [card(ctx, n, risk=protected) for n in (1, 2, 3)] + [card(ctx, n) for n in (4, 5, 6)]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for _ in range(5):  # refused before the rate: no token spent
+                assert (await post_to(c, d, "qna:000000000001", choice="9", display_digest=digests[0])).status == 422
+            statuses = []
+            for n, digest in enumerate(digests, 1):
+                r = await post_to(c, d, f"qna:{n:012x}", answer_id=f"{n:08x}-0000-4000-8000-000000000000",
+                                  display_digest=digest)
+                statuses.append(r.status if r.status == 202 else await refusal(r))
+            # three protected answers in a row pass the 2 risky a minute: they count only in the first limit (§13.9)
+            assert statuses == [202] * 5 + [(429, "device_rate")]
+    run(go())

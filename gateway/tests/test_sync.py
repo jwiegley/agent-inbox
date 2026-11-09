@@ -96,7 +96,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.ids import new_token
 from agent_inbox.logrule import setup_logging
 from agent_inbox.model import blank_message
-from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code, roster
+from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code, roster
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import compacted_through, events_after, get_item, head_seq, prune, put_message
@@ -179,7 +179,7 @@ def test_a_sync_whose_query_is_out_of_c24s_shape_is_malformed_and_keeps_nothing(
 
 def test_a_sync_keeps_the_build_its_device_reports_and_appends_no_event(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
-    second = enrol(ctx, 4, 5)                                     # pending: an enrolled device must approve it
+    second = enrol(ctx, 4, 5)                                     # approved by the first (Task 31)
     expires = "2026-11-14T22:20:00.000Z"
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -364,7 +364,7 @@ def test_an_event_written_while_a_round_went_out_is_sent_without_waiting_for_the
 
 def test_closing_a_device_on_the_bus_ends_its_streams_and_no_others(tmp_path):
     ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
-    second = enrol(ctx, 4, 5); approve_device(ctx.db, second, first, NOW)  # seq 3 to 5
+    second = enrol(ctx, 4, 5)                                     # seq 3 to 5: the first approves it
     ctx.keepalive_s = 30.0                                        # only the bus can end it within the test
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -379,7 +379,7 @@ def test_closing_a_device_on_the_bus_ends_its_streams_and_no_others(tmp_path):
 
 def test_a_revocation_by_another_device_ends_the_revoked_devices_stream_at_once(tmp_path):
     ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
-    second = enrol(ctx, 4, 5); approve_device(ctx.db, second, first, NOW)  # seq 3 to 5
+    second = enrol(ctx, 4, 5)                                     # seq 3 to 5: the first approves it
     ctx.keepalive_s = 30.0                                        # only the bus can end it within the test
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -422,7 +422,7 @@ def test_a_revocation_while_a_stalled_reader_holds_a_round_ends_the_stream_befor
     # no word on the bus reaches the stream. It sends no frame after that write, so nothing more of its page, nothing
     # of the revocation and nothing written after it, and it ends at once, not at its next keepalive.
     ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
-    second = enrol(ctx, 4, 5); approve_device(ctx.db, second, first, NOW)  # seq 3 to 5
+    second = enrol(ctx, 4, 5)                                     # seq 3 to 5: the first approves it
     ctx.keepalive_s = 30.0                                        # only the revocation can end it within the test
     for n in range(1, 301):
         big(ctx, n)                                               # seq 6 to 305: one page
@@ -662,7 +662,7 @@ def ipad(ctx, sig=4, roster_key=5):
 
 def test_a_pairing_an_approval_and_a_revocation_wake_the_other_streams_at_once(tmp_path):
     ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
-    third = enrol(ctx, 7, 8); approve_device(ctx.db, third, first, NOW)  # seq 3 to 5: a device to revoke
+    third = enrol(ctx, 7, 8)                                      # seq 3 to 5: a device to revoke
     ctx.keepalive_s = 30.0                                        # only the bus wakes it within the test
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -725,7 +725,7 @@ def test_a_gone_items_events_are_withheld_and_say_nothing_false_of_it(tmp_path):
 
 def test_a_revocation_clears_the_revoked_devices_presence(tmp_path):
     ctx = make_ctx(tmp_path); first = enrol(ctx)
-    second = enrol(ctx, 4, 5); approve_device(ctx.db, second, first, NOW)
+    second = enrol(ctx, 4, 5)                                     # the first approves it (Task 31)
     async def go():
         async with client_for(build_app(ctx)) as c:
             for device, scalar in ((first, 1), (second, 4)):

@@ -17,7 +17,7 @@ from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
-from agent_inbox.pairing import approve_device, revoke_device
+from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.routerstore import RouterRow
 from tests.fakes import FakeSources
 from tests.helpers import router_row
@@ -496,8 +496,7 @@ def test_each_move_of_a_hold_is_recorded_with_its_ids_and_no_text(tmp_path, monk
 
 def test_the_delete_call_records_each_verdict_with_the_requests_signature(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path); held_item(ctx)
-    d, ipad = enrol(ctx), enrol(ctx, sig=4, roster=5)
-    approve_device(ctx.db, ipad, d, T0)
+    d, ipad = enrol(ctx), enrol(ctx, sig=4, roster=5)  # the iPad active: the iPhone approves it (Task 31)
     monkeypatch.setitem(HOLD_APPLIERS, "read", Applier(recording([])))
     hold = ctx.holds.place(d, "answer", ITEM, 3000, T0)
     done = ctx.holds.place(d, "read", "qna:000000000001", 0, T0)

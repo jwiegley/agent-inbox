@@ -290,6 +290,11 @@ class Catalog:
         """Each host tried so far: hera, and each remote agent-deck names."""
         return dict(self._hosts)
 
+    def set_hosts(self, hosts: dict[str, HostState]) -> None:
+        """Take `hosts` as each host's state, in place of what the rounds have read: a seam for tests (Task 31), so
+        that a host can stand unreachable without a round that fails. The sessions are left as they are."""
+        self._hosts = dict(hosts)
+
     def conductors(self) -> list[dict]:
         """Each conductor: `name`, `session_id`, `session_title`, `running` and `last_activity_at` (Unix seconds)."""
         return [dict(conductor) for conductor in self._conductors]

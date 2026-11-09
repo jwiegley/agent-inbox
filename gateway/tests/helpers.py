@@ -29,7 +29,8 @@ from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER, data_dir
 from agent_inbox.limits import AddressLimiter, Switches
-from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
+from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
+from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult
@@ -408,12 +409,18 @@ def fixture_catalog(cfg: Config, clock: Clock, conductors: list[dict] | None = N
 def enrol(ctx: Context, sig: int = 1, roster: int = 2) -> str:
     """Task 12's device, moved here from tests/test_app.py by Task 27: an iPhone paired with the keys whose private
     scalars are `sig` and `roster` and confirmed at the terminal, both at the context's clock, so that it is active.
-    Its id. The store takes two `roster` events and two audit records."""
+    Its id. The store takes two `roster` events and two audit records. While a device is active already, the new one
+    is a second device, an iPad, which the first active device then approves, as C6.4 requires, with one more of each
+    (Task 31)."""
     now = ctx.clock.now()
+    approver = next((device["device_id"] for device in roster_of(ctx.db) if device["state"] == "active"), None)
+    name, platform, model = ("iPhone", "ios", "iPhone17,1") if approver is None else ("iPad", "ipados", "iPad16,3")
     s, r = b64url(point_of(sig)), b64url(point_of(roster))
-    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, now).code, "name": "iPhone", "platform": "ios",
-            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, now).code, "name": name, "platform": platform,
+            "model": model, "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
             "roster_key": r, "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
     device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, now)["device_id"]
     confirm_pairing(ctx.db, device, now)
+    if approver is not None:
+        approve_device(ctx.db, device, approver, now)
     return device
