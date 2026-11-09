@@ -13,14 +13,25 @@ import AgentInboxFixtures
 /// `await` stands only at the left of an expectation: the right of `&&` is an autoclosure that cannot suspend.
 @Suite struct PositronContractTests {
     let t = Date(timeIntervalSince1970: 1_794_090_005)
-    let zone = TimeZone(identifier: "America/Los_Angeles")!
+    let zone: TimeZone
+    /// `stream-basic.json`'s Positron poll, its text set withheld, and its answered poll out of the stream.
+    let positronPoll: Item
+    let answered: Item
+
+    /// Ruling on Task 26's fixture lookups (Task 30b): each test reads the zone and the fixture items through `try #require`,
+    /// which fails that test alone, where `!` stopped the whole run.
+    init() throws {
+        zone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        positronPoll = try #require(Fixtures.streamBasicItems().first { $0.id == "qna:7d0e4b1c9a2f" })
+        answered = try #require(Fixtures.streamBasicItems().first { $0.id == "qna:e1e2e3e4e5e6" })
+    }
 
     // MARK: Helpers
 
     /// A Positron poll as a sync serves it, its text set withheld (C1.6): `stream-basic.json`'s, under an id of its own that
     /// ends in `n` (12 hex), at `rev`.
     func withheld(_ n: Int, rev: Int = 1) -> Item {
-        var item = Fixtures.streamBasicItems().first { $0.id == "qna:7d0e4b1c9a2f" }!
+        var item = positronPoll
         item.id = "qna:" + String(format: "%012x", n)
         item.rev = rev
         return item
@@ -58,7 +69,6 @@ import AgentInboxFixtures
         let cache = PositronTextCache()
         var whole = fetched(1)
         whole.context = "Shard 12 failed twice."
-        let answered = Fixtures.streamBasicItems().first { $0.id == "qna:e1e2e3e4e5e6" }!
         let passedOver = [withheld(2), personal, answered.withheldForm()]
         await cache.store(passedOver + [whole])
         #expect(await cache.count == 1)
@@ -149,7 +159,6 @@ import AgentInboxFixtures
     /// loaded or on its way. The fetch's state crosses actors (`Sendable`).
     @Test func aFetchNamesTheVisiblePositronItemsStillWithheld() {
         var f = VisibleFetch()
-        let answered = Fixtures.streamBasicItems().first { $0.id == "qna:e1e2e3e4e5e6" }!
         let visible = [personal, withheld(4), fetched(1), answered.withheldForm(), withheld(3), withheld(2)]
         #expect(f.due(visible: visible, loaded: ["qna:000000000003"], now: t) == ["qna:000000000004", "qna:000000000002"])
         let sendable: any Sendable = f

@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import Testing
 import AgentInboxCore
 import AgentInboxFixtures
@@ -412,14 +411,17 @@ import AgentInboxFixtures
         #expect(calls.count == 1 && g.strip?.text == "Offline · last synced 14:20")
         g.holdsChanged([hold(id, .message, chat, .cancelled)])
         #expect(calls.count == 2)
-        // The hold's own end says it was cancelled while hera's 200 is on its way: its cancel runs once, not twice.
+        // The hold's own end says it was cancelled while hera's 200 is on its way: its cancel runs once, not twice. Ruling on
+        // Task 25b's M-5 (Task 30b): a gate holds the DELETE while the end comes, where a 500 ms delay raced `until`.
         let both = ScriptedTransport()
-        both.on("DELETE", "/v1/holds/\(id)", status: 200, json: cancelledHold(id, op: "message", target: chat), delay: .milliseconds(500))
+        both.on("DELETE", "/v1/holds/\(id)", status: 200, json: cancelledHold(id, op: "message", target: chat))
+        let deleting = both.gate("DELETE", "/v1/holds/\(id)")
         let (h, _, _) = try make(both)
         h.track(held, text: "Message to ingest-worker-3 · Undo") { calls.count += 1 }
         let undoing = Task { await h.undo() }
-        try await until { both.sent.count == 1 }
+        try await deleting.arrived()
         h.holdsChanged([hold(id, .message, chat, .cancelled)])
+        deleting.open()
         await undoing.value
         h.holdsChanged([hold(id, .message, chat, .cancelled)])
         #expect(calls.count == 3 && deletes(both).count == 1 && h.strip == nil)
@@ -504,15 +506,18 @@ import AgentInboxFixtures
         for (state, status, code, reason) in ends {
             let t = ScriptedTransport()
             t.on("POST", "/v1/items/\(poll)/read", status: 202, json: accepted(id, op: "read", target: poll))
-            t.on("DELETE", "/v1/holds/\(id)", status: status, json: refusal(code, reason), delay: .milliseconds(500))
+            t.on("DELETE", "/v1/holds/\(id)", status: status, json: refusal(code, reason))
             t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(second))
+            // Ruling on Task 25b's M-5 (Task 30b): a gate holds the DELETE, where a 500 ms delay raced `until`.
+            let deleting = t.gate("DELETE", "/v1/holds/\(id)")
             let (f, _, _) = try make(t)
             _ = await f.write(.read, item: item(poll))
             let undoing = Task { await f.undo() }
-            try await until { t.sent.count == 2 }
+            try await deleting.arrived()
             f.holdsChanged([hold(id, .read, poll, state)])
             #expect(f.sending.isEmpty, "\(state.rawValue)")
             #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .held(holdId: second), "\(state.rawValue)")
+            deleting.open()
             await undoing.value
             #expect(f.sending == [poll], "\(state.rawValue): the answer stays sending until its receipt")
         }
@@ -524,24 +529,29 @@ import AgentInboxFixtures
     @Test func anEarlyEndSettlesAWriteWhoseUndoWaitsForIts202() async throws {
         let id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", notice = "page:0123456789abcdef0123456789abcdef"
         let t = ScriptedTransport()
-        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice), delay: .milliseconds(500))
+        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice))
         t.on("DELETE", "/v1/holds/\(id)", status: 409, json: refusal("hold_applied", "Too late to undo: already sent."))
+        // Ruling on Task 25b's M-5 (Task 30b): a gate holds each POST, where a 500 ms delay raced `until`.
+        let posted = t.gate("POST", "/v1/items/\(notice)/read")
         let (f, _, _) = try make(t)
         let writing = Task { await f.write(.read, item: item(notice)) }
-        try await until { t.sent.count == 1 }
+        try await posted.arrived()
         await f.undo()
         #expect(f.strip == nil && f.sending == [notice])
         f.holdsChanged([hold(id, .read, notice, .applied)])
+        posted.open()
         #expect(await writing.value == .held(holdId: id))
         #expect(f.sending.isEmpty && f.strip?.text == "Too late to undo: already sent." && deletes(t) == ["/v1/holds/\(id)"])
 
         let u = ScriptedTransport()
-        u.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice), delay: .milliseconds(500))
+        u.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice))
+        let held = u.gate("POST", "/v1/items/\(notice)/read")
         let (g, _, _) = try make(u)
         let dropping = Task { await g.write(.read, item: item(notice)) }
-        try await until { u.sent.count == 1 }
+        try await held.arrived()
         await g.undo()
         g.holdsChanged([hold(id, .read, notice, .dropped, reason: "Not sent: gateway restarted")])
+        held.open()
         #expect(await dropping.value == .held(holdId: id))
         #expect(g.sending.isEmpty && g.strip?.text == "Not sent: gateway restarted" && deletes(u).isEmpty)
     }
@@ -555,15 +565,19 @@ import AgentInboxFixtures
         let t = ScriptedTransport()
         t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(a, op: "read", target: notice))
         t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(b))
-        t.on("DELETE", "/v1/holds/\(b)", status: 200, json: cancelledHold(b, op: "answer", target: poll), delay: .milliseconds(500))
+        t.on("DELETE", "/v1/holds/\(b)", status: 200, json: cancelledHold(b, op: "answer", target: poll))
         t.on("DELETE", "/v1/holds/\(a)", status: 200, json: cancelledHold(a, op: "read", target: notice))
+        // Ruling on Task 25b's M-5 (Task 30b): a gate holds the first DELETE, and then the POST, where a 500 ms delay raced
+        // `until`.
+        let deleting = t.gate("DELETE", "/v1/holds/\(b)")
         let (f, _, _) = try make(t)
         _ = await f.write(.read, item: item(notice))
         _ = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
         let first = Task { await f.undo() }
-        try await until { t.sent.count == 3 }
+        try await deleting.arrived()
         #expect(f.strip == nil, "the strip stops offering Undo once one is under way")
         await f.undo()
+        deleting.open()
         await first.value
         #expect(deletes(t) == ["/v1/holds/\(b)"] && f.sending == [notice])
         await f.undo()
@@ -571,14 +585,16 @@ import AgentInboxFixtures
 
         let u = ScriptedTransport()
         u.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(a, op: "read", target: notice))
-        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(b), delay: .milliseconds(500))
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(b))
         u.on("DELETE", "/v1/holds/\(b)", status: 200, json: cancelledHold(b, op: "answer", target: poll))
+        let posted = u.gate("POST", "/v1/items/\(poll)/answer")
         let (g, _, _) = try make(u)
         _ = await g.write(.read, item: item(notice))
         let answering = Task { await g.answer(item(poll), key: "1", condition: nil, path: .screen) }
-        try await until { u.sent.count == 2 }
+        try await posted.arrived()
         await g.undo()
         await g.undo()
+        posted.open()
         #expect(await answering.value == .held(holdId: b))
         #expect(deletes(u) == ["/v1/holds/\(b)"] && g.sending == [notice])
     }
@@ -625,12 +641,15 @@ import AgentInboxFixtures
         let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
         let (f, outbox, _) = try make(t, store: store)
         #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
-        t.on("POST", "/v1/items/\(poll)/answer", status: 503, json: refusal("writes_disabled", "Answers paused on hera."),
-             delay: .milliseconds(500))
+        t.on("POST", "/v1/items/\(poll)/answer", status: 503, json: refusal("writes_disabled", "Answers paused on hera."))
+        // Ruling on Task 25b's M-5 (Task 30b): a gate holds the POST, where a 500 ms delay raced `until`; and the lost one
+        // below meets its gate, where `LostLater` waited 500 ms.
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
         _ = try InboxStoreContractTests.sql(path, Self.keepEntries)
         let flushing = Task { await f.flush() }
-        try await until { t.sent.count == 3 }
+        try await posted.arrived()
         await f.undo()
+        posted.open()
         await flushing.value
         #expect(try outbox.all().count == 1 && f.queued == [poll] && f.sending.isEmpty)
         #expect(f.strip == Strip(text: "Queued: sends when hera answers", undoable: true, tone: .neutral, target: poll, until: clock.now + 2))
@@ -644,12 +663,16 @@ import AgentInboxFixtures
         let id = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
         try Outbox(store: other).enqueueAnswer(item: item(poll), key: "1", condition: nil, path: .screen, answerId: id,
                                                givenAt: WireTime(date: clock.now), holdMs: 3000)
-        let lost = LostLater(after: .milliseconds(500))
+        let lost = ScriptedTransport()
+        lost.fail(.lan, with: .lost)
+        lost.fail(.wg, with: .lost)
+        let reviewed = lost.gate("POST", "/v1/items/\(poll)/answer")
         let (g, kept, _) = try make(lost, store: other)
         _ = try InboxStoreContractTests.sql(otherPath, Self.keepEntries)
         let sending = Task { await g.sendFromReview(id) }
-        try await until { lost.attempts == 1 }
+        try await reviewed.arrived()
         await g.undo()
+        reviewed.open()
         #expect(await sending.value == .queued)
         // Ruling on Task 23's Undo before a 202 whose request is lost (Task 25b): hera may hold the answer, so its write
         // stays and its item `sending` until a sync decides, where this read `sending` empty before.
@@ -1227,32 +1250,5 @@ import AgentInboxFixtures
         #expect(Lines.messageTo("ingest-worker-3") == "Message to ingest-worker-3 · Undo")
         #expect(Lines.riskyPath == "Risky: answer it on the item screen." && Lines.riskyOutbox == "Offline: answer it when hera is reachable.")
         #expect(Lines.answerInThePane == "Answer in the pane." && Lines.nothingToSend == "Nothing to send.")
-    }
-}
-
-/// A transport whose every attempt is counted when it arrives and lost `delay` later, as a request hera may have had and
-/// whose answer never came back: what `ScriptedTransport`'s failures, which come at once, cannot leave time to undo.
-private final class LostLater: HTTPTransport {
-    private let count = Mutex(0)
-    private let delay: Duration
-
-    init(after delay: Duration) {
-        self.delay = delay
-    }
-
-    var attempts: Int {
-        count.withLock { $0 }
-    }
-
-    func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
-        count.withLock { $0 += 1 }
-        try? await Task.sleep(for: delay)
-        throw TransportError.lost
-    }
-
-    func lines(_ request: HTTPRequest, via listener: Listener) async throws
-        -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>)
-    {
-        throw TransportError.lost
     }
 }
