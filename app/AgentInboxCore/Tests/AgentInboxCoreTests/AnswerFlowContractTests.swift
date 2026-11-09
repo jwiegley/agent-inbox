@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import AgentInboxCore
 import AgentInboxFixtures
@@ -6,9 +7,11 @@ import AgentInboxFixtures
 /// What `AnswerFlowTests` leaves open about the answer flow (§6.5 to §6.8, §9.5, C2.3, C3.1, C3.3, C11.1, C11.2, CC-18): the
 /// setting and the connection read at every write, each local refusal and its order, offline and lost answers that may not
 /// wait, a second answer, the strip from the tap to the 202 and to each outcome, an outcome behind a newer Undo, holds that
-/// end, every write's call and line, undo's rules, the flush's statuses and its wait, the review's send, and the strip's lines.
+/// end, every write's call and line, undo's rules, an Undo hera refuses, a second Undo while one is under way, an Undo the
+/// store cannot carry out, the flush's statuses and its wait, the review's send, and the strip's lines.
 ///
-/// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
+/// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20). To
+/// make the store fail, it adds a trigger to the database file through SQLite's own C API (`InboxStoreContractTests.sql`).
 @MainActor @Suite struct AnswerFlowContractTests {
     let clock = TestClock()
     let zone = TimeZone(identifier: "America/Los_Angeles")!
@@ -85,6 +88,36 @@ import AgentInboxFixtures
         #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
         return (f, outbox, t)
     }
+
+    /// Waits, 2 ms at a time and for at most 5 s, until `ready` holds, so that a test acts once a request has gone and while
+    /// its answer is on its way, rather than after a guessed sleep.
+    func until(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !ready() {
+            try #require(ContinuousClock.now < deadline, "waited 5 s")
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    func deletes(_ t: ScriptedTransport) -> [String] {
+        t.sent.map(\.request).filter { $0.method == "DELETE" }.map(\.path)
+    }
+
+    /// The 200 of `DELETE /v1/holds/{id}`.
+    func cancelledHold(_ id: String, op: String, target: String) -> String {
+        #"{"hold_id": "\#(id)", "state": "cancelled", "op": "\#(op)", "target": "\#(target)"}"#
+    }
+
+    /// A store in a directory of its own, with its database file's path for `InboxStoreContractTests.sql`.
+    func onDisk() throws -> (store: InboxStore, path: String, directory: URL) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "AnswerFlowContractTests-\(UUID().uuidString)")
+        let store = try InboxStore.open(at: directory, protector: NoProtection())
+        return (store, directory.appending(path: "inbox.sqlite").path(percentEncoded: false), directory)
+    }
+
+    /// Makes the store refuse to remove any outbox entry, as a store that cannot write does; `keepNoMore` lifts it.
+    static let keepEntries = "CREATE TRIGGER keep BEFORE DELETE ON outbox BEGIN SELECT RAISE(ABORT, 'kept'); END"
+    static let keepNoMore = "DROP TRIGGER keep"
 
     // MARK: What every write reads
 
@@ -372,6 +405,250 @@ import AgentInboxFixtures
         #expect(calls.count == 1 && g.strip?.text == "Offline · last synced 14:20")
         g.holdsChanged([hold(id, .message, chat, .cancelled)])
         #expect(calls.count == 2)
+        // The hold's own end says it was cancelled while hera's 200 is on its way: its cancel runs once, not twice.
+        let both = ScriptedTransport()
+        both.on("DELETE", "/v1/holds/\(id)", status: 200, json: cancelledHold(id, op: "message", target: chat), delay: .milliseconds(500))
+        let (h, _, _) = try make(both)
+        h.track(held, text: "Message to ingest-worker-3 · Undo") { calls.count += 1 }
+        let undoing = Task { await h.undo() }
+        try await until { both.sent.count == 1 }
+        h.holdsChanged([hold(id, .message, chat, .cancelled)])
+        await undoing.value
+        h.holdsChanged([hold(id, .message, chat, .cancelled)])
+        #expect(calls.count == 3 && deletes(both).count == 1 && h.strip == nil)
+    }
+
+    // MARK: An Undo hera refuses, a second Undo, and an Undo the store cannot carry out (review 1)
+
+    /// A refused Undo settles its write by hera's answer, so that nothing stays `sending`. 409 `hold_applied`: the hold took
+    /// effect, and its items leave `sending` as an applied hold's do. 404 `hold_not_found`: hera holds nothing for it, and its
+    /// items leave `sending`, an answer's too, since no receipt will come. The hold's later end changes nothing, nothing is
+    /// left to undo, and the item takes an answer again. Any other refusal leaves the hold as it stands, for Undo to try
+    /// again.
+    @Test func aRefusedUndoSettlesTheWriteByHerasAnswer() async throws {
+        let id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", second = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+        let notices = ["page:0123456789abcdef0123456789abcdef", "page:00112233445566778899aabbccddeeff"]
+        let refusals = [(409, "hold_applied", "Too late to undo: already sent."), (404, "hold_not_found", "Nothing to undo.")]
+        let cases: [(WriteOp, Item?, String, HoldOp, String, Set<String>)] = [
+            (.read, item(poll), "/v1/items/\(poll)/read", .read, poll, [poll]),
+            (.noise, item(notices[0]), "/v1/items/\(notices[0])/read", .read, notices[0], [notices[0]]),
+            (.done(chatId: chat), item(chat), "/v1/chats/\(chat)/done", .done, chat, [chat]),
+            (.readBatch(notices), nil, "/v1/items/read", .readBatch, notices[0], Set(notices)),
+            // No marks; and the line names what the 202 named, here a chat, not the steward the tap named.
+            (.digest(steward: "nix-steward"), nil, "/v1/stewards/nix-steward/digest", .digest, chat, []),
+        ]
+        for (op, target, path, holdOp, held, marks) in cases {
+            for (status, code, reason) in refusals {
+                let t = ScriptedTransport()
+                t.on("POST", path, status: 202, json: accepted(id, op: holdOp.rawValue, target: held))
+                t.on("DELETE", "/v1/holds/\(id)", status: status, json: refusal(code, reason))
+                let (f, _, _) = try make(t)
+                #expect(await f.write(op, item: target) == .held(holdId: id) && f.sending == marks, "\(op) \(status)")
+                await f.undo()
+                #expect(f.strip == Strip(text: reason, undoable: false, tone: .neutral, target: held, until: clock.now + 2),
+                        "\(op) \(status)")
+                #expect(f.sending.isEmpty, "\(op) \(status): its items leave sending")
+                f.holdsChanged([hold(id, holdOp, held, .applied)])
+                await f.undo()
+                #expect(f.sending.isEmpty && deletes(t).count == 1, "\(op) \(status): nothing is left to undo")
+            }
+        }
+
+        // The item takes an answer again: nothing of the Mark read is left to refuse it.
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(poll)/read", status: 202, json: accepted(id, op: "read", target: poll))
+        t.on("DELETE", "/v1/holds/\(id)", status: 409, json: refusal("hold_applied", "Too late to undo: already sent."))
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(second))
+        let (f, _, _) = try make(t)
+        _ = await f.write(.read, item: item(poll))
+        await f.undo()
+        f.holdsChanged([hold(id, .read, poll, .applied)])
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .held(holdId: second))
+
+        // An answer's Undo refused 404: its item leaves `sending` at once.
+        let u = ScriptedTransport()
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(id))
+        u.on("DELETE", "/v1/holds/\(id)", status: 404, json: refusal("hold_not_found", "Nothing to undo."))
+        let (g, _, _) = try make(u)
+        _ = await g.answer(item(poll), key: "1", condition: nil, path: .screen)
+        await g.undo()
+        #expect(g.sending.isEmpty && g.strip?.text == "Nothing to undo.")
+
+        // Refused for a reason of the request's own: the hold stands, and the next Undo drops it.
+        let v = ScriptedTransport()
+        v.on("POST", "/v1/items/\(poll)/read", status: 202, json: accepted(id, op: "read", target: poll))
+        v.on("DELETE", "/v1/holds/\(id)", status: 429, json: refusal("rate_limited", "Too many requests: wait 1 s.", retryAfter: "1"))
+        v.on("DELETE", "/v1/holds/\(id)", status: 200, json: cancelledHold(id, op: "read", target: poll))
+        let (h, _, _) = try make(v)
+        _ = await h.write(.read, item: item(poll))
+        await h.undo()
+        #expect(h.sending == [poll] && h.strip?.text == "Too many requests: wait 1 s.")
+        await h.undo()
+        #expect(h.sending.isEmpty && deletes(v).count == 2)
+    }
+
+    /// A write settles once, whichever comes first of its hold's end and hera's refusal of its Undo: the later one leaves its
+    /// item alone, even when a new answer has made the item `sending` again meanwhile.
+    @Test func aWriteSettlesOnceWhicheverWordComesFirst() async throws {
+        let id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", second = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+        let ends: [(HoldState, Int, String, String)] = [
+            (.applied, 409, "hold_applied", "Too late to undo: already sent."), (.dropped, 404, "hold_not_found", "Nothing to undo."),
+        ]
+        for (state, status, code, reason) in ends {
+            let t = ScriptedTransport()
+            t.on("POST", "/v1/items/\(poll)/read", status: 202, json: accepted(id, op: "read", target: poll))
+            t.on("DELETE", "/v1/holds/\(id)", status: status, json: refusal(code, reason), delay: .milliseconds(500))
+            t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(second))
+            let (f, _, _) = try make(t)
+            _ = await f.write(.read, item: item(poll))
+            let undoing = Task { await f.undo() }
+            try await until { t.sent.count == 2 }
+            f.holdsChanged([hold(id, .read, poll, state)])
+            #expect(f.sending.isEmpty, "\(state.rawValue)")
+            #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .held(holdId: second), "\(state.rawValue)")
+            await undoing.value
+            #expect(f.sending == [poll], "\(state.rawValue): the answer stays sending until its receipt")
+        }
+    }
+
+    /// An Undo asked before the 202 meets a hold that ended meanwhile: that end settles the write first. An applied hold's
+    /// items leave `sending`, and its DELETE still goes, for hera's line on why it is too late. A dropped hold leaves nothing
+    /// to undo, so no DELETE goes, and the strip says why it was not sent.
+    @Test func anEarlyEndSettlesAWriteWhoseUndoWaitsForIts202() async throws {
+        let id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", notice = "page:0123456789abcdef0123456789abcdef"
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice), delay: .milliseconds(500))
+        t.on("DELETE", "/v1/holds/\(id)", status: 409, json: refusal("hold_applied", "Too late to undo: already sent."))
+        let (f, _, _) = try make(t)
+        let writing = Task { await f.write(.read, item: item(notice)) }
+        try await until { t.sent.count == 1 }
+        await f.undo()
+        #expect(f.strip == nil && f.sending == [notice])
+        f.holdsChanged([hold(id, .read, notice, .applied)])
+        #expect(await writing.value == .held(holdId: id))
+        #expect(f.sending.isEmpty && f.strip?.text == "Too late to undo: already sent." && deletes(t) == ["/v1/holds/\(id)"])
+
+        let u = ScriptedTransport()
+        u.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice), delay: .milliseconds(500))
+        let (g, _, _) = try make(u)
+        let dropping = Task { await g.write(.read, item: item(notice)) }
+        try await until { u.sent.count == 1 }
+        await g.undo()
+        g.holdsChanged([hold(id, .read, notice, .dropped, reason: "Not sent: gateway restarted")])
+        #expect(await dropping.value == .held(holdId: id))
+        #expect(g.sending.isEmpty && g.strip?.text == "Not sent: gateway restarted" && deletes(u).isEmpty)
+    }
+
+    /// A second Undo while one is under way undoes nothing older: the strip stops offering Undo at the first tap, and the
+    /// write being undone keeps Undo's place until hera answers, before its 202 as after. Once that Undo has settled, the
+    /// next takes the newest write still in its hold.
+    @Test func aSecondUndoWhileOneIsUnderWayUndoesNothingOlder() async throws {
+        let a = "11111111-2b4d-4e5f-8a9b-0c1d2e3f4a5b", b = "22222222-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+        let notice = "page:0123456789abcdef0123456789abcdef"
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(a, op: "read", target: notice))
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(b))
+        t.on("DELETE", "/v1/holds/\(b)", status: 200, json: cancelledHold(b, op: "answer", target: poll), delay: .milliseconds(500))
+        t.on("DELETE", "/v1/holds/\(a)", status: 200, json: cancelledHold(a, op: "read", target: notice))
+        let (f, _, _) = try make(t)
+        _ = await f.write(.read, item: item(notice))
+        _ = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
+        let first = Task { await f.undo() }
+        try await until { t.sent.count == 3 }
+        #expect(f.strip == nil, "the strip stops offering Undo once one is under way")
+        await f.undo()
+        await first.value
+        #expect(deletes(t) == ["/v1/holds/\(b)"] && f.sending == [notice])
+        await f.undo()
+        #expect(deletes(t) == ["/v1/holds/\(b)", "/v1/holds/\(a)"] && f.sending.isEmpty)
+
+        let u = ScriptedTransport()
+        u.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(a, op: "read", target: notice))
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(b), delay: .milliseconds(500))
+        u.on("DELETE", "/v1/holds/\(b)", status: 200, json: cancelledHold(b, op: "answer", target: poll))
+        let (g, _, _) = try make(u)
+        _ = await g.write(.read, item: item(notice))
+        let answering = Task { await g.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await until { u.sent.count == 2 }
+        await g.undo()
+        await g.undo()
+        #expect(await answering.value == .held(holdId: b))
+        #expect(deletes(u) == ["/v1/holds/\(b)"] && g.sending == [notice])
+    }
+
+    /// The strip offers Undo only for a write that can still be undone: once its hold is applied, or dropped with no line to
+    /// show, its Undo strip goes, so that no tap on it reaches an older write.
+    @Test func aSettledWriteTakesItsUndoStripWithIt() async throws {
+        let f0 = fake(); let (f, _, knobs) = try make(f0), notice = "page:0123456789abcdef0123456789abcdef"
+        knobs.seconds = 5
+        _ = await f.write(.read, item: item(notice))
+        knobs.seconds = 1
+        let answer = try #require(heldId(await f.answer(item(poll), key: "1", condition: nil, path: .screen)))
+        #expect(f.strip?.undoable == true)
+        f.holdsChanged([hold(answer, .answer, poll, .applied)])
+        #expect(f.strip == nil && f.sending == [notice, poll])
+        let done = try #require(heldId(await f.write(.done(chatId: chat), item: item(chat))))
+        f.holdsChanged([hold(done, .done, chat, .dropped)])
+        #expect(f.strip == nil && f.sending == [notice, poll])
+    }
+
+    /// An Undo the store cannot carry out reports nothing it has not done. A queued answer whose entry the store keeps keeps
+    /// its write, its strip and Undo, so that a second tap takes it out once the store can.
+    @Test func aQueuedAnswerTheStoreKeepsKeepsItsUndo() async throws {
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, outbox, _) = try make(t, store: store)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        let shown = try #require(f.strip)
+        _ = try InboxStoreContractTests.sql(path, Self.keepEntries)
+        await f.undo()
+        #expect(try outbox.all().count == 1 && f.queued == [poll] && f.strip == shown)
+        _ = try InboxStoreContractTests.sql(path, Self.keepNoMore)
+        await f.undo()
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.strip == nil && t.sent.count == 2)
+    }
+
+    /// An answer taken back on its way from the outbox, which hera did not hold, refused by a status that keeps it (503) or
+    /// lost, and whose entry the store keeps, still waits: `queued` names its item, and the strip says it waits, with Undo,
+    /// so that John can take it back again.
+    @Test func anAnswerTakenBackOnItsWayThatTheStoreKeepsStillWaits() async throws {
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, outbox, _) = try make(t, store: store)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        t.on("POST", "/v1/items/\(poll)/answer", status: 503, json: refusal("writes_disabled", "Answers paused on hera."),
+             delay: .milliseconds(500))
+        _ = try InboxStoreContractTests.sql(path, Self.keepEntries)
+        let flushing = Task { await f.flush() }
+        try await until { t.sent.count == 3 }
+        await f.undo()
+        await flushing.value
+        #expect(try outbox.all().count == 1 && f.queued == [poll] && f.sending.isEmpty)
+        #expect(f.strip == Strip(text: "Queued: sends when hera answers", undoable: true, tone: .neutral, target: poll, until: clock.now + 2))
+        _ = try InboxStoreContractTests.sql(path, Self.keepNoMore)
+        await f.undo()
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.strip == nil)
+
+        // Lost on its way: the same.
+        let (other, otherPath, otherDirectory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: otherDirectory) }
+        let id = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+        try Outbox(store: other).enqueueAnswer(item: item(poll), key: "1", condition: nil, path: .screen, answerId: id,
+                                               givenAt: WireTime(date: clock.now), holdMs: 3000)
+        let lost = LostLater(after: .milliseconds(500))
+        let (g, kept, _) = try make(lost, store: other)
+        _ = try InboxStoreContractTests.sql(otherPath, Self.keepEntries)
+        let sending = Task { await g.sendFromReview(id) }
+        try await until { lost.attempts == 1 }
+        await g.undo()
+        #expect(await sending.value == .queued)
+        #expect(try kept.all().map(\.id) == [id] && g.queued == [poll] && g.sending.isEmpty)
+        #expect(g.strip == Strip(text: "Queued: sends when hera answers", undoable: true, tone: .neutral, target: poll, until: clock.now + 2))
+        _ = try InboxStoreContractTests.sql(otherPath, Self.keepNoMore)
+        await g.undo()
+        #expect(try kept.all().isEmpty && g.queued.isEmpty && g.strip == nil)
     }
 
     // MARK: The outbox's sends (§9.5, CC-18)
@@ -469,5 +746,32 @@ import AgentInboxFixtures
         #expect(Lines.messageTo("ingest-worker-3") == "Message to ingest-worker-3 · Undo")
         #expect(Lines.riskyPath == "Risky: answer it on the item screen." && Lines.riskyOutbox == "Offline: answer it when hera is reachable.")
         #expect(Lines.answerInThePane == "Answer in the pane." && Lines.nothingToSend == "Nothing to send.")
+    }
+}
+
+/// A transport whose every attempt is counted when it arrives and lost `delay` later, as a request hera may have had and
+/// whose answer never came back: what `ScriptedTransport`'s failures, which come at once, cannot leave time to undo.
+private final class LostLater: HTTPTransport {
+    private let count = Mutex(0)
+    private let delay: Duration
+
+    init(after delay: Duration) {
+        self.delay = delay
+    }
+
+    var attempts: Int {
+        count.withLock { $0 }
+    }
+
+    func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
+        count.withLock { $0 += 1 }
+        try? await Task.sleep(for: delay)
+        throw TransportError.lost
+    }
+
+    func lines(_ request: HTTPRequest, via listener: Listener) async throws
+        -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>)
+    {
+        throw TransportError.lost
     }
 }
