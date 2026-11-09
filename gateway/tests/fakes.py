@@ -1,5 +1,6 @@
 """Stand-ins for the gateway's live parts, for tests. Each name is added by the task that first needs it and extended,
 never redefined."""
+import copy
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -45,6 +46,14 @@ class FakeSources:
         self.last_responses = {} if last_responses is None else last_responses
         self.panes = {} if panes is None else panes
         self.calls: list[tuple] = []
+
+    def with_stewards(self, stewards: dict[str, StewardFiles]) -> "FakeSources":
+        """A copy of these sources that holds `stewards` as its stewards' files, every other field as it stands here,
+        and that records its own calls."""
+        other = copy.copy(self)
+        other.stewards = stewards
+        other.calls = []
+        return other
 
     async def snapshot(self, now: float, router_ids: Iterable[str] = ()) -> Snapshot:
         self.calls.append(("snapshot", now, tuple(router_ids)))

@@ -1,0 +1,597 @@
+# gateway/tests/test_engine_withdraw.py
+import dataclasses, json
+from pathlib import Path
+from agent_inbox.engine import Engine
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.scanstate import parse_pass, StateView
+from agent_inbox.readers.catalog import HostState, parse_session
+from agent_inbox.readers.stewards import parse_decisions
+from agent_inbox.store import get_item, put_item
+from tests.fakes import FakeSources
+from tests.helpers import run, router_row, make_ctx
+
+FIX = Path(__file__).parent / "fixtures"
+T0 = 1794090010.0
+RAW = json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"]
+SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIX / "catalog_list.json").read_text()))}
+ROW = router_row()
+TRANSCRIPT = json.loads((FIX / "transcript_menu.json").read_text())
+
+def snap(rows, raw=RAW, hosts=None, changed=True, now=T0):
+    return FakeSources(now=now, router_rows=None if rows is None else [RouterRow(**r) for r in rows], sessions=SESSIONS,
+                       hosts=hosts or {"hera": HostState(True, 0.0, now)}, question=TRANSCRIPT,
+                       state=StateView(2, parse_pass(raw, "America/Los_Angeles"), {}, {}), state_changed=changed)
+
+def settle(tmp_path, *later):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([ROW], changed=False))
+    run(engine.tick())
+    for s in later:
+        engine.sources = s
+        run(engine.tick())
+    return ctx, engine
+
+def test_discord_answer_withdraws(tmp_path):
+    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "reply": "1435990000000000000"}], changed=False))
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered_on_discord", None, "Answered on Discord")
+
+def test_superseded_and_gone(tmp_path):
+    newer = router_row(id="dddddddddddd", created=ROW["created"] + 60)
+    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "resolved_elsewhere"}, newer], changed=False))
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["reason"]["code"] == "superseded"
+    assert get_item(ctx.db, "qna:dddddddddddd")["marks"]["reread_at"] is not None
+    later = {**RAW, "timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30",
+             "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
+    ctx2, _ = settle(tmp_path / "b", snap([ROW], raw=later, now=T0 + 90))
+    assert get_item(ctx2.db, "qna:2b3b5c56de32")["reason"]["code"] == "question_gone"
+
+def test_unreachable_host_withdraws_nothing(tmp_path):
+    remote = {**ROW, "location": "clio/huquq-dryrun", "identity": {**ROW["identity"], "host": "clio", "remote": "clio"}}
+    later = {**RAW, "timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30", "questions": []}
+    hosts = {"hera": HostState(True, 0.0, T0), "clio": HostState(False, T0, None)}
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([remote], hosts=hosts, changed=False))
+    run(engine.tick())
+    engine.sources = snap([remote], raw=later, hosts=hosts, now=T0 + 90)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["stream"]) == ("open", "blocking")
+
+def test_missed_router_read_changes_nothing(tmp_path):
+    ctx, _ = settle(tmp_path, snap(None, changed=False, now=T0 + 200))
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+
+def test_awaiting_confirmation_becomes_uncertain_after_two_minutes(tmp_path):
+    waiting = {**ROW, "status": "awaiting_confirmation", "reply": "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"}
+    ctx, _ = settle(tmp_path, snap([waiting], changed=False, now=T0 + 10), snap([waiting], changed=False, now=T0 + 131))
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("uncertain", "blocking", "Uncertain: check the session")
+
+def test_steward_default_and_listeners(tmp_path):
+    ctx = make_ctx(tmp_path)
+    seen = []
+    engine = Engine(ctx, snap([], changed=True))
+    engine.listeners.append(lambda item_id, winner: seen.append((item_id, winner)))
+    run(engine.tick())
+    files = engine.sources.stewards["nix-steward"]
+    extra = parse_decisions("D-4 20261107T231000Z nix-4 A hold | by: steward default | post: - | mail: -\n")
+    engine.sources = snap([], changed=False).with_stewards(
+        {"nix-steward": dataclasses.replace(files, decisions=files.decisions + tuple(extra))})
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "defaulted" and seen[-1][0] == "stq:nix-steward:nix-4"
+
+def test_submitting_counts_from_first_sight_not_created(tmp_path):
+    card = {**ROW, "created": T0 - 600}
+    seen = {**card, "status": "submitting", "reply": "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"}
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([card], changed=False))
+    run(engine.tick())
+    engine.sources = snap([seen], changed=False, now=T0 + 10)      # seen submitting once
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+
+def test_unreadable_ledger_closes_no_steward_question(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([], changed=True))
+    run(engine.tick())
+    files = engine.sources.stewards["nix-steward"]
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[], sessions=SESSIONS,
+                                 stewards={"nix-steward": dataclasses.replace(files, ledger=None)})
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "open"
+
+def test_rereading_clears_on_a_clean_new_pass(tmp_path):
+    ctx, engine = settle(tmp_path)
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    refused = {"state": "refused", "code": "session_changed", "text": "Changed in the pane: re-reading", "at": "2026-11-07T22:20:15.000Z"}
+    answer = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "app", "device_id": "7c1e2b9a40d3", "via": None,
+              "path": "screen", "choice": "1", "condition": None, "text": None, "given_at": "2026-11-07T22:20:05.123Z",
+              "hold_id": None, "due_at": None, "receipt": refused, "decision": None}
+    put_item(ctx.db, {**item, "state": "refused", "answer": answer, "marks": {**item["marks"], "rereading": True}}, T0 + 5, ctx.tag_key)
+    later = {**RAW, "timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30"}   # the question still there
+    engine.sources = snap([ROW], raw=later, now=T0 + 90)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["marks"]["rereading"] is False
+
+
+# What follows goes beyond the brief's nine: the rest of each rule, and the rulings carried to this task.
+
+import pytest
+from agent_inbox.clock import ts
+from agent_inbox.lifecycle import close, mark_read
+from agent_inbox.readers.discussions import Discussion, Turn
+from agent_inbox.store import due_returns, events_after, open_items, set_return_at
+
+TZ = "America/Los_Angeles"
+APP = "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+ARES = "0a1b2c3d-1794000000"
+LATER = {"timestamp": "2026-11-07T14:21:00", "completed_at": "2026-11-07T14:21:30"}  # a pass begun after T0
+STALL, ERROR, STALE = ("page:43d7c292c192d038f8dc63e7bc0d86d9", "page:78e37fae28ad5fe631e18a68288d7f83",
+                       "page:f3a6b69950122a7b95b648ffb8ad7214")
+JOHN = "John, in my session (pane, Discord or app, not distinguishable)"
+
+def listening(engine):
+    heard = []
+    engine.listeners.append(lambda item_id, winner: heard.append((item_id, winner)))
+    return heard
+
+def sending(ctx, item_id, at, choice="1"):
+    """The stored item in `sending`, with an answer of the app's given at `at`, as the executor leaves it."""
+    item = get_item(ctx.db, item_id)
+    receipt = {"state": "sending", "code": None, "text": f"Sending {choice}", "at": ts(at + 1)}
+    answer = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "app", "device_id": "7c1e2b9a40d3",
+              "via": None, "path": "screen", "choice": choice, "condition": None, "text": None, "given_at": ts(at),
+              "hold_id": None, "due_at": None, "receipt": receipt, "decision": None}
+    return put_item(ctx.db, {**item, "state": "sending", "stream": None, "answer": answer}, at + 1, ctx.tag_key)
+
+# Rule 1: the router row left pending.
+
+def test_the_listeners_hear_the_routers_winner_with_every_key(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([ROW], changed=False))
+    heard = listening(engine)
+    run(engine.tick())
+    engine.sources = snap([{**ROW, "status": "recorded", "reply": "1435990000000000000", "choice": 2}], changed=False,
+                          now=T0 + 5)
+    assert run(engine.tick()).closed == 1
+    assert heard == [("qna:2b3b5c56de32", {"by": "discord", "device_id": None, "via": None, "choice": "2",
+                                           "at": "2026-11-07T22:20:15.000Z"})]
+
+def test_a_standing_policy_answer_closes_the_card_as_policy(tmp_path):
+    policy = {**ROW, "status": "recorded", "reply": "policy:claude-command-approval:2b3b5c56de32", "choice": 1}
+    ctx, _ = settle(tmp_path, snap([policy], changed=False))
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("policy", None,
+                                                                      "Approved by your standing policy")
+
+def test_an_unconfirmed_app_answer_is_uncertain_at_once(tmp_path):
+    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "unconfirmed", "reply": APP}], changed=False, now=T0 + 5))
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("uncertain", "blocking", "uncertain")
+
+def test_a_recorded_app_answer_settles_the_item_answered(tmp_path):
+    ctx, engine = settle(tmp_path)
+    sending(ctx, "qna:2b3b5c56de32", T0 + 1)
+    heard = listening(engine)
+    engine.sources = snap([{**ROW, "status": "recorded", "reply": APP, "choice": 1}], changed=False, now=T0 + 9)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered", None, "Answered 1 · 8 s")
+    assert heard == [("qna:2b3b5c56de32", {"by": "app", "device_id": "7c1e2b9a40d3", "via": None, "path": "screen",
+                                           "answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "choice": "1",
+                                           "at": "2026-11-07T22:20:19.000Z"})]
+
+@pytest.mark.parametrize("reply,choice,state,text", [
+    ("app:ha:iphone:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", 1, "answered", "Answered 1 from the iPhone"),
+    ("bridge:someone", 2, "resolved_elsewhere", "Answered in the pane: 2"),  # a winner the router does not name
+    ("bridge:someone", None, "resolved_elsewhere", "Answered in the pane"),
+])
+def test_a_recorded_row_names_its_winner_in_the_history(tmp_path, reply, choice, state, text):
+    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "reply": reply, "choice": choice}], changed=False))
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["reason"]["text"]) == (state, text)
+
+def test_an_uncertain_card_settles_quietly_and_never_goes_back(tmp_path):
+    waiting = {**ROW, "status": "awaiting_confirmation", "reply": APP}
+    ctx, engine = settle(tmp_path, snap([waiting], changed=False, now=T0 + 10), snap([waiting], changed=False,
+                                                                                      now=T0 + 131))
+    run(Engine(ctx, snap([waiting], changed=False, now=T0 + 140)).tick())  # a restart sees the row for the first time
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "uncertain"
+    heard = listening(engine)
+    engine.sources = snap([{**ROW, "status": "recorded", "reply": APP, "choice": 1}], changed=False, now=T0 + 150)
+    assert run(engine.tick()).closed == 0 and heard == []  # it left no open, held or sending
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "answered"
+
+def test_submitting_is_uncertain_90_s_after_it_was_first_seen(tmp_path):
+    claimed = {**ROW, "status": "submitting", "reply": APP}
+    ctx, _ = settle(tmp_path, snap([claimed], changed=False, now=T0 + 10), snap([claimed], changed=False, now=T0 + 99))
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+    ctx, _ = settle(tmp_path / "b", snap([claimed], changed=False, now=T0 + 10),
+                    snap([claimed], changed=False, now=T0 + 100))
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "uncertain"
+
+def test_submitting_counts_from_the_items_entry_into_sending_across_a_restart(tmp_path):
+    card = {**ROW, "created": T0 - 600}
+    claimed = {**card, "status": "submitting", "reply": APP}
+    ctx = make_ctx(tmp_path)
+    run(Engine(ctx, snap([card], changed=False)).tick())
+    sending(ctx, "qna:2b3b5c56de32", T0 + 1)  # its latest event at T0 + 2
+    run(Engine(ctx, snap([claimed], changed=False, now=T0 + 91)).tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "sending"
+    run(Engine(ctx, snap([claimed], changed=False, now=T0 + 92)).tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "uncertain"
+
+@pytest.mark.parametrize("row,sessions,hosts,code", [
+    (ROW, {}, {"hera": HostState(True, 0.0, T0)}, "session_ended"),
+    (ROW, {ARES: dataclasses.replace(SESSIONS[ARES], status="stopped")}, {"hera": HostState(True, 0.0, T0)},
+     "session_ended"),
+    (ROW, SESSIONS, {"hera": HostState(True, 0.0, T0)}, "question_gone"),
+    (ROW, {}, {"hera": HostState(False, T0, T0 - 60)}, "question_gone"),  # a listing not got is no evidence
+    ({**ROW, "location": "clio/huquq-dryrun"}, {},
+     {"hera": HostState(True, 0.0, T0), "clio": HostState(False, T0, None)},
+     "question_gone"),  # a remote that cannot be reached ends no session
+])
+def test_a_row_resolved_elsewhere_ends_its_session_only_on_a_listing_of_its_host(tmp_path, row, sessions, hosts, code):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([row], changed=False))
+    run(engine.tick())
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[RouterRow(**{**row, "status": "resolved_elsewhere"})],
+                                 sessions=sessions, hosts=hosts, question=TRANSCRIPT)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["reason"]["code"] == code
+
+# Rule 2: superseded with continuity.
+
+@pytest.mark.parametrize("after,continued", [(605, True), (606, False)])
+def test_a_question_asked_again_keeps_its_place_only_within_ten_minutes(tmp_path, after, continued):
+    gone = {**ROW, "status": "resolved_elsewhere"}
+    again = router_row(id="dddddddddddd", created=T0 + after)
+    ctx, _ = settle(tmp_path, snap([gone], changed=False, now=T0 + 5), snap([gone, again], changed=False, now=T0 + 800))
+    first, item = get_item(ctx.db, "qna:2b3b5c56de32"), get_item(ctx.db, "qna:dddddddddddd")
+    assert first["reason"]["at"] == ts(T0 + 5)
+    if continued:
+        assert (item["since"], item["marks"]["reread_at"]) == (first["since"], ts(T0 + 800))
+    else:
+        assert (item["since"], item["marks"]["reread_at"]) == (ts(T0 + after), None)
+
+# Answered on Discord, and by one the router does not name.
+@pytest.mark.parametrize("reply", ["1435990000000000000", "bridge:someone"])
+def test_a_question_answered_and_asked_again_is_a_new_wait(tmp_path, reply):
+    again = router_row(id="dddddddddddd", created=T0 + 60)
+    answered = {**ROW, "status": "recorded", "reply": reply}
+    ctx, _ = settle(tmp_path, snap([answered], changed=False, now=T0 + 5), snap([answered, again], changed=False,
+                                                                                now=T0 + 70))
+    item = get_item(ctx.db, "qna:dddddddddddd")
+    assert (item["since"], item["marks"]["reread_at"]) == (ts(T0 + 60), None)
+
+def test_a_new_question_with_another_ask_keeps_its_own_since(tmp_path):
+    other = router_row(id="dddddddddddd", created=ROW["created"] + 60,
+                       snapshot={**ROW["snapshot"], "question": "Which lanes should run first?",
+                                 "fingerprint": "d" * 64})
+    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "resolved_elsewhere"}, other], changed=False))
+    item = get_item(ctx.db, "qna:dddddddddddd")
+    assert (item["since"], item["marks"]["reread_at"]) == (ts(ROW["created"] + 60), None)
+
+# Rule 3: the question gone, in the gateway's own view.
+
+@pytest.mark.parametrize("timestamp,errors,state", [
+    ("2026-11-07T14:21:00", [], "resolved_elsewhere"),
+    ("2026-11-07T14:21:00", [{"where": "andoria-08/list", "error": "ssh: timed out"}], "open"),  # the host not clean
+    ("2026-11-07T14:20:00", [], "open"),  # a pass begun before the page was first seen
+])
+def test_a_question_page_is_gone_only_from_a_clean_pass_begun_after_it(tmp_path, timestamp, errors, state):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([], changed=True))
+    run(engine.tick())
+    (page,) = [i for i in open_items(ctx.db) if i["native"]["location"] == "andoria-08/glm-5.2"]
+    later = {**RAW, "timestamp": timestamp, "completed_at": "2026-11-07T14:21:30", "errors": RAW["errors"] + errors,
+             "questions": [q for q in RAW["questions"] if q["where"] != "andoria-08/glm-5.2"]}
+    engine.sources = snap([], raw=later, now=T0 + 90)
+    run(engine.tick())
+    assert get_item(ctx.db, page["id"])["state"] == state
+
+def test_a_card_asked_again_is_gone_only_from_a_pass_begun_after_its_own_row(tmp_path):
+    # The card keeps the place of the one it superseded (rule 2), so its `since` is older than its row: a pass begun
+    # between the two could not have seen its question.
+    again = router_row(id="dddddddddddd", created=T0 + 60)  # 22:21:10Z
+    ctx, engine = settle(tmp_path, snap([{**ROW, "status": "resolved_elsewhere"}, again], changed=False, now=T0 + 70))
+    assert get_item(ctx.db, "qna:dddddddddddd")["since"] == ts(ROW["created"])
+    begun = {**RAW, **LATER, "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
+    engine.sources = snap([again], raw=begun, now=T0 + 90)  # begun 22:21:00Z
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:dddddddddddd")["state"] == "open"
+
+def test_rereading_waits_for_a_pass_begun_after_the_refusal(tmp_path):
+    ctx, engine = settle(tmp_path)
+    sent = sending(ctx, "qna:2b3b5c56de32", T0 + 1)
+    refused = {"state": "refused", "code": "session_changed", "text": "Changed in the pane: re-reading",
+               "at": "2026-11-07T22:20:15.000Z"}
+    put_item(ctx.db, {**sent, "state": "refused", "stream": "blocking", "marks": {**sent["marks"], "rereading": True},
+                      "answer": {**sent["answer"], "receipt": refused}}, T0 + 5, ctx.tag_key)
+    engine.sources = snap([ROW], raw={**RAW, "timestamp": "2026-11-07T14:20:12", "completed_at": "2026-11-07T14:20:40"},
+                          now=T0 + 30)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["marks"]["rereading"] is True
+    gone = {**RAW, **LATER, "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
+    engine.sources = snap([ROW], raw=gone, now=T0 + 90)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["reason"]["code"]) == ("resolved_elsewhere", "question_gone")
+
+# Rule 4: the stewards' evidence.
+
+def steward_engine(tmp_path):
+    """An engine that has registered nix-4 from its row and its page, its listeners heard, and the steward's files."""
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([], changed=True))
+    heard = listening(engine)
+    run(engine.tick())
+    return ctx, engine, heard, engine.sources.stewards["nix-steward"]
+
+def lines(files, *text):
+    added = parse_decisions("".join(t + "\n" for t in text))
+    return dataclasses.replace(files, decisions=files.decisions + tuple(added))
+
+@pytest.mark.parametrize("decision,state,text,winner", [
+    ("D-4 20261107T231000Z nix-4 A hold | by: steward default | post: - | mail: -", "defaulted",
+     "Default applied: hold, 23:10Z", {"by": "steward-default", "device_id": None, "via": None, "choice": "A",
+                                       "at": "2026-11-07T23:10:00.000Z", "default": "hold", "hhmm": "23:10"}),
+    (f"D-4 20261107T231000Z nix-4 drop hold | by: {JOHN} | post: - | mail: -", "resolved_elsewhere",
+     "Dropped: hold applies", {"by": "pane", "device_id": None, "via": None, "choice": "drop",
+                               "at": "2026-11-07T23:10:00.000Z"}),
+    ("D-4 20261107T231000Z nix-4 B follow unstable | by: John, in my session (pane or Discord) | post: - | mail: -",
+     "resolved_elsewhere", "Answered in the pane: B", {"by": "pane", "device_id": None, "via": None, "choice": "B",
+                                                       "at": "2026-11-07T23:10:00.000Z"}),
+    ("D-4 20261107T231000Z nix-4 A pin | by: nix-worker-1, asserted | post: - | mail: -", "resolved_elsewhere",
+     "Resolved in the session", {"by": "worker", "device_id": None, "via": None, "choice": "A",
+                                 "at": "2026-11-07T23:10:00.000Z"}),
+])
+def test_a_decisions_line_closes_its_question_with_its_winner(tmp_path, decision, state, text, winner):
+    ctx, engine, heard, files = steward_engine(tmp_path)
+    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, decision)})
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert (item["state"], item["stream"], item["reason"]["text"]) == (state, None, text)
+    assert heard[-1] == ("stq:nix-steward:nix-4", winner)
+
+def test_johns_line_for_another_letter_closes_a_question_in_sending_and_refuses_its_answer(tmp_path):
+    ctx, engine, heard, files = steward_engine(tmp_path)
+    sending(ctx, "stq:nix-steward:nix-4", T0 + 1, choice="A")
+    other = f"D-4 20261107T231000Z nix-4 B follow unstable | by: {JOHN} | post: - | mail: -"
+    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, other)})
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert (item["state"], item["reason"]["text"]) == ("resolved_elsewhere", "Answered in the pane: B")
+    assert item["answer"]["receipt"] == {"state": "refused", "code": "closed", "text": "Already decided: D-4",
+                                         "at": ts(T0 + 5)}
+    assert heard[-1][0] == "stq:nix-steward:nix-4"
+
+def test_johns_line_for_the_letter_sent_is_left_to_the_settle(tmp_path):
+    ctx, engine, heard, files = steward_engine(tmp_path)
+    sent = sending(ctx, "stq:nix-steward:nix-4", T0 + 1, choice="A")
+    same = f"D-4 20261107T231000Z nix-4 A pin | by: {JOHN} | post: - | mail: -"
+    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, same)})
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["rev"] == sent["rev"] and heard == []
+
+@pytest.mark.parametrize("stamp,state", [("20261107T220000Z", "open"), ("20261107T221500Z", "defaulted")])
+def test_a_line_counts_only_from_the_questions_own_since(tmp_path, stamp, state):
+    # nix-4's row says since 22:10Z; the gateway first saw it at 22:20:10Z (the ruling carried to Task 26, (b)).
+    ctx, engine, _, files = steward_engine(tmp_path)
+    decision = f"D-4 {stamp} nix-4 A hold | by: steward default | post: - | mail: -"
+    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, decision)})
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == state
+
+def without_nix4(files):
+    return dataclasses.replace(files, ledger=dataclasses.replace(
+        files.ledger, questions=tuple(q for q in files.ledger.questions if q.q != "nix-4")))
+
+@pytest.mark.parametrize("stewards,state", [
+    (lambda files: {"nix-steward": without_nix4(files)}, "resolved_elsewhere"),  # the row gone from a ledger read
+    (lambda files: {"nix-steward": dataclasses.replace(files, ledger=None, state=dataclasses.replace(
+        files.state, closed=True))}, "resolved_elsewhere"),  # the topic closed, the ledger unread
+    (lambda files: {}, "open"),  # a steward missing from the snapshot is no evidence (the ruling, (a))
+])
+def test_a_steward_question_is_gone_with_its_row_or_its_topic(tmp_path, stewards, state):
+    ctx, engine, _, files = steward_engine(tmp_path)
+    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards(stewards(files))
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert item["state"] == state
+    if state != "open":
+        assert item["reason"]["code"] == "question_gone"
+
+def restarted(files, row_since, rung="john"):
+    """The steward's files after its topic restarted at T0 + 30, nix-4's row saying since `row_since`."""
+    questions = tuple(dataclasses.replace(q, since=row_since, rung=rung) if q.q == "nix-4" else q
+                      for q in files.ledger.questions)
+    return dataclasses.replace(files, ledger=dataclasses.replace(files.ledger, questions=questions),
+                               state=dataclasses.replace(files.state, topic_since=T0 + 30))
+
+def test_a_reused_q_id_closes_the_old_topics_question_before_the_new_one_registers(tmp_path):
+    ctx, engine, heard, files = steward_engine(tmp_path)
+    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, "22:21Z")})
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert (item["state"], item["since"], item["reason"]) == ("open", ts(T0 + 120), None)
+    states = [e["data"]["state"] for e in events_after(ctx.db, 0, 1000) if e["type"] == "item"
+              and e["data"]["id"] == "stq:nix-steward:nix-4"]
+    assert states[-2:] == ["resolved_elsewhere", "open"] and heard == [("stq:nix-steward:nix-4", None)]
+
+def test_a_reused_q_id_closes_the_old_question_before_the_new_one_reaches_john(tmp_path):
+    # Else an answer to the old question would be typed as `nix-4 A`, and the steward would apply it to the new one.
+    ctx, engine, heard, files = steward_engine(tmp_path)
+    unpaged = {**RAW, "questions": [q for q in RAW["questions"] if q["where"] != "local/conductor-nix-steward"]}
+    engine.sources = snap([], raw=unpaged, changed=False, now=T0 + 120).with_stewards(
+        {"nix-steward": restarted(files, "22:21Z", rung="routed")})
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert (item["state"], item["reason"]["code"], heard) == ("resolved_elsewhere", "question_gone",
+                                                              [("stq:nix-steward:nix-4", None)])
+
+def test_a_topic_since_written_after_the_question_was_asked_closes_nothing(tmp_path):
+    ctx, engine, heard, files = steward_engine(tmp_path)
+    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, "22:10Z")})
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert (item["state"], item["since"], heard) == ("open", ts(T0), [])
+
+# Rule 5: chats.
+
+DISCUSSION = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3",
+                        identity={"session": "c3d4e5f6-1794010000"}, context="Which constraints matter to you?",
+                        state="active", thread=None, created=T0 - 3600, request="native:r1")
+CHAT = "chat:c3d4e5f6-1794010000"
+
+def turn(event, at, request):
+    return Turn(event=event, discussion=DISCUSSION.id, body="Append speed.", state="done", created=at - 10,
+                result="Done.", wait=None, wait_at=None, sent_at=at, hold=None, request=request)
+
+def chat_sources(now, turns, observed=None):
+    read = {"outcome": "pending", "state": {"observed_request_id": observed}, "pending_questions": []}
+    return FakeSources(now=now, router_rows=[], stewards={}, discussions=([DISCUSSION], turns),
+                       question=None if observed is None else read)
+
+def test_a_request_the_gateway_did_not_send_closes_the_chat_a_minute_at_a_time(tmp_path):
+    ctx = make_ctx(tmp_path)
+    turns = [turn("1435990000000000000", T0 - 3000, "native:r2")]
+    engine = Engine(ctx, chat_sources(T0, turns, "native:r2"))  # the request its own turn made
+    run(engine.tick())
+    for now, observed in ((T0 + 30, "native:r9"), (T0 + 60, "native:r9")):
+        assert get_item(ctx.db, CHAT)["state"] == "open"
+        engine.sources = chat_sources(now, turns, observed)
+        run(engine.tick())
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"]["text"]) == ("resolved_elsewhere", None,
+                                                                       "Answered in the pane")
+    assert [call[1] for call in engine.sources.calls if call[0] == "question"] == [DISCUSSION.identity]
+
+def test_a_chat_whose_turn_has_no_request_on_record_is_never_read(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, chat_sources(T0, [turn("1435990000000000000", T0 - 3000, None)], "native:r9"))
+    run(engine.tick())
+    assert get_item(ctx.db, CHAT)["state"] == "open"
+    assert not [call for call in engine.sources.calls if call[0] == "question"]
+
+@pytest.mark.parametrize("state,code", [("done_for_now", "done_for_now"), ("resolved_elsewhere", "answered_in_pane")])
+def test_a_new_agent_message_brings_the_chat_back(tmp_path, state, code):
+    ctx = make_ctx(tmp_path)
+    one, two = turn("1435990000000000000", T0 - 3000, None), turn("1435990000000000001", T0, None)
+    engine = Engine(ctx, chat_sources(T0, [one]))
+    run(engine.tick())
+    chat = close(get_item(ctx.db, CHAT), state, code, T0 + 1, TZ)
+    put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": True}}, T0 + 1, ctx.tag_key)
+    engine.sources = chat_sources(T0 + 5, [one])
+    run(engine.tick())
+    run(Engine(ctx, chat_sources(T0 + 6, [one])).tick())  # a restart shapes the chat again from what is stored
+    assert get_item(ctx.db, CHAT)["state"] == state  # nothing new
+    engine.sources = chat_sources(T0 + 10, [one, two])
+    run(engine.tick())
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"], chat["chat"]["parked"]) == ("open", "rest", None, False)
+
+# Rule 6: notices clear.
+
+def notices(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, snap([], changed=True))
+    run(engine.tick())
+    return ctx, engine
+
+def test_a_stall_page_clears_once_its_pane_moves_past_its_since(tmp_path):
+    ctx, engine = notices(tmp_path)
+    for progress, state in ((T0 - 10, "open"), (T0 + 20, "cleared")):  # the page was first seen at T0
+        engine.sources = snap([], changed=False, now=T0 + 25)
+        engine.sources.state = StateView(2, parse_pass(RAW, TZ), {}, {"local/ares-pipeline": progress})
+        run(engine.tick())
+        assert get_item(ctx.db, STALL)["state"] == state
+    page = get_item(ctx.db, STALL)
+    assert (page["state"], page["stream"], page["reason"]["text"]) == ("cleared", None, "Progress resumed 14:20")
+
+@pytest.mark.parametrize("errors,state", [([], "cleared"), ([{"where": "clio/list", "error": "refused"}], "open")])
+def test_an_error_page_clears_on_a_pass_whose_host_is_clean(tmp_path, errors, state):
+    ctx, engine = notices(tmp_path)
+    engine.sources = snap([], raw={**RAW, **LATER, "errors": errors}, now=T0 + 90)
+    run(engine.tick())
+    page = get_item(ctx.db, ERROR)
+    assert page["state"] == state
+    if state == "cleared":
+        assert page["reason"]["text"] == "Running again 14:21"
+
+@pytest.mark.parametrize("errors,state", [([], "cleared"), ([{"where": "steward_status", "error": "boom"}], "open"),
+                                          ([{"where": "steward/conductor-nix-steward", "error": "EIO"}], "open")])
+def test_a_stale_steward_page_clears_only_on_a_clean_pass_that_no_longer_lists_it(tmp_path, errors, state):
+    ctx, engine = notices(tmp_path)
+    engine.sources = snap([], raw={**RAW, **LATER, "steward_alerts": [], "errors": RAW["errors"] + errors}, now=T0 + 90)
+    run(engine.tick())
+    page = get_item(ctx.db, STALE)
+    assert page["state"] == state
+    if state == "cleared":
+        assert page["reason"]["text"] == "STATUS fresh again 14:21"
+
+def menu_sources(now, substate="interactive-menu", rows=(), hosts=None):
+    session = dataclasses.replace(SESSIONS[ARES], substate=substate)
+    return FakeSources(now=now, router_rows=[RouterRow(**r) for r in rows], stewards={}, question=TRANSCRIPT,
+                       sessions={ARES: session}, hosts=hosts or {"hera": HostState(True, 0.0, now)})
+
+@pytest.mark.parametrize("later,state", [
+    (menu_sources(T0 + 185, substate="idle-at-empty-prompt"), "resolved_elsewhere"),
+    (menu_sources(T0 + 185, rows=[ROW]), "resolved_elsewhere"),  # an item registered for its session
+    (menu_sources(T0 + 185, substate="idle-at-empty-prompt", hosts={"hera": HostState(False, T0, T0)}), "open"),
+])
+def test_a_missed_menu_leaves_when_its_session_leaves_the_menu_or_gains_an_item(tmp_path, later, state):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, menu_sources(T0))
+    for now in (T0, T0 + 180):
+        engine.sources = menu_sources(now)
+        run(engine.tick())
+    assert get_item(ctx.db, f"menu:{ARES}")["state"] == "open"
+    engine.sources = later
+    run(engine.tick())
+    menu = get_item(ctx.db, f"menu:{ARES}")
+    assert menu["state"] == state
+    if state != "open":
+        assert menu["reason"]["text"] == "Question gone"
+
+# Rule 8: Mark read's return.
+
+def marked(tmp_path, *, noise=False):
+    """A card marked read at T0 + 5, its return kept as the answer call keeps it, and when it is due."""
+    ctx, engine = settle(tmp_path)
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    read, at = mark_read(item, T0 + 5, TZ, noise=noise)
+    put_item(ctx.db, read, T0 + 5, ctx.tag_key)
+    at = T0 + 5 + 4 * 3600 if at is None else at  # Not a question schedules none: one is forced, to be refused
+    set_return_at(ctx.db, item["id"], at)
+    return ctx, engine, at
+
+def test_a_marked_read_question_comes_back_once_while_its_card_is_open(tmp_path):
+    ctx, engine, at = marked(tmp_path)
+    for now, state in ((at - 1, "marked_read"), (at, "open")):
+        engine.sources = snap([ROW], changed=False, now=now)
+        run(engine.tick())
+        assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == state
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["marks"]["returned"], item["stream"], due_returns(ctx.db, at + 1)) == (True, "blocking", [])
+    assert mark_read(item, at + 5, TZ, noise=False)[1] is None  # read again, it never comes back
+
+@pytest.mark.parametrize("rows,noise", [([{**ROW, "status": "recorded", "reply": "1435990000000000000"}], False),
+                                        ([ROW], True)])
+def test_no_return_when_its_card_closed_or_it_was_noise(tmp_path, rows, noise):
+    ctx, engine, at = marked(tmp_path, noise=noise)
+    engine.sources = snap(rows, changed=False, now=at)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], due_returns(ctx.db, at + 1)) == ("marked_read", [])
+
+def test_a_return_waits_while_its_card_cannot_be_read(tmp_path):
+    ctx, engine, at = marked(tmp_path)
+    engine.sources = snap(None, changed=False, now=at)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "marked_read" and due_returns(ctx.db, at) == [
+        "qna:2b3b5c56de32"]
+    engine.sources = snap([ROW], changed=False, now=at + 5)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"

@@ -257,7 +257,8 @@ def test_a_policy_answer_to_a_card_already_registered_is_left_to_withdrawal(tmp_
     run(engine.tick())
     engine.sources = sources([router_row(status="recorded", reply="policy:claude-command-approval:2b3b5c56de32")])
     run(engine.tick())
-    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+    item = get_item(ctx.db, "qna:2b3b5c56de32")  # withdrawal's rule 1 (Task 26), with its reason
+    assert (item["state"], item["reason"]["text"]) == ("policy", "Approved by your standing policy")
 
 def test_a_row_no_shaper_can_read_is_logged_and_passed_over(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")

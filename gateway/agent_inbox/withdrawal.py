@@ -1,0 +1,620 @@
+"""Withdrawal and the lifecycle's timers (design §4.7, §4.8, §7.3, §8.3; contracts C1.4, C1.5, C3.1, C8.1, C8.2, C11.2):
+what the engine's tick does, once registration is done, to the items whose sources say they have left, and to those
+whose time has come.
+
+An item leaves only on positive evidence, never because a read failed (§4.8). A store that could not be read, a host
+whose listing was not got, a pass that is not new or that read a location with errors, and a steward that the snapshot
+lacks each say nothing, and a rule that would read them does nothing. The rules, in the order the tick applies them,
+are private methods of the engine, each named for its row of §4.8, given the snapshot, and returning what it wrote:
+
+1. `_router_left_pending`: a card whose router row has left `pending` (C8.1, C8.2).
+2. `_superseded_with_continuity`: a card asked again at its location keeps the place of the one it superseded (UX-15).
+3. `_question_gone`: a new pass that read a question's location cleanly and found no question there (§4.8).
+4. `_steward_evidence`: a DECISIONS.md line that names a steward's q-id, its ledger row gone, or its topic closed.
+5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3).
+6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, and a missed menu that left (§8.3).
+8. `_returns`: Mark read's return, once (§4.7).
+
+Rule 7 is no more: in slice 1 a session ends only by rule 1, an ended session's questions and pages leave by rule 3 on
+a clean pass and its missed menu by rule 6 (§4.8, §16.1, §16.2). Every item that leaves `open`, `held` or `sending` on
+such evidence is told to the engine's listeners with C3.1's winner, every key of it present, when the router's row or a
+DECISIONS.md line names one, and with None otherwise.
+"""
+import copy
+import dataclasses
+import re
+from datetime import UTC, datetime, time, timedelta
+
+from agent_inbox import vocab
+from agent_inbox.clock import parse_ts, ts, utc_hhmm
+from agent_inbox.lifecycle import close, reopen
+from agent_inbox.logrule import log_event
+from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
+from agent_inbox.readers.routerstore import RouterRow, winner_of
+# The scanner's own line for a stall, which `shape_page` serves as a stall page's ask (`_page_kind`).
+from agent_inbox.readers.scanstate import _STALL_DETAIL, PassResult, host_clean, host_of, location_clean
+from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles
+from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.shape.risk import norm_label
+from agent_inbox.sources import Snapshot
+from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, events_after, get_item, items_by_ids, open_items,
+                               set_return_at, txn)
+
+OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
+AWAITING_CONFIRMATION_S = 120.0  # C1.4: `awaiting_confirmation` unsettled this long is uncertain
+SUBMITTING_S = 90.0  # §4.7, P-F3: a `submitting` row older than the router call's timeout is uncertain
+CONTINUITY_S = 600.0  # UX-15: a question asked again within 10 minutes of the last one leaving keeps its place
+CHAT_READ_S = 60.0  # rule 5: one `question` read a minute for each open discussion chat
+
+_HEARD = ("open", "held", "sending")  # the states whose leaving the listeners hear
+_UNSETTLED = ("open", "held", "sending", "refused")  # no outcome yet: `awaiting_confirmation` may begin from these
+_CONTINUED = ("superseded", "question_gone")  # the ways the router lets a question go when it is asked again
+_BROUGHT_BACK = ("done_for_now", "resolved_elsewhere")  # the chats that an agent's new message brings back (§7.3)
+_VIA = {"iphone": "iPhone", "watch": "Watch"}  # C1.5's words for a notification answer's source
+_DECIDER = {"john": "pane", "default": "steward-default", "worker": "worker", "other": "unknown"}  # by, from a label
+_STEWARD_PAGES = "steward"  # the scanner's `where` for a stale steward STATUS
+_STEWARD_CHECK = "steward_status"  # the `where` of a pass whose check of the stewards' STATUS failed whole
+_HHMMZ = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])Z")  # a Questions row's `since` (steward/CLAUDE.md section 11)
+
+
+class Withdrawal:
+    """The rules of withdrawal and the timers, mixed into the engine as its private methods. They use the engine's
+    context and sources, its `_store` and `_tell`, and what registration noted in the tick: the cards it registered as
+    items of their own (`_new_cards`), the chats that took an agent's new message (`_new_agent_messages`) and the
+    sessions it last saw in a menu on a host whose listing is current (`_first_menu_at`). What they keep between ticks
+    is in memory and costs nothing to lose but a timer's start: when each row was first seen in a timed status, and
+    when each chat was last read."""
+
+    def __init__(self) -> None:
+        self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
+        self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
+        self._new_cards: list[tuple[RouterRow, str]] = []  # this tick's rows registered as items of their own
+        self._new_agent_messages: set[str] = set()  # this tick's chats that took an agent's new message
+
+    async def _withdraw(self, snap: Snapshot) -> None:
+        """The rules, in their order (§4.8)."""
+        self._router_left_pending(snap)
+        self._superseded_with_continuity(snap)
+        self._question_gone(snap)
+        self._steward_evidence(snap)
+        await self._chat_evidence(snap)
+        self._notices_clear(snap)
+        self._returns(snap)
+
+    def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
+               receipt: dict | None = None, **args: object) -> dict:
+        """`item` in `state` for the reason `code` (`lifecycle.close`), its answer's receipt replaced by `receipt` when
+        one is given and the item has an answer, written, and told to the listeners with `winner` when it left `open`,
+        `held` or `sending`."""
+        closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, **args)
+        if receipt is not None and closed["answer"] is not None:
+            closed["answer"]["receipt"] = receipt
+        written = self._store(closed, item, now)
+        if item["state"] in _HEARD and state != item["state"]:
+            self._tell(item["id"], winner)
+        return written
+
+    # Rule 1 (§4.7, §4.8; C8.1, C8.2).
+
+    def _router_left_pending(self, snap: Snapshot) -> list[dict]:
+        """Each open card whose current row has left `pending`, by the row's status and its winner (`_row_outcome`).
+        Nothing is done while the router's store cannot be read, nor for a card whose row the read lacks."""
+        if snap.router_rows is None:
+            return []
+        rows = {row.id: row for row in snap.router_rows}
+        timed: dict[tuple[str, str], float] = {}
+        written = []
+        for item in open_items(self.ctx.db):
+            row = rows.get(item["native"]["router_id"]) if item["id"].startswith("qna:") else None
+            if row is None or row.status in OPEN_ROWS:
+                continue
+            try:
+                outcome = self._row_outcome(item, row, snap, timed)
+                if outcome is not None:
+                    state, code, winner, variant, args = outcome
+                    written.append(self._close(item, state, code, snap.now, winner, variant=variant, **args))
+            except Exception as error:  # one item that no rule can read is not the others'
+                log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        self._row_first_seen = timed
+        return written
+
+    def _row_outcome(self, item: dict, row: RouterRow, snap: Snapshot,
+                     timed: dict[tuple[str, str], float]) -> tuple[str, str, dict | None, int, dict] | None:
+        """What `row`, which has left `pending`, makes of `item`: (state, C1.5 code, winner, variant, the reason's
+        arguments), or None for nothing yet.
+
+        A row `resolved_elsewhere` was superseded when a newer row shares its location, ended its session when the
+        catalog lists the session's host and not the session, or lists it stopped, and is gone otherwise. A Discord
+        reply is `answered_on_discord` and a `policy:` one `policy`, whatever the status. An answer of the app's is
+        `answered` once `recorded`, as the executor itself normally settles it first; `uncertain` once `unconfirmed`;
+        `awaiting_confirmation` while the row is, until 120 s after the engine first saw it so, and `uncertain` then;
+        and `uncertain` once `submitting` has lasted 90 s, counted from the item's entry into `sending` (its latest
+        event) while it is sending, else from the first tick that saw the row submitting, never from the row's
+        `created` (P-F3). The first sight of a timed status is kept in `timed` for the next tick. A reply that names no
+        one the router knows is answered in the pane, as C11 reads an unknown winner. An item never goes back: an
+        uncertain one stays so while its row waits, since `awaiting_confirmation` begins only before any outcome."""
+        winner = _router_winner(row, snap.now)
+        if row.status == "resolved_elsewhere":
+            code = ("superseded" if _newer_at(row, snap.router_rows) else
+                    "session_ended" if _session_ended(row, snap) else "question_gone")
+            return "resolved_elsewhere", code, winner, 0, {}
+        winner = winner or {"by": "unknown", "device_id": None, "via": None, "choice": _choice(row), "at": ts(snap.now)}
+        if winner["by"] == "discord":
+            outcome = "answered_on_discord", "answered_on_discord", 0, {}
+        elif winner["by"] == "policy":
+            outcome = "policy", "policy", 0, {}
+        elif winner["by"] not in ("app", "ha"):
+            outcome = "resolved_elsewhere", "answered_in_pane", 0 if winner["choice"] is None else 1, {
+                "key": winner["choice"]}
+        elif row.status == "recorded":
+            outcome = "answered", "answered", *_answered(item, row, winner, snap.now)
+        elif row.status == "unconfirmed":
+            outcome = "uncertain", "uncertain", 0, {}
+        elif row.status in ("awaiting_confirmation", "submitting"):
+            first = timed[(row.id, row.status)] = self._row_first_seen.get((row.id, row.status), snap.now)
+            if row.status == "awaiting_confirmation":
+                late = snap.now - first >= AWAITING_CONFIRMATION_S
+                outcome = ("uncertain", "uncertain", 0, {}) if late else (
+                    "awaiting_confirmation", "awaiting_confirmation", 0, {})
+            else:
+                entered = _written_at(self.ctx.db, item) if item["state"] == "sending" else None
+                if snap.now - (first if entered is None else entered) < SUBMITTING_S:
+                    return None
+                outcome = "uncertain", "uncertain", 0, {}
+        else:  # a status outside C8.1's seven says nothing
+            return None
+        state, code, variant, args = outcome
+        if state == item["state"] or (state == "awaiting_confirmation" and item["state"] not in _UNSETTLED):
+            return None
+        return state, code, winner, variant, args
+
+    # Rule 2 (§4.8, UX-15).
+
+    def _superseded_with_continuity(self, snap: Snapshot) -> list[dict]:
+        """Each card registered in this tick as an item of its own, at a location whose previous card was superseded
+        or went (`_CONTINUED`), closing at most 600 s before the new row's `created`, and asked with the same ask and
+        option labels under C8.2's normalization: it takes that card's `since`, and so its place in the stream, and
+        is marked re-read now. A question answered and then asked again is a new wait, and keeps its own."""
+        written = []
+        for row, item_id in self._new_cards:
+            try:
+                item = get_item(self.ctx.db, item_id)
+                if item is None or item["state"] != "open" or item["marks"]["reread_at"] is not None:
+                    continue
+                earlier = sorted((other for other in snap.router_rows if other.location == row.location
+                                  and (other.created, other.id) < (row.created, row.id)),
+                                 key=lambda other: (other.created, other.id))
+                found = items_by_ids(self.ctx.db, [f"qna:{other.id}" for other in earlier])
+                previous = found[-1] if found else None
+                reason = None if previous is None else previous["reason"]
+                if (reason is None or previous["state"] != "resolved_elsewhere" or reason["code"] not in _CONTINUED
+                        or parse_ts(reason["at"]) < row.created - CONTINUITY_S or _asked(previous) != _asked(item)):
+                    continue
+                again = copy.deepcopy(item)
+                again["since"] = previous["since"]
+                again["marks"]["reread_at"] = ts(snap.now)
+                written.append(self._store(again, item, snap.now))
+            except Exception as error:
+                log_event("withdraw.failed", item=item_id, error=type(error).__name__.lower())
+        return written
+
+    # Rule 3 (§4.8; C8.2, UX-15).
+
+    def _question_gone(self, snap: Snapshot) -> list[dict]:
+        """On a new pass only: each card whose row is still `pending`, and each question page, at a location that the
+        pass read cleanly (`location_clean`) and where it found no question, is gone, provided the pass began after the
+        question did (`_waiting_since`). A card that a router refusal marked `rereading` has the mark cleared by the
+        first such pass that began after the refusal and found its question still there. Locations are compared as
+        the items hold them, sanitized (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
+        if not snap.state_changed or snap.state is None or snap.state.pass_result is None:
+            return []
+        p = snap.state.pass_result
+        served = _as_served(p)
+        rows = None if snap.router_rows is None else {row.id: row for row in snap.router_rows}
+        written = []
+        for item in open_items(self.ctx.db):
+            try:
+                begun, location = _waiting_since(item, rows), item["native"]["location"]
+                if (item["state"] == "sending" or begun is None or location is None
+                        or not location_clean(served, location)):
+                    continue
+                if location not in served.question_locations:
+                    if p.started_at > begun:
+                        written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
+                elif item["marks"]["rereading"] and p.started_at > _refused_at(item):
+                    cleared = copy.deepcopy(item)
+                    cleared["marks"]["rereading"] = False
+                    written.append(self._store(cleared, item, snap.now))
+            except Exception as error:
+                log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        return written
+
+    # Rule 4 (§4.8, §12.4 B; C1.5, C8.5, C11.2).
+
+    def _steward_evidence(self, snap: Snapshot) -> list[dict]:
+        """Each open steward question that its steward's files close (`_steward_outcome`); a question already put back
+        in its run as `not_applied` is the settle's to show (Task 35). A steward the snapshot lacks says nothing (the
+        ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused `closed`, `Already
+        decided: D-<n>` (C11.2)."""
+        written = []
+        for item in open_items(self.ctx.db):
+            files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
+            if files is None or item["state"] == "not_applied":
+                continue
+            try:
+                outcome = _steward_outcome(item, files, snap.now)
+                if outcome is None:
+                    continue
+                state, code, winner, variant, args, decided = outcome
+                receipt = None if decided is None else {
+                    "state": "refused", "code": "closed", "at": ts(snap.now),
+                    "text": vocab.line(vocab.RECEIPTS[("refused", "closed")], self.ctx.cfg.tz,
+                                       decision=f"D-{decided.n}")}
+                written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
+                                           **args))
+            except Exception as error:
+                log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        return written
+
+    # Rule 5 (§4.8, §7.3; UX-2, UX-9).
+
+    async def _chat_evidence(self, snap: Snapshot) -> list[dict]:
+        """Once a minute, each open discussion chat whose session shows a human request the gateway did not send
+        leaves as `Answered in the pane` (`_chat_read`). Then each chat done for now, or answered in the pane, that took
+        an agent's new message in this tick comes back to the stream, unread and no longer parked: a reply to John's
+        turn, or a new bound question (§7.3)."""
+        written = []
+        if snap.discussions is not None:
+            discussions, turns = snap.discussions
+            reads = {}
+            for item in open_items(self.ctx.db):
+                if not item["id"].startswith("chat:") or item["source"] != "discussion" or item["state"] != "open":
+                    continue
+                if item["id"] in self._chat_read_at:
+                    reads[item["id"]] = self._chat_read_at[item["id"]]
+                try:
+                    closed = await self._chat_read(item, discussions, turns, snap, reads)
+                    if closed is not None:
+                        written.append(closed)
+                except Exception as error:
+                    log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+            self._chat_read_at = reads
+        for chat_id in sorted(self._new_agent_messages):
+            item = get_item(self.ctx.db, chat_id)
+            if item is not None and item["state"] in _BROUGHT_BACK:
+                written.append(self._store(reopen(item), item, snap.now))
+        return written
+
+    async def _chat_read(self, item: dict, discussions: list[Discussion], turns: list[Turn], snap: Snapshot,
+                         reads: dict[str, float]) -> dict | None:
+        """The chat closed when a `question` read of its session finds a newest request that is neither one of its
+        discussions' requests nor one of their turns', else None. The read is of the newest discussion that is open,
+        bound to its identity, and is made at most once a minute (`reads`). It is not made for a chat whose newest
+        discussion's request, or a sent turn's, is not on record, since any request would read as new; a read that
+        held, or that found no request, says nothing. The chat is read again from the store once the read is back."""
+        session_id = item["chat"]["session_id"]
+        mine = [discussion for discussion in discussions if discussion.identity.get("session") == session_id]
+        bound = max((discussion for discussion in mine if discussion.state in ACTIVE),
+                    key=lambda discussion: (discussion.created, discussion.id), default=None)
+        theirs = [turn for turn in turns if turn.discussion in {discussion.id for discussion in mine}]
+        if (bound is None or bound.request is None
+                or any(turn.request is None and turn.state != "received" for turn in theirs)
+                or snap.now - reads.get(item["id"], float("-inf")) < CHAT_READ_S):
+            return None
+        reads[item["id"]] = snap.now
+        session = snap.sessions.get(session_id)
+        observed = _observed_request(await self.sources.question(bound.identity, None if session is None
+                                                                  else session.tool))
+        known = {discussion.request for discussion in mine} | {turn.request for turn in theirs}
+        if observed is None or observed in known:
+            return None
+        current = get_item(self.ctx.db, item["id"])
+        if current is None or current["state"] != "open":
+            return None
+        return self._close(current, "resolved_elsewhere", "answered_in_pane", snap.now, None)
+
+    # Rule 6 (§8.3, §4.3 row 19).
+
+    def _notices_clear(self, snap: Snapshot) -> list[dict]:
+        """Each notice whose condition cleared, `cleared` with its own line: a stall page once `progress[where]` moves
+        past its `since` (`Progress resumed`); on a new pass, an error page that the pass no longer lists, its host
+        listed cleanly (`Running again`), and a stale steward page that the pass no longer lists, its check of the
+        stewards clean (`STATUS fresh again`). And a missed menu leaves as gone once another item is open for its
+        session, or once a current listing of its host shows the session out of its menu, or not at all
+        (`_menu_left`)."""
+        state = snap.state
+        p = None if state is None else state.pass_result
+        new = snap.state_changed and p is not None
+        listed = set() if p is None else {page.item_id for page in p.pages}
+        served = None if p is None else _as_served(p)
+        progress = {} if state is None else _served_progress(state.progress)
+        items = open_items(self.ctx.db)
+        asked = {item["asker"]["session_id"] for item in items if not item["id"].startswith("menu:")}
+        written = []
+        for item in items:
+            try:
+                variant = None
+                if item["id"].startswith("menu:"):
+                    if self._menu_left(item, snap, asked):
+                        written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
+                    continue
+                kind = _page_kind(item) if item["id"].startswith("page:") else None
+                if kind == "stall":
+                    moved = progress.get(item["native"]["location"])
+                    variant = 0 if moved is not None and moved > parse_ts(item["since"]) else None
+                elif kind == "error" and new and item["id"] not in listed and host_clean(p, item["asker"]["host"]):
+                    variant = 1
+                elif (kind == "steward" and new and item["id"] not in listed
+                      and location_clean(served, item["native"]["location"])
+                      and _STEWARD_CHECK not in served.failed_locations):
+                    variant = 2
+                if variant is not None:
+                    written.append(self._close(item, "cleared", "cleared", snap.now, None, variant=variant))
+            except Exception as error:
+                log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        return written
+
+    def _menu_left(self, item: dict, snap: Snapshot, asked: set[str | None]) -> bool:
+        """Whether a missed menu's session no longer waits in it: another open item is its session's (`asked`), or a
+        current listing of its host shows the session out of its menu, or not at all, as registration has just kept it
+        (`_first_menu_at`). A host whose listing was not got says nothing."""
+        session_id = item["asker"]["session_id"]
+        if session_id in asked:
+            return True
+        host = snap.hosts.get(item["asker"]["host"])
+        return host is not None and host.reachable and session_id not in self._first_menu_at
+
+    # Rule 8 (§4.7; C1.4, UX-1).
+
+    def _returns(self, snap: Snapshot) -> list[dict]:
+        """Each item whose return has come (`store.due_returns`) is back in the stream, once, with `marks.returned`,
+        when it is still marked read, was not reported as Not a question, has not come back before (the coordinator's
+        ruling on Task 24), and its source still holds it open (`_held_open`). The return is then spent, as it is when
+        the source has let the question go or the item is none to return; it stays due only while its source cannot be
+        read, so that the return waits for a read."""
+        written = []
+        for item_id in due_returns(self.ctx.db, snap.now):
+            try:
+                item = get_item(self.ctx.db, item_id)
+                held = False if item is None or not _returnable(item) else self._held_open(item, snap)
+                if held is None:  # its source unread: the return waits for a read
+                    continue
+                with txn(self.ctx.db):
+                    if held:
+                        written.append(self._store(reopen(item, returned=True), item, snap.now))
+                    set_return_at(self.ctx.db, item_id, None)
+            except Exception as error:
+                log_event("withdraw.failed", item=item_id, error=type(error).__name__.lower())
+        return written
+
+    def _held_open(self, item: dict, snap: Snapshot) -> bool | None:
+        """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a
+        card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
+        ledger read; a page that the latest pass still lists; a missed menu whose session a current listing shows in
+        its menu. A row the read lacks has left the router's window, and holds nothing open. Nothing else returns."""
+        kind = item["id"].partition(":")[0]
+        if kind == "qna":
+            if snap.router_rows is None:
+                return None
+            row = next((row for row in snap.router_rows if row.id == item["native"]["router_id"]), None)
+            return row is not None and row.status in OPEN_ROWS
+        if kind == "stq":
+            files = snap.stewards.get(item["native"]["steward"])
+            if files is None:
+                return None
+            if _steward_outcome(item, files, snap.now) is not None:
+                return False
+            return None if files.ledger is None else True
+        if kind == "page":
+            p = None if snap.state is None else snap.state.pass_result
+            return None if p is None else item["id"] in {page.item_id for page in p.pages}
+        if kind == "menu":
+            host = snap.hosts.get(item["asker"]["host"])
+            return None if host is None or not host.reachable else item["asker"]["session_id"] in self._first_menu_at
+        return False
+
+
+def _choice(row: RouterRow) -> str | None:
+    """The option the router keyed for `row`, as an option key (C1.2); None when it keyed none."""
+    return None if row.choice is None else str(row.choice)
+
+
+def _router_winner(row: RouterRow, now: float) -> dict | None:
+    """C3.1's winner as the router's row names it (C8.1): `winner_of`'s reading of its reply, with `device_id` and `via`
+    None where that gives none, the keyed option as `choice` and `now` as `at`; None for a row with no reply."""
+    named = winner_of(row.reply)
+    if named is None:
+        return None
+    return {"by": None, "device_id": None, "via": None, **named, "choice": _choice(row), "at": ts(now)}
+
+
+def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[int, dict]:
+    """The variant and the arguments of C1.5's `answered` for an answer of the app's that the router recorded: from a
+    notification, the option and the iPhone or the Watch; else the option and the seconds from the tap to now, the
+    answer's `given_at` when the item holds that answer, else from the row's `created`."""
+    answer = item["answer"] or {}
+    key = _choice(row) or answer.get("choice")
+    if winner["by"] == "ha":
+        return 1, {"key": key, "via": _VIA.get(winner["via"], winner["via"])}
+    ours = answer.get("answer_id") == winner.get("answer_id") and answer.get("given_at")
+    given = parse_ts(answer["given_at"]) if ours else row.created
+    return 0, {"key": key, "secs": max(0, round(now - given))}
+
+
+def _newer_at(row: RouterRow, rows: list[RouterRow]) -> bool:
+    """Whether a row newer than `row` shares its location, as the router supersedes a question when it registers
+    another at the same place."""
+    return any(other.location == row.location and (other.created, other.id) > (row.created, row.id) for other in rows)
+
+
+def _session_ended(row: RouterRow, snap: Snapshot) -> bool:
+    """Whether the catalog says that the session of `row` ended: a current listing of the location's host lacks it, or
+    lists it stopped. A host whose listing was not got, a remote that cannot be reached among them, says nothing."""
+    session_id = row.identity.get("session")
+    host = snap.hosts.get(host_of(row.location))
+    if not isinstance(session_id, str) or host is None or not host.reachable:
+        return False
+    session = snap.sessions.get(session_id)
+    return session is None or session.status == "stopped"
+
+
+def _written_at(db, item: dict) -> float | None:
+    """When the item took its stored form: the time of its latest event, whose seq it carries."""
+    events = events_after(db, item["seq"] - 1, 1)
+    return parse_ts(events[0]["at"]) if events and events[0]["seq"] == item["seq"] else None
+
+
+def _asked(item: dict) -> tuple[str, tuple[str, ...]]:
+    """An item's ask and option labels as C8.2 normalizes a label, to tell a question asked again."""
+    return norm_label(item["ask"] or ""), tuple(norm_label(option["label"] or "") for option in item["options"] or ())
+
+
+def _as_served(p: PassResult) -> PassResult:
+    """`p` with its locations sanitized, as an item's `native.location` holds them, so that the two compare (the ruling
+    carried to Task 26, (d)). Two places that sanitize alike count as one, which only ever keeps an item."""
+    return dataclasses.replace(p, failed_locations=frozenset(map(sanitize, p.failed_locations)),
+                               question_locations=frozenset(map(sanitize, p.question_locations)))
+
+
+def _served_progress(progress: dict[str, float]) -> dict[str, float]:
+    """`progress_watch`'s times by sanitized location; of two places that sanitize alike, the earlier time stands."""
+    served: dict[str, float] = {}
+    for where, at in progress.items():
+        key = sanitize(where)
+        served[key] = min(at, served.get(key, at))
+    return served
+
+
+def _waiting_since(item: dict, rows: dict[str, RouterRow] | None) -> float | None:
+    """When an item's question began, for rule 3: a card's while its row is still `pending`, the later of its `since`
+    and its row's `created`, since a form's later step and a card asked again have rows newer than their `since`; a
+    question page's, its `since`. None for any other item, and for a card while the router's store cannot be read."""
+    since = parse_ts(item["since"])
+    if item["id"].startswith("qna:"):
+        row = None if rows is None else rows.get(item["native"]["router_id"])
+        return None if row is None or row.status != "pending" else max(since, row.created)
+    return since if item["id"].startswith("page:") and _page_kind(item) == "question" else None
+
+
+def _refused_at(item: dict) -> float:
+    """When the router refused the item's answer, its receipt's time; the item's `since` where the receipt has none."""
+    receipt = (item["answer"] or {}).get("receipt") or {}
+    return parse_ts(receipt.get("at") or item["since"])
+
+
+def _page_kind(item: dict) -> str:
+    """What the scanner paged for a `page:` item, read back from what `shape_page` made of it: `question` for a
+    question (a permission dialog, a menu, prose, or one with no session to name, which still needs the pane);
+    `steward` for a stale steward STATUS, which the scanner pages at `steward`; `stall` for a stall, whose ask is the
+    scanner's own line for one; else `error`."""
+    if item["kind"] != "notice" or item["marks"]["needs_pane"] is not None:
+        return "question"
+    if item["native"]["location"] == _STEWARD_PAGES:
+        return "steward"
+    return "stall" if item["ask"] == _STALL_DETAIL else "error"
+
+
+def _observed_request(result: dict) -> str | None:
+    """The newest request that a `question` read found in the session's transcript, which `thread_transcript.py` keeps
+    in the read's `state`; None for a read that held, or that found none."""
+    state = None if result.get("outcome") == "held" else result.get("state")
+    observed = state.get("observed_request_id") if isinstance(state, dict) else None
+    return observed if isinstance(observed, str) and observed else None
+
+
+def _returnable(item: dict) -> bool:
+    """Whether an item may come back as Mark read's return: still marked read, not as noise, and not back before."""
+    return (item["state"] == "marked_read" and (item["reason"] or {}).get("code") != "noise"
+            and not item["marks"]["returned"])
+
+
+def _row_since(cell: str, ref: float) -> float | None:
+    """The time a Questions row's `since` cell names, `HH:MMZ` as a steward writes it: the latest UTC instant with that
+    time at or before `ref`. None for a cell in any other form."""
+    found = _HHMMZ.fullmatch(cell.strip())
+    if found is None:
+        return None
+    day = datetime.fromtimestamp(ref, UTC)
+    at = datetime.combine(day.date(), time(int(found[1]), int(found[2])), UTC)
+    return (at if at <= day else at - timedelta(days=1)).timestamp()
+
+
+def _question_row(files: StewardFiles, q_id: str) -> QuestionRow | None:
+    """The Questions row of `q_id` in a ledger that was read, the first that names it; None for none, or no ledger."""
+    questions = () if files.ledger is None else files.ledger.questions
+    return next((row for row in questions if row.q == q_id), None)
+
+
+def asked_again(stored: dict, row: QuestionRow | None, files: StewardFiles, now: float) -> bool:
+    """Whether the Questions row of a stored steward question's q-id is another question's: the topic began again
+    after the item did (`topic_since` after its `since`) and the row says it was asked since then, its q-id used again,
+    since q-ids start at 1 with each topic. A `topic_since` that a steward writes for the first time after the question
+    was asked, in the same topic, leaves the question as it is (§4.8)."""
+    topic = files.state.topic_since
+    if topic is None or row is None or parse_ts(stored["since"]) >= topic:
+        return False
+    asked = _row_since(row.since, now)
+    return asked is not None and asked >= topic
+
+
+def _decision(item: dict, files: StewardFiles, row: QuestionRow | None) -> Decision | None:
+    """The newest DECISIONS.md line that names the item's q-id, of those stamped at or after the question's `since`
+    as its Questions row gives it, else the item's own `since`, since q-ids start again with each topic (the ruling
+    carried to Task 26, (b))."""
+    since = parse_ts(item["since"])
+    asked = None if row is None else _row_since(row.since, since)
+    begun = since if asked is None else asked
+    found = [line for line in files.decisions if line.q_id == item["native"]["q_id"] and line.at >= begun]
+    return found[-1] if found else None
+
+
+def _decision_winner(line: Decision) -> dict:
+    """C3.1's winner as a DECISIONS.md line names it: `by` from its label, the letter as `choice` and its stamp as
+    `at`; a steward's default adds the default's words, sanitized, and its UTC `HH:MM`."""
+    winner = {"by": _DECIDER[line.who_kind], "device_id": None, "via": None, "choice": line.letter, "at": ts(line.at)}
+    if line.who_kind == "default":
+        winner.update(default=sanitize(strip_ansi(line.option)) or None, hhmm=utc_hhmm(line.at))
+    return winner
+
+
+def _steward_outcome(item: dict, files: StewardFiles, now: float
+                     ) -> tuple[str, str, dict | None, int, dict, Decision | None] | None:
+    """What a steward's files make of its open question at `now`: (state, C1.5 code, winner, variant, the reason's
+    arguments, the decision that refuses an answer in `sending`, or None), or None for nothing.
+
+    A question whose q-id a new topic has used again (`asked_again`) is gone, whatever rung the new question has
+    reached, since an answer to the old one would be typed with the q-id and applied to the new. Else a DECISIONS.md
+    line that names the q-id (`_decision`) closes it: `steward default` as defaulted, a `drop` as dropped, John's
+    label as answered in the pane with the letter, and a worker's, or a label no one knows, as resolved in the
+    session. In `sending` only John's line for another letter than the one sent closes it, and refuses the answer;
+    every other line of a question in `sending` is the settle's (Task 35). With no line, a closed topic closes every
+    question of the steward, its ledger read or not, and a ledger that was read and lacks the question's row closes
+    it, but in `sending`; a ledger that could not be read closes nothing (Task 16)."""
+    row = _question_row(files, item["native"]["q_id"])
+    if asked_again(item, row, files, now):
+        return "resolved_elsewhere", "question_gone", None, 0, {}, None
+    line = _decision(item, files, row)
+    sending = item["state"] == "sending"
+    if line is not None:
+        if sending and (line.who_kind != "john" or line.letter == (item["answer"] or {}).get("choice")):
+            return None
+        default = line.option or (item["default"] or {}).get("text") or line.letter
+        if line.who_kind == "default":
+            outcome = "defaulted", "default_applied", 0, {"default": default, "hhmm": utc_hhmm(line.at)}
+        elif line.letter == "drop":
+            outcome = "resolved_elsewhere", "dropped", 0, {"default": default}
+        elif line.who_kind == "john":
+            outcome = "resolved_elsewhere", "answered_in_pane", 1, {"key": line.letter}
+        else:
+            outcome = "resolved_elsewhere", "resolved_in_session", 0, {}
+        state, code, variant, args = outcome
+        return state, code, _decision_winner(line), variant, args, line if sending else None
+    if files.state.closed or (files.ledger is not None and row is None and not sending):
+        return "resolved_elsewhere", "question_gone", None, 0, {}, None
+    return None
+
+
+def is_open(item: dict) -> bool:
+    """Whether an item is open as `store.open_items` reads it: in the stream, or out of it while its answer is on its
+    way."""
+    return item["stream"] is not None or item["state"] in IN_FLIGHT_STATES

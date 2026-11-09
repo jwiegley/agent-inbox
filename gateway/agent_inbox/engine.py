@@ -1,8 +1,9 @@
 """The engine (design §4.3, §4.8, §12.2 item 4, §12.11; contracts C1.1, C1.4): a tick every 5 s reads one snapshot of
 the sources, shapes each thing they hold open into its item, merges that with what the store holds of the item, and
-writes only what changed.
+writes only what changed; then it withdraws what the sources say has left, and runs the lifecycle's timers.
 
-Registration is slice 1's rows of §4.3, as this module decides them; Task 26 adds withdrawal and the timers to the tick.
+Registration is slice 1's rows of §4.3, as this module decides them; withdrawal and the timers are the rules of
+`agent_inbox.withdrawal`, which the engine mixes in and the tick applies once registration is done.
 - A router row that is `pending` or `publishing` is `qna:<id>`. A Claude menu or review is joined with its session's
   transcript (§4.9), read once for each fingerprint of the row, and shaped from the snapshot first seen under that
   fingerprint, so that what the router counts as noise in the body changes nothing. Pi and Codex rows rest on the
@@ -18,6 +19,8 @@ Registration is slice 1's rows of §4.3, as this module decides them; Task 26 ad
   STATUS page is shaped with that steward's own conductor session.
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
 - A menu that the scanner did not read is a `menu:` item (row 19).
+Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
+an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first.
 The first start imports only what is open at its sources, as unread, and none of it is ever notified (§12.11). It
 lasts until each of the three stores has been read once, or a minute from its first tick, and records what it read of
 the router's rows, so that no policy answer it read closed is imported later.
@@ -53,12 +56,13 @@ from agent_inbox.shape.chats import RETENTION_S, shape_discussion_chat
 from agent_inbox.shape.pages import missed_menus, shape_missed_menu, shape_page, stale_steward
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
-from agent_inbox.store import get_item, items_by_ids, meta_get, meta_set, open_items, put_item, put_message, txn
+from agent_inbox.store import (get_item, head_seq, items_by_ids, meta_get, meta_set, open_items, put_item, put_message,
+                               txn)
+from agent_inbox.withdrawal import OPEN_ROWS, Withdrawal, asked_again, is_open
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
 FIRST_START_ROWS = "first_start_rows"  # meta's key: what the first start read of the router's rows (`_rows_read`)
-OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
 HELD_READ_RETRY_S = 60.0  # a transcript read that came back held, which joins nothing, is made again this long after
 FIRST_START_WAIT_S = 60.0  # the first start ends this long after its first tick, its stores read or not (Task 25c)
 _READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
@@ -132,12 +136,13 @@ class _Card:
     read_at: float = 0.0
 
 
-class Engine:
-    """Registration over the sources, a tick at a time. What it keeps between ticks is in memory and costs nothing to
-    lose: each card's snapshot and transcript read, each steward's last response, each chat's inputs, and when each
-    session was first seen in a menu."""
+class Engine(Withdrawal):
+    """Registration over the sources, and then withdrawal (`Withdrawal`), a tick at a time. What it keeps between ticks
+    is in memory and costs nothing to lose: each card's snapshot and transcript read, each steward's last response,
+    each chat's inputs, when each session was first seen in a menu, and the timers' starts that withdrawal keeps."""
 
     def __init__(self, ctx: Context, sources: Sources) -> None:
+        super().__init__()
         self.ctx = ctx
         self.sources = sources
         # Each is called with an item's id and C3.1's winner, or None, when an item leaves `open`, `held` or `sending`
@@ -171,8 +176,10 @@ class Engine:
 
     async def tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
-        first start lasts, then its count of the stores read (`_first_start`)."""
+        first start lasts, then its count of the stores read (`_first_start`); and last the rules of withdrawal and the
+        timers, in their order (`Withdrawal._withdraw`)."""
         self._report = Counter()
+        self._new_cards, self._new_agent_messages = [], set()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
         seen = _first_start_read(self.ctx.db)
@@ -186,6 +193,7 @@ class Engine:
         await self._register_missed_menus(snap)
         if seen is None:
             self._first_start(snap)
+        await self._withdraw(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
 
     def _first_start(self, snap: Snapshot) -> None:
@@ -288,7 +296,8 @@ class Engine:
         names the form's call, is a step the form has passed, its first tab included, and shapes nothing while the
         router holds it pending; a passed row whose read joins nothing cannot be placed, and is its own item. A newer
         row is a later tab only when its question's index passes the form's step, the review's last; one at or before
-        that step asks a question again, as its own item, for Task 26's rules 1 and 2 (§4.8; `_place`)."""
+        that step asks a question again, as its own item, for withdrawal's rules 1 and 2 (§4.8; `_place`). A card
+        registered as an item of its own is noted for rule 2 (`_new_cards`)."""
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
@@ -307,6 +316,7 @@ class Engine:
             if place == "passed":
                 return
             stored = first = form
+        own = stored is None  # the row is an item of its own, new in this tick
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
                           first_created=None if first is None else parse_ts(first["since"]))
@@ -324,6 +334,8 @@ class Engine:
         written = self._store(merged, stored, snap.now)
         if later and first["state"] in _LEAVING:
             self._tell(written["id"], None)
+        if own:
+            self._new_cards.append((row, written["id"]))
 
     def _card(self, row: RouterRow) -> _Card:
         """What is kept of `row`, begun again whenever its fingerprint moves."""
@@ -408,9 +420,15 @@ class Engine:
         is what stands above that line in the last response, else what its item shows (`_shown_line`). The item's
         `since` is the `first_seen` of every shaping, from which a deadline of `HH:MMZ` is counted. The page that
         brought the line keys the item while no newer one shows. While the steward's ledger cannot be read, the item
-        keeps what its ledger said of it, its risk, deadline, default and blocking (`_LEDGER_SAYS`)."""
+        keeps what its ledger said of it, its risk, deadline, default and blocking (`_LEDGER_SAYS`). A row that asks
+        the q-id again in a new topic (`withdrawal.asked_again`) is a new question under the old id: the old one, still
+        open, is closed as gone first, and the new one registers in its place (the ruling carried to Task 26)."""
         item_id = f"stq:{files.name}:{q_id}"
-        stored = get_item(self.ctx.db, item_id)
+        stored = before = get_item(self.ctx.db, item_id)
+        if stored is not None and asked_again(stored, row, files, snap.now):
+            if is_open(stored):
+                before = self._close(stored, "resolved_elsewhere", "question_gone", snap.now, None)
+            stored = None
         page, line = paged if paged is not None else (None, None)
         shown_line, shown_detail = _shown_line(stored, q_id)
         said, detail = steward_line_and_detail(response, q_id)
@@ -421,7 +439,7 @@ class Engine:
                                       first_seen=snap.now if stored is None else parse_ts(stored["since"]))
         if page is None and stored is not None:
             item["native"]["dedupe_key"] = stored["native"]["dedupe_key"]
-        self._store(merge(stored, item, keep=_LEDGER_SAYS if files.ledger is None else ()), stored, snap.now)
+        self._store(merge(stored, item, keep=_LEDGER_SAYS if files.ledger is None else ()), before, snap.now)
 
     async def _last_response(self, session: Session | None, files: StewardFiles, snap: Snapshot) -> str | None:
         """The steward's last response, its escape sequences stripped, asked of its session again only when its STATUS
@@ -494,7 +512,8 @@ class Engine:
         every text of the chat, about 0.12 s a megabyte, so it runs in a thread, and only when something it reads has
         moved since it last ran: a discussion, a turn, the session's row (but for its activity times, which move with
         every keystroke and which no chat shows), the hosts whose listing was got, or the clock while a turn of John's
-        is `received`, whose delivery line counts its age (C11.4) or says that its session stopped (§7.6)."""
+        is `received`, whose delivery line counts its age (C11.4) or says that its session stopped (§7.6). A chat that
+        takes an agent's message the store did not hold is noted for withdrawal's rule 5 (`_new_agent_messages`)."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         listed = frozenset(host for host, state in snap.hosts.items() if state.reachable)
@@ -502,6 +521,7 @@ class Engine:
             session, last_activity_at=None, viewer_activity=()), unproven, listed)
         if self._chats.get(session_id) == read and not any(turn.state == "received" for turn in turns):
             return
+        head = head_seq(self.ctx.db)  # a message first stored from here on is new
         item, messages = await asyncio.to_thread(
             shape_discussion_chat, session_id, discussions, turns, session=session,
             positron_hosts=self.ctx.cfg.positron_hosts, tz=self.ctx.cfg.tz, now=snap.now, remote_unproven=unproven,
@@ -510,9 +530,12 @@ class Engine:
         written = self._store(merge(stored, item), stored, snap.now)
         for source_key, message in messages:
             try:
-                put_message(self.ctx.db, message, snap.now, source_key, written["positron"])
+                kept = put_message(self.ctx.db, message, snap.now, source_key, written["positron"])
             except Exception as error:  # one message the store refuses is not the chat's others
                 log_event("message.failed", item=written["id"], error=type(error).__name__.lower())
+                continue
+            if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head:
+                self._new_agent_messages.add(written["id"])
         self._chats[session_id] = read
 
     # Missed menus (§4.3 row 19).
