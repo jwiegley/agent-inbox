@@ -6,9 +6,10 @@ import AgentInboxFixtures
 
 /// What `ChatModelTests` leaves open about a chat (§7.2 to §7.8, §9.5, §13.13, C1.6, C2.2, C3.1, C3.4, C11.1, C11.7): every
 /// divider and muted line, the order and the folding, an undone message, where reading resumes, the bottom and the chips, a
-/// chat that takes no text, a newer snapshot, the message body and the hold, the device's refusals, confirmations, hera's
-/// refusals, Undo, hera's copy of John's message, one message per tap, offline and lost sends, a Positron chat's text held in
-/// memory only and fetched again, Send again, Done for now and Mark read, the pinned answer bars, the draft, and the lines.
+/// chat that takes no text, a newer snapshot, the message body, the hold and the strip's title, the device's refusals,
+/// confirmations and a new send over one, hera's refusals, Undo, hera's copy of John's message, one message per tap, offline
+/// and lost sends, a Positron chat's text held in memory only and fetched again while a personal chat keeps its own, Send
+/// again, Done for now and Mark read, the pinned answer bars, the draft, and the lines.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct ChatModelContractTests {
@@ -298,6 +299,14 @@ import AgentInboxFixtures
         #expect(johns.model.liveLine == nil)
     }
 
+    @Test func forgettingLeavesAPersonalChatAsItIs() async throws {
+        let working = item(chatId) { $0.chat?.turn = .agent; $0.chat?.liveLine = "Working · running tests · 6m" }
+        let c = try await open(working, ScriptedTransport(), messages: [message("m-1000", seq: 1000)])
+        c.model.forgetPositronText()
+        #expect(c.model.entries.map(\.id) == ["m-1000"] && c.model.liveLine == "Working · running tests · 6m")
+        #expect(c.model.quickReplies == ["Yes", "No"])
+    }
+
     @Test func aPersonalChatFollowsItsNewerStoredSnapshot() async throws {
         let c = try await open(item(chatId), ScriptedTransport())
         #expect(c.model.liveLine == nil && c.model.quickReplies == ["Yes", "No"])
@@ -374,6 +383,14 @@ import AgentInboxFixtures
         #expect(posts(t).count == 1 && c.model.line == nil && c.model.draft.isEmpty)
     }
 
+    @Test func theStripNamesAChatWithoutATitleByItsId() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(item(chatId) { $0.asker.title = nil }, t)
+        await c.model.sendQuickReply("Yes")
+        #expect(c.flow.strip?.text == "Message to \(chatId) · Undo")
+    }
+
     @Test func aChipSendsItsWordAsJohnsOwnMessage() async throws {
         let t = ScriptedTransport()
         t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
@@ -431,6 +448,24 @@ import AgentInboxFixtures
         c.model.cancelPrompt()
         await c.model.confirmPrompt()
         #expect(c.model.prompt == nil && posts(t).count == 1 && c.model.draft == "pause" && c.model.entries.isEmpty)
+    }
+
+    @Test func aNewSendClosesAConfirmationStillOpen() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_command", "Send as a command?"))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "/compact"
+        await c.model.send()
+        #expect(c.model.prompt == .command)
+        c.model.draft = "compact it, please"
+        await c.model.send()
+        let sent = posts(t).map(body)
+        try #require(sent.count == 2)
+        #expect(c.model.prompt == nil && sent[1]["text"] as? String == "compact it, please" && sent[1]["as_command"] as? Bool == false)
+        // The confirmation no longer stands: confirming now sends nothing.
+        await c.model.confirmPrompt()
+        #expect(posts(t).count == 2)
     }
 
     @Test func anyOtherRefusalShowsHerasLineAndKeepsTheText() async throws {
@@ -697,6 +732,8 @@ import AgentInboxFixtures
         #expect(gets(t) == [messagesPath, messagesPath])
         // The same list, and a message older than the oldest fetched, are no reason to fetch.
         c.model.messagesChanged([withheld(message("m-5", seq: 5, at: time(1))), withheld(first), withheld(reply)])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(gets(t).count == 2)
         // A newer revision of one held is.
         var edited = reply
         edited.rev = 2
@@ -792,9 +829,15 @@ import AgentInboxFixtures
         }
         // A question refused while still in the stream stays pinned.
         #expect(pinned(item(chatId) { $0.asker.sessionId = "c3d4e5f6-1794010000" }, left) == ["qna:9f3c0d1e2a4b"])
-        // A steward's chat pins its own questions only, whatever its session.
+        // A steward's chat pins its own questions only, whatever its session, and only while they are in the stream.
         #expect(pinned(item(chatId) { $0.asker.steward = "nix-steward"; $0.asker.sessionId = "c3d4e5f6-1794010000" }, items)
             == ["stq:nix-steward:nix-4"])
+        let decided = items.map { item in
+            var copy = item
+            if copy.id == "stq:ingest-steward:ingest-2" { copy.stream = nil; copy.state = .answered }
+            return copy
+        }
+        #expect(pinned(item(chatId) { $0.asker.steward = "ingest-steward" }, decided).isEmpty)
         #expect(pinned(item(chatId) { $0.asker.sessionId = nil }, items).isEmpty)
     }
 
