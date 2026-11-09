@@ -1,0 +1,29 @@
+/// When the full swipe is offered from the list (§5.6).
+///
+/// A full swipe commits the recommended option from a two-line row, which is the rubber stamp the design guards against. The
+/// guard that rests on measurement is this one: the device logs the full-swipe answers John corrects afterwards, and when
+/// too many were, the full swipe goes off by itself.
+public enum FullSwipeRule {
+    /// The fewest full-swipe answers the log must hold before `.automatic` judges them: with fewer, a few corrections say
+    /// too little.
+    private static let judgedFrom = 50
+
+    /// Whether the full swipe is offered: `.on` always, `.off` never, and `.automatic` until at least 50 full-swipe answers
+    /// are in `records` and more than 2% of them were corrected (`TimingLog.corrected(itemId:)`). Exactly 2% still offers it.
+    ///
+    /// Only records of a full-swipe answer count (`fullSwipe`); a corrected answer given any other way does not. The caller
+    /// passes the log's records, `TimingLog.records(since:)`, which the store keeps for 30 days.
+    public static func enabled(_ setting: FullSwipeSetting, records: [TimingRecord]) -> Bool {
+        switch setting {
+        case .on:
+            return true
+        case .off:
+            return false
+        case .automatic:
+            let answers = records.filter(\.fullSwipe)
+            guard answers.count >= judgedFrom else { return true }
+            // More than 2% corrected, in whole numbers: corrected / answers > 2 / 100.
+            return answers.filter(\.corrected).count * 100 <= answers.count * 2
+        }
+    }
+}
