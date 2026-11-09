@@ -1,0 +1,595 @@
+# gateway/tests/test_router_executor.py
+import json
+from pathlib import Path
+import pytest
+from agent_inbox.executors.router import r1_payload, send_router_answer
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.run import RunResult
+from agent_inbox.store import put_item, get_item
+from tests.helpers import run, make_ctx, fake_runner, router_row
+
+FIX = Path(__file__).parent / "fixtures"
+SIG = {"keyid": "7c1e2b9a40d3.sig", "signature_input": "inbox=(...)", "signature": "inbox=:x:", "content_digest": "sha-256=:y:"}
+ANSWER = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "choice": "1", "device_id": "7c1e2b9a40d3", "path": "screen", "signature": SIG}
+
+def d1(ctx):
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item.update(seq=0, rev=0, display_digest="", tag="", state="sending", stream=None)
+    return put_item(ctx.db, item, 1794090010.0, ctx.tag_key)
+
+def test_payload_is_c8_2():
+    item = json.loads((FIX / "item_d1.json").read_text())
+    assert r1_payload(item, "1", "7c1e2b9a40d3", "screen", ANSWER["answer_id"], SIG) == {
+        "principal": "app", "question_id": "2b3b5c56de32", "text": "1", "expected_label": "File (2) only",
+        "message": "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "signature": SIG}
+
+@pytest.mark.parametrize("status,reason,receipt,state", [
+    ("recorded", None, "recorded", "answered"),
+    ("awaiting_confirmation", None, "awaiting_confirmation", "awaiting_confirmation"),
+    ("unconfirmed", None, "unconfirmed", "uncertain"),
+    ("refused", "changed", "refused", "refused"),
+    ("refused", "label_mismatch", "refused", "refused"),
+    ("refused", "session_changed", "refused", "refused")])
+def test_outcomes(tmp_path, status, reason, receipt, state):
+    ctx = make_ctx(tmp_path); item = d1(ctx)
+    ctx.run = fake_runner({"router": {"handled": True, "status": status, "reason": reason, "row_status": status,
+                                      "winner": None, "replayed": False, "enter_sent": status != "refused", "response": ""}}, [])
+    got = run(send_router_answer(ctx, item, ANSWER))
+    after = get_item(ctx.db, item["id"])
+    assert (got["state"], after["state"]) == (receipt, state)
+    if reason == "label_mismatch":
+        assert after["marks"]["needs_pane"] == "Labels differ: answer in the pane"
+    if reason == "session_changed":
+        assert after["marks"]["rereading"] is True
+
+def test_publishing_waits_then_calls_once_more(tmp_path):
+    ctx = make_ctx(tmp_path); item = d1(ctx); calls = []
+    replies = iter([{"handled": True, "status": "refused", "reason": "publishing"}, {"handled": True, "status": "recorded", "reason": None}])
+    async def fake(argv, **kw):
+        calls.append(argv)
+        return RunResult(0, next(replies), 1, "0" * 64, False)
+    ctx.run = fake
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    assert run(send_router_answer(ctx, item, ANSWER))["state"] == "recorded" and len(calls) == 2
+
+@pytest.mark.parametrize("row_status,reply,receipt", [
+    ("submitting", "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "uncertain"), ("pending", None, "refused")])
+def test_timeout_settles_from_the_row_without_retry(tmp_path, row_status, reply, receipt):
+    ctx = make_ctx(tmp_path); item = d1(ctx); calls = []
+    async def fake(argv, **kw):
+        calls.append(argv)
+        return RunResult(None, None, 0, "0" * 64, True)
+    ctx.run = fake
+    ctx.read_row = lambda qid: RouterRow(**router_row(status=row_status, reply=reply))
+    assert run(send_router_answer(ctx, item, ANSWER))["state"] == receipt and len(calls) == 1
+
+
+# Beyond the brief: rule 1 of withdrawal reads the rows of the app's answers through `settle_from_row`, and the item's
+# own answer takes the receipt the row gives it, on the item and on its row of `answers`; the mapping itself; then the
+# executor's receipts, refusals, waits, settles, records and locks, and the copy `make_ctx` gives.
+
+import asyncio
+import gc
+import logging
+import sqlite3
+import threading
+from agent_inbox.clock import ts
+from agent_inbox.engine import Engine
+from agent_inbox.executors import router as router_module
+from agent_inbox.executors.locks import SessionLocks
+from agent_inbox.executors.router import R1_TIMEOUT_S, settle_from_row
+from agent_inbox.readers.routerstore import RouterUnavailable
+from agent_inbox.routercopy import COPY_FILES, current
+from agent_inbox.store import meta_get, txn
+from tests.fakes import FakeSources
+from tests.helpers import APPROVED_COPY, CTX_NOW, make_router_db
+
+T0 = CTX_NOW
+ITEM = "qna:2b3b5c56de32"
+DEVICE, ANSWER_ID = ANSWER["device_id"], ANSWER["answer_id"]
+APP = f"app:{DEVICE}:screen:{ANSWER_ID}"
+OTHER = "app:aaaaaaaaaaaa:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"  # another device's answer
+SENDING = {"state": "sending", "code": None, "text": "Sending 1", "at": ts(T0)}
+
+def answered(ctx, state="sending", receipt=SENDING, at=T0):
+    """d1 in `state` holding the app's answer ANSWER, given at `at` with `receipt`, and the answer's row of `answers`,
+    as the answer call and its applier leave them (Tasks 29 and 31)."""
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item.update(seq=0, rev=0, display_digest="", tag="", state=state, stream=None, answer={
+        "answer_id": ANSWER_ID, "by": "app", "device_id": DEVICE, "via": None, "path": "screen", "choice": "1",
+        "condition": None, "text": None, "given_at": ts(at), "hold_id": None, "due_at": None, "receipt": receipt,
+        "decision": None})
+    stored = put_item(ctx.db, item, at, ctx.tag_key)
+    ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'answer', ?, ?, NULL, ?, ?, '{}', NULL, ?)",
+                   (DEVICE, ANSWER_ID, item["id"], "0" * 64, receipt["state"], json.dumps(receipt), at))
+    return stored
+
+def answers_row(ctx):
+    """The receipt on the answer's row of `answers`, after checking that the row's `state` is the receipt's."""
+    row = ctx.db.execute("SELECT state, receipt FROM answers WHERE device_id = ? AND answer_id = ?",
+                         (DEVICE, ANSWER_ID)).fetchone()
+    receipt = json.loads(row["receipt"])
+    assert row["state"] == receipt["state"]
+    return receipt
+
+def engine_over(ctx, rows, now):
+    return Engine(ctx, FakeSources(now=now, router_rows=[RouterRow(**row) for row in rows], stewards={}))
+
+def events(caplog):
+    """What the gateway logged, each line's JSON."""
+    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+
+def router_calls(ctx):
+    """The bodies of the audit's `router-call` records, oldest first."""
+    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = 'router-call' "
+                                                              "ORDER BY seq")]
+
+# Rule 1 through settle_from_row.
+
+def test_the_rows_record_of_the_items_own_answer_settles_its_receipt_on_the_item_and_its_answers_row(tmp_path):
+    ctx = make_ctx(tmp_path)
+    answered(ctx, "awaiting_confirmation", {**SENDING, "state": "awaiting_confirmation",
+                                             "text": "Sent; the display has not caught up"})
+    run(engine_over(ctx, [router_row(status="recorded", reply=APP, choice=1)], T0 + 9).tick())
+    item = get_item(ctx.db, ITEM)
+    recorded = {"state": "recorded", "code": None, "text": "✓ Recorded", "at": ts(T0 + 9)}
+    assert (item["state"], item["reason"]["text"]) == ("answered", "Answered 1 · 9 s")
+    assert item["answer"]["receipt"] == answers_row(ctx) == recorded
+
+def test_an_unsettled_confirmation_turns_the_items_own_receipt_uncertain_after_two_minutes(tmp_path):
+    ctx = make_ctx(tmp_path)
+    answered(ctx)
+    engine = engine_over(ctx, [router_row(status="awaiting_confirmation", reply=APP)], T0 + 1)
+    run(engine.tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"]["text"]) == ("awaiting_confirmation",
+                                                                  "Sent; the display has not caught up")
+    engine.sources = FakeSources(now=T0 + 121, router_rows=[RouterRow(**router_row(status="awaiting_confirmation",
+                                                                                    reply=APP))], stewards={})
+    run(engine.tick())
+    item = get_item(ctx.db, ITEM)
+    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(T0 + 121)}
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("uncertain", uncertain, uncertain)
+
+def test_a_submitting_row_of_the_items_own_answer_is_uncertain_90_s_after_the_item_entered_sending(tmp_path):
+    ctx = make_ctx(tmp_path)
+    answered(ctx, at=T0)
+    run(engine_over(ctx, [router_row(status="submitting", reply=APP)], T0 + 89).tick())
+    assert get_item(ctx.db, ITEM)["state"] == "sending" and answers_row(ctx) == SENDING
+    run(engine_over(ctx, [router_row(status="submitting", reply=APP)], T0 + 90).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"]["state"], answers_row(ctx)["state"]) == ("uncertain",) * 3
+
+def test_another_answers_row_moves_the_item_and_leaves_its_own_answers_receipt(tmp_path):
+    ctx = make_ctx(tmp_path)
+    claimed = {"state": "refused", "code": "claimed", "text": "Already answered in the pane", "at": ts(T0)}
+    answered(ctx, receipt=claimed)
+    run(engine_over(ctx, [router_row(status="recorded", reply=OTHER, choice=2)], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("answered", claimed, claimed)
+
+# The mapping: C8.2's last row, which the executor's settle, rule 1 and the startup (Task 38) share.
+
+@pytest.mark.parametrize("status,reply,called_at,now,expected", [
+    ("recorded", APP, None, T0, ("recorded", "answered")),
+    ("awaiting_confirmation", APP, None, T0, ("awaiting_confirmation", "awaiting_confirmation")),
+    ("unconfirmed", APP, None, T0, ("unconfirmed", "uncertain")),
+    ("recorded", "app:ha:watch:" + ANSWER_ID, None, T0, ("recorded", "answered")),  # from a notification
+    ("submitting", APP, T0, T0 + R1_TIMEOUT_S - 1, None),  # the call may still be pressing keys
+    ("submitting", APP, T0, T0 + R1_TIMEOUT_S, ("uncertain", "uncertain")),
+    ("submitting", APP, None, T0, ("uncertain", "uncertain")),  # the call's start unknown: at once
+    ("pending", None, None, T0, ("refused", "refused")),  # never claimed: no key was pressed
+    ("recorded", "1435990000000000000", None, T0, None),  # Discord's answer is the engine's to read
+    ("recorded", "policy:claude-command-approval:2b3b5c56de32", None, T0, None),
+    ("recorded", "app:7C1E2B9A40D3:screen:" + ANSWER_ID, None, T0, None),  # not C8.2's message: no one's answer
+    ("publishing", None, None, T0, None),
+    ("resolved_elsewhere", None, None, T0, None),
+])
+def test_settle_from_row_is_c8_2s_last_row(status, reply, called_at, now, expected):
+    assert settle_from_row(RouterRow(**router_row(status=status, reply=reply)), now, called_at) == expected
+
+# The executor: what reaches R1.
+
+def recording(replies, calls, *, advance=0.0, ctx=None):
+    """A runner that notes each call's command line, stdin and timeout, moves `ctx`'s clock on by `advance`, and answers
+    with the next of `replies`, each a RunResult or R1's stdout object (exit 0)."""
+    replies = iter(replies)
+    async def fake(argv, *, stdin=None, timeout, env=None):
+        calls.append({"argv": argv, "stdin": stdin, "timeout": timeout})
+        if ctx is not None:
+            ctx.clock.advance(advance)
+        reply = next(replies)
+        return reply if isinstance(reply, RunResult) else RunResult(0, reply, 1, "0" * 64, False)
+    return fake
+
+def r1(status, reason=None, **extra):
+    return {"handled": True, "principal": "app", "question_id": "2b3b5c56de32", "status": status, "reason": reason,
+            "row_status": status, "winner": None, "replayed": False, "enter_sent": False, "response": None, **extra}
+
+TIMED_OUT = RunResult(None, None, 0, "0" * 64, True)
+EXITED = RunResult(1, None, 0, "0" * 64, False)
+
+def test_the_launchers_router_subcommand_runs_from_the_approved_copy_with_c8_2s_stdin_and_timeout(tmp_path):
+    ctx = make_ctx(tmp_path); item = d1(ctx); calls = []
+    ctx.run = recording([r1("recorded")], calls)
+    run(send_router_answer(ctx, item, ANSWER))
+    (call,) = calls
+    code = call["argv"][call["argv"].index("--code") + 1]
+    assert (code, call["argv"][-1], call["timeout"]) == (str(tmp_path / "router" / APPROVED_COPY / "director"),
+                                                         "router", 90.0)
+    assert json.loads(call["stdin"]) == r1_payload(item, "1", DEVICE, "screen", ANSWER_ID, SIG)
+
+def test_a_forms_step_is_answered_under_its_current_tab_and_a_choice_it_lacks_is_never_sent(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item["native"]["router_id"] = "0123456789ab"  # the form's later step (C1.2: `native.router_id`)
+    assert r1_payload(item, "2", DEVICE, "keyboard", ANSWER_ID, SIG)["question_id"] == "0123456789ab"
+    with pytest.raises(KeyError):
+        r1_payload(item, "4", DEVICE, "screen", ANSWER_ID, SIG)
+    with pytest.raises(ValueError):
+        r1_payload({**item, "options": [{**item["options"][0], "label": None}]}, "1", DEVICE, "screen", ANSWER_ID, SIG)
+    ctx = make_ctx(tmp_path); stored = d1(ctx); calls = []
+    ctx.run = recording([], calls)
+    got = run(send_router_answer(ctx, stored, {**ANSWER, "choice": "4"}))
+    assert (got["state"], got["code"], calls) == ("refused", "not_sent", [])
+    assert [(e["target"], e["reason"]) for e in events(caplog) if e["event"] == "router.bug"] == [(ITEM, "payload")]
+
+# The executor: R1's reply, the receipt and the item.
+
+@pytest.mark.parametrize("status,reason,receipt,code,text", [
+    ("recorded", None, "recorded", None, "✓ Recorded"),
+    ("awaiting_confirmation", None, "awaiting_confirmation", None, "Sent; the display has not caught up"),
+    ("unconfirmed", None, "unconfirmed", None, "⚠ Unconfirmed: check the pane"),
+    ("refused", "changed", "refused", "changed", "That question changed or was answered locally. No input sent."),
+    ("refused", "label_mismatch", "refused", "label_mismatch", "Labels differ: answer in the pane"),
+    ("refused", "session_changed", "refused", "session_changed", "Changed in the pane: re-reading"),
+    ("refused", "claimed", "refused", "claimed", "Already answered in the pane"),
+    ("refused", "not_pending", "refused", "not_pending", "Already answered in the pane"),
+])
+def test_the_receipt_is_c11_2s_line_on_the_items_answer_and_its_answers_row(tmp_path, status, reason, receipt, code,
+                                                                             text):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([r1(status, reason)], [])
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert got == get_item(ctx.db, ITEM)["answer"]["receipt"] == answers_row(ctx) == {
+        "state": receipt, "code": code, "text": text, "at": ts(T0)}
+
+def test_a_recorded_answer_is_answered_counted_from_the_tap_and_leaves_the_stream(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx, at=T0 - 7)
+    ctx.run = recording([r1("recorded")], [])
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered", None, "Answered 1 · 7 s")
+
+@pytest.mark.parametrize("reason", ["changed", "label_mismatch", "session_changed"])
+def test_a_refused_answer_puts_its_open_question_back_in_its_run(tmp_path, reason):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([r1("refused", reason)], [])
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("refused", "blocking", "refused")
+    assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (
+        "Labels differ: answer in the pane" if reason == "label_mismatch" else None, reason == "session_changed")
+
+@pytest.mark.parametrize("reason", ["claimed", "not_pending"])
+def test_an_answer_that_another_won_leaves_the_item_to_follow_the_row(tmp_path, reason):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([r1("refused", reason, winner="1435990000000000000")], [])
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert get_item(ctx.db, ITEM)["state"] == "sending"  # the engine's rule 1 reads the winner from the row
+    run(engine_over(ctx, [router_row(status="recorded", reply="1435990000000000000", choice=2)], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"]["code"]) == ("answered_on_discord", reason)
+
+def test_only_an_item_still_sending_moves_though_its_answer_takes_the_receipt(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx, "open")  # a form's later tab reopened it during the call (Task 25)
+    ctx.run = recording([r1("recorded")], [])
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"]["state"], answers_row(ctx)["state"]) == ("open", "recorded",
+                                                                                              "recorded")
+
+def test_an_item_that_holds_a_later_answer_keeps_that_answers_receipt(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    later = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"  # a form's next tab, answered while this call ran (Task 31)
+    item = get_item(ctx.db, ITEM)
+    put_item(ctx.db, {**item, "answer": {**item["answer"], "answer_id": later}}, T0, ctx.tag_key)
+    ctx.run = recording([r1("recorded")], [])
+    run(send_router_answer(ctx, item, ANSWER))
+    held = get_item(ctx.db, ITEM)["answer"]
+    assert (held["answer_id"], held["receipt"], answers_row(ctx)["state"]) == (later, SENDING, "recorded")
+
+@pytest.mark.parametrize("reasons,paused", [
+    (["changed", "label_mismatch", "claimed"], True),  # §13.9: three refusals in 600 s pause the session's answers
+    (["changed", "session_changed"], False),
+    (["invalid_choice", "custom_choice", "bad_request"], False),  # a bug is no refusal of the session's
+])
+def test_the_routers_refusals_count_toward_pausing_the_sessions_answers(tmp_path, reasons, paused):
+    ctx = make_ctx(tmp_path); item = d1(ctx)
+    ctx.run = recording([r1("refused", reason) for reason in reasons], [])
+    for _ in reasons:
+        run(send_router_answer(ctx, item, ANSWER))
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is paused
+
+@pytest.mark.parametrize("reason", ["invalid_choice", "custom_choice", "bad_request", "not_found", "no_such_reason"])
+def test_a_refusal_that_means_a_bug_is_not_sent_and_named_only_in_the_log(tmp_path, caplog, reason):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([r1("refused", reason)], [])
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == item["answer"]["receipt"] == {"state": "refused", "code": "not_sent", "text": "Not sent",
+                                                "at": ts(T0)}
+    assert (item["state"], item["stream"]) == ("refused", "blocking")
+    assert [(e["target"], e["question"], e["reason"]) for e in events(caplog) if e["event"] == "router.bug"] == [
+        (ITEM, "2b3b5c56de32", reason)]
+
+# The executor: a write that the copy or the switches do not allow calls nothing.
+
+class Drifted:
+    """A guard whose copy's files no longer match."""
+    def check_files(self, now):
+        return False
+
+class Unreadable:
+    """A guard whose check cannot be made: the store locked past its busy timeout."""
+    def check_files(self, now):
+        raise sqlite3.OperationalError("database is locked")
+
+def no_copy(ctx):
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key = 'router_copy'")
+
+def kill_switch(ctx):
+    ctx.cfg.kill_switch_path.write_text("")
+
+def breaker(ctx):
+    for _ in range(3):
+        ctx.switches.note_digest_mismatch(T0)
+
+@pytest.mark.parametrize("stand,code", [
+    (no_copy, "router_drift"),
+    (lambda ctx: setattr(ctx, "copy", Drifted()), "router_drift"),
+    (lambda ctx: setattr(ctx, "copy", Unreadable()), "router_drift"),
+    (lambda ctx: setattr(ctx, "copy", None), "router_drift"),
+    # a store drifted, or not read against the copy: the path held while the files match (rulings on Tasks 18, 20c)
+    (lambda ctx: ctx.switches.pause_path("router", "router_drift", T0), "router_drift"),
+    (kill_switch, "not_sent"),
+    (breaker, "not_sent"),
+])
+def test_a_write_the_copy_or_the_switches_refuse_calls_nothing(tmp_path, stand, code):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([], calls)
+    stand(ctx)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    text = {"router_drift": "Answers paused on router until you approve the refresh", "not_sent": "Not sent"}[code]
+    assert (got, calls) == ({"state": "refused", "code": code, "text": text, "at": ts(T0)}, [])
+    assert (get_item(ctx.db, ITEM)["state"], answers_row(ctx)["code"]) == ("refused", code)
+    assert router_calls(ctx) == []
+
+# The executor: `publishing`, the one case that is called twice.
+
+def test_the_publishing_wait_is_c8_2s():
+    assert (router_module.PUBLISHING_POLL_S, router_module.PUBLISHING_WAIT_S, R1_TIMEOUT_S) == (5.0, 60.0, 90.0)
+
+def short_wait(monkeypatch):
+    monkeypatch.setattr(router_module, "PUBLISHING_POLL_S", 0.01)
+    monkeypatch.setattr(router_module, "PUBLISHING_WAIT_S", 0.05)
+
+def test_a_wait_spent_on_a_card_still_publishing_is_not_sent_and_called_once(tmp_path, monkeypatch):
+    short_wait(monkeypatch)
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []; reads = []
+    ctx.run = recording([r1("refused", "publishing")], calls)
+    ctx.read_row = lambda qid: reads.append(qid) or RouterRow(**router_row(status="publishing"))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["code"], got["text"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", "Not sent", 1,
+                                                                                       "refused")
+    assert len(reads) > 1 and set(reads) == {"2b3b5c56de32"}
+
+def test_a_row_that_cannot_be_read_through_the_wait_is_not_sent(tmp_path, monkeypatch):
+    short_wait(monkeypatch)
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []; reads = []
+    ctx.run = recording([r1("refused", "publishing")], calls)
+    def locked(qid):
+        reads.append(qid)
+        raise RouterUnavailable("locked")
+    ctx.read_row = locked
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 1, "refused")
+    assert len(reads) > 1  # a read that fails is no answer: the wait goes on
+
+def test_a_card_answered_elsewhere_during_the_wait_is_not_sent_and_follows_its_row(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([r1("refused", "publishing")], calls)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply="1435990000000000000", choice=2))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 1, "sending")
+
+def test_publishing_refused_again_is_not_sent_and_never_a_third_call(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([r1("refused", "publishing"), r1("refused", "publishing")], calls)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 2, "refused")
+    assert not any(e["event"] == "router.bug" for e in events(caplog))
+
+def test_the_second_call_is_checked_against_the_copy_again(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    first = recording([r1("refused", "publishing")], calls)
+    async def drifts_after_the_first(argv, **kw):
+        ctx.copy = Drifted()  # the copy's files changed during the wait
+        return await first(argv, **kw)
+    ctx.run = drifts_after_the_first
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["code"], len(calls)) == ("router_drift", 1)
+
+# The executor: a call that may have pressed a key is settled from the row and never made again.
+
+@pytest.mark.parametrize("result", [TIMED_OUT, EXITED, r1("error", "routing_failed"),
+                                    {"handled": True, "status": "done"},  # not C8.2's object
+                                    r1("refused", "Labels differ")])  # a reason that is text, not a code
+def test_a_call_that_tells_nothing_is_settled_from_the_row_and_never_made_again(tmp_path, result):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([result], calls)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply=APP, choice=1))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["state"], get_item(ctx.db, ITEM)["state"], len(calls)) == ("recorded", "answered", 1)
+
+def test_a_fast_error_with_the_row_claimed_is_left_for_the_row_to_settle(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([EXITED], calls)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="submitting", reply=APP))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["state"], got["text"], len(calls)) == ("sending", "Sending 1", 1)
+    assert (get_item(ctx.db, ITEM)["state"], answers_row(ctx)) == ("sending", SENDING)  # C8.2: uncertain after 90 s
+    run(engine_over(ctx, [router_row(status="submitting", reply=APP)], T0 + 90).tick())
+    assert (get_item(ctx.db, ITEM)["state"], answers_row(ctx)["state"]) == ("uncertain", "uncertain")
+
+def test_an_error_after_the_calls_90_s_with_the_row_claimed_is_uncertain(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([r1("error", "routing_failed")], calls, advance=R1_TIMEOUT_S, ctx=ctx)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="submitting", reply=APP))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["state"], get_item(ctx.db, ITEM)["state"], len(calls)) == ("uncertain", "uncertain", 1)
+
+@pytest.mark.parametrize("row,receipt,code,state", [
+    (None, "uncertain", None, "uncertain"),  # a row that cannot be read: whether a key was pressed is unknown
+    (router_row(status="recorded", reply=OTHER, choice=2), "refused", "not_sent", "sending"),  # another's claim
+    (router_row(status="publishing"), "refused", "not_sent", "refused"),  # never claimed, still open
+    (router_row(status="awaiting_confirmation", reply=APP), "awaiting_confirmation", None, "awaiting_confirmation"),
+    (router_row(status="unconfirmed", reply=APP), "unconfirmed", None, "uncertain"),
+])
+def test_a_timed_out_call_follows_what_the_row_says(tmp_path, row, receipt, code, state):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([TIMED_OUT], calls)
+    def read(qid):
+        if row is None:
+            raise RouterUnavailable("unreadable")
+        return RouterRow(**row)
+    ctx.read_row = read
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["state"], got["code"], get_item(ctx.db, ITEM)["state"], len(calls)) == (receipt, code, state, 1)
+
+def test_a_replay_of_the_answer_in_flight_waits_for_its_row(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([r1("submitting", "in_flight", replayed=True, response=None)], calls)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["state"], get_item(ctx.db, ITEM)["state"], answers_row(ctx), len(calls)) == ("sending", "sending",
+                                                                                           SENDING, 1)
+    assert router_calls(ctx)[0]["replayed"] is True
+
+def test_the_router_store_itself_settles_a_timed_out_call(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); answered(ctx)
+    director = tmp_path / "conductor" / "director"
+    director.mkdir()
+    make_router_db(director / "discord-qna.sqlite3", [router_row(status="submitting", reply=APP)])
+    ctx.run = recording([TIMED_OUT, TIMED_OUT], [])
+    assert run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))["state"] == "uncertain"  # make_ctx's reader
+    ctx.read_row = None  # the executor's own reading of the store that `launch.data_dir` names
+    assert run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))["state"] == "uncertain"
+
+# The executor: the audit records each call, never text.
+
+IDS = {"op": "router-call", "at": ts(T0), "device_id": DEVICE, "answer_id": ANSWER_ID, "target": ITEM,
+       "question_id": "2b3b5c56de32"}
+
+def test_each_call_is_recorded_with_its_ids_status_reason_and_replay_and_never_text(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    said = "Q:2b3b5c56de32: selected 1. File (2) only (Recommended). The menu advanced."
+    ctx.run = recording([r1("refused", "publishing"), r1("recorded", response=said)], [])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert [{k: v for k, v in body.items() if k != "seq"} for body in router_calls(ctx)] == [
+        {**IDS, "status": "refused", "reason": "publishing", "replayed": False},
+        {**IDS, "status": "recorded", "reason": None, "replayed": False}]
+    text = " ".join(row["body"] for row in ctx.db.execute("SELECT body FROM audit"))
+    assert "File (2)" not in text and "selected" not in text and SIG["signature"] not in text
+
+@pytest.mark.parametrize("result,reason", [(TIMED_OUT, "timeout"), (EXITED, "exit"), ({"handled": False}, "malformed")])
+def test_a_call_with_no_reply_of_c8_2s_is_recorded_as_an_error_with_the_gateways_reason(tmp_path, result, reason):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([result], [])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert [{k: v for k, v in body.items() if k != "seq"} for body in router_calls(ctx)] == [
+        {**IDS, "status": "error", "reason": reason, "replayed": False}]
+
+# The sessions' locks.
+
+def test_a_session_has_one_lock_and_another_session_another():
+    locks = SessionLocks()
+    assert locks.lock("0a1b2c3d-1794000000") is locks.lock("0a1b2c3d-1794000000")
+    assert locks.lock("0a1b2c3d-1794000000") is not locks.lock("9b8a7c6d-1794005000")
+
+def card(ctx, router_id, session_id):
+    """d1 under another router id, `sending`, its asker the session `session_id`."""
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item.update(id=f"qna:{router_id}", seq=0, rev=0, display_digest="", tag="", state="sending", stream=None)
+    item["native"] = {**item["native"], "router_id": router_id}
+    item["asker"] = {**item["asker"], "session_id": session_id}
+    return put_item(ctx.db, item, T0, ctx.tag_key)
+
+@pytest.mark.parametrize("sessions,most", [
+    (("0a1b2c3d-1794000000", "0a1b2c3d-1794000000"), 1),
+    (("0a1b2c3d-1794000000", "9b8a7c6d-1794005000"), 2),
+    (("0a1b2c3d-1794000000", None), 2),
+    ((None, None), 1),  # cards whose session cannot be named share one lock
+])
+def test_one_session_takes_one_answer_at_a_time(tmp_path, sessions, most):
+    ctx = make_ctx(tmp_path)
+    first, second = card(ctx, "111111111111", sessions[0]), card(ctx, "222222222222", sessions[1])
+    running, overlap = [], []
+    async def slow(argv, **kw):
+        running.append(argv)
+        overlap.append(len(running))
+        await asyncio.sleep(0.02)
+        running.remove(argv)
+        return RunResult(0, r1("recorded"), 1, "0" * 64, False)
+    ctx.run = slow
+    async def both():
+        await asyncio.gather(send_router_answer(ctx, first, ANSWER), send_router_answer(ctx, second, ANSWER))
+    run(both())
+    assert max(overlap) == most and [get_item(ctx.db, item["id"])["state"] for item in (first, second)] == [
+        "answered", "answered"]
+
+# The copy and the row that `make_ctx` gives (the rulings S2130-05, self3140-16 and F-9).
+
+def test_make_ctx_approves_a_copy_whose_checks_run_nothing(tmp_path):
+    ctx = make_ctx(tmp_path)
+    async def no_calls(argv, **kw):
+        raise AssertionError("the copy's checks run no program")
+    ctx.run = no_calls
+    info = current(ctx.db, ctx.cfg)
+    assert (info.commit, info.dir, sorted(info.sha256)) == (APPROVED_COPY, tmp_path / "router" / APPROVED_COPY,
+                                                            sorted(COPY_FILES))
+    assert json.loads(meta_get(ctx.db, "router_copy"))["approved_by"] == "terminal"
+    assert ctx.copy.check_files(T0) is True and run(ctx.copy.check_stores(T0)) == []
+    assert ctx.copy.status() == {"commit": APPROVED_COPY, "approved_at": ts(T0), "commits_since": 0,
+                                 "files_changed": 0, "drift": False}
+    assert ctx.switches.paused() == [] and ctx.db.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 0
+
+def test_make_ctx_reads_rows_from_the_router_store_that_its_data_dir_names(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    director = tmp_path / "conductor" / "director"
+    director.mkdir()
+    make_router_db(director / "discord-qna.sqlite3", [router_row(status="submitting", reply=APP)])
+    assert ctx.read_row("2b3b5c56de32") == RouterRow(**router_row(status="submitting", reply=APP))
+    assert ctx.read_row("0123456789ab") is None
+
+def test_a_context_freed_in_another_thread_has_its_store_closed_in_the_thread_that_opened_it(tmp_path):
+    # A context is in a cycle with its Holds, so the collector frees it in whatever thread sets it off; SQLite lets only
+    # the opening thread close the store, so the next make_ctx closes it (and the finalizer raises nothing).
+    holder = [make_ctx(tmp_path / "a")]
+    db = holder[0].db
+    def free():
+        holder.clear()
+        gc.collect()
+    worker = threading.Thread(target=free)
+    worker.start()
+    worker.join()
+    assert db.execute("SELECT 1").fetchone()[0] == 1
+    make_ctx(tmp_path / "b")
+    with pytest.raises(sqlite3.ProgrammingError):
+        db.execute("SELECT 1")

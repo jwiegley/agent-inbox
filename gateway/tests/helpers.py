@@ -1,11 +1,13 @@
 """Helpers the test modules share. Each name is added by the task that first needs it and reused, never redefined."""
 import asyncio
+import atexit
 import base64
 import copy
 import hashlib
 import json
 import shutil
 import sqlite3
+import threading
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
@@ -19,18 +21,20 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
-from agent_inbox.clock import Clock, FakeClock
+from agent_inbox.clock import Clock, FakeClock, ts
 from agent_inbox.config import Config, load_config
 from agent_inbox.context import Context
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token
-from agent_inbox.launch import LAUNCHER
+from agent_inbox.launch import LAUNCHER, data_dir
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult
+from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES
 from agent_inbox.sigs import content_digest, signature_base
-from agent_inbox.store import open_store
+from agent_inbox.store import meta_set, open_store, txn
 from tests.fakes import FIXTURES
 
 
@@ -238,19 +242,81 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
 PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 CTX_NOW = 1794090010.0
 
+# The router copy that `make_ctx` records as approved (Task 30; the rulings S2130-05, self3140-16 and F-9): a commit of
+# C0.5's form, whose six files are not vendored, since nothing runs them.
+APPROVED_COPY = "0123456789abcdef0123456789abcdef01234567"
+
+
+class ApprovedCopy:
+    """The router copy's guard as `make_ctx` gives it: the copy in `meta.router_copy` approved, its files intact and
+    its stores read against it with no drift, so that no write path is paused. Each check is defined whole and none runs
+    a program, so a test whose every `ctx.run` raises can check the copy (Tasks 36 and 38)."""
+
+    def check_files(self, now: float) -> bool:
+        return True
+
+    async def check_stores(self, now: float) -> list[str]:
+        return []
+
+    def status(self) -> dict:
+        """C10.1's `router_copy`: the approved commit, nothing committed since, no drift."""
+        return {"commit": APPROVED_COPY, "approved_at": ts(CTX_NOW), "commits_since": 0, "files_changed": 0,
+                "drift": False}
+
+
+def approve_copy(ctx: Context) -> None:
+    """Record APPROVED_COPY in `meta.router_copy` in `routercopy`'s own format, so that `routercopy.current` returns it,
+    its directory under the state directory's `router/`. No audit record is written, as `approve` would write one, so
+    that the store's audit stays the test's own: its `audit_seq` is 0, before any record."""
+    record = {"commit": APPROVED_COPY, "sha256": {name: hashlib.sha256(b"").hexdigest() for name in COPY_FILES},
+              "approved_at": ts(CTX_NOW), "approved_by": "terminal", "audit_seq": 0}
+    with txn(ctx.db):
+        meta_set(ctx.db, COPY_KEY, json.dumps(record, separators=(",", ":")))
+
+
+# The stores of contexts that the collector freed in a thread other than the one that opened them, each with that
+# thread's id: SQLite lets only the opening thread close a connection, and a context that holds its Holds is in a
+# reference cycle, freed whenever the collector runs, in a worker of `asyncio.to_thread` as readily as anywhere. Each
+# waits here, so that its own finalizer never runs in the wrong thread, until the next `make_ctx`, or the interpreter's
+# exit, closes it from the thread that opened it.
+_LEFT_OPEN: list[tuple[sqlite3.Connection, int]] = []
+
+
+def _close_store(db: sqlite3.Connection, opened_in: int) -> None:
+    """Close a context's store as the context goes: at once in the thread that opened it, else later (`_LEFT_OPEN`)."""
+    if threading.get_ident() == opened_in:
+        db.close()
+    else:
+        _LEFT_OPEN.append((db, opened_in))
+
+
+def _close_left_open() -> None:
+    """Close each store in `_LEFT_OPEN` that this thread opened."""
+    here = threading.get_ident()
+    for entry in [entry for entry in _LEFT_OPEN if entry[1] == here]:
+        _LEFT_OPEN.remove(entry)
+        entry[0].close()
+
+
+atexit.register(_close_left_open)
+
 
 def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
     """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
-    attached to: a test that runs one attaches it (`Holds.attach`). The store is closed when the context is
-    collected, at the latest when the interpreter exits, so a test that drops the context leaves no connection for the
-    garbage collector to warn about under `-W error`, as the `store` fixture leaves none; a test keeps the context, not
-    only its `db`, for as long as it uses the store.
+    attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
+    the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads the router's store that
+    `launch.data_dir` names: the fixture fleet's under `with_fixture_fleet`, else the configured conductor's, so a test
+    that leads the executor to read a row gives `ctx.read_row` its own rows. The store is closed when the context is
+    collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
+    test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
+    `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
 
     `with_fixture_fleet` (Task 28) adds the fixture fleet: `tests/fixtures/conductor` copied to
     `tmp_path / "conductor"`, which `gateway.toml` makes `conductor_dir`, where a production context reads its stewards
     (`sources.stewards_dir`), so that a test may write into the stewards' files and none writes into the fixtures; and
     a Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors."""
+    _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
     settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
     if with_fixture_fleet:
@@ -262,8 +328,12 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     db = open_store(cfg.store_path)
     ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
                   switches=Switches(db, cfg), addresses=AddressLimiter())
-    weakref.finalize(ctx, db.close)
+    weakref.finalize(ctx, _close_store, db, threading.get_ident())
     ctx.holds = Holds(ctx)
+    approve_copy(ctx)
+    ctx.copy = ApprovedCopy()
+    router_store = data_dir(cfg) / STORES["router"]
+    ctx.read_row = lambda qid: read_row(router_store, qid)
     if with_fixture_fleet:
         ctx.catalog = fixture_catalog(cfg, ctx.clock)
     return ctx

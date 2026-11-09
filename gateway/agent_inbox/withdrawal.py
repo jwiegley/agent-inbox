@@ -27,6 +27,7 @@ from datetime import UTC, datetime, time, timedelta
 
 from agent_inbox import vocab
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
+from agent_inbox.executors.router import answer_receipt, record_receipt, settle_from_row
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -42,11 +43,11 @@ from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, events_after, get_
 
 OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
 AWAITING_CONFIRMATION_S = 120.0  # C1.4: `awaiting_confirmation` unsettled this long is uncertain
-SUBMITTING_S = 90.0  # §4.7, P-F3: a `submitting` row older than the router call's timeout is uncertain
 CONTINUITY_S = 600.0  # UX-15: a question asked again within 10 minutes of the last one leaving keeps its place
 CHAT_READ_S = 60.0  # rule 5: one `question` read a minute for each open discussion chat
 
 _HEARD = ("open", "held", "sending")  # the states whose leaving the listeners hear
+_TIMED = ("awaiting_confirmation", "submitting")  # the rows of the app's answers whose first sight starts a timer
 _UNSETTLED = ("open", "held", "sending", "refused")  # no outcome yet: `awaiting_confirmation` may begin from these
 _CONTINUED = ("superseded", "question_gone")  # the ways the router lets a question go when it is asked again
 _BROUGHT_BACK = ("done_for_now", "resolved_elsewhere")  # the chats that an agent's new message brings back (§7.3)
@@ -111,34 +112,43 @@ class Withdrawal:
             try:
                 outcome = self._row_outcome(item, row, snap, timed)
                 if outcome is not None:
-                    state, code, winner, variant, args = outcome
-                    written.append(self._close(item, state, code, snap.now, winner, variant=variant, **args))
+                    state, code, winner, variant, args, receipt = outcome
+                    with txn(self.ctx.db):  # the answer's row of `answers` and its item together, then the listeners
+                        if receipt is not None:
+                            record_receipt(self.ctx.db, item["answer"]["device_id"], item["answer"]["answer_id"],
+                                           receipt)
+                        written.append(self._close(item, state, code, snap.now, winner, variant=variant,
+                                                   receipt=receipt, **args))
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         self._row_first_seen = timed
         return written
 
-    def _row_outcome(self, item: dict, row: RouterRow, snap: Snapshot,
-                     timed: dict[tuple[str, str], float]) -> tuple[str, str, dict | None, int, dict] | None:
+    def _row_outcome(self, item: dict, row: RouterRow, snap: Snapshot, timed: dict[tuple[str, str], float]
+                     ) -> tuple[str, str, dict | None, int, dict, dict | None] | None:
         """What `row`, which has left `pending`, makes of `item`: (state, C1.5 code, winner, variant, the reason's
-        arguments), or None for nothing yet.
+        arguments, the receipt of the item's own answer or None), or None for nothing yet.
 
         A row `resolved_elsewhere` was superseded when a newer row shares its location, ended its session when the
         catalog lists the session's host and not the session, or lists it stopped, and is gone otherwise. A Discord
         reply is `answered_on_discord` and a `policy:` one `policy`, whatever the status. An answer of the app's is
-        `answered` once `recorded`, as the executor itself normally settles it first; `uncertain` once `unconfirmed`;
-        `awaiting_confirmation` while the row is, until 120 s after the engine first saw it so, and `uncertain` then;
-        and `uncertain` once `submitting` has lasted 90 s, counted from the item's entry into `sending` (its latest
-        event) while it is sending, else from the first tick that saw the row submitting, never from the row's
-        `created` (P-F3). The first sight of a timed status is kept in `timed` for the next tick. A reply that names no
-        one the router knows is answered in the pane, as C11 reads an unknown winner. An item never goes back: an
-        uncertain one stays so while its row waits, since `awaiting_confirmation` begins only before any outcome."""
+        read as the router executor reads its row (`executors.router.settle_from_row`): `answered` once `recorded`, as
+        the executor itself normally settles it first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while
+        the row is, until 120 s after the engine first saw it so, and `uncertain` then; and `uncertain` once
+        `submitting` has lasted 90 s, counted from the item's entry into `sending` (its latest event) while it is
+        sending, else from the first tick that saw the row submitting, never from the row's `created` (P-F3). When the
+        reply names the item's own answer, that answer takes the receipt of the same reading (C11.2), as it would from
+        the executor, so the strip follows the row (§12.4 A step 7). The first sight of a timed status is kept in
+        `timed` for the next tick. A reply that names no one the router knows is answered in the pane, as C11 reads an
+        unknown winner. An item never goes back: an uncertain one stays so while its row waits, since
+        `awaiting_confirmation` begins only before any outcome."""
         winner = _router_winner(row, snap.now)
         if row.status == "resolved_elsewhere":
             code = ("superseded" if _newer_at(row, snap.router_rows) else
                     "session_ended" if _session_ended(row, snap) else "question_gone")
-            return "resolved_elsewhere", code, winner, 0, {}
+            return "resolved_elsewhere", code, winner, 0, {}, None
         winner = winner or {"by": "unknown", "device_id": None, "via": None, "choice": _choice(row), "at": ts(snap.now)}
+        receipt = None
         if winner["by"] == "discord":
             outcome = "answered_on_discord", "answered_on_discord", 0, {}
         elif winner["by"] == "policy":
@@ -146,27 +156,28 @@ class Withdrawal:
         elif winner["by"] not in ("app", "ha"):
             outcome = "resolved_elsewhere", "answered_in_pane", 0 if winner["choice"] is None else 1, {
                 "key": winner["choice"]}
-        elif row.status == "recorded":
-            outcome = "answered", "answered", *_answered(item, row, winner, snap.now)
-        elif row.status == "unconfirmed":
-            outcome = "uncertain", "uncertain", 0, {}
-        elif row.status in ("awaiting_confirmation", "submitting"):
-            first = timed[(row.id, row.status)] = self._row_first_seen.get((row.id, row.status), snap.now)
-            if row.status == "awaiting_confirmation":
-                late = snap.now - first >= AWAITING_CONFIRMATION_S
-                outcome = ("uncertain", "uncertain", 0, {}) if late else (
-                    "awaiting_confirmation", "awaiting_confirmation", 0, {})
-            else:
-                entered = _written_at(self.ctx.db, item) if item["state"] == "sending" else None
-                if snap.now - (first if entered is None else entered) < SUBMITTING_S:
-                    return None
-                outcome = "uncertain", "uncertain", 0, {}
-        else:  # a status outside C8.1's seven says nothing
-            return None
+        else:  # an answer of the app's: its state is one of C1.5's codes too
+            first = None
+            if row.status in _TIMED:
+                seen = (row.id, row.status)
+                first = timed[seen] = self._row_first_seen.get(seen, snap.now)
+            called_at = first
+            if row.status == "submitting" and item["state"] == "sending":
+                entered = _written_at(self.ctx.db, item)
+                called_at = first if entered is None else entered
+            settled = settle_from_row(row, snap.now, called_at)
+            if settled is None:  # submitting, within 90 s; or a status outside C8.1's seven, which says nothing
+                return None
+            receipt_state, state = settled
+            if state == "awaiting_confirmation" and snap.now - first >= AWAITING_CONFIRMATION_S:
+                receipt_state = state = "uncertain"
+            outcome = state, state, *(_answered(item, row, winner, snap.now) if state == "answered" else (0, {}))
+            if _holds_reply(item, winner):
+                receipt = answer_receipt(receipt_state, None, snap.now, self.ctx.cfg.tz)
         state, code, variant, args = outcome
         if state == item["state"] or (state == "awaiting_confirmation" and item["state"] not in _UNSETTLED):
             return None
-        return state, code, winner, variant, args
+        return state, code, winner, variant, args, receipt
 
     # Rule 2 (§4.8, UX-15).
 
@@ -439,6 +450,14 @@ def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[int
     ours = answer.get("answer_id") == winner.get("answer_id") and answer.get("given_at")
     given = parse_ts(answer["given_at"]) if ours else row.created
     return 0, {"key": key, "secs": max(0, round(now - given))}
+
+
+def _holds_reply(item: dict, winner: dict) -> bool:
+    """Whether the item's answer is the one the row's `app:` reply names (C8.2's `message`): the same answer id, from
+    the same device, none for a notification's."""
+    answer = item["answer"]
+    return answer is not None and (answer.get("device_id"), answer.get("answer_id")) == (winner.get("device_id"),
+                                                                                       winner.get("answer_id"))
 
 
 def _newer_at(row: RouterRow, rows: list[RouterRow]) -> bool:

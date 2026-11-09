@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING
 from agent_inbox.bus import Bus
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config
+from agent_inbox.executors.locks import SessionLocks
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.routercopy import CopyGuard
 
@@ -37,3 +39,7 @@ class Context:
     keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often
     run: Callable[..., Awaitable[RunResult]] = run_json  # the subprocess runner that every call path uses (§12.2)
     holds: Holds | None = None  # the undo holds (§6.6): placed by the writes, applied as they fall due
+    locks: SessionLocks = field(default_factory=SessionLocks)  # one write at a time for each session (§12.2 item 5)
+    # The router's row by its id, read off the event loop, for the router executor's waits and settles (C8.2); None
+    # reads the router's store in `launch.data_dir` with `readers.routerstore.read_row`.
+    read_row: Callable[[str], RouterRow | None] | None = None
