@@ -811,6 +811,21 @@ import Testing
         #expect(await m.approve(commit: Self.newest) && m.line == nil)
     }
 
+    /// An approval hera took, whose 2xx body cannot be read, was taken all the same: it says yes and shows no line, the line
+    /// of an approval before it gone (ruling on Task 28's taken acts, Task 30b; as the answer flow settles a 2xx it cannot
+    /// read). Only a body that cannot be read after a 2xx counts so: a refusal still says no.
+    @Test func anApprovalHeraTookWithABodyThatCannotBeReadSaysYes() async {
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/router/approve", status: 409, json: refusal("already_approved", "Already approved."))
+        t.on("POST", "/v1/router/approve", status: 200, json: "not json")
+        t.on("POST", "/v1/builds/approve", status: 200, json: #"{"commit": 7}"#)
+        let router = ReviewModel(kind: .router, client: client(t)), builds = ReviewModel(kind: .builds, client: client(t))
+        #expect(await !router.approve(commit: Self.newest) && router.line == "Already approved.")
+        #expect(await router.approve(commit: Self.newest) && router.line == nil)
+        #expect(await builds.approve(commit: Self.newest) && builds.line == nil)
+        #expect(t.sent.map(\.request.path) == ["/v1/router/approve", "/v1/router/approve", "/v1/builds/approve"])
+    }
+
     /// The fake gateway's two reviews: the router's commit and no file, the builds' commit and diff; both approve.
     @Test func theFakeGatewayServesBothReviews() async throws {
         let fake = FakeGateway(now: { Self.now })
@@ -909,6 +924,26 @@ import Testing
         t.fail(.lan, with: .lost)
         #expect(await !m.resetBreaker() && m.line == Self.offline)
         #expect(t.sent.count == 3)
+    }
+
+    /// A roster act hera took, whose 2xx body cannot be read, was taken all the same: each of the three says yes and shows
+    /// no line, the line of an act before it gone (ruling on Task 28's taken acts, Task 30b). A 2xx is never `Offline`.
+    @Test func anActHeraTookWithABodyThatCannotBeReadSaysYes() async {
+        let t = ScriptedTransport(), notTripped = refusal("breaker_not_tripped", "The breaker is not tripped.")
+        t.on("POST", "/v1/devices/111111111111/approve", status: 200, json: "not json")
+        t.on("POST", "/v1/devices/222222222222/revoke", status: 200, json: #"{"device": 7}"#)
+        for _ in 1...3 {
+            t.on("POST", "/v1/breaker/reset", status: 409, json: notTripped)
+        }
+        t.on("POST", "/v1/breaker/reset", status: 200, json: "[]")
+        let m = RosterModel(client: client(t), ownDeviceId: "7c1e2b9a40d3")
+        #expect(await !m.resetBreaker() && m.line == "The breaker is not tripped.")
+        #expect(await m.approve(device("111111111111")) && m.line == nil)
+        #expect(await !m.resetBreaker() && m.line == "The breaker is not tripped.")
+        #expect(await m.revoke(device("222222222222", state: .active)) && m.line == nil)
+        #expect(await !m.resetBreaker() && m.line == "The breaker is not tripped.")
+        #expect(await m.resetBreaker() && m.line == nil)
+        #expect(t.sent.count == 6)
     }
 
     /// Face ID stopping an act, because John dismisses the prompt or it no longer matches, sends nothing and says no, with no line

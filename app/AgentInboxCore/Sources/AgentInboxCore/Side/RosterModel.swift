@@ -7,8 +7,8 @@ import Observation
 @MainActor @Observable
 public final class RosterModel {
     /// Why the last act did not happen: hera's `error.reason` as it stands for a refusal, `Lines.selfRevoke` for a revocation
-    /// of this device, which the app refuses itself, or the offline line when no answer came that could be read. `nil` after an
-    /// act that worked, and after one that Face ID stopped, since the prompt gives its own reason.
+    /// of this device, which the app refuses itself, or the offline line when no answer came. `nil` after an act that worked,
+    /// a 2xx whose body cannot be read among them, and after one that Face ID stopped, since the prompt gives its own reason.
     public private(set) var line: String?
 
     private let client: GatewayClient
@@ -42,12 +42,16 @@ public final class RosterModel {
         await send(.resetBreaker())
     }
 
-    /// Makes the call, which is signed with `roster`, and says whether hera took it. A call that Face ID stopped, because it was
-    /// cancelled or no longer matches the enrolled faces (§13.3), never reaches hera, and shows no line of its own.
+    /// Makes the call, which is signed with `roster`, and says whether hera took it. A 2xx whose body cannot be read was taken
+    /// all the same, since the reply is not read (ruling on Task 28's taken acts, Task 30b). A call that Face ID stopped,
+    /// because it was cancelled or no longer matches the enrolled faces (§13.3), never reaches hera, and shows no line of its
+    /// own.
     private func send<R: Decodable & Sendable>(_ call: Endpoint<R>) async -> Bool {
         line = nil
         do {
             _ = try await client.call(call)
+            return true
+        } catch GatewayError.decoding {
             return true
         } catch let GatewayError.refused(_, refusal) {
             line = refusal.error.reason
@@ -55,7 +59,9 @@ public final class RosterModel {
             line = Lines.offline(lastSynced: nil)
         } catch {
             // The key could not sign, so the request was never made: Face ID's own prompt, and the alarm for a changed
-            // enrolment (§13.3), tell John why.
+            // enrolment (§13.3), tell John why. Every other failure of the identity or its keys lands here too, a keychain
+            // that cannot be read or Face ID locked out after too many tries, and shows no line, by design, until appendix A
+            // has one for it (ruling on Task 28's catch-all, Task 30b).
         }
         return false
     }

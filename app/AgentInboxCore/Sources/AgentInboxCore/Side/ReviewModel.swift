@@ -59,8 +59,9 @@ public final class ReviewModel {
     }
 
     /// Approves `commit`, one that the last load listed (C3.5), and says whether hera took it. A refusal shows its reason as it
-    /// stands, such as `Unknown commit.` and `Already approved.`. The model lists what it last read: the caller loads again to
-    /// see what hera lists once the approval is in.
+    /// stands, such as `Unknown commit.` and `Already approved.`; a 2xx whose body cannot be read was taken all the same, since
+    /// the reply is not read (ruling on Task 28's taken acts, Task 30b). The model lists what it last read: the caller loads
+    /// again to see what hera lists once the approval is in.
     public func approve(commit: String) async -> Bool {
         let approval: Endpoint<ApprovedResponse> = switch kind {
         case .router: .approveRouter(commit: commit)
@@ -68,6 +69,9 @@ public final class ReviewModel {
         }
         do {
             _ = try await client.call(approval)
+            line = nil
+            return true
+        } catch GatewayError.decoding {
             line = nil
             return true
         } catch let GatewayError.refused(_, refusal) {
