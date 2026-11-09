@@ -7,17 +7,19 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
 from agent_inbox.audit import append_audit, audit_body, verify_chain
+from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
-from agent_inbox.readers.routerstore import RouterUnavailable
+from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import GitFailed, approve, resolve_commit, router_status
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import open_store
@@ -412,6 +414,46 @@ def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
         if report["skipped"] > 0:
             print(f"{report['skipped']} rows skipped")
     return 0
+
+
+def _timestamp(text: str) -> float:
+    """argparse's type for a time: C0.3's timestamp, in Unix seconds, else a usage error, before anything is read."""
+    if not is_timestamp(text):
+        raise argparse.ArgumentTypeError(f"not a timestamp of the form YYYY-MM-DDTHH:MM:SS.mmmZ: {text!r}")
+    return parse_ts(text)
+
+
+@command("noise", "list John's Not a question reports for the director, read-only",
+         (("--json",), {"action": "store_true", "help": "print the reports as one line of JSON"}),
+         (("--since",), {"type": _timestamp, "metavar": "TIMESTAMP",
+                         "help": "only the reports made at or after TIMESTAMP, YYYY-MM-DDTHH:MM:SS.mmmZ"}))
+def noise(args: argparse.Namespace, cfg: Config) -> int:
+    """The Not a question reports (design §6.10), from the store, which is only read, through a connection that
+    cannot write: each report's item, the page's dedupe key and location as the scanner gave them, and when John made
+    it, oldest first. Print them as one line of JSON with --json, a list of `{"item_id", "dedupe_key", "location",
+    "at"}`, otherwise one line for each, `<at> <item id> <dedupe key> <location>`, `-` for a value the report lacks;
+    and return 0. When the store cannot be read, say why on stderr and return 1."""
+    try:
+        reports = _noise_reports(cfg.store_path, args.since)
+    except sqlite3.Error as err:  # no store yet, or one that cannot be opened or read
+        print(f"cannot read {cfg.store_path}: {_why(err)}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(reports, ensure_ascii=False))
+    else:
+        for report in reports:
+            print(f"{report['at']} {report['item_id']} {report['dedupe_key'] or '-'} {report['location'] or '-'}")
+    return 0
+
+
+def _noise_reports(path: Path, since: float | None) -> list[dict]:
+    """The rows of the store's `noise` table at `path`, those made at or after `since` when it is given, oldest
+    first, ties in the order they were written; a read-only connection, closed once they are read."""
+    with closing(connect_ro(path)) as db:
+        rows = db.execute("SELECT item_id, dedupe_key, location, at FROM noise WHERE ? IS NULL OR at >= ? "
+                          "ORDER BY at, rowid", (since, since)).fetchall()
+    return [{"item_id": item_id, "dedupe_key": dedupe_key, "location": location, "at": ts(at)}
+            for item_id, dedupe_key, location, at in rows]
 
 
 def _why(err: Exception) -> str:

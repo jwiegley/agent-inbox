@@ -1,0 +1,596 @@
+# gateway/tests/test_item_writes.py
+import json
+from agent_inbox.api.app import build_app
+from agent_inbox.model import blank_item
+from agent_inbox.store import put_item, get_item
+from agent_inbox.cli import main
+from tests.helpers import run, client_for, signed, make_ctx, enrol
+
+NOW = 1794090010
+
+def add(ctx, item_id, kind, **kw):
+    item = blank_item(item_id, kind, "page" if kind == "notice" else "menu")
+    item.update(since="2026-11-07T22:08:10.000Z", stream="rest", **kw)
+    item["native"]["dedupe_key"] = "43d7c292c192d038f8dc63e7bc0d86d97d9ae5b7017f7b3c03ab4b9a0a7143ae"
+    item["native"]["location"] = "local/ares-pipeline"
+    return put_item(ctx.db, item, float(NOW), ctx.tag_key)
+
+def post(c, d, path, payload):
+    return signed(c, "POST", path, body=json.dumps(payload).encode(), keyid=d + ".sig", scalar=1, created=NOW)
+
+def test_read_noise_and_return(tmp_path, capsys):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, "qna:000000000001", "poll"); add(ctx, "page:" + "4" * 32, "notice"); add(ctx, "chat:0a1b2c3d-1794000000", "chat")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, "/v1/items/qna:000000000001/read", {"read": True, "reason": "noise", "hold_ms": 0})
+            assert r.status == 202
+            await ctx.holds.tick(NOW)
+            item = get_item(ctx.db, "qna:000000000001")
+            assert (item["state"], item["reason"]["code"]) == ("marked_read", "noise")
+            r = await post(c, d, "/v1/items/chat:0a1b2c3d-1794000000/read", {"read": True, "reason": "read", "hold_ms": 0})
+            assert (await r.json())["error"]["code"] == "use_done"
+            r = await post(c, d, "/v1/items/read", {"ids": ["page:" + "4" * 32, "qna:000000000001"], "hold_ms": 0})
+            assert (await r.json())["error"]["code"] == "notices_only"
+            r = await post(c, d, "/v1/items/read", {"ids": ["page:" + "4" * 32], "hold_ms": 0})
+            assert r.status == 202
+            await ctx.holds.tick(NOW)
+            assert get_item(ctx.db, "page:" + "4" * 32)["state"] == "marked_read"
+    run(go())
+    assert main(["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "noise", "--json"]) == 0
+    (report,) = json.loads(capsys.readouterr().out)
+    assert (report["item_id"], report["location"]) == ("qna:000000000001", "local/ares-pipeline")
+
+def test_reply_and_chat(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    add(ctx, "qna:000000000001", "poll")
+    add(ctx, "stq:nix-steward:nix-4", "poll", asker={"session_id": "5e6f7a8b-1794003600", "title": "nix-steward", "tool": "claude",
+        "host": "hera", "group": "conductor", "conductor": "nix-steward", "steward": "nix-steward", "topic": "nix-config"})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, "/v1/items/qna:000000000001/reply", {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d",
+                           "text": "Use file (2).", "display_digest": "0" * 64, "hold_ms": 3000})
+            assert (r.status, (await r.json())["error"]["code"]) == (422, "not_answerable")
+            r = await post(c, d, "/v1/items/stq:nix-steward:nix-4/chat", {})
+            assert (r.status, await r.json()) == (200, {"chat_id": "chat:5e6f7a8b-1794003600", "created": True})
+            r = await post(c, d, "/v1/items/qna:000000000001/chat", {})
+            assert (await r.json())["error"]["code"] == "chat_unavailable"
+    run(go())
+
+
+# Beyond the brief: Mark read, Not a question and unread as holds, with their returns, undo and restart; what may be
+# marked; a batch of notices as one hold; the records of every call; no typed token spent; Reply's checks; Chat on an
+# item; and the noise command.
+
+import asyncio
+import pytest
+from pathlib import Path
+from agent_inbox.api import writes
+from agent_inbox.clock import ts
+from agent_inbox.engine import Engine
+from agent_inbox.lifecycle import close
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.store import return_at, set_return_at
+from tests.fakes import FakeSources
+from tests.helpers import router_row
+
+TZ = "America/Los_Angeles"
+QNA = "qna:000000000001"
+PAGE = "page:" + "4" * 32
+CHAT = "chat:0a1b2c3d-1794000000"
+STQ = "stq:nix-steward:nix-4"
+STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
+DEDUPE = "43d7c292c192d038f8dc63e7bc0d86d97d9ae5b7017f7b3c03ab4b9a0a7143ae"
+MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+FIX = Path(__file__).parent / "fixtures"
+HOLD_KEYS = ["hold_id", "due_at", "op", "target", "answer_id", "message_id", "replayed"]  # C3.1's 202, in its order
+SIG_KEYS = ("keyid", "signature", "signature_input", "content_digest")
+
+def read(c, d, item_id, read_=True, reason="read", hold_ms=3000):
+    return post(c, d, f"/v1/items/{item_id}/read", {"read": read_, "reason": reason, "hold_ms": hold_ms})
+
+def unread(c, d, item_id, hold_ms=3000):
+    return read(c, d, item_id, False, None, hold_ms)
+
+def reply(c, d, item_id, text, **kw):
+    return post(c, d, f"/v1/items/{item_id}/reply",
+                {"message_id": MESSAGE_ID, "text": text, "display_digest": "0" * 64, "hold_ms": 3000, **kw})
+
+async def refusal(r):
+    return r.status, (await r.json())["error"]["code"]
+
+def records(ctx, op):
+    rows = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
+    return [json.loads(row["body"]) for row in rows]
+
+def noise_rows(ctx):
+    return [tuple(row) for row in ctx.db.execute("SELECT item_id, dedupe_key, location, device_id, at FROM noise")]
+
+def hold_states(ctx):
+    return [row["state"] for row in ctx.db.execute("SELECT state FROM holds ORDER BY rowid")]
+
+def rewrite(ctx, item_id, **changes):
+    return put_item(ctx.db, {**get_item(ctx.db, item_id), **changes}, float(NOW), ctx.tag_key)
+
+async def until(done, timeout=5.0):
+    async with asyncio.timeout(timeout):
+        while not done():
+            await asyncio.sleep(0.01)
+
+# Mark read and Not a question.
+
+def test_mark_read_holds_the_item_out_of_the_stream_then_marks_it_read_with_its_return(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll"); add(ctx, PAGE, "notice")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await read(c, d, QNA)
+            got = await r.json()
+            assert r.status == 202 and list(got) == HOLD_KEYS
+            assert got == {"hold_id": got["hold_id"], "due_at": ts(NOW + 3), "op": "read", "target": QNA,
+                           "answer_id": None, "message_id": None, "replayed": False}
+            held = get_item(ctx.db, QNA)
+            assert (held["state"], held["stream"], held["reason"]) == ("held", None, None)
+            assert await ctx.holds.tick(NOW + 2) == []
+            await ctx.holds.tick(NOW + 3)
+            await read(c, d, PAGE)
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    item, notice = get_item(ctx.db, QNA), get_item(ctx.db, PAGE)
+    marked = {"code": "marked_read", "text": "Marked read", "at": ts(NOW)}
+    assert (item["state"], item["stream"], item["reason"]) == ("marked_read", None, marked)
+    assert return_at(ctx.db, QNA) == NOW + 14400  # a question comes back once, 4 hours on (§4.7)
+    assert notice["state"] == "marked_read" and return_at(ctx.db, PAGE) is None  # a notice never does
+    assert noise_rows(ctx) == [] and hold_states(ctx) == ["applied", "applied"]
+
+def test_a_return_set_already_stands_and_an_item_back_once_comes_back_no_more(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll"); add(ctx, "qna:000000000002", "poll")
+    set_return_at(ctx.db, QNA, NOW + 600.0)  # set by a Mark read before an unread from the history
+    rewrite(ctx, "qna:000000000002", marks={**blank_item(QNA, "poll", "menu")["marks"], "returned": True})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, QNA)
+            await read(c, d, "qna:000000000002")
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    assert return_at(ctx.db, QNA) == NOW + 600.0
+    assert get_item(ctx.db, "qna:000000000002")["state"] == "marked_read"
+    assert return_at(ctx.db, "qna:000000000002") is None
+
+def test_not_a_question_records_the_pages_key_and_place_and_cancels_any_return(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    set_return_at(ctx.db, QNA, NOW + 600.0)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, QNA, reason="noise")
+            assert noise_rows(ctx) == []  # nothing is reported while the hold may still be undone
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    item = get_item(ctx.db, QNA)
+    assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("marked_read", "noise", "Noise")
+    assert return_at(ctx.db, QNA) is None  # Not a question says that nothing waits on John
+    assert noise_rows(ctx) == [(QNA, DEDUPE, "local/ares-pipeline", d, float(NOW))]
+
+def test_an_undone_mark_read_puts_the_item_back_and_reports_nothing(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            hold = await (await read(c, d, QNA, reason="noise")).json()
+            r = await signed(c, "DELETE", f"/v1/holds/{hold['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+            assert r.status == 200
+            assert await ctx.holds.tick(NOW + 3) == []
+            return hold["hold_id"]
+    hold_id = run(go())
+    item = get_item(ctx.db, QNA)
+    assert (item["state"], item["stream"]) == ("open", "rest") and noise_rows(ctx) == []
+    assert return_at(ctx.db, QNA) is None and hold_states(ctx) == ["cancelled"]
+    assert hold_id not in writes._READ_REASONS  # the hold's on_drop let its reason go
+
+def test_a_restart_drops_a_pending_mark_read_and_the_item_is_back(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return (await (await read(c, d, QNA, reason="noise")).json())["hold_id"]
+    hold_id = run(go())
+    assert ctx.holds.drop_pending_at_start(NOW + 1) == 1
+    item = get_item(ctx.db, QNA)
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("open", "rest", "Not sent: gateway restarted")
+    assert run(ctx.holds.tick(NOW + 3)) == [] and noise_rows(ctx) == [] and hold_id not in writes._READ_REASONS
+
+def test_a_read_hold_that_no_read_call_placed_takes_no_effect_and_its_item_is_back(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    rewrite(ctx, QNA, state="held", stream=None)
+    ctx.holds.place(d, "read", QNA, 0, float(NOW))  # off the loop: the next tick applies it, with no reason kept
+    assert [hold["op"] for hold in run(ctx.holds.tick(NOW))] == ["read"]
+    item = get_item(ctx.db, QNA)
+    assert (item["state"], item["stream"], return_at(ctx.db, QNA)) == ("open", "rest", None) and noise_rows(ctx) == []
+
+def test_an_item_that_resolves_during_its_mark_read_keeps_its_own_end(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item.update(seq=0, rev=0, display_digest="", tag="")
+    put_item(ctx.db, item, float(NOW), ctx.tag_key)
+    discord = RouterRow(**router_row(status="recorded", reply="1435990000000000000", choice=2))
+    engine = Engine(ctx, FakeSources(now=NOW + 1, router_rows=[discord], stewards={}))
+    ctx.holds.attach(engine)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, item["id"], reason="noise")
+            await engine.tick()  # answered on Discord inside the hold
+            assert await ctx.holds.tick(NOW + 3) == []
+    run(go())
+    assert get_item(ctx.db, item["id"])["state"] == "answered_on_discord"
+    assert hold_states(ctx) == ["dropped"] and noise_rows(ctx) == []
+
+def test_a_held_or_sending_item_takes_no_read_and_one_that_left_the_stream_none_either(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    answer = {"answer_id": MESSAGE_ID, "by": "app", "device_id": d, "via": None, "path": "screen", "choice": "1",
+              "condition": None, "text": None, "given_at": ts(NOW - 5), "hold_id": None, "due_at": None,
+              "receipt": {"state": "sending", "code": None, "text": "Sending 1", "at": ts(NOW)}, "decision": None}
+    add(ctx, QNA, "poll")
+    rewrite(ctx, QNA, state="sending", stream=None, answer=answer)
+    add(ctx, "qna:000000000002", "poll")
+    add(ctx, "qna:000000000003", "poll")
+    rewrite(ctx, "qna:000000000003", **close(get_item(ctx.db, "qna:000000000003"), "resolved_elsewhere",
+                                             "question_gone", NOW, TZ))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await read(c, d, QNA)
+            got = await r.json()
+            assert (r.status, got["error"]["code"], got["winner"]["by"], got["winner"]["device_id"]) == (
+                409, "already_answered", "app", d)
+            assert await refusal(await unread(c, d, QNA)) == (409, "already_answered")
+            assert (await read(c, d, "qna:000000000002")).status == 202  # now held by its own Mark read
+            assert await refusal(await read(c, d, "qna:000000000002", reason="noise")) == (409, "already_answered")
+            assert await refusal(await read(c, d, "qna:000000000003")) == (409, "already_answered")
+    run(go())
+    assert get_item(ctx.db, QNA)["state"] == "sending" and hold_states(ctx) == ["held"]
+
+@pytest.mark.parametrize("payload,status,code", [
+    ({"read": "yes", "reason": "read", "hold_ms": 0}, 400, "malformed"),
+    ({"read": True, "reason": "noisy", "hold_ms": 0}, 400, "malformed"),
+    ({"read": True, "reason": None, "hold_ms": 0}, 400, "malformed"),
+    ({"read": False, "reason": "read", "hold_ms": 0}, 400, "malformed"),
+    ({"reason": "read", "hold_ms": 0}, 400, "malformed"),
+    ({"read": True, "reason": "read"}, 422, "invalid_hold"),
+    ({"read": True, "reason": "read", "hold_ms": 10001}, 422, "invalid_hold"),
+    ({"read": True, "reason": "read", "hold_ms": True}, 422, "invalid_hold")])
+def test_a_read_body_out_of_c3_3s_shape_is_refused_and_nothing_is_held(tmp_path, payload, status, code):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await post(c, d, f"/v1/items/{QNA}/read", payload)) == (status, code)
+    run(go())
+    assert hold_states(ctx) == [] and get_item(ctx.db, QNA)["state"] == "open"
+
+def test_the_switches_and_the_item_come_before_the_hold(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await read(c, d, "qna:00000000000f")) == (404, "not_found")
+            assert await refusal(await read(c, d, "nothing")) == (404, "not_found")
+            assert await refusal(await unread(c, d, CHAT)) == (404, "not_found")
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await refusal(await read(c, d, QNA)) == (503, "writes_disabled")
+            assert await refusal(await post(c, d, "/v1/items/read", {"ids": [QNA], "hold_ms": 0})) == (
+                503, "writes_disabled")
+    run(go())
+    assert hold_states(ctx) == []
+
+def test_mark_read_takes_no_typed_token(tmp_path):
+    # §13.9: a device's typed operations come 5 at once; Mark read types nothing, so six in a row are all held
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    ids = [f"qna:00000000000{n}" for n in range(1, 7)]
+    for item_id in ids:
+        add(ctx, item_id, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return [(await read(c, d, item_id)).status for item_id in ids]
+    assert run(go()) == [202] * 6
+
+# Unread.
+
+def test_unread_brings_a_marked_read_item_back_once_its_hold_is_over_and_an_undo_leaves_it_read(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, QNA)
+            await ctx.holds.tick(NOW + 3)
+            got = await (await unread(c, d, QNA)).json()
+            assert (got["op"], got["target"]) == ("unread", QNA)
+            assert get_item(ctx.db, QNA)["state"] == "marked_read"  # the hold leaves it as it is, out of the stream
+            r = await signed(c, "DELETE", f"/v1/holds/{got['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+            assert r.status == 200 and get_item(ctx.db, QNA)["state"] == "marked_read"
+            await unread(c, d, QNA)
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    item = get_item(ctx.db, QNA)
+    assert (item["state"], item["stream"], item["reason"], item["marks"]["returned"]) == ("open", "rest", None, False)
+    assert hold_states(ctx) == ["applied", "cancelled", "applied"]
+
+def test_an_item_back_once_keeps_its_mark_through_an_unread_so_it_comes_back_no_more(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    rewrite(ctx, QNA, marks={**get_item(ctx.db, QNA)["marks"], "returned": True})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for call in (read, unread, read):
+                await call(c, d, QNA)
+                await ctx.holds.tick(NOW + 3)
+    run(go())
+    item = get_item(ctx.db, QNA)
+    assert (item["state"], item["marks"]["returned"], return_at(ctx.db, QNA)) == ("marked_read", True, None)
+
+def test_unread_applies_only_to_a_marked_read_item(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    add(ctx, "qna:000000000002", "poll")
+    rewrite(ctx, "qna:000000000002", **close(get_item(ctx.db, "qna:000000000002"), "answered", "answered", NOW, TZ,
+                                             key="1", secs=9))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await unread(c, d, QNA)) == (422, "not_answerable")
+            assert await refusal(await unread(c, d, "qna:000000000002")) == (422, "not_answerable")
+    run(go())
+    assert hold_states(ctx) == []
+
+def test_an_unread_that_finds_its_item_no_longer_marked_read_changes_nothing(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, QNA, hold_ms=0)
+            await until(lambda: get_item(ctx.db, QNA)["state"] == "marked_read")
+            await unread(c, d, QNA)
+            await read(c, d, QNA)  # a Mark read again inside the unread's hold: the item is held by it
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    assert get_item(ctx.db, QNA)["state"] == "marked_read" and hold_states(ctx) == ["applied", "applied", "applied"]
+
+# A batch of notices.
+
+def test_a_batch_of_notices_is_one_hold_and_one_undo(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    pages = ["page:" + str(n) * 32 for n in (4, 5, 6)]
+    for page_id in pages:
+        add(ctx, page_id, "notice")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, "/v1/items/read", {"ids": pages + [pages[0]], "hold_ms": 3000})
+            got = await r.json()
+            assert r.status == 202 and list(got) == HOLD_KEYS
+            assert (got["op"], got["target"], got["answer_id"], got["message_id"]) == (
+                "read-batch", pages[0], None, None)
+            assert [get_item(ctx.db, page_id)["state"] for page_id in pages] == ["held"] * 3
+            r = await signed(c, "DELETE", f"/v1/holds/{got['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+            assert (await r.json())["state"] == "cancelled"
+    run(go())
+    assert [(get_item(ctx.db, page_id)["state"], get_item(ctx.db, page_id)["stream"]) for page_id in pages] == [
+        ("open", "rest")] * 3
+    (targets,) = [json.loads(row["targets"]) for row in ctx.db.execute("SELECT targets FROM holds")]
+    assert targets == pages
+
+def test_a_batch_marks_each_notice_still_held_and_passes_over_one_that_left_its_hold(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    pages = ["page:" + str(n) * 32 for n in (4, 5)]
+    for page_id in pages:
+        add(ctx, page_id, "notice")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, "/v1/items/read", {"ids": pages, "hold_ms": 3000})).status == 202
+            # the second clears inside the hold; the hold's target is the first, so no listener drops the hold
+            rewrite(ctx, pages[1], **close(get_item(ctx.db, pages[1]), "cleared", "cleared", NOW, TZ, variant=1))
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    first, second = (get_item(ctx.db, page_id) for page_id in pages)
+    assert (first["state"], first["reason"]["text"], return_at(ctx.db, pages[0])) == (
+        "marked_read", "Marked read", None)
+    assert (second["state"], second["reason"]["code"]) == ("cleared", "cleared") and noise_rows(ctx) == []
+
+@pytest.mark.parametrize("payload,status,code", [
+    ({"ids": [], "hold_ms": 0}, 400, "malformed"),
+    ({"ids": ["page:" + "4" * 32] * 201, "hold_ms": 0}, 400, "malformed"),
+    ({"ids": "page:" + "4" * 32, "hold_ms": 0}, 400, "malformed"),
+    ({"ids": [7], "hold_ms": 0}, 400, "malformed"),
+    ({"ids": ["page:" + "4" * 32]}, 422, "invalid_hold"),
+    ({"ids": ["page:" + "4" * 32, "page:" + "7" * 32], "hold_ms": 0}, 404, "not_found"),
+    ({"ids": ["page:" + "4" * 32, "oops"], "hold_ms": 0}, 404, "not_found"),
+    ({"ids": ["page:" + "4" * 32, CHAT], "hold_ms": 0}, 422, "notices_only"),
+    ({"ids": ["page:" + "4" * 32, "page:" + "5" * 32], "hold_ms": 0}, 409, "already_answered"),
+    ({"ids": ["page:" + "4" * 32, "page:" + "6" * 32], "hold_ms": 0}, 409, "already_answered")])
+def test_a_batch_that_cannot_mark_every_notice_marks_none(tmp_path, payload, status, code):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, "page:" + "4" * 32, "notice"); add(ctx, CHAT, "chat")
+    add(ctx, "page:" + "5" * 32, "notice")
+    rewrite(ctx, "page:" + "5" * 32, state="held", stream=None)
+    add(ctx, "page:" + "6" * 32, "notice")
+    rewrite(ctx, "page:" + "6" * 32, **close(get_item(ctx.db, "page:" + "6" * 32), "cleared", "cleared", NOW, TZ))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await post(c, d, "/v1/items/read", payload)) == (status, code)
+    run(go())
+    assert hold_states(ctx) == [] and get_item(ctx.db, "page:" + "4" * 32)["state"] == "open"
+
+def test_a_batch_takes_notices_marked_read_already(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, PAGE, "notice")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, PAGE)
+            await ctx.holds.tick(NOW + 3)
+            assert (await post(c, d, "/v1/items/read", {"ids": [PAGE], "hold_ms": 3000})).status == 202
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    assert get_item(ctx.db, PAGE)["state"] == "marked_read" and hold_states(ctx) == ["applied", "applied"]
+
+# The records.
+
+def test_each_read_and_each_refusal_is_recorded_with_the_requests_signature(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll"); add(ctx, PAGE, "notice"); add(ctx, CHAT, "chat")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, QNA, reason="noise")
+            await read(c, d, CHAT)
+            await unread(c, d, PAGE)
+            r = await signed(c, "POST", f"/v1/items/{QNA}/read", body=b"{", keyid=d + ".sig", scalar=1, created=NOW)
+            assert await refusal(r) == (400, "malformed")
+            await post(c, d, "/v1/items/read", {"ids": [PAGE], "hold_ms": 3000})
+            await post(c, d, "/v1/items/read", {"ids": [CHAT], "hold_ms": 3000})
+    run(go())
+    reads, unreads, batches = records(ctx, "read"), records(ctx, "unread"), records(ctx, "read-batch")
+    assert [(r["verdict"], r.get("code"), r["target"], r["reason"]) for r in reads] == [
+        ("accepted", None, QNA, "noise"), ("refused", "use_done", CHAT, "read"), ("refused", "malformed", QNA, None)]
+    assert [(r["verdict"], r.get("code"), r["target"], r["reason"]) for r in unreads] == [
+        ("refused", "not_answerable", PAGE, None)]
+    assert [(r["verdict"], r.get("code"), r["target"], r["targets"]) for r in batches] == [
+        ("accepted", None, PAGE, [PAGE]), ("refused", "notices_only", CHAT, [CHAT])]
+    assert all(r["device_id"] == d and r["keyid"] == d + ".sig" and all(r[key] for key in SIG_KEYS)
+               for r in reads + unreads + batches)
+    (place,) = [r for r in records(ctx, "hold-place") if r["hold_op"] == "read"]
+    assert place["keyid"] == d + ".sig"
+
+# Reply.
+
+@pytest.mark.parametrize("text", ["nix-4 a", "Thanks.\nnix-4 B only if CI passes", "digest", "rate D-3 noise",
+                                  "nix-4​ more"])
+def test_a_reply_with_a_line_in_the_stewards_answer_grammar_is_use_the_answer_bar(tmp_path, text):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    add(ctx, QNA, "poll"); add(ctx, STQ, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return [await refusal(await reply(c, d, item_id, text)) for item_id in (STQ, QNA)]
+    assert run(go()) == [(422, "use_answer_bar")] * 2
+    assert hold_states(ctx) == []
+
+@pytest.mark.parametrize("kw,status,code", [
+    ({"message_id": MESSAGE_ID.upper()}, 400, "malformed"),
+    ({"message_id": None}, 400, "malformed"),
+    ({"text": 7}, 400, "malformed"),
+    ({"display_digest": "x" * 64}, 400, "malformed"),
+    ({"hold_ms": 10001}, 422, "invalid_hold"),
+    ({"text": " \n\t"}, 422, "empty_text"),
+    ({"text": "x" * 4001}, 422, "text_too_long"),
+    ({"text": "\t" * 16001}, 422, "text_too_long"),  # past four times the limit as typed: refused before sanitizing
+    ({"text": "x" * 70000}, 413, "too_large"),  # past the 64 KiB of a body from the app, before authentication
+    ({"text": "pause"}, 422, "not_answerable"),  # a control is no answer, and a reply has no text path yet
+    ({"text": "x" * 4000}, 422, "not_answerable")])
+def test_reply_refusals(tmp_path, kw, status, code):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    text, rest = kw.get("text", "Use file (2)."), {key: value for key, value in kw.items() if key != "text"}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await reply(c, d, QNA, text, **rest)) == (status, code)
+    run(go())
+
+def test_a_reply_to_an_item_held_or_decided_names_the_winner_and_the_switches_come_first(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll"); add(ctx, "qna:000000000002", "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await reply(c, d, "qna:00000000000f", "Use file (2).")) == (404, "not_found")
+            await read(c, d, QNA)
+            assert await refusal(await reply(c, d, QNA, "Use file (2).")) == (409, "already_answered")
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await refusal(await reply(c, d, "qna:000000000002", "Use file (2).")) == (503, "writes_disabled")
+    run(go())
+    got = records(ctx, "reply")
+    assert [(r["verdict"], r["code"], r["target"], r["message_id"]) for r in got] == [
+        ("refused", "not_found", "qna:00000000000f", MESSAGE_ID), ("refused", "already_answered", QNA, MESSAGE_ID),
+        ("refused", "writes_disabled", "qna:000000000002", MESSAGE_ID)]
+    assert all(r["device_id"] == d and r["keyid"] == d + ".sig" for r in got)
+
+# Chat on an item.
+
+def test_a_steward_questions_chat_is_its_stewards_conductor_chat_made_once(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    add(ctx, STQ, "poll")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first = await (await post(c, d, f"/v1/items/{STQ}/chat", {})).json()
+            second = await (await post(c, d, f"/v1/items/{STQ}/chat", {})).json()
+            return first, second
+    assert run(go()) == ({"chat_id": STEWARD_CHAT, "created": True}, {"chat_id": STEWARD_CHAT, "created": False})
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["kind"], chat["source"], chat["chat"]["route"], chat["chat"]["turn"]) == (
+        "chat", "conductor", "conductor", "john")
+    assert (chat["state"], chat["stream"], chat["since"], chat["positron"]) == ("open", "rest", ts(NOW), False)
+    assert (chat["asker"]["title"], chat["asker"]["steward"], chat["asker"]["topic"]) == (
+        "nix-steward", "nix-steward", "nix-config")
+    assert [(r["verdict"], r["target"], r["chat_id"], r["created"]) for r in records(ctx, "chat")] == [
+        ("accepted", STQ, STEWARD_CHAT, True), ("accepted", STQ, STEWARD_CHAT, False)]
+
+def test_an_item_whose_session_has_a_discussion_chat_opens_that_chat(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    chat = blank_item(CHAT, "chat", "discussion")
+    chat.update(since="2026-11-07T22:08:10.000Z", stream="rest")
+    chat["chat"] = {"session_id": "0a1b2c3d-1794000000", "route": "pane", "binding": None, "turn": "john",
+                    "parked": False, "live_line": None, "quick_replies": [], "last_agent_at": None}
+    put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    add(ctx, QNA, "poll", asker={**blank_item(QNA, "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, f"/v1/items/{QNA}/chat", {})
+            return r.status, await r.json()
+    assert run(go()) == (200, {"chat_id": CHAT, "created": False})
+
+def test_a_conductor_chat_is_no_discussion_chat_for_another_item_of_its_session(tmp_path):
+    # C3.3: only a steward question opens its steward's chat; a notice from the steward's own session opens none
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    add(ctx, STQ, "poll")
+    add(ctx, PAGE, "notice", asker={**blank_item(PAGE, "notice", "page")["asker"], "session_id": "5e6f7a8b-1794003600"})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await (await post(c, d, f"/v1/items/{STQ}/chat", {})).json())["created"] is True
+            return await refusal(await post(c, d, f"/v1/items/{PAGE}/chat", {}))
+    assert run(go()) == (422, "chat_unavailable")
+
+def test_chat_on_an_item_with_no_chat_to_open_is_unavailable(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)  # no catalog: no steward's session is known
+    add(ctx, STQ, "poll"); add(ctx, PAGE, "notice", asker={**blank_item(PAGE, "notice", "page")["asker"],
+                                                           "session_id": "0a1b2c3d-1794000000"})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return [await refusal(await post(c, d, f"/v1/items/{item_id}/chat", {}))
+                    for item_id in (STQ, PAGE, "qna:00000000000f")] + [
+                await refusal(await signed(c, "POST", f"/v1/items/{STQ}/chat", body=b"[]", keyid=d + ".sig", scalar=1,
+                                           created=NOW))]
+    assert run(go()) == [(422, "chat_unavailable"), (422, "chat_unavailable"), (404, "not_found"), (400, "malformed")]
+    assert get_item(ctx.db, STEWARD_CHAT) is None
+    assert [r["code"] for r in records(ctx, "chat")] == ["chat_unavailable", "chat_unavailable", "not_found",
+                                                         "malformed"]
+
+# The noise command.
+
+def test_the_noise_command_lists_the_reports_in_time_order_since_a_time(tmp_path, capsys):
+    ctx = make_ctx(tmp_path)
+    ctx.db.executemany("INSERT INTO noise VALUES (?, ?, ?, ?, ?)", [
+        (PAGE, DEDUPE, "local/ares-pipeline", "aaaaaaaaaaaa", float(NOW + 60)),
+        (QNA, None, None, "aaaaaaaaaaaa", float(NOW))])
+    state = ["--env", "prod", "--state-dir", str(tmp_path)]
+    assert main([*state, "noise", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"item_id": QNA, "dedupe_key": None, "location": None, "at": ts(NOW)},
+        {"item_id": PAGE, "dedupe_key": DEDUPE, "location": "local/ares-pipeline", "at": ts(NOW + 60)}]
+    assert main([*state, "noise", "--json", "--since", ts(NOW + 60)]) == 0
+    assert [report["item_id"] for report in json.loads(capsys.readouterr().out)] == [PAGE]
+    assert main([*state, "noise"]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{ts(NOW)} {QNA} - -",
+                                                    f"{ts(NOW + 60)} {PAGE} {DEDUPE} local/ares-pipeline"]
+    with pytest.raises(SystemExit) as e:
+        main([*state, "noise", "--since", "yesterday"])
+    assert e.value.code == 2 and "--since: not a timestamp" in capsys.readouterr().err
+
+def test_the_noise_command_reads_only_and_makes_no_store(tmp_path, capsys):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    assert main(["--env", "prod", "--state-dir", str(tmp_path), "noise", "--json"]) == 1
+    assert "cannot read" in capsys.readouterr().err and not (tmp_path / "inbox.sqlite3").exists()

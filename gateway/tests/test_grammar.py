@@ -1,0 +1,116 @@
+# gateway/tests/test_grammar.py
+import pytest
+from agent_inbox.grammar import check_steward_text
+from agent_inbox.vocab import GatewayError
+
+def refusal(text, confirm=None):
+    with pytest.raises(GatewayError) as e:
+        check_steward_text(text, confirm, steward="nix-steward", topic="nix-config", tz="America/Los_Angeles")
+    return e.value.code, e.value.args_
+
+@pytest.mark.parametrize("text", ["nix-4 a", "nix-4 B only if CI passes", "nix-4 more", "nix-4 drop", "digest",
+                                  "rate nix-4 useful", "rate D-3 noise", "Sounds good.\nnix-4 a"])
+def test_answer_grammar_on_any_line(text):
+    assert refusal(text)[0] == "use_answer_bar"
+
+@pytest.mark.parametrize("text,control,effect", [("pause", "pause", "pause nix-steward: it stops nudging and offering"),
+    ("drop pi", "drop", "drop pi from the topic and orphan its items"), ("D-3 undo", "undo", "undo decision D-3"),
+    ("Thanks.\nclose", "close", "close the topic +nix-config")])
+def test_controls_need_confirmation(text, control, effect):
+    assert refusal(text) == ("confirm_control", {"control": control, "effect": effect})
+    check_steward_text(text, control, steward="nix-steward", topic="nix-config", tz="America/Los_Angeles")
+
+def test_instructions_pass():
+    check_steward_text("Thanks, that helps. Keep the ledger short.", None, steward="nix-steward", topic="nix-config",
+                       tz="America/Los_Angeles")
+
+
+# Beyond the brief: C8.6's patterns verbatim and the nine controls, how a line's first word is read, every line of a
+# text as it would be typed, the answer grammar before the controls, each control's effect line, and the refusal's line.
+
+import re
+from pathlib import Path
+from agent_inbox.grammar import ANSWER_PATTERNS, CONTROLS, control_of, in_answer_grammar
+from agent_inbox.vocab import CONTROL_EFFECTS, error_body
+
+TZ = "America/Los_Angeles"
+CONTRACTS = Path(__file__).parents[2] / "docs" / "superpowers" / "specs" / "2026-11-07-agent-inbox-contracts.md"
+
+def passes(text, confirm=None, topic="nix-config"):
+    check_steward_text(text, confirm, steward="nix-steward", topic=topic, tz=TZ)
+    return True
+
+def test_the_answer_patterns_are_c8_6s_three_verbatim_and_ignore_case():
+    section = CONTRACTS.read_text().split("### 8.6")[1].split("### 8.7")[0]
+    assert [pattern.pattern for pattern in ANSWER_PATTERNS] == re.findall(r"`(\^.*?\$)`", section)
+    assert len(ANSWER_PATTERNS) == 3 and all(pattern.flags & re.IGNORECASE for pattern in ANSWER_PATTERNS)
+
+def test_the_controls_are_the_nine_whose_effects_c11_6_prints():
+    assert CONTROLS == ("channel", "purpose", "members", "add", "drop", "pause", "resume", "close", "undo")
+    assert sorted(CONTROLS) == sorted(CONTROL_EFFECTS)
+
+@pytest.mark.parametrize("line,found", [
+    ("drop pi", ("drop", {"name": "pi"})),
+    ("  DROP   pi   and nix  ", ("drop", {"name": "pi and nix"})),  # the rest of the line names whom it drops
+    ("D-3 undo", ("undo", {"n": "3"})),
+    ("d-12 UNDO please", ("undo", {"n": "12"})),
+    ("pause", ("pause", {})), ("Pause.", ("pause", {})), ("resume now", ("resume", {})),
+    ("close the topic", ("close", {})), ("channel nix-config", ("channel", {})),
+    ("purpose keep it pinned", ("purpose", {})),
+    ("members pi nix", ("members", {})), ("Add pi to the topic", ("add", {})),
+    ("nix-4 drop", None),  # an answer, not a control
+    ("drop", None), ("drop.", None),  # `drop` needs a name after it
+    ("D-3", None), ("D-3 undone", None), ("D-3 is wrong", None), ("undo D-3", None),
+    ("pauses", None), ("close-up the PR", None), ("closed it", None), ("Please close it", None), ("", None),
+    ("> pause", None),  # a line's first word is its first characters', as C8.6's answer patterns anchor there
+])
+def test_control_of_reads_a_lines_first_word(line, found):
+    assert control_of(line) == found
+
+@pytest.mark.parametrize("text", ["nix-4 a\r\nThanks", "Thanks\rnix-4 a", "Thanks nix-4 a", "Thanks digest",
+                                  "nix-4​ a", " nix-4 a ", "NIX-4 A", "rate nix-4 NOISE"])
+def test_every_line_of_the_text_as_it_would_be_typed_is_checked(text):
+    # CR and CRLF are LF once sanitized (C0.4), U+2028 and U+2029 end a line too, and the invisible characters that
+    # the sanitizer removes split no line of the grammar in two.
+    assert in_answer_grammar(text) and refusal(text)[0] == "use_answer_bar"
+
+@pytest.mark.parametrize("text", ["nix-4 ab", "nix-4", "digest please", "rate nix-4", "rate nix-4 good", "nix 4 a",
+                                  "**nix-4 a**", "I chose nix-4 a"])
+def test_text_outside_the_answer_grammar_is_no_answer(text):
+    assert not in_answer_grammar(text) and passes(text)
+
+def test_the_answer_grammar_is_refused_before_any_control_and_no_confirmation_lets_it_through():
+    assert refusal("close\nnix-4 a") == ("use_answer_bar", {})
+    assert refusal("close\nnix-4 a", "close") == ("use_answer_bar", {})
+
+def test_each_control_of_the_text_needs_its_own_confirmation():
+    pause = {"control": "pause", "effect": "pause nix-steward: it stops nudging and offering"}
+    assert refusal("Thanks.\n\npause\nresume") == ("confirm_control", pause)
+    assert refusal("Thanks.\n\npause\nresume", "pause") == ("confirm_control", {"control": "resume",
+                                                                                  "effect": "resume nix-steward"})
+    assert refusal("Thanks.\n\npause\nresume", "resume")[1]["control"] == "pause"
+    assert passes("pause\nPause, please", "pause")  # one control twice takes one confirmation
+    assert refusal("pause", "undo")[1]["control"] == "pause"  # a confirmation names the control it confirms
+
+@pytest.mark.parametrize("text,effect", [
+    ("purpose keep every host pinned", "change the topic's purpose"), ("members pi", "add members to the topic"),
+    ("add pi", "add members to the topic"), ("channel nix", "change the steward's channel"),
+    ("resume", "resume nix-steward")])
+def test_each_controls_effect_is_its_line_of_c11_6(text, effect):
+    assert refusal(text)[1]["effect"] == effect
+
+def test_a_topic_not_known_leaves_its_name_out_of_closes_effect():
+    with pytest.raises(GatewayError) as e:
+        check_steward_text("close", None, steward="nix-steward", topic=None, tz=TZ)
+    assert e.value.args_ == {"control": "close", "effect": "close the topic"}
+    assert passes("close", "close", topic=None)
+
+def test_the_name_a_drop_shows_is_the_sanitizers_output():
+    secret = "sk-ant-" + "a" * 30
+    effect = refusal(f"drop pi​ {secret}")[1]["effect"]
+    assert secret not in effect and effect.startswith("drop pi ") and "​" not in effect
+
+def test_the_refusals_line_is_c11_1s_with_the_effect():
+    status, body = error_body(GatewayError("confirm_control", **refusal("D-3 undo")[1]), TZ)
+    assert (status, body["error"]["reason"]) == (422, "Confirm: undo decision D-3.")
+    assert error_body(GatewayError(refusal("digest")[0]), TZ)[1]["error"]["reason"] == "Use the answer bar."

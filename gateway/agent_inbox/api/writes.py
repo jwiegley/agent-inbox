@@ -25,11 +25,25 @@ is held and then sent nothing.
 request's signature and names its verdict: `Holds.cancel` writes the accepted one in the cancel's transaction, and a
 refusal is recorded under the same op, `hold-cancel`, with its code (`api.app._refusal_recorded`, the coordinator's
 ruling on Task 12).
+
+Mark read, Not a question and a batch of notices read (`POST /v1/items/{item_id}/read`, `POST /v1/items/read`; C3.3,
+§6.10, §8.3) are holds like any other write (§6.6), typed into no session, so they take no typed-operation token
+(§13.9) and no path's pause, only the kill switch and the breaker, which refuse every write (§13.10). While a Mark read
+is held its item is `held`, out of the stream with the undo strip; when the hold falls due its applier marks the item
+read (`lifecycle.mark_read`), keeps the return the store holds for it (`store.return_at`, `store.set_return_at`), and
+for Not a question writes the noise report the director reads (`agent-inbox noise`). An unread from the history leaves
+its item marked read while held, so that an undo leaves it there, and its applier brings it back. A reply
+(`POST /v1/items/{item_id}/reply`) has no text path in slice 1, so every one is refused: `use_answer_bar` when a line of
+its text is in a steward's answer grammar (`grammar`), else `not_answerable`. Chat on an item
+(`POST /v1/items/{item_id}/chat`) is no hold, since it types nothing in slice 1: a steward question opens its steward's
+conductor chat, made when absent, and an item whose session has a discussion chat opens that chat. Every one of these
+calls is recorded under its op, accepted or refused, with the request's signature.
 """
 import copy
 import json
 import re
 import sqlite3
+from typing import NoReturn
 
 from aiohttp import web
 
@@ -44,22 +58,28 @@ from agent_inbox.context import Context
 # off the event loop (`_read`), and withdrawal's reading of a steward's files (`_steward_outcome`), which says whether
 # a question is still open and who decided it.
 from agent_inbox.executors.router import _read, row_winner, send_router_answer
+from agent_inbox.grammar import in_answer_grammar
 from agent_inbox.holds import HOLD_MS_MOST
-from agent_inbox.lifecycle import reopen, stream_of
+from agent_inbox.lifecycle import mark_read, reopen, stream_of
 from agent_inbox.logrule import log_event
+from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import outbound
+from agent_inbox.shape.chats import shape_conductor_chat
 from agent_inbox.shape.steward import GATE_LINE
-from agent_inbox.store import get_item, put_item, txn
+from agent_inbox.store import get_item, items_by_ids, put_item, return_at, set_return_at, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, GatewayError, line
 from agent_inbox.withdrawal import OPEN_ROWS, _steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
 CONDITION_MOST = 300  # C3.3: a steward's condition is one line of at most 300 characters
+READ_REASONS = ("read", "noise")  # C3.3: Mark read, and Not a question (§6.10)
+READ_BATCH_MOST = 200  # C3.3: the most notices that one batch marks read
 _ANSWERABLE = ("poll", "yesno")  # C3.3: the kinds that the answer call answers
 _DIGEST = re.compile(r"[0-9a-f]{64}")  # C5.1's display digest
+_IN_FLIGHT = ("held", "sending")  # an item whose hold or send is its pending answer: no other write takes it
 # C1.4's states in which an answer the item holds is under way, or has decided it: that answer is the winner.
 _OWN_ANSWER = ("held", "sending", "answered", "awaiting_confirmation", "uncertain")
 # C1.4's states of an item that another than its own answer decided, whom its source names: a card's router row, or a
@@ -89,8 +109,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         replay's included, or the first refusal of §12.7's checks 3 to 8 (`_answer`). Each is recorded as `answer`,
         with the device, the answer id, the item and the path, each where the request names one in its form."""
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
-        target = item_id if ids.ITEM_ID.fullmatch(item_id) else None  # any other text names no item, and is no record's
-        named = {"device_id": device_id, "answer_id": None, "target": target, "path": None}
+        named = {"device_id": device_id, "answer_id": None, "target": _named_item(item_id), "path": None}
         with _refusal_recorded(ctx, request, "answer", **named):
             body = json_body(request)
         answer_id, path = body.get("answer_id"), body.get("path")  # each named only in its form, as `target` is
@@ -111,7 +130,87 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             body = ctx.holds.cancel(hold_id, device_id, ctx.clock.now(), request_sig=request_sig(request))
         return json_response(body)
 
-    return [web.post("/v1/items/{item_id}/answer", answer), web.delete("/v1/holds/{hold_id}", cancel)]
+    async def read(request: web.Request) -> web.Response:
+        """C3.3: Mark read, Not a question (`reason` `noise`) or, with `read` false, unread from the history, held for
+        `hold_ms`: 202 with C3.1's body, or the first refusal of `_mark`. Each is recorded as `read`, or as `unread`
+        for a body whose `read` is false, with the device, the item and the reason, each where the request names
+        one."""
+        device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
+        named = {"device_id": device_id, "target": _named_item(item_id), "reason": None}
+        with _refusal_recorded(ctx, request, "read", **named):
+            body = json_body(request)
+        op = "unread" if body.get("read") is False else "read"
+        reason = body.get("reason")
+        named["reason"] = reason if reason in READ_REASONS else None
+        with _refusal_recorded(ctx, request, op, **named):
+            accepted = _mark(ctx, request, device_id, item_id, body)
+        return json_response(accepted, 202)
+
+    async def read_batch(request: web.Request) -> web.Response:
+        """C3.3: notices marked read together, one hold and one undo (UX-11): 202 with C3.1's body, its target the
+        first of them, or the first refusal of `_mark_batch`. Each is recorded as `read-batch`, with the device and the
+        ids, where the request names them in their form."""
+        device_id = request[DEVICE]["device_id"]
+        named = {"device_id": device_id, "target": None, "targets": None}
+        with _refusal_recorded(ctx, request, "read-batch", **named):
+            body = json_body(request)
+        given = body.get("ids")
+        if (isinstance(given, list) and 1 <= len(given) <= READ_BATCH_MOST
+                and all(isinstance(each, str) and ids.ITEM_ID.fullmatch(each) for each in given)):
+            targets = list(dict.fromkeys(given))
+            named.update(target=targets[0], targets=targets)
+        with _refusal_recorded(ctx, request, "read-batch", **named):
+            accepted = _mark_batch(ctx, request, device_id, body)
+        return json_response(accepted, 202)
+
+    async def reply(request: web.Request) -> NoReturn:
+        """C3.3: John's free text as his answer to the item, which no item takes in slice 1: every reply is refused
+        (`_reply`). Each refusal is recorded as `reply`, with the device, the message id and the item, each where the
+        request names one in its form."""
+        device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
+        named = {"device_id": device_id, "message_id": None, "target": _named_item(item_id)}
+        with _refusal_recorded(ctx, request, "reply", **named):
+            body = json_body(request)
+        message_id = body.get("message_id")
+        named["message_id"] = message_id if isinstance(message_id, str) and ids.UUID4.fullmatch(message_id) else None
+        with _refusal_recorded(ctx, request, "reply", **named):
+            await _reply(ctx, item_id, body)
+
+    async def chat(request: web.Request) -> web.Response:
+        """C3.3: the chat that the item opens, 200 with `{"chat_id", "created"}`, or the first refusal of
+        `_open_chat`. It takes `{}`, types nothing and is not held in slice 1. Each is recorded as `chat`, with the
+        device and the item, where the request names it in its form."""
+        device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
+        with _refusal_recorded(ctx, request, "chat", device_id=device_id, target=_named_item(item_id)):
+            json_body(request)
+            opened = await _open_chat(ctx, request, device_id, item_id)
+        return json_response(opened)
+
+    return [web.post("/v1/items/{item_id}/answer", answer), web.delete("/v1/holds/{hold_id}", cancel),
+            web.post("/v1/items/{item_id}/read", read), web.post("/v1/items/read", read_batch),
+            web.post("/v1/items/{item_id}/reply", reply), web.post("/v1/items/{item_id}/chat", chat)]
+
+
+def _named_item(item_id: str) -> str | None:
+    """`item_id` for a record to name, when it has C0.5's form; any other text names no item, and is no record's."""
+    return item_id if ids.ITEM_ID.fullmatch(item_id) else None
+
+
+def _hold_ms(body: dict) -> int:
+    """C3.1's `hold_ms` of a held write: an integer from 0 to 10,000, else `invalid_hold`. A body that lacks it is
+    refused so too, since a key the body lacks reads as null (CC-3)."""
+    hold_ms = body.get("hold_ms")
+    if isinstance(hold_ms, bool) or not isinstance(hold_ms, int) or not 0 <= hold_ms <= HOLD_MS_MOST:
+        raise GatewayError("invalid_hold")
+    return hold_ms
+
+
+def _hold_body(hold_id: str, due_at: str | None, op: str, target: str, *, answer_id: str | None = None,
+               replayed: bool = False) -> dict:
+    """C3.1's 202 body of a held write, every key in its order: a write that is no answer and no message carries
+    neither id."""
+    return {"hold_id": hold_id, "due_at": due_at, "op": op, "target": target, "answer_id": answer_id,
+            "message_id": None, "replayed": replayed}
 
 
 async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
@@ -147,11 +246,8 @@ def _given(body: dict) -> dict:
             and _DIGEST.fullmatch(digest) and is_timestamp(given_at) and isinstance(outbox, bool)
             and path in ANSWER_PATHS):
         raise GatewayError("malformed")
-    hold_ms = body.get("hold_ms")
-    if isinstance(hold_ms, bool) or not isinstance(hold_ms, int) or not 0 <= hold_ms <= HOLD_MS_MOST:
-        raise GatewayError("invalid_hold")
     return {"answer_id": answer_id, "choice": choice, "condition": condition, "display_digest": digest,
-            "given_at": given_at, "hold_ms": hold_ms, "outbox": outbox, "path": path}
+            "given_at": given_at, "hold_ms": _hold_ms(body), "outbox": outbox, "path": path}
 
 
 async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, StewardFiles | None]:
@@ -222,8 +318,7 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     or protected item refuses `swipe` (`risky_path`) and an answer from the outbox (`risky_outbox`)."""
     if item is None:
         raise GatewayError("not_found")
-    if row is not None and row.id != item["native"]["router_id"]:
-        row = None  # read for another step, of a form that has moved on since
+    row = _row_of(item, row)
     if _taken(item, row, files, now):
         raise _already_answered(item, row, files, now)
     if item["kind"] not in _ANSWERABLE:
@@ -255,6 +350,12 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
         if given["outbox"]:
             raise GatewayError("risky_outbox")
     return condition
+
+
+def _row_of(item: dict, row: RouterRow | None) -> RouterRow | None:
+    """`row`, the router row `_evidence` read, while it is still the item's current row; None for one read for
+    another step, of a form that has moved on since."""
+    return row if row is None or row.id == item["native"]["router_id"] else None
 
 
 def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: float) -> bool:
@@ -331,8 +432,7 @@ def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, give
 def _accepted(hold_id: str, due_at: str | None, target: str, answer_id: str, receipt: dict, *,
               replayed: bool) -> dict:
     """C3.1's 202 body of an answer, every key in its order, with the answer's receipt (C3.3)."""
-    return {"hold_id": hold_id, "due_at": due_at, "op": "answer", "target": target, "answer_id": answer_id,
-            "message_id": None, "replayed": replayed, "receipt": receipt}
+    return {**_hold_body(hold_id, due_at, "answer", target, answer_id=answer_id, replayed=replayed), "receipt": receipt}
 
 
 def _held_receipt(item: dict, key: str, now: float, tz: str) -> dict:
@@ -423,9 +523,281 @@ def _not_sent(ctx: Context, item: dict | None, device_id: str, answer_id: str, n
     record_receipt(ctx.db, device_id, answer_id, receipt)
 
 
+# Mark read, Not a question and unread (C3.3, §4.7, §6.10).
+
+# The reason of each Mark read still held, by its hold's id: `read`, or `noise` for Not a question. No column of the
+# hold carries it, and none needs to: it is kept in memory, since no hold outlives the gateway's process, a restart
+# dropping every hold still pending (C3.1) and an applied one never being applied again. The applier takes it; the
+# hold's `on_drop` hook lets it go when the hold ends without taking effect.
+_READ_REASONS: dict[str, str] = {}
+
+
+def _mark(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
+    """The checks of a Mark read, a Not a question or an unread of `item_id`, in their order, and its acceptance: the
+    body's shape (`_read_given`); the kill switch and the breaker, which refuse every write (§13.10), but no path's
+    pause nor a host's reach, since it types into no session; and the item (`_markable`). Accepted, in one
+    transaction: its hold, op `read` or `unread`, due `hold_ms` from now; for a read, the item `held`, out of the
+    stream while the undo strip shows (C1.4); and the record, with the request's signature. It takes no
+    typed-operation token (§13.9). C3.1's 202 body."""
+    read, reason, hold_ms = _read_given(body)
+    now = ctx.clock.now()
+    ctx.switches.check_writes(now)
+    item = get_item(ctx.db, item_id)
+    _markable(item, read, now)
+    op, sig = "read" if read else "unread", request_sig(request)
+    with txn(ctx.db):
+        hold = ctx.holds.place(device_id, op, item_id, hold_ms, now, request_sig=sig)
+        if read:
+            put_item(ctx.db, _held_by_write(item), now, ctx.tag_key)
+        append_audit(ctx.db, audit_body(op, now, request_sig=sig, device_id=device_id, target=item_id, reason=reason,
+                                        verdict="accepted"), now)
+    if read:  # before the call yields, so that a hold of 0, which takes effect only then, finds it
+        _READ_REASONS[hold["hold_id"]] = reason
+    ctx.bus.notify()
+    return _hold_body(hold["hold_id"], hold["due_at"], op, item_id)
+
+
+def _read_given(body: dict) -> tuple[bool, str | None, int]:
+    """C3.3's body of a read: `read` true with `reason` `read` or `noise`, or `read` false with `reason` null, else
+    `malformed`; then `hold_ms` (`_hold_ms`)."""
+    read, reason = body.get("read"), body.get("reason")
+    if not (read is True and reason in READ_REASONS or read is False and reason is None):
+        raise GatewayError("malformed")
+    return read, reason, _hold_ms(body)
+
+
+def _markable(item: dict | None, read: bool, now: float) -> None:
+    """Whether `item` may be marked read, or with `read` false unread, refused in this order: `not_found`; a chat,
+    which leaves the stream only by Done for now, `use_done`; an item held or being sent, whose hold or send is its
+    pending answer, `already_answered` with the winner, as an answer to it would be (the coordinator's ruling on Task
+    29); for an unread, an item not marked read, `not_answerable` (C3.3); and for a Mark read, an item neither in the
+    unread stream nor marked read already, which has left it on an answer or on its own evidence, `already_answered`
+    too. An item marked read already may be marked again, so that Not a question can be told from the history, and
+    cancel the return that Mark read set."""
+    if item is None:
+        raise GatewayError("not_found")
+    if item["id"].startswith("chat:"):
+        raise GatewayError("use_done")
+    if item["state"] in _IN_FLIGHT:
+        raise _already_answered(item, None, None, now)
+    if not read:
+        if item["state"] != "marked_read":
+            raise GatewayError("not_answerable")
+    elif item["stream"] is None and item["state"] != "marked_read":
+        raise _already_answered(item, None, None, now)
+
+
+def _held_by_write(item: dict) -> dict:
+    """`item` held by a write that is no answer, a Mark read, as a copy (C1.4): out of the stream while the undo strip
+    shows, with no reason, since it has not left, its answer and its marks as they were."""
+    out = copy.deepcopy(item)
+    out.update(state="held", reason=None)
+    out["stream"] = stream_of(out)
+    return out
+
+
+def _mark_batch(ctx: Context, request: web.Request, device_id: str, body: dict) -> dict:
+    """The checks of a batch of notices marked read, in their order, and its acceptance: the body's shape
+    (`_batch_given`); the kill switch and the breaker; then the notices, the whole call refused by the first of these
+    that one of them fails: an id that names no stored item, `not_found`; an item that is no notice, `notices_only`
+    (C3.3, UX-11); and one that cannot be marked read (`_markable`). Accepted, in one transaction: one hold, op
+    `read-batch`, its target the first notice, which the engine's listener matches when that notice resolves
+    (`Holds.drop_for_target`), and its targets all of them; every notice `held`; and the record. C3.1's 202 body."""
+    targets, hold_ms = _batch_given(body)
+    now = ctx.clock.now()
+    ctx.switches.check_writes(now)
+    items = items_by_ids(ctx.db, targets)
+    if len(items) < len(targets):
+        raise GatewayError("not_found")
+    if any(item["kind"] != "notice" for item in items):
+        raise GatewayError("notices_only")
+    for item in items:
+        _markable(item, True, now)
+    sig = request_sig(request)
+    with txn(ctx.db):
+        hold = ctx.holds.place(device_id, "read-batch", targets[0], hold_ms, now, targets=targets, request_sig=sig)
+        for item in items:
+            put_item(ctx.db, _held_by_write(item), now, ctx.tag_key)
+        append_audit(ctx.db, audit_body("read-batch", now, request_sig=sig, device_id=device_id, target=targets[0],
+                                        targets=targets, verdict="accepted"), now)
+    ctx.bus.notify()
+    return _hold_body(hold["hold_id"], hold["due_at"], "read-batch", targets[0])
+
+
+def _batch_given(body: dict) -> tuple[list[str], int]:
+    """C3.3's batch: `ids` a list of 1 to 200 strings, else `malformed`, each kept once in its order; then `hold_ms`
+    (`_hold_ms`)."""
+    given = body.get("ids")
+    if not (isinstance(given, list) and 1 <= len(given) <= READ_BATCH_MOST
+            and all(isinstance(each, str) for each in given)):
+        raise GatewayError("malformed")
+    return list(dict.fromkeys(given)), _hold_ms(body)
+
+
+async def _apply_read(ctx: Context, hold: dict) -> None:
+    """`HOLD_APPLIERS["read"]`: Mark read, or Not a question, once its hold falls due, in one transaction and with
+    nothing awaited: the item that the hold holds marked read (`_mark_read`). An item no longer `held` has left its
+    hold otherwise, the engine having closed it, and is left as it is. A hold whose reason this process does not keep,
+    which no read call placed, takes no effect, and its item is back in its run."""
+    db, now = ctx.db, ctx.clock.now()
+    reason = _READ_REASONS.pop(hold["hold_id"], None)
+    with txn(db):
+        item = get_item(db, hold["target"])
+        if item is None or item["state"] != "held":
+            log_event("read.not_held", target=hold["target"])
+        elif reason is None:
+            log_event("read.no_reason", hold=hold["hold_id"], target=hold["target"])
+            put_item(db, reopen(item), now, ctx.tag_key)
+        else:
+            _mark_read(ctx, item, hold["device_id"], now, noise=reason == "noise")
+
+
+async def _apply_read_batch(ctx: Context, hold: dict) -> None:
+    """`HOLD_APPLIERS["read-batch"]`: each notice of the batch still `held` marked read (`_mark_read`), in one
+    transaction and with nothing awaited; one that left its hold meanwhile, as a notice whose condition cleared, is
+    passed over, since the engine's listener drops the batch's hold only for its target."""
+    db, now = ctx.db, ctx.clock.now()
+    with txn(db):
+        for item in items_by_ids(db, [hold["target"], *(hold["targets"] or ())]):
+            if item["state"] == "held":
+                _mark_read(ctx, item, hold["device_id"], now, noise=False)
+            else:
+                log_event("read.not_held", target=item["id"], hold=hold["hold_id"])
+
+
+async def _apply_unread(ctx: Context, hold: dict) -> None:
+    """`HOLD_APPLIERS["unread"]`: the item, still marked read, back in its run of the stream once its hold falls due
+    (C1.4), in one transaction and with nothing awaited. It keeps `marks.returned`, so that an item that has come back
+    once after Mark read comes back no more (the coordinator's ruling on Task 24), and the return the store holds for
+    it, which stands for a Mark read after (Task 25c). An item no longer marked read is left as it is."""
+    db, now = ctx.db, ctx.clock.now()
+    with txn(db):
+        item = get_item(db, hold["target"])
+        if item is None or item["state"] != "marked_read":
+            log_event("unread.not_marked_read", target=hold["target"])
+        else:
+            put_item(db, reopen(item, returned=item["marks"]["returned"]), now, ctx.tag_key)
+
+
+def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: bool) -> None:
+    """In the caller's transaction: `item` marked read, `Marked read` or for Not a question `Noise`
+    (`lifecycle.mark_read`), with the return that the store holds for it standing, and the return it then has kept
+    (`store.set_return_at`): once, 4 hours on, for a question; none for a notice, for Not a question, and for an item
+    that has come back once already. For Not a question the report the director reads (§6.10): the item, the page's
+    dedupe key and location as the scanner gave them, the device and the time."""
+    db = ctx.db
+    marked, back_at = mark_read(item, now, ctx.cfg.tz, noise=noise, return_at=return_at(db, item["id"]))
+    put_item(db, marked, now, ctx.tag_key)
+    set_return_at(db, item["id"], back_at)
+    if noise:
+        db.execute("INSERT INTO noise (item_id, dedupe_key, location, device_id, at) VALUES (?, ?, ?, ?, ?)",
+                   (item["id"], item["native"]["dedupe_key"], item["native"]["location"], device_id, now))
+
+
+def _forget_read(ctx: Context, hold: dict) -> None:
+    """The `on_drop` of a Mark read: a hold that ended without taking effect needs its reason no more."""
+    _READ_REASONS.pop(hold["hold_id"], None)
+
+
+# Reply (C3.3, CC-19, CC-24).
+
+async def _reply(ctx: Context, item_id: str, body: dict) -> NoReturn:
+    """The checks of a reply to `item_id`, in their order, each a refusal: the body's shape (`_reply_given`); the
+    owner's evidence, read off the event loop as for an answer (`_evidence`); the kill switch and the breaker; the
+    item, `not_found`, and one held, being sent or decided, `already_answered` with the winner (`_taken`); the text,
+    as it would be typed, at most 4,000 code points (`sanitize.outbound`: `empty_text`, `text_too_long`); a line of it
+    in a steward's answer grammar, which goes only by the answer bar, `use_answer_bar` (§13.11). And then, whatever
+    the text, `not_answerable`: in slice 1 no item has a text path (C3.3), so no reply binds its message id, and none
+    takes a path whose pause it would meet."""
+    text = _reply_given(body)
+    row, files = await _evidence(ctx, item_id)
+    now = ctx.clock.now()
+    ctx.switches.check_writes(now)
+    item = get_item(ctx.db, item_id)
+    if item is None:
+        raise GatewayError("not_found")
+    row = _row_of(item, row)
+    if _taken(item, row, files, now):
+        raise _already_answered(item, row, files, now)
+    if in_answer_grammar(outbound(text)):
+        raise GatewayError("use_answer_bar")
+    raise GatewayError("not_answerable")
+
+
+def _reply_given(body: dict) -> str:
+    """C3.3's body of a reply: `message_id` a lowercase UUID v4, `text` and `display_digest` text, the digest of
+    C5.1's form, else `malformed`; then `hold_ms` (`_hold_ms`). Its text."""
+    message_id, text, digest = body.get("message_id"), body.get("text"), body.get("display_digest")
+    if not (isinstance(message_id, str) and ids.UUID4.fullmatch(message_id) and isinstance(text, str)
+            and isinstance(digest, str) and _DIGEST.fullmatch(digest)):
+        raise GatewayError("malformed")
+    _hold_ms(body)
+    return text
+
+
+# Chat on an item (C3.3, §6.9, §7.8).
+
+async def _open_chat(ctx: Context, request: web.Request, device_id: str, item_id: str) -> dict:
+    """The chat that `item_id` opens, `{"chat_id", "created"}`: `not_found` for an item the store lacks; for a steward
+    question its steward's conductor chat, `chat:<session>` of the conductor the catalog names after the steward its
+    id names, made by `shape_conductor_chat` when the store holds none, with the steward's files read off the event
+    loop for its topic, `since` now and its stream the one `open` puts it in (C1.1, C1.4); for any other item the
+    chat of its session when that session has a discussion chat; else `chat_unavailable`. It is recorded as `chat`,
+    with the chat and whether it was made, in the transaction that makes it."""
+    item = get_item(ctx.db, item_id)
+    if item is None:
+        raise GatewayError("not_found")
+    steward = session = files = None
+    if item_id.startswith("stq:"):
+        steward = item_id.split(":")[1]  # stq:<steward>:<q-id>, C0.5
+        session = _steward_session(ctx, steward)
+        if session is None:
+            raise GatewayError("chat_unavailable")
+        chat_id = f"chat:{session.id}"
+        if get_item(ctx.db, chat_id) is None and ctx.sources is not None:
+            files = (await ctx.sources.stewards()).get(steward)
+    else:
+        chat_id = _discussion_chat(ctx, item)
+        if chat_id is None:
+            raise GatewayError("chat_unavailable")
+    now, sig = ctx.clock.now(), request_sig(request)
+    with txn(ctx.db):
+        created = session is not None and get_item(ctx.db, chat_id) is None  # another call may have made it meanwhile
+        if created:
+            chat = shape_conductor_chat(steward, session, steward=files)
+            chat["since"] = ts(now)
+            chat["stream"] = stream_of(chat)
+            put_item(ctx.db, chat, now, ctx.tag_key)
+        append_audit(ctx.db, audit_body("chat", now, request_sig=sig, device_id=device_id, target=item_id,
+                                        chat_id=chat_id, created=created, verdict="accepted"), now)
+    if created:
+        ctx.bus.notify()
+    return {"chat_id": chat_id, "created": created}
+
+
+def _steward_session(ctx: Context, steward: str) -> Session | None:
+    """The catalog's session of the conductor named `steward`; None while the catalog names no session for it, or
+    lacks the session, or there is no catalog."""
+    if ctx.catalog is None:
+        return None
+    named = next((row for row in ctx.catalog.conductors() if row["name"] == steward), None)
+    return None if named is None or named["session_id"] is None else ctx.catalog.session(named["session_id"])
+
+
+def _discussion_chat(ctx: Context, item: dict) -> str | None:
+    """The id of the discussion chat of `item`'s session (C3.3: a session with a discussion binding), None for an
+    item whose session has none, or that names no session."""
+    session_id = item["asker"]["session_id"]
+    chat = None if session_id is None else get_item(ctx.db, f"chat:{session_id}")
+    return None if chat is None or chat["source"] != "discussion" else chat["id"]
+
+
 def _json(doc: dict) -> str:
     """A row's JSON, its text as written (C0.2), as `receipts.record_receipt` writes a receipt."""
     return json.dumps(doc, ensure_ascii=False)
 
 
 HOLD_APPLIERS["answer"] = Applier(_apply_answer)
+HOLD_APPLIERS["read"] = Applier(_apply_read, on_drop=_forget_read)
+HOLD_APPLIERS["read-batch"] = Applier(_apply_read_batch)
+HOLD_APPLIERS["unread"] = Applier(_apply_unread)
