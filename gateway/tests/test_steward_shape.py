@@ -6,6 +6,7 @@ from agent_inbox.readers.stewards import StewardReader, parse_q_line, parse_stat
 from agent_inbox.readers.catalog import parse_session
 from agent_inbox.model import display_digest
 from agent_inbox.shape.steward import shape_steward_question, steward_detail, recommendation, GATE_LINE
+from agent_inbox.shape.steward import steward_line_and_detail
 from agent_inbox.canonical import canonical_json
 from agent_inbox.clock import ts
 from agent_inbox.model import ITEM_KEYS, option
@@ -118,10 +119,10 @@ def test_a_page_brings_its_key_and_location_and_may_have_no_row(tmp_path):
     f = files(tmp_path)
     item = build(f, page=PAGE)
     assert (item["native"]["dedupe_key"], item["native"]["location"]) == (PAGE.key, "local/conductor-nix-steward")
-    elsewhere = build(f, page=dataclasses.replace(PAGE, where="local/nix-steward"))
-    assert elsewhere["native"]["location"] == "local/nix-steward"
+    # A page from any other pane, one that the sanitizer would make the steward's own included, is refused (the
+    # coordinator's ruling on Task 21, the shaper's inputs; SEC-5; test_the_shaper_refuses_inputs_...).
     # A page whose question has no row: the line alone, with no default and no protection to read (§4.3 row 11).
-    lone = build(f, row=None, page=dataclasses.replace(PAGE, where="local/conductor-nix\u200b-steward"))
+    lone = build(f, row=None, page=PAGE)
     assert (lone["ask"], [o["label"] for o in lone["options"]]) == ("pin nixpkgs to 24.11", ["pin", "follow unstable"])
     assert (lone["deadline"], lone["default"], lone["context"], lone["context_format"]) == (None, None, None, None)
     assert lone["risk"] == {"level": "routine", "rule": None, "context_word": None}
@@ -271,3 +272,93 @@ def test_an_id_outside_c0_5_is_refused(tmp_path, name, q_id):
 def test_a_question_needs_its_row_or_its_line(tmp_path):
     with pytest.raises(ValueError):
         build(files(tmp_path), row=None, qline=None)
+
+
+# The coordinator's rulings on Task 21 (applied in Task 25c): an unreadable ledger fails closed, the shaper checks that
+# its inputs are its question's, Reply needs a letter, and the title and the topic are served sanitized.
+
+UNPARSED = {"level": "protected", "rule": "steward-protection-unparsed", "context_word": None}
+NOT_BLOCKING = {"value": False, "how": None, "blocks": None}
+NEEDS_PANE = {"enabled": False, "via": "steward-condition", "reason": "Needs the pane for now"}
+
+
+def test_an_unreadable_ledger_fails_closed(tmp_path):
+    # Design §4.6: risk fails closed. With the ledger unread, a question paged with no row is protected as one whose
+    # protection cannot be parsed; its deadline and default are not known, and no Items row is known to wait on it.
+    f = files(tmp_path)
+    unread = dataclasses.replace(f, ledger=None)
+
+    def paged(steward, **kw):  # the question as the engine shapes it from its page alone: no row to give
+        args = dict(q_id="nix-4", row=None, qline=parse_q_line(LINE), page=PAGE, detail=None, session=session(),
+                    positron_hosts=(), first_seen=T0)
+        return shape_steward_question(steward, **{**args, **kw})
+
+    for page in (PAGE, None):
+        item = paged(unread, page=page)
+        assert item["risk"] == UNPARSED
+        assert (item["deadline"], item["default"], item["blocking"]) == (None, None, NOT_BLOCKING)
+    # Only a ledger that was read, and lacks the row, says that the question has no protection to read.
+    read = paged(f)
+    assert read["risk"] == {"level": "routine", "rule": None, "context_word": None}
+    assert (read["deadline"], read["default"], read["blocking"]["blocks"]) == (None, None, 1)
+    # A word of the answer still raises an unparsed floor no further than protected, under the floor's rule.
+    push = parse_q_line("Q nix-4: push the pin to origin: A push, B hold?")
+    assert paged(unread, qline=push)["risk"] == UNPARSED
+
+
+@pytest.mark.parametrize("change", [
+    dict(qline=parse_q_line(NEXT)),  # another question's line
+    dict(row="nix-5"),  # another question's row
+    dict(page="local/nix-steward"),  # a Q line from a pane other than the steward's own (SEC-5)
+    dict(page="local/conductor-nix-stewards"),
+    dict(page="local/conductor-nix​-steward"),  # the location as the scanner wrote it, not as it is served
+    dict(page="andoria-08/conductor-nix-steward"),
+])
+def test_the_shaper_refuses_inputs_that_are_not_its_questions(tmp_path, change):
+    f = files(tmp_path)
+    if "row" in change:
+        change = dict(row=next(q for q in f.ledger.questions if q.q == change["row"]))
+    if "page" in change:
+        change = dict(page=dataclasses.replace(PAGE, where=change["page"]))
+    with pytest.raises(ValueError):
+        build(f, **change)
+
+
+def test_reply_needs_a_letter(tmp_path):
+    # Reply sends `<q-id> <letter> <condition>`: a question with no options has no letter to give it.
+    f = files(tmp_path)
+    lone = build(f, qline=None)
+    assert (lone["options"], lone["escapes"]["reply"]) == ([], NEEDS_PANE)
+    assert lone["escapes"]["more"] == {"enabled": True, "via": "conductor", "reason": None}
+    assert lone["escapes"]["drop"] == {"enabled": True, "via": "conductor", "reason": None}
+    gated = build(dataclasses.replace(f, state=parse_state("{}")), qline=None)  # whatever its steward has read
+    assert gated["escapes"]["reply"] == NEEDS_PANE and gated["escapes"]["drop"]["reason"] == GATE_LINE
+    assert build(f)["escapes"]["reply"] == {"enabled": True, "via": "steward-condition", "reason": None}
+
+
+def test_the_title_and_the_topic_are_served_sanitized(tmp_path):
+    # A C0.5 name can hold what the sanitizer masks: the id, native.steward, asker.steward and asker.conductor carry
+    # the name verbatim, and the two texts the app shows as text are sanitized as every served string is (C0.4).
+    f = dataclasses.replace(files(tmp_path), name="sk-abcdefghijklmnopqrstuvwxyz-steward",
+                            channel="xoxb-nix-config-topic")
+    page = dataclasses.replace(PAGE, where="local/conductor-sk-abcdefghijklmnopqrstuvwxyz-steward")
+    item = build(f, page=page)
+    assert item["id"] == "stq:sk-abcdefghijklmnopqrstuvwxyz-steward:nix-4"
+    assert (item["asker"]["title"], item["asker"]["topic"]) == ("sk-a⟨masked 37⟩ward", "xoxb⟨masked 21⟩opic")
+    assert item["asker"]["steward"] == item["asker"]["conductor"] == item["native"]["steward"] == f.name
+    assert build(dataclasses.replace(f, channel=None))["asker"]["topic"] is None
+
+
+@pytest.mark.parametrize("response,line,detail", [
+    (None, None, ""), ("No question here.", None, ""), ("Why.\n\n" + NEXT, None, ""),  # none, or another question's
+    ("A pins nixpkgs to 24.11; B follows unstable. My recommendation: A.\n\n" + LINE, LINE,
+     "A pins nixpkgs to 24.11; B follows unstable. My recommendation: A."),
+    (LINE, LINE, ""),  # the line with nothing above it
+    ("First.\n" + LINE + "\nThen.\n\n" + LINE, LINE, "First.\n" + LINE + "\nThen."),  # its last line
+    ("Why.\nQ nix-4 still open 4h: pin nixpkgs to 24.11: A pin, B follow unstable?",
+     "Q nix-4 still open 4h: pin nixpkgs to 24.11: A pin, B follow unstable?", "Why."),
+])
+def test_the_line_and_the_detail_of_a_question_in_the_last_response(response, line, detail):
+    # The engine takes both from one scan (the coordinator's ruling on Task 21): the line found, the detail above it.
+    assert steward_line_and_detail(response, "nix-4") == (None if line is None else parse_q_line(line), detail)
+    assert steward_detail(response, "nix-4") == (None if line is None else detail)  # the detail alone, as before
