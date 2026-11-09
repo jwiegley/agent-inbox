@@ -20,14 +20,16 @@ of a move that a request made keeps the request's signature.
 - `cancel` undoes a hold for the device that placed it (C3.3).
 - `drop_for_target` drops the holds on an item that resolved on outside evidence during its hold, as the engine's
   listener (`attach`), saying why by the winner's line of C11.1 (§6.8); an answer of the app's that the winner names as
-  its own is no answer that lost, and its hold is left. `drop_pending_at_start` drops every hold still pending when the
+  its own is no answer that lost, and its hold is left, and so is a batch's, whose op's applier passes over each of its
+  items that left it (`Applier.drop_when_resolved`). `drop_pending_at_start` drops every hold still pending when the
   gateway starts, as `Not sent: gateway restarted`, so that a hold that fell due while the gateway was down is settled
   from the store and never applied by guess (C3.1, UX-16); each in a transaction of its own, so that one whose items
   cannot be read is dropped alone.
 
 A cancel or a drop returns each item the hold names to its run of the stream only while the item is still `held`, so
-that one the engine has closed meanwhile stays closed; after a restart, with the reason `not_sent_restart`. The answer
-the hold carries takes the receipt `cancelled`, or `dropped` with the drop's code (`resolved`, `restart`, `revoked` or
+that one the engine has closed meanwhile stays closed; after a restart, with the reason `not_sent_restart`. The item
+keeps its `marks.returned`, so that one that came back once after Mark read comes back no more. The answer the hold
+carries takes the receipt `cancelled`, or `dropped` with the drop's code (`resolved`, `restart`, `revoked` or
 `not_sent`) and text, on its row of `answers` and on its item, and a drop's reason is that same code and text. The op's
 `on_drop` hook, when it has one, is told of the hold in the same transaction. A write that appends an event wakes the
 event streams (`Bus.notify`).
@@ -141,10 +143,14 @@ class Holds:
         as `Not sent: already answered in the pane (B)`; or `Not sent` alone, for no winner or one that C11.1 has no
         line for. A winner that names an answer of the app's, its device and its id, as rule 1 does when it settles an
         item from its router row, is that answer's own outcome, and that answer's hold is left in place (the
-        coordinator's ruling on Task 26). The engine tells of every item it closes, and most have no hold: for those,
-        nothing takes the store's write lock."""
+        coordinator's ruling on Task 26). A hold whose op's applier passes over each item of its hold that left it
+        (`Applier.drop_when_resolved` false), a batch of notices read, is left too: its target is only the first of its
+        items, and one item's end is no reason to drop the others' (the review of Task 32). The engine tells of every
+        item it closes, and most have no hold: for those, nothing takes the store's write lock."""
         db = self.ctx.db
         where, params = "AND target = ?", (target,)
+        if kept := [op for op, applier in HOLD_APPLIERS.items() if not applier.drop_when_resolved]:
+            where, params = where + " AND op NOT IN (SELECT value FROM json_each(?))", params + (json.dumps(kept),)
         if (own := _own_answer(winner)) is not None:
             where, params = where + " AND NOT (device_id = ? AND answer_id IS ?)", params + own
         if not self._pending(where, params):
@@ -318,14 +324,16 @@ class Holds:
     def _release(self, row: sqlite3.Row, receipt: dict, now: float, *, restart: bool = False) -> None:
         """After a cancel or a drop, in the caller's transaction: each item that the hold in `row` names back in its run
         of the stream while it is still `held`, after a restart with the reason `not_sent_restart`, which `reopen`
-        leaves to its caller (the ruling S2130-11); the hold's answer given `receipt`, on its item and on its row of
-        `answers`; and the op's `on_drop` hook told of the hold as it now is, with the `answer_id` it was placed under
-        (`appliers.on_drop`)."""
+        leaves to its caller (the ruling S2130-11), and with its `marks.returned` as the hold found it, since a write
+        that took no effect puts back the item it held, one that came back once after Mark read included, which comes
+        back no more (the coordinator's ruling on Task 24; the review of Task 32); the hold's answer given `receipt`, on
+        its item and on its row of `answers`; and the op's `on_drop` hook told of the hold as it now is, with the
+        `answer_id` it was placed under (`appliers.on_drop`)."""
         db = self.ctx.db
         for item in items_by_ids(db, [row["target"], *(_targets(row) or ())]):
             out = item
             if item["state"] == "held":
-                out = reopen(item)
+                out = reopen(item, returned=item["marks"]["returned"])
                 if restart:
                     out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz)
             out = with_receipt(out, row["device_id"], row["answer_id"], receipt)

@@ -7,8 +7,11 @@ part of the web layer (the coordinator's ruling on Task 29).
 hold manager applies it, C2.3's Hold with the `answer_id` it was placed under; and `on_drop`, None or a function that
 the hold manager calls with the context and the hold, in its new state, whenever the hold ends without taking effect,
 cancelled, dropped on outside evidence or dropped at a restart, within the transaction that ends it, so that what the
-op left waiting on the hold is settled with it (Task 34's message, whose delivery is `in_hold`). An op that no entry
-names can take no effect: its hold is dropped Not sent when it falls due (`Holds.tick`).
+op left waiting on the hold is settled with it (Task 34's message, whose delivery is `in_hold`); and
+`drop_when_resolved`, true unless the op's applier passes over each item of its hold that left it, as a batch of
+notices read does: `Holds.drop_for_target` then leaves its hold when its target resolves on outside evidence, so that
+one item's end drops nothing of the others' (the review of Task 32). An op that no entry names can take no effect: its
+hold is dropped Not sent when it falls due (`Holds.tick`).
 """
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -22,6 +25,7 @@ if TYPE_CHECKING:  # the context's own module needs nothing of this one
 class Applier:
     apply: Callable[[Context, dict], Awaitable[None]]  # the op's effect, awaited by the hold manager
     on_drop: Callable[[Context, dict], None] | None = None  # told of a hold that ended without taking effect
+    drop_when_resolved: bool = True  # false: its target resolving leaves its hold, whose applier checks each item
 
 
 HOLD_APPLIERS: dict[str, Applier] = {}

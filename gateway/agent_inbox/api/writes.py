@@ -29,10 +29,14 @@ ruling on Task 12).
 Mark read, Not a question and a batch of notices read (`POST /v1/items/{item_id}/read`, `POST /v1/items/read`; C3.3,
 §6.10, §8.3) are holds like any other write (§6.6), typed into no session, so they take no typed-operation token
 (§13.9) and no path's pause, only the kill switch and the breaker, which refuse every write (§13.10). While a Mark read
-is held its item is `held`, out of the stream with the undo strip; when the hold falls due its applier marks the item
-read (`lifecycle.mark_read`), keeps the return the store holds for it (`store.return_at`, `store.set_return_at`), and
-for Not a question writes the noise report the director reads (`agent-inbox noise`). An unread from the history leaves
-its item marked read while held, so that an undo leaves it there, and its applier brings it back. A reply
+of an open item is held the item is `held`, out of the stream with the undo strip; an item in any other state that it
+takes, uncertain, not applied or refused in its run, or marked read already, is left as it is, so that an undo, a drop
+or a restart leaves it as it was (`_HELD_BY_MARK`). When the hold falls due its applier marks the item read
+(`lifecycle.mark_read`) while the item is still as the mark left it, keeps the return the store holds for it
+(`store.return_at`, `store.set_return_at`), and for Not a question writes the noise report the director reads
+(`agent-inbox noise`); a batch's applier does so for each of its notices, and no notice's resolving drops its hold. An
+unread from the history leaves its item marked read while held, so that an undo leaves it there, and its applier
+brings it back. Each keeps `marks.returned`, as the holds do, so that an item comes back after Mark read once. A reply
 (`POST /v1/items/{item_id}/reply`) has no text path in slice 1, so every one is refused: `use_answer_bar` when a line of
 its text is in a steward's answer grammar (`grammar`), else `not_answerable`. Chat on an item
 (`POST /v1/items/{item_id}/chat`) is no hold, since it types nothing in slice 1: a steward question opens its steward's
@@ -43,7 +47,7 @@ import copy
 import json
 import re
 import sqlite3
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 from aiohttp import web
 
@@ -513,10 +517,12 @@ def _sending(item: dict, receipt: dict) -> dict:
 def _not_sent(ctx: Context, item: dict | None, device_id: str, answer_id: str, now: float) -> None:
     """In the caller's transaction: the answer's receipt `Not sent` (C11.2), on its row of `answers` and on the item
     while the item holds it, and an item that still holds it in its hold back in its run (C1.4), since nothing was
-    sent; an item that left its hold keeps the state that left it there."""
+    sent, with its `marks.returned` as the hold found it; an item that left its hold keeps the state that left it
+    there."""
     receipt = line_receipt(*_NOT_SENT, now, ctx.cfg.tz)
     if item is not None:
-        out = reopen(item) if item["state"] == "held" and holds_answer(item, device_id, answer_id) else item
+        held = item["state"] == "held" and holds_answer(item, device_id, answer_id)
+        out = reopen(item, returned=item["marks"]["returned"]) if held else item  # as it was held (`Holds._release`)
         out = with_receipt(out, device_id, answer_id, receipt)
         if out is not item:
             put_item(ctx.db, out, now, ctx.tag_key)
@@ -525,20 +531,37 @@ def _not_sent(ctx: Context, item: dict | None, device_id: str, answer_id: str, n
 
 # Mark read, Not a question and unread (C3.3, §4.7, §6.10).
 
-# The reason of each Mark read still held, by its hold's id: `read`, or `noise` for Not a question. No column of the
-# hold carries it, and none needs to: it is kept in memory, since no hold outlives the gateway's process, a restart
-# dropping every hold still pending (C3.1) and an applied one never being applied again. The applier takes it; the
-# hold's `on_drop` hook lets it go when the hold ends without taking effect.
-_READ_REASONS: dict[str, str] = {}
+# The state of an item that a Mark read holds out of the stream while its undo strip shows (C1.4): `open` alone, the
+# state that a hold which takes no effect, undone, dropped or dropped at a restart, puts a held item back in
+# (`Holds._release`). An item in any other state that Mark read takes, uncertain, not applied or refused in its run,
+# or marked read already, is left in that state while held and never written, so that such a hold leaves it as it
+# was: the Check of its own answer, which takes no second one meanwhile (`_OWN_ANSWER`; C1.4: never retried), its Not
+# applied badge, its refusal, and for one marked read its reason and its return (the review of Task 32).
+_HELD_BY_MARK = "open"
+
+
+class _PendingRead(NamedTuple):
+    """A Mark read, or a batch of notices read, still held: its reason, `read`, or `noise` for Not a question; and by
+    each item's id the state that the item must still be in for the mark to take effect on it (`_while_held`)."""
+    reason: str
+    states: dict[str, str]
+
+
+# Each Mark read and batch still held, by its hold's id. No column of the hold carries it, and none needs to: it is
+# kept in memory, since no hold outlives the gateway's process, a restart dropping every hold still pending (C3.1) and
+# an applied one never being applied again. The applier takes it; the hold's `on_drop` hook lets it go when the hold
+# ends without taking effect.
+_PENDING_READS: dict[str, _PendingRead] = {}
 
 
 def _mark(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of a Mark read, a Not a question or an unread of `item_id`, in their order, and its acceptance: the
     body's shape (`_read_given`); the kill switch and the breaker, which refuse every write (§13.10), but no path's
     pause nor a host's reach, since it types into no session; and the item (`_markable`). Accepted, in one
-    transaction: its hold, op `read` or `unread`, due `hold_ms` from now; for a read, the item `held`, out of the
-    stream while the undo strip shows (C1.4); and the record, with the request's signature. It takes no
-    typed-operation token (§13.9). C3.1's 202 body."""
+    transaction: its hold, op `read` or `unread`, due `hold_ms` from now; for a read of an open item, the item `held`,
+    out of the stream while the undo strip shows (C1.4), and of an item in any other state, nothing written
+    (`_HELD_BY_MARK`); and the record, with the request's signature. It takes no typed-operation token (§13.9). C3.1's
+    202 body."""
     read, reason, hold_ms = _read_given(body)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
@@ -547,14 +570,20 @@ def _mark(ctx: Context, request: web.Request, device_id: str, item_id: str, body
     op, sig = "read" if read else "unread", request_sig(request)
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, op, item_id, hold_ms, now, request_sig=sig)
-        if read:
+        if read and item["state"] == _HELD_BY_MARK:
             put_item(ctx.db, _held_by_write(item), now, ctx.tag_key)
         append_audit(ctx.db, audit_body(op, now, request_sig=sig, device_id=device_id, target=item_id, reason=reason,
                                         verdict="accepted"), now)
     if read:  # before the call yields, so that a hold of 0, which takes effect only then, finds it
-        _READ_REASONS[hold["hold_id"]] = reason
+        _PENDING_READS[hold["hold_id"]] = _PendingRead(reason, {item_id: _while_held(item)})
     ctx.bus.notify()
     return _hold_body(hold["hold_id"], hold["due_at"], op, item_id)
+
+
+def _while_held(item: dict) -> str:
+    """The state that a Mark read leaves `item` in while its hold is pending: `held` for an open item, which it holds
+    out of the stream (`_held_by_write`), else the state it found the item in (`_HELD_BY_MARK`)."""
+    return "held" if item["state"] == _HELD_BY_MARK else item["state"]
 
 
 def _read_given(body: dict) -> tuple[bool, str | None, int]:
@@ -572,8 +601,9 @@ def _markable(item: dict | None, read: bool, now: float) -> None:
     pending answer, `already_answered` with the winner, as an answer to it would be (the coordinator's ruling on Task
     29); for an unread, an item not marked read, `not_answerable` (C3.3); and for a Mark read, an item neither in the
     unread stream nor marked read already, which has left it on an answer or on its own evidence, `already_answered`
-    too. An item marked read already may be marked again, so that Not a question can be told from the history, and
-    cancel the return that Mark read set."""
+    too. An item marked read already may be marked again, so that Not a question can be told of it after a Mark read,
+    which cancels the return that Mark read set. Each item taken but an open one is left as it is while held
+    (`_HELD_BY_MARK`)."""
     if item is None:
         raise GatewayError("not_found")
     if item["id"].startswith("chat:"):
@@ -588,8 +618,9 @@ def _markable(item: dict | None, read: bool, now: float) -> None:
 
 
 def _held_by_write(item: dict) -> dict:
-    """`item` held by a write that is no answer, a Mark read, as a copy (C1.4): out of the stream while the undo strip
-    shows, with no reason, since it has not left, its answer and its marks as they were."""
+    """`item`, open, held by a write that is no answer, a Mark read, as a copy (C1.4): out of the stream while the undo
+    strip shows, with no reason, since it has not left, its answer and its marks as they were, so that a hold which
+    takes no effect puts it back open as it was (`Holds._release`)."""
     out = copy.deepcopy(item)
     out.update(state="held", reason=None)
     out["stream"] = stream_of(out)
@@ -601,8 +632,10 @@ def _mark_batch(ctx: Context, request: web.Request, device_id: str, body: dict) 
     (`_batch_given`); the kill switch and the breaker; then the notices, the whole call refused by the first of these
     that one of them fails: an id that names no stored item, `not_found`; an item that is no notice, `notices_only`
     (C3.3, UX-11); and one that cannot be marked read (`_markable`). Accepted, in one transaction: one hold, op
-    `read-batch`, its target the first notice, which the engine's listener matches when that notice resolves
-    (`Holds.drop_for_target`), and its targets all of them; every notice `held`; and the record. C3.1's 202 body."""
+    `read-batch`, its target the first notice and its targets all of them, which no notice's resolving drops, the
+    first's included, since its applier passes over each notice that left it (`Applier.drop_when_resolved`); every
+    open notice `held`, and one marked read already left as it is (`_HELD_BY_MARK`); and the record. C3.1's 202
+    body."""
     targets, hold_ms = _batch_given(body)
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
@@ -617,9 +650,12 @@ def _mark_batch(ctx: Context, request: web.Request, device_id: str, body: dict) 
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, "read-batch", targets[0], hold_ms, now, targets=targets, request_sig=sig)
         for item in items:
-            put_item(ctx.db, _held_by_write(item), now, ctx.tag_key)
+            if item["state"] == _HELD_BY_MARK:
+                put_item(ctx.db, _held_by_write(item), now, ctx.tag_key)
         append_audit(ctx.db, audit_body("read-batch", now, request_sig=sig, device_id=device_id, target=targets[0],
                                         targets=targets, verdict="accepted"), now)
+    # before the call yields, as for a single Mark read, so that a hold of 0 finds it
+    _PENDING_READS[hold["hold_id"]] = _PendingRead("read", {item["id"]: _while_held(item) for item in items})
     ctx.bus.notify()
     return _hold_body(hold["hold_id"], hold["due_at"], "read-batch", targets[0])
 
@@ -636,30 +672,35 @@ def _batch_given(body: dict) -> tuple[list[str], int]:
 
 async def _apply_read(ctx: Context, hold: dict) -> None:
     """`HOLD_APPLIERS["read"]`: Mark read, or Not a question, once its hold falls due, in one transaction and with
-    nothing awaited: the item that the hold holds marked read (`_mark_read`). An item no longer `held` has left its
-    hold otherwise, the engine having closed it, and is left as it is. A hold whose reason this process does not keep,
-    which no read call placed, takes no effect, and its item is back in its run."""
+    nothing awaited: the item marked read (`_mark_read`) while it is still as the mark left it (`_while_held`), `held`
+    for an open item, else the state the mark found it in. An item that left that state meanwhile is left as it is: one
+    the engine closed, one that an answer from the history holds, one that Mark read's return brought back. A hold that
+    this process keeps no Mark read for, which no read call placed, takes no effect, and an item it holds is back in
+    its run with its `marks.returned`."""
     db, now = ctx.db, ctx.clock.now()
-    reason = _READ_REASONS.pop(hold["hold_id"], None)
+    pending = _PENDING_READS.pop(hold["hold_id"], None)
     with txn(db):
         item = get_item(db, hold["target"])
-        if item is None or item["state"] != "held":
+        if item is None or item["state"] != ("held" if pending is None else pending.states.get(item["id"])):
             log_event("read.not_held", target=hold["target"])
-        elif reason is None:
+        elif pending is None:
             log_event("read.no_reason", hold=hold["hold_id"], target=hold["target"])
-            put_item(db, reopen(item), now, ctx.tag_key)
+            put_item(db, reopen(item, returned=item["marks"]["returned"]), now, ctx.tag_key)
         else:
-            _mark_read(ctx, item, hold["device_id"], now, noise=reason == "noise")
+            _mark_read(ctx, item, hold["device_id"], now, noise=pending.reason == "noise")
 
 
 async def _apply_read_batch(ctx: Context, hold: dict) -> None:
-    """`HOLD_APPLIERS["read-batch"]`: each notice of the batch still `held` marked read (`_mark_read`), in one
-    transaction and with nothing awaited; one that left its hold meanwhile, as a notice whose condition cleared, is
-    passed over, since the engine's listener drops the batch's hold only for its target."""
+    """`HOLD_APPLIERS["read-batch"]`: each notice of the batch marked read (`_mark_read`) while it is still as the
+    batch left it (`_while_held`), `held`, or marked read already, in one transaction and with nothing awaited. A
+    notice that left that state meanwhile, as one whose condition cleared, is passed over, so that no notice's
+    resolving drops the batch's hold (`Applier.drop_when_resolved`), its target's included. A hold that this process
+    keeps no batch for, which no read call placed, marks each notice it holds."""
     db, now = ctx.db, ctx.clock.now()
+    pending = _PENDING_READS.pop(hold["hold_id"], None)
     with txn(db):
         for item in items_by_ids(db, [hold["target"], *(hold["targets"] or ())]):
-            if item["state"] == "held":
+            if item["state"] == ("held" if pending is None else pending.states.get(item["id"])):
                 _mark_read(ctx, item, hold["device_id"], now, noise=False)
             else:
                 log_event("read.not_held", target=item["id"], hold=hold["hold_id"])
@@ -695,8 +736,9 @@ def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: b
 
 
 def _forget_read(ctx: Context, hold: dict) -> None:
-    """The `on_drop` of a Mark read: a hold that ended without taking effect needs its reason no more."""
-    _READ_REASONS.pop(hold["hold_id"], None)
+    """The `on_drop` of a Mark read and of a batch: a hold that ended without taking effect needs its reason and its
+    items' states no more."""
+    _PENDING_READS.pop(hold["hold_id"], None)
 
 
 # Reply (C3.3, CC-19, CC-24).
@@ -799,5 +841,5 @@ def _json(doc: dict) -> str:
 
 HOLD_APPLIERS["answer"] = Applier(_apply_answer)
 HOLD_APPLIERS["read"] = Applier(_apply_read, on_drop=_forget_read)
-HOLD_APPLIERS["read-batch"] = Applier(_apply_read_batch)
+HOLD_APPLIERS["read-batch"] = Applier(_apply_read_batch, on_drop=_forget_read, drop_when_resolved=False)
 HOLD_APPLIERS["unread"] = Applier(_apply_unread)

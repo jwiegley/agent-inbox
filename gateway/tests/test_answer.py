@@ -583,6 +583,20 @@ def test_a_steward_answer_is_held_with_its_condition_sanitized_and_sent_nothing_
     item = stored(ctx, "stq:nix-steward:nix-4")
     assert ctx.calls == [] and (item["state"], item["answer"]["receipt"]["text"]) == ("open", "Not sent")
 
+def test_an_answer_sent_nothing_puts_back_an_item_that_came_back_once_with_its_mark(tmp_path):
+    # One return per item, which `marks.returned` records (the coordinator's ruling on Task 24; the review of Task 32)
+    ctx, d, _ = setup(tmp_path)
+    marks = {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False, "returned": True}
+    digest = steward_question(ctx, marks=marks)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)
+            assert r.status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    item = stored(ctx, "stq:nix-steward:nix-4")
+    assert (item["state"], item["answer"]["receipt"]["text"], item["marks"]["returned"]) == ("open", "Not sent", True)
+
 # The device's rate, taken last.
 
 def test_the_devices_rate_is_taken_last_and_a_protected_answer_spends_no_risky_token(tmp_path):

@@ -68,7 +68,7 @@ from pathlib import Path
 from agent_inbox.api import writes
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.lifecycle import close
+from agent_inbox.lifecycle import close, counts, reopen
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.store import return_at, set_return_at
 from tests.fakes import FakeSources
@@ -187,7 +187,7 @@ def test_an_undone_mark_read_puts_the_item_back_and_reports_nothing(tmp_path):
     item = get_item(ctx.db, QNA)
     assert (item["state"], item["stream"]) == ("open", "rest") and noise_rows(ctx) == []
     assert return_at(ctx.db, QNA) is None and hold_states(ctx) == ["cancelled"]
-    assert hold_id not in writes._READ_REASONS  # the hold's on_drop let its reason go
+    assert hold_id not in writes._PENDING_READS  # the hold's on_drop let its reason go
 
 def test_a_restart_drops_a_pending_mark_read_and_the_item_is_back(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
@@ -199,16 +199,18 @@ def test_a_restart_drops_a_pending_mark_read_and_the_item_is_back(tmp_path):
     assert ctx.holds.drop_pending_at_start(NOW + 1) == 1
     item = get_item(ctx.db, QNA)
     assert (item["state"], item["stream"], item["reason"]["text"]) == ("open", "rest", "Not sent: gateway restarted")
-    assert run(ctx.holds.tick(NOW + 3)) == [] and noise_rows(ctx) == [] and hold_id not in writes._READ_REASONS
+    assert run(ctx.holds.tick(NOW + 3)) == [] and noise_rows(ctx) == [] and hold_id not in writes._PENDING_READS
 
 def test_a_read_hold_that_no_read_call_placed_takes_no_effect_and_its_item_is_back(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     add(ctx, QNA, "poll")
-    rewrite(ctx, QNA, state="held", stream=None)
+    # held, and back once already after Mark read: the mark stays when it is back (the review of Task 32)
+    rewrite(ctx, QNA, state="held", stream=None, marks={**get_item(ctx.db, QNA)["marks"], "returned": True})
     ctx.holds.place(d, "read", QNA, 0, float(NOW))  # off the loop: the next tick applies it, with no reason kept
     assert [hold["op"] for hold in run(ctx.holds.tick(NOW))] == ["read"]
     item = get_item(ctx.db, QNA)
     assert (item["state"], item["stream"], return_at(ctx.db, QNA)) == ("open", "rest", None) and noise_rows(ctx) == []
+    assert item["marks"]["returned"] is True
 
 def test_an_item_that_resolves_during_its_mark_read_keeps_its_own_end(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
@@ -350,10 +352,14 @@ def test_an_unread_that_finds_its_item_no_longer_marked_read_changes_nothing(tmp
             await read(c, d, QNA, hold_ms=0)
             await until(lambda: get_item(ctx.db, QNA)["state"] == "marked_read")
             await unread(c, d, QNA)
-            await read(c, d, QNA)  # a Mark read again inside the unread's hold: the item is held by it
+            # an answer from the history holds the item inside the unread's hold (§4.7: it stays answerable there)
+            rewrite(ctx, QNA, state="held", stream=None, reason=None,
+                    answer=own_answer(d, "held", "Answered 1 · Undo", hold_id=MESSAGE_ID))
+            answered = get_item(ctx.db, QNA)
             await ctx.holds.tick(NOW + 3)
-    run(go())
-    assert get_item(ctx.db, QNA)["state"] == "marked_read" and hold_states(ctx) == ["applied", "applied", "applied"]
+            return answered
+    answered = run(go())
+    assert get_item(ctx.db, QNA) == answered and hold_states(ctx) == ["applied", "applied"]
 
 # A batch of notices.
 
@@ -372,6 +378,7 @@ def test_a_batch_of_notices_is_one_hold_and_one_undo(tmp_path):
             assert [get_item(ctx.db, page_id)["state"] for page_id in pages] == ["held"] * 3
             r = await signed(c, "DELETE", f"/v1/holds/{got['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
             assert (await r.json())["state"] == "cancelled"
+            assert got["hold_id"] not in writes._PENDING_READS  # the hold's on_drop let its notices' states go
     run(go())
     assert [(get_item(ctx.db, page_id)["state"], get_item(ctx.db, page_id)["stream"]) for page_id in pages] == [
         ("open", "rest")] * 3
@@ -386,7 +393,7 @@ def test_a_batch_marks_each_notice_still_held_and_passes_over_one_that_left_its_
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await post(c, d, "/v1/items/read", {"ids": pages, "hold_ms": 3000})).status == 202
-            # the second clears inside the hold; the hold's target is the first, so no listener drops the hold
+            # the second clears inside the hold, and passes out of it; no notice's resolving drops the batch's hold
             rewrite(ctx, pages[1], **close(get_item(ctx.db, pages[1]), "cleared", "cleared", NOW, TZ, variant=1))
             await ctx.holds.tick(NOW + 3)
     run(go())
@@ -568,6 +575,241 @@ def test_chat_on_an_item_with_no_chat_to_open_is_unavailable(tmp_path):
     assert get_item(ctx.db, STEWARD_CHAT) is None
     assert [r["code"] for r in records(ctx, "chat")] == ["chat_unavailable", "chat_unavailable", "not_found",
                                                          "malformed"]
+
+# What a Mark read that takes no effect leaves, in each state that Mark read takes (the review of Task 32): an open
+# item is held out of the stream and comes back open; every other is left as it was while held, so that an undo, a
+# drop at apply time and a restart leave it so, with its own answer's Check, its Not applied badge, its refusal or its
+# return. An item that came back once keeps that mark, and a batch's hold outlives its first notice.
+
+TAKEN = ("open", "uncertain", "not_applied", "refused", "marked_read")  # the states `_markable` lets Mark read take
+D1 = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a"  # item_d1.json's display digest
+
+def own_answer(d, state, text, hold_id=None):
+    """The device's own answer to the item, its receipt in `state` with `text`, as its hold or its owner left it."""
+    return {"answer_id": MESSAGE_ID, "by": "app", "device_id": d, "via": None, "path": "screen", "choice": "1",
+            "condition": None, "text": None, "given_at": ts(NOW - 60), "hold_id": hold_id, "due_at": None,
+            "receipt": {"state": state, "code": None, "text": text, "at": ts(NOW)}, "decision": None}
+
+def in_state(ctx, d, item_id, state):
+    """`item_id`, added open, as `state` leaves it, one of the states Mark read takes: uncertain, not applied and
+    refused each in its run, with the device's own answer whose outcome is unknown, that a default beat, or that the
+    router refused; and marked read, with the return that Mark read set. The item as stored."""
+    item = get_item(ctx.db, item_id)
+    if state == "uncertain":
+        item = {**close(item, "uncertain", "uncertain", NOW, TZ),
+                "answer": own_answer(d, "uncertain", "Uncertain: check the session")}
+    elif state == "not_applied":
+        item = {**close(item, "not_applied", "not_applied", NOW, TZ, hhmm="17:00", default="hold", key="1"),
+                "answer": own_answer(d, "not_applied", "Default applied 17:00Z: hold; your 1 was not applied")}
+    elif state == "refused":
+        item = {**close(item, "refused", "refused", NOW, TZ),
+                "answer": own_answer(d, "refused", "Changed or answered in the pane; nothing sent")}
+    elif state == "marked_read":
+        item = close(item, "marked_read", "marked_read", NOW, TZ)
+        set_return_at(ctx.db, item_id, NOW + 14400.0)
+    return put_item(ctx.db, item, float(NOW), ctx.tag_key)
+
+def as_it_was(item):
+    """What an item keeps through a write that took no effect: its state, its run, its reason, its answer, its marks."""
+    return {key: item[key] for key in ("state", "stream", "reason", "answer", "marks")}
+
+def undo(c, d, hold):
+    return signed(c, "DELETE", f"/v1/holds/{hold['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+
+@pytest.mark.parametrize("reason", writes.READ_REASONS)
+@pytest.mark.parametrize("state", TAKEN)
+def test_an_undone_mark_read_leaves_the_item_as_it_was_in_each_state_it_takes(tmp_path, state, reason):
+    # The review's probes A (Not a question from the history, undone) and B (an uncertain answer's Mark read, undone)
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    before, back_at = in_state(ctx, d, QNA, state), return_at(ctx.db, QNA)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            hold = await (await read(c, d, QNA, reason=reason)).json()
+            held = get_item(ctx.db, QNA)
+            if state == "open":  # out of the stream while the undo strip shows (C1.4)
+                assert (held["state"], held["stream"], held["reason"]) == ("held", None, None)
+            else:  # any other is left as it is while held, never written
+                assert held == before
+            assert (await undo(c, d, hold)).status == 200
+            assert await ctx.holds.tick(NOW + 3) == []
+    run(go())
+    after = get_item(ctx.db, QNA)
+    assert as_it_was(after) == as_it_was(before) and (state == "open" or after == before)
+    assert return_at(ctx.db, QNA) == back_at and noise_rows(ctx) == [] and hold_states(ctx) == ["cancelled"]
+
+@pytest.mark.parametrize("state", TAKEN)
+def test_a_restart_inside_a_mark_reads_hold_leaves_the_item_as_it_was_in_each_state_it_takes(tmp_path, state):
+    # The review's probe D: a restart drops the hold; only an item the hold held out of the stream comes back to it
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    before, back_at = in_state(ctx, d, QNA, state), return_at(ctx.db, QNA)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await read(c, d, QNA, reason="noise")).status == 202
+    run(go())
+    assert ctx.holds.drop_pending_at_start(NOW + 1) == 1
+    after = get_item(ctx.db, QNA)
+    if state == "open":  # back in the stream with the restart's reason (C1.4, UX-16)
+        restarted = {"code": "not_sent_restart", "text": "Not sent: gateway restarted", "at": ts(NOW + 1)}
+        assert as_it_was(after) == {**as_it_was(before), "reason": restarted}
+    else:
+        assert after == before
+    assert return_at(ctx.db, QNA) == back_at and noise_rows(ctx) == [] and hold_states(ctx) == ["dropped"]
+
+@pytest.mark.parametrize("state", TAKEN)
+def test_a_mark_read_that_falls_due_while_writes_are_disabled_leaves_the_item_as_it_was(tmp_path, state):
+    # §13.10: the kill switch refuses every write, so the hold is dropped Not sent when it falls due (Task 29's ruling)
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    before, back_at = in_state(ctx, d, QNA, state), return_at(ctx.db, QNA)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await read(c, d, QNA)).status == 202
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await ctx.holds.tick(NOW + 3) == []
+    run(go())
+    after = get_item(ctx.db, QNA)
+    assert as_it_was(after) == as_it_was(before) and (state == "open" or after == before)
+    assert return_at(ctx.db, QNA) == back_at and hold_states(ctx) == ["dropped"]
+
+@pytest.mark.parametrize("state", TAKEN)
+def test_a_mark_read_marks_each_state_it_takes_read_and_keeps_the_items_own_answer(tmp_path, state):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    before = in_state(ctx, d, QNA, state)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await read(c, d, QNA)).status == 202
+            assert [hold["op"] for hold in await ctx.holds.tick(NOW + 3)] == ["read"]
+    run(go())
+    after = get_item(ctx.db, QNA)
+    assert (after["state"], after["stream"], after["reason"]) == (
+        "marked_read", None, {"code": "marked_read", "text": "Marked read", "at": ts(NOW)})
+    assert after["answer"] == before["answer"] and after["marks"] == before["marks"]
+    # a question comes back once, 4 hours on, and a return set already stands (§4.7; Task 25c)
+    assert return_at(ctx.db, QNA) == NOW + 14400.0
+
+@pytest.mark.parametrize("state,meanwhile,left", [
+    ("marked_read", "answered", "held"),  # an answer from the history holds it inside the re-mark's hold (§4.7)
+    ("marked_read", "returned", "open"),  # Mark read's return comes due inside the hold (rule 8)
+    ("refused", "answered", "held"),  # an answer to the question still open holds it
+    ("uncertain", "settled", "answered")])  # the router's row settles the uncertain answer (rule 1)
+def test_a_mark_read_passes_over_an_item_that_left_the_state_it_found_it_in(tmp_path, state, meanwhile, left):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    in_state(ctx, d, QNA, state)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await read(c, d, QNA, reason="noise")).status == 202
+            item = get_item(ctx.db, QNA)
+            if meanwhile == "answered":
+                rewrite(ctx, QNA, state="held", stream=None, reason=None,
+                        answer=own_answer(d, "held", "Answered 1 · Undo", hold_id=MESSAGE_ID))
+            elif meanwhile == "returned":
+                rewrite(ctx, QNA, **reopen(item, returned=True))
+            else:
+                rewrite(ctx, QNA, **close(item, "answered", "answered", NOW, TZ, key="1", secs=9))
+            changed = get_item(ctx.db, QNA)
+            assert [hold["op"] for hold in await ctx.holds.tick(NOW + 3)] == ["read"]
+            return changed
+    changed = run(go())
+    assert get_item(ctx.db, QNA) == changed and changed["state"] == left and noise_rows(ctx) == []
+
+def test_an_uncertain_answer_still_refuses_a_second_after_its_mark_read_is_undone(tmp_path):
+    # The review's probe B, by the answer call itself: an uncertain answer is never retried (C1.4), and its Check stays
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    card = json.loads((FIX / "item_d1.json").read_text())
+    card.update(seq=0, rev=0, display_digest="", tag="")
+    stored = put_item(ctx.db, card, float(NOW), ctx.tag_key)
+    put_item(ctx.db, {**close(stored, "uncertain", "uncertain", NOW, TZ),
+                      "answer": own_answer(d, "uncertain", "Uncertain: check the session")}, float(NOW), ctx.tag_key)
+    second = {"answer_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "choice": "2", "condition": None,
+              "display_digest": D1, "given_at": ts(NOW), "hold_ms": 3000, "outbox": False, "path": "screen"}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            hold = await (await read(c, d, card["id"])).json()
+            assert (await undo(c, d, hold)).status == 200
+            r = await post(c, d, f"/v1/items/{card['id']}/answer", second)
+            got = await r.json()
+            return r.status, got["error"]["code"], got["winner"]["by"], got["winner"]["device_id"]
+    assert run(go()) == (409, "already_answered", "app", d)
+    item = get_item(ctx.db, card["id"])
+    assert (item["state"], item["stream"], item["reason"]["text"]) == (
+        "uncertain", "blocking", "Uncertain: check the session")
+    assert counts([item], set())["check"] == 1  # "1 to check" (C2.6)
+
+def test_an_item_back_once_keeps_its_mark_through_an_undo_a_drop_and_a_restart_and_comes_back_no_more(tmp_path):
+    # The review's probe C: one return per item, which `marks.returned` records (the coordinator's ruling on Task 24)
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, QNA, "poll")
+    rewrite(ctx, QNA, marks={**get_item(ctx.db, QNA)["marks"], "returned": True})  # back once already (rule 8)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await undo(c, d, await (await read(c, d, QNA)).json())).status == 200
+            assert get_item(ctx.db, QNA)["marks"]["returned"] is True
+            await read(c, d, QNA)
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await ctx.holds.tick(NOW + 3) == []  # dropped at apply time
+            ctx.cfg.kill_switch_path.unlink()
+            assert get_item(ctx.db, QNA)["marks"]["returned"] is True
+            await read(c, d, QNA)
+    run(go())
+    assert ctx.holds.drop_pending_at_start(NOW + 4) == 1
+    item = get_item(ctx.db, QNA)
+    assert (item["state"], item["stream"], item["marks"]["returned"]) == ("open", "rest", True)
+    async def again():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, QNA)
+            await ctx.holds.tick(NOW + 3)
+    run(again())
+    item = get_item(ctx.db, QNA)
+    assert (item["state"], item["marks"]["returned"], return_at(ctx.db, QNA)) == ("marked_read", True, None)
+    assert hold_states(ctx) == ["cancelled", "dropped", "dropped", "applied"]
+
+def test_a_batch_outlives_its_first_notice_resolving_and_marks_the_rest_read(tmp_path):
+    # The review's probe G: the engine's listener names the first notice, the batch's target, when it resolves
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    pages = ["page:" + str(n) * 32 for n in (4, 5, 6)]
+    for page_id in pages:
+        add(ctx, page_id, "notice")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, "/v1/items/read", {"ids": pages, "hold_ms": 3000})).status == 202
+            rewrite(ctx, pages[0], **close(get_item(ctx.db, pages[0]), "cleared", "cleared", NOW, TZ, variant=1))
+            assert ctx.holds.drop_for_target(pages[0], None, float(NOW + 1)) == []  # as the listener calls it
+            assert hold_states(ctx) == ["held"]
+            assert [hold["op"] for hold in await ctx.holds.tick(NOW + 3)] == ["read-batch"]
+    run(go())
+    assert [get_item(ctx.db, page_id)["state"] for page_id in pages] == ["cleared", "marked_read", "marked_read"]
+    assert hold_states(ctx) == ["applied"]
+
+def test_a_batch_passes_over_a_notice_that_another_write_holds_since(tmp_path):
+    # Marked read when the batch took it, it was unread and held by a Mark read of its own inside the batch's hold
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    pages = ["page:" + str(n) * 32 for n in (4, 5)]
+    for page_id in pages:
+        add(ctx, page_id, "notice")
+    in_state(ctx, d, pages[1], "marked_read")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, "/v1/items/read", {"ids": pages, "hold_ms": 3000})).status == 202
+            assert get_item(ctx.db, pages[1])["state"] == "marked_read"  # left as it is while held
+            rewrite(ctx, pages[1], state="held", stream=None, reason=None)
+            assert [hold["op"] for hold in await ctx.holds.tick(NOW + 3)] == ["read-batch"]
+    run(go())
+    assert [get_item(ctx.db, page_id)["state"] for page_id in pages] == ["marked_read", "held"]
+
+def test_a_single_mark_read_is_still_dropped_when_its_item_resolves(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, PAGE, "notice")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await read(c, d, PAGE)).status == 202
+            rewrite(ctx, PAGE, **close(get_item(ctx.db, PAGE), "cleared", "cleared", NOW, TZ, variant=1))
+            assert [hold["op"] for hold in ctx.holds.drop_for_target(PAGE, None, float(NOW + 1))] == ["read"]
+    run(go())
+    assert get_item(ctx.db, PAGE)["state"] == "cleared" and hold_states(ctx) == ["dropped"]
 
 # The noise command.
 

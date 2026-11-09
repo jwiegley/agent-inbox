@@ -475,6 +475,9 @@ def test_each_move_of_a_hold_is_recorded_with_its_ids_and_no_text(tmp_path, monk
     ctx = make_ctx(tmp_path)
     active(ctx)  # amended for the coordinator's ruling on Task 29 (in 30c): only an active device's hold applies
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording([])))
+    # a batch whose target's resolving drops it, so that a resolved drop's record shows the batch's targets: the real
+    # read-batch's hold is left by its target's resolving (`Applier.drop_when_resolved`; the review of Task 32)
+    monkeypatch.setitem(HOLD_APPLIERS, "read-batch", Applier(recording([])))
     first = ctx.holds.place(DEVICE, "answer", ITEM, 3000, T0, answer_id=ANSWER_ID, request_sig=SIG)
     ctx.holds.cancel(first["hold_id"], DEVICE, T0 + 1, request_sig=SIG)
     second = ctx.holds.place(DEVICE, "answer", ITEM, 0, T0 + 2)
@@ -759,3 +762,35 @@ def test_a_cancel_and_its_record_are_written_together_or_not_at_all(tmp_path, mo
     assert holds_of(ctx) == {hold["hold_id"]: "held"}
     assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == ("held", "held")
     assert [event["state"] for event in hold_events(ctx)] == ["held"]
+
+# The review of Task 32: an item back in its run keeps its return's mark, and a batch's hold outlives its target.
+
+@pytest.mark.parametrize("end", ["cancel", "drop", "restart"])
+def test_an_item_back_in_its_run_after_its_hold_keeps_its_returns_mark(tmp_path, end):
+    # An item that came back once after Mark read comes back no more (the coordinator's ruling on Task 24): a hold that
+    # took no effect puts its item back as it was held, `marks.returned` included, an answer's as a Mark read's.
+    ctx = make_ctx(tmp_path)
+    hold = answer_held(ctx)
+    item = get_item(ctx.db, ITEM)
+    put_item(ctx.db, {**item, "marks": {**item["marks"], "returned": True}}, T0, ctx.tag_key)
+    if end == "cancel":
+        ctx.holds.cancel(hold["hold_id"], DEVICE, T0 + 1)
+    elif end == "drop":
+        ctx.holds.drop_for_target(ITEM, None, T0 + 1)
+    else:
+        ctx.holds.drop_pending_at_start(T0 + 1)
+    back = get_item(ctx.db, ITEM)
+    assert (back["state"], back["stream"], back["marks"]["returned"]) == ("open", "rest", True)
+    assert holds_of(ctx) == {hold["hold_id"]: "cancelled" if end == "cancel" else "dropped"}
+
+def test_a_hold_whose_applier_passes_over_what_left_it_is_not_dropped_when_its_target_resolves(tmp_path, monkeypatch):
+    # A batch's applier passes over each item that left its hold, so that one item's end drops none of the others'
+    monkeypatch.setitem(HOLD_APPLIERS, "read-batch", Applier(recording([]), drop_when_resolved=False))
+    ctx = make_ctx(tmp_path)
+    other = "page:" + "5" * 32
+    batch = ctx.holds.place(DEVICE, "read-batch", ITEM, 3000, T0, targets=[ITEM, other])
+    single = ctx.holds.place(DEVICE, "read", ITEM, 3000, T0)
+    assert [hold["hold_id"] for hold in ctx.holds.drop_for_target(ITEM, None, T0 + 1)] == [single["hold_id"]]
+    assert ctx.holds.drop_for_target(other, None, T0 + 1) == []
+    assert holds_of(ctx) == {batch["hold_id"]: "held", single["hold_id"]: "dropped"}
+    assert Applier(recording([])).drop_when_resolved is True  # every other op's hold is dropped with its target
