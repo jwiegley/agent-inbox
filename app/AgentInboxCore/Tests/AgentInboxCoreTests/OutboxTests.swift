@@ -27,6 +27,17 @@ struct NoProtection: FileProtector { func protect(directory: URL) throws {} }
         #expect(try o.expiredMessages(now: now).map(\.text) == ["hi"])
         try o.empty(); #expect(try o.all().isEmpty)
     }
+    /// Ruling on Task 22's `due` and the clock (Task 25b): the window runs 600 s either side of now, so an answer dated far
+    /// ahead, by a clock set back since the tap, waits for review instead of going by itself.
+    @Test func theWindowRunsBothWaysFromNow() throws {
+        let o = Outbox(store: try .inMemory())
+        func ahead(_ s: Int64) -> WireTime { WireTime(millis: now.millis + s * 1000) }
+        try o.enqueueAnswer(item: item("qna:2b3b5c56de32"), key: "1", condition: nil, path: .screen, answerId: Ids.newUUID(), givenAt: ahead(601), holdMs: 3000)
+        try o.enqueueAnswer(item: item("stq:ingest-steward:ingest-2"), key: "A", condition: nil, path: .screen, answerId: Ids.newUUID(), givenAt: ahead(599), holdMs: 3000)
+        try o.enqueueAnswer(item: item("qna:c1c2c3c4c5c6"), key: "1", condition: nil, path: .screen, answerId: Ids.newUUID(), givenAt: ago(599), holdMs: 3000)
+        #expect(try o.review(now: now).map(\.target) == ["qna:2b3b5c56de32"])
+        #expect(try o.due(now: now).map(\.target) == ["qna:c1c2c3c4c5c6", "stq:ingest-steward:ingest-2"])
+    }
     @Test func outboxSurvivesReopen() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         // Ruling on the brief tests' hygiene (Task 25b): the directory goes when the test ends, and the entry is taken through

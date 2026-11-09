@@ -181,26 +181,32 @@ import AgentInboxFixtures
 
     // MARK: Reading at `now`
 
-    /// An entry goes by itself while it is younger than 600 s, to the millisecond, and so does one given after `now`. At
-    /// 600 s an answer waits for review and a message goes back to its composer, and neither read lists the other kind.
-    /// Reading removes nothing.
+    /// An entry goes by itself while it is younger than 600 s, to the millisecond, and while it is dated no more than 600 s
+    /// after `now`, by a clock set back since. At 600 s old, or more than 600 s ahead, an answer waits for review and a
+    /// message goes back to its composer, and neither read lists the other kind. Reading removes nothing.
+    ///
+    /// Ruling on Task 22's `due` and the clock (Task 25b): `ahead`, `farAhead` and `farMessage` stand at the window's far
+    /// edge, where one entry 30 s ahead stood for any entry given after `now`, and went by itself however far ahead it was.
     @Test func theWindowIsSixHundredSecondsToTheMillisecond() throws {
         let o = Outbox(store: try .inMemory())
         let young = try answer(o, poll, at: ago(millis: 599_999))
         let old = try answer(o, item("stq:ingest-steward:ingest-2"), key: "A", at: ago(millis: 600_000))
-        let ahead = try answer(o, item("qna:c1c2c3c4c5c6"), at: WireTime(millis: now.millis + 30_000))
+        let ahead = try answer(o, item("qna:c1c2c3c4c5c6"), at: WireTime(millis: now.millis + 600_000))
+        let farAhead = try answer(o, item("page:0123456789abcdef0123456789abcdef"), at: WireTime(millis: now.millis + 600_001))
         let youngMessage = try message(o, "young", at: ago(millis: 599_999))
         let oldMessage = try message(o, "old", at: ago(millis: 600_000))
+        let farMessage = try message(o, "far", at: WireTime(millis: now.millis + 600_001))
 
         #expect(Set(try o.due(now: now).map(\.id)) == [young, ahead, youngMessage])
-        #expect(try o.review(now: now).map(\.id) == [old])
-        #expect(try o.expiredMessages(now: now).map(\.id) == [oldMessage])
+        #expect(try o.review(now: now).map(\.id) == [old, farAhead])
+        #expect(try o.expiredMessages(now: now).map(\.id) == [oldMessage, farMessage])
 
         let aMillisecondLater = WireTime(millis: now.millis + 1)
-        #expect(try o.due(now: aMillisecondLater).map(\.id) == [ahead])
+        #expect(Set(try o.due(now: aMillisecondLater).map(\.id)) == [ahead, farAhead, farMessage])
         #expect(Set(try o.review(now: aMillisecondLater).map(\.id)) == [young, old])
         #expect(Set(try o.expiredMessages(now: aMillisecondLater).map(\.id)) == [youngMessage, oldMessage])
-        #expect(try o.all().count == 5)
+        #expect(try o.notSentCounts(now: now) == [.blocking: 1, .rest: 1])
+        #expect(try o.all().count == 7)
     }
 
     /// Every read lists its entries oldest `givenAt` first, then by id, whatever order they were given in. In each read
@@ -241,7 +247,10 @@ import AgentInboxFixtures
 
         #expect(try o.notSentCounts(now: now) == [.blocking: 2, .rest: 2])
         #expect(try o.notSentCounts(now: now).values.reduce(0, +) == o.review(now: now).count)
-        #expect(try o.notSentCounts(now: ago(millis: 1_000_000)) == [:])
+        #expect(try o.notSentCounts(now: ago(millis: 600_000)) == [:])
+        // Ruling on Task 22's `due` and the clock (Task 25b): 1,000 s before `now`, the answer given 970 s after that is
+        // dated beyond the window and counts, where this read `[:]` before; those given 100 s after it are due.
+        #expect(try o.notSentCounts(now: ago(millis: 1_000_000)) == [.blocking: 1])
     }
 
     // MARK: Leaving

@@ -70,12 +70,14 @@ public enum OutboxRefusal: Error, Equatable, Sendable {
 /// The answers and chat messages given while hera could not be reached (§9.5, §12.6), each kept as its JSON in the store's
 /// `outbox` table, so that they outlive the app.
 ///
-/// An entry younger than 600 s from its `givenAt` is sent by itself once hera answers: `due` lists it. Past that, an answer
-/// waits under `Not sent ({n}) · Review` and goes only on John's tap (`review`, `notSentCounts`), and a message goes back to
-/// its composer with `Not sent · Send` (`expiredMessages`). The outbox sends nothing itself: whoever sends an entry, or
-/// moves it back, removes it. Revocation empties it. Each call reads or writes in one transaction.
+/// An entry given within 600 s of now, either way, is sent by itself once hera answers: `due` lists it. Past that, younger
+/// or older, an answer waits under `Not sent ({n}) · Review` and goes only on John's tap (`review`, `notSentCounts`), and a
+/// message goes back to its composer with `Not sent · Send` (`expiredMessages`). An entry dated more than 600 s ahead was
+/// given by a clock set back since, and the device cannot tell how long ago the tap was, so it never goes by itself (ruling
+/// on Task 22's `due` and the clock, Task 25b; §9.5). The outbox sends nothing itself: whoever sends an entry, or moves it
+/// back, removes it. Revocation empties it. Each call reads or writes in one transaction.
 public final class Outbox: Sendable {
-    /// How long after its `givenAt` an entry still goes by itself: 600 s, in milliseconds.
+    /// How far from now an entry's `givenAt` may be, either way, for it to go by itself: 600 s, in milliseconds.
     private static let window: Int64 = 600_000
 
     /// The store that keeps the entries, where the flow also puts back a message's text, in its chat's draft, when no open
@@ -131,24 +133,24 @@ public final class Outbox: Sendable {
 
     // MARK: Reading, at `now`
 
-    /// The entries of both kinds younger than 600 s from their `givenAt`, which go by themselves once hera answers. An entry
-    /// given after `now`, by a clock set back since, is among them.
+    /// The entries of both kinds given within 600 s of `now`, either way, which go by themselves once hera answers: younger
+    /// than 600 s, or dated no more than 600 s after `now`, by a clock set back since.
     public func due(now: WireTime) throws -> [OutboxEntry] {
-        try entries("SELECT json FROM outbox WHERE givenAt > ? ORDER BY givenAt, id", [now.millis - Self.window])
+        try entries(
+            "SELECT json FROM outbox WHERE givenAt > ? AND givenAt <= ? ORDER BY givenAt, id",
+            [now.millis - Self.window, now.millis + Self.window])
     }
 
-    /// The answers 600 s old or older, which wait under `Not sent ({n}) · Review` and go only on John's tap.
+    /// The answers 600 s old or older, or dated more than 600 s after `now`, which wait under `Not sent ({n}) · Review` and
+    /// go only on John's tap.
     public func review(now: WireTime) throws -> [OutboxEntry] {
-        try entries(
-            "SELECT json FROM outbox WHERE kind = ? AND givenAt <= ? ORDER BY givenAt, id",
-            [OutboxEntry.Kind.answer.rawValue, now.millis - Self.window])
+        try outsideTheWindow(.answer, now: now)
     }
 
-    /// The messages 600 s old or older, which go back to their composer with `Not sent · Send`. Reading them removes none.
+    /// The messages 600 s old or older, or dated more than 600 s after `now`, which go back to their composer with `Not sent
+    /// · Send`. Reading them removes none.
     public func expiredMessages(now: WireTime) throws -> [OutboxEntry] {
-        try entries(
-            "SELECT json FROM outbox WHERE kind = ? AND givenAt <= ? ORDER BY givenAt, id",
-            [OutboxEntry.Kind.message.rawValue, now.millis - Self.window])
+        try outsideTheWindow(.message, now: now)
     }
 
     /// The answers of `review`, counted by run, for the `Not sent ({n}) · Review` row that heads each run. An answer to an
@@ -187,6 +189,13 @@ public final class Outbox: Sendable {
         try db.execute(
             sql: "INSERT INTO outbox (id, kind, givenAt, state, json) VALUES (?, ?, ?, 'queued', ?)",
             arguments: [entry.id, entry.kind.rawValue, entry.givenAt.millis, StoredJSON.text(entry)])
+    }
+
+    /// The entries of `kind` that `due` does not list at `now`: 600 s old or older, or dated more than 600 s after it.
+    private func outsideTheWindow(_ kind: OutboxEntry.Kind, now: WireTime) throws -> [OutboxEntry] {
+        try entries(
+            "SELECT json FROM outbox WHERE kind = ? AND (givenAt <= ? OR givenAt > ?) ORDER BY givenAt, id",
+            [kind.rawValue, now.millis - Self.window, now.millis + Self.window])
     }
 
     /// The entries the query's one column holds as JSON, in its order, in a transaction of their own.
