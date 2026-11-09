@@ -385,6 +385,14 @@ public final class InboxApp {
         ids.compactMap { try? store.item(id: $0) }
     }
 
+    /// John opened the item `id` on its screen: the store notes it, and the stream gets it at once, so that the item's row
+    /// loses its unopened dot then rather than at the next change from hera (§5.2). Nothing goes to hera. Opening an item
+    /// again changes nothing.
+    public func markOpened(_ id: String) {
+        try? store.markOpened(id)
+        updateStream()
+    }
+
     // MARK: Answers from the list and corrections (§5.6)
 
     /// Answers `item` with `key` from a swipe, through the flow (path `swipe`), under an `answer_id` made here, and logs the

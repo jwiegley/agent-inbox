@@ -1071,6 +1071,21 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try await until { a.local.sending.isEmpty }
     }
 
+    @Test func anItemOpenedLosesItsUnopenedDotAtOnce() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        let row = { RowPresentation.make(item: item(0), local: a.local, now: t0, timeZone: .gmt) }
+        #expect(row().unopened && !a.local.opened.contains(poll))
+        let requestsBefore = f.requests.count
+        a.markOpened(poll)
+        #expect(a.local.opened.contains(poll) && !row().unopened, "no sync comes between")
+        #expect(try a.store.openedIds().contains(poll))
+        #expect(f.requests.count == requestsBefore, "nothing goes to hera")
+        a.markOpened(poll)
+        #expect(a.local.opened.contains(poll), "opening it again changes nothing")
+    }
+
     @Test func everyOpenChatGetsItsMessagesAfterEachChange() async throws {
         let f = fake()
         let a = try await launched(platform(f))
