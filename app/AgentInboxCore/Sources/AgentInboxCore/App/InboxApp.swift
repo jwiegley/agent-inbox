@@ -284,6 +284,13 @@ public final class InboxApp {
         if await sync()?.caughtUp == true { await flushOutbox() }
     }
 
+    /// John pulled the stream down (§5): one sync, the screens brought into step with it, and, once hera has answered, the
+    /// outbox's due entries sent (§9.5). The listener order stays as it is, unlike at a network change, so that away from
+    /// home the pull waits on no LAN attempt (§13.1). Without a pairing nothing goes.
+    public func syncRequested() async {
+        if await sync()?.caughtUp == true { await flushOutbox() }
+    }
+
     /// Follows a link to the app (C7.1, C2.4): an item's syncs first, then shows the item whose tag it names, or the stream
     /// when none has it; the stream's shows the stream. Without a pairing, or once the sync has met a revocation, both are
     /// left for pairing. A pairing link shows pairing and runs `pairingFlow` on it: `handle(_:)`, then `awaitConfirmation()`

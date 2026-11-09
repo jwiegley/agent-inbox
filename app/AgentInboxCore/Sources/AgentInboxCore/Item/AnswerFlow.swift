@@ -658,6 +658,18 @@ public final class AnswerFlow {
         return await send(entry).result
     }
 
+    /// Takes the outbox's answer `id` out unsent, on John's Discard under `Not sent ({n}) · Review`, and brings `queued` into
+    /// step, so that its item can be answered again. An answer on its way, as one sent from the review a moment before, stays,
+    /// since it may reach hera. Returns whether the answer left the outbox: `false` for an id the outbox holds no answer under,
+    /// for an answer on its way, and when the store could not remove it.
+    @discardableResult
+    public func discardFromReview(_ id: String) -> Bool {
+        guard !closed, let entry = (try? outbox.all())?.first(where: { $0.id == id && $0.kind == .answer }),
+              firstOnItsWay(to: entry.target) == nil
+        else { return false }
+        return removeFromOutbox(id)
+    }
+
     /// Whether the outbox still holds `entry`. A read that fails says it does not, and the entry waits for the next flush.
     private func stillWaits(_ entry: OutboxEntry) -> Bool {
         (try? outbox.all())?.contains { $0.id == entry.id } ?? false

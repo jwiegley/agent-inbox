@@ -406,6 +406,34 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(bodies(f, to: "/v1/items/\(poll)/answer").map { $0.contains(#""outbox":true"#) } == [true])
     }
 
+    /// John pulls the stream down (§5; the stream screen, Task 32): one sync, the screens brought into step with it, and the
+    /// outbox's due answers sent once hera has answered. The listener hera last answered on is kept, unlike at a network
+    /// change, so that away from home the pull waits on no LAN attempt (§13.1). Without a pairing nothing goes.
+    @Test func aSyncJohnAsksForCatchesUpAndSendsTheOutbox() async throws {
+        let f = fake()
+        let a = try await launched(platform(f)) { app in
+            try app.outbox.enqueueAnswer(
+                item: item(0), key: "1", condition: nil, path: .swipe, answerId: Ids.newUUID(), givenAt: WireTime(date: t0 - 60),
+                holdMs: 3000)
+        }
+        #expect(a.counts == nil && a.stream.title == "Inbox")
+        f.fail(.lan, with: .notConnected, times: 1)
+        await a.syncRequested()
+        #expect(a.stream.title == "Inbox 11 · 2 on clio" && a.connection == .live(lastHeard: t0))
+        #expect(try a.outbox.all().isEmpty && a.flow?.queued == [])
+        #expect(bodies(f, to: "/v1/items/\(poll)/answer").map { $0.contains(#""outbox":true"#) } == [true])
+        let client = try #require(a.client)
+        #expect(await client.isHome == false)
+        await a.syncRequested()
+        #expect(await client.isHome == false, "the pull keeps the listener hera answered on")
+        #expect(requests(f, to: "/v1/sync").count == 2)
+
+        let unpairedGateway = fake()
+        let unpaired = try await launched(platform(unpairedGateway), paired: false)
+        await unpaired.syncRequested()
+        #expect(unpairedGateway.requests.isEmpty)
+    }
+
     @Test func anOldOutboxAnswerHeadsItsRunAndWaitsForReview() async throws {
         let f = fake()
         let a = try await launched(platform(f)) { app in

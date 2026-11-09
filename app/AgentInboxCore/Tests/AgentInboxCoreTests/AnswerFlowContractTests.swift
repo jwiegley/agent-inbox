@@ -1268,6 +1268,35 @@ import AgentInboxFixtures
         #expect(await f.sendFromReview(id) == .refused(line: "Nothing to send."))
     }
 
+    /// John's Discard under `Not sent ({n}) · Review` (§9.5; the stream screen's sheet, Task 32) takes the answer out of the
+    /// outbox unsent, and its item is no longer queued, so that it can be answered again. An answer sent from the review a
+    /// moment before, still on its way, stays: it may reach hera.
+    @Test func anOldAnswerJohnDiscardsNeverGoesAndItsItemCanBeAnsweredAgain() async throws {
+        let (f, outbox, t) = try await queuedAnswer()
+        let id = try #require(try outbox.all().first?.id)
+        clock.advance(600)
+        #expect(f.queued == [poll])
+        #expect(f.discardFromReview(id))
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && posts(t).count == 2)
+        #expect(!f.discardFromReview(id), "nothing is left to discard")
+        await f.flush()
+        #expect(posts(t).count == 2, "a discarded answer never goes")
+        try queueMessage(outbox)
+        #expect(try !f.discardFromReview("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10") && outbox.all().count == 1, "a message is no answer")
+
+        let (g, kept, u) = try await queuedAnswer()
+        let other = try #require(try kept.all().first?.id)
+        clock.advance(600)
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due: "2026-11-07T22:40:08.000Z"))
+        let posted = u.gate("POST", "/v1/items/\(poll)/answer")
+        let sending = Task { await g.sendFromReview(other) }
+        try await posted.arrived()
+        #expect(try !g.discardFromReview(other) && kept.all().map(\.id) == [other] && g.queued == [poll])
+        posted.open()
+        #expect(await sending.value == .held(holdId: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        #expect(try kept.all().isEmpty && g.queued.isEmpty)
+    }
+
     // MARK: The outbox's messages, and text put back (rulings on Task 23's due messages and on text put back, Task 25b)
 
     /// One text the flow put back into a chat, through `putBack`.
