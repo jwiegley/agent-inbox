@@ -10,8 +10,9 @@ A Claude menu is answerable only while its transcript holds exactly the question
 the pane's in order (§4.9). `join_claude` compares each label as the item will show it with the pane's label as the
 router stored it, by `labels_match`: the comparison R1 makes when John answers (C8.2), so that the gateway and the
 router agree by construction. A Pi or Codex card rests on the router's own parse, since the transcript readers return
-no questions for those tools; so an option of one whose label the sanitizer changes is disabled, since R1 would refuse
-that label as served.
+no questions for those tools. On any card, an option whose label the sanitizer changes is disabled, since R1 would
+refuse that label as served; on a Claude menu the join fails on it first. A call's `tool_use_id` is served only in the
+form the transcript reader gives one, and a result that names any other joins nothing.
 
 A multi-select menu is one the router cannot drive (DISCORD-QNA.md:70), whatever its labels, so its card is a poll that
 needs the pane, shown and never hidden (§4.3 row 13). Only the transcript says which questions are multi-select, since
@@ -52,6 +53,9 @@ _AFFIRMING = re.compile(r"(?:Yes|Confirm|Submit|Approve|Proceed|Allow)\b")
 _REFUSING = re.compile(r"(?:No|Cancel|Deny|Reject)\b")
 _CONFIRM = re.compile(r"Confirm\b")
 _UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's own parse (§4.9)
+# A tool_use_id as `thread_transcript.py` reads one: Claude's `toolu_`, then the characters of the reader's TOKEN,
+# `[A-Za-z0-9_.-]`, 160 in all at most (director/thread_transcript.py:36).
+_TOOL_USE_ID = re.compile(r"toolu_[A-Za-z0-9_.-]{1,154}")
 FLOORS = {"permission": ("risky", "permission-dialog"), "prose-yesno": ("risky", "prose-yesno")}  # §4.6
 PERMISSION_ASK = "Do you want to proceed?"  # the line below a permission dialog's command
 
@@ -121,12 +125,14 @@ def _dicts(value: object) -> bool:
 
 def _pending_calls(transcript: dict) -> list[dict] | None:
     """The pending AskUserQuestion calls of a `question` result, as `thread_transcript.py` gives them: each with its
-    `tool_use_id` and its `questions`; each question with its text, its `options` and, if it has one, its boolean
-    `multiSelect`, as Claude wrote it; each option with a `label` and, if it has one, a `description`. The id, the
-    texts, the labels and the descriptions are text. A held read has none, nor has the launcher's failure, which lacks
-    the key. None for anything else: a result in another shape joins nothing."""
+    `tool_use_id`, in the form the reader gives one (`_TOOL_USE_ID`), and its `questions`; each question with its
+    text, its `options` and, if it has one, its boolean `multiSelect`, as Claude wrote it; each option with a `label`
+    and, if it has one, a `description`. The texts, the labels and the descriptions are text. A held read has none,
+    nor has the launcher's failure, which lacks the key. None for anything else: a result in another shape joins
+    nothing, so that no item serves an id the reader would not have given."""
     calls = transcript.get("pending_questions", [])
-    if not (_dicts(calls) and all(isinstance(call.get("tool_use_id"), str) and _dicts(call.get("questions"))
+    if not (_dicts(calls) and all(isinstance(call.get("tool_use_id"), str)
+                                  and _TOOL_USE_ID.fullmatch(call["tool_use_id"]) and _dicts(call.get("questions"))
                                   for call in calls)):
         return None
     for question in (question for call in calls for question in call["questions"]):
@@ -205,14 +211,15 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     none was made. Such a card is answerable only while its join holds: without one, every option is disabled and the
     item needs the pane (§4.9). A menu whose join was refused as multi-select is a poll that needs the pane, whatever
     its labels (§4.3 row 13), and takes the join's index, step and `tool_use_id` as a joined one does. No other card
-    needs a join, and none given to it is read; a Pi or Codex option whose label the sanitizer changed is disabled
-    with the line of a failed join. `session` is the catalog's row for the card's session, None when the catalog lacks
-    it. A form's later step names its first tab: `first_id` gives the item its id and `first_created` its `since` (§4.3
-    row 12, §6.11)."""
+    needs a join, and none given to it is read. On every card, an option whose label the sanitizer changed is disabled
+    with the line of a failed join, whatever its tool and its kind (the coordinator's rulings on Task 20, M4, and on
+    Task 20c). `session` is the catalog's row for the card's session, None when the catalog lacks it. A form's later
+    step names its first tab: `first_id` gives the item its id and `first_created` its `since` (§4.3 row 12, §6.11)."""
     snapshot = row.snapshot
     source, kind = classify(snapshot)
     real = _real_options(snapshot)
-    needs_join = source in ("menu", "review") and snapshot.get("tool") not in _UNJOINED_TOOLS
+    parsed_only = snapshot.get("tool") in _UNJOINED_TOOLS  # a Pi or Codex card: its labels are the pane's, sanitized
+    needs_join = source in ("menu", "review") and not parsed_only
     joined = join if needs_join and join is not None and join.ok else None
     if joined is not None and len(joined.labels) != (len(real) if source == "menu" else 0):
         joined = None  # a join made for another step, or of another snapshot
@@ -235,18 +242,17 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
                  in enumerate(zip(real, joined.labels, joined.descriptions))]
     else:
         shown = [(key, pane, sanitize(pane), None, False) for key, pane in real]
-    parsed_only = snapshot.get("tool") in _UNJOINED_TOOLS  # a Pi or Codex card: its labels are the pane's, sanitized
     options = []
     for key, pane, label, description, recommended in shown:
         # What the router cannot type is what its pattern finds in the pane's label as stored (C8.2 step 7). R1 then
-        # compares the label as served with the pane's as stored (step 8), so a Pi or Codex label that the sanitizer
-        # changed is disabled beforehand, as a Claude label that would fail its join is (the coordinator's ruling on
-        # Task 20, M4).
+        # compares the label as served with the pane's as stored (step 8), so a label that the sanitizer changes is
+        # disabled beforehand on every card, as a Claude label that would fail its join is (the coordinator's rulings
+        # on Task 20, M4, and on Task 20c).
         if failed:
             reason = unjoined
         elif CUSTOM_CHOICE.search(pane):
             reason = _CHOICE_NEEDS_PANE
-        elif parsed_only and label != pane:
+        elif sanitize(pane) != pane:
             reason = _LABELS_DIFFER
         else:
             reason = None

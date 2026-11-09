@@ -418,3 +418,52 @@ def test_a_pi_or_codex_label_the_sanitizer_changes_is_served_disabled(tool):
         ("1", "Main", True, None), ("2", "Ship it", False, "Labels differ: answer in the pane"),
         ("3", "Use password=⟨masked 14⟩", False, "Labels differ: answer in the pane")]
     assert item["marks"]["needs_pane"] is None and item["kind"] == "poll"
+
+
+# The coordinator's rulings on Task 20c's review (applied in Task 25c): the sanitized-label check holds for every card,
+# whatever its tool or kind, and a tool_use_id is served only in the transcript's own form.
+
+LABELS_DIFFER = "Labels differ: answer in the pane"
+
+
+@pytest.mark.parametrize("snapshot", [
+    {"body": "Shall I?\n\n1. Yes\n2. No", "question": "Shall I?", "options": {"1": "Yes​", "2": "No"},
+     "selected": 1, "tool": "claude", "reply_mode": "text", "fingerprint": "b" * 64},  # a Claude prose yes/no
+    {"body": "Bash command\n\nls\n\nDo you want to proceed?", "question": "Do you want to proceed?",
+     "options": {"1": "Yes​", "2": "No"}, "selected": 1, "confirmation": True, "command_permission": True,
+     "fingerprint": "a" * 64},  # a permission dialog
+    {**PI_GOAL, "options": {"1": "Confirm — create this goal now ★", "2": "Continue chatting",
+                            "3": "Cancel​ — discard this draft"}},  # a goal draft: its Cancel
+])
+def test_a_label_the_sanitizer_changes_is_served_disabled_on_every_card(snapshot):
+    # R1 compares the label as served with the pane's as stored (C8.2 step 8), whatever the card: one the sanitizer
+    # changed would be refused label_mismatch, so the card says so beforehand. The others stay as they were.
+    item = shape_card(row(snapshot=snapshot), join=None, session=SESSION, positron_hosts=())
+    changed = [o for o in item["options"] if not o["enabled"]]
+    assert [(o["label"], o["disabled_reason"]) for o in changed] == [
+        (next(label for label in snapshot["options"].values() if "​" in label).replace("​", ""),
+         LABELS_DIFFER)]
+    assert all(o["enabled"] and o["disabled_reason"] is None for o in item["options"] if o not in changed)
+    assert item["marks"]["needs_pane"] == ("Answer in the pane" if snapshot.get("command_permission") else None)
+
+
+@pytest.mark.parametrize("tool_use_id,served", [
+    ("toolu_01HxQ3sV9cK2mN8bR4tY7wZp", True), ("toolu_x", True), ("toolu_a.b-c_d", True), ("toolu_" + "a" * 154, True),
+    ("../x", False), ("toolu_", False), ("toolu_" + "a" * 155, False), ("toolu_x/../y", False), ("toolu x", False),
+    ("TOOLU_x", False), ("toolu_x\n", False), ("srvtoolu_x", False)])
+def test_a_tool_use_id_is_served_only_in_the_transcripts_form(tool_use_id, served):
+    # thread_transcript.py's TOKEN ([A-Za-z0-9_.-], 160 at most) after Claude's `toolu_`; any other fails the join
+    # closed, with its reason, and is served by no item.
+    odd = copy.deepcopy(TRANSCRIPT)
+    odd["pending_questions"][0]["tool_use_id"] = tool_use_id
+    join = join_claude(row().snapshot, odd)
+    item = shape_card(row(), join=join, session=SESSION, positron_hosts=())
+    if served:
+        assert (join.ok, item["native"]["tool_use_id"], item["marks"]["needs_pane"]) == (True, tool_use_id, None)
+    else:
+        assert join == cards.JoinResult(False, None, None, None, (), (), None)
+        assert (item["native"]["tool_use_id"], item["marks"]["needs_pane"]) == (None, LABELS_DIFFER)
+        assert not any(o["enabled"] for o in item["options"])
+    # Nor does a multi-select refusal carry one in another form.
+    odd["pending_questions"][0]["questions"][0]["multiSelect"] = True
+    assert join_claude(row().snapshot, odd).multi_select is served
