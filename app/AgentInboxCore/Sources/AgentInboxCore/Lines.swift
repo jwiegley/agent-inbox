@@ -222,6 +222,86 @@ public enum Lines {
         "\(step) of \(steps)"
     }
 
+    // MARK: Local refusals (C11.1; appendix A)
+
+    // C11.1's lines, shown verbatim where the device refuses locally what the gateway would refuse with them. Its `needs_pane`
+    // line is `answerInThePane`.
+
+    /// C11.1's `risky_path` line: a risky or protected item answered by a swipe, which only the item screen may answer (§6.7).
+    public static let riskyPath = "Risky: answer it on the item screen."
+
+    /// C11.1's `risky_outbox` line: an answer that may not wait in the outbox, a risky, protected or Positron one, while hera
+    /// cannot be reached (§9.5, §13.13).
+    public static let riskyOutbox = "Offline: answer it when hera is reachable."
+
+    /// C11.1's `empty_text` line, for a send with nothing to send: an outbox entry that is no longer there to send.
+    public static let nothingToSend = "Nothing to send."
+
+    // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
+
+    // The device's line for each held write, shown from the tap until the gateway's `receipt.text` replaces it. `title` is the
+    // asker's title as the gateway sent it, `qId` a steward question's q-id, and `steward` a steward's name.
+
+    /// An answer in its hold, C11.2's `held` template: `Answered 1 · ares-pipeline · Undo`.
+    public static func answered(key: String, title: String) -> String {
+        "Answered \(key) · \(title) · Undo"
+    }
+
+    /// An answer from the outbox on its way, C11.2's template: `Sending A, given 14:02 offline`. `givenAt` is the `{time}` of
+    /// C11.0, from `hm`, of the tap.
+    public static func sendingOffline(key: String, givenAt: String) -> String {
+        "Sending \(key), given \(givenAt) offline"
+    }
+
+    public static func markedRead(_ title: String) -> String {
+        "Marked read · \(title) · Undo"
+    }
+
+    /// Not a question (§6.10).
+    public static func noise(_ title: String) -> String {
+        "Noise · \(title) · Undo"
+    }
+
+    /// Mark unread, from the history.
+    public static func markedUnread(_ title: String) -> String {
+        "Marked unread · \(title) · Undo"
+    }
+
+    /// A steward question's More.
+    public static func more(qId: String) -> String {
+        "More · \(qId) · Undo"
+    }
+
+    /// A steward question's Drop.
+    public static func drop(qId: String) -> String {
+        "Drop · \(qId) · Undo"
+    }
+
+    /// A steward's Digest.
+    public static func digest(steward: String) -> String {
+        "Digest · \(steward) · Undo"
+    }
+
+    /// The undo of a steward's decision: `D-3 undo · nix-steward · Undo`. `decision` is the steward's `D-n`.
+    public static func decisionUndo(_ decision: String, steward: String) -> String {
+        "\(decision) undo · \(steward) · Undo"
+    }
+
+    /// A chat's Done for now.
+    public static func doneForNow(_ title: String) -> String {
+        "Done for now · \(title) · Undo"
+    }
+
+    /// A batch of notices marked read under one hold: `Marked read: 3 notices · Undo`, and `Marked read: 1 notice · Undo`.
+    public static func markedReadNotices(_ n: Int) -> String {
+        n == 1 ? "Marked read: 1 notice · Undo" : "Marked read: \(n) notices · Undo"
+    }
+
+    /// A message to a chat in its hold.
+    public static func messageTo(_ title: String) -> String {
+        "Message to \(title) · Undo"
+    }
+
     // MARK: The row (§5.2, §13.13; appendix A)
 
     /// The title of an item whose text set is withheld (C1.6, §13.13), on its row and on the item screen (appendix A) until

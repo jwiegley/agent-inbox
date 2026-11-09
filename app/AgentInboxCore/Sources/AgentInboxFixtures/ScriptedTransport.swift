@@ -12,6 +12,7 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
         let path: String
         let status: Int
         let body: Data
+        let delay: Duration
     }
 
     private struct Script: Sendable {
@@ -30,9 +31,12 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
     }
 
     /// Queues a response with `status` and `json` as its body, for the first request after it whose method is `method` and
-    /// whose path starts with `path`. Responses are used once each, in the order they were queued.
-    public func on(_ method: String, _ path: String, status: Int, json: String) {
-        script.withLock { $0.responses.append(Response(method: method, path: path, status: status, body: Data(json.utf8))) }
+    /// whose path starts with `path`. Responses are used once each, in the order they were queued. The request is recorded
+    /// when it arrives, and its answer comes back `delay` later, so that a test can act while it is on its way.
+    public func on(_ method: String, _ path: String, status: Int, json: String, delay: Duration = .zero) {
+        script.withLock {
+            $0.responses.append(Response(method: method, path: path, status: status, body: Data(json.utf8), delay: delay))
+        }
     }
 
     /// Makes the next `times` requests to `listener` fail with `error`, before any response is used.
@@ -41,7 +45,7 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
     }
 
     public func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
-        let (status, body) = try answer(request, via: listener)
+        let (status, body) = try await answer(request, via: listener)
         return HTTPResponse(status: status, body: body, listener: listener)
     }
 
@@ -50,7 +54,7 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
     public func lines(_ request: HTTPRequest, via listener: Listener) async throws
         -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>)
     {
-        let (status, body) = try answer(request, via: listener)
+        let (status, body) = try await answer(request, via: listener)
         guard (200..<300).contains(status) else {
             return (status, body, AsyncThrowingStream { $0.finish() })
         }
@@ -64,19 +68,23 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
     }
 
     /// Records the attempt, then throws the first failure queued for `listener`, or answers with the first response queued
-    /// for the request, or with 404 `not_found`.
-    private func answer(_ request: HTTPRequest, via listener: Listener) throws -> (status: Int, body: Data) {
-        try script.withLock { script in
+    /// for the request after its delay, or with 404 `not_found`.
+    private func answer(_ request: HTTPRequest, via listener: Listener) async throws -> (status: Int, body: Data) {
+        let response = try script.withLock { script -> Response? in
             script.sent.append((request, listener))
             if let error = script.failures[listener]?.first {
                 script.failures[listener]?.removeFirst()
                 throw error
             }
             let matches = { (response: Response) in response.method == request.method && request.path.hasPrefix(response.path) }
-            guard let index = script.responses.firstIndex(where: matches) else { return (404, Self.notFound) }
-            let response = script.responses.remove(at: index)
-            return (response.status, response.body)
+            return script.responses.firstIndex(where: matches).map { script.responses.remove(at: $0) }
         }
+        guard let response else { return (404, Self.notFound) }
+        if response.delay > .zero {
+            // A cancelled wait ends early; the answer still comes back, as hera's would.
+            try? await Task.sleep(for: response.delay)
+        }
+        return (response.status, response.body)
     }
 
     private static let notFound =
