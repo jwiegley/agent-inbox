@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Who the device is to hera: the id the gateway gave it at pairing, and its keys (C4.4).
 public protocol DeviceIdentity: Sendable {
@@ -26,8 +27,39 @@ public enum GatewayError: Error, Equatable, Sendable {
     /// hera's 2xx answer could not be read as the call's response: the response type, the kind of decoding error and where
     /// it arose, never the value (C1.6).
     case decoding(String)
-    /// The call signs under the device's id, and the device has none: it has not paired.
+    /// The call signs under the device's id, and the device has none: it has not paired. Or the pairing the client calls for
+    /// has ended (`PairingToken.close()`): the call is refused before anything more of it is journaled, signed or sent, and
+    /// whatever comes back for it is dropped.
     case notPaired
+}
+
+/// The token of one pairing (ruling on Task 30's revocation, Task 30b): open while the pairing lasts, and closed for good once
+/// it ends, as when hera revokes the device (§13.7). Every call of the pairing carries it: `GatewayClient` refuses a call once
+/// it has closed, and drops whatever comes back for a call on its way; and the pairing's identity asks for its keys only
+/// through `whileOpen`, so that once `close()` returns no key is asked for, and none made again after the keys are discarded.
+public final class PairingToken: Sendable {
+    private let state = Mutex(true)
+
+    public init() {}
+
+    /// Whether the pairing lasts.
+    public var isOpen: Bool {
+        state.withLock { $0 }
+    }
+
+    /// Ends the pairing, for good. It waits for a `whileOpen` body on its way, so that none runs once it returns.
+    public func close() {
+        state.withLock { $0 = false }
+    }
+
+    /// What `body` returns, run while the pairing lasts and holding the token, so that `close()` waits for it; once the
+    /// pairing has ended, it throws `GatewayError.notPaired` without running `body`.
+    public func whileOpen<T: Sendable>(_ body: () throws -> T) throws -> T {
+        try state.withLock { open in
+            guard open else { throw GatewayError.notPaired }
+            return try body()
+        }
+    }
 }
 
 /// The app's client for hera's API (C3, C4): it signs every request, tries the listeners in the policy's order, and reads
@@ -39,6 +71,8 @@ public actor GatewayClient {
     private let now: @Sendable () -> Date
     private let nonce: @Sendable () -> String
     private let sleep: @Sendable (Duration) async throws -> Void
+    /// The token of the pairing the client calls for: once it has closed, no call goes and no reply is taken.
+    private let token: PairingToken
     private var policy = ListenerPolicy()
     /// Counts each `networkChanged()`, so that a call that began before one does not record the listener that answered it
     /// after (ruling on Task 30's read across a network change, Task 30b).
@@ -55,11 +89,13 @@ public actor GatewayClient {
 
     /// `journal` records the ids the device signs under (§12.9); `nil` keeps no journal. `now` gives each signature its
     /// `created`, `nonce` a new nonce for each transmission (C4.3), and `sleep` times a write's wait for the reads that
-    /// relearn the order.
+    /// relearn the order. `token` is the pairing's, which ends the client's calls once it closes; a client for no pairing in
+    /// particular, as pairing's own, keeps the open token it is given by default.
     public init(
         transport: any HTTPTransport, identity: any DeviceIdentity, journal: (any AnswerJournal)?,
         now: @escaping @Sendable () -> Date, nonce: @escaping @Sendable () -> String = RequestSigning.newNonce,
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        token: PairingToken = PairingToken()
     ) {
         self.transport = transport
         self.identity = identity
@@ -67,6 +103,7 @@ public actor GatewayClient {
         self.now = now
         self.nonce = nonce
         self.sleep = sleep
+        self.token = token
     }
 
     /// Whether the last answer came through the LAN listener (§13.1).
@@ -99,6 +136,11 @@ public actor GatewayClient {
     /// task is cancelled while it waits stops waiting and throws `CancellationError`, having sent nothing. A read never
     /// waits, and the stream's opening (`lines`), whose LAN attempt has no 3 s limit, holds back no write. A call answered
     /// after a `networkChanged()` that came after it began records no listener.
+    ///
+    /// Once the pairing's token has closed, the call throws `GatewayError.notPaired` before anything is journaled, any key
+    /// asked for or anything sent; a call on its way when it closes throws it at its next step, sending nothing more, and
+    /// whatever comes back for it, an answer or a listener's failure, is dropped, so that it teaches the policy nothing and
+    /// no other listener is tried (ruling on Task 30's revocation, Task 30b).
     ///
     /// Throws `GatewayError` for hera's refusal, a transport failure, an answer that cannot be read or a device that has not
     /// paired. An error from the identity, a key or the journal is thrown as it stands, and nothing more is sent.
@@ -141,12 +183,15 @@ public actor GatewayClient {
     }
 
     /// Journals, signs and sends `endpoint` through `attempt`, one listener at a time by `call`'s rules, and returns what
-    /// `attempt` returns for the first listener that answers.
+    /// `attempt` returns for the first listener that answers. Each step that follows a wait looks at the pairing's token
+    /// first (`stillPaired()`).
     private func transmit<R, Answer>(
         _ endpoint: Endpoint<R>, _ attempt: (HTTPRequest, Listener, Duration) async throws -> Answer
     ) async throws -> Answer {
         let began = pathChanges
+        try stillPaired()
         let signer = try await signingKey(for: endpoint.signWith)
+        try stillPaired()
         if let entry = endpoint.journal, let journal {
             try journal.record(entry.id, kind: entry.kind, at: WireTime(date: now()))
         }
@@ -158,18 +203,27 @@ public actor GatewayClient {
         }
         var failure = TransportError.notConnected
         for (index, listener) in policy.order().enumerated() {
+            try stillPaired()
             let request = try await sign(endpoint.method, endpoint.path, query, body, with: signer)
+            try stillPaired()
             let timeout: Duration = index == 0 && listener == .lan && endpoint.method == "GET" ? .seconds(3) : .seconds(15)
             do {
                 let answer = try await attempt(request, listener, timeout)
+                try stillPaired()
                 if pathChanges == began { policy.succeeded(listener) }
                 return answer
             } catch let error as TransportError {
+                try stillPaired()
                 if error.weight > failure.weight { failure = error }
                 if error == .lost && !endpoint.idempotent { break }
             }
         }
         throw GatewayError.transport(failure)
+    }
+
+    /// Throws `GatewayError.notPaired` once the pairing's token has closed.
+    private func stillPaired() throws {
+        guard token.isOpen else { throw GatewayError.notPaired }
     }
 
     /// A write waiting for the order: its continuation while it is suspended, and whether its wait is over, its 3 s up or its

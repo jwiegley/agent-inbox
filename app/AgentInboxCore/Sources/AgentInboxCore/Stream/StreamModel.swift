@@ -112,6 +112,12 @@ public final class StreamModel {
         arrange()
     }
 
+    /// Empties `departed`: the rows that left in the last update were not resolved elsewhere, as when a revocation ends the
+    /// pairing and every row goes with it (§13.7; ruling on Task 30's edges, Task 30b).
+    func clearDeparted() {
+        if !departed.isEmpty { departed = [] }
+    }
+
     /// `Inbox {unread}`, then ` · {n} on {host}` for each unreachable host, from the newest counts.
     public var title: String {
         Lines.inboxTitle(unread: latest.counts?.unread, unreachable: latest.counts?.unreachable ?? [:])

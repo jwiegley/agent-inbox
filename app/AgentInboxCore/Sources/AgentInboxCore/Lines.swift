@@ -245,6 +245,11 @@ public enum Lines {
     /// shows it and sends nothing.
     public static let selfRevoke = "Revoke this device from another one, or at hera."
 
+    /// C11.1's `device_revoked` line: a write, or a chat message, made through a pairing hera has revoked, which the device
+    /// refuses before anything is signed, and one whose reply it drops once the pairing has ended (§13.7; ruling on Task 30's
+    /// revocation, Task 30b).
+    public static let deviceRevoked = "This device was revoked."
+
     /// C11.1's `chat_unavailable` line, for a conductor the fleet lists with no session, which has no chat to open (§7.8,
     /// C3.4): the refusal hera gives a session it does not carry a chat with.
     public static let chatUnavailable = "Chat with this session in the pane for now."

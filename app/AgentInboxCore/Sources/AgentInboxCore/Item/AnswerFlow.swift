@@ -58,6 +58,10 @@ public enum WriteOp: Equatable, Sendable {
 /// end, or its answer's final receipt. The strip offers Undo only for a write that can still be undone, and no longer once its
 /// Undo is under way. An answer whose Undo John asked for before a 202 that never came back, or that could not be read, may
 /// be held on hera all the same: the hold hera reported while its call was out, or else a later sync, decides it.
+///
+/// The flow belongs to one pairing. Once `InboxApp` closes it, as a revocation begins (`close()`), it refuses every write with
+/// C11.1's `device_revoked` line before anything is signed, sends and keeps nothing, and drops every reply that comes back for
+/// a call made before (ruling on Task 30's revocation, Task 30b).
 @MainActor @Observable
 public final class AnswerFlow {
     /// The line about John's latest write, or `nil`.
@@ -72,7 +76,8 @@ public final class AnswerFlow {
     /// settles once the model that sent it has gone, and a message from the outbox that hera refuses at the flush, with
     /// `Not sent · Send`, or whose Undo hera settles. When it is not set, or no chat takes the text, the flow writes the text
     /// into the chat's stored draft itself, before what the draft keeps; a Positron chat's text is never stored (C1.6).
-    /// `InboxApp` keeps a `ChatModel` alive while any hold of its is pending, so that its own Undo reaches it.
+    /// `InboxApp` keeps a chat's `ChatModel` once its screen has closed while any hold of its is pending (`holdsPending(on:)`),
+    /// so that its own Undo reaches it.
     @ObservationIgnored public var putBack: (@MainActor (_ chatId: String, _ text: String, _ line: String?) -> Bool)?
 
     /// How long an outcome or a refusal stays on the strip (§6.5).
@@ -119,6 +124,8 @@ public final class AnswerFlow {
     private var flushing = false
     /// When the outbox may be flushed again, after hera asked to wait (`retry_after_s`).
     private var retryNotBefore: Date?
+    /// Whether the pairing the flow writes for has ended (`close()`).
+    private var closed = false
 
     /// `holdMs` and `connection` are read at every write. `now` stamps `given_at` and times the strip, and `timeZone` is the
     /// zone of the clock times the strip shows.
@@ -162,6 +169,13 @@ public final class AnswerFlow {
     /// A 2xx that cannot be read settles `.uncertain` (`unreadable(_:)`). When John asked to undo it before a 202 that never
     /// came, it does not wait in the outbox: hera may hold it, so the Undo waits for a sync (`awaitSync(_:line:tone:)`).
     public func answer(_ item: Item, key: String, condition: String?, path: AnswerPath) async -> FlowResult {
+        await answer(item, key: key, condition: condition, path: path, answerId: Ids.newUUID())
+    }
+
+    /// `answer(_:key:condition:path:)` under the new `answer_id` `answerId`, which `InboxApp` makes for a swipe answer, so that
+    /// it knows its swipes by their answers (ruling on Task 30's swipes, Task 30b).
+    func answer(_ item: Item, key: String, condition: String?, path: AnswerPath, answerId: String) async -> FlowResult {
+        if closed { return .refused(line: Lines.deviceRevoked) }
         if item.hasUnknownValues { return refuse(Lines.answerInThePane, target: item.id) }
         if path == .swipe && item.risk.level != .routine { return refuse(Lines.riskyPath, target: item.id) }
         guard item.deviceCanAct, let digest = DisplayDigest.compute(for: item) else {
@@ -170,7 +184,7 @@ public final class AnswerFlow {
         if queued.contains(item.id) { return .refused(line: Lines.queued) }
         if let first = firstOnItsWay(to: item.id) { return .refused(line: first.line) }
 
-        let answerId = Ids.newUUID(), givenAt = WireTime(date: now()), holdMs = self.holdMs
+        let givenAt = WireTime(date: now()), holdMs = self.holdMs
         if case .offline = connection {
             return queue(item, key: key, condition: condition, path: path, answerId: answerId, givenAt: givenAt, holdMs: holdMs)
         }
@@ -178,6 +192,7 @@ public final class AnswerFlow {
             answerId: answerId, choice: key, condition: condition, displayDigest: digest, givenAt: givenAt, holdMs: holdMs,
             outbox: false, path: path)
         let write = TrackedWrite(marks: [item.id], answerId: answerId, target: item.id)
+        if Self.showsPositronText(item) { write.withheldLine = Lines.answered(key: key, title: Lines.positronItem) }
         begin(write, line: Lines.answered(key: key, title: Self.title(of: item)))
         switch await call(.answer(itemId: item.id, body: body)) {
         case .accepted(let accepted):
@@ -192,6 +207,8 @@ public final class AnswerFlow {
             if write.undoRequested { return awaitSync(write, line: offlineLine, tone: .neutral) }
             end(write)
             return queue(item, key: key, condition: condition, path: path, answerId: answerId, givenAt: givenAt, holdMs: holdMs)
+        case .dropped:
+            return .refused(line: Lines.deviceRevoked)
         }
     }
 
@@ -234,10 +251,14 @@ public final class AnswerFlow {
     /// meanwhile, since hera may have taken it (§9.5: nothing about it is silent). A 2xx that cannot be read settles
     /// `.uncertain` (`unreadable(_:)`).
     public func write(_ op: WriteOp, item: Item? = nil) async -> FlowResult {
-        let target = Self.target(of: op, item: item)
+        if closed { return .refused(line: Lines.deviceRevoked) }
+        let target = Self.target(of: op, item: item), holdMs = self.holdMs
         if case .offline = connection { return refuse(offlineLine, target: target) }
         guard let plan = plan(op, item: item, holdMs: holdMs) else { return refuse(Lines.answerInThePane, target: target) }
         let write = TrackedWrite(marks: plan.marks, answerId: nil, target: target)
+        if let item, Self.showsPositronText(item) {
+            write.withheldLine = self.plan(op, item: item.withheldForm(), holdMs: holdMs)?.line
+        }
         begin(write, line: plan.line)
         switch await call(plan.endpoint) {
         case .accepted(let accepted):
@@ -251,12 +272,15 @@ public final class AnswerFlow {
         case .lost:
             end(write)
             return refuse(offlineLine, target: target)
+        case .dropped:
+            return .refused(line: Lines.deviceRevoked)
         }
     }
 
     /// Shows the Undo strip `text` for a write another model placed, a chat message (§7.2), and undoes it as the flow's own:
     /// `onCancel` runs once hera has dropped it.
     public func track(_ accepted: HoldAccepted, text: String, onCancel: @escaping @MainActor () -> Void) {
+        guard !closed else { return }
         let write = TrackedWrite(marks: [], answerId: nil, target: accepted.target, onCancel: onCancel)
         write.holdId = accepted.holdId
         write.dueAt = accepted.dueAt.date
@@ -335,6 +359,7 @@ public final class AnswerFlow {
     /// way, leaves the outbox at the tap: `flush` never sends an entry under an undone answer's id, should the store keep it
     /// (ruling on Task 25b's M-1, Task 30b).
     public func undo() async {
+        guard !closed else { return }
         let at = now()
         guard let write = writes.last(where: { $0.undoRequested || $0.inWindow(at: at) }), !write.undoRequested else { return }
         if let answerId = write.answerId { undone.insert(answerId) }
@@ -364,6 +389,8 @@ public final class AnswerFlow {
             // hera may not have had it: the hold stands, to be undone again while it can, or settled by its end.
             write.undoRequested = false
             show(outcome: offlineLine, tone: .neutral, target: write.target)
+        case .dropped:
+            break
         }
     }
 
@@ -605,7 +632,7 @@ public final class AnswerFlow {
     /// store kept at the Undo, leaves the outbox now if the store lets it (ruling on Task 25b's M-1, Task 30b). Older answers
     /// wait for `sendFromReview`. One flush runs at a time.
     public func flush() async {
-        guard !flushing else { return }
+        guard !flushing, !closed else { return }
         if let retryNotBefore, now() < retryNotBefore { return }
         flushing = true
         defer { flushing = false }
@@ -622,6 +649,7 @@ public final class AnswerFlow {
     /// Sends the outbox's answer `id`, whatever its age, as `flush` sends one, on John's tap under `Not sent ({n}) · Review`.
     /// A message is never sent from there: one too old to go by itself goes back to its composer.
     public func sendFromReview(_ id: String) async -> FlowResult {
+        if closed { return .refused(line: Lines.deviceRevoked) }
         guard let entry = (try? outbox.all())?.first(where: { $0.id == id && $0.kind == .answer }) else {
             return .refused(line: Lines.nothingToSend)
         }
@@ -673,6 +701,8 @@ public final class AnswerFlow {
         case .lost:
             show(outcome: Lines.queued, tone: .neutral, target: entry.target)
             return (.queued, false)
+        case .dropped:
+            return (.refused(line: Lines.deviceRevoked), false)
         }
     }
 
@@ -728,6 +758,8 @@ public final class AnswerFlow {
             // keeps it, and a sync decides its write.
             let result = awaitSync(write, line: offlineLine, tone: .neutral)
             return (takeBack(entry) ? result : .queued, false)
+        case .dropped:
+            return (.refused(line: Lines.deviceRevoked), false)
         }
     }
 
@@ -797,7 +829,8 @@ public final class AnswerFlow {
         write.dueAt = accepted.dueAt.date
         write.target = accepted.target
         ownHolds.insert(accepted.holdId)
-        if let text = accepted.receipt?.text { write.line = text }
+        // A line whose Positron title has been withheld stays so (`withholdPositronTitles()`).
+        if let text = accepted.receipt?.text, write.line != write.withheldLine { write.line = text }
         if stripOwner === write, let shown = strip {
             let text = accepted.receipt?.text ?? shown.text
             show(
@@ -872,6 +905,41 @@ public final class AnswerFlow {
         stripOwner = nil
     }
 
+    /// The app left the front (C1.6; ruling on Task 30's Positron lines, Task 30b): each write's line that names a Positron
+    /// item's title, which refuses a second answer to its item, names `Positron item` instead, as the strip that named it
+    /// goes (`clearStrip()`), and stays so.
+    func withholdPositronTitles() {
+        for write in writes + onTheirWay {
+            if let withheld = write.withheldLine { write.line = withheld }
+        }
+    }
+
+    /// The `answer_id` of the answer whose own line the strip shows, `nil` for any other strip: `InboxApp` counts an Undo of
+    /// a swipe answer by it.
+    var stripAnswerId: String? {
+        stripOwner?.answerId
+    }
+
+    /// Whether a write whose hold names `target`, as a chat's message names its chat, is still tracked, so that its Undo, its
+    /// hold's end or its receipt has yet to settle it (ruling on Task 30's chat models, Task 30b).
+    func holdsPending(on target: String) -> Bool {
+        writes.contains { $0.target == target }
+    }
+
+    /// The pairing ended (§13.7; ruling on Task 30's revocation, Task 30b): from now on the flow refuses every write with
+    /// C11.1's `device_revoked` line before anything is signed, sends and keeps nothing, and drops every reply that comes back
+    /// for a call made before. What it tracked, its marks and its strip go at once.
+    func close() {
+        closed = true
+        writes = []
+        onTheirWay = []
+        earlyEnds = [:]
+        putBack = nil
+        clearStrip()
+        if !sending.isEmpty { sending = [] }
+        if !queued.isEmpty { queued = [] }
+    }
+
     /// Shows `line` for 2 s, and refuses with it.
     private func refuse(_ line: String, target: String) -> FlowResult {
         show(outcome: line, tone: .neutral, target: target)
@@ -905,6 +973,11 @@ public final class AnswerFlow {
         item.withheld ? Lines.positronItem : item.asker.title ?? item.id
     }
 
+    /// Whether `item` is a Positron item with its text, whose title a line names until the app leaves the front (C1.6).
+    private static func showsPositronText(_ item: Item) -> Bool {
+        item.positron && !item.withheld
+    }
+
     // MARK: Calls
 
     private enum Reply<Response> {
@@ -915,18 +988,26 @@ public final class AnswerFlow {
         case unreadable
         /// No status came back: no listener answered, or the call failed on the device before it reached one.
         case lost
+        /// The pairing ended (`close()`): before the call, which was not made, or before its reply came back, which is
+        /// dropped, so that nothing of it is shown, kept or sent on.
+        case dropped
     }
 
     private func call<Response>(_ endpoint: Endpoint<Response>) async -> Reply<Response> {
+        guard !closed else { return .dropped }
+        let reply: Reply<Response>
         do {
-            return .accepted(try await client.call(endpoint))
+            reply = .accepted(try await client.call(endpoint))
+        } catch GatewayError.notPaired {
+            return .dropped
         } catch let GatewayError.refused(status, body) {
-            return .refused(status: status, body: body)
+            reply = .refused(status: status, body: body)
         } catch GatewayError.decoding {
-            return .unreadable
+            reply = .unreadable
         } catch {
-            return .lost
+            reply = .lost
         }
+        return closed ? .dropped : reply
     }
 }
 
@@ -961,8 +1042,10 @@ private final class TrackedWrite {
     /// John asked to undo it, and hera has not yet settled that: the Undo is under way.
     var undoRequested = false
     /// The line a second answer to its items is refused with while it is on its way: the device's at the tap, then the
-    /// 202's `receipt.text`.
+    /// 202's `receipt.text`, and `withheldLine` once the app has left the front.
     var line = ""
+    /// For a write on a Positron item with its text, its line with `Positron item` in place of the item's title (C1.6).
+    var withheldLine: String?
     /// An answer whose Undo John asked for before a 202 that did not come back, or could not be read: hera may hold it
     /// under a hold the device has not learned, and a sync decides it.
     var holdUnknown = false

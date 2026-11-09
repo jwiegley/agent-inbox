@@ -8,34 +8,57 @@ import UIKit
 /// The window is blurred whenever its scene is not active, so that the app switcher's snapshot shows nothing (§9.4).
 @main
 struct AgentInboxApp: App {
-    @State private var app: InboxApp
-    @State private var lifecycle: Lifecycle
+    @State private var running = Running()
     @State private var touches = Touches()
     @Environment(\.scenePhase) private var phase
 
-    init() {
-        let app: InboxApp
-        do {
-            app = try InboxApp(platform: AppPlatform.make())
-        } catch {
-            fatalError("The inbox's store did not open: \(error)")
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if let app = running.app {
+                    RootView(app: app)
+                        .environment(touches)
+                        .observingTouches(touches) { app.touched() }
+                }
+            }
+            .modifier(BlurredUnlessActive())
+            .onOpenURL { running.open($0) }
         }
+        .onChange(of: phase, initial: true) { _, phase in running.phaseChanged(to: phase) }
+    }
+}
+
+/// The app's model and what reaches it from outside the window, made at launch. A store whose file is damaged never stops
+/// that: `InboxApp` moves it aside and opens a fresh one. When the model cannot be made all the same, as when the store's
+/// protection cannot be set or the locked device keeps its file closed (§13.7), the window shows nothing, and the next return
+/// to the front, or a link, tries again; the app never stops itself (ruling on Task 30's store, Task 30b).
+@MainActor @Observable
+private final class Running {
+    private(set) var app: InboxApp?
+    @ObservationIgnored private var lifecycle: Lifecycle?
+
+    init() {
+        make()
+    }
+
+    func phaseChanged(to phase: ScenePhase) {
+        if app == nil, phase == .active { make() }
+        lifecycle?.phaseChanged(to: phase)
+    }
+
+    func open(_ url: URL) {
+        if app == nil { make() }
+        lifecycle?.open(url)
+    }
+
+    /// Makes the app's model and its lifecycle, unless the model cannot be made now.
+    private func make() {
+        guard let app = try? InboxApp(platform: AppPlatform.make()) else { return }
         #if DEBUG
         AppPlatform.storeFixturePairing(in: app)
         #endif
-        _app = State(initialValue: app)
-        _lifecycle = State(initialValue: Lifecycle(app: app))
-    }
-
-    var body: some Scene {
-        WindowGroup {
-            RootView(app: app)
-                .environment(touches)
-                .observingTouches(touches) { app.touched() }
-                .modifier(BlurredUnlessActive())
-                .onOpenURL { lifecycle.open($0) }
-        }
-        .onChange(of: phase, initial: true) { _, phase in lifecycle.phaseChanged(to: phase) }
+        self.app = app
+        lifecycle = Lifecycle(app: app)
     }
 }
 

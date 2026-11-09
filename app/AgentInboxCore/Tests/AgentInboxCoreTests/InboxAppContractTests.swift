@@ -9,11 +9,13 @@ import AgentInboxFixtures
 private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 
 /// What `InboxAppTests` leaves open about the composition root (§5.5 to §5.7, §6.5, §6.6, §7.5, §9.5, §13.1, §13.3, §13.7,
-/// §14.3, C1.6, C2.4, C10.2, CC-16, CC-23, PP-9): a revocation, also one that meets a sync on its way; the listener order
-/// relearnt; the freshness line; the settings and VoiceOver's hold; the outbox's flushes, old answers and expired messages; an
-/// Undo whose call was lost; the time log's swipe records and corrections; the device's `sending` mark on the stream; the
-/// refresh request; links and presence; the ticks and the live loop; Positron text at background; whole items; the prune;
-/// the alarms; this device's keys, the stored items, the chat models, and the messages every open chat gets.
+/// §14.3, C1.6, C2.4, C10.2, CC-16, CC-23, PP-9): a revocation, also one that meets a sync, a read, a write or a chat message
+/// on its way, the pairing's token, the old flow let go, keys it could not discard, and a store that cannot open; the listener
+/// order relearnt; the freshness line; the settings and VoiceOver's hold; the outbox's flushes, old answers and expired
+/// messages; an Undo whose call was lost; the time log's swipe records and corrections, by answer; the device's `sending` mark
+/// on the stream, and `local`; the refresh request; links and presence; the ticks and the live loop; Positron text and titles
+/// at background; whole items; the prune; the alarms; this device's keys, the stored items, the chat models, closed chats, and
+/// the messages the open chats a change names get.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct InboxAppContractTests {
@@ -106,10 +108,153 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(a.route == .pairing && a.flow == nil && a.client == nil && a.pairing == nil && a.counts == nil)
         #expect(try secrets.read("sig") == nil && secrets.read("roster") == nil)
         #expect(try a.store.meta(.pairing, as: Pairing.self) == nil && a.stream.title == "Inbox" && a.stream.displayedIDs.isEmpty)
+        // Nothing of the old pairing stays in memory: its rows did not depart, the pairing ended (ruling on Task 30's edges,
+        // Task 30b).
+        #expect(a.stream.departed.isEmpty && a.local == LocalState())
         let sent = f.requests.count
         await a.networkChanged()
         await a.foreground()
         #expect(f.requests.count == sent)
+    }
+
+    /// Once `revoked()` begins, nothing of the old pairing reaches hera or the store (ruling on Task 30's revocation, Task
+    /// 30b): a flow write and a presence post made then, through the old flow and client, are refused before anything is
+    /// signed, so no key is asked for, and none made again, after the discard; and the reply of a whole item's read on its
+    /// way is dropped, so nothing is written after the wipe.
+    @Test func onceARevocationBeginsNothingOfTheOldPairingSignsOrWrites() async throws {
+        let t = ScriptedTransport(), secrets = MemorySecretStore()
+        let a = try await launched(platform(t, secrets: secrets))
+        let flow = try #require(a.flow), client = try #require(a.client)
+        let whole = String(decoding: Fixtures.data("c17-poll"), as: UTF8.self)
+        t.on("GET", "/v1/items/\(poll)", status: 200, json: #"{"item": \#(whole)}"#)
+        let reading = t.gate("GET", "/v1/items/\(poll)")
+        let read = Task { await a.whole(poll) }
+        try await reading.arrived()
+        _ = try a.keys.current()
+        t.on("GET", "/v1/sync", status: 403, json: revokedBody)
+        await a.networkChanged()
+        try await until { a.route == .pairing }
+        try await until { try secrets.read("sig") == nil }
+        let sent = t.sent.count
+        #expect(await flow.answer(item(0), key: "1", condition: nil, path: .swipe) == .refused(line: "This device was revoked."))
+        _ = await flow.write(.read, item: item(0))
+        await #expect(throws: GatewayError.notPaired) {
+            _ = try await client.call(.presence(PresenceBody(foreground: true, touchedAt: WireTime(date: t0))))
+        }
+        a.touched()
+        reading.open()
+        _ = await read.value
+        #expect(t.sent.count == sent, "nothing more was sent")
+        #expect(try secrets.read("sig") == nil && secrets.read("roster") == nil, "no key was asked for, so none was made again")
+        #expect(try a.outbox.all().isEmpty && a.store.item(id: poll) == nil && a.store.context(for: poll) == nil)
+        #expect(try records(a).isEmpty && a.store.unreadItems().isEmpty)
+        #expect(flow.sending.isEmpty && flow.strip == nil)
+    }
+
+    /// A chat message on its way when hera revokes the device is not kept: the reply, dropped, puts nothing in the outbox or
+    /// the store after the wipe, and the chat says why (C11.1's `device_revoked` line; ruling on Task 30's revocation, Task
+    /// 30b).
+    @Test func aChatMessageOnItsWayWhenTheDeviceIsRevokedIsNotKept() async throws {
+        let f = fake(), chatId = item(8).id
+        let held = Holding(f, holding: "/v1/chats/\(chatId)/messages")
+        let a = try await launched(platform(held))
+        await a.networkChanged()
+        let chat = try #require(a.chatModel(for: item(8)))
+        chat.draft = "Migrate it."
+        let sending = Task { await chat.send() }
+        try await held.arrived()
+        f.script("GET", "/v1/sync", status: 403, json: revokedBody)
+        await a.networkChanged()
+        #expect(a.route == .pairing)
+        held.release(failing: .lost)
+        await sending.value
+        #expect(try a.outbox.all().isEmpty && a.store.draft(chatId: chatId) == nil)
+        #expect(chat.line == "This device was revoked.")
+    }
+
+    /// The old flow goes with its pairing: nothing keeps it in memory once revocation has let go of it, its own watcher of
+    /// the marks included (ruling on Task 30's watcher, Task 30b).
+    @Test func theOldFlowGoesWithItsPairing() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        weak let old = a.flow
+        #expect(old != nil)
+        f.script("GET", "/v1/sync", status: 403, json: revokedBody)
+        await a.networkChanged()
+        try await until { a.route == .pairing && old == nil }
+    }
+
+    /// A SecretStore whose deletes fail while `failing` is set, as a keychain that will not give up an item can.
+    final class StubbornSecrets: SecretStore, @unchecked Sendable {
+        let kept = MemorySecretStore()
+        var failing = false
+        struct Refused: Error {}
+        func read(_ account: String) throws -> Data? { try kept.read(account) }
+        func write(_ account: String, _ data: Data) throws { try kept.write(account, data) }
+        func delete(_ account: String) throws {
+            if failing { throw Refused() }
+            try kept.delete(account)
+        }
+    }
+
+    /// Keys a revocation could not discard are noted in the store, after its wipe, and discarded at the next launch or
+    /// foreground that can, while no pairing is stored; a pairing stored since has made its own keys, and the note goes
+    /// without a discard (ruling on Task 30's discard, Task 30b).
+    @Test func keysARevocationCouldNotDiscardGoAtTheNextLaunchOrForeground() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "inbox-app-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let f = fake(), secrets = StubbornSecrets()
+        let a = try await launched(platform(f, secrets: secrets, directory: directory))
+        await a.networkChanged()
+        #expect(try secrets.read("sig") != nil)
+        secrets.failing = true
+        f.script("GET", "/v1/sync", status: 403, json: revokedBody)
+        await a.networkChanged()
+        try await until { try a.store.meta(.keysToDiscard, as: Bool.self) == true }
+        #expect(try a.route == .pairing && secrets.read("sig") != nil, "the discard failed")
+        await a.foreground()
+        #expect(try secrets.read("sig") != nil && a.store.meta(.keysToDiscard, as: Bool.self) == true, "it fails again")
+        secrets.failing = false
+        await a.foreground()
+        #expect(try secrets.read("sig") == nil && a.store.meta(.keysToDiscard, as: Bool.self) == nil)
+
+        // At the next launch.
+        try a.keys.discard()
+        _ = try a.keys.current()
+        try a.store.setMeta(.keysToDiscard, true)
+        let relaunched = try await launched(platform(fake(), secrets: secrets, directory: directory), paired: false)
+        #expect(try secrets.read("sig") == nil && relaunched.store.meta(.keysToDiscard, as: Bool.self) == nil)
+
+        // A pairing stored since keeps its keys.
+        _ = try relaunched.keys.current()
+        try relaunched.store.setMeta(.keysToDiscard, true)
+        let paired = try await launched(platform(fake(), secrets: secrets, directory: directory))
+        #expect(try secrets.read("sig") != nil && paired.store.meta(.keysToDiscard, as: Bool.self) == nil)
+    }
+
+    /// A store that cannot open, its file damaged, is moved aside as `inbox.sqlite.{time}.broken`, its write-ahead log and
+    /// shared memory with it, and the app opens on a fresh one, which holds no pairing; the keys, in the keychain, stay
+    /// (ruling on Task 30's store, Task 30b).
+    @Test func aStoreThatCannotOpenIsMovedAsideAndTheAppOpens() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "inbox-app-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for name in ["inbox.sqlite", "inbox.sqlite-wal", "inbox.sqlite-shm"] {
+            try Data("not a database: \(name)".utf8).write(to: directory.appending(path: name))
+        }
+        let secrets = MemorySecretStore()
+        _ = try KeyRing(store: secrets, factory: SoftwareKeyFactory()).current()
+        let a = try InboxApp(platform: platform(fake(), secrets: secrets, directory: directory))
+        await a.launched()
+        #expect(a.route == .pairing && a.flow == nil)
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))
+        let broken = "inbox.sqlite.20261107T222005.000Z.broken"
+        #expect(names.isSuperset(of: ["inbox.sqlite", broken, broken + "-wal", broken + "-shm"]), "\(names.sorted())")
+        let moved = try Data(contentsOf: directory.appending(path: broken))
+        #expect(moved == Data("not a database: inbox.sqlite".utf8))
+        try a.store.setMeta(.pairing, pairing)
+        #expect(try a.store.meta(.pairing, as: Pairing.self) == pairing && secrets.read("sig") != nil)
     }
 
     @Test func aSyncOnItsWayWhenHeraRevokesNeitherSignsNorWritesAfterIt() async throws {
@@ -581,6 +726,25 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(await a.positron.count == 0)
     }
 
+    /// The lines of the flow's writes that name a Positron item's title, the line a second answer to it is refused with,
+    /// read `Positron item` once the app has left the front, as the strip goes (C1.6; ruling on Task 30's Positron lines,
+    /// Task 30b).
+    @Test func aPositronTitleLeavesTheFlowsLinesWhenTheAppLeavesTheFront() async throws {
+        let held = Holding(fake(), holding: "/v1/items/\(positronId)/read")
+        let a = try await launched(platform(held))
+        await a.foreground()
+        let flow = try #require(a.flow), fetched = item(1).withText(from: "positron-text")
+        let marking = Task { await flow.write(.read, item: fetched) }
+        try await held.arrived()
+        #expect(await flow.answer(fetched, key: "1", condition: nil, path: .screen) == .refused(line: "Marked read · pos-train · Undo"))
+        await a.background()
+        #expect(flow.strip == nil)
+        #expect(await flow.answer(fetched, key: "1", condition: nil, path: .screen)
+            == .refused(line: "Marked read · Positron item · Undo"))
+        held.release()
+        _ = await marking.value
+    }
+
     @Test func aPositronItemReadWholeOutOfFrontIsNotKept() async throws {
         let a = try await launched(platform(fake()))
         await a.networkChanged()
@@ -651,6 +815,95 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(a.items(ids: [item(6).id, "qna:000000000000", poll]).map(\.id) == [item(6).id, poll])
         let chat = try #require(a.chatModel(for: item(8)))
         #expect(a.chatModel(for: item(8)) === chat && a.chatModel(for: item(9)) !== chat)
+    }
+
+    /// A chat whose screen closed lets its model go once no hold of its is pending: at once when none is, and once its hold
+    /// has ended when one is, so that its own Undo still reaches it meanwhile; opening the chat again keeps the model (ruling
+    /// on Task 30's chat models, Task 30b).
+    @Test func aClosedChatsModelGoesOnceNoHoldOfItsIsPending() async throws {
+        let clock = TestClock(), f = fake { clock.now }
+        let a = try await launched(platform(f, now: { clock.now }))
+        await a.networkChanged()
+        let chat = item(8)
+        weak let first = a.chatModel(for: chat)
+        #expect(first != nil)
+        a.chatClosed(chat.id)
+        #expect(first == nil, "no hold pending: it goes at once")
+
+        var model = try #require(a.chatModel(for: chat))
+        weak let second = model
+        model.draft = "Migrate it."
+        await model.send()
+        #expect(a.flow?.strip?.text == "Message to ingest-worker-3 · Undo")
+        a.chatClosed(chat.id)
+        #expect(a.chatModel(for: chat) === second, "its hold is pending: it stays, and opening it again keeps it")
+        a.chatClosed(chat.id)
+        model = try #require(a.chatModel(for: item(9)))
+        clock.advance(4)
+        f.advance(to: clock.now)
+        await a.networkChanged()
+        try await until { second == nil }
+    }
+
+    /// A change re-reads the stored messages of the open chats it names, by an item or a message, and of no other, so that
+    /// the work per change does not grow with every chat opened (ruling on Task 30's chat models, Task 30b).
+    @Test func aChangeReReadsOnlyTheChatsItNames() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        let named = try #require(a.chatModel(for: item(8)))
+        await named.load()
+        let other = try #require(a.chatModel(for: item(9)))
+        await other.load()
+        #expect(named.entries.isEmpty && other.entries.isEmpty)
+        let note = #"""
+            {"chat_id": "\#(item(9).id)", "message_id": "m-3000", "seq": 900, "rev": 1, "from": "agent", "via": null, "device_id": null, "at": "2026-11-07T22:19:00.000Z", "text": "Read it.", "format": "plain", "ask": null, "binding": null, "divider": null, "after_other_input": false, "delivery": null, "withheld": false}
+            """#
+        let message = try WireCoding.decoder.decode(ChatMessage.self, from: Data(note.utf8))
+        try a.store.apply(SyncBatch(
+            items: [], messages: [message], holds: [], roster: nil, next: try a.store.cursor(), counts: nil, health: nil,
+            audit: nil))
+        f.emit(archiveMigrated)
+        await a.networkChanged()
+        try await until { named.entries.map(\.id) == ["m-2000"] }
+        #expect(other.entries.isEmpty, "a change that names neither its item nor its messages leaves it as it was")
+    }
+
+    /// A second swipe refused while the first is still out leaves the first's Undo counted: swipes are known by their answers,
+    /// not by their items (ruling on Task 30's swipes, Task 30b).
+    @Test func aSecondSwipeRefusedWhileTheFirstIsOutKeepsTheFirstsCorrection() async throws {
+        let held = Holding(fake(), holding: "/v1/items/\(poll)/answer")
+        let a = try await launched(platform(held))
+        await a.networkChanged()
+        let swipe = Task { await a.swipeAnswer(item(0), key: "1", full: true) }
+        try await held.arrived()
+        await a.undo()
+        await a.swipeAnswer(item(0), key: "2", full: true)
+        #expect(try records(a).isEmpty, "the refused second swipe writes no record")
+        held.release()
+        await swipe.value
+        let record = try #require(try records(a).first)
+        #expect(try records(a).count == 1 && record.key == "1" && record.fullSwipe && record.corrected)
+    }
+
+    /// `local` is the device's own marks as the stream last got them: an answer on its way, then nothing once a sync settles
+    /// it (Task 32 builds the rows on it).
+    @Test func localIsTheMarksTheStreamGot() async throws {
+        let clock = TestClock(), f = fake { clock.now }
+        let held = Holding(f, holding: "/v1/items/\(poll)/answer")
+        let a = try await launched(platform(held, now: { clock.now }))
+        await a.networkChanged()
+        #expect(a.local.sending.isEmpty && a.local.queued.isEmpty)
+        let swipe = Task { await a.swipeAnswer(item(0), key: "1", full: false) }
+        try await held.arrived()
+        try await until { a.local.sending == [poll] }
+        held.release()
+        await swipe.value
+        #expect(a.local.sending == [poll], "held, its receipt not yet final")
+        clock.advance(4)
+        f.advance(to: clock.now)
+        await a.networkChanged()
+        try await until { a.local.sending.isEmpty }
     }
 
     @Test func everyOpenChatGetsItsMessagesAfterEachChange() async throws {

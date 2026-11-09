@@ -6,8 +6,9 @@ import Testing
 
 /// What `GatewayClientTests` leaves open about the client: every call of C3.1 as the endpoints build it, vector S1 through
 /// the client, the key that signs each kind of call, a device not yet paired, the journal before the first signature, the
-/// timeouts, every failover rule and the failure reported when both listeners fail, what the policy learns, refusals with and
-/// without C0.6's body, the answers it reads, the stream, the scripted transport's rules, and C0.1's error mapping.
+/// timeouts, every failover rule and the failure reported when both listeners fail, what the policy learns, a write's wait
+/// for the relearning reads, the pairing's end, refusals with and without C0.6's body, the answers it reads, the stream, the
+/// scripted transport's rules, and C0.1's error mapping.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @Suite struct GatewayClientContractTests {
@@ -657,6 +658,68 @@ import Testing
         _ = try? await c.call(.fleet())
         #expect(attempts(t) == ["GET lan", "GET lan", "GET lan", "GET wg"])
         #expect(await !c.isHome)
+    }
+
+    // MARK: The pairing's end (ruling on Task 30's revocation, Task 30b)
+
+    /// Once its pairing has ended (`PairingToken.close()`), the client refuses every call with `notPaired` before anything is
+    /// journaled, any key asked for or anything sent; a call on its way when the pairing ends sends nothing more, and its
+    /// reply is dropped, so that nothing of it reaches the caller or teaches the policy.
+    @Test func aCallOfAPairingThatHasEndedIsRefusedAndItsReplyDropped() async throws {
+        let t = ScriptedTransport(), log = Log(), token = PairingToken()
+        let c = GatewayClient(
+            transport: t, identity: Identity(log: log), journal: Journal(log),
+            now: { Date(timeIntervalSince1970: 1_794_090_005) }, token: token)
+        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
+        let held = t.gate("POST", "/v1/items/qna:2b3b5c56de32/answer")
+        let write = Task { try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: answer())) }
+        try await held.arrived()
+        token.close()
+        held.open()
+        await #expect(throws: GatewayError.notPaired) { _ = try await write.value }
+        #expect(log.all == ["sig key", "record answer \(Self.answerId)", "sign sig"])
+        #expect(await !c.isHome, "the dropped reply teaches the policy nothing")
+
+        await #expect(throws: GatewayError.notPaired) { _ = try await c.call(.router()) }
+        await #expect(throws: GatewayError.notPaired) {
+            _ = try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: answer()))
+        }
+        await #expect(throws: GatewayError.notPaired) { _ = try await c.lines(.stream(after: 0)) }
+        #expect(log.all.count == 3 && t.sent.count == 1, "nothing journaled, no key asked for, nothing sent")
+    }
+
+    /// A failure that comes back once the pairing has ended is dropped as an answer is: the call throws `notPaired`, not the
+    /// transport's error, and tries no other listener, whether or not it may go again.
+    @Test(arguments: [true, false]) func aFailureThatComesBackOnceThePairingEndedIsDroppedToo(idempotent: Bool) async throws {
+        let t = ScriptedTransport(), token = PairingToken()
+        let c = GatewayClient(
+            transport: t, identity: Identity(), journal: nil, now: { Date(timeIntervalSince1970: 1_794_090_005) },
+            token: token)
+        t.fail(.lan, with: .lost)
+        let held = t.gate("POST", "/v1/items/qna:2b3b5c56de32/" + (idempotent ? "answer" : "more"))
+        let write = Task {
+            if idempotent {
+                _ = try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: answer()))
+            } else {
+                _ = try await c.call(.more(itemId: "qna:2b3b5c56de32", body: HoldBody(holdMs: 3000)))
+            }
+        }
+        try await held.arrived()
+        token.close()
+        held.open()
+        await #expect(throws: GatewayError.notPaired) { try await write.value }
+        #expect(attempts(t) == ["POST lan"])
+    }
+
+    /// The token runs what asks for a key only while its pairing lasts, and once it has closed it runs nothing, so that no
+    /// key is asked for, and none made, after the keys are discarded (ruling on Task 30's revocation, Task 30b).
+    @Test func aPairingsTokenRunsKeyWorkOnlyWhileItIsOpen() throws {
+        let token = PairingToken()
+        #expect(token.isOpen)
+        #expect(try token.whileOpen { 7 } == 7)
+        token.close()
+        #expect(!token.isOpen)
+        #expect(throws: GatewayError.notPaired) { try token.whileOpen { Issue.record("ran once the pairing ended") } }
     }
 
     @Test func theListenerPolicy() throws {

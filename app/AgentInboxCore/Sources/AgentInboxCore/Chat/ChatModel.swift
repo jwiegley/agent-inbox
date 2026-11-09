@@ -338,6 +338,10 @@ public final class ChatModel {
             accepted(message, try await client.call(.postMessage(chatId: chat.id, body: body)))
         } catch let GatewayError.refused(_, refusal) {
             refused(message, refusal)
+        } catch GatewayError.notPaired {
+            // The pairing ended while the message was on its way, as hera revoked the device: whatever came back is dropped,
+            // and nothing of the message is kept, in the outbox or the store (§13.7; ruling on Task 30's revocation, Task 30b).
+            setSendLine(Lines.deviceRevoked)
         } catch {
             // No answer that could be read: hera may hold it, so it waits under its id, as an answer does (CC-18).
             keep(message)

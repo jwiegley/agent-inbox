@@ -30,6 +30,10 @@ public enum MetaKey: String, Sendable {
     /// A `WireTime`: hera's `server_time` on the last sync page whose audit the device verified to its head (§12.9). A
     /// journal row stays until it was signed more than 600 s before it (`InboxStore.prune(now:)`).
     case verifiedAuditAt
+    /// A `Bool`, `true` while the keys of a pairing hera revoked are still to be discarded: `InboxApp` notes it when
+    /// `KeyRing.discard()` fails at the revocation, after the wipe, and discards them at the next launch or foreground, while no
+    /// pairing is stored (ruling on Task 30's discard, Task 30b).
+    case keysToDiscard
 }
 
 /// What one page of a sync, or one frame of the live stream, brings: `InboxStore.apply(_:)` writes it in one transaction.
@@ -88,6 +92,14 @@ public final class InboxStore: AnswerJournal, Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try protector.protect(directory: directory)
         return try InboxStore(writer: DatabasePool(path: directory.appending(path: "inbox.sqlite").path(percentEncoded: false)))
+    }
+
+    /// Whether `error`, thrown by `open(at:protector:)`, says the database's file is damaged, not a database or corrupt, so
+    /// that it can never open as it stands. A file the device cannot reach now, as while it is locked (§13.7), says nothing of
+    /// the kind.
+    static func isDamaged(_ error: any Error) -> Bool {
+        guard let error = error as? DatabaseError else { return false }
+        return error.resultCode == .SQLITE_NOTADB || error.resultCode == .SQLITE_CORRUPT
     }
 
     /// A store in memory, which goes with it: for tests, and for a run of the app on its fixtures.

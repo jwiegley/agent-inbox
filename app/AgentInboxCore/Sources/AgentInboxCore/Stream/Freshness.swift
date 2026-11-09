@@ -27,24 +27,52 @@ public enum FreshnessLine {
         connection: ConnectionState, refusal: String?, health: Health?, counts: Counts?, buildDaysLeft: Int?, now: Date,
         timeZone: TimeZone
     ) -> [String] {
-        var segments = [refusal ?? connectionSegment(connection, now: now, timeZone: timeZone)]
+        kindedSegments(
+            connection: connection, refusal: refusal, health: health, counts: counts, buildDaysLeft: buildDaysLeft, now: now,
+            timeZone: timeZone
+        ).map(\.text)
+    }
+
+    /// What a segment says, so that a caller finds a segment by what it is, never by its text (ruling on Task 30's freshness
+    /// line, Task 30b).
+    enum SegmentKind: Equatable {
+        case connection, answersPaused, scannerSilent, hostUnreachable, notificationsDown, buildExpires, toCheck
+    }
+
+    /// A segment of the line and what it says.
+    struct Segment: Equatable {
+        let kind: SegmentKind
+        var text: String
+    }
+
+    /// `segments(connection:refusal:health:counts:buildDaysLeft:now:timeZone:)`, each with its kind; the first, the connection
+    /// or hera's refusal, is `.connection`.
+    static func kindedSegments(
+        connection: ConnectionState, refusal: String?, health: Health?, counts: Counts?, buildDaysLeft: Int?, now: Date,
+        timeZone: TimeZone
+    ) -> [Segment] {
+        var segments = [
+            Segment(kind: .connection, text: refusal ?? connectionSegment(connection, now: now, timeZone: timeZone)),
+        ]
         if health?.writes?.enabled == false {
-            segments.append(Lines.answersPaused)
+            segments.append(Segment(kind: .answersPaused, text: Lines.answersPaused))
         }
         if let silent = health?.scanner?.silentS, silent >= scannerSilentSeconds {
-            segments.append(Lines.scannerSilent(minutes: silent / 60))
+            segments.append(Segment(kind: .scannerSilent, text: Lines.scannerSilent(minutes: silent / 60)))
         }
         for host in health?.hosts ?? [] where !host.reachable {
-            segments.append(Lines.hostUnreachable(host.host, age: host.since.map { Ages.short(since: $0, now: now) }))
+            let age = host.since.map { Ages.short(since: $0, now: now) }
+            segments.append(Segment(kind: .hostUnreachable, text: Lines.hostUnreachable(host.host, age: age)))
         }
         if let notifier = health?.notifier, notifier.state == "down" {
-            segments.append(Lines.notificationsDown(since: notifier.since.map { Lines.hm($0.date, timeZone) }))
+            let since = notifier.since.map { Lines.hm($0.date, timeZone) }
+            segments.append(Segment(kind: .notificationsDown, text: Lines.notificationsDown(since: since)))
         }
         if let days = buildDaysLeft, days <= buildExpiryDays {
-            segments.append(Lines.freshnessBuildExpires(days: days))
+            segments.append(Segment(kind: .buildExpires, text: Lines.freshnessBuildExpires(days: days)))
         }
         if let check = counts?.check, check > 0 {
-            segments.append(Lines.toCheck(check))
+            segments.append(Segment(kind: .toCheck, text: Lines.toCheck(check)))
         }
         return segments
     }

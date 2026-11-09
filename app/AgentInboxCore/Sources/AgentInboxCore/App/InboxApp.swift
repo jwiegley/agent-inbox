@@ -89,6 +89,10 @@ public struct DeviceSummary: Equatable, Sendable {
 /// and every chat opened, with its stored messages (§7.5).
 ///
 /// Every swipe answer and every Undo in the app goes through here, so that the time log sees each one (§5.6).
+///
+/// Every call of the stored pairing carries its token (`PairingToken`), which closes as a revocation begins: from then on the
+/// pairing's client, flow and identity refuse each call before anything is signed, and drop every reply, so that nothing signs
+/// after the keys are discarded or writes after the wipe (ruling on Task 30's revocation, Task 30b).
 @MainActor @Observable
 public final class InboxApp {
     /// Pairing while no pairing is stored or after a revocation; else the stream, or the item an Open link named.
@@ -133,6 +137,9 @@ public final class InboxApp {
     /// the trip is recorded in `settings`, and it stays off until John changes the setting (ruling on Task 27's verdict, Task
     /// 30b). It governs the leading edge only.
     public private(set) var fullSwipeEnabled = true
+    /// The device's own marks as the stream last got them: the `LocalState` `updateStream()` feeds `StreamModel.update`, read
+    /// by the screens, so that none builds them again (ruling on Task 30's edges, Task 30b).
+    public private(set) var local = LocalState()
     /// Whether VoiceOver runs, which doubles every write's hold (§6.6).
     public var voiceOverRunning = false
 
@@ -149,9 +156,14 @@ public final class InboxApp {
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private var flushing: Task<Void, Never>?
     @ObservationIgnored private var syncing: [UUID: Task<SyncOutcome, Never>] = [:]
-    /// One model per chat opened, kept while the pairing lasts, so that a hold of one's settles into it, and text the flow
-    /// puts back reaches it (ruling on text put back into a chat, Task 25b).
+    /// The token of the stored pairing, which every call of it carries; closed once `revoked()` begins.
+    @ObservationIgnored private var token: PairingToken?
+    /// One model per chat opened, kept while its screen is open, and once it has closed while a hold of its is pending, so
+    /// that the hold settles into it and text the flow puts back reaches it (rulings on text put back into a chat, Task 25b,
+    /// and on Task 30's chat models, Task 30b).
     @ObservationIgnored private var chats: [String: ChatModel] = [:]
+    /// The chats whose screens have closed while a hold of theirs was pending: their models go once none is.
+    @ObservationIgnored private var closedChats: Set<String> = []
     @ObservationIgnored private var presence = PresenceThrottle()
     @ObservationIgnored private var inFront = false
     /// Counts each coming to and leaving the front, and each revocation, so that a foreground that waited can tell that the
@@ -162,19 +174,20 @@ public final class InboxApp {
     /// What the stream was last shown with, so that it is never shown the same again: that update would only empty
     /// `StreamModel.departed` before the stream screen read it (§5.7).
     @ObservationIgnored private var streamInput: StreamInput?
-    /// The items a swipe answer is on its way to, and those of them whose answer John undid before it came back.
+    /// The swipe answers on their way, by `answer_id`, and those of them John undid before they came back (ruling on Task
+    /// 30's swipes, Task 30b).
     @ObservationIgnored private var swipes: Set<String> = []
     @ObservationIgnored private var undoneSwipes: Set<String> = []
 
-    /// Opens the store, in memory when `platform.storeDirectory` is `nil`, and builds the models over it.
+    /// Opens the store, in memory when `platform.storeDirectory` is `nil`, and builds the models over it. A store whose file
+    /// is damaged is moved aside and a fresh one opened (`openStore(in:platform:)`); any other failure to open it throws.
     public init(platform: Platform) throws {
         self.platform = platform
         now = platform.now
         timeZone = platform.timeZone
         sleep = platform.sleep
         build = platform.build
-        store = try platform.storeDirectory.map { try InboxStore.open(at: $0, protector: platform.protector) }
-            ?? InboxStore.inMemory()
+        store = try platform.storeDirectory.map { try Self.openStore(in: $0, platform: platform) } ?? InboxStore.inMemory()
         outbox = Outbox(store: store)
         timing = TimingLog(store: store, now: platform.now)
         keys = KeyRing(store: platform.secrets, factory: platform.keyFactory)
@@ -198,11 +211,13 @@ public final class InboxApp {
     // MARK: The app's life
 
     /// Prunes the store (§13.7), clears the stream's filter (§5.5), raises `faceid` when Face ID's enrolment differs from the
-    /// one saved at pairing (§13.3), and shows the stream from the store, or pairing when no pairing is stored.
+    /// one saved at pairing (§13.3), discards the keys a revocation could not (`discardKeysLeftOver()`), and shows the stream
+    /// from the store, or pairing when no pairing is stored.
     public func launched() async {
         try? store.prune(now: WireTime(date: now()))
         stream.filter = nil
         noteFaceIDChange()
+        discardKeysLeftOver()
         if let pairing = try? store.meta(.pairing, as: Pairing.self) {
             if engine == nil { connect(pairing) }
         } else {
@@ -215,13 +230,15 @@ public final class InboxApp {
     /// answered last, so that a read relearns the order and `isHome` can turn true (§13.1, §14.3), and syncs. The sync's first
     /// read is that read, and a write made meanwhile waits for it (`GatewayClient.call`). Then the app follows hera live,
     /// sends the outbox's due entries once hera has answered, moves expired chat messages back to their chats, and asks for a
-    /// refresh when `RefreshPolicy` says so (§9.5, §12.6, §14.3). It stops wherever the app left the front meanwhile.
+    /// refresh when `RefreshPolicy` says so (§9.5, §12.6, §14.3). It stops wherever the app left the front meanwhile. First,
+    /// with or without a pairing, it discards the keys a revocation could not (`discardKeysLeftOver()`).
     public func foreground() async {
         visits += 1
         let visit = visits
         inFront = true
         try? timing.resumed()
         startTicking()
+        discardKeysLeftOver()
         guard let client else { return }
         try? store.prune(now: WireTime(date: now()))
         await client.networkChanged()
@@ -234,8 +251,9 @@ public final class InboxApp {
         await requestRefreshIfDue(client)
     }
 
-    /// The app left the front: the ticks and the time log stop, the Positron text in memory goes (C1.6), the live loop, the
-    /// syncs and the flush on their way stop, as before the device locks (§13.7), and then hera hears that John left (CC-16).
+    /// The app left the front: the ticks and the time log stop, the Positron text in memory goes (C1.6), the titles in the
+    /// flow's lines with it, the live loop, the syncs and the flush on their way stop, as before the device locks (§13.7), and
+    /// then hera hears that John left (CC-16).
     public func background() async {
         visits += 1
         let visit = visits
@@ -298,11 +316,12 @@ public final class InboxApp {
     /// stored snapshot, with the context saved for its `rev`, and the copy with the text (`PositronMerge`); `nil` when the
     /// item is neither stored nor fetched. A Positron copy that comes back while the app is out of front is dropped, and so is
     /// one whose read began before the cache was last purged, though the app is in front again (the epoch the read carries;
-    /// ruling on Task 26's replies after the purge, Task 30b).
+    /// ruling on Task 26's replies after the purge, Task 30b). A copy that comes back once its pairing has ended is dropped,
+    /// and nothing of it is kept (ruling on Task 30's revocation, Task 30b).
     public func whole(_ id: String) async -> Item? {
         var fetched: Item?
         let epoch = await positron.epoch
-        if let client, let item = try? await client.call(.item(id: id)).item, item.id == id {
+        if let client, let item = try? await client.call(.item(id: id)).item, item.id == id, self.client === client {
             fetched = item
             if !item.positron {
                 keepWhole(item)
@@ -313,13 +332,23 @@ public final class InboxApp {
         return await shown(id, fetched: fetched)
     }
 
-    /// The model of `chat`'s screen, one per chat id, kept while the pairing lasts; `nil` without a flow.
+    /// The model of `chat`'s screen, one per chat id, kept until the screen closes and no hold of its is pending
+    /// (`chatClosed(_:)`); `nil` without a flow. A chat opened again before its model went keeps it.
     public func chatModel(for chat: Item) -> ChatModel? {
         guard let flow, let client else { return nil }
+        closedChats.remove(chat.id)
         if let model = chats[chat.id] { return model }
         let model = ChatModel(chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: now, timeZone: timeZone)
         chats[chat.id] = model
         return model
+    }
+
+    /// The screen of the chat `id` closed: its model goes once no hold of its is pending, at once when none is, else at the
+    /// first change or sync once the last of them has settled, so that its own Undo still reaches it meanwhile (ruling on Task
+    /// 30's chat models, Task 30b).
+    public func chatClosed(_ id: String) {
+        closedChats.insert(id)
+        releaseClosedChats()
     }
 
     /// The stored snapshots of `ids`, in their order; an id with none is left out.
@@ -329,26 +358,31 @@ public final class InboxApp {
 
     // MARK: Answers from the list and corrections (§5.6)
 
-    /// Answers `item` with `key` from a swipe, through the flow (path `swipe`), and logs the answer in the time log unless the
-    /// flow refused it. `full` marks a full swipe, which the full-swipe rule counts.
+    /// Answers `item` with `key` from a swipe, through the flow (path `swipe`), under an `answer_id` made here, and logs the
+    /// answer in the time log unless the flow refused it, or the pairing ended while it was on its way. `full` marks a full
+    /// swipe, which the full-swipe rule counts.
     public func swipeAnswer(_ item: Item, key: String, full: Bool) async {
         guard let flow else { return }
-        swipes.insert(item.id)
-        let result = await flow.answer(item, key: key, condition: nil, path: .swipe)
-        swipes.remove(item.id)
-        let undone = undoneSwipes.remove(item.id) != nil
+        let answerId = Ids.newUUID()
+        swipes.insert(answerId)
+        let result = await flow.answer(item, key: key, condition: nil, path: .swipe, answerId: answerId)
+        swipes.remove(answerId)
+        let undone = undoneSwipes.remove(answerId) != nil
+        guard self.flow === flow else { return }
         if case .refused = result { return }
         try? timing.swipeAnswered(item, key: key, full: full)
         if undone { corrected(item.id) }
     }
 
     /// Undoes John's latest write through the flow, and counts it as a correction of a full-swipe answer to the item the
-    /// strip names, within 10 minutes of it: at once, or, while that answer's call is still out, once its record is written.
+    /// strip names, within 10 minutes of it: at once, or, while that swipe answer's call is still out, once its record is
+    /// written. A swipe answer is known by its `answer_id`, so that a second swipe on the item, refused meanwhile, leaves the
+    /// first's correction counted (ruling on Task 30's swipes, Task 30b).
     public func undo() async {
         guard let flow else { return }
         if let strip = flow.strip, strip.undoable {
-            if swipes.contains(strip.target) {
-                undoneSwipes.insert(strip.target)
+            if let answerId = flow.stripAnswerId, swipes.contains(answerId) {
+                undoneSwipes.insert(answerId)
             } else {
                 corrected(strip.target)
             }
@@ -370,20 +404,22 @@ public final class InboxApp {
 
     /// The freshness line (§5.3, C10.2): `FreshnessLine` over the connection, hera's refusal while it is the last request's
     /// (the connection went offline with it and nothing was heard since), the stored health and counts, and the days the
-    /// build's profile has left, `Build expired` in place of 0 once it has ended (ruling on an ended profile, Task 18); then
-    /// `{n} items could not be read` while the syncs skip anything (appendix A).
+    /// build's profile has left, `Build expired` in place of 0 once it has ended (ruling on an ended profile, Task 18), in the
+    /// segment of the build's kind (ruling on Task 30's freshness line, Task 30b); then `{n} items could not be read` while
+    /// the syncs skip anything (appendix A).
     public var freshness: String {
         let at = now()
         let daysLeft = build.profileExpiresAt.map { BuildExpiry.daysLeft(expires: $0.date, now: at) }
         let refusal: String? = connection.isLive ? nil : lastRefusalLine
-        var segments = FreshnessLine.segments(
+        var segments = FreshnessLine.kindedSegments(
             connection: connection, refusal: refusal, health: health, counts: counts, buildDaysLeft: daysLeft, now: at,
             timeZone: timeZone)
-        if daysLeft == 0, let expiry = segments.dropFirst().firstIndex(of: Lines.freshnessBuildExpires(days: 0)) {
-            segments[expiry] = Lines.buildExpired
+        if daysLeft == 0, let expiry = segments.firstIndex(where: { $0.kind == .buildExpires }) {
+            segments[expiry].text = Lines.buildExpired
         }
-        if let unreadableLine { segments.append(unreadableLine) }
-        return FreshnessLine.text(segments)
+        var texts = segments.map(\.text)
+        if let unreadableLine { texts.append(unreadableLine) }
+        return FreshnessLine.text(texts)
     }
 
     /// This device's key storage and key fingerprints, `nil` when its keys cannot be read.
@@ -396,11 +432,13 @@ public final class InboxApp {
 
     // MARK: Pairing and revocation
 
-    /// Builds the client, the sync engine and the flow of `pairing`, and applies what the engine reports from now on.
+    /// Builds the client, the sync engine and the flow of `pairing`, with its token, and applies what the engine reports from
+    /// now on.
     private func connect(_ pairing: Pairing) {
+        let token = PairingToken()
         let client = GatewayClient(
-            transport: platform.transport(pairing), identity: PairedDevice(id: pairing.deviceId, ring: keys), journal: store,
-            now: now)
+            transport: platform.transport(pairing), identity: PairedDevice(id: pairing.deviceId, ring: keys, token: token),
+            journal: store, now: now, token: token)
         let (reported, reports) = AsyncStream.makeStream(of: SyncChange.self)
         let engine = SyncEngine(
             client: client, store: store, build: build, deviceName: pairing.name, badge: platform.badge, now: now, sleep: sleep,
@@ -415,6 +453,7 @@ public final class InboxApp {
             return true
         }
         self.pairing = pairing
+        self.token = token
         self.client = client
         self.engine = engine
         self.flow = flow
@@ -427,18 +466,25 @@ public final class InboxApp {
         watchMarks(of: flow)
     }
 
-    /// hera revoked the device, and the engine wiped the store (§13.7): the client, the engine, the flow and the chats go, and
-    /// the app shows pairing at once; then, once every sync and the live loop have stopped, so that none signs or writes
-    /// after this, the keys go and the store is wiped again of anything a sync on its way wrote since. Nothing of the old
-    /// pairing stays in memory. It reacts once, and only to the engine's `.revoked` or a change's `revoked`.
+    /// hera revoked the device, and the engine wiped the store (§13.7): the pairing's token closes and its flow with it, so
+    /// that nothing of the pairing signs, sends or keeps anything from now on, and every reply on its way is dropped; the
+    /// client, the engine, the flow and the chats go, and the app shows pairing at once, its stream empty and nothing in it
+    /// departed. Then, once every sync and the live loop have stopped, the keys go and the store is wiped again of anything a
+    /// sync on its way wrote since; keys that cannot be discarded are noted in the store, after the wipe, for the next launch
+    /// or foreground (`discardKeysLeftOver()`), and the Positron cache is purged. Nothing of the old pairing stays in memory.
+    /// It reacts once, and only to the engine's `.revoked` or a change's `revoked`.
     private func revoked() async {
         guard engine != nil else { return }
         visits += 1
+        token?.close()
+        flow?.close()
+        token = nil
         engine = nil
         client = nil
         flow = nil
         pairing = nil
         chats = [:]
+        closedChats = []
         reports?.finish()
         reports = nil
         applying?.cancel()
@@ -456,12 +502,27 @@ public final class InboxApp {
         undoneSwipes = []
         stream.filter = nil
         show(StreamInput(items: [], counts: nil, health: nil, local: LocalState()))
+        stream.clearDeparted()
         route = .pairing
         await stopTalking()
-        try? keys.discard()
+        let discarded = (try? keys.discard()) != nil
         try? store.wipe()
+        if !discarded { try? store.setMeta(.keysToDiscard, true) }
         timing.discardOpenings()
         await positron.purge()
+    }
+
+    /// Discards the keys a revocation could not (`MetaKey.keysToDiscard`), unless a pairing is stored, which has made its own
+    /// since, and then only the note goes. A discard that fails again, or a store that cannot be read, keeps the note for the
+    /// next launch or foreground (ruling on Task 30's discard, Task 30b).
+    private func discardKeysLeftOver() {
+        do {
+            guard try store.meta(.keysToDiscard, as: Bool.self) == true else { return }
+            if try store.meta(.pairing, as: Pairing.self) == nil { try keys.discard() }
+            try store.setMeta(.keysToDiscard, nil as Bool?)
+        } catch {
+            // The store or the keychain failed: the note stays.
+        }
     }
 
     // MARK: Syncs and changes
@@ -487,8 +548,9 @@ public final class InboxApp {
     }
 
     /// Applies one change the engine reported (§12.6): a revocation; else the store pruned after a resync (§13.7), the
-    /// engine's state read, the screens and every chat opened brought into step, and the outbox flushed while it holds due
-    /// entries (§9.5).
+    /// engine's state read, the screens brought into step, each chat opened that the change names, by its item or one of its
+    /// messages, given its stored messages again, every one after a resync (ruling on Task 30's chat models, Task 30b), and
+    /// the outbox flushed while it holds due entries (§9.5).
     private func apply(_ change: SyncChange) async {
         guard engine != nil else { return }
         if change.revoked {
@@ -499,7 +561,8 @@ public final class InboxApp {
         await readEngine()
         guard engine != nil else { return }
         refresh(holds: change.holds, serverTime: change.serverTime)
-        for (chatId, chat) in chats {
+        let named = change.items.union(change.messages)
+        for (chatId, chat) in chats where change.resynced || named.contains(chatId) {
             if let messages = try? store.messages(chatId: chatId) { chat.messagesChanged(messages) }
         }
         if hasDueEntries { startFlush() }
@@ -525,8 +588,8 @@ public final class InboxApp {
     /// stored snapshot of every item it marks as sending, changed or not, in the stream or out of it, so that an Undo that
     /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), with `serverTime`, the `server_time` of
     /// the sync page the change applied, `nil` for any other (ruling on Task 25b's I-2, Task 30b), and `holds`; then the
-    /// stream. When the store cannot be read, as while the device locks (§13.7; ruling on Task 11), what the screens show stays
-    /// as it is.
+    /// models of the chats closed whose holds have all settled go, and the stream. When the store cannot be read, as while
+    /// the device locks (§13.7; ruling on Task 11), what the screens show stays as it is.
     private func refresh(holds: [Hold] = [], serverTime: WireTime? = nil) {
         do {
             let counts = try store.meta(.counts, as: Counts.self)
@@ -543,7 +606,16 @@ public final class InboxApp {
             // The store could not be read: what the screens show stays until the next change.
         }
         flow?.holdsChanged(holds)
+        releaseClosedChats()
         updateStream()
+    }
+
+    /// Lets go of the model of each chat whose screen has closed and that no pending hold names.
+    private func releaseClosedChats() {
+        for id in closedChats where flow?.holdsPending(on: id) != true {
+            chats[id] = nil
+            closedChats.remove(id)
+        }
     }
 
     /// Shows the stream as the store and the device's marks give it now (§5): the items in the unread stream, the counts and
@@ -568,20 +640,23 @@ public final class InboxApp {
     private func show(_ input: StreamInput) {
         guard input != streamInput else { return }
         streamInput = input
+        if local != input.local { local = input.local }
         stream.update(items: input.items, counts: input.counts, health: input.health, local: input.local)
     }
 
     /// Shows the stream again each time the flow's `sending` or `queued` changes, in an update of its own as soon as it
     /// changes (ruling on Task 20b), so that a row John just answered leaves as his own before any snapshot that settles it
     /// arrives, and never reads as resolved elsewhere (`StreamModel.departed`). A change the stream has been shown since, as
-    /// when a change from hera settles a write, which `refresh` shows at once, needs no update, nor a read of the store.
+    /// when a change from hera settles a write, which `refresh` shows at once, needs no update, nor a read of the store. It
+    /// holds the flow weakly, so that it keeps no flow in memory once its pairing has gone (ruling on Task 30's watcher, Task
+    /// 30b).
     private func watchMarks(of flow: AnswerFlow) {
         withObservationTracking {
             _ = flow.sending
             _ = flow.queued
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.flow === flow else { return }
+        } onChange: { [weak self, weak flow] in
+            Task { @MainActor [weak self, weak flow] in
+                guard let self, let flow, self.flow === flow else { return }
                 if flow.sending != streamInput?.local.sending || flow.queued != streamInput?.local.queued { updateStream() }
                 watchMarks(of: flow)
             }
@@ -675,9 +750,10 @@ public final class InboxApp {
         }
     }
 
-    /// Drops the Positron text the app holds (C1.6, §13.13): the cache, every open chat's, and the strip when it names a
-    /// Positron item.
+    /// Drops the Positron text the app holds (C1.6, §13.13): the titles in the flow's lines (`withholdPositronTitles()`), the
+    /// strip when it names a Positron item, the cache, and every open chat's.
     private func forgetPositronText() async {
+        flow?.withholdPositronTitles()
         if let flow, let target = flow.strip?.target, await isPositron(target), flow.strip?.target == target {
             flow.clearStrip()
         }
@@ -709,10 +785,31 @@ public final class InboxApp {
         } catch {
             return
         }
+        guard self.client === client else { return }
         try? store.setMeta(.lastRefreshRequestAt, WireTime(date: at))
     }
 
     // MARK: Helpers
+
+    /// The store in `directory`. One whose file is damaged, so that it can never open as it stands (`InboxStore.isDamaged`),
+    /// is moved aside as `inbox.sqlite.{time}.broken`, its write-ahead log and shared memory with it, `{time}` the platform's
+    /// now in C0.3's form without its dashes and colons, and a fresh one opened in its place: the device pairs and resyncs
+    /// again, and the keys, in the keychain, stay (ruling on Task 30's store, Task 30b). Any other failure, as a protection
+    /// that cannot be set or a file the locked device keeps closed (§13.7), throws, leaving the files as they are.
+    private static func openStore(in directory: URL, platform: Platform) throws -> InboxStore {
+        do {
+            return try InboxStore.open(at: directory, protector: platform.protector)
+        } catch where InboxStore.isDamaged(error) {
+            let files = FileManager.default
+            let stamp = WireTime(date: platform.now()).string.filter { $0 != "-" && $0 != ":" }
+            for suffix in ["", "-wal", "-shm"] {
+                let file = directory.appending(path: "inbox.sqlite" + suffix)
+                guard files.fileExists(atPath: file.path(percentEncoded: false)) else { continue }
+                try files.moveItem(at: file, to: directory.appending(path: "inbox.sqlite.\(stamp).broken" + suffix))
+            }
+            return try InboxStore.open(at: directory, protector: platform.protector)
+        }
+    }
 
     /// Raises `faceid` when Face ID's enrolment differs from the one saved at pairing (§13.3). Before a pairing nothing is
     /// saved, and there is nothing to compare.
@@ -798,21 +895,23 @@ private struct StreamInput: Equatable {
 
 /// The device as its pairing names it, signing with the key ring's keys (C4.4): `sig` alone through `KeyRing.signingKey()`
 /// for every call but the three roster calls, which alone restore `roster` too, so that a `roster` key a change of Face ID's
-/// enrolment has made unusable stops only those (§13.3; ruling on Task 15b).
+/// enrolment has made unusable stops only those (§13.3; ruling on Task 15b). It asks the ring only while the pairing's token
+/// is open (`PairingToken.whileOpen`), so that no key is asked for, and none made again, once a revocation has begun.
 private struct PairedDevice: DeviceIdentity {
     let id: String
     let ring: KeyRing
+    let token: PairingToken
 
     func deviceId() async -> String? {
         id
     }
 
     func keys() async throws -> DeviceKeys {
-        try ring.current()
+        try token.whileOpen { try ring.current() }
     }
 
     func signingKey() async throws -> any SigningKey {
-        try ring.signingKey()
+        try token.whileOpen { try ring.signingKey() }
     }
 }
 
