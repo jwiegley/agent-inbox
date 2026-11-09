@@ -7,14 +7,16 @@ Registration is slice 1's rows of §4.3, as this module decides them; Task 26 ad
   transcript (§4.9), read once for each fingerprint of the row, and shaped from the snapshot first seen under that
   fingerprint, so that what the router counts as noise in the body changes nothing. Pi and Codex rows rest on the
   router's parse. The rows of one Claude call are one form, `qna:<first tab's id>`, at the step of its newest row
-  (§4.3 row 12). A row the standing policy answered goes straight to the history; a permission dialog waits until a
-  pass has completed after it registered, so that the policy has had its turn before John is asked (rows 6 to 8).
+  (§4.3 row 12); a step the form has passed is no item while the router holds its row. A row the standing policy
+  answered goes straight to the history; a permission dialog waits until a pass has completed after it registered, so
+  that the policy has had its turn before John is asked (rows 6 to 8).
 - A Questions row with rung `john`, and a Q line paged from a steward's own conductor session, are that steward's
   question (row 11, §12.4 B).
 - Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2).
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
 - A menu that the scanner did not read is a `menu:` item (row 19).
-The first start imports only what is open at its sources, as unread, and none of it is ever notified (§12.11).
+The first start imports only what is open at its sources, as unread, and none of it is ever notified (§12.11). It
+records what it read of the router's rows, so that no policy answer it read closed is imported later.
 
 Each source's unit is shaped alone: one that raises is logged as `shape.failed` and passed over, and the tick goes on.
 The shapers read no stored state and sanitize what they take (§12.2 item 2); `merge` keeps what the gateway owns.
@@ -23,7 +25,9 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
+import json
 import re
+import sqlite3
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -48,6 +52,7 @@ from agent_inbox.store import get_item, items_by_ids, meta_get, meta_set, open_i
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
+FIRST_START_ROWS = "first_start_rows"  # meta's key: what the first start read of the router's rows (`_rows_read`)
 OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
 HELD_READ_RETRY_S = 60.0  # a transcript read that came back held, which joins nothing, is made again this long after
 _READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
@@ -149,22 +154,24 @@ class Engine:
     async def tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, then one snapshot, registered source by source. The first
         start ends with the first tick that read the router's store, the discussion store and `state.json`, so that a
-        source unread at the first tick is still imported as the first start's."""
+        source unread at the first tick is still imported as the first start's; that tick records what it read of the
+        router's rows with `first_start_done`, in one transaction."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
-        first_start = meta_get(self.ctx.db, FIRST_START) is None
+        seen = _first_start_read(self.ctx.db)
         if snap.router_rows is not None:
-            await self._register_cards(snap, first_start)
+            await self._register_cards(snap, seen)
         await self._register_steward_questions(snap)
         if snap.state_changed and snap.state is not None and snap.state.pass_result is not None:
             self._register_pages(snap)
         if snap.discussions is not None:
             await self._register_chats(snap)
         await self._register_missed_menus(snap)
-        if first_start and snap.router_rows is not None and snap.discussions is not None and snap.state is not None:
+        if seen is None and snap.router_rows is not None and snap.discussions is not None and snap.state is not None:
             with txn(self.ctx.db):
                 meta_set(self.ctx.db, FIRST_START, "1")
+                meta_set(self.ctx.db, FIRST_START_ROWS, json.dumps(_rows_read(snap.router_rows)))
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
 
     async def _check_stores(self, now: float) -> None:
@@ -206,17 +213,19 @@ class Engine:
 
     # Router cards (§4.3 rows 1 to 8, 12 and 13).
 
-    async def _register_cards(self, snap: Snapshot, first_start: bool) -> None:
+    async def _register_cards(self, snap: Snapshot, seen: dict | None) -> None:
         """Each router row that holds a question open, as its card or a step of its form, once the policy has had its
-        turn; and each row the standing policy answered, into the history once, but at the first start, which imports
-        nothing closed."""
+        turn; and each row the standing policy answered, into the history once. The first start imports nothing
+        closed, so a policy answer waits for its end (`seen`, what it read of the router's rows, None while it lasts),
+        and one that it read closed is never imported (§12.11)."""
         rows = snap.router_rows
         for gone in self._cards.keys() - {row.id for row in rows if row.status in OPEN_ROWS}:
             del self._cards[gone]
         for row in rows:
             try:
                 if row.reply is not None and row.reply.startswith("policy:"):
-                    if not first_start and get_item(self.ctx.db, f"qna:{row.id}") is None:
+                    if (seen is not None and not _read_closed(row, seen)
+                            and get_item(self.ctx.db, f"qna:{row.id}") is None):
                         self._register_policy(row, snap)
                 elif row.status in OPEN_ROWS and not _awaits_policy(row, snap.state):
                     await self._register_card(row, snap)
@@ -231,9 +240,11 @@ class Engine:
     async def _register_card(self, row: RouterRow, snap: Snapshot) -> None:
         """Shape `row` as its own item, as the current step of its form, or as a later tab of its form, which returns
         the form to `open` at that step (§4.3 row 12). A Claude call's rows are one form when their joins name its
-        `tool_use_id`; a row is a later tab only when its question's index passes the form's step, the review's last,
-        and one at or before that step asks a question again, as its own item, for Task 26's rules 1 and 2 (§4.8). A
-        row with an item of its own keeps it; a form's first tab that its form has passed shapes nothing."""
+        `tool_use_id`. A row with an item of its own keeps it, and an item that shows a row as its current step keeps
+        that row, whatever the row's join now says; a step that its form has passed shapes nothing, its first tab
+        included, while the router holds its row pending. A newer row is a later tab only when its question's index
+        passes the form's step, the review's last; one at or before that step asks a question again, as its own item,
+        for Task 26's rules 1 and 2 (§4.8; `_place`)."""
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
@@ -247,11 +258,11 @@ class Engine:
         if stored is not None:
             if stored["native"]["router_id"] != row.id:
                 return
-        elif join is not None and join.tool_use_id is not None and join.steps is not None:
-            form = self._form_of(row, join, snap.router_rows)
-            if form is not None and (form["native"]["router_id"] == row.id
-                                     or join.question_index > form["native"]["question_index"]):
-                stored = first = form
+        else:
+            place, form = self._place(row, join, snap.router_rows)
+            if place == "passed":
+                return
+            stored = first = form
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
                           first_created=None if first is None else parse_ts(first["since"]))
@@ -279,15 +290,32 @@ class Engine:
             card.read_at = now
         return card.transcript
 
-    def _form_of(self, row: RouterRow, join: JoinResult, rows: list[RouterRow]) -> dict | None:
-        """The stored item of the form that `row`'s Claude call began: the newest form item, among the rows registered
-        before `row` at its location, that names the call's `tool_use_id` and `row`'s session."""
+    def _place(self, row: RouterRow, join: JoinResult | None, rows: list[RouterRow]) -> tuple[str, dict | None]:
+        """Where `row`, which has no item of its own, stands among the items of the rows before it at its location, in
+        the read's order: `("step", item)` when an item shows `row` as its current step, whatever `row`'s join now
+        says, since a read held after its fingerprint moved joins nothing; else, for a row of a Claude form, by the
+        form its call began, the newest form item that names the call's `tool_use_id` and `row`'s session:
+        `("passed", form)` when `row` is older than the form's current step, a step the form has passed while the
+        router holds its row pending; `("later", form)` when `row`'s question passes the form's step; and
+        `("own", None)` for a row with an item of its own to come, a newer question at the location among them."""
         earlier = [f"qna:{other.id}" for other in rows
                    if other.location == row.location and (other.created, other.id) < (row.created, row.id)]
-        forms = [item for item in items_by_ids(self.ctx.db, earlier)
+        items = items_by_ids(self.ctx.db, earlier)
+        shown = next((item for item in items if item["native"]["router_id"] == row.id), None)
+        if shown is not None:
+            return "step", shown
+        if join is None or join.tool_use_id is None or join.steps is None:
+            return "own", None
+        forms = [item for item in items
                  if item["form"] is not None and item["native"]["tool_use_id"] == join.tool_use_id
                  and item["asker"]["session_id"] == row.identity.get("session")]
-        return forms[-1] if forms else None
+        if not forms:
+            return "own", None
+        form = forms[-1]
+        step = next((other for other in rows if other.id == form["native"]["router_id"]), None)
+        if step is not None and (row.created, row.id) < (step.created, step.id):
+            return "passed", form
+        return ("later", form) if join.question_index > form["native"]["question_index"] else ("own", None)
 
     # Steward questions (§4.3 row 11, §12.4 B).
 
@@ -465,6 +493,32 @@ def _awaits_policy(row: RouterRow, state: StateView | None) -> bool:
         return False
     result = None if state is None else state.pass_result
     return result is None or result.completed_at <= row.created
+
+
+def _first_start_read(db: sqlite3.Connection) -> dict | None:
+    """What the first start read of the router's rows (`_rows_read`), or None while the first start lasts: until meta
+    holds both `first_start_done` and that record, which the tick that ends the first start writes together. A store
+    that holds the one without the other makes its first start again: one tick more takes no policy answer, and then
+    records what it read."""
+    if meta_get(db, FIRST_START) is None or (value := meta_get(db, FIRST_START_ROWS)) is None:
+        return None
+    return json.loads(value)
+
+
+def _rows_read(rows: list[RouterRow]) -> dict:
+    """The record of a read of the router's rows: the newest, in the read's own order of `created` and then id, or
+    None when it read none; and the ids of the rows it read open (§12.11)."""
+    return {"newest": max(((row.created, row.id) for row in rows), default=None),
+            "open": [row.id for row in rows if row.status in OPEN_ROWS]}
+
+
+def _read_closed(row: RouterRow, seen: dict) -> bool:
+    """Whether the first start read `row` closed: a row no newer than the newest it read, in the read's order, was in
+    its read, and closed there unless the record lists it open. A permission dialog that it read open, waiting for its
+    pass, was answered after it, and a row newer than any it read is one it never read: the history takes both
+    (§12.11)."""
+    newest = seen["newest"]
+    return newest is not None and (row.created, row.id) <= tuple(newest) and row.id not in seen["open"]
 
 
 def _session(row: RouterRow, snap: Snapshot) -> Session | None:

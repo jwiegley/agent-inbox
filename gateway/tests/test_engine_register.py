@@ -26,7 +26,7 @@ from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.sources import LiveSources, stewards_dir
-from agent_inbox.store import events_after, get_messages, open_items
+from agent_inbox.store import events_after, get_messages, meta_set, open_items, txn
 from agent_inbox.vocab import ANSWER_IN_PANE
 from tests.helpers import CTX_NOW, fake_runner, make_discussion_db, make_router_db
 
@@ -352,6 +352,15 @@ def test_a_tab_asked_again_at_the_forms_own_step_is_its_own_item(tmp_path):
     assert get_item(ctx.db, "qna:2b3b5c56de36")["form"]["step"] == 2
     assert get_item(ctx.db, "qna:2b3b5c56de32")["native"]["router_id"] == "2b3b5c56de33"
 
+def test_a_tab_asked_again_is_its_own_item_when_the_forms_step_is_gone_from_the_store(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, form_sources([router_row(), TAB2]))
+    run(engine.tick())
+    again = router_row(id="2b3b5c56de35", created=1794089400.0, fingerprint="d" * 64)
+    engine.sources = form_sources([router_row(status="resolved_elsewhere"), again], T0 + 5)  # no row 2b3b5c56de33
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de35")["form"]["step"] == 1
+
 def test_a_row_of_another_session_is_never_a_tab_of_the_form(tmp_path):
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, form_sources([router_row()]))
@@ -375,6 +384,44 @@ def test_a_multi_select_tab_keeps_its_place_in_its_form(tmp_path):
     run(engine.tick())
     item = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (item["kind"], item["form"]["step"], item["marks"]["needs_pane"]) == ("poll", 2, ANSWER_IN_PANE)
+
+def test_a_tab_the_form_has_passed_is_no_item_while_its_row_stays_pending(tmp_path):
+    ctx = make_ctx(tmp_path)
+    answered = router_row(status="recorded", reply="1")
+    engine = Engine(ctx, form_sources([router_row()]))
+    run(engine.tick())
+    engine.sources = form_sources([answered, TAB2], T0 + 5)
+    run(engine.tick())
+    engine.sources = form_sources([answered, TAB2, REVIEW], T0 + 10)
+    run(engine.tick())  # at the review, with tab 2's row still pending
+    seq = head_seq(ctx.db)
+    engine.sources = form_sources([answered, TAB2, REVIEW], T0 + 15)
+    reports = [run(engine.tick()), run(Engine(ctx, engine.sources).tick())]  # and after a restart
+    assert [(report.created, report.updated) for report in reports] == [(0, 0), (0, 0)] and head_seq(ctx.db) == seq
+    assert [(item["id"], item["native"]["router_id"]) for item in open_items(ctx.db)] == [
+        ("qna:2b3b5c56de32", "2b3b5c56de34")]
+
+def test_a_held_read_of_the_forms_current_step_keeps_the_step_in_its_form(tmp_path):
+    ctx = make_ctx(tmp_path)
+    answered = router_row(status="recorded", reply="1")
+    engine = Engine(ctx, form_sources([router_row()]))
+    run(engine.tick())
+    engine.sources = form_sources([answered, TAB2], T0 + 5)
+    run(engine.tick())
+    moved = {**TAB2, "fingerprint": "9" * 64, "snapshot": {**TAB2["snapshot"], "fingerprint": "9" * 64}}
+    engine.sources = FakeSources(now=T0 + 10, router_rows=[RouterRow(**answered), RouterRow(**moved)],
+                                 sessions=SESSIONS, stewards={}, question=HELD)
+    report = run(engine.tick())
+    held = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (report.created, get_item(ctx.db, "qna:2b3b5c56de33")) == (0, None)
+    assert (held["native"]["router_id"], held["fingerprint"], held["marks"]["needs_pane"]) == (
+        "2b3b5c56de33", "9" * 64, LABELS_DIFFER)
+    engine.sources = form_sources([answered, moved], T0 + 70)  # the read made again a minute on
+    run(engine.tick())
+    step = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (step["form"], step["since"], step["marks"]["needs_pane"], [o["label"] for o in step["options"]]) == (
+        {"step": 2, "steps": 3, "review": False}, held["since"], None, ["Fast", "Slow"])
+    assert [item["id"] for item in open_items(ctx.db)] == ["qna:2b3b5c56de32"]
 
 # Steward questions (§4.3 row 11, §12.4 B).
 
@@ -607,6 +654,52 @@ def test_the_first_start_lasts_until_every_store_has_been_read(tmp_path):
     engine.sources = FakeSources(now=T0 + 10, router_rows=[RouterRow(**policy)], stewards={}, state=view(1))
     run(engine.tick())
     assert meta_get(ctx.db, "first_start_done") == "1" and get_item(ctx.db, "qna:bbbbbbbbbbbb") is None
+    run(engine.tick())  # the first start read it closed: it is never imported
+    assert get_item(ctx.db, "qna:bbbbbbbbbbbb") is None
+
+PERMISSION = {"body": "Bash command\n\nls\n\nDo you want to proceed?", "question": "Do you want to proceed?",
+              "options": {"1": "Yes", "2": "No"}, "selected": 1, "confirmation": True, "command_permission": True,
+              "fingerprint": "e" * 64}
+
+def by_policy(row_id, created, status="recorded"):
+    """A permission dialog's row, answered by the standing policy unless still `pending`."""
+    return router_row(id=row_id, created=created, status=status, snapshot=PERMISSION,
+                      reply=None if status == "pending" else f"policy:claude-command-approval:{row_id}")
+
+def test_a_policy_answer_is_imported_unless_the_first_start_read_it_closed(tmp_path):
+    ctx = make_ctx(tmp_path)
+    closed = [by_policy("bbbbbbbbbbbb", T0 - 600), by_policy("eeeeeeeeeeee", T0 - 60)]
+    waiting = by_policy("cccccccccccc", PASS.completed_at + 5, status="pending")  # its pass not yet run
+    engine = Engine(ctx, sources([*closed, waiting]))
+    run(engine.tick())
+    assert meta_get(ctx.db, "first_start_done") == "1" and [item["id"] for item in open_items(ctx.db)] == [
+        "stq:nix-steward:nix-4"]
+    rows = [*closed, by_policy("cccccccccccc", PASS.completed_at + 5), by_policy("dddddddddddd", T0 + 30)]
+    engine.sources = sources(rows)
+    run(engine.tick())
+    assert [get_item(ctx.db, f"qna:{c * 12}") for c in "be"] == [None, None]
+    assert [get_item(ctx.db, f"qna:{c * 12}")["state"] for c in "cd"] == ["policy", "policy"]
+    run(Engine(ctx, sources([*rows, by_policy("ffffffffffff", T0 + 60)])).tick())  # after a restart, as before it
+    assert [get_item(ctx.db, f"qna:{c * 12}") for c in "be"] == [None, None]
+    assert get_item(ctx.db, "qna:ffffffffffff")["state"] == "policy"
+
+def test_a_first_start_with_no_record_of_its_rows_is_made_again(tmp_path):
+    ctx = make_ctx(tmp_path)
+    with txn(ctx.db):
+        meta_set(ctx.db, "first_start_done", "1")  # as a store whose first start recorded no rows would hold
+    closed = by_policy("bbbbbbbbbbbb", T0 - 600)
+    engine = Engine(ctx, sources([closed]))
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:bbbbbbbbbbbb") is None and meta_get(ctx.db, "first_start_rows") is not None
+    engine.sources = sources([closed, by_policy("dddddddddddd", T0 + 30)])
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:bbbbbbbbbbbb") is None and get_item(ctx.db, "qna:dddddddddddd")["state"] == "policy"
+
+def test_a_first_start_that_read_no_rows_takes_every_later_policy_answer(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, sources([]))
+    run(engine.tick())
+    engine.sources = sources([by_policy("bbbbbbbbbbbb", T0 - 600)])
     run(engine.tick())
     assert get_item(ctx.db, "qna:bbbbbbbbbbbb")["state"] == "policy"
 
