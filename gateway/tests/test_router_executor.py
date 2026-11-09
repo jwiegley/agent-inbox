@@ -456,8 +456,12 @@ def test_an_error_after_the_calls_90_s_with_the_row_claimed_is_uncertain(tmp_pat
 
 @pytest.mark.parametrize("row,receipt,code,state", [
     (None, "uncertain", None, "uncertain"),  # a row that cannot be read: whether a key was pressed is unknown
-    (router_row(status="recorded", reply=OTHER, choice=2), "refused", "not_sent", "sending"),  # another's claim
+    # another answer's claim: already answered, the item following the row (the carried ruling on Tasks 30 and 31)
+    (router_row(status="recorded", reply=OTHER, choice=2), "refused", "not_pending", "sending"),
+    (router_row(status="submitting", reply=OTHER), "refused", "not_pending", "sending"),
+    (router_row(status="recorded", reply="1435990000000000000", choice=2), "refused", "not_pending", "sending"),
     (router_row(status="publishing"), "refused", "not_sent", "refused"),  # never claimed, still open
+    (router_row(status="resolved_elsewhere"), "refused", "not_sent", "sending"),  # gone with no answer: it follows
     (router_row(status="awaiting_confirmation", reply=APP), "awaiting_confirmation", None, "awaiting_confirmation"),
     (router_row(status="unconfirmed", reply=APP), "unconfirmed", None, "uncertain"),
 ])
@@ -471,6 +475,38 @@ def test_a_timed_out_call_follows_what_the_row_says(tmp_path, row, receipt, code
     ctx.read_row = read
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     assert (got["state"], got["code"], get_item(ctx.db, ITEM)["state"], len(calls)) == (receipt, code, state, 1)
+
+@pytest.mark.parametrize("result", [TIMED_OUT, EXITED, r1("error", "routing_failed"), {"handled": True}])
+def test_a_call_that_tells_nothing_is_refused_as_already_answered_when_another_answer_holds_the_row(tmp_path, result):
+    # C11.2 keeps `not_sent` for an error or timeout settled to `pending`; a reply by another surface is R1's own
+    # refusal, `not_pending`, with C11.2's line, on the item's answer and its row of `answers` (the carried ruling).
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([result], calls)
+    discord = router_row(status="recorded", reply="1435990000000000000", choice=2)
+    ctx.read_row = lambda qid: RouterRow(**discord)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    taken = {"state": "refused", "code": "not_pending", "text": "Already answered in the pane", "at": ts(T0)}
+    assert (got, get_item(ctx.db, ITEM)["answer"]["receipt"], answers_row(ctx), len(calls)) == (taken, taken, taken, 1)
+    assert get_item(ctx.db, ITEM)["state"] == "sending"  # the item follows the row: the engine's rule 1 reads it
+    run(engine_over(ctx, [discord], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("answered_on_discord", taken, taken)
+
+def test_an_answer_taken_by_another_after_a_call_that_told_nothing_counts_as_a_refusal(tmp_path):
+    ctx = make_ctx(tmp_path); item = d1(ctx)
+    ctx.run = recording([r1("refused", "changed"), r1("refused", "label_mismatch"), TIMED_OUT], [])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply=OTHER, choice=2))
+    for _ in range(3):
+        run(send_router_answer(ctx, item, ANSWER))
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is True  # §13.9: the third in 600 s
+
+def test_a_row_taken_during_the_publishing_wait_is_not_sent_and_counts_for_nothing(tmp_path):
+    ctx = make_ctx(tmp_path); item = d1(ctx)
+    ctx.run = recording([r1("refused", "changed"), r1("refused", "label_mismatch"), r1("refused", "publishing")], [])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply=OTHER, choice=2))
+    codes = [run(send_router_answer(ctx, item, ANSWER))["code"] for _ in range(3)]
+    assert codes == ["changed", "label_mismatch", "not_sent"]  # C8.2: otherwise refused, Not sent
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
 
 def test_a_replay_of_the_answer_in_flight_waits_for_its_row(tmp_path):
     ctx = make_ctx(tmp_path); answered(ctx); calls = []

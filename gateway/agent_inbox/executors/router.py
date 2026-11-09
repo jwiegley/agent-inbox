@@ -11,9 +11,12 @@ coordinator's ruling on Tasks 18 and 20c). A write they refuse calls nothing: it
 
 R1 answers with C8.2's object on its stdout, and `OUTCOMES` maps it to the receipt and the item's state. A `publishing`
 refusal pressed no key, so the row is read every 5 s for up to 60 s and R1 is called once more only if it reads
-`pending`: the one second call there ever is. An `error`, an exit other than 0, a stdout that is not C8.2's object, or a
-timeout may have pressed a key, so R1 is never called again for it: the row settles it (`settle_from_row`). Every call
-is recorded in the audit as `router-call`, with the question id, the status, the reason and `replayed`, never text.
+`pending`: the one second call there ever is; a row that reads anything else is `not_sent` (C8.2). An `error`, an exit
+other than 0, a stdout that is not C8.2's object, or a timeout may have pressed a key, so R1 is never called again for
+it: the row settles it (`settle_from_row`), and a row that another answer's reply holds by then is refused as R1 itself
+refuses it, `not_pending`, the item following the row (the carried ruling on Tasks 30 and 31: a reply by another
+surface settles the answer `refused`, already answered). Every call is recorded in the audit as `router-call`, with the
+question id, the status, the reason and `replayed`, never text.
 
 The receipt's text is C11.2's line (`vocab.RECEIPTS`), and the answer's row of `answers` takes the receipt, as the
 item's `answer.receipt` does while the item still holds this answer (`receipts`, which the holds and the engine's rule 1
@@ -79,6 +82,8 @@ class _Outcome:
 
 
 _NOT_SENT = _Outcome("refused", "not_sent", "refused")  # nothing was sent, and the question is still open
+_LEFT = _Outcome("refused", "not_sent", None)  # nothing was sent, and the row went on without the answer: it follows
+_TAKEN = _Outcome("refused", "not_pending", None)  # another answer's reply holds the row: R1's refusal (C8.2 step 6)
 _ROW_SETTLES = _Outcome(None, None, None)  # in flight: neither the receipt nor the item moves until the row settles
 
 
@@ -129,13 +134,16 @@ async def send_router_answer(ctx: Context, item: dict, answer: dict) -> dict:
     `device_id`, `path` and the request's `signature`), to R1, under the lock of the card's session, and return the
     receipt it ends with. The receipt goes on the answer's row of `answers` and on the item's answer while the item
     holds this one, and the item takes the state that OUTCOMES gives while it is still `sending`, with C8.2's mark for
-    `label_mismatch` (`needs_pane`) and `session_changed` (`rereading`). Refusals that C8.2 counts toward pausing the
-    session's answers (§13.9) are told to the switches. When the row has yet to settle the answer, nothing is written,
-    and the receipt returned is `sending`, as the answer's own still reads."""
+    `label_mismatch` (`needs_pane`) and `session_changed` (`rereading`). A receipt refused for a reason that C8.2 counts
+    toward pausing the session's answers (§13.9), R1's own or the row's after a call that told nothing, is told to the
+    switches. When the row has yet to settle the answer, nothing is written, and the receipt returned is `sending`, as
+    the answer's own still reads."""
     session_id = item["asker"]["session_id"]
     async with ctx.locks.lock(session_id or _NO_SESSION):
         outcome = await _carry(ctx, item, answer)
         now = ctx.clock.now()
+        if outcome.receipt == "refused" and outcome.code in _COUNTED and session_id is not None:
+            ctx.switches.note_refusal(session_id, now)
         if outcome.receipt is None:
             return line_receipt("sending", None, now, ctx.cfg.tz, key=answer["choice"])
         return _write(ctx, item["id"], answer, outcome, now)
@@ -155,8 +163,9 @@ async def _carry(ctx: Context, item: dict, answer: dict) -> _Outcome:
         reply = await _call(ctx, item, answer, payload)
         if (reply.status, reply.reason) == ("refused", "publishing"):
             row = await _await_pending(ctx, qid)
-            if row is None or row.status != "pending":
-                return _NOT_SENT if row is None else _from_row(row, message, ctx.clock.now(), reply.called_at)
+            if row is None or row.status != "pending":  # C8.2: otherwise refused, Not sent, whoever holds the row
+                return _NOT_SENT if row is None else _from_row(row, message, ctx.clock.now(), reply.called_at,
+                                                               taken=_LEFT)
             reply = await _call(ctx, item, answer, payload)
     except GatewayError as refusal:  # not allowed through the copy: R1 not called, or not called again after publishing
         return _Outcome("refused", "router_drift" if refusal.code == "router_drift" else "not_sent", "refused")
@@ -216,10 +225,9 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str) -> _Ou
     whose receipt is `not_sent` while their reason goes only to the log, as `router.bug`; a refusal that C8.2 names
     no row for is one too. `not_pending` and `claimed` leave the item to follow the row; `publishing` refused again is
     `not_sent`; `submitting`, a replay of this answer in flight, waits for the row; and `error` is settled from the row,
-    a timeout's without waiting out the 90 s that it has already run."""
-    status, reason, session_id = reply.status, reply.reason, item["asker"]["session_id"]
-    if status == "refused" and reason in _COUNTED and session_id is not None:
-        ctx.switches.note_refusal(session_id, ctx.clock.now())
+    a timeout's without waiting out the 90 s that it has already run, a row that another answer's reply holds being
+    refused `not_pending`, as R1 would have refused it."""
+    status, reason = reply.status, reply.reason
     mapped = OUTCOMES.get((status, reason))
     if mapped is not None and reason not in _BUGS:
         receipt, state = mapped
@@ -235,22 +243,27 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str) -> _Ou
     row = await _read(ctx, item["native"]["router_id"])
     if row is None:  # the row cannot be read: whether a key was pressed is unknown, and it is never sent again
         return _Outcome("uncertain", None, "uncertain")
-    return _from_row(row, message, ctx.clock.now(), None if reply.timed_out else reply.called_at)
+    return _from_row(row, message, ctx.clock.now(), None if reply.timed_out else reply.called_at, taken=_TAKEN)
 
 
-def _from_row(row: RouterRow, message: str, now: float, called_at: float | None) -> _Outcome:
-    """What the router's row makes of the answer whose reply is `message`, after a call that told nothing of it. R1
-    claims a row with the answer's reply before it presses any key (C8.2 step 11), so a row that this answer does not
-    hold was never typed into for it: it is `not_sent`, the item back in its run while the question is open and else
-    following the row. A row that it holds settles as `settle_from_row` says, and while it says nothing yet, the row
-    settles it later (the engine's rule 1)."""
+def _from_row(row: RouterRow, message: str, now: float, called_at: float | None, *, taken: _Outcome) -> _Outcome:
+    """What the router's row makes of the answer whose reply is `message`, after a call that told nothing of it, or
+    after the `publishing` wait when the row reads anything but `pending`. A row that this answer holds settles as
+    `settle_from_row` says, and while that says nothing yet, the row settles it later (the engine's rule 1). R1 claims a
+    row with the answer's reply before it presses any key (C8.2 step 11), so a row that this answer does not hold was
+    never typed into for it: still open (`pending` or `publishing`), it is `not_sent`, the item back in its run; held by
+    another answer's reply, it is `taken`, the item following the row: `not_pending` after a call that told nothing (the
+    carried ruling on Tasks 30 and 31), `not_sent` after the wait (C8.2); and gone on with no reply, it is `not_sent`,
+    the item following the row."""
     if row.reply == message or row.status == "pending":
         settled = settle_from_row(row, now, called_at)
         if settled is None:
             return _ROW_SETTLES
         receipt, state = settled
         return _Outcome(receipt, "not_sent" if receipt == "refused" else None, state)
-    return _Outcome("refused", "not_sent", "refused" if row.status in _OPEN else None)
+    if row.status in _OPEN:
+        return _NOT_SENT
+    return _LEFT if row.reply is None else taken
 
 
 async def _await_pending(ctx: Context, qid: str) -> RouterRow | None:
