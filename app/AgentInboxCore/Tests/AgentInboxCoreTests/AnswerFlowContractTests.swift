@@ -224,7 +224,7 @@ import AgentInboxFixtures
         let posted = t.gate("POST", "/v1/items/\(poll)/answer")
         let (f, _, _) = try make(t)
         let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
-        await posted.arrived()
+        try await posted.arrived()
         #expect(f.strip == Strip(text: "Answered 1 · ares-pipeline · Undo", undoable: true, tone: .neutral, target: poll, until: nil))
         #expect(f.sending == [poll])
         posted.open()
@@ -302,7 +302,7 @@ import AgentInboxFixtures
         let posted = t.gate("POST", "/v1/items/\(notice)/read")
         let (f, _, _) = try make(t)
         let writing = Task { await f.write(.read, item: item(notice)) }
-        await posted.arrived()
+        try await posted.arrived()
         f.holdsChanged([hold(id, .read, notice, .applied)])
         #expect(f.sending == [notice])
         posted.open()
@@ -731,7 +731,7 @@ import AgentInboxFixtures
             t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
             let (f, outbox, _) = try make(t)
             let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
-            await posted.arrived()
+            try await posted.arrived()
             await f.undo()
             posted.open()
             #expect(await answering.value == .uncertain(line: offline))
@@ -780,7 +780,7 @@ import AgentInboxFixtures
         t.fail(.wg, with: .lost)
         t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
         let flushing = Task { await f.flush() }
-        await posted.arrived()
+        try await posted.arrived()
         await f.undo()
         posted.open()
         await flushing.value
@@ -848,7 +848,7 @@ import AgentInboxFixtures
         t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
         let (f, _, _) = try make(t)
         let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
-        await posted.arrived()
+        try await posted.arrived()
         await f.undo()
         posted.open()
         #expect(await answering.value == .uncertain(line: uncertain))
@@ -907,7 +907,7 @@ import AgentInboxFixtures
         // Ruling on timing in tests (Task 25b): a gate holds the POST while the strip is read, where a sleep raced a delay.
         let posted = t.gate("POST", "/v1/items/\(poll)/answer")
         let flushing = Task { await f.flush() }
-        await posted.arrived()
+        try await posted.arrived()
         #expect(f.strip == Strip(text: "Sending 1, given 14:20 offline", undoable: true, tone: .neutral, target: poll, until: nil))
         posted.open()
         await flushing.value
@@ -922,7 +922,7 @@ import AgentInboxFixtures
         // Ruling on timing in tests (Task 25b): a gate holds the POST, so the Undo lands while it is on its way.
         let posted = t.gate("POST", "/v1/items/\(poll)/answer")
         let flushing = Task { await f.flush() }
-        await posted.arrived()
+        try await posted.arrived()
         await f.undo()
         posted.open()
         await flushing.value

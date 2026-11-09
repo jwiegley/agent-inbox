@@ -51,7 +51,7 @@ import AgentInboxFixtures
         let posted = t.gate("POST", "/v1/items/qna:2b3b5c56de32/answer")
         let (f, _) = try flow(t)
         let answering = Task { await f.answer(item("qna:2b3b5c56de32"), key: "1", condition: nil, path: .screen) }
-        await posted.arrived(); await f.undo(); posted.open(); _ = await answering.value
+        try await posted.arrived(); await f.undo(); posted.open(); _ = await answering.value
         #expect(t.sent.map(\.request.method) == ["POST", "DELETE"])
     }
     @Test func riskyNeverFromASwipe() async throws {

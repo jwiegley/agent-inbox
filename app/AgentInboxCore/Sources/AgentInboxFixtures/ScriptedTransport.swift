@@ -27,10 +27,14 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
     /// busy the main actor is, which a delay cannot promise. The test awaits `arrived()`, does what it means to do meanwhile,
     /// then calls `open()`, and the request then meets the script: its failure or its response.
     public final class Gate: Sendable {
+        /// The request a test waited for never came, so that the test fails instead of waiting for ever.
+        public struct NeverArrived: Error, CustomStringConvertible {
+            public let description: String
+        }
+
         private struct State {
             var arrived = false
             var open = false
-            var awaitingArrival: [CheckedContinuation<Void, Never>] = []
             var awaitingOpening: [CheckedContinuation<Void, Never>] = []
         }
 
@@ -43,14 +47,15 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
             self.path = path
         }
 
-        /// Returns once the request this gate holds has arrived, and at once when it already has.
-        public func arrived() async {
-            await withCheckedContinuation { continuation in
-                let already = state.withLock { state in
-                    if !state.arrived { state.awaitingArrival.append(continuation) }
-                    return state.arrived
+        /// Returns once the request this gate holds has arrived, and at once when it already has. Throws `NeverArrived` when
+        /// it has not within `limit`.
+        public func arrived(within limit: Duration = .seconds(5)) async throws {
+            let deadline = ContinuousClock.now + limit
+            while !state.withLock({ $0.arrived }) {
+                guard ContinuousClock.now < deadline else {
+                    throw NeverArrived(description: "no \(method) \(path) within \(limit)")
                 }
-                if already { continuation.resume() }
+                try await Task.sleep(for: .milliseconds(1))
             }
         }
 
@@ -70,16 +75,9 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
             request.method == method && request.path.hasPrefix(path)
         }
 
-        /// The request has arrived: whoever waits for it goes on, and the request waits until the gate is open.
+        /// The request has arrived, which `arrived()` sees, and it waits until the gate is open.
         fileprivate func pass() async {
-            let waiting = state.withLock { state in
-                state.arrived = true
-                defer { state.awaitingArrival = [] }
-                return state.awaitingArrival
-            }
-            for test in waiting {
-                test.resume()
-            }
+            state.withLock { $0.arrived = true }
             await withCheckedContinuation { continuation in
                 let open = state.withLock { state in
                     if !state.open { state.awaitingOpening.append(continuation) }
