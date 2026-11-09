@@ -119,10 +119,20 @@ public final class InboxApp {
     public private(set) var connection: ConnectionState
     /// The device's alarms that stand, those John has not acknowledged, earliest raised first.
     public private(set) var alarms: [DeviceAlarm] = []
-    /// John's settings, kept in the store as they change.
+    /// John's settings, kept in the store as they change. A change of the full-swipe setting clears its trip (ruling on Task
+    /// 27's verdict, Task 30b), and `fullSwipeEnabled` follows at once.
     public var settings: Settings {
-        didSet { try? store.setMeta(.settings, settings) }
+        didSet {
+            if settings.fullSwipe != oldValue.fullSwipe { settings.fullSwipeTrippedAt = nil }
+            try? store.setMeta(.settings, settings)
+            judgeFullSwipe()
+        }
     }
+    /// Whether a row's leading full swipe answers (§5.6): `FullSwipeRule.enabled(records:settings:)` over the time log's last
+    /// 30 days, judged at each update of the stream and each change of the settings. The first time `.automatic` judges it off,
+    /// the trip is recorded in `settings`, and it stays off until John changes the setting (ruling on Task 27's verdict, Task
+    /// 30b). It governs the leading edge only.
+    public private(set) var fullSwipeEnabled = true
     /// Whether VoiceOver runs, which doubles every write's hold (§6.6).
     public var voiceOverRunning = false
 
@@ -172,6 +182,7 @@ public final class InboxApp {
         stream = StreamModel(now: platform.now)
         settings = (try? store.meta(.settings, as: Settings.self)) ?? Settings()
         connection = .offline(lastSynced: (try? store.meta(.lastSyncAt, as: WireTime.self))?.date)
+        judgeFullSwipe()
     }
 
     isolated deinit {
@@ -532,8 +543,9 @@ public final class InboxApp {
 
     /// Shows the stream as the store and the device's marks give it now (§5): the items in the unread stream, the counts and
     /// the health, and `sending`, `queued` (every outbox answer's item, those waiting for review among them), `Not sent` and
-    /// the items opened.
+    /// the items opened; and judges the full swipe once more.
     private func updateStream() {
+        judgeFullSwipe()
         do {
             let items = try store.unreadItems()
             let opened = try store.openedIds()
@@ -733,6 +745,19 @@ public final class InboxApp {
 
     private func corrected(_ itemId: String) {
         try? timing.corrected(itemId: itemId)
+    }
+
+    /// Judges the full swipe over the time log's last 30 days (§5.6): under `.automatic`, the first verdict that turns it off
+    /// is recorded as the trip, now, which keeps it off until John changes the setting (ruling on Task 27's verdict, Task
+    /// 30b). A log the store cannot read judges as an empty one, which trips nothing.
+    private func judgeFullSwipe() {
+        let since = WireTime(millis: WireTime(date: now()).millis - Retention.metadata)
+        let records = (try? timing.records(since: since)) ?? []
+        let enabled = FullSwipeRule.enabled(records: records, settings: settings)
+        if !enabled, settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt == nil {
+            settings.fullSwipeTrippedAt = now()
+        }
+        if fullSwipeEnabled != enabled { fullSwipeEnabled = enabled }
     }
 
     /// The `hold_ms` a write made now carries (§6.6).

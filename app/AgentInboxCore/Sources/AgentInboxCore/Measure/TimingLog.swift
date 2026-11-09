@@ -7,6 +7,10 @@ import Synchronization
 ///
 /// A record holds ids, words from the contracts' lists and numbers, and no text of the item, so a Positron item is logged like
 /// any other (§13.13, C1.6). The store keeps each record as its `WireCoding` JSON in the `timing` table for 30 days.
+///
+/// It is written with every key, `null` for a key or path it lacks, so that the export's objects have one shape; and a record
+/// kept without one of its keys, as by a build before that field was added, reads with that field at its default: no text, 0,
+/// `false`, the epoch for `openedAt`, `nil` for `key` and `path` (rulings on Task 27's export and decoding, Task 30b).
 public struct TimingRecord: Codable, Equatable, Sendable {
     public var itemId: String
     /// The item's `kind`, `source` and `risk.level`, as the gateway gave them.
@@ -47,6 +51,47 @@ public struct TimingRecord: Codable, Equatable, Sendable {
         self.fullSwipe = fullSwipe
         self.corrected = corrected
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case itemId, kind, source, risk, openedAt, activeMs, maxScrollPercent, outcome, key, path, fullSwipe, corrected
+    }
+
+    /// Each field missing from the record kept takes its default; a field kept with a value it cannot read still throws.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { try container.decodeIfPresent(String.self, forKey: key) ?? "" }
+        func number(_ key: CodingKeys) throws -> Int { try container.decodeIfPresent(Int.self, forKey: key) ?? 0 }
+        func flag(_ key: CodingKeys) throws -> Bool { try container.decodeIfPresent(Bool.self, forKey: key) ?? false }
+        itemId = try text(.itemId)
+        kind = try text(.kind)
+        source = try text(.source)
+        risk = try text(.risk)
+        openedAt = try container.decodeIfPresent(WireTime.self, forKey: .openedAt) ?? WireTime(millis: 0)
+        activeMs = try number(.activeMs)
+        maxScrollPercent = try number(.maxScrollPercent)
+        outcome = try text(.outcome)
+        key = try container.decodeIfPresent(String.self, forKey: .key)
+        path = try container.decodeIfPresent(String.self, forKey: .path)
+        fullSwipe = try flag(.fullSwipe)
+        corrected = try flag(.corrected)
+    }
+
+    /// Every key, `null` for a `key` or `path` the record lacks.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(itemId, forKey: .itemId)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(source, forKey: .source)
+        try container.encode(risk, forKey: .risk)
+        try container.encode(openedAt, forKey: .openedAt)
+        try container.encode(activeMs, forKey: .activeMs)
+        try container.encode(maxScrollPercent, forKey: .maxScrollPercent)
+        try container.encode(outcome, forKey: .outcome)
+        try container.encode(key, forKey: .key)
+        try container.encode(path, forKey: .path)
+        try container.encode(fullSwipe, forKey: .fullSwipe)
+        try container.encode(corrected, forKey: .corrected)
+    }
 }
 
 /// The device's log of time per item and scroll depth (§6.12, §16.1), which replaces the design's estimates with measurements
@@ -54,11 +99,22 @@ public struct TimingRecord: Codable, Equatable, Sendable {
 ///
 /// An item John opens is timed in memory, and its record is written to the store's `timing` table when he closes it, which
 /// `Retention` prunes after 30 days. An item still open when the app is terminated leaves no record. The time counts only
-/// while the app is in front: `paused` and `resumed` bracket the background. Every call may be made from any thread.
+/// while the app is in front: `paused` and `resumed` bracket the background. Every call may be made from any thread: each one
+/// that times reads the clock under the log's lock, so that calls apply in the order of their times (ruling on Task 27's
+/// clock, Task 30b).
 ///
 /// `opened`, `scrolled`, `paused` and `resumed` touch only what is in memory and throw nothing; they are declared `throws`
 /// like the other calls, so that the app's code reads the same on all of them.
 public final class TimingLog: Sendable {
+    /// `closed(_:outcome:key:path:)` was given an outcome outside `answered`, `read`, `skipped` and `left`.
+    public struct UnknownOutcome: Error, Equatable, Sendable {
+        public let outcome: String
+
+        public init(outcome: String) {
+            self.outcome = outcome
+        }
+    }
+
     /// What the log keeps of an item from its opening to its close: its id, kind, source and risk level, and numbers, never the
     /// item itself (C1.6). An answer by a swipe is made into a record the same way, from an opening that never ran.
     private struct Opening {
@@ -108,6 +164,8 @@ public final class TimingLog: Sendable {
 
     /// The outcome of an answer; the only one `todayAnswerDurationsMs` and `corrected(itemId:)` read.
     private static let answered = "answered"
+    /// What John did with an item, the only outcomes a record takes (§6.12).
+    private static let outcomes: Set<String> = [answered, "read", "skipped", "left"]
     /// The ways to answer from an item that is on screen, which are the ones with a time to measure.
     private static let answeredOnScreen: Set<String> = [AnswerPath.screen.rawValue, AnswerPath.keyboard.rawValue]
     /// How long after a full-swipe answer a correction still counts: 10 minutes (§5.6), in milliseconds.
@@ -128,10 +186,9 @@ public final class TimingLog: Sendable {
     /// Starts timing `item`, which John has opened. Opening an item already open changes nothing, so a view that appears twice
     /// is one opening. The item itself is not kept, only its kind, source and risk level.
     public func opened(_ item: Item) throws {
-        let at = now()
         state.withLock { state in
             guard state.openings[item.id] == nil else { return }
-            state.openings[item.id] = Opening(item, at: at, running: !state.paused)
+            state.openings[item.id] = Opening(item, at: now(), running: !state.paused)
         }
     }
 
@@ -148,10 +205,10 @@ public final class TimingLog: Sendable {
 
     /// Stops the clock of every item on screen, because the app has left the front. Pausing again changes nothing.
     public func paused() throws {
-        let at = now()
         state.withLock { state in
             guard !state.paused else { return }
             state.paused = true
+            let at = now()
             for index in state.openings.values.indices {
                 state.openings.values[index].stop(at: at)
             }
@@ -161,10 +218,10 @@ public final class TimingLog: Sendable {
     /// Starts the clock again for every item on screen, and for those opened while the app was out of front. With nothing
     /// paused it changes nothing.
     public func resumed() throws {
-        let at = now()
         state.withLock { state in
             guard state.paused else { return }
             state.paused = false
+            let at = now()
             for index in state.openings.values.indices {
                 state.openings.values[index].runningSince = at
             }
@@ -179,11 +236,18 @@ public final class TimingLog: Sendable {
 
     /// Ends the timing of `itemId` and writes its record: what John did (`answered`, `read`, `skipped` or `left`) and, for an
     /// answer, its key and how it was given. An item that is not open leaves no record.
+    ///
+    /// Any other outcome throws `UnknownOutcome` before anything changes, the item staying open, so that a misspelt outcome
+    /// cannot drop an answer from today's times (ruling on Task 27's outcomes, Task 30b).
     public func closed(_ itemId: String, outcome: String, key: String?, path: AnswerPath?) throws {
-        let at = now()
-        guard var opening = state.withLock({ $0.openings.removeValue(forKey: itemId) }) else { return }
-        opening.stop(at: at)
-        try insert(opening.record(outcome: outcome, key: key, path: path?.rawValue, fullSwipe: false))
+        guard Self.outcomes.contains(outcome) else { throw UnknownOutcome(outcome: outcome) }
+        let closing = state.withLock { state -> Opening? in
+            guard var opening = state.openings.removeValue(forKey: itemId) else { return nil }
+            opening.stop(at: now())
+            return opening
+        }
+        guard let closing else { return }
+        try insert(closing.record(outcome: outcome, key: key, path: path?.rawValue, fullSwipe: false))
     }
 
     // MARK: Answers given from the list
@@ -249,8 +313,8 @@ public final class TimingLog: Sendable {
     }
 
     /// The records opened in the last 30 days, which is as long as `Retention` keeps them, as a JSON array in `WireCoding`'s
-    /// form: the file that Export time log shares (§6.12). A record's `key` and `path` are left out of its object when it has
-    /// none.
+    /// form: the file that Export time log shares (§6.12). Every object has every key, `null` for a `key` or `path` its record
+    /// lacks.
     public func export() throws -> Data {
         let since = WireTime(millis: WireTime(date: now()).millis - Retention.metadata)
         return try WireCoding.encoder.encode(records(since: since))

@@ -349,6 +349,44 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(held.gateway.requests.contains { $0.method == "DELETE" })
     }
 
+    /// Under `.automatic`, the first update at which the rule turns the full swipe off records the trip, and the full swipe
+    /// stays off while it stands: across a reload of the settings and once the records it rests on have aged out, until John
+    /// changes the setting, which clears it. `fullSwipeEnabled` follows each (ruling on Task 27's verdict, Task 30b).
+    @Test func aFullSwipeTripLastsUntilTheSettingChanges() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "inbox-app-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clock = TestClock()
+        let a = try await launched(platform(fake { clock.now }, directory: directory, now: { clock.now }))
+        await a.networkChanged()
+        #expect(a.fullSwipeEnabled && a.settings.fullSwipeTrippedAt == nil)
+        let ids = (1...60).map { "qna:" + String(format: "%012x", $0) }
+        for id in ids {
+            var answered = item(0)
+            answered.id = id
+            try a.timing.swipeAnswered(answered, key: "1", full: true)
+        }
+        try a.timing.corrected(itemId: ids[0])
+        await a.networkChanged()
+        #expect(a.fullSwipeEnabled, "1 of 60 corrected")
+        try a.timing.corrected(itemId: ids[1])
+        await a.networkChanged()
+        #expect(!a.fullSwipeEnabled && a.settings.fullSwipeTrippedAt == t0, "2 of 60 corrected")
+        #expect(try a.store.meta(.settings, as: Settings.self)?.fullSwipeTrippedAt == t0)
+
+        clock.advance(31 * 86_400)
+        let relaunched = try await launched(platform(fake { clock.now }, directory: directory, now: { clock.now }))
+        await relaunched.networkChanged()
+        #expect(try relaunched.timing.records(since: WireTime(millis: 0)).isEmpty, "the records have aged out")
+        #expect(!relaunched.fullSwipeEnabled && relaunched.settings.fullSwipeTrippedAt == t0)
+        relaunched.settings.fullSwipe = .on
+        #expect(relaunched.fullSwipeEnabled && relaunched.settings.fullSwipeTrippedAt == nil)
+        relaunched.settings.fullSwipe = .automatic
+        #expect(relaunched.fullSwipeEnabled && relaunched.settings.fullSwipeTrippedAt == nil)
+        #expect(try relaunched.store.meta(.settings, as: Settings.self) == Settings())
+        relaunched.settings.fullSwipe = .off
+        #expect(!relaunched.fullSwipeEnabled && relaunched.settings.fullSwipeTrippedAt == nil)
+    }
+
     // MARK: The stream (§5.7)
 
     @Test func johnsOwnAnswerLeavesTheStreamAsHis() async throws {

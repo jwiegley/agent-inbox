@@ -480,6 +480,15 @@ public enum Lines {
         "Not sent: hera refused (\(status))"
     }
 
+    // MARK: The settings (§5.6; appendix A)
+
+    /// The settings screen's line once `.automatic` has turned the full swipe off (`Settings.fullSwipeTrippedAt`): `Full swipe
+    /// turned off: 2 of 60 corrected`. `n` is the full-swipe answers corrected, and `m` all of them, in the log's records
+    /// (ruling on Task 27's verdict, Task 30b).
+    public static func fullSwipeTripped(n: Int, m: Int) -> String {
+        "Full swipe turned off: \(n) of \(m) corrected"
+    }
+
     // MARK: The Face ID prompt (§13.3)
 
     /// The reason the Face ID prompt gives each time the `roster` key signs (C4.4).

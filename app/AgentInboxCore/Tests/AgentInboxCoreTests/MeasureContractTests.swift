@@ -495,8 +495,9 @@ import AgentInboxFixtures
         #expect(try log.records(since: epoch).count == 5)
     }
 
-    /// The export is a JSON array of the records under `WireCoding`'s snake_case keys, which reads back as the same records. A
-    /// key or path a record lacks is left out of its object.
+    /// The export is a JSON array of the records under `WireCoding`'s snake_case keys, which reads back as the same records.
+    /// Every object has every key: a key or path a record lacks is `null`, so that whoever reads the file meets one shape
+    /// (ruling on Task 27's export, Task 30b, where they were left out).
     @Test func theExportReadsBackAsTheRecordsInWireForm() throws {
         let log = try makeLog()
         try answer(log, poll(1), seconds: 2)
@@ -509,9 +510,51 @@ import AgentInboxFixtures
             "item_id", "kind", "source", "risk", "opened_at", "active_ms", "max_scroll_percent", "outcome", "key", "path",
             "full_swipe", "corrected",
         ]
-        #expect(objects.map { Set($0.keys) } == [keys, keys.subtracting(["key", "path"]), keys])
+        #expect(objects.map { Set($0.keys) } == [keys, keys, keys])
+        #expect(objects[1]["key"] is NSNull && objects[1]["path"] is NSNull)
         #expect(objects[0]["opened_at"] as? String == "2026-11-07T22:20:05.000Z" && objects[0]["active_ms"] as? Int == 2_000)
         #expect(objects[2]["full_swipe"] as? Bool == true && objects[2]["path"] as? String == "swipe")
+    }
+
+    /// A record kept without some of its keys, as by a build before a field was added, reads with each missing field at its
+    /// default, so that one such row stops neither `records(since:)`, nor the export, nor the full-swipe rule (ruling on Task
+    /// 27's decoding, Task 30b): no text, 0 for a number, `false` for a flag, the epoch for a time, and `nil` for a key or path.
+    @Test func aRecordKeptWithoutSomeOfItsKeysReadsWithTheirDefaults() throws {
+        let empty = try WireCoding.decoder.decode(TimingRecord.self, from: Data("{}".utf8))
+        #expect(empty == TimingRecord(
+            itemId: "", kind: "", source: "", risk: "", openedAt: epoch, activeMs: 0, maxScrollPercent: 0, outcome: "", key: nil,
+            path: nil, fullSwipe: false, corrected: false))
+        let directory = FileManager.default.temporaryDirectory.appending(path: "MeasureContractTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = try makeLog(try .open(at: directory, protector: Unprotected()))
+        try log.swipeAnswered(poll(1), key: "1", full: true)
+        let path = directory.appending(path: "inbox.sqlite").path(percentEncoded: false)
+        let older = #"{"item_id": "qna:000000000002", "opened_at": "2026-11-07T22:20:05.000Z", "full_swipe": true}"#
+        _ = try InboxStoreContractTests.sql(path, """
+            INSERT INTO timing (itemId, openedAt, json) VALUES ('qna:000000000002', \(WireTime(date: clock.now).millis), '\(older)')
+            """)
+        let records = try log.records(since: epoch)
+        #expect(records.map(\.itemId) == [poll(1).id, "qna:000000000002"])
+        #expect(records[1].fullSwipe && records[1].outcome == "" && records[1].key == nil && !records[1].corrected)
+        #expect(try JSONSerialization.jsonObject(with: log.export()) as? [[String: Any]] != nil)
+        #expect(FullSwipeRule.enabled(.automatic, records: records))
+    }
+
+    /// `closed` refuses an outcome outside `answered`, `read`, `skipped` and `left`, so that a misspelt outcome cannot drop an
+    /// answer from today's times: it throws, writes nothing and leaves the item open, whose close with a listed outcome then
+    /// writes its record (ruling on Task 27's outcomes, Task 30b).
+    @Test func closingRefusesAnOutcomeOutsideTheFour() throws {
+        let log = try makeLog(), item = poll(1)
+        try log.opened(item)
+        clock.advance(2)
+        for outcome in ["answerd", "Answered", "", "answered ", "dropped"] {
+            #expect(throws: TimingLog.UnknownOutcome(outcome: outcome), "\(outcome)") {
+                try log.closed(item.id, outcome: outcome, key: "1", path: .screen)
+            }
+        }
+        #expect(try log.records(since: epoch).isEmpty)
+        try log.closed(item.id, outcome: "answered", key: "1", path: .screen)
+        #expect(try log.records(since: epoch).map(\.activeMs) == [2_000])
     }
 
     /// A log with nothing in it exports a file that still parses.
@@ -583,14 +626,54 @@ import AgentInboxFixtures
         #expect(chosen == Settings(holdSeconds: 0, fullSwipe: .off) && chosen != Settings())
     }
 
-    /// The settings are two values and no more, under their snake_case keys, the full swipe as `on`, `off` or `automatic`:
-    /// nothing else, and no secret, is kept with them.
+    /// The settings are the hold, the full swipe and the time `.automatic` turned it off, under their snake_case keys, the
+    /// full swipe as `on`, `off` or `automatic` and the time as a `WireTime`, left out while there is none: nothing else, and
+    /// no secret, is kept with them (ruling on Task 27's verdict, Task 30b).
     @Test func theSettingsAreTheHoldAndTheFullSwipeAndNothingElse() throws {
         let data = try WireCoding.encoder.encode(Settings(holdSeconds: 5, fullSwipe: .off))
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(Set(object.keys) == ["hold_seconds", "full_swipe"])
         #expect(object["hold_seconds"] as? Int == 5 && object["full_swipe"] as? String == "off")
         #expect(["on", "off", "automatic"].map { FullSwipeSetting(rawValue: $0) } == [.on, .off, .automatic])
+        let tripped = Settings(holdSeconds: 3, fullSwipe: .automatic, fullSwipeTrippedAt: clock.now)
+        let trippedObject = try #require(
+            JSONSerialization.jsonObject(with: WireCoding.encoder.encode(tripped)) as? [String: Any])
+        #expect(Set(trippedObject.keys) == ["hold_seconds", "full_swipe", "full_swipe_tripped_at"])
+        #expect(trippedObject["full_swipe_tripped_at"] as? String == "2026-11-07T22:20:05.000Z")
+        #expect(try WireCoding.decoder.decode(Settings.self, from: WireCoding.encoder.encode(tripped)) == tripped)
+    }
+
+    /// A settings value kept without some of its keys, as by a build before a field was added, reads with each missing one at
+    /// its default, so that John's settings survive a new field (ruling on Task 27's decoding, Task 30b).
+    @Test func settingsKeptWithoutSomeOfTheirKeysReadWithTheirDefaults() throws {
+        func read(_ json: String) throws -> Settings {
+            try WireCoding.decoder.decode(Settings.self, from: Data(json.utf8))
+        }
+        #expect(try read(#"{"hold_seconds": 2, "full_swipe": "off"}"#) == Settings(holdSeconds: 2, fullSwipe: .off))
+        #expect(try read(#"{"full_swipe": "on"}"#) == Settings(holdSeconds: 3, fullSwipe: .on))
+        #expect(try read(#"{"hold_seconds": 0}"#) == Settings(holdSeconds: 0, fullSwipe: .automatic))
+        #expect(try read("{}") == Settings())
+        #expect(try read(#"{"full_swipe_tripped_at": "2026-11-07T22:20:05.000Z"}"#).fullSwipeTrippedAt == clock.now)
+        let store = try InboxStore.inMemory()
+        try store.setMeta(.settings, try read(#"{"hold_seconds": 2, "full_swipe": "off"}"#))
+        #expect(try store.meta(.settings, as: Settings.self) == Settings(holdSeconds: 2, fullSwipe: .off))
+    }
+
+    /// The setting under a recorded trip: `.automatic` stays off whatever the records say since, and `.on` and `.off` decide
+    /// alone, so that the verdict lasts until John changes the setting (ruling on Task 27's verdict, Task 30b).
+    @Test func aRecordedTripKeepsAutomaticOff() {
+        let tripped = Settings(holdSeconds: 3, fullSwipe: .automatic, fullSwipeTrippedAt: clock.now)
+        #expect(!FullSwipeRule.enabled(records: [], settings: tripped))
+        #expect(!FullSwipeRule.enabled(records: answers(50, corrected: 0), settings: tripped))
+        #expect(FullSwipeRule.enabled(records: [], settings: Settings()))
+        #expect(!FullSwipeRule.enabled(records: answers(50, corrected: 2), settings: Settings()))
+        var on = tripped
+        on.fullSwipe = .on
+        #expect(FullSwipeRule.enabled(records: answers(50, corrected: 50), settings: on))
+        var off = Settings()
+        off.fullSwipe = .off
+        #expect(!FullSwipeRule.enabled(records: [], settings: off))
+        #expect(Lines.fullSwipeTripped(n: 2, m: 60) == "Full swipe turned off: 2 of 60 corrected")
     }
 
     /// The settings are kept in the store's `settings` key, and every hold and every full swipe setting reads back.
