@@ -1,0 +1,32 @@
+import Foundation
+import Testing
+@testable import AgentInboxCore
+import AgentInboxFixtures
+
+@Suite struct PositronTests {
+    func positron(_ n: Int, withheld: Bool = true) -> Item {
+        var i = Fixtures.streamBasicItems().first { $0.id == "qna:7d0e4b1c9a2f" }!
+        i.id = "qna:" + String(format: "%012x", n); i.withheld = withheld; if !withheld { i.ask = "Retry the shard on gpu-7?" }
+        return i
+    }
+    @Test func keepsOnlyFetchedPositronCopies() async {
+        let cache = PositronTextCache()
+        let poll = Fixtures.streamBasicItems()[0]
+        await cache.store([positron(1, withheld: false), positron(2), poll])
+        #expect(await cache.count == 1); #expect(await cache.item("qna:000000000001")?.ask == "Retry the shard on gpu-7?")
+        await cache.purge(); #expect(await cache.count == 0)
+    }
+    @Test func fetchesVisibleRowsInPacedBatches() {
+        var f = VisibleFetch(); let t = Date(timeIntervalSince1970: 1_794_090_005)
+        let visible = (1...60).map { positron($0) } + [Fixtures.streamBasicItems()[0]]
+        #expect(f.due(visible: visible, loaded: [], now: t)?.count == 50)
+        #expect(f.due(visible: visible, loaded: [], now: t + 0.5) == nil)
+        #expect(f.due(visible: visible, loaded: Set(visible.prefix(50).map(\.id)), now: t + 1)?.count == 10)
+    }
+    @Test func aNewerSnapshotWinsOverAnOldCopy() {
+        var stored = positron(1); stored.rev = 2
+        var cached = positron(1, withheld: false); cached.rev = 1
+        #expect(PositronMerge.display(stored, cached: cached).withheld)
+        cached.rev = 2; #expect(!PositronMerge.display(stored, cached: cached).withheld)
+    }
+}

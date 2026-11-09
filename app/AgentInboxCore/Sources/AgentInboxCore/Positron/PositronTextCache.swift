@@ -1,0 +1,90 @@
+import Foundation
+
+/// The text of Positron items, held in memory only (C1.6, §13.13).
+///
+/// Every stored or pushed form of a Positron item is withheld: a sync brings its withheld snapshot, the store keeps only its
+/// `withheldForm()`, and the outbox refuses it. Its text set comes only from the calls that return it, and the cache keeps
+/// what the two item calls bring: `GET /v1/items?ids=` for the rows on screen, and `GET /v1/items/{id}` for the item John
+/// opens (C3.2). It keeps a copy only when the item is Positron's and came with its text, `withheld` `false`; a personal item,
+/// which the store keeps, and a withheld snapshot are passed over. A copy takes the place of the one held of the same item
+/// unless that one has a higher `rev`, so a reply that comes back after a newer one does not undo it.
+///
+/// Nothing here is written anywhere. `InboxApp` purges the cache whenever the app leaves the foreground (Task 30), and the rows
+/// on screen fetch their text again once it is back.
+public actor PositronTextCache {
+    /// The copies held, by item id.
+    private var copies: [String: Item] = [:]
+
+    public init() {}
+
+    /// The copy held of the item `id`, its text set included, or `nil` when none is held.
+    public func item(_ id: String) -> Item? {
+        copies[id]
+    }
+
+    /// Keeps each of `items` that is a Positron item fetched with its text, in place of the copy held of that item unless the
+    /// held copy's `rev` is higher. Any other item is passed over.
+    public func store(_ items: [Item]) {
+        for item in items where item.positron && !item.withheld {
+            if let held = copies[item.id], held.rev > item.rev { continue }
+            copies[item.id] = item
+        }
+    }
+
+    /// Drops every copy held, for when the app leaves the foreground (C1.6, §13.13).
+    public func purge() {
+        copies.removeAll()
+    }
+
+    /// The number of items whose copies are held.
+    public var count: Int {
+        copies.count
+    }
+}
+
+/// Which Positron items' text the rows on screen fetch, and when (C1.6, C3.2): one `GET /v1/items?ids=` names at most 50 ids
+/// (CC-24), and the rows fetch at most once a second.
+public struct VisibleFetch: Sendable {
+    /// The most ids one fetch names (CC-24).
+    private static let batchLimit = 50
+    /// The least time between two fetches, in seconds.
+    private static let pace: TimeInterval = 1
+
+    /// When `due` last gave ids to fetch, `nil` before it first does.
+    private var lastBatchAt: Date?
+
+    public init() {}
+
+    /// The ids to fetch at `now`, or `nil` when no fetch is due.
+    ///
+    /// `visible` is the rows on screen, top first, each item as its row shows it: the copy held in memory when
+    /// `PositronMerge.display` picks it, else the stored snapshot. `loaded` names the items whose text is held at their current
+    /// `rev`, or is on its way. The ids are those of the visible Positron items whose text is withheld and that `loaded` does not
+    /// name, in the order of `visible`, at most 50 of them.
+    ///
+    /// Within a second of the last time it gave ids, `due` gives `nil` and the rows wait. The second is measured either way, so a
+    /// clock set back holds the fetches for less than two seconds, not for as long as it went back. It also gives `nil` when no
+    /// visible item needs its text, and such a call does not start a second.
+    public mutating func due(visible: [Item], loaded: Set<String>, now: Date) -> [String]? {
+        if let lastBatchAt, abs(now.timeIntervalSince(lastBatchAt)) < Self.pace { return nil }
+        let ids = Array(visible.lazy.filter { $0.positron && $0.withheld && !loaded.contains($0.id) }.map(\.id)
+            .prefix(Self.batchLimit))
+        guard !ids.isEmpty else { return nil }
+        lastBatchAt = now
+        return ids
+    }
+}
+
+/// The copy of a Positron item that its row and its item screen show (C1.6, §13.13).
+public enum PositronMerge {
+    /// The copy to show of `stored`, the store's snapshot of the item, given `cached`, the copy held in memory, if any: the
+    /// cached copy when its `rev` is at least the snapshot's, else the snapshot.
+    ///
+    /// Every change to an item raises its `rev` (C1.1). So once the store holds a newer snapshot than the copy in memory, the item
+    /// reads `Positron item` again, and takes no answer, until its text is fetched afresh: the text of an older copy is never
+    /// shown for the newer item.
+    public static func display(_ stored: Item, cached: Item?) -> Item {
+        guard let cached, cached.rev >= stored.rev else { return stored }
+        return cached
+    }
+}
