@@ -312,3 +312,62 @@ def test_a_permission_dialog_is_risky_and_its_command_runs_to_the_last_question(
     assert (item["risk"]["level"], item["risk"]["rule"]) == ("risky", "permission-dialog")
     assert item["command"]["text"] == "Bash command\n\n   echo 'Do you want to proceed?'\n   Do you want to proceed?"
     assert item["escapes"] == {"reply": PANE, "chat": PANE, "more": None, "drop": None}
+
+
+def test_a_multi_select_menu_is_a_poll_that_needs_the_pane():
+    # §4.3 row 13: shown, never hidden, and answered only in the pane. The router cannot drive a multi-select menu
+    # (DISCORD-QNA.md:70), so the transcript's multiSelect refuses the join even where the labels match.
+    multi = copy.deepcopy(TRANSCRIPT)
+    multi["pending_questions"][0]["questions"][0]["multiSelect"] = True
+    join = join_claude(row().snapshot, multi)
+    assert (join.ok, join.multi_select) == (False, True)
+    assert (join_claude(row().snapshot, TRANSCRIPT).ok, join_claude(row().snapshot, TRANSCRIPT).multi_select) == (
+        True, False)
+    item = shape_card(row(), join=join, session=SESSION, positron_hosts=())
+    assert (item["id"], item["kind"], item["source"], item["state"], item["marks"]["needs_pane"]) == (
+        "qna:2b3b5c56de32", "poll", "menu", "open", "Answer in the pane")
+    assert [(o["key"], o["label"], o["description"], o["recommended"], o["enabled"], o["disabled_reason"])
+            for o in item["options"]] == [("1", "Strict (Recommended)", None, False, False, "Answer in the pane"),
+                                          ("2", "Permissive", None, False, False, "Answer in the pane")]
+    assert item["blocking"] == {"value": True, "how": "modal", "blocks": None}
+    assert item["escapes"] == {"reply": PANE, "chat": PANE, "more": None, "drop": None}
+    assert (item["native"]["question_index"], item["native"]["tool_use_id"], item["form"]) == (0, None, None)
+    # Its labels need not match: should the pane draw a checkbox in each row, the card still reads as row 13.
+    boxed = transcript_of("Which?", ["A", "B"])
+    boxed["pending_questions"][0]["questions"][0]["multiSelect"] = True
+    snapshot = menu_snapshot("Which?", ["[ ] A", "[ ] B"])
+    item = shape_card(row(snapshot=snapshot), join=join_claude(snapshot, boxed), session=SESSION, positron_hosts=())
+    assert (item["marks"]["needs_pane"], [o["label"] for o in item["options"]]) == (
+        "Answer in the pane", ["[ ] A", "[ ] B"])
+    # A poll even where its two options read as a yes/no, which only a single choice can be.
+    yes_no = transcript_of("Apply these?", ["Yes", "No"])
+    yes_no["pending_questions"][0]["questions"][0]["multiSelect"] = True
+    snapshot = menu_snapshot("Apply these?", ["Yes", "No"])
+    assert classify(snapshot) == ("menu", "yesno")
+    item = shape_card(row(snapshot=snapshot), join=join_claude(snapshot, yes_no), session=SESSION, positron_hosts=())
+    assert (item["kind"], item["marks"]["needs_pane"]) == ("poll", "Answer in the pane")
+
+
+def test_a_multi_select_tab_needs_the_pane_and_its_form_goes_on():
+    # In a form only the multi-select tab is refused: the other tabs and the review are single choices, which the
+    # router drives (§4.3 rows 12 and 13).
+    form = copy.deepcopy(TWO)
+    form["pending_questions"][0]["questions"][1]["multiSelect"] = True
+    first = join_claude(row().snapshot, form)
+    assert (first.ok, first.question_index, first.steps, first.multi_select) == (True, 0, 3, False)
+    tab = join_claude(menu_snapshot("Which records?", ["All", "New"]), form)
+    assert (tab.ok, tab.multi_select) == (False, True)
+    review = join_claude(REVIEW, form, review=True)
+    assert (review.ok, review.question_index, review.steps, review.multi_select) == (True, 2, 3, False)
+    # A card that needs no join reads none, a multi-select one included; for a review step it is no join.
+    codex = {"body": "", "question": "Apply these?", "options": {"1": "Yes", "2": "No"}, "selected": 1,
+             "tool": "codex", "fingerprint": "c" * 64}
+    item = shape_card(row(snapshot=codex), join=tab, session=SESSION, positron_hosts=())
+    assert (item["kind"], item["marks"]["needs_pane"]) == ("yesno", None) and all(o["enabled"] for o in item["options"])
+    item = shape_card(row(snapshot=REVIEW), join=tab, session=SESSION, positron_hosts=())
+    assert (item["kind"], item["marks"]["needs_pane"]) == ("yesno", "Labels differ: answer in the pane")
+    # multiSelect is Claude's boolean: any other value is a result in another shape, which joins nothing.
+    for value in ("true", 1, None):
+        odd = copy.deepcopy(TRANSCRIPT)
+        odd["pending_questions"][0]["questions"][0]["multiSelect"] = value
+        assert join_claude(row().snapshot, odd) == cards.JoinResult(False, None, None, None, (), (), None)

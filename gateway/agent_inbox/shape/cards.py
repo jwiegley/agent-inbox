@@ -11,6 +11,10 @@ the pane's in order (§4.9). `join_claude` compares each label as the item will 
 router stored it, by `labels_match`: the comparison R1 makes when John answers (C8.2), so that the gateway and the
 router agree by construction. A Pi or Codex card rests on the router's own parse, since the transcript readers return
 no questions for those tools.
+
+A multi-select menu is one the router cannot drive (DISCORD-QNA.md:70), whatever its labels, so its card is a poll that
+needs the pane, shown and never hidden (§4.3 row 13). Only the transcript says which questions are multi-select, since
+the router's parse does not tell them apart: `join_claude` refuses one, and says why.
 """
 import re
 from dataclasses import dataclass
@@ -33,8 +37,9 @@ CUSTOM_CHOICE = re.compile(
     r"type something|chat about|\bother\b|\bcustom\b|write your own answer|none of the above", re.I)
 
 # The lines a card shows (C1.2, C11): each escape's reason (C1.7); the mark, and each option's reason, of a card whose
-# join failed (§4.9; the line C8.2's label_mismatch refusal shows too); a permission dialog's mark until R8 (§4.3 rows
-# 7 and 8); and C11.1's line for an option the router cannot type.
+# join failed (§4.9; the line C8.2's label_mismatch refusal shows too); C11.1's needs_pane line, the mark of a
+# permission dialog until R8 (§4.3 rows 7 and 8) and the mark, and each option's reason, of a multi-select menu (row
+# 13); and C11.1's line for an option the router cannot type.
 _NEEDS_PANE_FOR_NOW = "Needs the pane for now"
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
 _ANSWER_IN_PANE = "Answer in the pane"
@@ -57,7 +62,9 @@ class JoinResult:
     the call's questions); the form's steps, its questions and then the review, or None for a call of one question,
     which is no form; the call's `tool_use_id`; and for a question, its labels as the item shows them, sanitized and
     with one trailing `(Recommended)` removed, their descriptions, sanitized, and the index of the recommended label,
-    None unless exactly one is marked. A review step shows the snapshot's own labels, so its join carries none."""
+    None unless exactly one is marked. A review step shows the snapshot's own labels, so its join carries none.
+    `multi_select` is set only on a join refused because its question is multi-select, so that the card can say why it
+    needs the pane (§4.3 row 13); such a join carries nothing else."""
     ok: bool
     question_index: int | None
     steps: int | None
@@ -65,9 +72,11 @@ class JoinResult:
     labels: tuple[str, ...]
     descriptions: tuple[str | None, ...]
     recommended: int | None
+    multi_select: bool = False
 
 
 _NO_JOIN = JoinResult(False, None, None, None, (), (), None)
+_MULTI_SELECT = JoinResult(False, None, None, None, (), (), None, multi_select=True)
 
 
 def labels_match(shown: str, snapshot_label: str) -> bool:
@@ -111,15 +120,17 @@ def _dicts(value: object) -> bool:
 
 def _pending_calls(transcript: dict) -> list[dict] | None:
     """The pending AskUserQuestion calls of a `question` result, as `thread_transcript.py` gives them: each with its
-    `tool_use_id` and its `questions`, each question with its text and its `options`, each option with a `label` and,
-    if it has one, a `description`, all of them text. A held read has none, nor has the launcher's failure, which
-    lacks the key. None for anything else: a result in another shape joins nothing."""
+    `tool_use_id` and its `questions`; each question with its text, its `options` and, if it has one, its boolean
+    `multiSelect`, as Claude wrote it; each option with a `label` and, if it has one, a `description`. The id, the
+    texts, the labels and the descriptions are text. A held read has none, nor has the launcher's failure, which lacks
+    the key. None for anything else: a result in another shape joins nothing."""
     calls = transcript.get("pending_questions", [])
     if not (_dicts(calls) and all(isinstance(call.get("tool_use_id"), str) and _dicts(call.get("questions"))
                                   for call in calls)):
         return None
     for question in (question for call in calls for question in call["questions"]):
-        if not (isinstance(question.get("question"), str) and _dicts(question.get("options"))
+        if not (isinstance(question.get("question"), str) and isinstance(question.get("multiSelect", False), bool)
+                and _dicts(question.get("options"))
                 and all(isinstance(choice.get("label"), str) and isinstance(choice.get("description"), str | None)
                         for choice in question["options"])):
             return None
@@ -139,8 +150,10 @@ def join_claude(snapshot: dict, transcript: dict, review: bool = False) -> JoinR
     normalized alike, and its labels match the snapshot's real ones in number and in order: each label as the item will
     show it (sanitized, one trailing `(Recommended)` removed) against the pane's label as the router stored it, by
     `labels_match`. R1 makes that comparison when John answers (C8.2), so a label the sanitizer changes fails here, as
-    it would there. A review step joins when exactly one pending call asks two or more questions, and its index is
-    their number. Anything else joins nothing."""
+    it would there. That question joins nothing if it is multi-select, whatever its labels, and the result says so:
+    the router cannot drive such a menu (DISCORD-QNA.md:70), so its card needs the pane (§4.3 row 13). A review step
+    joins when exactly one pending call asks two or more questions, and its index is their number. Anything else joins
+    nothing."""
     calls = _pending_calls(transcript)
     if calls is None:
         return _NO_JOIN
@@ -156,6 +169,8 @@ def join_claude(snapshot: dict, transcript: dict, review: bool = False) -> JoinR
     if len(found) != 1:
         return _NO_JOIN
     call, index = found[0]
+    if call["questions"][index].get("multiSelect", False):
+        return _MULTI_SELECT
     choices = call["questions"][index]["options"]
     labels = [sanitize(choice["label"]) for choice in choices]
     shown = [_unmarked(label) for label in labels]
@@ -190,13 +205,24 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
 
     `join` is `join_claude`'s result for a Claude menu or review step, made with `review` for a review, and None where
     none was made. Such a card is answerable only while its join holds: without one, every option is disabled and the
-    item needs the pane (§4.9). No other card needs a join, and none given to it is read. `session` is the catalog's
+    item needs the pane (§4.9). A menu whose join was refused as multi-select is a poll that needs the pane, whatever
+    its labels (§4.3 row 13). No other card needs a join, and none given to it is read. `session` is the catalog's
     row for the card's session, None when the catalog lacks it. A form's later step names its first tab: `first_id`
     gives the item its id and `first_created` its `since` (§4.3 row 12, §6.11)."""
     snapshot = row.snapshot
     source, kind = classify(snapshot)
+    real = _real_options(snapshot)
+    needs_join = source in ("menu", "review") and snapshot.get("tool") not in _UNJOINED_TOOLS
+    joined = join if needs_join and join is not None and join.ok else None
+    if joined is not None and len(joined.labels) != (len(real) if source == "menu" else 0):
+        joined = None  # a join made for another step, or of another snapshot
+    failed = needs_join and joined is None
+    # A failed join reads "Labels differ" (§4.9), but for a menu refused as multi-select: the router cannot drive that
+    # menu, so it is a poll that needs the pane however its labels read (§4.3 row 13).
+    multi_select = failed and source == "menu" and join is not None and join.multi_select
+    unjoined = _ANSWER_IN_PANE if multi_select else _LABELS_DIFFER
     location = sanitize(row.location)
-    item = blank_item(f"qna:{first_id or row.id}", kind, source, host_of(location))
+    item = blank_item(f"qna:{first_id or row.id}", "poll" if multi_select else kind, source, host_of(location))
 
     # The asker is the catalog's session, else what the row's location and identity say; its host is the location's.
     asker = item["asker"]
@@ -209,12 +235,6 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
                      title=location.partition("/")[2] or None, tool=row.identity.get("tool") or "claude")
     item["positron"] = is_positron(session, asker["host"], positron_hosts)
 
-    real = _real_options(snapshot)
-    needs_join = source in ("menu", "review") and snapshot.get("tool") not in _UNJOINED_TOOLS
-    joined = join if needs_join and join is not None and join.ok else None
-    if joined is not None and len(joined.labels) != (len(real) if source == "menu" else 0):
-        joined = None  # a join made for another step, or of another snapshot
-    failed = needs_join and joined is None
     if joined is not None and source == "menu":
         shown = [(key, pane, label, description, position == joined.recommended)
                  for position, ((key, pane), label, description)
@@ -224,7 +244,7 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     options = []
     for key, pane, label, description, recommended in shown:
         # What the router cannot type is what its pattern finds in the pane's label as stored (C8.2 step 7).
-        reason = _LABELS_DIFFER if failed else _CHOICE_NEEDS_PANE if CUSTOM_CHOICE.search(pane) else None
+        reason = unjoined if failed else _CHOICE_NEEDS_PANE if CUSTOM_CHOICE.search(pane) else None
         options.append(option(key, label, description, recommended, enabled=reason is None, disabled_reason=reason))
 
     ask, body = sanitize(snapshot["question"]), sanitize(snapshot["body"])
@@ -243,5 +263,5 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     if joined is not None and joined.steps is not None:  # a review step's index is the questions' number: the last step
         item["form"] = {"step": joined.question_index + 1, "steps": joined.steps, "review": source == "review"}
     # A permission dialog's answer is refused until R8 (§4.3 rows 7 and 8): the answer call's needs_pane check.
-    item["marks"]["needs_pane"] = _ANSWER_IN_PANE if source == "permission" else _LABELS_DIFFER if failed else None
+    item["marks"]["needs_pane"] = _ANSWER_IN_PANE if source == "permission" else unjoined if failed else None
     return item
