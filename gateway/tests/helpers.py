@@ -4,6 +4,7 @@ import base64
 import copy
 import hashlib
 import json
+import shutil
 import sqlite3
 import weakref
 from collections.abc import Awaitable, Callable
@@ -18,16 +19,18 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
-from agent_inbox.clock import FakeClock
-from agent_inbox.config import load_config
+from agent_inbox.clock import Clock, FakeClock
+from agent_inbox.config import Config, load_config
 from agent_inbox.context import Context
 from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
+from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import RunResult
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.store import open_store
+from tests.fakes import FIXTURES
 
 
 def run(coro):
@@ -235,20 +238,51 @@ PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 CTX_NOW = 1794090010.0
 
 
-def make_ctx(tmp_path: Path, env: str = "prod") -> Context:
+def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
     """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW and the test tag key. The store is closed when the context is
     collected, at the latest when the interpreter exits, so a test that drops the context leaves no connection for the
     garbage collector to warn about under `-W error`, as the `store` fixture leaves none; a test keeps the context, not
-    only its `db`, for as long as it uses the store."""
+    only its `db`, for as long as it uses the store.
+
+    `with_fixture_fleet` (Task 28) adds the fixture fleet: `tests/fixtures/conductor` copied to
+    `tmp_path / "conductor"`, which `gateway.toml` makes `conductor_dir`, where a production context reads its stewards
+    (`sources.stewards_dir`), so that a test may write into the stewards' files and none writes into the fixtures; and
+    a Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors."""
     tmp_path.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+    if with_fixture_fleet:
+        conductor = tmp_path / "conductor"
+        shutil.copytree(FIXTURES / "conductor", conductor)
+        settings += f"conductor_dir = {json.dumps(str(conductor))}\n"  # a JSON string is a TOML basic string
+    (tmp_path / "gateway.toml").write_text(settings)
     cfg = load_config(env, state_dir=tmp_path)
     db = open_store(cfg.store_path)
     ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
                   switches=Switches(db, cfg), addresses=AddressLimiter())
     weakref.finalize(ctx, db.close)
+    if with_fixture_fleet:
+        ctx.catalog = fixture_catalog(cfg, ctx.clock)
     return ctx
+
+
+def fixture_catalog(cfg: Config, clock: Clock, conductors: list[dict] | None = None) -> Catalog:
+    """A Catalog that has read `catalog_list.json` as hera's sessions and `conductor_status.json`'s conductors, or
+    `conductors` in their place, as agent-deck's rows, at `clock`'s time, so that hera is reachable. Its runner is a
+    stand-in that answers only those two calls, so that a later refresh reads the same and nothing reaches the live
+    agent-deck."""
+    status = json.loads((FIXTURES / "conductor_status.json").read_text())
+    if conductors is not None:
+        status["conductors"] = conductors
+    replies = {("list",): json.loads((FIXTURES / "catalog_list.json").read_text()), ("conductor", "status"): status}
+    catalog = Catalog(cfg, clock, run=fake_runner(replies, []))
+
+    async def read() -> None:
+        await catalog.refresh_local()
+        await catalog.refresh_conductors()
+
+    run(read())
+    return catalog
 
 
 def enrol(ctx: Context, sig: int = 1, roster: int = 2) -> str:

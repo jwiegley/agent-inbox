@@ -9,7 +9,7 @@ sessions and the hosts are the catalog's, which keeps itself fresh (Task 13). Ev
 wrote it; the shapers sanitize it (§12.2 item 2).
 """
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -115,8 +115,9 @@ class LiveSources:
         than the one kept says nothing of the kept response, which is dropped, so that the next call reads in full.
         None when the call fails or gives no text."""
         known = self._responses.get(session.id)
-        result = await self._agent_deck(session, ["session", "output", "--json",
-                                                  *(["--if-version", known[0]] if known else []), session.id])
+        result = await session_call(self._cfg, self._run, session,
+                                    ["session", "output", "--json", *(["--if-version", known[0]] if known else []),
+                                     session.id])
         data = result.data
         if result.code != 0 or not isinstance(data, dict):
             return None
@@ -135,16 +136,22 @@ class LiveSources:
         return content
 
     async def pane(self, session: Session) -> str | None:
-        """`agent-deck session output --pane --json` for the session: its tmux pane, unstripped. None when the call
-        fails or gives no text."""
-        result = await self._agent_deck(session, ["session", "output", "--pane", "--json", session.id])
-        content = result.data.get("content") if result.code == 0 and isinstance(result.data, dict) else None
-        return content if isinstance(content, str) else None
+        return await capture_pane(self._cfg, self._run, session)
 
-    async def _agent_deck(self, session: Session, args: list[str]) -> RunResult:
-        """agent-deck with `args`, through `remote <name>` for a remote's session; in development with
-        `launch.development_env`, so that it reaches the fixture fleet."""
-        prefix = [] if session.remote is None else ["remote", session.remote]
-        return await self._run([self._cfg.agent_deck, *prefix, *args],
-                               timeout=LIST_TIMEOUT_S if session.remote is None else REMOTE_TIMEOUT_S,
-                               env=development_env(self._cfg))
+
+async def capture_pane(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session) -> str | None:
+    """`agent-deck session output --pane --json` for the session, by `run`: its tmux pane, unstripped. None when the
+    call fails or gives no text. The engine reads a pane for a menu the scanner missed, and the app for its Pane view
+    (C3.2)."""
+    result = await session_call(cfg, run, session, ["session", "output", "--pane", "--json", session.id])
+    content = result.data.get("content") if result.code == 0 and isinstance(result.data, dict) else None
+    return content if isinstance(content, str) else None
+
+
+async def session_call(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session,
+                       args: list[str]) -> RunResult:
+    """agent-deck with `args`, by `run`, through `remote <name>` for a remote's session, which is given the longer
+    wait of a call over ssh; in development with `launch.development_env`, so that it reaches the fixture fleet."""
+    prefix = [] if session.remote is None else ["remote", session.remote]
+    return await run([cfg.agent_deck, *prefix, *args],
+                     timeout=LIST_TIMEOUT_S if session.remote is None else REMOTE_TIMEOUT_S, env=development_env(cfg))

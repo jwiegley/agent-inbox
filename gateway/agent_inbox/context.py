@@ -2,7 +2,7 @@
 its switches. Later tasks each add the field they name, with a default, so that a context made with these seven
 alone still builds."""
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -11,6 +11,7 @@ from agent_inbox.clock import Clock
 from agent_inbox.config import Config
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.routercopy import CopyGuard
 
 if TYPE_CHECKING:  # the engine takes a context, so its module is imported here only for the annotation
@@ -33,3 +34,4 @@ class Context:
     presence: dict[str, dict] = field(default_factory=dict)  # each device's latest report, by its id (CC-16)
     health: Callable[[], dict] = lambda: {}  # C10.1's snapshot, for sync and the stream; Task 36 gives the live one
     keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often
+    run: Callable[..., Awaitable[RunResult]] = run_json  # the subprocess runner that every call path uses (§12.2)

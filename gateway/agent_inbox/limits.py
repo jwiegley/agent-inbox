@@ -1,7 +1,7 @@
 """Rate limits and switches (design §12.7 checks 0 and 3, §13.9, §13.10): the requests per source address, which
-every request passes before authentication; and the switches every write passes: the typed operations per device,
-the global breaker, the kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the
-sessions whose answers are paused after the router refused them.
+every request passes before authentication; the pace of each device's item and pane reads; and the switches every write
+passes: the typed operations per device, the global breaker, the kill switch, the write paths paused for router drift
+(C10.1's `writes.paused`) and the sessions whose answers are paused after the router refused them.
 
 The breaker and the paused paths are kept in the store's `meta` table, so they hold across a restart, and each trip
 and reset of the breaker is recorded in the audit with the change (§12.9). The kill switch is a file that only the
@@ -9,6 +9,7 @@ terminal sets or clears. The buckets, the counts that trip the breaker and the s
 and start again at a restart.
 """
 import json
+import math
 import os
 import sqlite3
 from collections import deque
@@ -23,6 +24,8 @@ from agent_inbox.vocab import GatewayError
 
 TYPED_PER_MINUTE, TYPED_BURST = 15, 5  # §13.9: a device's typed operations
 RISKY_PER_MINUTE, RISKY_BURST = 2, 2  # §13.9: a device's risky answers
+READS_PER_MINUTE, READS_BURST = 30, 30  # §13.9: a device's item reads, and its pane reads (`ReadPacer`)
+PANE_GAP_PER_MINUTE = 60  # C3.2: a device's pane reads one a second, a bucket that holds one
 BREAKER_MINUTE_MAX = 30  # typed operations across devices within 60 s; one more trips the breaker
 BREAKER_HOUR_MAX = 300  # and within 3,600 s
 STRIKES, STRIKES_WITHIN_S = 3, 600  # roster failures, or digest mismatches, that trip it
@@ -61,6 +64,12 @@ class TokenBucket:
         self._level -= MS_PER_MINUTE
         return True
 
+    def wait_s(self, now: float) -> float:
+        """The seconds from `now` until a token is there, 0 when one is there now; it spends none."""
+        if self.can_take(now):
+            return 0.0
+        return math.ceil((MS_PER_MINUTE - self._level) / self.per_minute) / 1000
+
 
 class AddressLimiter:
     """Requests per source address, counted before authentication (§12.7 check 0, SEC-17): `per_minute` a minute
@@ -73,6 +82,29 @@ class AddressLimiter:
 
     def take(self, address: str, now: float) -> bool:
         return _bucket(self._buckets, address, self.per_minute, self.burst).take(now)
+
+
+class ReadPacer:
+    """§13.9's paced reads, for each device (the coordinator's ruling on Task 11): its item reads, 30 a minute with a
+    minute's worth at once; and its pane reads, apart from those, 30 a minute likewise and no two within a second
+    (C3.2). The pane has a budget of its own because the app reads it every 2 s while it is shown (§6.9), which is all
+    of 30 a minute. A read beyond them is `rate_limited`, its `n` and `retry_after_s` the whole seconds until it would
+    be taken, and spends nothing. The buckets are kept in memory, one set for each device, and start again at a
+    restart."""
+
+    def __init__(self) -> None:
+        self._items: dict[str, TokenBucket] = {}
+        self._panes: dict[str, TokenBucket] = {}
+        self._pane_gaps: dict[str, TokenBucket] = {}
+
+    def take_item_read(self, device_id: str, now: float) -> None:
+        """Count one item read of the device at `now`, or refuse it."""
+        _take_all([_bucket(self._items, device_id, READS_PER_MINUTE, READS_BURST)], now)
+
+    def take_pane_read(self, device_id: str, now: float) -> None:
+        """Count one pane read of the device at `now`, or refuse it."""
+        _take_all([_bucket(self._panes, device_id, READS_PER_MINUTE, READS_BURST),
+                   _bucket(self._pane_gaps, device_id, PANE_GAP_PER_MINUTE, 1)], now)
 
 
 class Switches:
@@ -270,6 +302,17 @@ def _bucket(buckets: dict[str, TokenBucket], key: str, per_minute: int, burst: i
     if bucket is None:
         bucket = buckets[key] = TokenBucket(per_minute, burst)
     return bucket
+
+
+def _take_all(buckets: list[TokenBucket], now: float) -> None:
+    """Spend a token of each of `buckets` at `now`; when one of them has none, spend none and refuse the request as
+    `rate_limited`, with the whole seconds until each has one as its `n` and its `retry_after_s`."""
+    wait = max(bucket.wait_s(now) for bucket in buckets)
+    if wait > 0:
+        seconds = math.ceil(wait)
+        raise GatewayError("rate_limited", retry_after_s=seconds, n=seconds)
+    for bucket in buckets:
+        bucket.take(now)
 
 
 def _check_path(path: str) -> None:

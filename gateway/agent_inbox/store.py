@@ -7,6 +7,7 @@ An item or a message is written in one transaction with the event that announces
 without the other. Both are stored whole, text included, for the calls of C1.6 that serve it; their events carry
 only the forms C2.1 and C1.6 allow.
 """
+import base64
 import json
 import os
 import sqlite3
@@ -14,7 +15,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from agent_inbox.clock import ts
+from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
 SCHEMA_VERSION = "2"
@@ -268,11 +269,92 @@ def put_message(db: sqlite3.Connection, message: dict, now: float, source_key: s
 
 
 def get_messages(db: sqlite3.Connection, chat_id: str, before: int | None, limit: int) -> tuple[list[dict], bool]:
-    """A page of a chat's messages, whole, newest first (CC-21): the `limit` with the highest `seq` below `before`,
-    or the highest of all when it is None, and whether older ones remain."""
-    rows = db.execute("SELECT data FROM messages WHERE chat_id = :chat AND (:before IS NULL OR seq < :before) "
-                      "ORDER BY seq DESC LIMIT :n", {"chat": chat_id, "before": before, "n": limit + 1}).fetchall()
+    """A page of a chat's messages, whole, newest first (CC-21), and whether older ones remain. A message's place is
+    its `at`, when it was written, ties by `seq`: a change to a message takes a new seq, and an order by seq would move
+    John's message past the reply it had when his delivery changed after it (the coordinator's ruling on Task 5). The
+    page is the newest `limit` of all when `before` is None. Else `before` is a seq of a message of the chat, as a
+    device read it, and the page holds the newest `limit` of those placed before that message: it is found by the seq
+    it has, or by the event that carried it under that seq when it has changed since, which kept its `at`. A seq that
+    names no message of the chat has none before it."""
+    at = None
+    if before is not None:
+        at = _message_at(db, chat_id, before)
+        if at is None:
+            return [], False
+    rows = db.execute("SELECT data FROM messages WHERE chat_id = :chat "
+                      "AND (:at IS NULL OR at < :at OR (at = :at AND seq < :before)) "
+                      "ORDER BY at DESC, seq DESC LIMIT :n",
+                      {"chat": chat_id, "at": at, "before": before, "n": limit + 1}).fetchall()
     return [json.loads(row["data"]) for row in rows[:limit]], len(rows) > limit
+
+
+def _message_at(db: sqlite3.Connection, chat_id: str, seq: int) -> str | None:
+    """The `at` of the chat's message that has `seq`, or that its `message` event of that seq carried; None when
+    neither is the chat's."""
+    row = db.execute("SELECT at FROM messages WHERE chat_id = ? AND seq = ?", (chat_id, seq)).fetchone()
+    if row is not None:
+        return row["at"]
+    row = db.execute("SELECT data FROM events WHERE seq = ? AND type = 'message' AND target = ?",
+                     (seq, chat_id)).fetchone()
+    return None if row is None else json.loads(row["data"])["at"]
+
+
+def history_page(db: sqlite3.Connection, since: float, q: str | None, limit: int,
+                 cursor: str | None) -> tuple[list[dict], str | None]:
+    """A page of the history (C3.2, design §5.4), and the cursor of the next page, None when no item follows it: the
+    items out of the stream that carry a reason, whole, newest `reason.at` first and ties by id, the greater first;
+    those whose `reason.at` is at or after `since`, and that come after `cursor`'s item when a cursor is given. A `q`
+    that holds any text keeps only the items that hold it in a text, any string the stored item holds, its context and
+    a Positron item's text included (§13.13), its case folded on both sides; a key of the item is no text of it. The
+    cursor is opaque: base64url, unpadded, of the JSON of the last item's `[reason.at, id]`. A text that is not one
+    such is a ValueError."""
+    after_at, after_id = (None, None) if cursor is None else _history_position(cursor)
+    needle = q.casefold() if q else None
+    rows = db.execute(
+        "SELECT data FROM (SELECT id, data, json_extract(data, '$.reason.at') AS left_at FROM items "
+        "WHERE stream IS NULL) WHERE left_at >= :since "
+        "AND (:at IS NULL OR left_at < :at OR (left_at = :at AND id < :id)) ORDER BY left_at DESC, id DESC LIMIT :n",
+        {"since": ts(since), "at": after_at, "id": after_id, "n": -1 if needle else limit + 1})
+    page: list[dict] = []
+    try:
+        for row in rows:
+            item = json.loads(row["data"])
+            if needle is None or _holds_text(item, needle):
+                page.append(item)
+                if len(page) > limit:
+                    break
+    finally:
+        rows.close()
+    if len(page) <= limit:
+        return page, None
+    last = page[limit - 1]
+    return page[:limit], _history_cursor(last["reason"]["at"], last["id"])
+
+
+def _history_cursor(at: str, item_id: str) -> str:
+    return base64.urlsafe_b64encode(_json([at, item_id]).encode("utf-8")).rstrip(b"=").decode("ascii")
+
+
+def _history_position(cursor: str) -> tuple[str, str]:
+    """The `[reason.at, id]` that `_history_cursor` wrote into `cursor`; a ValueError for any other text."""
+    try:
+        at, item_id = json.loads(base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True))
+    except (ValueError, TypeError, RecursionError):  # not base64, UTF-8 or JSON, nested past the parser, or no pair
+        raise ValueError("not a history cursor") from None
+    if not (is_timestamp(at) and isinstance(item_id, str)):
+        raise ValueError("not a history cursor")
+    return at, item_id
+
+
+def _holds_text(value: object, needle: str) -> bool:
+    """Whether any string within `value`, an item or a part of one, holds `needle`, once its case is folded."""
+    if isinstance(value, str):
+        return needle in value.casefold()
+    if isinstance(value, dict):
+        return any(_holds_text(part, needle) for part in value.values())
+    if isinstance(value, list):
+        return any(_holds_text(part, needle) for part in value)
+    return False
 
 
 def set_return_at(db: sqlite3.Connection, item_id: str, at: float | None) -> None:
