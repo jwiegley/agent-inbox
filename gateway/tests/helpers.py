@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import sqlite3
+import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from pathlib import Path
@@ -17,10 +18,15 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
+from agent_inbox.clock import FakeClock
+from agent_inbox.config import load_config
+from agent_inbox.context import Context
 from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER
+from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.readers.run import RunResult
 from agent_inbox.sigs import content_digest, signature_base
+from agent_inbox.store import open_store
 
 
 def run(coro):
@@ -220,3 +226,25 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
         stdout = json.dumps(replies[key]).encode("utf-8")
         return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
     return fake
+
+
+# What `make_ctx` gives Task 12's context: the leaf certificate's pin of C12's vector P1, as tests/test_app.py has it,
+# and a clock standing at 2026-11-07T22:20:10Z, the time the engine's tests stand at.
+PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
+CTX_NOW = 1794090010.0
+
+
+def make_ctx(tmp_path: Path, env: str = "prod") -> Context:
+    """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
+    with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW and the test tag key. The store is closed when the context is
+    collected, at the latest when the interpreter exits, so a test that drops the context leaves no connection for the
+    garbage collector to warn about under `-W error`, as the `store` fixture leaves none; a test keeps the context, not
+    only its `db`, for as long as it uses the store."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    cfg = load_config(env, state_dir=tmp_path)
+    db = open_store(cfg.store_path)
+    ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
+                  switches=Switches(db, cfg), addresses=AddressLimiter())
+    weakref.finalize(ctx, db.close)
+    return ctx

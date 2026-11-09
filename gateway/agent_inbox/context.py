@@ -3,11 +3,16 @@ its switches. Later tasks each add the field they name, with a default, so that 
 alone still builds."""
 import sqlite3
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config
 from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.readers.catalog import Catalog
 from agent_inbox.routercopy import CopyGuard
+
+if TYPE_CHECKING:  # the engine takes a context, so its module is imported here only for the annotation
+    from agent_inbox.engine import Engine
 
 
 @dataclass
@@ -20,3 +25,5 @@ class Context:
     switches: Switches
     addresses: AddressLimiter  # requests per source address, before authentication (§12.7 check 0)
     copy: CopyGuard | None = None  # the router copy's checks and C10.1's router_copy (§12.1)
+    engine: Engine | None = None  # registration and withdrawal (§12.2 item 4)
+    catalog: Catalog | None = None  # agent-deck's sessions, hosts and conductors (§10.7)

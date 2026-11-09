@@ -1,0 +1,764 @@
+# gateway/tests/test_engine_register.py
+import json
+from pathlib import Path
+from agent_inbox.clock import ts
+from agent_inbox.engine import Engine, merge
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.scanstate import parse_pass, StateView
+from agent_inbox.readers.catalog import parse_session
+from agent_inbox.readers.discussions import Discussion, Turn
+from agent_inbox.store import get_item, head_seq, meta_get, put_item
+from tests.fakes import FakeSources
+from tests.helpers import run, router_row, make_ctx
+import asyncio
+import dataclasses
+import gc
+import logging
+import shutil
+import sqlite3
+import pytest
+from agent_inbox import engine as engine_module
+from agent_inbox.config import load_config
+from agent_inbox.clock import FakeClock
+from agent_inbox.lifecycle import close, mark_read
+from agent_inbox.readers.catalog import Catalog, HostState
+from agent_inbox.readers.routerstore import RouterUnavailable
+from agent_inbox.readers.run import RunResult
+from agent_inbox.readers.transcripts import Transcripts
+from agent_inbox.sources import LiveSources, stewards_dir
+from agent_inbox.store import events_after, get_messages, open_items
+from agent_inbox.vocab import ANSWER_IN_PANE
+from tests.helpers import CTX_NOW, fake_runner, make_discussion_db, make_router_db
+
+FIX = Path(__file__).parent / "fixtures"
+T0 = 1794090010.0
+TRANSCRIPT = json.loads((FIX / "transcript_menu.json").read_text())
+SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIX / "catalog_list.json").read_text()))}
+PASS = parse_pass(json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"], "America/Los_Angeles")
+
+def sources(rows, state_changed=False):
+    return FakeSources(now=T0, router_rows=[RouterRow(**r) for r in rows], sessions=SESSIONS,
+                       state=StateView(1, PASS, {}, {}), state_changed=state_changed, question=TRANSCRIPT)
+
+def test_pending_card_registers_once(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, sources([router_row()]))
+    report = run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (report.created, item["state"], item["stream"], item["options"][0]["label"]) == (2, "open", "blocking", "Strict")  # and nix-4
+    seq = head_seq(ctx.db)
+    run(engine.tick())
+    assert head_seq(ctx.db) == seq and meta_get(ctx.db, "first_start_done") == "1"
+
+def test_first_start_imports_only_open_rows_and_later_policy_goes_to_history(tmp_path):
+    ctx = make_ctx(tmp_path)
+    answered = router_row(id="aaaaaaaaaaaa", status="recorded", reply="1435990000000000000")
+    engine = Engine(ctx, sources([answered]))
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:aaaaaaaaaaaa") is None
+    policy = router_row(id="bbbbbbbbbbbb", status="recorded", reply="policy:claude-command-approval:bbbbbbbbbbbb",
+                        snapshot={"body": "", "question": "Do you want to proceed?", "options": {"1": "Yes", "2": "No"},
+                                  "selected": 1, "confirmation": True, "command_permission": True, "fingerprint": "e" * 64})
+    engine.sources = sources([answered, policy])
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:bbbbbbbbbbbb")
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("policy", None, "Approved by your standing policy")
+
+def test_permission_waits_for_its_pass(tmp_path):
+    ctx = make_ctx(tmp_path)
+    perm = router_row(id="cccccccccccc", created=PASS.completed_at + 5, snapshot={"body": " Bash command\n\n   ls\n\n Do you want to proceed?",
+        "question": "Do you want to proceed?", "options": {"1": "Yes", "2": "No"}, "selected": 1, "confirmation": True,
+        "command_permission": True, "fingerprint": "f" * 64})
+    run(Engine(ctx, sources([perm])).tick())
+    assert get_item(ctx.db, "qna:cccccccccccc") is None
+
+def test_pages_become_items(tmp_path):
+    ctx = make_ctx(tmp_path)
+    run(Engine(ctx, sources([], state_changed=True)).tick())
+    assert get_item(ctx.db, "page:43d7c292c192d038f8dc63e7bc0d86d9")["kind"] == "notice"
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["options"][1]["label"] == "follow unstable"
+    assert get_item(ctx.db, "page:" + "f6ada6777b195f3ed973acc30ef07cbe") is None
+
+def test_merge_keeps_gateway_fields():
+    stored = {"id": "qna:2b3b5c56de32", "since": "2026-11-07T22:08:10.000Z", "state": "uncertain", "reason": {"code": "uncertain"},
+              "answer": {"answer_id": "x"}, "notified": None, "ask": "old", "blocking": {"value": True, "how": "modal", "blocks": None},
+              "marks": {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": True, "returned": False}}
+    shaped = {**stored, "since": "2026-11-07T23:00:00.000Z", "state": "open", "reason": None, "answer": None, "ask": "new",
+              "marks": {**stored["marks"], "needs_pane": "Labels differ: answer in the pane", "rereading": False}}
+    m = merge(stored, shaped)
+    assert (m["ask"], m["since"], m["state"], m["answer"], m["marks"]["rereading"], m["marks"]["needs_pane"]) == (
+        "new", "2026-11-07T22:08:10.000Z", "uncertain", {"answer_id": "x"}, True, "Labels differ: answer in the pane")
+
+def test_merge_keeps_needs_pane_while_the_label_refusal_stands():
+    refused = {"state": "refused", "code": "label_mismatch", "text": "Labels differ: answer in the pane", "at": "2026-11-07T22:20:15.000Z"}
+    stored = {"id": "qna:2b3b5c56de32", "since": "2026-11-07T22:08:10.000Z", "state": "refused", "reason": None,
+              "answer": {"answer_id": "x", "receipt": refused}, "notified": None, "ask": "q", "fingerprint": "f" * 64,
+              "native": {"router_id": "2b3b5c56de32"}, "blocking": {"value": True, "how": "modal", "blocks": None},
+              "marks": {"needs_pane": "Labels differ: answer in the pane", "still_open": False, "reread_at": None,
+                        "rereading": False, "returned": False}}
+    shaped = {**stored, "marks": {**stored["marks"], "needs_pane": None}}
+    assert merge(stored, shaped)["marks"]["needs_pane"] == "Labels differ: answer in the pane"
+    assert merge(stored, {**shaped, "fingerprint": "e" * 64})["marks"]["needs_pane"] is None
+
+def test_chat_since_follows_the_newest_agent_message_and_a_tick_keeps_parked(tmp_path):
+    ctx = make_ctx(tmp_path)
+    d = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3", identity={"session": "c3d4e5f6-1794010000"},
+                   context="Which constraints matter to you?", state="active", thread=None, created=T0 - 3600, request="r1")
+    def done(event, sent_at):
+        return Turn(event=event, discussion=d.id, body="Append speed.", state="done", created=sent_at - 10, result="Done.",
+                    wait=None, wait_at=None, sent_at=sent_at, hold=None, request=None)
+    one, two = done("1435990000000000000", T0 - 3000), done("1435990000000000001", T0 - 60)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], discussions=([d], [one]), stewards={}))
+    run(engine.tick())
+    assert get_item(ctx.db, "chat:c3d4e5f6-1794010000")["since"] == ts(T0 - 3000)
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[], discussions=([d], [one, two]), stewards={})
+    run(engine.tick())
+    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
+    assert chat["since"] == ts(T0 - 60)
+    put_item(ctx.db, {**chat, "state": "done_for_now", "stream": None, "chat": {**chat["chat"], "parked": True}}, T0 + 6, ctx.tag_key)
+    engine.sources = FakeSources(now=T0 + 10, router_rows=[], discussions=([d], [one, two]), stewards={})
+    run(engine.tick())
+    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
+    assert (chat["state"], chat["chat"]["parked"]) == ("done_for_now", True)
+
+def test_a_tick_after_17_00z_keeps_the_steward_deadline(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[]))
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["deadline"] == "2026-11-08T17:00:00.000Z"
+    engine.sources = FakeSources(now=1794157260.0, router_rows=[])      # 2026-11-08T17:01:00Z
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["deadline"] == "2026-11-08T17:00:00.000Z"
+
+
+# What follows goes beyond the brief's eight: the rulings carried to this task and the rest of what it decides.
+
+RAW = json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"]
+LABELS_DIFFER = "Labels differ: answer in the pane"
+NIX = "5e6f7a8b-1794003600"  # conductor-nix-steward's session
+ARES = "0a1b2c3d-1794000000"  # ares-pipeline's
+LINE = "Q nix-4: pin nixpkgs to 24.11: A pin, B follow unstable?"
+RESPONSE = "A pins nixpkgs to 24.11; B follows unstable. My recommendation: A.\n\n" + LINE
+HELD = {"outcome": "held", "reason": "Transcript changed while reading current context", "pending_questions": []}
+
+def view(mtime_ns, **changes):
+    """A view of state.json holding the fixture's pass, with `changes` made to it."""
+    return StateView(mtime_ns, parse_pass({**RAW, **changes}, "America/Los_Angeles"), {}, {})
+
+def without_steward_page():
+    return {"questions": [q for q in RAW["questions"] if q["where"] != "local/conductor-nix-steward"]}
+
+def calls(fake, name):
+    return [call for call in fake.calls if call[0] == name]
+
+def events(caplog):
+    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+
+# Router cards.
+
+def test_a_transcript_is_read_once_a_fingerprint_and_a_held_read_again_a_minute_on(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**router_row())], sessions=SESSIONS,
+                                     stewards={}, question=HELD))
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert item["marks"]["needs_pane"] == LABELS_DIFFER and not any(o["enabled"] for o in item["options"])
+    held = engine.sources
+    held.now = T0 + 59
+    run(engine.tick())
+    assert len(calls(held, "question")) == 1
+    engine.sources = good = FakeSources(now=T0 + 60, router_rows=[RouterRow(**router_row())], sessions=SESSIONS,
+                                        stewards={}, question=TRANSCRIPT)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert item["marks"]["needs_pane"] is None and [o["label"] for o in item["options"]] == ["Strict", "Permissive"]
+    good.now = T0 + 600
+    run(engine.tick())
+    assert len(calls(good, "question")) == 1
+    good.router_rows = [RouterRow(**router_row(fingerprint="a" * 64))]
+    run(engine.tick())
+    assert len(calls(good, "question")) == 2
+
+def test_a_read_that_answered_is_kept_whatever_it_said(tmp_path):
+    ctx = make_ctx(tmp_path)
+    done = {**TRANSCRIPT, "outcome": "completed", "pending_questions": []}
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**router_row())], sessions=SESSIONS,
+                                     stewards={}, question=done))
+    run(engine.tick())
+    engine.sources.now = T0 + 3600
+    run(engine.tick())
+    assert len(calls(engine.sources, "question")) == 1
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["marks"]["needs_pane"] == LABELS_DIFFER
+
+def test_pi_and_codex_cards_read_no_transcript(tmp_path):
+    ctx = make_ctx(tmp_path)
+    pi = router_row(snapshot={**router_row()["snapshot"], "tool": "pi"})
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**pi)], sessions=SESSIONS, stewards={},
+                                     question=TRANSCRIPT))
+    run(engine.tick())
+    assert calls(engine.sources, "question") == [] and get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+
+def test_a_review_step_is_joined_as_a_review(tmp_path):
+    ctx = make_ctx(tmp_path)
+    review = router_row(snapshot={"body": "Review your answers\n\n1. Submit answers\n2. Cancel",
+                                  "question": "Review your answers", "options": {"1": "Submit answers", "2": "Cancel"},
+                                  "selected": 1, "fingerprint": "c" * 64})
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**review)], sessions=SESSIONS, stewards={},
+                                question=FORM)).tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["source"], item["form"], item["marks"]["needs_pane"]) == (
+        "review", {"step": 3, "steps": 3, "review": True}, None)
+
+def test_a_body_that_moves_under_one_fingerprint_changes_nothing(tmp_path):
+    ctx = make_ctx(tmp_path)
+    body = " Bash command\n\n   ls\n\n Do you want to proceed?"
+    perm = router_row(created=PASS.completed_at - 60, snapshot={"body": body, "question": "Do you want to proceed?",
+        "options": {"1": "Yes", "2": "No"}, "selected": 1, "confirmation": True, "command_permission": True,
+        "fingerprint": "f" * 64})
+    engine = Engine(ctx, sources([perm]))
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["command"]["text"], item["marks"]["needs_pane"], item["risk"]["level"]) == (" Bash command\n\n   ls",
+                                                                                            ANSWER_IN_PANE, "risky")
+    seq = head_seq(ctx.db)
+    counting = {**perm, "snapshot": {**perm["snapshot"], "body": " Bash command\n\n   ls\n\n Esc to cancel 9s\n\n"
+                                                                 " Do you want to proceed?"}}
+    engine.sources = sources([counting])
+    run(engine.tick())
+    assert head_seq(ctx.db) == seq
+    changed = {**counting, "fingerprint": "e" * 64, "snapshot": {**counting["snapshot"], "fingerprint": "e" * 64}}
+    engine.sources = sources([changed])
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["command"]["text"] == " Bash command\n\n   ls\n\n Esc to cancel 9s"
+
+def test_a_permission_dialog_is_asked_once_a_pass_completed_after_it(tmp_path):
+    ctx = make_ctx(tmp_path)
+    snapshot = {"body": "Bash command\n\nls\n\nDo you want to proceed?", "question": "Do you want to proceed?",
+                "options": {"1": "Yes", "2": "No"}, "selected": 1, "command_permission": True, "fingerprint": "f" * 64}
+    before = router_row(created=PASS.completed_at - 1, snapshot=snapshot)
+    same = router_row(id="eeeeeeeeeeee", created=PASS.completed_at, snapshot=snapshot)
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**before)], stewards={})).tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32") is None  # no pass at all yet
+    run(Engine(ctx, sources([before, same])).tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open" and get_item(ctx.db, "qna:eeeeeeeeeeee") is None
+
+def test_a_publishing_card_is_registered_and_its_status_followed(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, sources([router_row(status="publishing")]))
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["native"]["router_status"] == "publishing"
+    engine.sources = sources([router_row()])
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["native"]["router_status"] == "pending"
+
+def test_a_policy_answer_to_a_card_already_registered_is_left_to_withdrawal(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, sources([router_row()]))
+    run(engine.tick())
+    engine.sources = sources([router_row(status="recorded", reply="policy:claude-command-approval:2b3b5c56de32")])
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+
+def test_a_row_no_shaper_can_read_is_logged_and_passed_over(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    broken = router_row(id="dddddddddddd", snapshot={"body": "x", "question": None, "fingerprint": "d" * 64})
+    report = run(Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**broken), RouterRow(**router_row())],
+                                         sessions=SESSIONS, stewards={}, question=TRANSCRIPT)).tick())
+    assert report.created == 1 and get_item(ctx.db, "qna:2b3b5c56de32") is not None
+    assert [{k: v for k, v in e.items() if k != "at"} for e in events(caplog) if e["event"] == "shape.failed"] == [
+        {"event": "shape.failed", "row": "dddddddddddd", "error": "keyerror"}]
+
+# Forms (§4.3 row 12).
+
+FORM = {"outcome": "pending", "complete": False, "content": "", "body": "", "pending_questions": [
+    {"tool_use_id": "toolu_01FormFormFormFormFormFo", "message_id": "m:msg_02", "questions": [
+        {"question": "Which policy should be used for this evaluation?", "header": "Policy", "multiSelect": False,
+         "options": [{"label": "Strict (Recommended)", "description": "Reject skipped lanes."},
+                     {"label": "Permissive", "description": "Report skipped lanes."}]},
+        {"question": "Which lanes should run first?", "header": "Lanes", "multiSelect": False,
+         "options": [{"label": "Fast", "description": None}, {"label": "Slow", "description": None}]}]}]}
+TAB2 = router_row(id="2b3b5c56de33", created=1794089320.0, snapshot={
+    "body": "Which lanes should run first?\n\n1. Fast\n2. Slow\n3. Type something.\n4. Chat about this",
+    "question": "Which lanes should run first?",
+    "options": {"1": "Fast", "2": "Slow", "3": "Type something.", "4": "Chat about this"}, "selected": 1,
+    "fingerprint": "b" * 64})
+REVIEW = router_row(id="2b3b5c56de34", created=1794089350.0, snapshot={
+    "body": "Review your answers\n\n1. Submit answers\n2. Cancel", "question": "Review your answers",
+    "options": {"1": "Submit answers", "2": "Cancel"}, "selected": 1, "fingerprint": "c" * 64})
+
+def form_sources(rows, now=T0):
+    return FakeSources(now=now, router_rows=[RouterRow(**r) for r in rows], sessions=SESSIONS, stewards={},
+                       question=FORM)
+
+def test_a_forms_tabs_are_one_item_at_the_step_of_its_newest_row(tmp_path):
+    ctx = make_ctx(tmp_path)
+    heard = []
+    engine = Engine(ctx, form_sources([router_row()]))
+    engine.listeners.append(lambda item_id, winner: heard.append((item_id, winner)))
+    run(engine.tick())
+    first = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (first["form"], first["native"]["question_index"]) == ({"step": 1, "steps": 3, "review": False}, 0)
+    put_item(ctx.db, {**first, "state": "sending", "stream": None}, T0 + 1, ctx.tag_key)
+    answered = router_row(status="recorded", reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10")
+    engine.sources = form_sources([answered, TAB2], T0 + 5)
+    report = run(engine.tick())
+    step = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert get_item(ctx.db, "qna:2b3b5c56de33") is None and report.updated == 1
+    assert (step["state"], step["stream"], step["since"], step["form"], step["native"]["router_id"],
+            [o["label"] for o in step["options"]]) == ("open", "blocking", first["since"],
+                                                       {"step": 2, "steps": 3, "review": False}, "2b3b5c56de33",
+                                                       ["Fast", "Slow"])
+    assert heard == [("qna:2b3b5c56de32", None)]
+    seq = head_seq(ctx.db)
+    run(engine.tick())  # the current step again, unchanged
+    assert head_seq(ctx.db) == seq and calls(engine.sources, "snapshot")[-1][2] == ("2b3b5c56de32", "2b3b5c56de33")
+    engine.sources = form_sources([answered, TAB2, REVIEW], T0 + 10)
+    run(engine.tick())
+    review = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (review["source"], review["form"], review["native"]["router_id"]) == (
+        "review", {"step": 3, "steps": 3, "review": True}, "2b3b5c56de34")
+    assert heard == [("qna:2b3b5c56de32", None)]  # it was open, so it left nothing
+
+def test_a_tab_asked_again_is_its_own_item(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, form_sources([router_row(), TAB2]))
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["form"]["step"] == 2
+    seq = head_seq(ctx.db)
+    run(engine.tick())  # the first tab, still pending, is a step the form has passed: it shapes nothing
+    assert head_seq(ctx.db) == seq
+    again = router_row(id="2b3b5c56de35", created=1794089400.0, fingerprint="d" * 64)
+    engine.sources = form_sources([router_row(status="resolved_elsewhere"), TAB2, again], T0 + 5)
+    run(engine.tick())
+    own = get_item(ctx.db, "qna:2b3b5c56de35")
+    assert (own["form"]["step"], get_item(ctx.db, "qna:2b3b5c56de32")["native"]["router_id"]) == (1, "2b3b5c56de33")
+    tab2_again = router_row(id="2b3b5c56de36", created=1794089430.0,
+                            snapshot={**TAB2["snapshot"], "fingerprint": "6" * 64})
+    engine.sources = form_sources([router_row(status="resolved_elsewhere"), TAB2, again, tab2_again], T0 + 10)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de36") is None
+    assert get_item(ctx.db, "qna:2b3b5c56de35")["native"]["router_id"] == "2b3b5c56de36"
+
+def test_a_tab_asked_again_at_the_forms_own_step_is_its_own_item(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, form_sources([router_row(), TAB2]))
+    run(engine.tick())
+    tab2_again = router_row(id="2b3b5c56de36", created=1794089430.0,
+                            snapshot={**TAB2["snapshot"], "fingerprint": "6" * 64})
+    engine.sources = form_sources([router_row(status="resolved_elsewhere"), {**TAB2, "status": "resolved_elsewhere"},
+                                   tab2_again], T0 + 5)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de36")["form"]["step"] == 2
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["native"]["router_id"] == "2b3b5c56de33"
+
+def test_a_row_of_another_session_is_never_a_tab_of_the_form(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, form_sources([router_row()]))
+    run(engine.tick())
+    stranger = {**TAB2, "identity": {**TAB2["identity"], "session": "ffffffff-1794000000"}}
+    engine.sources = form_sources([router_row(status="recorded", reply="1"), stranger], T0 + 5)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de33")["form"]["step"] == 2
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["native"]["router_id"] == "2b3b5c56de32"
+
+def test_a_multi_select_tab_keeps_its_place_in_its_form(tmp_path):
+    ctx = make_ctx(tmp_path)
+    call = FORM["pending_questions"][0]
+    multi = {**FORM, "pending_questions": [{**call, "questions": [call["questions"][0],
+                                                                 {**call["questions"][1], "multiSelect": True}]}]}
+    engine = Engine(ctx, form_sources([router_row()]))
+    run(engine.tick())
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[RouterRow(**router_row(status="recorded", reply="1")),
+                                                          RouterRow(**TAB2)], sessions=SESSIONS, stewards={},
+                                 question=multi)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["kind"], item["form"]["step"], item["marks"]["needs_pane"]) == ("poll", 2, ANSWER_IN_PANE)
+
+# Steward questions (§4.3 row 11, §12.4 B).
+
+def test_a_steward_question_takes_its_detail_from_the_last_response(tmp_path):
+    ctx = make_ctx(tmp_path)
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1),
+                                last_responses={NIX: RESPONSE})).tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert (item["context"], item["context_format"], item["options"][0]["recommended"], item["asker"]["session_id"],
+            item["native"]["dedupe_key"][:32]) == ("A pins nixpkgs to 24.11; B follows unstable. My recommendation: A.",
+                                                   "markdown", True, NIX, "f6ada6777b195f3ed973acc30ef07cbe")
+
+def test_a_steward_question_keeps_its_line_once_the_line_is_out_of_view(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1),
+                                     last_responses={NIX: RESPONSE}))
+    run(engine.tick())
+    shown = get_item(ctx.db, "stq:nix-steward:nix-4")
+    later = FakeSources(now=T0 + 600, router_rows=[], sessions=SESSIONS, state=view(2, **without_steward_page()),
+                        last_responses={NIX: "nix-6 opened.\n\nQ nix-6: drop the overlay: A drop, B keep?"})
+    engine.sources = later
+    run(engine.tick())
+    assert calls(later, "last_response") == [("last_response", NIX)]
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["rev"] == shown["rev"]
+    run(Engine(ctx, later).tick())  # after a restart, from the stored item alone
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["rev"] == shown["rev"]
+
+def test_a_steward_question_from_its_row_alone_takes_its_line_when_the_line_shows(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS))
+    run(engine.tick())
+    alone = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert (alone["options"], alone["ask"], alone["escapes"]["more"]["enabled"]) == ([], "pin nixpkgs to 24.11", True)
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[], sessions=SESSIONS, state=view(1, **without_steward_page()),
+                                 last_responses={NIX: RESPONSE})
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert ([o["label"] for o in item["options"]], item["since"], item["native"]["dedupe_key"]) == (
+        ["pin", "follow unstable"], alone["since"], None)
+
+def test_a_quiet_steward_costs_no_call_a_tick(tmp_path):
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1), last_responses={NIX: RESPONSE})
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    run(engine.tick())
+    assert len(calls(fake, "last_response")) == 1
+    fake.state = view(2)  # a new pass
+    run(engine.tick())
+    files = fake.stewards["nix-steward"]
+    fake.stewards = {"nix-steward": dataclasses.replace(files, status_mtime=files.status_mtime + 60)}  # a turn ended
+    run(engine.tick())
+    assert len(calls(fake, "last_response")) == 3
+
+def test_a_q_line_paged_with_no_john_row_is_the_stewards_question(tmp_path):
+    ctx = make_ctx(tmp_path)
+    files = FakeSources(now=T0).stewards["nix-steward"]
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1),
+                                stewards={"nix-steward": dataclasses.replace(files, ledger=None)})).tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert ([o["label"] for o in item["options"]], item["deadline"]) == (["pin", "follow unstable"], None)
+
+def test_a_q_line_in_another_pane_is_that_panes_question_and_a_steward_unread_gives_nothing(tmp_path):
+    ctx = make_ctx(tmp_path)
+    elsewhere = {"question": LINE, "status": "waiting", "where": "local/ares-pipeline"}
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS, stewards={}, state_changed=True,
+                                state=view(1, questions=[*RAW["questions"], elsewhere]))).tick())
+    ids = [item["id"] for item in open_items(ctx.db)]
+    assert not any(i.startswith("stq:") for i in ids) and "page:f6ada6777b195f3ed973acc30ef07cbe" not in ids
+    (paged,) = [item for item in open_items(ctx.db) if item["native"]["location"] == "local/ares-pipeline"
+                and item["kind"] == "poll"]
+    assert paged["ask"] == LINE and paged["source"] == "menu"
+
+def test_a_steward_question_the_shaper_refuses_is_logged_and_the_rest_go_on(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    files = FakeSources(now=T0).stewards["nix-steward"]
+    odd = dataclasses.replace(files.ledger.questions[0], q="Nix-9")
+    ledger = dataclasses.replace(files.ledger, questions=(odd, *files.ledger.questions))
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS,
+                                stewards={"nix-steward": dataclasses.replace(files, ledger=ledger)})).tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4") is not None
+    assert [(e["event"], e["error"]) for e in events(caplog) if e["event"] == "shape.failed"] == [
+        ("shape.failed", "valueerror")]
+
+# Pages (§8.2).
+
+def test_pages_are_read_from_a_new_pass_only_and_one_in_a_discussion_is_its_chats(tmp_path):
+    ctx = make_ctx(tmp_path)
+    bound = {"question": "Which of the two archive layouts should I keep?", "status": "waiting",
+             "where": "local/ingest-worker-3", "discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}
+    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, stewards={},
+                       state=view(1, questions=[*RAW["questions"], bound]))
+    run(Engine(ctx, fake).tick())
+    assert [item["id"] for item in open_items(ctx.db)] == []
+    fake.state_changed = True
+    run(Engine(ctx, fake).tick())
+    locations = {item["native"]["location"] for item in open_items(ctx.db)}
+    assert "local/ingest-worker-3" not in locations and len(locations) == 4
+
+# Chats (§7).
+
+def chat_parts(state="active", created=T0 - 3600, turns=()):
+    d = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ingest-worker-3",
+                   identity={"session": "c3d4e5f6-1794010000"}, context="Which constraints matter to you?",
+                   state=state, thread=None, created=created, request="r1")
+    return [d], list(turns)
+
+def turn(event, created, state="done", **changes):
+    fields = dict(event=event, discussion="9a8b7c6d5e4f3a2b1c0d9e8f", body="Append speed.", state=state,
+                  created=created, result="Done." if state == "done" else None, wait=None, wait_at=None,
+                  sent_at=created + 10 if state == "done" else None, hold=None, request=None)
+    return Turn(**{**fields, **changes})
+
+@pytest.mark.parametrize("parts,made", [
+    (chat_parts(created=T0 - 31 * 86400), False),
+    (chat_parts(created=T0 - 31 * 86400, turns=[turn("1435990000000000000", T0 - 86400)]), True),
+    (chat_parts(state="settled"), False),
+    (chat_parts(state="new"), True),
+])
+def test_a_chat_is_made_for_a_session_with_a_discussion_open_in_the_last_30_days(tmp_path, parts, made):
+    ctx = make_ctx(tmp_path)
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[], discussions=parts, stewards={})).tick())
+    assert (get_item(ctx.db, "chat:c3d4e5f6-1794010000") is not None) is made
+
+def test_a_positron_chats_messages_are_kept_whole_and_announced_withheld(tmp_path):
+    ctx = make_ctx(tmp_path)
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[], stewards={},
+                                discussions=chat_parts(turns=[turn("1435990000000000000", T0 - 3000)]))).tick())
+    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
+    messages, _ = get_messages(ctx.db, chat["id"], None, 10)
+    assert chat["positron"] and [m["text"] for m in reversed(messages)] == [
+        "Which constraints matter to you?", "Append speed.", "Done."]
+    sent = [e["data"] for e in events_after(ctx.db, 0, 100) if e["type"] == "message"]
+    assert len(sent) == 3 and all(m["withheld"] and m["text"] is None for m in sent)
+
+def test_a_chat_is_shaped_again_only_when_what_it_reads_moves(tmp_path, monkeypatch):
+    shaped = []
+    real = engine_module.shape_discussion_chat
+    monkeypatch.setattr(engine_module, "shape_discussion_chat", lambda *a, **k: shaped.append(a[0]) or real(*a, **k))
+    ctx = make_ctx(tmp_path)
+    session = dataclasses.replace(SESSIONS[ARES], id="c3d4e5f6-1794010000")
+    fake = FakeSources(now=T0, router_rows=[], stewards={}, sessions={session.id: session},
+                       discussions=chat_parts(turns=[turn("1435990000000000000", T0 - 3000)]))
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    fake.now = T0 + 5
+    fake.sessions = {session.id: dataclasses.replace(session, last_activity_at=T0, viewer_activity=(T0,))}
+    run(engine.tick())
+    assert len(shaped) == 1
+    fake.discussions = chat_parts(turns=[turn("1435990000000000000", T0 - 3000), turn("app:x", T0, state="received")])
+    run(engine.tick())
+    fake.now = T0 + 130
+    run(engine.tick())  # a received turn's line counts its age
+    assert len(shaped) == 3
+    delivery = [m for m in get_messages(ctx.db, "chat:c3d4e5f6-1794010000", None, 10)[0] if m["from"] == "john"][0]
+    assert delivery["delivery"]["state"] == "not_picked_up"
+
+# Missed menus (§4.3 row 19).
+
+def test_a_missed_menu_is_registered_once_and_again_after_it_closed(tmp_path):
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[], stewards={}, sessions={ARES: SESSIONS[ARES]},
+                       hosts={"hera": HostState(True, 0.0, T0)},
+                       panes={ARES: "\x1b[1m❯ 1. Strict\x1b[0m\n  2. Permissive"})
+    engine = Engine(ctx, fake)
+    for now in (T0, T0 + 179):
+        fake.now = now
+        run(engine.tick())
+    assert get_item(ctx.db, f"menu:{ARES}") is None
+    fake.now = T0 + 180
+    run(engine.tick())
+    menu = get_item(ctx.db, f"menu:{ARES}")
+    assert (menu["ask"], menu["context"], menu["stream"]) == ("Menu open 3 min, not read by the scanner",
+                                                              "❯ 1. Strict\n  2. Permissive", "blocking")
+    fake.now = T0 + 400
+    run(engine.tick())
+    assert get_item(ctx.db, f"menu:{ARES}")["rev"] == menu["rev"] and len(calls(fake, "pane")) == 1
+    put_item(ctx.db, close(menu, "resolved_elsewhere", "question_gone", T0 + 410, "America/Los_Angeles"), T0 + 410,
+             ctx.tag_key)
+    for now, substate in ((T0 + 420, "idle-at-empty-prompt"), (T0 + 430, "interactive-menu"),
+                          (T0 + 609, "interactive-menu")):
+        fake.now, fake.sessions = now, {ARES: dataclasses.replace(SESSIONS[ARES], substate=substate)}
+        run(engine.tick())
+    assert get_item(ctx.db, f"menu:{ARES}")["state"] == "resolved_elsewhere"
+    fake.now = T0 + 610
+    run(engine.tick())
+    again = get_item(ctx.db, f"menu:{ARES}")
+    assert (again["state"], again["stream"], again["reason"], again["since"]) == (
+        "open", "blocking", None, ts(T0 + 610))
+
+def test_a_menu_marked_read_stays_read(tmp_path):
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[], stewards={}, sessions={ARES: SESSIONS[ARES]},
+                       hosts={"hera": HostState(True, 0.0, T0)})
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    fake.now = T0 + 200
+    run(engine.tick())
+    read, _ = mark_read(get_item(ctx.db, f"menu:{ARES}"), T0 + 201, "America/Los_Angeles", noise=False)
+    put_item(ctx.db, read, T0 + 201, ctx.tag_key)
+    fake.now = T0 + 300
+    run(engine.tick())
+    assert get_item(ctx.db, f"menu:{ARES}")["state"] == "marked_read"
+
+@pytest.mark.parametrize("hosts,rows", [({}, []), ({"hera": HostState(False, T0, T0 - 600)}, []),
+                                        ({"hera": HostState(True, 0.0, T0)}, [router_row()])])
+def test_no_menu_is_missed_on_a_host_not_listed_or_in_a_session_with_an_item(tmp_path, hosts, rows):
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[RouterRow(**r) for r in rows], stewards={}, sessions={ARES: SESSIONS[ARES]},
+                       hosts=hosts, question=TRANSCRIPT)
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    fake.now = T0 + 600
+    run(engine.tick())
+    assert get_item(ctx.db, f"menu:{ARES}") is None
+
+# The first start, the store check, the loop and the context.
+
+def test_the_first_start_lasts_until_every_store_has_been_read(tmp_path):
+    ctx = make_ctx(tmp_path)
+    policy = router_row(id="bbbbbbbbbbbb", status="recorded", reply="policy:claude-command-approval:bbbbbbbbbbbb")
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=None, stewards={}, state=view(1)))
+    run(engine.tick())
+    assert meta_get(ctx.db, "first_start_done") is None
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[RouterRow(**policy)], discussions=None, stewards={},
+                                 state=view(1))
+    run(engine.tick())
+    assert meta_get(ctx.db, "first_start_done") is None and get_item(ctx.db, "qna:bbbbbbbbbbbb") is None
+    engine.sources = FakeSources(now=T0 + 10, router_rows=[RouterRow(**policy)], stewards={}, state=view(1))
+    run(engine.tick())
+    assert meta_get(ctx.db, "first_start_done") == "1" and get_item(ctx.db, "qna:bbbbbbbbbbbb") is None
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:bbbbbbbbbbbb")["state"] == "policy"
+
+def test_each_tick_checks_the_stores_once_and_a_failed_check_loses_no_tick(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    checked = []
+    class Guard:
+        async def check_stores(self, now):
+            checked.append(now)
+            if len(checked) == 2:
+                raise OSError("git")
+            return []
+    ctx.copy = Guard()
+    engine = Engine(ctx, sources([router_row()]))
+    run(engine.tick())
+    run(engine.tick())
+    assert checked == [CTX_NOW, CTX_NOW] and get_item(ctx.db, "qna:2b3b5c56de32") is not None
+    assert [e["error"] for e in events(caplog) if e["event"] == "engine.check_failed"] == ["oserror"]
+
+def test_run_ticks_until_stopped_and_a_failed_tick_is_not_the_last(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    monkeypatch.setattr(engine_module, "TICK_S", 0.01)
+    ctx = make_ctx(tmp_path)
+    class Flaky(FakeSources):
+        taken = 0
+        async def snapshot(self, now, router_ids=()):
+            self.taken += 1
+            if self.taken == 1:
+                raise RuntimeError("once")
+            if self.taken == 3:
+                self.stop.set()
+            return await FakeSources.snapshot(self, now, router_ids)
+    async def go():
+        fake = Flaky(now=T0, router_rows=[RouterRow(**router_row())], sessions=SESSIONS, stewards={},
+                     question=TRANSCRIPT)
+        fake.stop = asyncio.Event()
+        await asyncio.wait_for(Engine(ctx, fake).run(fake.stop), 5)
+        return fake
+    fake = run(go())
+    assert (fake.taken, len(calls(fake, "snapshot"))) == (3, 2) and get_item(ctx.db, "qna:2b3b5c56de32") is not None
+    assert [e["error"] for e in events(caplog) if e["event"] == "engine.tick_failed"] == ["runtimeerror"]
+
+def test_make_ctx_closes_its_store_with_the_context(tmp_path):
+    ctx = make_ctx(tmp_path / "made")
+    db = ctx.db
+    assert ctx.engine is None and ctx.catalog is None and ctx.clock.now() == CTX_NOW
+    del ctx
+    gc.collect()
+    with pytest.raises(sqlite3.ProgrammingError):
+        db.execute("SELECT 1")
+
+# merge.
+
+def test_merge_follows_the_state_and_keeps_parked_only_while_done_for_now():
+    stored = {"id": "chat:c3d4e5f6-1794010000", "since": "2026-11-07T22:00:00.000Z", "state": "open", "reason": None,
+              "answer": None, "notified": None, "blocking": {"value": False, "how": None, "blocks": None},
+              "chat": {"parked": True, "turn": "agent"},
+              "marks": {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False,
+                        "returned": True}}
+    shaped = {**stored, "since": "2026-11-07T23:00:00.000Z", "chat": {"parked": False, "turn": "john"},
+              "marks": {**stored["marks"], "returned": False}}
+    m = merge(stored, shaped)
+    assert (m["since"], m["chat"], m["stream"], m["marks"]["returned"]) == (
+        "2026-11-07T23:00:00.000Z", {"parked": False, "turn": "john"}, "rest", True)
+    m = merge({**stored, "state": "done_for_now"}, shaped)
+    assert (m["chat"], m["stream"]) == ({"parked": True, "turn": "john"}, None)
+    assert merge(None, shaped)["stream"] == "rest" and shaped["chat"]["parked"] is False and stored["chat"]["parked"]
+
+# The live sources.
+
+def live(tmp_path, runner):
+    conductor = tmp_path / "conductor"
+    shutil.copytree(FIX / "conductor", conductor)
+    (conductor / "director").mkdir()
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = "{conductor}"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    catalog = Catalog(cfg, FakeClock(T0), run=runner)
+    return cfg, LiveSources(cfg, catalog, Transcripts(cfg, lambda: tmp_path / "router", run=runner), run=runner)
+
+def test_live_sources_read_the_stores_state_json_and_the_stewards(tmp_path):
+    calls_made = []
+    listing = json.loads((FIX / "catalog_list.json").read_text())
+    cfg, src = live(tmp_path, fake_runner({"transcript": TRANSCRIPT, ("list",): listing}, calls_made))
+    director = cfg.conductor_dir / "director"
+    old, named, new = (router_row(id=i, created=c) for i, c in (("000000000001", T0 - 8 * 86400),
+                                                                ("000000000002", T0 - 8 * 86400),
+                                                                ("000000000003", T0 - 100)))
+    make_router_db(director / "discord-qna.sqlite3", [old, named, new])
+    make_discussion_db(director / "direct-threads.sqlite3",
+                       [{"id": "9a8b7c6d5e4f3a2b1c0d9e8f", "location": "local/ingest-worker-3",
+                         "identity": {"session": "c3d4e5f6-1794010000"}, "context": "Which?", "state": "active",
+                         "created": T0 - 3600}], [])
+    shutil.copy(FIX / "state_pass.json", director / "state.json")
+    async def go():
+        await src._catalog.refresh_local()
+        first = await src.snapshot(T0, ["000000000002"])
+        second = await src.snapshot(T0 + 5, ["000000000002"])
+        transcript = await src.question({"session": ARES}, "claude")
+        return first, second, transcript
+    first, second, transcript = run(go())
+    assert [r.id for r in first.router_rows] == ["000000000002", "000000000003"] and first.router_source == "ok"
+    assert [d.id for d in first.discussions[0]] == ["9a8b7c6d5e4f3a2b1c0d9e8f"] and first.discussion_source == "ok"
+    assert (first.state_changed, first.state.pass_result.completed_at, first.state_source) == (
+        True, PASS.completed_at, "ok")
+    assert (second.state_changed, second.state, second.now) == (False, first.state, T0 + 5)
+    assert set(first.stewards) == {"nix-steward"} and ARES in first.sessions and set(first.hosts) == {"hera"}
+    assert transcript == TRANSCRIPT and json.loads(calls_made[-1][1])["identity"]["tool"] == "claude"
+
+def test_live_sources_say_which_store_they_could_not_read(tmp_path, monkeypatch):
+    cfg, src = live(tmp_path, fake_runner({}, []))
+    director = cfg.conductor_dir / "director"
+    nothing = run(src.snapshot(T0))
+    assert (nothing.router_rows, nothing.router_source, nothing.discussions, nothing.discussion_source,
+            nothing.state, nothing.state_changed, nothing.state_source) == (None, "unreadable", None, "unreadable",
+                                                                            None, False, "unreadable")
+    shutil.copy(FIX / "state_pass.json", director / "state.json")
+    good = run(src.snapshot(T0)).state
+    (director / "state.json").write_text('{"last_full_monitor_pass": {')
+    def locked(*args):
+        raise RouterUnavailable("locked")
+    monkeypatch.setattr("agent_inbox.sources.read_rows", locked)
+    stale = run(src.snapshot(T0 + 5))
+    assert (stale.router_rows, stale.router_source, stale.state, stale.state_changed, stale.state_source) == (
+        None, "locked", good, False, "stale")
+
+def test_live_sources_read_a_last_response_by_its_content_version(tmp_path):
+    replies = [{"success": True, "content": RESPONSE, "content_version": "v1"},
+               {"success": True, "unchanged": True, "content_version": "v1"},
+               {"success": True, "content": "Q nix-6: drop the overlay: A drop, B keep?", "content_version": "v2"},
+               {"success": False, "error": "no such session"},
+               {"success": True, "content": "pane"}]
+    seen = []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        seen.append((argv, timeout))
+        reply = replies.pop(0)
+        return RunResult(0 if reply["success"] else 1, reply if reply["success"] else None, 1, "0" * 64, False)
+    cfg, src = live(tmp_path, runner)
+    steward = SESSIONS[NIX]
+    remote = dataclasses.replace(SESSIONS[ARES], host="clio", remote="clio")
+    got = [run(src.last_response(steward)) for _ in range(3)] + [run(src.last_response(remote)), run(src.pane(remote))]
+    assert got == [RESPONSE, RESPONSE, "Q nix-6: drop the overlay: A drop, B keep?", None, "pane"]
+    assert [argv[1:] for argv, _ in seen] == [
+        ["session", "output", "--json", NIX], ["session", "output", "--json", "--if-version", "v1", NIX],
+        ["session", "output", "--json", "--if-version", "v1", NIX],
+        ["remote", "clio", "session", "output", "--json", ARES],
+        ["remote", "clio", "session", "output", "--pane", "--json", ARES]]
+    assert [timeout for _, timeout in seen] == [15, 15, 15, 30, 30]
+
+def test_the_stewards_are_the_conductors_in_production_and_the_fleets_in_development(tmp_path):
+    for env in ("prod", "dev"):
+        (tmp_path / env).mkdir()
+        (tmp_path / env / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = "/c"\n')
+    assert stewards_dir(load_config("prod", state_dir=tmp_path / "prod")) == Path("/c")
+    assert stewards_dir(load_config("dev", state_dir=tmp_path / "dev")) == tmp_path / "dev" / "fleet" / "conductor"

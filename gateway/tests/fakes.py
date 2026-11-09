@@ -1,0 +1,65 @@
+"""Stand-ins for the gateway's live parts, for tests. Each name is added by the task that first needs it and extended,
+never redefined."""
+from collections.abc import Iterable
+from pathlib import Path
+
+from agent_inbox.readers.catalog import HostState, Session
+from agent_inbox.readers.discussions import Discussion, Turn
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.scanstate import StateView
+from agent_inbox.readers.stewards import StewardFiles, StewardReader
+from agent_inbox.readers.transcripts import LAUNCHER_FAILED
+from agent_inbox.sources import Snapshot
+
+FIXTURES = Path(__file__).parent / "fixtures"
+_EMPTY = object()  # a store that was read and holds nothing, as against None, a store that could not be read
+
+
+class FakeSources:
+    """A `Sources` whose snapshot fields, transcript, last responses and panes the test sets directly. Each snapshot is
+    made of the fields as they stand when it is taken, `now` included, whatever time the engine asks at; the router ids
+    asked for are recorded but read nothing. The router's store and the discussion store hold nothing unless they are
+    given, and None for either is a store that could not be read. Its `stewards` are the fixture conductor's, as Task
+    16's reader reads them, unless `stewards=` is given; `question` is what every transcript read gives, the launcher's
+    failure when it is not given; `last_responses` and `panes` map a session id to its text, a session not named having
+    none. Every call is appended to `calls`, as its name and arguments."""
+
+    def __init__(self, *, now: float, router_rows: list[RouterRow] | None = _EMPTY, router_source: str = "ok",
+                 discussions: tuple[list[Discussion], list[Turn]] | None = _EMPTY, state: StateView | None = None,
+                 state_changed: bool = False, stewards: dict[str, StewardFiles] | None = None,
+                 sessions: dict[str, Session] | None = None, hosts: dict[str, HostState] | None = None,
+                 discussion_source: str = "ok", state_source: str = "ok", question: dict | None = None,
+                 last_responses: dict[str, str] | None = None, panes: dict[str, str] | None = None) -> None:
+        self.now = now
+        self.router_rows = [] if router_rows is _EMPTY else router_rows
+        self.router_source = router_source
+        self.discussions = ([], []) if discussions is _EMPTY else discussions
+        self.state = state
+        self.state_changed = state_changed
+        self.stewards = StewardReader(FIXTURES / "conductor").scan() if stewards is None else stewards
+        self.sessions = {} if sessions is None else sessions
+        self.hosts = {} if hosts is None else hosts
+        self.discussion_source = discussion_source
+        self.state_source = state_source
+        self.transcript = dict(LAUNCHER_FAILED) if question is None else question
+        self.last_responses = {} if last_responses is None else last_responses
+        self.panes = {} if panes is None else panes
+        self.calls: list[tuple] = []
+
+    async def snapshot(self, now: float, router_ids: Iterable[str] = ()) -> Snapshot:
+        self.calls.append(("snapshot", now, tuple(router_ids)))
+        return Snapshot(self.now, self.router_rows, self.router_source, self.discussions, self.state,
+                        self.state_changed, self.stewards, self.sessions, self.hosts, self.discussion_source,
+                        self.state_source)
+
+    async def question(self, identity: dict, tool: str | None) -> dict:
+        self.calls.append(("question", identity, tool))
+        return self.transcript
+
+    async def last_response(self, session: Session) -> str | None:
+        self.calls.append(("last_response", session.id))
+        return self.last_responses.get(session.id)
+
+    async def pane(self, session: Session) -> str | None:
+        self.calls.append(("pane", session.id))
+        return self.panes.get(session.id)
