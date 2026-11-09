@@ -172,6 +172,21 @@ import AgentInboxFixtures
         #expect(unsynced.orderedIDs.count == 11)
     }
 
+    /// The lines the stream screen shows beside the model's (Task 32; appendix A): an unreachable host's row, `1 item` when it
+    /// gathers one and without `since …` when the snapshot gives no time, what follows a row's title, what VoiceOver reads
+    /// after a row's label, and an answer under `Not sent ({n}) · Review`.
+    @Test func theScreensLinesForGroupsRowsAndTheReview() {
+        #expect(Lines.unreachableSince("clio", since: "13:02", items: 9) == "clio unreachable since 13:02 · 9 items")
+        #expect(Lines.unreachableSince("clio", since: "13:02", items: 1) == "clio unreachable since 13:02 · 1 item")
+        #expect(Lines.unreachableSince("clio", since: nil, items: 2) == "clio unreachable · 2 items")
+        #expect(Lines.rowHost("andoria-08") == "· andoria-08")
+        #expect(Lines.rowState(dimmed: nil, unopened: false) == nil)
+        #expect(Lines.rowState(dimmed: nil, unopened: true) == "unopened")
+        #expect(Lines.rowState(dimmed: "waiting on agent", unopened: true) == "waiting on agent, unopened")
+        #expect(Lines.rowState(dimmed: "Changed in the pane: re-reading", unopened: false) == "Changed in the pane: re-reading")
+        #expect(Lines.notSentAnswer(key: "A", givenAt: "14:02") == "Answer A, given 14:02 offline")
+    }
+
     // MARK: Filters
 
     @Test func eachPartOfAFilterNarrows() {

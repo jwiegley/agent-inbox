@@ -1,0 +1,35 @@
+import XCTest
+
+@MainActor
+final class StreamUITests: XCTestCase {
+    // XCTest's `setUp()` is nonisolated, so the class's `@MainActor` does not reach its override, which sets `app`. XCTest
+    // calls `setUp()` and each test on the main thread, which `MainActor.assumeIsolated` checks.
+    nonisolated(unsafe) var app: XCUIApplication!
+    override func setUp() {
+        app = MainActor.assumeIsolated {
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            return app
+        }
+    }
+    func testRunsHeadersFreshnessAndRows() {
+        XCTAssertTrue(app.staticTexts["Inbox 11 · 2 on clio"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists && app.staticTexts["THE REST 4"].exists)
+        XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · clio unreachable 1h")
+        XCTAssertTrue(app.cells["row-qna:2b3b5c56de32"].label.hasPrefix("Poll, blocking, ares-pipeline, on hera, 11 minutes ago."))
+    }
+    func testMenusOfferWhatSwipesOffer() {
+        app.cells["row-qna:2b3b5c56de32"].press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForExistence(timeout: 5))
+        app.tap()
+        app.cells["row-qna:4a5b6c7d8e9f"].press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Answer'")).firstMatch.exists)
+    }
+    func testFilterBarNamesWhatItHides() {
+        app.buttons["more-menu"].tap(); app.buttons["Filter"].tap()
+        app.buttons["host-andoria-08"].tap(); app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].waitForExistence(timeout: 5))
+        app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].tap()
+        XCTAssertTrue(app.cells["row-qna:2b3b5c56de32"].waitForExistence(timeout: 5))
+    }
+}

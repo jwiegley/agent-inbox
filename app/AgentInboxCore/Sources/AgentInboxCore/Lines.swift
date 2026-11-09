@@ -86,6 +86,61 @@ public enum Lines {
         "Filtered: \(what) · \(hidden) hidden (\(blocking) blocking) · Clear"
     }
 
+    /// An unreachable host's row at the end of its run (§5.1, appendix A): `clio unreachable since 13:02 · 9 items`, and
+    /// `· 1 item`. `since` is the `{time}` of C11.0, from `hm`, of the host's `since`, or `nil` when the snapshot gives none,
+    /// which leaves `since …` out and still names the host. `n` is the number of the run's items the row gathers.
+    public static func unreachableSince(_ host: String, since: String?, items n: Int) -> String {
+        let items = n == 1 ? "1 item" : "\(n) items"
+        guard let since else { return "\(host) unreachable · \(items)" }
+        return "\(host) unreachable since \(since) · \(items)"
+    }
+
+    /// What follows a row's title (§5.2): `· hera`, the asker's host as the gateway sent it.
+    public static func rowHost(_ host: String) -> String {
+        "· \(host)"
+    }
+
+    /// What VoiceOver reads after a row's label (§5.2, §15): why the row is dimmed, as `RowPresentation.dimmed` words it,
+    /// then `unopened` while John has never opened the item, joined by `, `; `nil` when neither applies.
+    public static func rowState(dimmed: String?, unopened: Bool) -> String? {
+        let parts = [dimmed, unopened ? "unopened" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// An answer waiting under `Not sent ({n}) · Review` (§9.5): `Answer 1, given 14:02 offline`. `givenAt` is the `{time}` of
+    /// C11.0, from `hm`, of the tap.
+    public static func notSentAnswer(key: String, givenAt: String) -> String {
+        "Answer \(key), given \(givenAt) offline"
+    }
+
+    // MARK: The stream screen's controls (§5, §5.4, §5.5, §9.5)
+
+    // The words of the stream screen's buttons, menus and sheets, which appendix A does not list since they are no lines.
+
+    /// ⌕, which opens the history with its search field (§5.4).
+    public static let search = "Search"
+    /// ⏲, which opens the read history (§5.4).
+    public static let history = "History"
+    /// ⋯, the menu of Filter, Conductors, Health and Settings.
+    public static let more = "More"
+    public static let filter = "Filter"
+    public static let conductors = "Conductors"
+    public static let health = "Health"
+    public static let settings = "Settings"
+    /// Closes a sheet.
+    public static let done = "Done"
+    /// The filter sheet's sections and its last switch (§5.5).
+    public static let kind = "Kind"
+    public static let host = "Host"
+    public static let group = "Group"
+    public static let steward = "Steward"
+    public static let topic = "Topic"
+    public static let riskyOnly = "Risky only"
+    /// The sheet `Not sent ({n}) · Review` opens, and what it offers each answer (§9.5).
+    public static let notSent = "Not sent"
+    public static let send = "Send"
+    public static let discard = "Discard"
+
     // MARK: The end of a pass (§5.7, C11.7; appendix A)
 
     // The line is `endOfStream`, then each segment that applies, joined by ` · `. A stream with nothing left ends on

@@ -7,7 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0F5CE0D314ADA572D1A046C6 /* FilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7183E8CFF3AE535F7E39FAD /* FilterSheet.swift */; };
+		10519745DF93A45706C272F8 /* StreamUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E125FB1386782B947070E1 /* StreamUITests.swift */; };
+		105BEB1666ED6D48B0E66CA9 /* StreamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E6402A847B4A8F9C9024DC /* StreamView.swift */; };
 		20A88A0CFDF746CBD45B9AD8 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B48EF01C9F3E39E7CACC598 /* Theme.swift */; };
+		20E4AE9869AD4F4EE1A6217F /* NotSentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37B36D253170DF9DA020E555 /* NotSentSheet.swift */; };
 		29F9801CAEE806433A350CF5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 04E9505D61CD86B7B292BF96 /* Assets.xcassets */; };
 		3DC2882DFA5F5F3710F6C87C /* AgentInboxApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7061A7AEED005A9A4510762 /* AgentInboxApp.swift */; };
 		41B02072E01DE8DEEE4EE3B4 /* PairingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D8682CB7A761CE9D5EACF56 /* PairingUITests.swift */; };
@@ -18,6 +22,7 @@
 		7AE26019CE6683B36869C0E3 /* LaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */; };
 		94574AEEB366456B1B786B52 /* QRScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3BF3D6E89A54500211FA174 /* QRScannerView.swift */; };
 		A0F5816AAE7F6DDA6EA440F0 /* LocalNetworkProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA860F95AE5744C5EF828B76 /* LocalNetworkProbe.swift */; };
+		AB522DD337F74841CE46C418 /* StreamRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150AB9C63772F89C281DD106 /* StreamRowView.swift */; };
 		ABD3D1CCE33B399A5DECA227 /* AgentInboxFixtures in Frameworks */ = {isa = PBXBuildFile; productRef = 78E52709421D7FE840E26CE6 /* AgentInboxFixtures */; };
 		D687FC3E05817F4B68577997 /* TouchObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6683017D2467E6BAAB76EA3 /* TouchObserver.swift */; };
 		D9A5A6917798150B3DDF541B /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8152BACB2B99AAB08089B1ED /* PairingView.swift */; };
@@ -37,6 +42,8 @@
 /* Begin PBXFileReference section */
 		04E9505D61CD86B7B292BF96 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0B8EF7FAFD557B93A9D96C3C /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		150AB9C63772F89C281DD106 /* StreamRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamRowView.swift; sourceTree = "<group>"; };
+		37B36D253170DF9DA020E555 /* NotSentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotSentSheet.swift; sourceTree = "<group>"; };
 		3DA91A7E986976F42E221B14 /* ShakeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetector.swift; sourceTree = "<group>"; };
 		5AD3C93211CE71D9E6E157DA /* AgentInboxUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AgentInboxUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5B48EF01C9F3E39E7CACC598 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
@@ -45,10 +52,13 @@
 		8152BACB2B99AAB08089B1ED /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		851FA656F6C5F321EA61D222 /* AgentInboxCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AgentInboxCore; path = AgentInboxCore; sourceTree = SOURCE_ROOT; };
 		958DF83306E00918BCC44AF3 /* AgentInbox.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentInbox.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		95E125FB1386782B947070E1 /* StreamUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamUITests.swift; sourceTree = "<group>"; };
 		9B71F8485B0CCDF99C025045 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		9D8682CB7A761CE9D5EACF56 /* PairingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingUITests.swift; sourceTree = "<group>"; };
+		A6E6402A847B4A8F9C9024DC /* StreamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamView.swift; sourceTree = "<group>"; };
 		B6683017D2467E6BAAB76EA3 /* TouchObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchObserver.swift; sourceTree = "<group>"; };
 		B7061A7AEED005A9A4510762 /* AgentInboxApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentInboxApp.swift; sourceTree = "<group>"; };
+		B7183E8CFF3AE535F7E39FAD /* FilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterSheet.swift; sourceTree = "<group>"; };
 		CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchUITests.swift; sourceTree = "<group>"; };
 		E3BF3D6E89A54500211FA174 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
 		EA860F95AE5744C5EF828B76 /* LocalNetworkProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalNetworkProbe.swift; sourceTree = "<group>"; };
@@ -73,6 +83,7 @@
 			children = (
 				CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */,
 				9D8682CB7A761CE9D5EACF56 /* PairingUITests.swift */,
+				95E125FB1386782B947070E1 /* StreamUITests.swift */,
 			);
 			path = AgentInboxUITests;
 			sourceTree = "<group>";
@@ -142,8 +153,12 @@
 		C47C6FCE8D02DC34F67D5958 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				B7183E8CFF3AE535F7E39FAD /* FilterSheet.swift */,
+				37B36D253170DF9DA020E555 /* NotSentSheet.swift */,
 				8152BACB2B99AAB08089B1ED /* PairingView.swift */,
 				9B71F8485B0CCDF99C025045 /* RootView.swift */,
+				150AB9C63772F89C281DD106 /* StreamRowView.swift */,
+				A6E6402A847B4A8F9C9024DC /* StreamView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -249,11 +264,15 @@
 				3DC2882DFA5F5F3710F6C87C /* AgentInboxApp.swift in Sources */,
 				4AB4DD08B914BC87EA9697C0 /* AppPlatform.swift in Sources */,
 				5390B6FF0F2D41B36E41AFBA /* BadgeSetter.swift in Sources */,
+				0F5CE0D314ADA572D1A046C6 /* FilterSheet.swift in Sources */,
 				A0F5816AAE7F6DDA6EA440F0 /* LocalNetworkProbe.swift in Sources */,
+				20E4AE9869AD4F4EE1A6217F /* NotSentSheet.swift in Sources */,
 				D9A5A6917798150B3DDF541B /* PairingView.swift in Sources */,
 				94574AEEB366456B1B786B52 /* QRScannerView.swift in Sources */,
 				DD7DE1B090AC4EA49FA3441E /* RootView.swift in Sources */,
 				60B6FC7FA85C25A2FF245ADA /* ShakeDetector.swift in Sources */,
+				AB522DD337F74841CE46C418 /* StreamRowView.swift in Sources */,
+				105BEB1666ED6D48B0E66CA9 /* StreamView.swift in Sources */,
 				20A88A0CFDF746CBD45B9AD8 /* Theme.swift in Sources */,
 				D687FC3E05817F4B68577997 /* TouchObserver.swift in Sources */,
 			);
@@ -265,6 +284,7 @@
 			files = (
 				7AE26019CE6683B36869C0E3 /* LaunchUITests.swift in Sources */,
 				41B02072E01DE8DEEE4EE3B4 /* PairingUITests.swift in Sources */,
+				10519745DF93A45706C272F8 /* StreamUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
