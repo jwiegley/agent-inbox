@@ -330,10 +330,10 @@ def test_close_cleans_the_default_and_the_key_it_quotes():
                  hhmm="17:00")
     assert dflt["reason"]["text"] == "Default applied: hold, 17:00Z"
     late = close(item("stq:nix-steward:nix-4"), "not_applied", "not_applied", NOW, TZ, hhmm="17:00",
-                 default="hold ​ghp_" + "A1b2C3d4" * 5, key="B\x1b[0m")
+                 default="hold \u200bghp_" + "A1b2C3d4" * 5, key="B\x1b[0m")
     assert late["reason"]["text"] == "Default applied 17:00Z: hold ghp_⟨masked 44⟩C3d4; your B was not applied"
     assert close(item("qna:000000000001"), "resolved_elsewhere", "answered_in_pane", NOW, TZ, variant=1,
-                 key="2​")["reason"]["text"] == "Answered in the pane: 2"
+                 key="2\u200b")["reason"]["text"] == "Answered in the pane: 2"
 
 
 def test_mark_read_brings_an_item_back_once_at_most():

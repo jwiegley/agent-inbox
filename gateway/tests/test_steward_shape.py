@@ -311,7 +311,7 @@ def test_an_unreadable_ledger_fails_closed(tmp_path):
     dict(row="nix-5"),  # another question's row
     dict(page="local/nix-steward"),  # a Q line from a pane other than the steward's own (SEC-5)
     dict(page="local/conductor-nix-stewards"),
-    dict(page="local/conductor-nix​-steward"),  # the location as the scanner wrote it, not as it is served
+    dict(page="local/conductor-nix\u200b-steward"),  # the location as the scanner wrote it, not as it is served
     dict(page="andoria-08/conductor-nix-steward"),
 ])
 def test_the_shaper_refuses_inputs_that_are_not_its_questions(tmp_path, change):

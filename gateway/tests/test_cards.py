@@ -427,13 +427,13 @@ LABELS_DIFFER = "Labels differ: answer in the pane"
 
 
 @pytest.mark.parametrize("snapshot", [
-    {"body": "Shall I?\n\n1. Yes\n2. No", "question": "Shall I?", "options": {"1": "Yes​", "2": "No"},
+    {"body": "Shall I?\n\n1. Yes\n2. No", "question": "Shall I?", "options": {"1": "Yes\u200b", "2": "No"},
      "selected": 1, "tool": "claude", "reply_mode": "text", "fingerprint": "b" * 64},  # a Claude prose yes/no
     {"body": "Bash command\n\nls\n\nDo you want to proceed?", "question": "Do you want to proceed?",
-     "options": {"1": "Yes​", "2": "No"}, "selected": 1, "confirmation": True, "command_permission": True,
+     "options": {"1": "Yes\u200b", "2": "No"}, "selected": 1, "confirmation": True, "command_permission": True,
      "fingerprint": "a" * 64},  # a permission dialog
     {**PI_GOAL, "options": {"1": "Confirm — create this goal now ★", "2": "Continue chatting",
-                            "3": "Cancel​ — discard this draft"}},  # a goal draft: its Cancel
+                            "3": "Cancel\u200b — discard this draft"}},  # a goal draft: its Cancel
 ])
 def test_a_label_the_sanitizer_changes_is_served_disabled_on_every_card(snapshot):
     # R1 compares the label as served with the pane's as stored (C8.2 step 8), whatever the card: one the sanitizer
@@ -441,7 +441,7 @@ def test_a_label_the_sanitizer_changes_is_served_disabled_on_every_card(snapshot
     item = shape_card(row(snapshot=snapshot), join=None, session=SESSION, positron_hosts=())
     changed = [o for o in item["options"] if not o["enabled"]]
     assert [(o["label"], o["disabled_reason"]) for o in changed] == [
-        (next(label for label in snapshot["options"].values() if "​" in label).replace("​", ""),
+        (next(label for label in snapshot["options"].values() if "\u200b" in label).replace("\u200b", ""),
          LABELS_DIFFER)]
     assert all(o["enabled"] and o["disabled_reason"] is None for o in item["options"] if o not in changed)
     assert item["marks"]["needs_pane"] == ("Answer in the pane" if snapshot.get("command_permission") else None)
