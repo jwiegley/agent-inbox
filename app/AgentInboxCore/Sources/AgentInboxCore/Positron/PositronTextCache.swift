@@ -7,7 +7,10 @@ import Foundation
 /// what the two item calls bring: `GET /v1/items?ids=` for the rows on screen, and `GET /v1/items/{id}` for the item John
 /// opens (C3.2). It keeps a copy only when the item is Positron's and came with its text, `withheld` `false`; a personal item,
 /// which the store keeps, and a withheld snapshot are passed over. A copy takes the place of the one held of the same item
-/// unless that one has a higher `rev`, so a reply that comes back after a newer one does not undo it.
+/// unless that one has a higher `rev`, so a reply that comes back after a newer one does not undo it. At the same `rev`, a copy
+/// with no context, as `GET /v1/items?ids=` brings every copy, leaves in place one that has its context: the context comes only
+/// with `GET /v1/items/{id}`, and every change to the item, its context included, raises its `rev` (C1.1), so the two are the
+/// same item, and the item screen keeps the context it fetched.
 ///
 /// Nothing here is written anywhere. `InboxApp` purges the cache whenever the app leaves the foreground (Task 30), and the rows
 /// on screen fetch their text again once it is back.
@@ -23,10 +26,14 @@ public actor PositronTextCache {
     }
 
     /// Keeps each of `items` that is a Positron item fetched with its text, in place of the copy held of that item unless the
-    /// held copy's `rev` is higher. Any other item is passed over.
+    /// held copy's `rev` is higher, or is the same and the held copy has a context where the new one has none. Any other item
+    /// is passed over.
     public func store(_ items: [Item]) {
         for item in items where item.positron && !item.withheld {
-            if let held = copies[item.id], held.rev > item.rev { continue }
+            if let held = copies[item.id],
+               held.rev > item.rev || (held.rev == item.rev && held.context != nil && item.context == nil) {
+                continue
+            }
             copies[item.id] = item
         }
     }

@@ -4,9 +4,10 @@ import AgentInboxCore
 import AgentInboxFixtures
 
 /// What `PositronTests` leaves open about Positron text in memory (C1.6, C3.2, CC-24, §13.13): every kind of item the cache
-/// passes over, a copy kept whole, a reply that comes back after a newer one, purging and filling again; which visible rows a
-/// fetch names and in what order, the 50-id limit at its edges, the pace at its edges and under a clock set back; the copy a row
-/// shows at each `rev`; and the whole path from hera's two item calls to a row and a digest.
+/// passes over, a copy kept whole, a reply that comes back after a newer one, a row's copy beside a whole copy of the same
+/// `rev`, purging and filling again; which visible rows a fetch names and in what order, the 50-id limit at its edges, the pace
+/// at its edges and under a clock set back; the copy a row shows at each `rev`; and the whole path from hera's two item calls to
+/// a row and a digest.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20). An
 /// `await` stands only at the left of an expectation: the right of `&&` is an autoclosure that cannot suspend.
@@ -69,8 +70,8 @@ import AgentInboxFixtures
     }
 
     /// A copy takes the place of the one held of its item unless that one has a higher `rev`: a reply that comes back after a
-    /// newer one leaves the newer, within one call too, and a copy of the same `rev` takes the place of the one held, whichever
-    /// of the two calls brought each.
+    /// newer one leaves the newer, within one call too. At the same `rev` a whole copy takes the place of a row's copy, and a
+    /// row's copy, which has no context, leaves a whole copy in place.
     @Test func aCopyGivesWayOnlyToOneOfAtLeastItsRev() async {
         let cache = PositronTextCache()
         let id = "qna:000000000001"
@@ -84,9 +85,41 @@ import AgentInboxFixtures
         await cache.store([whole])
         #expect(await cache.item(id) == whole)
         await cache.store([fetched(1, rev: 3, ask: "third")])
-        #expect(await cache.item(id) == fetched(1, rev: 3, ask: "third"))
+        #expect(await cache.item(id) == whole)
         await cache.store([fetched(1, rev: 5, ask: "fifth"), fetched(1, rev: 4, ask: "fourth")])
         #expect(await cache.item(id)?.ask == "fifth")
+        #expect(await cache.count == 1)
+    }
+
+    /// The context comes only with `GET /v1/items/{id}`, and every change to an item, its context included, raises its `rev`
+    /// (C1.1, C3.2). So a row's copy from `GET /v1/items?ids=` of the same `rev` is the same item without its context: it
+    /// leaves a whole copy in place whichever reply comes back last, within one call too, and the item screen keeps the
+    /// context it fetched. A row's copy of a higher `rev` takes the whole copy's place, since the item and its context may have
+    /// changed, until the item is fetched whole again.
+    @Test func aRowsCopyLeavesTheContextOfAWholeCopyOfTheSameRev() async {
+        let id = "qna:000000000001"
+        var whole = fetched(1, rev: 3)
+        whole.context = "Shard 12 failed twice."
+        let rowCopy = fetched(1, rev: 3)
+        let cache = PositronTextCache()
+        await cache.store([whole])
+        await cache.store([rowCopy])
+        #expect(await cache.item(id) == whole)
+        let held = await cache.item(id)
+        #expect(PositronMerge.display(withheld(1, rev: 3), cached: held).context == "Shard 12 failed twice.")
+        for order in [[whole, rowCopy], [rowCopy, whole]] {
+            let fresh = PositronTextCache()
+            await fresh.store(order)
+            #expect(await fresh.item(id) == whole, "\(order.map { $0.context ?? "no context" })")
+        }
+
+        let changed = fetched(1, rev: 4, ask: "Retry the shard on gpu-8?")
+        await cache.store([changed])
+        #expect(await cache.item(id) == changed)
+        var changedWhole = changed
+        changedWhole.context = "Shard 12 failed three times."
+        await cache.store([changedWhole, changed, whole])
+        #expect(await cache.item(id) == changedWhole)
         #expect(await cache.count == 1)
     }
 
@@ -202,8 +235,9 @@ import AgentInboxFixtures
 
     /// The whole path on the fake gateway. The stream's one Positron row is fetched by itself, and the cache keeps its copy and
     /// nothing of the personal item hera returns beside it. The row then reads its text, and the digest computed from that copy
-    /// is the snapshot's (C1.6), so the item can be answered. Opening it keeps its whole copy, context included. A purge brings
-    /// the row back to `Positron item`, and a second later the rows fetch it again.
+    /// is the snapshot's (C1.6), so the item can be answered. Opening it keeps its whole copy, context included, and so does a
+    /// row batch of the same `rev` that comes back after it. A purge brings the row back to `Positron item`, and a second later
+    /// the rows fetch it again.
     @Test func heraFillsTheCacheAndTheRowsReadTheirText() async throws {
         let clock = TestClock()
         let fake = FakeGateway(now: { clock.now })
@@ -229,6 +263,10 @@ import AgentInboxFixtures
         let whole = try await client.call(.item(id: stored.id)).item
         await cache.store([whole])
         #expect(await cache.item(stored.id)?.context == "Shard 12 failed twice.")
+        let late = try await client.call(.items(ids: ids))
+        #expect(late.items.compactMap(\.value).map(\.rev) == [whole.rev])
+        await cache.store(late.items.compactMap(\.value))
+        #expect(await cache.item(stored.id) == whole)
 
         await cache.purge()
         let purged = await cache.item(stored.id)
