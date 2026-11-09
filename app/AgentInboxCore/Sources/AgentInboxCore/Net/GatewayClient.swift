@@ -39,6 +39,11 @@ public actor GatewayClient {
     private let now: @Sendable () -> Date
     private let nonce: @Sendable () -> String
     private var policy = ListenerPolicy()
+    /// The reads of `call` on their way that began while no listener was known: the first to get an answer relearns the
+    /// order (§13.1).
+    private var relearningReads = 0
+    /// The writes waiting for those reads to end (`untilRelearned()`).
+    private var awaitingOrder: [CheckedContinuation<Void, Never>] = []
 
     /// `journal` records the ids the device signs under (§12.9); `nil` keeps no journal. `now` gives each signature its
     /// `created`, and `nonce` a new nonce for each transmission (C4.3).
@@ -58,7 +63,8 @@ public actor GatewayClient {
         policy.isHome
     }
 
-    /// Forgets which listener answered last, so that the next request tries the LAN first (§13.1).
+    /// Forgets which listener answered last, so that the next request tries the LAN first (§13.1), and a write made while a
+    /// read relearns the order waits for that read (`call`).
     public func networkChanged() {
         policy.networkChanged()
     }
@@ -72,9 +78,23 @@ public actor GatewayClient {
     /// After `notConnected` or `pinMismatch` the next listener is tried, and after `lost` only when the endpoint is
     /// idempotent, since the request may have reached hera. An answer of any status is the listener's success.
     ///
+    /// A write (any method but GET) made while no listener is known waits, once journaled, for the reads of `call` on their
+    /// way that began so, and then takes the order they leave: after `networkChanged()`, the read that relearns the order
+    /// tries the LAN for 3 s, and a write made meanwhile goes where that read found hera instead of waiting 15 s on the LAN
+    /// away from home (§13.1). The wait lasts no longer than those reads, whatever they come to. A read never waits, and the
+    /// stream's opening (`lines`), whose LAN attempt has no 3 s limit, holds back no write.
+    ///
     /// Throws `GatewayError` for hera's refusal, a transport failure, an answer that cannot be read or a device that has not
     /// paired. An error from the identity, a key or the journal is thrown as it stands, and nothing more is sent.
     public func call<R>(_ endpoint: Endpoint<R>) async throws -> R {
+        let relearns = endpoint.method == "GET" && policy.preferred == nil
+        if relearns { relearningReads += 1 }
+        defer {
+            if relearns {
+                relearningReads -= 1
+                resumeAwaitingOrder()
+            }
+        }
         let response = try await transmit(endpoint) { request, listener, timeout in
             try await transport.send(request, via: listener, timeout: timeout)
         }
@@ -115,6 +135,7 @@ public actor GatewayClient {
         }
         let query = QueryEncoding.encode(endpoint.query)
         let body = endpoint.body.map(CanonicalJSON.encode) ?? Data()
+        if endpoint.method != "GET" { await untilRelearned() }
         var failure = TransportError.notConnected
         for (index, listener) in policy.order().enumerated() {
             let request = try await sign(endpoint.method, endpoint.path, query, body, with: signer)
@@ -129,6 +150,23 @@ public actor GatewayClient {
             }
         }
         throw GatewayError.transport(failure)
+    }
+
+    /// Returns once a listener is known, or once no read that began while none was is on its way any more: at once when
+    /// either holds already.
+    private func untilRelearned() async {
+        while policy.preferred == nil, relearningReads > 0 {
+            await withCheckedContinuation { awaitingOrder.append($0) }
+        }
+    }
+
+    /// Lets the waiting writes look again at what is known of the order.
+    private func resumeAwaitingOrder() {
+        let waiting = awaitingOrder
+        awaitingOrder = []
+        for write in waiting {
+            write.resume()
+        }
     }
 
     /// The key that signs under `signWith`, and its key id (C4.4): the identity's `sig` alone for every call but the roster

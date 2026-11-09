@@ -201,10 +201,10 @@ public final class InboxApp {
     }
 
     /// The app came to the front: the time log runs again and the app ticks; it prunes the store, forgets which listener
-    /// answered last, so that a read relearns the order and `isHome` can turn true (§13.1, §14.3), and syncs; then it follows
-    /// hera live, sends the outbox's due entries once hera has answered, moves expired chat messages back to their chats, and
-    /// asks for a refresh when `RefreshPolicy` says so (§9.5, §12.6, §14.3). It stops wherever the app left the front
-    /// meanwhile.
+    /// answered last, so that a read relearns the order and `isHome` can turn true (§13.1, §14.3), and syncs. The sync's first
+    /// read is that read, and a write made meanwhile waits for it (`GatewayClient.call`). Then the app follows hera live,
+    /// sends the outbox's due entries once hera has answered, moves expired chat messages back to their chats, and asks for a
+    /// refresh when `RefreshPolicy` says so (§9.5, §12.6, §14.3). It stops wherever the app left the front meanwhile.
     public func foreground() async {
         visits += 1
         let visit = visits
@@ -239,8 +239,9 @@ public final class InboxApp {
         _ = try? await client.call(.presence(presence.leftForeground()))
     }
 
-    /// The device's network path changed: the next request tries the LAN first again (§13.1), and a sync relearns the order
-    /// and, once hera answers, sends the outbox's due entries.
+    /// The device's network path changed: the next request tries the LAN first again (§13.1), and a sync relearns the order.
+    /// A write made meanwhile waits for the sync's first read (`GatewayClient.call`). Once hera has answered, the app sends
+    /// the outbox's due entries.
     public func networkChanged() async {
         guard let client else { return }
         await client.networkChanged()

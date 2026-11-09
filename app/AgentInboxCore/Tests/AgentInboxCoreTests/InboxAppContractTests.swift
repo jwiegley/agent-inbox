@@ -159,6 +159,38 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(await client.isHome)
     }
 
+    /// A sync runs before any write after launch and after a network change (Task 12's carried rule): a write made while the
+    /// sync of the first foreground, or of a network change, is relearning the listener order waits for that read, and goes
+    /// where it found hera, so that away from home it never waits on the LAN (§13.1).
+    @Test func aWriteWhileTheSyncRelearnsTheOrderGoesWhereItFoundHera() async throws {
+        for networkChange in [false, true] {
+            let f = fake()
+            // The first foreground's sync is the first; a network change's comes after one that found hera on WireGuard.
+            let held = Holding(f, holding: "/v1/sync", after: networkChange ? 2 : 0)
+            let a = try await launched(platform(held))
+            if networkChange {
+                f.fail(.lan, with: .notConnected, times: 1)
+                await a.networkChanged()
+            }
+            let relearning = Task {
+                if networkChange { await a.networkChanged() } else { await a.foreground() }
+            }
+            try await held.arrived()
+            let client = try #require(a.client), answerId = Ids.newUUID()
+            let body = AnswerBody(
+                answerId: answerId, choice: "1", condition: nil, displayDigest: String(repeating: "a", count: 64),
+                givenAt: WireTime(date: t0), holdMs: 3000, outbox: false, path: .swipe)
+            let write = Task { try await client.call(.answer(itemId: poll, body: body)) }
+            // The journal takes the answer's id before its listener is chosen.
+            try await until { try a.store.contains(answerId) }
+            held.release(failing: .notConnected)
+            await relearning.value
+            _ = try await write.value
+            let after = networkChange ? "a network change" : "launch"
+            #expect(held.listeners(to: "/v1/items/\(poll)/answer") == [.wg], "after \(after)")
+        }
+    }
+
     // MARK: The freshness line (C10.2)
 
     @Test func freshnessReadsTheConnectionTheRefusalTheBuildAndWhatCouldNotBeRead() async throws {
@@ -540,12 +572,14 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 }
 
 /// The fake gateway, with the `after + 1`th request to `path` held on its way until the test lets it through, or fails it.
+/// It notes the listener of every attempt.
 final class Holding: HTTPTransport, Sendable {
     private struct State {
         var seen = 0
         var arrived = false
         var outcome: Result<Void, TransportError>?
         var waiting: CheckedContinuation<Result<Void, TransportError>, Never>?
+        var attempts: [(path: String, listener: Listener)] = []
     }
 
     let gateway: FakeGateway
@@ -560,8 +594,14 @@ final class Holding: HTTPTransport, Sendable {
     }
 
     func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
+        state.withLock { $0.attempts.append((request.path, listener)) }
         if holds(request) { try await hold().get() }
         return try await gateway.send(request, via: listener, timeout: timeout)
+    }
+
+    /// The listeners the attempts to `path` went to, in order, those that failed or are held included.
+    func listeners(to path: String) -> [Listener] {
+        state.withLock { $0.attempts.filter { $0.path == path }.map(\.listener) }
     }
 
     func lines(_ request: HTTPRequest, via listener: Listener) async throws

@@ -97,6 +97,20 @@ import Testing
         request.headers["Signature-Input"]?.firstMatch(of: /keyid="([^"]+)"/).map { String($0.1) }
     }
 
+    /// Waits, 1 ms at a time and for at most 5 s, until `ready` holds, for a call on its way in a task of its own.
+    func until(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !ready() {
+            try #require(ContinuousClock.now < deadline, "waited 5 s")
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    /// Each attempt as `{method} {listener}`, in order.
+    func attempts(_ t: ScriptedTransport) -> [String] {
+        t.sent.map { "\($0.request.method) \($0.listener)" }
+    }
+
     func answer(givenAt: WireTime = WireTime(millis: 0)) -> AnswerBody {
         AnswerBody(answerId: Self.answerId, choice: "1", condition: nil,
                    displayDigest: "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a", givenAt: givenAt, holdMs: 3000,
@@ -417,6 +431,104 @@ import Testing
         _ = try? await c.call(.fleet())
         home = await c.isHome
         #expect(t.sent.map(\.listener).suffix(3) == [.lan, .wg, .lan] && home)
+    }
+
+    /// After `networkChanged()` the read that relearns the order tries the LAN for 3 s. A write made while that read is on its
+    /// way waits for it, then goes where it found hera: away from home WireGuard, not 15 s on the LAN first (§13.1).
+    @Test func aWriteMadeWhileAReadRelearnsTheOrderGoesWhereTheReadFoundHera() async throws {
+        let t = ScriptedTransport(), log = Log(), c = client(t, journal: Journal(log)), body = answer()
+        t.fail(.lan, with: .notConnected)
+        _ = try? await c.call(.fleet())
+        await c.networkChanged()
+        let relearning = t.gate("GET", "/v1/fleet")
+        t.fail(.lan, with: .notConnected)
+        let read = Task { _ = try? await c.call(.fleet()) }
+        try await relearning.arrived()
+        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
+        let write = Task { try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: body)) }
+        // The journal takes the answer's id before its listener is chosen.
+        try await until { log.all.contains("record answer \(Self.answerId)") }
+        relearning.open()
+        await read.value
+        _ = try await write.value
+        #expect(attempts(t) == ["GET lan", "GET wg", "GET lan", "GET wg", "POST wg"])
+        #expect(await c.isHome == false)
+    }
+
+    /// A write waits no longer than the read: one that no listener answers learns nothing, and the write then goes as it
+    /// would have, the LAN first.
+    @Test func aWriteWaitsNoLongerThanTheReadItWaitsFor() async throws {
+        let t = ScriptedTransport(), log = Log(), c = client(t, journal: Journal(log)), body = answer()
+        let relearning = t.gate("GET", "/v1/fleet")
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        let read = Task { _ = try? await c.call(.fleet()) }
+        try await relearning.arrived()
+        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
+        let write = Task { try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: body)) }
+        try await until { log.all.contains("record answer \(Self.answerId)") }
+        relearning.open()
+        await read.value
+        try await until { t.sent.count == 3 }
+        _ = try await write.value
+        #expect(attempts(t) == ["GET lan", "GET wg", "POST lan"])
+    }
+
+    /// A write waits while any read that may still learn the order is on its way: one that learns nothing does not let it go
+    /// while another is out, and the other's answer then sends it where it found hera.
+    @Test func aWriteWaitsWhileAnyReadOnItsWayMayStillLearnTheOrder() async throws {
+        let t = ScriptedTransport(), log = Log(), c = client(t, journal: Journal(log)), body = answer()
+        let first = t.gate("GET", "/v1/fleet"), second = t.gate("GET", "/v1/router")
+        let reads = [Task { _ = try? await c.call(.fleet()) }, Task { _ = try? await c.call(.router()) }]
+        try await first.arrived()
+        try await second.arrived()
+        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
+        let write = Task { try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: body)) }
+        try await until { log.all.contains("record answer \(Self.answerId)") }
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        first.open()
+        await reads[0].value
+        t.fail(.lan, with: .notConnected)
+        second.open()
+        await reads[1].value
+        _ = try await write.value
+        #expect(attempts(t) == ["GET lan", "GET lan", "GET wg", "GET wg", "POST wg"])
+    }
+
+    /// Only a read that began while no listener was known holds a write back: one that began before `networkChanged()` tries
+    /// the old order, whose first attempt may wait the full 15 s on WireGuard, and does not say where hera is now.
+    @Test func aReadThatBeganBeforeTheNetworkChangedHoldsBackNoWrite() async throws {
+        let t = ScriptedTransport(), c = client(t), body = answer()
+        t.fail(.lan, with: .notConnected)
+        _ = try? await c.call(.fleet())
+        let straddling = t.gate("GET", "/v1/router")
+        let read = Task { _ = try? await c.call(.router()) }
+        try await straddling.arrived()
+        await c.networkChanged()
+        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
+        let write = Task { try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: body)) }
+        try await until { t.sent.count == 4 }
+        straddling.open()
+        await read.value
+        _ = try await write.value
+        #expect(attempts(t) == ["GET lan", "GET wg", "GET wg", "POST lan"])
+    }
+
+    /// The stream's opening holds back no write: its LAN attempt has no 3 s limit, so a write waiting for it could wait as
+    /// long as the stream's idle timeout.
+    @Test func theStreamOpeningHoldsBackNoWrite() async throws {
+        let t = ScriptedTransport(), c = client(t)
+        let opening = t.gate("GET", "/v1/stream")
+        let stream = Task { _ = try? await c.lines(.stream(after: 1042)) }
+        try await opening.arrived()
+        t.on("POST", "/v1/items/stq:ingest-steward:ingest-2/more", status: 202, json: Self.accepted)
+        let write = Task { try await c.call(.more(itemId: "stq:ingest-steward:ingest-2", body: HoldBody(holdMs: 3000))) }
+        try await until { t.sent.count == 2 }
+        opening.open()
+        await stream.value
+        _ = try await write.value
+        #expect(attempts(t) == ["GET lan", "POST lan"])
     }
 
     @Test func theListenerPolicy() throws {
