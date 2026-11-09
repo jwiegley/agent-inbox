@@ -78,6 +78,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import router as router_module
 from agent_inbox.executors.locks import SessionLocks
 from agent_inbox.executors.router import R1_TIMEOUT_S, settle_from_row
+from agent_inbox.launch import data_dir
 from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.routercopy import COPY_FILES, current
 from agent_inbox.store import meta_get, txn
@@ -613,6 +614,30 @@ def test_make_ctx_reads_rows_from_the_router_store_that_its_data_dir_names(tmp_p
     make_router_db(director / "discord-qna.sqlite3", [router_row(status="submitting", reply=APP)])
     assert ctx.read_row("2b3b5c56de32") == RouterRow(**router_row(status="submitting", reply=APP))
     assert ctx.read_row("0123456789ab") is None
+
+def test_make_ctx_without_the_fleet_never_reads_the_configured_conductors_store(tmp_path, monkeypatch):
+    # The default `conductor_dir` is the live conductor's, ~/.local/share/agent-deck/conductor: here a decoy under a
+    # HOME of the test's own, whose store holds the card answered. The context reads a store under its own state
+    # directory instead, which is not there, so the read fails closed on every host and the call stays uncertain.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    live = tmp_path / "home" / ".local/share/agent-deck/conductor/director"
+    live.mkdir(parents=True)
+    make_router_db(live / "discord-qna.sqlite3", [router_row(status="recorded", reply=APP, choice=1)])
+    ctx = make_ctx(tmp_path / "state"); answered(ctx)
+    assert data_dir(ctx.cfg) == live  # what the configuration names
+    with pytest.raises(RouterUnavailable) as unread:
+        ctx.read_row("2b3b5c56de32")
+    assert unread.value.cause == "missing"
+    ctx.run = recording([TIMED_OUT], [])
+    assert run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))["state"] == "uncertain"  # never `recorded`
+
+def test_make_ctx_reads_a_development_contexts_own_router_store(tmp_path):
+    ctx = make_ctx(tmp_path, "dev")
+    director = tmp_path / "fleet" / "director"
+    assert data_dir(ctx.cfg) == director
+    director.mkdir(parents=True)
+    make_router_db(director / "discord-qna.sqlite3", [router_row(status="pending")])
+    assert ctx.read_row("2b3b5c56de32") == RouterRow(**router_row(status="pending"))
 
 def test_a_context_freed_in_another_thread_has_its_store_closed_in_the_thread_that_opened_it(tmp_path):
     # A context is in a cycle with its Holds, so the collector frees it in whatever thread sets it off; SQLite lets only

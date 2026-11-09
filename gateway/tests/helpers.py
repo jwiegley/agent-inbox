@@ -3,6 +3,7 @@ import asyncio
 import atexit
 import base64
 import copy
+import functools
 import hashlib
 import json
 import shutil
@@ -301,13 +302,26 @@ def _close_left_open() -> None:
 atexit.register(_close_left_open)
 
 
+def router_store_of(cfg: Config, tmp_path: Path) -> Path:
+    """The router store that `make_ctx`'s `read_row` reads for a context whose state directory is `tmp_path`: the one
+    `launch.data_dir` names while that lies under `tmp_path` (the fixture fleet's, which `with_fixture_fleet` makes
+    the conductor, or a development context's), else the place the fixture fleet's would be, which holds none. A
+    production context without the fleet keeps the default `conductor_dir`, the live conductor's on hera, whose store
+    no test may read."""
+    director = data_dir(cfg)
+    if not director.is_relative_to(tmp_path):
+        director = tmp_path / "conductor" / "director"
+    return director / STORES["router"]
+
+
 def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
     """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
     attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
-    the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads the router's store that
-    `launch.data_dir` names: the fixture fleet's under `with_fixture_fleet`, else the configured conductor's, so a test
-    that leads the executor to read a row gives `ctx.read_row` its own rows. The store is closed when the context is
+    the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads a router store under
+    `tmp_path`, never the live conductor's (`router_store_of`): the fixture fleet's under `with_fixture_fleet`, else one
+    that is not there, so that a read fails closed (`missing`) on every host, and a test that leads the executor to
+    read a row gives `ctx.read_row` its own rows, or makes that store. The store is closed when the context is
     collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
     test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
     `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
@@ -332,8 +346,7 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     ctx.holds = Holds(ctx)
     approve_copy(ctx)
     ctx.copy = ApprovedCopy()
-    router_store = data_dir(cfg) / STORES["router"]
-    ctx.read_row = lambda qid: read_row(router_store, qid)
+    ctx.read_row = functools.partial(read_row, router_store_of(cfg, tmp_path))
     if with_fixture_fleet:
         ctx.catalog = fixture_catalog(cfg, ctx.clock)
     return ctx
