@@ -84,12 +84,10 @@ extension AnswerBar {
     /// The bar of `item`, by the first rule that applies (§6.4, §6.8, C1.2, CC-12). `displayedDigest` is the digest of the
     /// version the screen shows, `nil` before it shows one, and `local` the device's own marks.
     ///
-    /// 0. On its way, whatever the item says (ruling on Task 21's screen, Task 25b): an item in `local.sending` is
-    ///    `.settled` on C11.2's `Sending {key}`, the key of the app's answer the item names while that answer is held or on
-    ///    its way, else `Sending`; one in `local.queued` is `.settled` on `Queued: sends when hera answers`. The row offers no
-    ///    answer for either, and a second answer would be refused.
-    /// 1. Out of the stream: `.resolved`, on the gateway's reason, else on its receipt's line.
-    /// 2. A shown version whose digest is not the item's: `.changed`.
+    /// 1. Out of the stream: `.resolved`, on the gateway's reason, else on its receipt's line, with Next as the primary button
+    ///    (§6.8), the device's marks or not.
+    /// 2. A shown version whose digest is not the item's: `.changed`, the device's marks or not, so that John sees the new
+    ///    version (§6.8; ruling on Task 25b's M-2, Task 30b).
     /// 3. An item the device cannot act on (`deviceCanAct`, the one source of these conditions for every path to an answer):
     ///    a value this build does not know needs the pane, with C11.1's `Answer in the pane.`; the gateway's `needs_pane` mark
     ///    needs it with the mark's line; a withheld item is `.loading`; and a digest the device cannot compute, a router card
@@ -98,7 +96,11 @@ extension AnswerBar {
     ///    `.settled`, on `Changed in the pane: re-reading`.
     /// 5. A notice: `.notice`, with its Chat.
     /// 6. A steward question whose options are all disabled: `.stewardNotReady`, under its first option's reason.
-    /// 7. Otherwise `.options`. Past four options the buttons are the first three, then the first recommended option when it
+    /// 7. On its way, in place of the answers the item would otherwise offer (rulings on Task 21's screen, Task 25b, and on
+    ///    Task 25b's M-2, Task 30b): an item in `local.sending` is `.settled` on C11.2's `Sending {key}`, the key of the app's
+    ///    answer the item names while that answer is held or on its way, else `Sending`; one in `local.queued` is `.settled`
+    ///    on `Queued: sends when hera answers`. The row offers no answer for either, and a second answer would be refused.
+    /// 8. Otherwise `.options`. Past four options the buttons are the first three, then the first recommended option when it
     ///    is not among them, else the fourth, and the sheet lists them all (UX-17). A risky or protected yes/no puts its
     ///    refusing option, the one whose label begins with the word `no` or `cancel` in any case, first, its key unchanged.
     ///    Reply is `Reply (letter, condition)` for a steward's condition, Chat is `Chat (No, then chat)` for that `via`, and a
@@ -108,12 +110,6 @@ extension AnswerBar {
     ///    now`; a disabled one keeps the gateway's reason. A `via` outside the escape's own list is a value this build does
     ///    not know, which rule 3 has sent to the pane (ruling on Task 21's `via`, Task 25b).
     static func make(item: Item, displayedDigest: String?, size: TypeSize, local: LocalState) -> AnswerBar {
-        if local.sending.contains(item.id) {
-            return .settled(line: Lines.sending(key: appAnswerOnItsWay(of: item)?.choice))
-        }
-        if local.queued.contains(item.id) {
-            return .settled(line: Lines.queued)
-        }
         if item.stream == nil {
             return .resolved(line: item.reason?.text ?? item.answer?.receipt.text ?? "")
         }
@@ -142,6 +138,12 @@ extension AnswerBar {
         let buttons = barButtons(options, refusingFirst: item.kind == .yesno && item.isRiskyOrProtected)
         if isSteward, let first = options.first, options.allSatisfy({ !$0.enabled }) {
             return .stewardNotReady(reason: first.disabledReason ?? Lines.answerInThePane, buttons: buttons, more: more)
+        }
+        if local.sending.contains(item.id) {
+            return .settled(line: Lines.sending(key: appAnswerOnItsWay(of: item)?.choice))
+        }
+        if local.queued.contains(item.id) {
+            return .settled(line: Lines.queued)
         }
         return .options(
             buttons: buttons,

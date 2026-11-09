@@ -649,10 +649,15 @@ import AgentInboxFixtures
 
     // MARK: An answer on its way (ruling on Task 21's screen and the device's marks, Task 25b)
 
-    /// The device's own marks come before every rule of the bar: an item in `local.sending` reads `Sending {key}` in place of
-    /// its answers, with the key of the app's answer the item names while that answer is on its way (C11.2), and `Sending`
-    /// while it names none; an item in `local.queued` reads `Queued: sends when hera answers`; one in both is on its way.
-    /// Neither offers an option or an escape, whatever the item's state, and the marks of other items change nothing.
+    /// The device's own marks stand in place of the answers of an item that would otherwise offer them: an item in
+    /// `local.sending` reads `Sending {key}`, with the key of the app's answer the item names while that answer is on its way
+    /// (C11.2), and `Sending` while it names none; an item in `local.queued` reads `Queued: sends when hera answers`; one in
+    /// both is on its way. Neither offers an option or an escape, and the marks of other items change nothing.
+    ///
+    /// Ruling on Task 25b's M-2 (Task 30b), where the marks came before every rule: an item that left the stream is
+    /// `.resolved`, with Next as the primary button (§6.8), and one that changed on screen is `.changed`, marks or not; and
+    /// the marks do not hide a bar that offers no answer, as an item's in need of the pane, being re-read or settled
+    /// uncertain, a notice's, or a steward's not ready.
     @Test func anItemOnItsWayShowsWhereItIsInPlaceOfItsAnswers() {
         func local(sending: Set<String> = [], queued: Set<String> = []) -> LocalState {
             LocalState(sending: sending, queued: queued, notSent: [:], opened: [])
@@ -662,22 +667,30 @@ import AgentInboxFixtures
         #expect(bar(poll(), local: local(sending: [pollId])) == .settled(line: "Sending"))
         #expect(bar(poll(), local: local(sending: [pollId], queued: [pollId])) == .settled(line: "Sending"))
         #expect(bar(poll(), local: local(sending: [yesNoId], queued: [readyId])) == bar(poll()))
+        #expect(bar(item(readyId), local: local(queued: [readyId])) == queuedLine)
         #expect(ItemScreen.make(item: poll(), displayedDigest: nil, now: t0, timeZone: tz, size: .standard, local: LocalState())
             == screen(poll()))
-        // A sync that shows the app's answer held, or on its way to the owner, names its key, though the item has left the
-        // stream meanwhile.
+        // A sync that shows the app's answer held, or on its way to the owner, has taken the item out of the stream: it is
+        // resolved, on the receipt's line, with Next as the primary button.
         let held = poll {
             $0.stream = nil
             $0.state = .held
             $0.answer = self.answer(receipt: .held, text: "Answered 1 · ares-pipeline · Undo")
         }
-        #expect(bar(held, local: local(sending: [pollId])) == .settled(line: "Sending 1"))
+        #expect(bar(held, local: local(sending: [pollId])) == .resolved(line: "Answered 1 · ares-pipeline · Undo"))
         let onItsWay = poll {
             $0.stream = nil
             $0.state = .sending
             $0.answer = self.answer(receipt: .sending, text: "Sending 1")
         }
-        #expect(bar(onItsWay, local: local(sending: [pollId])) == .settled(line: "Sending 1"))
+        #expect(bar(onItsWay, local: local(sending: [pollId])) == .resolved(line: "Sending 1"))
+        // A queued item that left the stream meanwhile, answered in the pane, keeps Next as the primary button.
+        let gone = poll {
+            $0.stream = nil
+            $0.reason = Reason(code: "answered_in_pane", text: "Answered in the pane: 2", at: self.time("2026-11-07T22:19:30.000Z"))
+        }
+        #expect(bar(gone, local: local(queued: [pollId])) == .resolved(line: "Answered in the pane: 2"))
+        #expect(bar(gone, local: local(sending: [pollId], queued: [pollId])) == .resolved(line: "Answered in the pane: 2"))
         // An answer that has settled, or one not the app's, names no key: here a question refused while it stays in the
         // stream and answered again, and an answer from Home Assistant.
         let refused = poll {
@@ -687,10 +700,27 @@ import AgentInboxFixtures
         #expect(bar(refused, local: local(sending: [pollId])) == .settled(line: "Sending"))
         #expect(bar(poll { $0.answer = self.answer(by: .ha, receipt: .accepted, text: nil) }, local: local(sending: [pollId]))
             == .settled(line: "Sending"))
-        // Whatever else the item says: changed on screen, in need of the pane, or a notice being marked read.
-        #expect(bar(poll(), displayed: zeros, local: local(queued: [pollId])) == queuedLine)
-        #expect(bar(item(permissionId), local: local(queued: [permissionId])) == queuedLine)
-        #expect(bar(item(noticeId), local: local(sending: [noticeId])) == .settled(line: "Sending"))
+        // A bar that offers no answer stands, marks or not: changed on screen, in need of the pane, settled uncertain, being
+        // re-read, a notice being marked read, and a steward that has not read the app's label.
+        #expect(bar(poll(), displayed: zeros, local: local(queued: [pollId])) == .changed)
+        #expect(bar(poll(), displayed: zeros, local: local(sending: [pollId])) == .changed)
+        #expect(bar(item(permissionId), local: local(queued: [permissionId])) == .needsPane(reason: paneLine))
+        let uncertain = poll {
+            $0.state = .uncertain
+            $0.answer = self.answer(receipt: .uncertain, text: "Uncertain: check the session")
+        }
+        #expect(bar(uncertain, local: local(sending: [pollId])) == .settled(line: "Uncertain: check the session"))
+        #expect(bar(poll { $0.marks.rereading = true }, local: local(sending: [pollId]))
+            == .settled(line: "Changed in the pane: re-reading"))
+        #expect(bar(item(noticeId), local: local(sending: [noticeId])) == bar(item(noticeId)))
+        guard case .notice = bar(item(noticeId), local: local(sending: [noticeId])) else {
+            Issue.record("a notice being marked read keeps its own bar")
+            return
+        }
+        guard case .stewardNotReady = bar(item(notReadyId), local: local(sending: [notReadyId])) else {
+            Issue.record("a steward question whose steward is not ready keeps its own bar")
+            return
+        }
         #expect(Lines.sending(key: "A") == "Sending A" && Lines.sending(key: nil) == "Sending")
         #expect(Lines.sendingOffline(key: "A", givenAt: "14:02") == "Sending A, given 14:02 offline")
     }

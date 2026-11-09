@@ -55,8 +55,9 @@ public struct ItemScreen: Equatable, Sendable {
     /// `displayedDigest` is the digest of the version the screen shows, `nil` before it shows one. While the item's own
     /// `displayDigest` differs, the bar is `.changed` until John takes the new version (§6.8). `local` is the device's own
     /// marks: an item whose answer, or other write, is on its way, or whose answer waits in the outbox, offers no answer,
-    /// as its row does not, and the bar says where it is instead (ruling on Task 21's screen, Task 25b); the answer flow's
-    /// refusal of a second answer stays behind it. The bar's other rules are `AnswerBar.make`'s.
+    /// as its row does not, and the bar says where it is in place of the answers it would offer (ruling on Task 21's screen,
+    /// Task 25b); an item that left the stream or changed on screen reads so first (ruling on Task 25b's M-2, Task 30b). The
+    /// answer flow's refusal of a second answer stays behind it. The bar's other rules are `AnswerBar.make`'s.
     public static func make(
         item: Item, displayedDigest: String?, now: Date, timeZone: TimeZone, size: TypeSize, local: LocalState = LocalState()
     ) -> ItemScreen {
