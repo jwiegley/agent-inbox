@@ -37,7 +37,7 @@ from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import meta_set, open_store, txn
+from agent_inbox.store import SCHEMA, meta_set, open_store, put_item, txn
 from tests.fakes import FIXTURES
 
 
@@ -215,6 +215,27 @@ def _insert(db: sqlite3.Connection, table: str, columns: dict) -> None:
     """One row of `table` with `columns` named, every other column NULL."""
     db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
                tuple(columns.values()))
+
+
+def before_native_kind(item: dict) -> dict:
+    """`item` as the gateway wrote it before Task 30c: its `native` without `kind`, which version 3 of the store adds to
+    every item (the coordinator's ruling on Task 26; the review of Task 30c)."""
+    return {**item, "native": {name: value for name, value in item["native"].items() if name != "kind"}}
+
+
+def version_2_store(path: Path, items: list[dict], now: float) -> Path:
+    """A store at `path` as its schema's version 2 left it, holding `items` as the gateway wrote them then: the schema
+    without the holds' two indexes that version 3 adds, and each item, and the event that announced it, without
+    `native.kind` (`before_native_kind`), stored at `now` under `make_ctx`'s tag key. Closed before it returns."""
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        db.row_factory = sqlite3.Row
+        for statement in SCHEMA.split(";"):
+            if statement.strip() and "CREATE INDEX holds_" not in statement:
+                db.execute(statement)
+        meta_set(db, "schema_version", "2")
+        for item in items:
+            put_item(db, before_native_kind(item), now, bytes(range(32)))
+    return path
 
 
 def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult]]:

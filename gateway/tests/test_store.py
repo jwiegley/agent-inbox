@@ -438,3 +438,52 @@ def test_return_at_reads_back_the_return_set_on_an_item(store):
     assert return_at(store, a["id"]) == T0 + 4 * 3600
     set_return_at(store, a["id"], None)
     assert return_at(store, a["id"]) is None
+
+
+# The review of Task 30c: version 3 keeps a page's kind in `native.kind`, which withdrawal reads, so a store of
+# version 2 gives each item it holds the key as it opens: a page the kind that version 2 read back from what the page
+# was shaped as, and any other item null, as the shapers of version 3 leave it.
+
+from agent_inbox.readers.scanstate import Page, host_of
+from agent_inbox.shape.pages import shape_pipe, shape_page
+from tests.helpers import version_2_store
+
+ARES = "0a1b2c3d-1794000000"
+ITEM_COLUMNS = "SELECT id, seq, rev, tag, display_digest, closed_at FROM items ORDER BY id"
+
+
+def page_item(n, kind, where, detail, session_id=""):
+    """The item `shape_page` makes of a page of `kind` that the catalog has no session for, keyed by `n`."""
+    key = f"{n:x}" * 64
+    page = Page(key, "page:" + key[:32], where, host_of(where), kind, detail, session_id, None, None)
+    return shape_page(page, session=None, positron_hosts=(), first_seen=T0)
+
+
+def test_a_version_2_store_gives_each_item_the_native_kind_of_version_3_and_changes_nothing_else(tmp_path):
+    pages = [
+        page_item(1, "question", "local/ares-pipeline", "Shall I go on?", ARES),  # prose: a chat
+        page_item(2, "question", "local/ares-pipeline", "Bash command\n\n  make deploy\n\nDo you want to proceed?",
+                  ARES),  # a permission dialog
+        page_item(3, "question", "clio/list", "Which one?"),  # no session to name: a notice that needs the pane
+        page_item(4, "stall", "local/ares-pipeline", "No meaningful pane progress for the policy threshold.", ARES),
+        page_item(5, "steward", "steward",
+                  "conductor-nix-steward STATUS unchanged since 20261107T120000Z (tick 15m, 1 open)"),
+        page_item(6, "error", "clio/fallback/~/.local/bin/agent-deck", "ssh: timed out"),
+    ]
+    assert [page["kind"] for page in pages] == ["chat", "yesno", "notice", "notice", "notice", "notice"]
+    items = [*pages, poll(1), shape_pipe("router-changed", 1, "The router changed.", T0, "hera")]
+    kinds = ["question", "question", "question", "stall", "steward", "error", None, None]
+    path = version_2_store(tmp_path / "inbox.sqlite3", items, T0)
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        before = [get_item(db, item["id"]) for item in items]
+        events = events_after(db, 0, 100)
+        kept = [tuple(row) for row in db.execute(ITEM_COLUMNS)]
+    assert not any("kind" in item["native"] for item in before) and len(events) == len(items)
+    for _ in range(2):  # and opened again, at version 3 now, it is left as it is
+        with closing(open_store(path)) as db:
+            assert meta_get(db, "schema_version") == "3"
+            assert [get_item(db, item["id"]) for item in items] == [
+                {**item, "native": {**item["native"], "kind": kind}} for item, kind in zip(before, kinds)]
+            assert events_after(db, 0, 100) == events and head_seq(db) == len(items)  # the log as it was written
+            assert [tuple(row) for row in db.execute(ITEM_COLUMNS)] == kept

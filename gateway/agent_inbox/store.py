@@ -25,7 +25,9 @@ SCHEMA_VERSION = "3"
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
 # engine's listener looks up for each item it closes: the two indexes that version 3 adds (the coordinator's ruling on
-# Task 29), so that neither look reads a table that keeps every hold placed.
+# Task 29), so that neither look reads a table that keeps every hold placed. Version 3's items also carry
+# `native.kind`, a page's kind as the scanner paged it (the coordinator's ruling on Task 26), which `_migrate_from_2`
+# gives the items of a version 2 store.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -72,8 +74,14 @@ CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL,
 # added them to version 1 in place, so a version 1 store made since has them already (the coordinator's ruling on
 # Task 10d).
 _ADDED_IN_2 = (("pair_codes", "comparison_code", "TEXT"), ("pair_codes", "roster_key", "BLOB"))
-# What version 3 adds to a version 2 store: the holds' two indexes, as SCHEMA declares them.
+# What version 3 adds to a version 2 store: the holds' two indexes, as SCHEMA declares them, and `native.kind` in
+# each item (`_kind_in_version_2`).
 _ADDED_IN_3 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX holds_" in statement)
+# How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
+# one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
+# here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
+_V2_STEWARD_WHERE = "steward"
+_V2_STALL_ASK = "No meaningful pane progress for the policy threshold."
 
 EVENT_TYPES = frozenset({"item", "message", "hold", "roster"})  # C2.1
 
@@ -154,10 +162,33 @@ def _migrate_from_1(db: sqlite3.Connection) -> None:
 
 def _migrate_from_2(db: sqlite3.Connection) -> None:
     """Bring a version 2 store to version 3, inside the caller's transaction: make the holds' two indexes of
-    `_ADDED_IN_3`, as SCHEMA declares them, then record version 3. Its rows are kept."""
+    `_ADDED_IN_3`, as SCHEMA declares them, give each item that lacks it the `native.kind` of version 3
+    (`_kind_in_version_2`), then record version 3. Its rows are kept, each item with its `seq`, `rev`, digest and tag,
+    since the key is no part of what the digest covers (C5.1); and the log is kept as it was written, as every event
+    is, so an item's events carry the key from its next change on (the review of Task 30c)."""
     for statement in _ADDED_IN_3:
         db.execute(statement)
+    for row in db.execute("SELECT id, data FROM items").fetchall():
+        item = json.loads(row["data"])
+        if "kind" not in item["native"]:
+            item["native"]["kind"] = _kind_in_version_2(item)
+            db.execute("UPDATE items SET data = ? WHERE id = ?", (_json(item), row["id"]))
     meta_set(db, "schema_version", "3")
+
+
+def _kind_in_version_2(item: dict) -> str | None:
+    """The `native.kind` of an item that a version 2 store holds: for a `page:` item the kind that version 2's
+    withdrawal read back from what the page was shaped as, `question` for one shaped as a question or as a notice that
+    needs the pane, `steward` for a notice at the scanner's `steward`, `stall` for one whose ask is the scanner's line
+    for a stall, and `error` for any other notice; so that the item is read as version 2 read it, an error whose text is
+    that line reading as a stall, as it did there. Any other item takes null, as version 3's shapers leave it."""
+    if not item["id"].startswith("page:"):
+        return None
+    if item["kind"] != "notice" or item["marks"]["needs_pane"] is not None:
+        return "question"
+    if item["native"]["location"] == _V2_STEWARD_WHERE:
+        return "steward"
+    return "stall" if item["ask"] == _V2_STALL_ASK else "error"
 
 
 @contextmanager

@@ -61,7 +61,7 @@ from agent_inbox.shape.steward import shape_steward_question, steward_line_and_d
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, items_by_ids, meta_get, meta_set, open_items, put_item, put_message,
                                txn)
-from agent_inbox.withdrawal import OPEN_ROWS, Withdrawal, asked_again, asks, is_open
+from agent_inbox.withdrawal import OPEN_ROWS, Withdrawal, asked_again, asked_sessions, is_open
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
@@ -595,7 +595,8 @@ class Engine(Withdrawal):
         does not. A session holds its place only by an open item that asks its question (`withdrawal.asks`), an open
         `menu:` item among them, since it is shaped once; a notice of the session's asks nothing, so a stale steward's
         notice, shaped with its conductor session, never holds back that session's menu (the coordinator's ruling on
-        Task 25c)."""
+        Task 25c). Nor does an item that cannot be read, which is logged as `shape.failed` and passed over
+        (`withdrawal.asked_sessions`), so that it stops no menu's registration and no tick (the review of Task 30c)."""
         listed = {session_id: session for session_id, session in snap.sessions.items()
                   if (host := snap.hosts.get(session.host)) is not None and host.reachable}
         for session_id in [session_id for session_id in self._first_menu_at
@@ -604,7 +605,7 @@ class Engine(Withdrawal):
         for session_id, session in listed.items():
             if session.substate == _MENU_SUBSTATE:
                 self._first_menu_at.setdefault(session_id, snap.now)
-        asked = {item["asker"]["session_id"] for item in open_items(self.ctx.db) if asks(item)}
+        asked = asked_sessions(open_items(self.ctx.db), "shape.failed")
         for session, minutes in missed_menus(listed, asked, self._first_menu_at, snap.now):
             try:
                 await self._register_menu(session, minutes, snap)

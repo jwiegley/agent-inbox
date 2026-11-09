@@ -356,8 +356,9 @@ class Withdrawal:
         read cleanly, its host's listing with it, so that a session that fails again with another text keeps its page
         (`Running again`; the coordinator's ruling on Task 26), and a stale steward page that the pass no longer lists,
         its check of the stewards clean (`STATUS fresh again`). And a missed menu leaves as gone once another open item
-        asks its session's question (`asks`: a notice of the session's asks none), or once a current listing of its
-        host shows the session out of its menu, or not at all (`_menu_left`)."""
+        asks its session's question (`asked_sessions`: a notice of the session's asks none, nor does an item that
+        cannot be read), or once a current listing of its host shows the session out of its menu, or not at all
+        (`_menu_left`)."""
         state = snap.state
         p = None if state is None else state.pass_result
         new = snap.state_changed and p is not None
@@ -365,7 +366,7 @@ class Withdrawal:
         served = None if p is None else _as_served(p)
         progress = {} if state is None else _served_progress(state.progress)
         items = open_items(self.ctx.db)
-        asked = {item["asker"]["session_id"] for item in items if asks(item) and not item["id"].startswith("menu:")}
+        asked = asked_sessions([item for item in items if not item["id"].startswith("menu:")], "withdraw.failed")
         written = []
         for item in items:
             try:
@@ -533,7 +534,9 @@ def _refused_at(item: dict) -> float:
 
 def _page_kind(item: dict) -> str:
     """What the scanner paged for a `page:` item, `question`, `stall`, `steward` or `error`, as `shape_page` keeps it
-    in `native.kind`, whatever the item was shaped as (the coordinator's ruling on Task 26)."""
+    in `native.kind`, whatever the item was shaped as (the coordinator's ruling on Task 26), and as the store gives it
+    to a page stored before then (`store._kind_in_version_2`). A page without it is a KeyError, which each step that
+    reads the page logs as it passes over that page alone (`asked_sessions`, and each rule's guard)."""
     return item["native"]["kind"]
 
 
@@ -658,6 +661,21 @@ def asks(item: dict) -> bool:
     25c)."""
     kind = item["id"].partition(":")[0]
     return kind in _ASKING or (kind == "page" and _page_kind(item) == "question")
+
+
+def asked_sessions(items: list[dict], failed: str) -> set[str | None]:
+    """The sessions whose question one of `items` asks (`asks`). Each item is read in a guard of its own, as each rule
+    reads each item: one that cannot be read, a page that holds no `native.kind` among them, is logged as `failed`, the
+    caller's event, and asks nothing, so that it holds no session's place and stops the reading of no other item, nor
+    the tick (the review of Task 30c)."""
+    asked = set()
+    for item in items:
+        try:
+            if asks(item):
+                asked.add(item["asker"]["session_id"])
+        except Exception as error:  # one item that cannot be read is not the others'
+            log_event(failed, item=item["id"], error=type(error).__name__.lower())
+    return asked
 
 
 def is_open(item: dict) -> bool:
