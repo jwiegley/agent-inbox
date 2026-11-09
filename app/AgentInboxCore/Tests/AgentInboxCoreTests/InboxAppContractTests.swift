@@ -288,11 +288,16 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try opened.outbox.all().isEmpty && model.draft == "Migrate it." && model.line == Lines.notSentSend)
     }
 
-    @Test func anUndoneAnswerWhoseCallWasLostEndsWhenASyncShowsHeraNeverHadIt() async throws {
-        let f = fake()
+    /// An answer John undid before its call was lost waits for a sync: one served a minute after the request began that shows
+    /// the item without the answer ends it, and one served sooner keeps it, since hera may not have taken the request yet. The
+    /// app gives the flow each sync page's `server_time` with the stored item (ruling on Task 25b's I-2, Task 30b).
+    @Test func anUndoneAnswerWhoseCallWasLostEndsWhenASyncAMinuteOnShowsHeraNeverHadIt() async throws {
+        let clock = TestClock(), f = fake { clock.now }
         let held = Holding(f, holding: "/v1/items/\(poll)/answer")
-        let a = try await launched(platform(held))
+        let a = try await launched(platform(held, now: { clock.now }))
         await a.networkChanged()
+        let chat = try #require(a.chatModel(for: item(8)))
+        await chat.load()
         let answered = item(0)
         let swipe = Task { await a.swipeAnswer(answered, key: "1", full: false) }
         try await held.arrived()
@@ -301,8 +306,16 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         held.release(failing: .lost)
         await swipe.value
         #expect(a.flow?.sending == [poll] && !a.stream.displayedIDs.contains(poll))
+        clock.advance(30)
+        f.emit(archiveMigrated)
         await a.networkChanged()
-        #expect(a.flow?.sending == [] && a.stream.displayedIDs.contains(poll))
+        // The chat gets its message only from the change, after the flow: the change has then been applied.
+        try await until { chat.entries.map(\.id) == ["m-2000"] }
+        #expect(a.flow?.sending == [poll] && !a.stream.displayedIDs.contains(poll), "a sync 30 s on keeps it")
+        clock.advance(30)
+        await a.networkChanged()
+        try await until { a.flow?.sending == [] }
+        #expect(a.stream.displayedIDs.contains(poll))
     }
 
     // MARK: The time log (§5.6)

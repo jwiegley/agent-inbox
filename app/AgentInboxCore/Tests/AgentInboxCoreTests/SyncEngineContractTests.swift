@@ -84,7 +84,10 @@ import AgentInboxFixtures
         t.on("GET", "/v1/sync", status: 200, json: Self.page(events, next: 4, head: 4, roster: roster, badge: 3, health: "{}"))
         #expect(await engine(t, s, r).syncNow() == .synced(head: 4))
         let hold = try Self.decoded(Hold.self, Self.hold)
-        let change = SyncChange(items: [Self.poll], messages: [Self.chat], holds: [hold], counts: true, health: true, roster: true)
+        // A page's change carries its `server_time` (ruling on Task 25b's I-2, Task 30b).
+        let change = SyncChange(
+            items: [Self.poll], messages: [Self.chat], holds: [hold], counts: true, health: true, roster: true,
+            serverTime: WireTime(string: "2026-11-07T22:20:05.000Z"))
         #expect(r.changes == [change])
         #expect(try s.messages(chatId: Self.chat).map(\.messageId) == ["m-1000"] && s.holds() == [hold])
         // The page's roster is the whole roster; its roster event is not read.

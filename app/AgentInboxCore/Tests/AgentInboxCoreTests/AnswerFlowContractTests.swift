@@ -681,7 +681,8 @@ import AgentInboxFixtures
         _ = try InboxStoreContractTests.sql(otherPath, Self.keepNoMore)
         await g.undo()
         #expect(try kept.all().isEmpty && g.queued.isEmpty && g.strip == nil)
-        g.itemsChanged([item(poll)])
+        // Ruling on Task 25b's I-2 (Task 30b): only a sync served a minute after the request began drops the write.
+        g.itemsChanged([item(poll)], serverTime: syncedAfter(60))
         #expect(g.sending.isEmpty, "a sync that shows the item without the answer drops its write")
     }
 
@@ -738,30 +739,39 @@ import AgentInboxFixtures
         #expect(g.sending.isEmpty, "the Mark read did not take the answer's tracking")
     }
 
+    /// The poll answered, undone before the 202, and the request lost on both listeners, with the DELETE of `holdId` scripted:
+    /// the flow, its outbox, the transport, and the answer's id.
+    func lostAfterUndo(holdId: String = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b") async throws
+        -> (AnswerFlow, Outbox, ScriptedTransport, String)
+    {
+        let t = ScriptedTransport()
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
+        let (f, outbox, _) = try make(t)
+        let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await posted.arrived()
+        await f.undo()
+        posted.open()
+        #expect(await answering.value == .uncertain(line: Lines.offline(lastSynced: Lines.hm(clock.now, zone))))
+        let answerId = try firstAnswerId(t)
+        return (f, outbox, t, answerId)
+    }
+
+    /// hera's `server_time` `seconds` after the clock's now, when the requests of a test began.
+    func syncedAfter(_ seconds: Double) -> WireTime {
+        WireTime(date: clock.now + seconds)
+    }
+
     /// Ruling on Task 23's Undo before a 202 whose request is then lost: hera may have taken the answer, so the Undo stays
     /// pending. The strip says the device is offline, the write is kept, its item stays `sending` and nothing is queued, and
     /// a second answer is refused. When a sync shows hera holds it, by the answer's hold in `holdsChanged` or the item's
-    /// answer in `itemsChanged`, the DELETE goes at once, as it would on the 202; a sync that shows the item without that
-    /// answer drops the write.
+    /// answer in `itemsChanged`, the DELETE goes at once, as it would on the 202; past its hold, it can no longer be undone,
+    /// and the strip says so (`Too late to undo: already sent.`) while its receipt settles it; a sync served at least 60 s
+    /// after the request began that shows the item without that answer drops the write (ruling on Task 25b's I-2, Task 30b).
     @Test func anUndoBeforeA202WhoseRequestIsLostWaitsForASync() async throws {
         let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", offline = "Offline · last synced 14:20"
-        /// The poll answered, undone before the 202, and the request lost, with the DELETE scripted.
-        func lostAfterUndo() async throws -> (AnswerFlow, Outbox, ScriptedTransport, String) {
-            let t = ScriptedTransport()
-            let posted = t.gate("POST", "/v1/items/\(poll)/answer")
-            t.fail(.lan, with: .lost)
-            t.fail(.wg, with: .lost)
-            t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
-            let (f, outbox, _) = try make(t)
-            let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
-            try await posted.arrived()
-            await f.undo()
-            posted.open()
-            #expect(await answering.value == .uncertain(line: offline))
-            let answerId = try firstAnswerId(t)
-            return (f, outbox, t, answerId)
-        }
-
         let (f, outbox, t, _) = try await lostAfterUndo()
         #expect(f.strip == Strip(text: offline, undoable: false, tone: .neutral, target: poll, until: clock.now + 2))
         #expect(try f.sending == [poll] && outbox.all().isEmpty && f.queued.isEmpty && deletes(t).isEmpty)
@@ -780,17 +790,58 @@ import AgentInboxFixtures
         try await until { !g.sending.contains(poll) }
         #expect(deletes(u) == ["/v1/holds/\(holdId)"])
 
-        // The item without that answer: hera never had it, and the write goes, with no DELETE.
+        // The item without that answer, by a sync a minute after the request: hera never had it, and the write goes, with no
+        // DELETE.
         let (h, _, v, _) = try await lostAfterUndo()
-        h.itemsChanged([item(poll)])
+        h.itemsChanged([item(poll)], serverTime: syncedAfter(61))
         #expect(h.sending.isEmpty && deletes(v).isEmpty)
         _ = await h.answer(item(poll), key: "2", condition: nil, path: .screen)
         #expect(posts(v).count == 3, "the poll takes an answer again")
 
-        // Past its hold already: it can no longer be undone, and its receipt settles it.
+        // Past its hold already, its receipt final: it can no longer be undone, its receipt settles it, and the strip says the
+        // Undo came too late.
+        let tooLate = Strip(text: "Too late to undo: already sent.", undoable: false, tone: .neutral, target: poll, until: clock.now + 2)
         let (k, _, w, id) = try await lostAfterUndo()
         k.itemsChanged([settled(poll, answerId: id, .recorded, "✓ Recorded")])
-        #expect(k.sending.isEmpty && k.strip?.text == "✓ Recorded" && deletes(w).isEmpty)
+        #expect(k.sending.isEmpty && k.strip == tooLate && deletes(w).isEmpty)
+
+        // Past its hold, its receipt not final yet: the strip says so at once, and the item stays `sending` until the receipt
+        // settles it, whose own line then shows.
+        let (m, _, x, sentId) = try await lostAfterUndo()
+        m.itemsChanged([settled(poll, answerId: sentId, .sending, "Sending 1")])
+        #expect(m.sending == [poll] && m.strip == tooLate && deletes(x).isEmpty)
+        #expect(await m.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Answered 1 · ares-pipeline · Undo"))
+        m.itemsChanged([settled(poll, answerId: sentId, .recorded, "✓ Recorded")])
+        #expect(m.sending.isEmpty && m.strip?.text == "✓ Recorded" && deletes(x).isEmpty)
+        #expect(Lines.tooLateToUndo == "Too late to undo: already sent.")
+    }
+
+    /// Ruling on Task 25b's I-2 (Task 30b): a write whose Undo waits for a sync is dropped only by a sync served at least 60 s
+    /// after its request began that shows the item without that answer. A sync hera served before it took a slow request
+    /// shows nothing of it yet, so an earlier one keeps the write, and so does a frame of the stream or a refresh that gives no
+    /// `server_time`; the feed gives the item each time, changed or not. Without the bound, a request that never reached hera
+    /// would keep its item `sending` until the app was relaunched.
+    @Test func aLostUndoIsDroppedOnlyByASyncAMinuteAfterItsRequest() async throws {
+        let (f, _, t, _) = try await lostAfterUndo()
+        f.itemsChanged([item(poll)])
+        #expect(f.sending == [poll], "no server_time keeps it")
+        f.itemsChanged([item(poll)], serverTime: syncedAfter(30))
+        #expect(f.sending == [poll], "a sync 30 s on keeps it")
+        f.itemsChanged([item(poll)], serverTime: syncedAfter(59.999))
+        #expect(f.sending == [poll], "a sync 59.999 s on keeps it")
+        f.itemsChanged([item("qna:4a5b6c7d8e9f")], serverTime: syncedAfter(61))
+        #expect(f.sending == [poll], "a sync that does not show the item keeps it")
+        f.itemsChanged([item(poll)], serverTime: syncedAfter(60))
+        #expect(f.sending.isEmpty && deletes(t).isEmpty, "a sync 60 s on drops it")
+        #expect(f.strip?.text == "Offline · last synced 14:20", "the drop shows nothing new")
+
+        // A request that began later is measured from its own start.
+        let (g, _, u, _) = try await lostAfterUndo()
+        clock.advance(120)
+        let (h, _, v, _) = try await lostAfterUndo()
+        g.itemsChanged([item(poll)], serverTime: syncedAfter(0))
+        h.itemsChanged([item(poll)], serverTime: syncedAfter(0))
+        #expect(g.sending.isEmpty && h.sending == [poll] && deletes(u).isEmpty && deletes(v).isEmpty)
     }
 
     /// The same for an answer from the outbox: taken back on its way and its request lost, it leaves the outbox, and its
@@ -992,7 +1043,8 @@ import AgentInboxFixtures
         lost.open()
         #expect(await undone.value == .uncertain(line: "Offline · last synced 14:20"))
         #expect(h.sending == [poll])
-        h.itemsChanged([item(poll)])
+        // Ruling on Task 25b's I-2 (Task 30b): only a sync served a minute after the request began drops the write.
+        h.itemsChanged([item(poll)], serverTime: syncedAfter(60))
         #expect(h.sending.isEmpty && deletes(v).isEmpty)
         deleting.open()
 
@@ -1006,6 +1058,71 @@ import AgentInboxFixtures
         ending.open()
         #expect(await settling.value == .held(holdId: holdId))
         #expect(k.sending.isEmpty && k.strip?.text == "Not sent: gateway restarted")
+    }
+
+    /// Ruling on Task 25b's N-1 (Task 30b), the re-review's two probes: the device's own earlier hold on the item is never
+    /// taken for a later answer. John answers (hera holds it as H1), undoes it (H1 cancelled) and answers again, and undoes that
+    /// before its reply, which is lost or cannot be read; a lagging stream brings H1's placement and its cancellation while the
+    /// second call is out, or after its reply. The flow remembers H1 as its own, so H1's DELETE goes once, and the second
+    /// answer's own hold, H2, is the one undone when the stream brings it.
+    @Test(arguments: ["unreadable", "lost"], [true, false])
+    func theDevicesOwnEarlierHoldIsNeverTakenForALaterAnswer(_ reply: String, whileOut: Bool) async throws {
+        let h1 = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", h2 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        let label = "\(reply), H1 reported \(whileOut ? "while the call is out" : "after the reply")"
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(h1))
+        t.on("DELETE", "/v1/holds/\(h1)", status: 200, json: cancelledHold(h1, op: "answer", target: poll))
+        let (f, _, _) = try make(t)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .held(holdId: h1))
+        await f.undo()
+        #expect(f.sending.isEmpty && deletes(t) == ["/v1/holds/\(h1)"])
+
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        if reply == "lost" {
+            t.fail(.lan, with: .lost)
+            t.fail(.wg, with: .lost)
+        } else {
+            t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: "[]")
+        }
+        t.on("DELETE", "/v1/holds/\(h1)", status: 404, json: refusal("hold_not_found", "Nothing to undo."))
+        t.on("DELETE", "/v1/holds/\(h2)", status: 200, json: cancelledHold(h2, op: "answer", target: poll))
+        let answering = Task { await f.answer(item(poll), key: "2", condition: nil, path: .screen) }
+        try await posted.arrived()
+        await f.undo()
+        let lagging = [hold(h1, .answer, poll, .held), hold(h1, .answer, poll, .cancelled)]
+        if whileOut { f.holdsChanged(lagging) }
+        posted.open()
+        _ = await answering.value
+        if !whileOut { f.holdsChanged(lagging) }
+        #expect(f.sending == [poll], "\(label): the second answer still waits for a sync")
+        f.holdsChanged([hold(h2, .answer, poll, .held)])
+        try await until { f.sending.isEmpty }
+        #expect(deletes(t) == ["/v1/holds/\(h1)", "/v1/holds/\(h2)"], "\(label)")
+        #expect(f.strip?.text != "Nothing to undo.", "\(label)")
+    }
+
+    /// A held answer hold kept for an answer while its call is out, when it is not the device's own, is let go once its
+    /// cancellation is reported: a write with no hold id has sent no DELETE, so a cancelled hold is not its own. The Undo that
+    /// then waits for a sync takes the answer's own hold when it comes (ruling on Task 25b's N-1, Task 30b).
+    @Test func aCancelledEndLetsGoOfTheHoldKeptForAnAnswerWhileItsCallIsOut() async throws {
+        let other = "9b2d7e4f-1a3c-4e5b-8d6f-7a8b9c0d1e2f", own = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        let t = ScriptedTransport()
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: "[]")
+        t.on("DELETE", "/v1/holds/\(other)", status: 404, json: refusal("hold_not_found", "Nothing to undo."))
+        t.on("DELETE", "/v1/holds/\(own)", status: 200, json: cancelledHold(own, op: "answer", target: poll))
+        let (f, _, _) = try make(t)
+        let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await posted.arrived()
+        await f.undo()
+        f.holdsChanged([hold(other, .answer, poll, .held)])
+        f.holdsChanged([hold(other, .answer, poll, .cancelled)])
+        posted.open()
+        #expect(await answering.value == .uncertain(line: "Uncertain: check the session"))
+        #expect(f.sending == [poll])
+        f.holdsChanged([hold(own, .answer, poll, .held)])
+        try await until { f.sending.isEmpty }
+        #expect(deletes(t) == ["/v1/holds/\(own)"])
     }
 
     // MARK: The outbox's sends (§9.5, CC-18)

@@ -46,10 +46,15 @@ public struct SyncChange: Equatable, Sendable {
     public var resynced: Bool
     /// Whether hera revoked the device, whose store is now empty (§13.7).
     public var revoked: Bool
+    /// hera's `server_time` on the sync page the change applied (C2.4); `nil` for a frame of the stream, a resync and a
+    /// revocation, which carry none. The answer flow drops an answer whose Undo waits for a sync only by a page served long
+    /// enough after its request (ruling on Task 25b's I-2, Task 30b).
+    public var serverTime: WireTime?
 
     public init(
         items: Set<String> = [], messages: Set<String> = [], holds: [Hold] = [], counts: Bool = false, health: Bool = false,
-        roster: Bool = false, alarms: [DeviceAlarm] = [], resynced: Bool = false, revoked: Bool = false
+        roster: Bool = false, alarms: [DeviceAlarm] = [], resynced: Bool = false, revoked: Bool = false,
+        serverTime: WireTime? = nil
     ) {
         self.items = items
         self.messages = messages
@@ -60,6 +65,7 @@ public struct SyncChange: Equatable, Sendable {
         self.alarms = alarms
         self.resynced = resynced
         self.revoked = revoked
+        self.serverTime = serverTime
     }
 }
 
@@ -219,7 +225,7 @@ public actor SyncEngine {
         checkDigests(items)
         onChange(SyncChange(
             items: Set(items.map(\.id)), messages: Set(messages.map(\.chatId)), holds: holds, counts: true,
-            health: page.health != nil, roster: true, alarms: alarms))
+            health: page.health != nil, roster: true, alarms: alarms, serverTime: page.serverTime))
     }
 
     /// Replaces the cache after a `410 resync` (C2.5): the open items, every page of the last 30 days of history, and the

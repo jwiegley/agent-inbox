@@ -276,6 +276,11 @@ public enum Lines {
     /// came back 2xx and could not be read, so that no receipt says it (ruling on Task 23's unreadable 2xx, Task 25b).
     public static let uncertain = "Uncertain: check the session"
 
+    /// C11.1's `hold_applied` line, which the device shows itself when an answer whose Undo waited for a sync, its request
+    /// lost or its 2xx unread, turns out past its hold, so that no DELETE was refused to say it (ruling on Task 25b's I-2, Task
+    /// 30b).
+    public static let tooLateToUndo = "Too late to undo: already sent."
+
     public static func markedRead(_ title: String) -> String {
         "Marked read · \(title) · Undo"
     }
