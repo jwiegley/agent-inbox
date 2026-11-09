@@ -422,8 +422,9 @@ public final class AnswerFlow {
     ///
     /// The feed is the stored snapshot of every item in `sending` after each change and each sync, changed or not, and in the
     /// stream or out of it (`InboxApp.refresh`): an answer whose Undo waits for a sync learns its fate only from an item it is
-    /// shown. `serverTime` is hera's `server_time` on the sync page that brought the store to what `items` shows, `nil` for a
-    /// frame of the stream or a refresh with no page.
+    /// shown. `serverTime` is hera's `server_time` on the sync page that brought the store to hera's head, the last of a
+    /// catch-up, so that `items` shows all hera held when it served that page; `nil` for an earlier page of a catch-up, which
+    /// may not yet carry the answer, a frame of the stream or a refresh with no page (`SyncChange.serverTime`).
     ///
     /// An answer whose Undo waits for a sync learns its fate from its item's `answer` (rulings on Task 23's lost Undo, Task
     /// 25b, and on Task 25b's I-2, Task 30b): held under a hold the item names, its DELETE goes at once; past its hold, it can

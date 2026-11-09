@@ -42,9 +42,10 @@ import AgentInboxFixtures
     }
     static func page(
         _ events: [String] = [], next: Int, head: Int, records: [String] = [], auditHead: Int = 0, auditMore: Bool = false,
-        base: (seq: Int, hash: String) = (0, zeros), roster: [String] = [], badge: Int = 0, health: String = "null"
+        base: (seq: Int, hash: String) = (0, zeros), roster: [String] = [], badge: Int = 0, health: String = "null",
+        serverTime: String = "2026-11-07T22:20:05.000Z"
     ) -> String {
-        #"{"events": [\#(events.joined(separator: ", "))], "next": \#(next), "head": \#(head), "more": false, "audit": {"records": [\#(records.joined(separator: ", "))], "head": \#(auditHead), "more": \#(auditMore), "base": {"seq": \#(base.seq), "hash": "\#(base.hash)"}}, "roster": [\#(roster.joined(separator: ", "))], "counts": {"unread": 0, "blocking": 0, "rest": 0, "badge": \#(badge), "check": 0, "unreachable": {}}, "health": \#(health), "server_time": "2026-11-07T22:20:05.000Z"}"#
+        #"{"events": [\#(events.joined(separator: ", "))], "next": \#(next), "head": \#(head), "more": false, "audit": {"records": [\#(records.joined(separator: ", "))], "head": \#(auditHead), "more": \#(auditMore), "base": {"seq": \#(base.seq), "hash": "\#(base.hash)"}}, "roster": [\#(roster.joined(separator: ", "))], "counts": {"unread": 0, "blocking": 0, "rest": 0, "badge": \#(badge), "check": 0, "unreachable": {}}, "health": \#(health), "server_time": "\#(serverTime)"}"#
     }
     /// The stream's body: each frame's lines, then the blank line that ends it.
     static func stream(_ frames: [[String]]) -> String {
@@ -84,7 +85,7 @@ import AgentInboxFixtures
         t.on("GET", "/v1/sync", status: 200, json: Self.page(events, next: 4, head: 4, roster: roster, badge: 3, health: "{}"))
         #expect(await engine(t, s, r).syncNow() == .synced(head: 4))
         let hold = try Self.decoded(Hold.self, Self.hold)
-        // A page's change carries its `server_time` (ruling on Task 25b's I-2, Task 30b).
+        // A page that reaches `head` carries its `server_time` in its change (ruling on Task 25b's I-2, Task 30b).
         let change = SyncChange(
             items: [Self.poll], messages: [Self.chat], holds: [hold], counts: true, health: true, roster: true,
             serverTime: WireTime(string: "2026-11-07T22:20:05.000Z"))
@@ -102,6 +103,17 @@ import AgentInboxFixtures
         #expect(await engine(t, s, r).syncNow() == .synced(head: 3))
         #expect(r.badges == [9] && r.changes.map(\.counts) == [true, true, true] && r.changes.map(\.health) == [false, false, false])
         #expect(try s.meta(.counts, as: Counts.self)?.badge == 9)
+    }
+    /// A catch-up is one sync: only its page that reaches `head` carries its `server_time`, since an earlier page, however
+    /// late hera served it, may not yet carry an answer a later page brings, and the answer flow drops a write whose Undo waits
+    /// for a sync by that time (ruling on Task 25b's I-2, Task 30b; review 1 of Task 30b).
+    @Test func onlyThePageThatReachesHeadCarriesItsServerTime() async throws {
+        let t = ScriptedTransport(), s = try InboxStore.inMemory(), r = Recorder()
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 1, head: 2, serverTime: "2026-11-07T22:21:06.000Z"))
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 2, head: 2, serverTime: "2026-11-07T22:21:07.000Z"))
+        #expect(await engine(t, s, r).syncNow() == .synced(head: 2))
+        #expect(r.changes.map(\.serverTime) == [nil, WireTime(string: "2026-11-07T22:21:07.000Z")])
+        #expect(r.changes.map(\.counts) == [true, true], "each page still reports its change")
     }
     @Test func aPendingDeviceIsOfflineWithHerasLine() async throws {
         let t = ScriptedTransport(), s = try InboxStore.inMemory(), r = Recorder(), clock = TestClock()

@@ -587,9 +587,10 @@ public final class InboxApp {
     /// Brings the screens into step with the store: the counts, the health, the roster and the alarms; the flow, with the
     /// stored snapshot of every item it marks as sending, changed or not, in the stream or out of it, so that an Undo that
     /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), with `serverTime`, the `server_time` of
-    /// the sync page the change applied, `nil` for any other (ruling on Task 25b's I-2, Task 30b), and `holds`; then the
-    /// models of the chats closed whose holds have all settled go, and the stream. When the store cannot be read, as while
-    /// the device locks (§13.7; ruling on Task 11), what the screens show stays as it is.
+    /// the sync page the change applied when that page reached hera's head, `nil` for any other (`SyncChange.serverTime`;
+    /// ruling on Task 25b's I-2, Task 30b), and `holds`; then the models of the chats closed whose holds have all settled go,
+    /// and the stream. When the store cannot be read, as while the device locks (§13.7; ruling on Task 11), what the screens
+    /// show stays as it is.
     private func refresh(holds: [Hold] = [], serverTime: WireTime? = nil) {
         do {
             let counts = try store.meta(.counts, as: Counts.self)

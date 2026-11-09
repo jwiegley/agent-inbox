@@ -46,9 +46,11 @@ public struct SyncChange: Equatable, Sendable {
     public var resynced: Bool
     /// Whether hera revoked the device, whose store is now empty (§13.7).
     public var revoked: Bool
-    /// hera's `server_time` on the sync page the change applied (C2.4); `nil` for a frame of the stream, a resync and a
-    /// revocation, which carry none. The answer flow drops an answer whose Undo waits for a sync only by a page served long
-    /// enough after its request (ruling on Task 25b's I-2, Task 30b).
+    /// hera's `server_time` on the sync page the change applied when that page reaches `head`, the last of a catch-up (C2.4):
+    /// only then does the store hold everything hera held when it served the page. `nil` for an earlier page of a catch-up,
+    /// which may not yet carry an answer a later page brings, and for a frame of the stream, a resync and a revocation, which
+    /// carry none. The answer flow drops an answer whose Undo waits for a sync only by a page served long enough after its
+    /// request (ruling on Task 25b's I-2, Task 30b; review 1 of Task 30b).
     public var serverTime: WireTime?
 
     public init(
@@ -192,7 +194,8 @@ public actor SyncEngine {
     /// Applies one page. First the alarms its audit records and its roster call for, so that a failure afterwards finds them
     /// again; then its events, roster, counts, health, cursor and audit checkpoint in one transaction; then, when the audit
     /// was verified to its head, `verifiedAuditAt`, the page's `server_time`, which the journal's retention waits for (§12.9,
-    /// §13.7), and `lastSyncAt`.
+    /// §13.7), and `lastSyncAt`. The change it reports carries the page's `server_time` only when the page reaches `head`
+    /// (`SyncChange.serverTime`).
     ///
     /// An event of a type this build does not list is skipped, and one that cannot be read is skipped and counted once the
     /// page is written; either way the cursor becomes `next` (C2.4). Roster events are not read: the page's `roster` is the
@@ -225,7 +228,8 @@ public actor SyncEngine {
         checkDigests(items)
         onChange(SyncChange(
             items: Set(items.map(\.id)), messages: Set(messages.map(\.chatId)), holds: holds, counts: true,
-            health: page.health != nil, roster: true, alarms: alarms, serverTime: page.serverTime))
+            health: page.health != nil, roster: true, alarms: alarms,
+            serverTime: page.next == page.head ? page.serverTime : nil))
     }
 
     /// Replaces the cache after a `410 resync` (C2.5): the open items, every page of the last 30 days of history, and the

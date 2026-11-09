@@ -12,10 +12,10 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 /// §14.3, C1.6, C2.4, C10.2, CC-16, CC-23, PP-9): a revocation, also one that meets a sync, a read, a write or a chat message
 /// on its way, the pairing's token, the old flow let go, keys it could not discard, and a store that cannot open; the listener
 /// order relearnt; the freshness line; the settings and VoiceOver's hold; the outbox's flushes, old answers and expired
-/// messages; an Undo whose call was lost; the time log's swipe records and corrections, by answer; the device's `sending` mark
-/// on the stream, and `local`; the refresh request; links and presence; the ticks and the live loop; Positron text and titles
-/// at background; whole items; the prune; the alarms; this device's keys, the stored items, the chat models, closed chats, and
-/// the messages the open chats a change names get.
+/// messages; an Undo whose call was lost, also over a catch-up of two pages; the time log's swipe records and corrections, by
+/// answer; the device's `sending` mark on the stream, and `local`; the refresh request; links and presence; the ticks and the
+/// live loop; Positron text and titles at background; whole items; the prune; the alarms; this device's keys, the stored
+/// items, the chat models, closed chats, and the messages the open chats a change names get.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct InboxAppContractTests {
@@ -435,7 +435,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 
     /// An answer John undid before its call was lost waits for a sync: one served a minute after the request began that shows
     /// the item without the answer ends it, and one served sooner keeps it, since hera may not have taken the request yet. The
-    /// app gives the flow each sync page's `server_time` with the stored item (ruling on Task 25b's I-2, Task 30b).
+    /// app gives the flow the `server_time` of the sync page that reaches hera's head with the stored item (ruling on Task
+    /// 25b's I-2, Task 30b).
     @Test func anUndoneAnswerWhoseCallWasLostEndsWhenASyncAMinuteOnShowsHeraNeverHadIt() async throws {
         let clock = TestClock(), f = fake { clock.now }
         let held = Holding(f, holding: "/v1/items/\(poll)/answer")
@@ -461,6 +462,62 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         await a.networkChanged()
         try await until { a.flow?.sending == [] }
         #expect(a.stream.displayedIDs.contains(poll))
+    }
+
+    /// A catch-up of two pages is one sync. hera took the answer John undid, though its reply was lost, and a catch-up a
+    /// minute on brings it on its second page: the first page, served a minute after the request, keeps the write, since the
+    /// stored item it leaves cannot yet show the answer; the page that reaches head shows the answer held, and the DELETE
+    /// goes (ruling on Task 25b's I-2, Task 30b; review 1 of Task 30b). Each page waits at a gate, so that the first page's
+    /// change reaches the flow before the second page is stored.
+    @Test func anUndoneAnswerWhoseCallWasLostWaitsForTheLastPageOfACatchUp() async throws {
+        typealias Sync = SyncEngineContractTests
+        let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", minuteOn = "2026-11-07T22:21:06.000Z"
+        let t = ScriptedTransport()
+        t.on("GET", "/v1/sync", status: 200, json: Sync.page([Sync.event(1, "item", Sync.fixture("c17-poll"))], next: 1, head: 1))
+        let a = try await launched(platform(t))
+        await a.networkChanged()
+        let answered = try #require(a.items(ids: [poll]).first)
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        let swipe = Task { await a.swipeAnswer(answered, key: "1", full: false) }
+        try await posted.arrived()
+        await a.undo()
+        posted.open()
+        await swipe.value
+        #expect(a.flow?.sending == [poll], "the Undo waits for a sync")
+        let post = try #require(t.sent.first { $0.request.method == "POST" }?.request)
+        let answerId = try #require((try JSONSerialization.jsonObject(with: post.body) as? [String: Any])?["answer_id"] as? String)
+
+        var held = try WireCoding.decoder.decode(Item.self, from: Data(Sync.fixture("c17-poll").utf8))
+        held.seq = 3
+        held.rev = 2
+        held.state = .held
+        held.stream = nil
+        held.answer = Answer(
+            answerId: answerId, by: .app, deviceId: pairing.deviceId, via: nil, path: "swipe", choice: "1", condition: nil,
+            text: nil, givenAt: WireTime(date: t0), holdId: holdId, dueAt: WireTime(string: "2026-11-07T22:21:10.000Z"),
+            receipt: Receipt(state: .held, code: nil, text: "Answered 1 · ares-pipeline · Undo", at: nil), decision: nil)
+        let heldEvent = Sync.event(3, "item", String(decoding: try WireCoding.encoder.encode(held), as: UTF8.self))
+        let first = t.gate("GET", "/v1/sync")
+        t.on("GET", "/v1/sync", status: 200, json: Sync.page(
+            [Sync.event(2, "message", Sync.message)], next: 2, head: 3, badge: 5, serverTime: minuteOn))
+        t.on("GET", "/v1/sync", status: 200, json: Sync.page([heldEvent], next: 3, head: 3, badge: 6, serverTime: minuteOn))
+        t.on("DELETE", "/v1/holds/\(holdId)", status: 200,
+             json: #"{"hold_id": "\#(holdId)", "state": "cancelled", "op": "answer", "target": "\#(poll)"}"#)
+        let catchingUp = Task { await a.networkChanged() }
+        try await first.arrived()
+        let second = t.gate("GET", "/v1/sync")
+        first.open()
+        try await second.arrived()
+        // The first page's change has reached the flow once the app shows its counts: `refresh` takes both at once.
+        try await until { a.counts?.badge == 5 }
+        #expect(a.flow?.sending == [poll], "a page short of head keeps the write, however late hera served it")
+        #expect(t.sent.allSatisfy { $0.request.method != "DELETE" })
+        second.open()
+        await catchingUp.value
+        try await until { a.flow?.sending == [] }
+        #expect(t.sent.map(\.request).filter { $0.method == "DELETE" }.map(\.path) == ["/v1/holds/\(holdId)"])
     }
 
     // MARK: The time log (§5.6)
