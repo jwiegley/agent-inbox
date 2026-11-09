@@ -9,7 +9,7 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.model import blank_item, blank_message, snapshot
 from agent_inbox.store import (append_event, due_returns, get_messages, items_by_ids, meta_set, open_items,
-                               put_message, set_return_at, txn)
+                               put_message, return_at, set_return_at, txn)
 
 KEY = bytes(range(32))
 T0 = 1794090000.0
@@ -25,8 +25,8 @@ def test_open_store_modes_and_wal(tmp_path):
         assert stat.S_IMODE((tmp_path / "s").stat().st_mode) == 0o700
         assert stat.S_IMODE((tmp_path / "s" / "inbox.sqlite3").stat().st_mode) == 0o600
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-        # Amended for the coordinator's ruling on Task 10d: the schema is version 2.
-        assert meta_get(db, "schema_version") == "2" and head_seq(db) == 0
+        # Amended for the coordinator's rulings on Task 10d and on Task 29 (in 30c): the schema is version 3.
+        assert meta_get(db, "schema_version") == "3" and head_seq(db) == 0
 
 def test_put_item_revs_and_events(store):
     a = put_item(store, d1(), T0, KEY)
@@ -98,8 +98,8 @@ def test_reopening_keeps_the_rows_and_another_schema_version_is_refused(tmp_path
         for name in ("inbox.sqlite3", "inbox.sqlite3-wal", "inbox.sqlite3-shm"):  # the WAL holds item text too
             assert stat.S_IMODE((tmp_path / "s" / name).stat().st_mode) == 0o600
     with closing(open_store(path)) as db:
-        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "2"
-        meta_set(db, "schema_version", "3")  # amended: version 2 is this gateway's, so a later one
+        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "3"
+        meta_set(db, "schema_version", "4")  # amended (Task 29's ruling, in 30c): version 3 is this gateway's
     with pytest.raises(RuntimeError):  # the store closes the connection it refuses
         open_store(path)
 
@@ -160,6 +160,7 @@ def columns(db):
 
 @pytest.mark.parametrize("ddl", [SCHEMA_V1, SCHEMA_V1_AMENDED], ids=["made before Task 10d", "made since"])
 def test_a_version_1_store_opens_as_version_2_with_the_rekey_columns_and_its_rows(tmp_path, ddl):
+    # Amended for the coordinator's ruling on Task 29 (in 30c): it opens at version 3, by way of version 2.
     assert SCHEMA_V1_AMENDED.count("roster_key BLOB);") == 1
     path = tmp_path / "inbox.sqlite3"
     with closing(sqlite3.connect(path)) as db, db:
@@ -168,9 +169,9 @@ def test_a_version_1_store_opens_as_version_2_with_the_rekey_columns_and_its_row
         db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey) VALUES (?, ?, ?)", ("ab" * 32, T0, DEVICE))
     with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
         made_at_2 = (meta_get(new, "schema_version"), columns(new))
-    assert made_at_2[0] == "2"
+    assert made_at_2[0] == "3"
     with closing(open_store(path)) as db:
-        # the same columns, in the same order, as a store made at version 2, and the rows it had
+        # the same columns, in the same order, as a store made at this version, and the rows it had
         assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
         assert [dict(row) for row in db.execute("SELECT * FROM pair_codes")] == [{
             "code_sha256": "ab" * 32, "expires_at": T0, "rekey": DEVICE, "used_at": None, "device_id": None,
@@ -390,3 +391,50 @@ def test_a_positron_message_event_is_withheld_and_the_store_keeps_the_text(store
     (stored,), more = get_messages(store, CHAT, None, 10)
     assert (stored["withheld"], stored["text"], stored["ask"], more) == (False, "I rotated the key. Ship it?",
                                                                          "Ship it?", False)
+
+
+# The coordinator's rulings on Tasks 25c and 29 (applied in Task 30c): schema version 3 indexes the holds that the hold
+# manager polls and the ones the engine's listener looks up by item, and a marked-read item's return is read back.
+
+SCHEMA_V2 = SCHEMA_V1_AMENDED  # version 2 is version 1 as Task 10d left it, numbered 2
+
+
+def indexes(db):
+    return sorted((row[0], row[1]) for row in db.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'holds' AND sql IS NOT NULL"))
+
+
+def test_a_version_2_store_opens_as_version_3_with_the_holds_indexes_and_its_rows(tmp_path):
+    path = tmp_path / "inbox.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(SCHEMA_V2)
+        db.execute("INSERT INTO meta VALUES ('schema_version', '2')")
+        db.execute("INSERT INTO holds VALUES ('h1', ?, 'answer', 'qna:2b3b5c56de32', NULL, 'held', ?, NULL, NULL, ?)",
+                   (DEVICE, T0 + 3, T0))
+    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
+        made = (meta_get(new, "schema_version"), columns(new), indexes(new))
+    assert made[0] == "3" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
+    for _ in range(2):  # and opened again, at version 3 now, it is left as it is
+        with closing(open_store(path)) as db:
+            assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
+            assert [tuple(row) for row in db.execute("SELECT hold_id, state, due_at FROM holds")] == [
+                ("h1", "held", T0 + 3)]
+
+
+@pytest.mark.parametrize("query,index", [
+    ("SELECT hold_id FROM holds WHERE state = 'held' AND due_at <= ? ORDER BY due_at, rowid", "holds_held_due"),
+    ("SELECT hold_id FROM holds WHERE state = 'held' AND target = ? ORDER BY due_at, rowid", "holds_target"),
+])
+def test_the_hold_managers_looks_read_an_index_not_the_whole_table(store, query, index):
+    plan = " ".join(row[3] for row in store.execute("EXPLAIN QUERY PLAN " + query, (T0,)))
+    assert f"USING INDEX {index}" in plan
+
+
+def test_return_at_reads_back_the_return_set_on_an_item(store):
+    a = put_item(store, poll(1, state="marked_read", stream=None), T0, KEY)
+    assert (return_at(store, a["id"]), return_at(store, "qna:ffffffffffff")) == (None, None)
+    set_return_at(store, a["id"], T0 + 4 * 3600)
+    put_item(store, {**a, "ask": "Ship build 1 now?"}, T0 + 60, KEY)  # a write of the item leaves it alone
+    assert return_at(store, a["id"]) == T0 + 4 * 3600
+    set_return_at(store, a["id"], None)
+    assert return_at(store, a["id"]) is None

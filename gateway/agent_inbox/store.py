@@ -18,11 +18,14 @@ from pathlib import Path
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 
-# Version 2. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 3. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
-# ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1.
+# ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
+# indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
+# engine's listener looks up for each item it closes: the two indexes that version 3 adds (the coordinator's ruling on
+# Task 29), so that neither look reads a table that keeps every hold placed.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -42,6 +45,8 @@ CREATE TABLE answers (device_id TEXT NOT NULL, answer_id TEXT NOT NULL, op TEXT 
 CREATE TABLE holds (hold_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, op TEXT NOT NULL,
   target TEXT NOT NULL, targets TEXT, state TEXT NOT NULL, due_at REAL NOT NULL,
   answer_id TEXT, reason TEXT, created_at REAL NOT NULL);
+CREATE INDEX holds_held_due ON holds (due_at) WHERE state = 'held';
+CREATE INDEX holds_target ON holds (target);
 CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
   key_storage TEXT NOT NULL, state TEXT NOT NULL, awaiting TEXT NOT NULL, sig_key BLOB NOT NULL,
   roster_key BLOB NOT NULL, comparison_code TEXT, created_at REAL NOT NULL, paired_at REAL,
@@ -67,6 +72,8 @@ CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL,
 # added them to version 1 in place, so a version 1 store made since has them already (the coordinator's ruling on
 # Task 10d).
 _ADDED_IN_2 = (("pair_codes", "comparison_code", "TEXT"), ("pair_codes", "roster_key", "BLOB"))
+# What version 3 adds to a version 2 store: the holds' two indexes, as SCHEMA declares them.
+_ADDED_IN_3 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX holds_" in statement)
 
 EVENT_TYPES = frozenset({"item", "message", "hold", "roster"})  # C2.1
 
@@ -104,8 +111,9 @@ def open_store(path: Path) -> sqlite3.Connection:
     """Open the store at `path`, making it if need be. Its directory is made mode 0700 and the file 0600, whatever
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions. A new store
-    takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), in
-    the transaction that reads its version; a store of any other version is refused with a RuntimeError."""
+    takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), and a
+    version 2 store to version 3 (`_migrate_from_2`), in the transaction that reads its version; a store of any other
+    version is refused with a RuntimeError."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.parent.chmod(0o700)
@@ -122,8 +130,11 @@ def open_store(path: Path) -> sqlite3.Connection:
                 if statement.strip():
                     db.execute(statement)
             meta_set(db, "schema_version", SCHEMA_VERSION)
-        elif meta_get(db, "schema_version") == "1":
-            _migrate_from_1(db)
+        else:
+            if meta_get(db, "schema_version") == "1":
+                _migrate_from_1(db)
+            if meta_get(db, "schema_version") == "2":
+                _migrate_from_2(db)
     version = meta_get(db, "schema_version")
     if version != SCHEMA_VERSION:
         db.close()
@@ -139,6 +150,14 @@ def _migrate_from_1(db: sqlite3.Connection) -> None:
         if column not in {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}:
             db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declared}")
     meta_set(db, "schema_version", "2")
+
+
+def _migrate_from_2(db: sqlite3.Connection) -> None:
+    """Bring a version 2 store to version 3, inside the caller's transaction: make the holds' two indexes of
+    `_ADDED_IN_3`, as SCHEMA declares them, then record version 3. Its rows are kept."""
+    for statement in _ADDED_IN_3:
+        db.execute(statement)
+    meta_set(db, "schema_version", "3")
 
 
 @contextmanager
@@ -360,6 +379,14 @@ def _holds_text(value: object, needle: str) -> bool:
 def set_return_at(db: sqlite3.Connection, item_id: str, at: float | None) -> None:
     """When a marked-read item comes back to the stream (C1.4: after Mark read's 4 hours), or None for never."""
     db.execute("UPDATE items SET return_at = ? WHERE id = ?", (at, item_id))
+
+
+def return_at(db: sqlite3.Connection, item_id: str) -> float | None:
+    """When the item comes back to the stream (`set_return_at`), or None for never, and for an item the store lacks:
+    what Mark read passes on to `lifecycle.mark_read`, so that a return already set stands (the coordinator's ruling on
+    Task 25c)."""
+    row = db.execute("SELECT return_at FROM items WHERE id = ?", (item_id,)).fetchone()
+    return None if row is None else row["return_at"]
 
 
 def due_returns(db: sqlite3.Connection, now: float) -> list[str]:
