@@ -44,12 +44,9 @@ public final class ReviewModel {
                 let router = try await client.call(.router())
                 commits = router.commits
                 files = router.files
-                diff = nil
-                diffTruncated = false
             case .builds:
                 let builds = try await client.call(.builds())
                 commits = builds.commits
-                files = []
                 diff = builds.diff
                 diffTruncated = builds.diffTruncated
             }
