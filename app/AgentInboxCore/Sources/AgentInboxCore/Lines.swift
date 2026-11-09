@@ -389,6 +389,22 @@ public enum Lines {
         n == 1 ? "1 day" : "\(n) days"
     }
 
+    // MARK: The history's first line and its confirmation (§5.4, C11.6; appendix A)
+
+    /// The history's first line, the day so far: `Today: 63 handled · 41 answered (median 9.8 s) · 15 elsewhere · 7 read`.
+    /// `medianSeconds` is the `{s}` of the median, with one decimal as `History.todayLine` makes it, and `nil` when the
+    /// device's log holds no answer's duration, which leaves ` (median … s)` out.
+    public static func today(handled: Int, answered: Int, medianSeconds: String?, elsewhere: Int, read: Int) -> String {
+        let median = medianSeconds.map { " (median \($0) s)" } ?? ""
+        return "Today: \(handled) handled · \(answered) answered\(median) · \(elsewhere) elsewhere · \(read) read"
+    }
+
+    /// The question asked before `D-n undo` of a steward's decision goes (§5.4, §6.4): C11.1's `confirm_control` form with
+    /// C11.6's effect for that control, `Confirm: undo decision D-3.` `decision` is the steward's `D-n`.
+    public static func confirmUndoDecision(_ decision: String) -> String {
+        confirmControl("undo decision \(decision)")
+    }
+
     // MARK: The history's footer (§5.4, C10.1)
 
     /// The day's reconciliation of Discord pages against the app's items, from the three numbers of C10.1's
