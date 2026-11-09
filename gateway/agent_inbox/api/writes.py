@@ -42,6 +42,17 @@ its text is in a steward's answer grammar (`grammar`), else `not_answerable`. Ch
 (`POST /v1/items/{item_id}/chat`) is no hold, since it types nothing in slice 1: a steward question opens its steward's
 conductor chat, made when absent, and an item whose session has a discussion chat opens that chat. Every one of these
 calls is recorded under its op, accepted or refused, with the request's signature.
+
+More and Drop on a steward question (`POST /v1/items/{item_id}/more`, `POST /v1/items/{item_id}/drop`; C3.3, §6.4) are
+the steward's own escapes, by the conductor route (C1.2's `via: conductor`): held writes that type `<q-id> more` and
+`<q-id> drop` into the steward's conductor session once their holds fall due (`executors.conductor`), each a typed
+operation (§13.9) on the `conductor` path, and each changing no item: More answers nothing, so it takes any steward
+question, its steward ready or not, and a Drop is the steward's to apply, as DECISIONS.md then says. Drop binds what
+John read, its display digest, and needs his confirmation, and only a steward that has read S2 and S3 takes it. A
+steward call to a question that another write holds, or that is decided, is `already_answered`, as an answer would be
+(the coordinator's ruling on Task 29), and one to a steward whose conductor session the catalog does not name is
+`chat_unavailable`, since the route has nowhere to send it. What the steward calls share is here (`_steward_files`,
+`steward_route`, `place_typed`), for Digest and D-n undo as well (`api.chats`).
 """
 import copy
 import json
@@ -58,6 +69,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
+from agent_inbox.executors.conductor import apply_typed, forget_typed, new_chat, queue_typed
 # Two private helpers are taken from their own modules, so that each has one copy: the router executor's read of a row
 # off the event loop (`_read`), and withdrawal's reading of a steward's files (`_steward_outcome`), which says whether
 # a question is still open and who decided it.
@@ -71,7 +83,6 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import outbound
-from agent_inbox.shape.chats import shape_conductor_chat
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import get_item, items_by_ids, put_item, return_at, set_return_at, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, GatewayError, line
@@ -190,9 +201,27 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             opened = await _open_chat(ctx, request, device_id, item_id)
         return json_response(opened)
 
+    async def more(request: web.Request) -> web.Response:
+        """C3.3: More on a steward question, held for `hold_ms`: 202 with C3.1's body, or the first refusal of
+        `_more`. Each is recorded as `more`, with the device and the item, where the request names it in its form."""
+        device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
+        with _refusal_recorded(ctx, request, "more", device_id=device_id, target=_named_item(item_id)):
+            accepted = await _more(ctx, request, device_id, item_id, json_body(request))
+        return json_response(accepted, 202)
+
+    async def drop(request: web.Request) -> web.Response:
+        """C3.3: Drop on a steward question, confirmed, held for `hold_ms`: 202 with C3.1's body, or the first refusal
+        of `_drop`. Each is recorded as `drop`, with the device and the item, where the request names it in its
+        form."""
+        device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
+        with _refusal_recorded(ctx, request, "drop", device_id=device_id, target=_named_item(item_id)):
+            accepted = await _drop(ctx, request, device_id, item_id, json_body(request))
+        return json_response(accepted, 202)
+
     return [web.post("/v1/items/{item_id}/answer", answer), web.delete("/v1/holds/{hold_id}", cancel),
             web.post("/v1/items/{item_id}/read", read), web.post("/v1/items/read", read_batch),
-            web.post("/v1/items/{item_id}/reply", reply), web.post("/v1/items/{item_id}/chat", chat)]
+            web.post("/v1/items/{item_id}/reply", reply), web.post("/v1/items/{item_id}/chat", chat),
+            web.post("/v1/items/{item_id}/more", more), web.post("/v1/items/{item_id}/drop", drop)]
 
 
 def _named_item(item_id: str) -> str | None:
@@ -785,7 +814,7 @@ async def _open_chat(ctx: Context, request: web.Request, device_id: str, item_id
     id names, made by `shape_conductor_chat` when the store holds none, with the steward's files read off the event
     loop for its topic, `since` now and its stream the one `open` puts it in (C1.1, C1.4); for any other item the
     chat of its session when that session has a discussion chat; else `chat_unavailable`. It is recorded as `chat`,
-    with the chat and whether it was made, in the transaction that makes it."""
+    with the chat and whether it was made, in the transaction that makes it (`executors.conductor.new_chat`)."""
     item = get_item(ctx.db, item_id)
     if item is None:
         raise GatewayError("not_found")
@@ -806,10 +835,7 @@ async def _open_chat(ctx: Context, request: web.Request, device_id: str, item_id
     with txn(ctx.db):
         created = session is not None and get_item(ctx.db, chat_id) is None  # another call may have made it meanwhile
         if created:
-            chat = shape_conductor_chat(steward, session, steward=files)
-            chat["since"] = ts(now)
-            chat["stream"] = stream_of(chat)
-            put_item(ctx.db, chat, now, ctx.tag_key)
+            put_item(ctx.db, new_chat(steward, session, files, now), now, ctx.tag_key)
         append_audit(ctx.db, audit_body("chat", now, request_sig=sig, device_id=device_id, target=item_id,
                                         chat_id=chat_id, created=created, verdict="accepted"), now)
     if created:
@@ -826,12 +852,107 @@ def _steward_session(ctx: Context, steward: str) -> Session | None:
     return None if named is None or named["session_id"] is None else ctx.catalog.session(named["session_id"])
 
 
+async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
+    """The files of the steward named `name`, read off the event loop by the engine's reader (`Context.sources`); None
+    for a name that no steward's directory has, and with no sources."""
+    return None if ctx.sources is None else (await ctx.sources.stewards()).get(name)
+
+
 def _discussion_chat(ctx: Context, item: dict) -> str | None:
     """The id of the discussion chat of `item`'s session (C3.3: a session with a discussion binding), None for an
     item whose session has none, or that names no session."""
     session_id = item["asker"]["session_id"]
     chat = None if session_id is None else get_item(ctx.db, f"chat:{session_id}")
     return None if chat is None or chat["source"] != "discussion" else chat["id"]
+
+
+# More and Drop (C3.3, §6.4), and the hold that every steward call places.
+
+async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
+    """The checks of More on `item_id`, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the steward's
+    files, read off the event loop (`_evidence`); the kill switch, the breaker and the `conductor` path's pause; the
+    question (`_steward_question`), whatever its steward's state, since `more` answers nothing (C3.3); the steward's
+    conductor session, `chat_unavailable` when the catalog names none; and last the device's rate, a typed operation.
+    Accepted, the hold that types `<q-id> more` (`place_typed`). C3.1's 202 body."""
+    hold_ms = _hold_ms(body)
+    _, files = await _evidence(ctx, item_id)
+    now = ctx.clock.now()
+    ctx.switches.check_writes(now, path="conductor")
+    _steward_question(ctx, item_id, files, now)
+    _, steward, q_id = item_id.split(":")  # stq:<steward>:<q-id>, C0.5
+    session = steward_route(ctx, steward)
+    ctx.switches.take_typed(device_id, False, now)
+    return place_typed(ctx, request, device_id, "more", item_id, session, f"{q_id} more", hold_ms, now,
+                       item_id=item_id)
+
+
+async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
+    """The checks of Drop on `item_id`, in their order, and its acceptance: the body's shape, `display_digest` text,
+    else `malformed`, and `hold_ms`; the steward's files, read off the event loop; the kill switch, the breaker and the
+    `conductor` path's pause; then the question (`_steward_question`), `confirmed: true`, else `needs_confirmation`,
+    a steward that has read S2 and S3, else `steward_not_ready` (C3.3), and the display digest, else
+    `item_changed`, which counts toward the breaker (§13.9); the steward's conductor session,
+    `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold that types
+    `<q-id> drop` (`place_typed`). C3.1's 202 body."""
+    digest = body.get("display_digest")
+    if not isinstance(digest, str):
+        raise GatewayError("malformed")
+    hold_ms = _hold_ms(body)
+    _, files = await _evidence(ctx, item_id)
+    now = ctx.clock.now()
+    ctx.switches.check_writes(now, path="conductor")
+    item = _steward_question(ctx, item_id, files, now)
+    if body.get("confirmed") is not True:
+        raise GatewayError("needs_confirmation")
+    if files is None or not ready(files.state):
+        raise GatewayError("steward_not_ready")
+    if digest != item["display_digest"]:
+        ctx.switches.note_digest_mismatch(now)
+        raise GatewayError("item_changed")
+    _, steward, q_id = item_id.split(":")  # stq:<steward>:<q-id>, C0.5
+    session = steward_route(ctx, steward)
+    ctx.switches.take_typed(device_id, False, now)
+    return place_typed(ctx, request, device_id, "drop", item_id, session, f"{q_id} drop", hold_ms, now,
+                       item_id=item_id)
+
+
+def _steward_question(ctx: Context, item_id: str, files: StewardFiles | None, now: float) -> dict:
+    """The steward question that More or Drop takes, refused in this order: `not_found`; an item that is no steward
+    question, which has no such escape, `not_answerable`; and one that another write holds or that is decided,
+    `already_answered` with the winner (`_taken`, its steward's files read)."""
+    item = get_item(ctx.db, item_id)
+    if item is None:
+        raise GatewayError("not_found")
+    if not item_id.startswith("stq:"):
+        raise GatewayError("not_answerable")
+    if _taken(item, None, files, now):
+        raise _already_answered(item, None, files, now)
+    return item
+
+
+def steward_route(ctx: Context, steward: str) -> Session:
+    """The conductor session that a steward call to `steward` types into (`_steward_session`); `chat_unavailable` while
+    the catalog names none, since the conductor route has nowhere to send it."""
+    session = _steward_session(ctx, steward)
+    if session is None:
+        raise GatewayError("chat_unavailable")
+    return session
+
+
+def place_typed(ctx: Context, request: web.Request, device_id: str, op: str, target: str, session: Session, text: str,
+                hold_ms: int, now: float, *, item_id: str | None = None, **recorded: object) -> dict:
+    """A steward call accepted: in one transaction, its hold, op `op` on `target`, the steward question or the
+    steward's chat, due `hold_ms` from now, and its record, with the request's signature, the hold's id and `recorded`;
+    then `text`, which the hold types into `session` once it falls due, kept for its applier
+    (`executors.conductor.queue_typed`) before the call yields, so that a hold of 0 finds it. C3.1's 202 body."""
+    sig = request_sig(request)
+    with txn(ctx.db):
+        hold = ctx.holds.place(device_id, op, target, hold_ms, now, request_sig=sig)
+        append_audit(ctx.db, audit_body(op, now, request_sig=sig, device_id=device_id, target=target,
+                                        hold_id=hold["hold_id"], verdict="accepted", **recorded), now)
+    queue_typed(hold["hold_id"], session, text, item_id=item_id)
+    ctx.bus.notify()
+    return _hold_body(hold["hold_id"], hold["due_at"], op, target)
 
 
 def _json(doc: dict) -> str:
@@ -843,3 +964,5 @@ HOLD_APPLIERS["answer"] = Applier(_apply_answer)
 HOLD_APPLIERS["read"] = Applier(_apply_read, on_drop=_forget_read)
 HOLD_APPLIERS["read-batch"] = Applier(_apply_read_batch, on_drop=_forget_read, drop_when_resolved=False)
 HOLD_APPLIERS["unread"] = Applier(_apply_unread)
+HOLD_APPLIERS["more"] = Applier(apply_typed, on_drop=forget_typed)
+HOLD_APPLIERS["drop"] = Applier(apply_typed, on_drop=forget_typed)

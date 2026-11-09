@@ -20,6 +20,8 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   STATUS page is shaped with that steward's own conductor session.
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
 - A menu that the scanner did not read is a `menu:` item (row 19), while no open item asks its session's question.
+- The replies to the conductor route's sends, which no source holds, are read from each send's transcript and joined to
+  their chats (`executors.conductor.match_replies`, §7.5), once a tick, by this one scheduler (ruling F-10).
 Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
 an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first. The notes
 are kept until withdrawal's rule 5 has used them, so a tick that fails before then leaves them to the next.
@@ -45,6 +47,7 @@ from dataclasses import dataclass
 
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
+from agent_inbox.executors.conductor import match_replies
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -199,8 +202,9 @@ class Engine(Withdrawal):
 
     async def _tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
-        first start lasts, then its count of the stores read (`_first_start`); and last the rules of withdrawal and the
-        timers, in their order (`Withdrawal._withdraw`)."""
+        first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
+        (`_match_replies`); and last the rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`).
+        Every write of the tick, a matched reply's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
@@ -215,6 +219,7 @@ class Engine(Withdrawal):
         await self._register_missed_menus(snap)
         if seen is None:
             self._first_start(snap)
+        await self._match_replies(snap.now)
         await self._withdraw(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
 
@@ -256,6 +261,15 @@ class Engine(Withdrawal):
             await self.ctx.copy.check_stores(now)
         except Exception as error:
             log_event("engine.copy_check_failed", error=type(error).__name__.lower())
+
+    async def _match_replies(self, now: float) -> None:
+        """The conductor route's replies, matched into their chats (`match_replies`): writes of the tick like any
+        other, each moving the head, so that `tick` wakes the streams for them (Task 27). A failure there, which
+        `match_replies` keeps to one send where it can, is logged, and the tick goes on to its withdrawal."""
+        try:
+            await match_replies(self.ctx, now)
+        except Exception as error:
+            log_event("engine.replies_failed", error=type(error).__name__.lower())
 
     def _named_rows(self) -> list[str]:
         """The router rows that open `qna:` items name, read whatever their age: each item's own and its current step's

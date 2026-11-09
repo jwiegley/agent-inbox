@@ -15,6 +15,11 @@ Subcommands, each with at most one JSON object on stdin and one on stdout:
 - `discussion-submit`: R2, `direct_threads.submit_main()`.
 - `transcript`: stdin `{"identity", "request"}`; `direct_threads.transcript(identity, request)`, or a held result with
   the first 300 characters of the reason when it raises ValueError.
+- `identity`: stdin `{"where", "session"}`, `session` naming the agent-deck session by its row's `id`;
+  `direct_threads.identity_for(where, row)`, `row` the session's whole row as agent-deck lists it now, read as the
+  copy's own `Live.validate` reads it (C8.3). The gateway keeps a few of a row's fields alone, and an identity made
+  from those fails `Live.validate`: agent-deck's runtime fields are compared there. A session that the listing lacks,
+  or a listing that fails, ends the launcher with no stdout.
 - `schema`: the tables and columns of both stores as the copy's own `connect()` makes them, in scratch stores in a
   fresh temporary directory, so that no CREATE TABLE runs on a live store and nothing is created under `--data`."""
 import argparse
@@ -54,6 +59,30 @@ def run_transcript(monitor_sessions, discord_qna, direct_threads) -> None:
     print(json.dumps(result))
 
 
+def run_identity(monitor_sessions, discord_qna, direct_threads) -> None:
+    event = json.load(sys.stdin)
+    where = event["where"]
+    print(json.dumps(direct_threads.identity_for(where, listed_row(monitor_sessions, where, event["session"]["id"]))))
+
+
+def listed_row(monitor_sessions, where: str, session_id: str) -> dict:
+    """The row that agent-deck lists for `session_id`, read where `where` places the session, as `Live.validate`
+    reads it: hera's `agent-deck list --json` for `local/`, else the remote's direct listing, which names its host. A
+    LookupError when the listing lacks the session, and the copy's own error when the listing fails."""
+    remote = where.split("/", 1)[0]
+    if remote == "local":
+        rows = monitor_sessions.listify(monitor_sessions.load_json_cmd(["agent-deck", "list", "--json"]))
+    else:
+        rows, errors = monitor_sessions.direct_remote_sessions(remote,
+                                                               monitor_sessions.configured_remote_map().get(remote))
+        if errors:
+            raise LookupError(f"the listing of {remote} failed")
+    row = next((row for row in rows if monitor_sessions.id_of(row) == session_id), None)
+    if row is None:
+        raise LookupError("agent-deck lists no such session")
+    return row
+
+
 def table_columns(db: sqlite3.Connection) -> dict[str, list[list[str]]]:
     """Each table of `db` but SQLite's own `sqlite_` tables, by name, with its columns in order as [name, declared
     type], from PRAGMA table_info: the shape of `readers.routerstore.table_columns`, so that the two compare."""
@@ -77,7 +106,7 @@ def run_schema(monitor_sessions, discord_qna, direct_threads) -> None:
 
 
 SUBCOMMANDS = {"router": run_router, "discussion-submit": run_discussion_submit, "transcript": run_transcript,
-               "schema": run_schema}
+               "identity": run_identity, "schema": run_schema}
 
 
 def main(argv: list[str] | None = None) -> int:

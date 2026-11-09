@@ -7,7 +7,8 @@ opening question, John's turns, and the replies that the bridge's worker matched
 never sends a discussion turn itself, so such a chat is read from the discussion store alone, and each of its messages
 is named by exactly one source key, `disc:<discussion>`, `turn:<event>` or `reply:<event>`, by which the store upserts
 it (Task 5). `shape_conductor_chat` makes the chat that opens a steward's or a conductor's session to John by the
-conductor route (§7.8), which has no discussion and no turn row; the messages of that route are Task 34's.
+conductor route (§7.8), which has no discussion and no turn row; the messages of that route are its executor's
+(`executors.conductor`).
 
 The shapers read no stored state: a chat that John closed, or that was answered in the pane, comes back when its newest
 agent message does (§7.3, C1.4), and the engine keeps the lifecycle. What a session or John wrote is sanitized here,
@@ -328,14 +329,16 @@ def shape_conductor_chat(name: str, session: Session, *, steward: StewardFiles |
     conductor that is none or one whose files were not read.
 
     The route binds no discussion, so the chat has no binding and no ask, and it is John's turn. A steward is shown
-    under its own name (C1.2), its topic is its channel, and the app pins the steward's questions in its chat by
-    `asker.steward`, which is its name whenever `name` is one (C0.5), files read or not; any other conductor is shown by
-    its session's title, else by its name. The chat is Positron's by the session's group, as §13.13 says of any item:
-    a Positron group, and a row that names no group, which the gateway cannot tell apart from one (the coordinator's
-    ruling on Task 22); by the group alone, since no Positron-only host is named here and a conductor is a session of
-    hera's own. `since` is left None: the chat has no agent message yet and the shaper no clock, so the caller sets
-    `since` before the item is stored, as C1.1 asks (Task 34). The messages of the route, which a send and its matched
-    reply make, are Task 34's. A session id outside C0.5 is a ValueError."""
+    under its own name (C1.2), its topic is its channel, sanitized as every served string is, since a channel name can
+    hold what the sanitizer masks (as `shape_steward_question` serves it), and the app pins the steward's questions in
+    its chat by `asker.steward`, which is its name whenever `name` is one (C0.5), files read or not; any other conductor
+    is shown by its session's title, else by its name. The chat is Positron's by the session's group, as §13.13 says of
+    any item: a Positron group, and a row that names no group, which the gateway cannot tell apart from one (the
+    coordinator's ruling on Task 22); by the group alone, since no Positron-only host is named here and a conductor is a
+    session of hera's own. `since` is left None: the chat has no agent message yet and the shaper no clock, so the
+    caller sets `since` before the item is stored, as C1.1 asks (`executors.conductor.new_chat`). The messages of the
+    route, which a send and its matched reply make, are its executor's (`executors.conductor`). A session id outside
+    C0.5 is a ValueError."""
     if not SESSION_ID.fullmatch(session.id):
         raise ValueError("a chat's id is C0.5's chat:<session>")
     conductor = sanitize(name)
@@ -344,7 +347,7 @@ def shape_conductor_chat(name: str, session: Session, *, steward: StewardFiles |
     title = steward_name or (sanitize(session.title) if session.title else None) or conductor
     item["asker"].update(asker_block(session))
     item["asker"].update(title=title, conductor=conductor, steward=steward_name,
-                         topic=None if steward is None else steward.channel)
+                         topic=None if steward is None or steward.channel is None else sanitize(steward.channel))
     item["positron"] = is_positron(session, session.host, ())
     item["escapes"]["chat"] = {"enabled": True, "via": "conductor", "reason": None}
     item["chat"] = chat_block(session.id, "conductor", binding=None, turn="john", live_line=_live_line(session),

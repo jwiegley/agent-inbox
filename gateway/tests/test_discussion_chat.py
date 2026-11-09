@@ -330,9 +330,10 @@ def test_a_message_needs_a_chat_that_no_hold_holds(tmp_path, chat_id, state, sta
             return await refusal(await message(c, d, chat_id=chat_id))
     assert run(go()) == (status, code)
 
-@pytest.mark.parametrize("route,binding", [("conductor", None), ("discussion", None)])
+@pytest.mark.parametrize("route,binding", [("pane", None), ("discussion", None)])
 def test_a_chat_with_no_discussion_to_bind_takes_no_text_in_this_build(tmp_path, route, binding):
-    # the conductor route's messages are Task 34's; a discussion route with no binding has nowhere to submit
+    # a pane route has no text path; a discussion route with no binding has nowhere to submit (the conductor route
+    # carries its text by agent-deck, tests/test_conductor_route.py)
     ctx, d = setup(tmp_path)
     rewrite(ctx, CHAT, chat={**get_item(ctx.db, CHAT)["chat"], "route": route, "binding": binding})
     async def go():
@@ -424,8 +425,8 @@ def test_a_message_that_cannot_be_carried_when_its_hold_falls_due_is_sent_nothin
         async with client_for(build_app(ctx)) as c:
             await message(c, d)
             with txn(ctx.db):
-                if change == "no_executor":  # a route that no executor of this build carries, the conductor's for now
-                    ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.route', 'conductor')")
+                if change == "no_executor":  # a route that no executor of this build carries: the pane's
+                    ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.route', 'pane')")
                 elif change == "chat_gone":
                     ctx.db.execute("DELETE FROM items WHERE id = ?", (CHAT,))
                 else:  # left its hold some other way: not the applier's to send

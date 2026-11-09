@@ -1,0 +1,1067 @@
+# gateway/tests/test_conductor_route.py
+import json
+import pytest
+from agent_inbox.api.app import build_app
+from agent_inbox.executors.conductor import send_argv, match_replies
+from agent_inbox.model import blank_item
+from agent_inbox.store import put_item, get_messages
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner
+
+NOW = 1794090010
+STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
+SENT = {"success": True, "session_id": "5e6f7a8b-1794003600", "session_title": "conductor-nix-steward",
+        "message": "(echoed text)", "tagged": False, "delivery": "submitted", "confirmation": "confirmed"}
+
+def setup(tmp_path, send_reply=SENT):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); ctx.calls = []
+    ctx.run = fake_runner({("session", "send"): send_reply, "transcript": {"outcome": "pending", "state": {"cursor": 1}},
+                           "identity": {"session": "5e6f7a8b-1794003600", "tool": "claude"}}, ctx.calls)
+    item = blank_item("stq:nix-steward:nix-4", "poll", "steward")
+    item.update(since="2026-11-07T22:10:00.000Z", stream="rest")
+    item["asker"].update(session_id="5e6f7a8b-1794003600", title="nix-steward", steward="nix-steward", conductor="nix-steward")
+    item["native"].update(steward="nix-steward", q_id="nix-4")
+    put_item(ctx.db, item, float(NOW), ctx.tag_key)
+    return ctx, d
+
+def post(c, d, path, payload):
+    return signed(c, "POST", path, body=json.dumps(payload).encode(), keyid=d + ".sig", scalar=1, created=NOW)
+
+def sends(ctx):
+    return [(c[0], c[1]) for c in ctx.calls if "send" in c[0]]
+
+async def open_chat(c, d):
+    return await (await post(c, d, "/v1/chats", {"session": "5e6f7a8b-1794003600"})).json()
+
+def test_grammar_line_anywhere_in_message_is_refused(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await open_chat(c, d)) == {"chat_id": STEWARD_CHAT, "created": True}
+            r = await post(c, d, f"/v1/chats/{STEWARD_CHAT}/messages", {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d",
+                           "text": "Thanks.\nnix-4 a", "as_command": False, "confirm": None, "hold_ms": 0})
+            assert (r.status, (await r.json())["error"]["code"]) == (422, "use_answer_bar") and sends(ctx) == []
+    run(go())
+
+def test_control_needs_confirmation_then_sends_untagged(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            body = {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "text": "pause", "as_command": False, "confirm": None, "hold_ms": 0}
+            got = await (await post(c, d, f"/v1/chats/{STEWARD_CHAT}/messages", body)).json()
+            assert got["error"]["args"] == {"control": "pause", "effect": "pause nix-steward: it stops nudging and offering"}
+            assert (await post(c, d, f"/v1/chats/{STEWARD_CHAT}/messages", {**body, "confirm": "pause"})).status == 202
+            await ctx.holds.tick(NOW)
+            ((argv, stdin),) = sends(ctx)
+            assert argv[1:] == ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", "5e6f7a8b-1794003600"] and stdin == "pause"
+            msgs, _ = get_messages(ctx.db, STEWARD_CHAT, None, 10)
+            assert msgs[0]["delivery"]["line"] == "Sent; no reply matched yet"
+    run(go())
+
+def test_tagged_send_is_uncertain_and_not_resent(tmp_path):
+    ctx, d = setup(tmp_path, send_reply={**SENT, "tagged": True})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            await post(c, d, f"/v1/chats/{STEWARD_CHAT}/messages", {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d",
+                       "text": "Status, please.", "as_command": False, "confirm": None, "hold_ms": 0})
+            await ctx.holds.tick(NOW); await ctx.holds.tick(NOW + 5)
+            assert len(sends(ctx)) == 1
+            msgs, _ = get_messages(ctx.db, STEWARD_CHAT, None, 10)
+            assert msgs[0]["delivery"]["state"] == "held_uncertain"
+    run(go())
+
+def test_reply_is_matched_into_the_chat(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            await post(c, d, f"/v1/chats/{STEWARD_CHAT}/messages", {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d",
+                       "text": "Status, please.", "as_command": False, "confirm": None, "hold_ms": 0})
+            await ctx.holds.tick(NOW)
+            ctx.run = fake_runner({"transcript": {"outcome": "completed", "content": "All quiet: 1 open, 0 for you."}}, ctx.calls)
+            assert await match_replies(ctx, NOW + 30) == 1
+            newest = get_messages(ctx.db, STEWARD_CHAT, None, 10)[0][0]
+            assert (newest["from"], newest["text"]) == ("agent", "All quiet: 1 open, 0 for you.")
+    run(go())
+
+@pytest.mark.parametrize("path,payload,code", [
+    ("/v1/items/stq:nix-steward:nix-4/drop", {"display_digest": "x", "confirmed": False, "hold_ms": 0}, "needs_confirmation"),
+    ("/v1/stewards/ares-steward/digest", {"hold_ms": 0}, "not_a_steward"),
+    ("/v1/decisions/nix-steward/D-9/undo", {"confirmed": True, "hold_ms": 0}, "unknown_decision")])
+def test_steward_call_refusals(tmp_path, path, payload, code):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await (await post(c, d, path, payload)).json())["error"]["code"] == code
+    run(go())
+
+@pytest.mark.parametrize("path,payload,text", [
+    ("/v1/items/stq:nix-steward:nix-4/more", {"hold_ms": 0}, "nix-4 more"),
+    ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}, "digest"),
+    ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0}, "D-1 undo")])
+def test_steward_calls_type_the_grammar(tmp_path, path, payload, text):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, path, payload)).status == 202
+            await ctx.holds.tick(NOW)
+            assert [s[1] for s in sends(ctx)] == [text]
+    run(go())
+
+
+# Beyond the brief: the send's argv and its checks before agent-deck is called; what agent-deck's answer makes of a
+# send; the baseline, the prompt and the records; the fresh-context divider; John's message by the conductor route;
+# `POST /v1/chats`; More, Drop, Digest and D-n undo, their checks, holds and records; the replies, their chats and the
+# engine's tick; and the launcher's `identity`.
+
+import asyncio
+import dataclasses
+import hashlib
+import logging
+import sqlite3
+import subprocess
+import sys
+import textwrap
+
+from agent_inbox import ids
+from agent_inbox.clock import ts
+from agent_inbox.engine import Engine
+from agent_inbox.executors import conductor
+from agent_inbox.executors.conductor import send
+from agent_inbox.launch import LAUNCHER
+from agent_inbox.lifecycle import close
+from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.run import RunResult
+from agent_inbox.routercopy import COPY_KEY
+from agent_inbox.sanitize import sanitize
+from agent_inbox.store import events_after, get_item, txn
+from tests.fakes import FIXTURES, FakeSources
+
+SID = "5e6f7a8b-1794003600"
+STQ = "stq:nix-steward:nix-4"
+MID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+OTHER_MID = "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
+IDENTITY = {"session": SID, "tool": "claude", "thread": "native-1"}
+PENDING = {"outcome": "pending", "state": {"cursor": 1}}
+SEND_ARGS = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", SID]
+DELIVERY_KEYS = ["state", "wait", "line", "hold_id", "due_at", "saved_at", "sent_at", "replied_at", "resend"]  # C2.2
+HOLD_KEYS = ["hold_id", "due_at", "op", "target", "answer_id", "message_id", "replayed"]  # C3.1's 202, in its order
+SIG_KEYS = ("keyid", "signature", "signature_input", "content_digest")
+LISTED = json.loads((FIXTURES / "catalog_list.json").read_text())
+STATUS = json.loads((FIXTURES / "conductor_status.json").read_text())
+
+
+def result(reply) -> RunResult:
+    """What a program that exits 0 and prints `reply` as JSON gives the runner."""
+    stdout = json.dumps(reply).encode("utf-8")
+    return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+
+
+def answering(calls, *, sent=SENT, identity=IDENTITY, transcript=PENDING):
+    """A stand-in for `run_json` that records each call as `(argv, stdin)`, answers the launcher's `identity` and
+    `transcript` with `identity` and `transcript`, and agent-deck's send with `sent`, a reply or a whole RunResult (an
+    exit other than 0, a timeout). Any other call is a KeyError, the test's mistake."""
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        calls.append((list(argv), stdin))
+        if str(LAUNCHER) in argv:
+            reply = {"identity": identity, "transcript": transcript}[argv[-1]]
+        elif argv[1:3] == ["session", "send"] or argv[3:5] == ["session", "send"]:
+            reply = sent
+        else:
+            raise KeyError(tuple(argv))
+        return reply if isinstance(reply, RunResult) else result(reply)
+    return runner
+
+
+def launched(ctx, sub):
+    """The launcher's calls of `sub`, each its stdin as JSON."""
+    return [json.loads(call[1]) for call in ctx.calls if str(LAUNCHER) in call[0] and call[0][-1] == sub]
+
+
+def rows(ctx):
+    return [dict(row) for row in ctx.db.execute("SELECT * FROM conductor_sends ORDER BY rowid")]
+
+
+def records(ctx, op):
+    found = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
+    return [json.loads(row["body"]) for row in found]
+
+
+def messages(ctx, chat_id=STEWARD_CHAT):
+    """The chat's messages, oldest first."""
+    return list(reversed(get_messages(ctx.db, chat_id, None, 100)[0]))
+
+
+def answers_row(ctx, d, mid=MID):
+    return ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?", (d, mid)).fetchone()
+
+
+def conductor_row(name, session_id):
+    """A conductor as `agent-deck conductor status --json` lists one (u2 F13), its session named."""
+    return {**STATUS["conductors"][0], "name": name, "session_id": session_id, "session_title": f"conductor-{name}"}
+
+
+async def relisted(ctx, conductors=None, **fields):
+    """The context's catalog read again from agent-deck's listing, the steward's session's row with `fields` changed,
+    and `conductors` in place of the fixture's when given."""
+    listed = [dict(row, **fields) if row["id"] == SID else row for row in LISTED]
+    status = {**STATUS, "conductors": STATUS["conductors"] if conductors is None else conductors}
+    catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner({("list",): listed, ("conductor", "status"): status}, []))
+    await catalog.refresh_local()
+    await catalog.refresh_conductors()
+    ctx.catalog = catalog
+
+
+def steward_session(ctx):
+    return ctx.catalog.session(SID)
+
+
+async def chat_message(c, d, text, mid=MID, **kw):
+    body = {"message_id": mid, "text": text, "as_command": False, "confirm": None, "hold_ms": 0, **kw}
+    return await post(c, d, f"/v1/chats/{STEWARD_CHAT}/messages", body)
+
+
+def stewards_file(ctx, name, text):
+    (ctx.cfg.conductor_dir / "nix-steward" / name).write_text(text)
+
+
+# The send's argv, and the checks before agent-deck is called (§7.4 step 6).
+
+def test_a_remote_sessions_send_goes_through_its_remote_and_never_waits(tmp_path):
+    ctx, _ = setup(tmp_path)
+    remote = dataclasses.replace(steward_session(ctx), remote="andoria-08", host="andoria-08")
+    assert send_argv(ctx.cfg, remote) == [ctx.cfg.agent_deck, "remote", "andoria-08", *SEND_ARGS]
+    assert send_argv(ctx.cfg, steward_session(ctx)) == [ctx.cfg.agent_deck, *SEND_ARGS]
+    assert "--wait" not in send_argv(ctx.cfg, remote)
+
+
+@pytest.mark.parametrize("fields", [{"status": "stopped"}, {"status": "error"}, {"id": "0f0f0f0f-1794000000"}])
+def test_a_session_the_catalog_lacks_stopped_or_in_error_is_sent_nothing(tmp_path, fields):
+    ctx, _ = setup(tmp_path)
+    session = steward_session(ctx)
+    run(relisted(ctx, **fields))
+    got = run(send(ctx, session, "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert (got["state"], got["code"]) == ("refused", "session_changed") and ctx.calls == []
+    ((row,),) = [rows(ctx)]
+    assert (row["send_id"], row["state"], row["baseline"], row["sent_at"], row["prompt"]) == (
+        got["send_id"], "refused", None, None, "digest")
+
+
+@pytest.mark.parametrize("switch,code", [("no_copy", "router_drift"), ("paused", "router_drift"),
+                                         ("kill_switch", "not_sent")])
+def test_a_send_the_switches_refuse_calls_nothing(tmp_path, switch, code):
+    ctx, _ = setup(tmp_path)
+    if switch == "no_copy":
+        with txn(ctx.db):
+            ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+    elif switch == "paused":
+        ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+    else:
+        ctx.cfg.kill_switch_path.touch()
+    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert (got["state"], got["code"]) == ("refused", code) and ctx.calls == []
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
+
+
+@pytest.mark.parametrize("identity,transcript", [
+    ({**IDENTITY, "session": "0a1b2c3d-1794000000"}, PENDING),  # an identity of another session
+    ({"error": "no such session"}, PENDING),
+    (IDENTITY, {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable"}),
+    (IDENTITY, {"outcome": "held", "reason": "launcher_failed"}),
+    (IDENTITY, {"outcome": "pending"})])  # a baseline with no state
+def test_a_send_whose_identity_or_baseline_cannot_be_had_is_not_made(tmp_path, identity, transcript):
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls, identity=identity, transcript=transcript)
+    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert (got["state"], got["code"]) == ("refused", "session_changed") and sends(ctx) == []
+    assert [r["state"] for r in rows(ctx)] == ["refused"]
+
+
+def test_a_failed_identity_launch_is_not_made_either(tmp_path):
+    ctx, _ = setup(tmp_path)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        return RunResult(1, None, 0, hashlib.sha256(b"").hexdigest(), False)
+    ctx.run = runner
+    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert (got["state"], got["code"]) == ("refused", "session_changed") and sends(ctx) == []
+    assert [call[0][-1] for call in ctx.calls] == ["identity"]
+
+
+# What agent-deck's answer makes of a send.
+
+@pytest.mark.parametrize("sent,state,code", [
+    (SENT, "sent", None),
+    ({**SENT, "tagged": True}, "uncertain", None),
+    ({"success": True}, "uncertain", None),  # no word that the line went untagged
+    ({**SENT, "success": False}, "uncertain", None),
+    ([SENT], "uncertain", None),  # not C8's object
+    (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), True), "uncertain", None),  # the timeout
+    (RunResult(1, None, 120, "0" * 64, False), "uncertain", None),  # an exit that tells nothing: it may have typed
+    (RunResult(2, None, 80, "0" * 64, False), "refused", "not_sent"),  # agent-deck's refusal before it types
+    (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), False), "refused", "not_sent")])  # not started
+def test_what_agent_deck_answers_decides_the_send_which_is_never_made_again(tmp_path, sent, state, code):
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls, sent=sent)
+    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert (got["state"], got["code"]) == (state, code) and len(sends(ctx)) == 1
+    (row,) = rows(ctx)
+    assert (row["send_id"], row["state"], row["sent_at"]) == (got["send_id"], state, NOW if state == "sent" else None)
+    assert run(match_replies(ctx, NOW + 5)) == 0 and len(sends(ctx)) == 1  # only a sent row is read, nothing resent
+
+
+def test_the_send_keeps_its_identity_baseline_and_prompt_and_records_no_text(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    text = "Keep the ledger short, please."
+    got = run(send(ctx, steward_session(ctx), text, chat_id=STEWARD_CHAT, op="message", message_id=MID,
+                   device_id="7c1e2b9a40d3", hold_id="6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+    assert got["state"] == "sent" and ids.UUID4.fullmatch(got["send_id"])
+    assert launched(ctx, "identity") == [{"where": "local/conductor-nix-steward", "session": {"id": SID}}]
+    (taken,) = launched(ctx, "transcript")
+    assert taken["request"] == {"op": "snapshot", "mode": "prompt"} and taken["identity"]["session"] == SID
+    assert [call[0][-1] if str(LAUNCHER) in call[0] else "send" for call in ctx.calls] == [
+        "identity", "transcript", "send"]  # the identity and the baseline before the send
+    (row,) = rows(ctx)
+    assert (row["session_id"], row["chat_id"], row["message_id"], row["item_id"], row["op"], row["prompt"]) == (
+        SID, STEWARD_CHAT, MID, None, "message", text)
+    assert json.loads(row["baseline"]) == {"identity": {"session": SID, "tool": "claude", "thread": "native-1"},
+                                           "state": {"cursor": 1}}
+    (record,) = records(ctx, "conductor-send")
+    assert {k: record[k] for k in ("send_id", "session_id", "chat_id", "target", "send_op", "hold_id", "state", "code",
+                                   "device_id", "message_id")} == {
+        "send_id": got["send_id"], "session_id": SID, "chat_id": STEWARD_CHAT, "target": STEWARD_CHAT,
+        "send_op": "message", "hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "state": "sent", "code": None,
+        "device_id": "7c1e2b9a40d3", "message_id": MID}
+    assert text not in json.dumps(records(ctx, "conductor-send"))
+    assert all(text not in r.getMessage() and "(echoed text)" not in r.getMessage() for r in caplog.records)
+
+
+def test_a_tagged_send_is_logged_by_its_id_alone(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = setup(tmp_path, send_reply={**SENT, "tagged": True})
+    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [{k: v for k, v in e.items() if k != "at"} for e in logged if e["event"] == "send.tagged"] == [
+        {"event": "send.tagged", "send": got["send_id"]}]
+
+
+def test_the_sends_to_one_session_are_made_one_at_a_time(tmp_path):
+    ctx, _ = setup(tmp_path)
+    started, release, order = asyncio.Event(), asyncio.Event(), []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        if str(LAUNCHER) in argv:
+            return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
+        order.append(("start", stdin))
+        if stdin == "first":
+            started.set()
+            await release.wait()
+        order.append(("end", stdin))
+        assert timeout == conductor.SEND_TIMEOUT_S
+        return result(SENT)
+    ctx.run = runner
+    async def go():
+        first = asyncio.create_task(send(ctx, steward_session(ctx), "first", chat_id=STEWARD_CHAT, op="message"))
+        await started.wait()
+        second = asyncio.create_task(send(ctx, steward_session(ctx), "second", chat_id=STEWARD_CHAT, op="message"))
+        await asyncio.sleep(0.05)
+        assert order == [("start", "first")]
+        release.set()
+        await asyncio.gather(first, second)
+    run(go())
+    assert order == [("start", "first"), ("end", "first"), ("start", "second"), ("end", "second")]
+
+
+# The fresh-context divider (§7.7, UX-9).
+
+def test_a_new_conversation_between_two_sends_draws_one_fresh_context_divider(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+        await send(ctx, steward_session(ctx), "first", chat_id=STEWARD_CHAT, op="message")
+        assert [m for m in messages(ctx) if m["divider"]] == []
+        ctx.run = answering(ctx.calls, identity={**IDENTITY, "thread": "native-2"})
+        ctx.clock.advance(60)
+        await send(ctx, steward_session(ctx), "second", chat_id=STEWARD_CHAT, op="message")
+        ctx.clock.advance(60)
+        await send(ctx, steward_session(ctx), "third", chat_id=STEWARD_CHAT, op="message")
+    run(go())
+    (divider,) = [m for m in messages(ctx) if m["divider"]]
+    assert (divider["from"], divider["divider"], divider["text"], divider["at"], divider["withheld"]) == (
+        "other", "fresh-context", None, ts(NOW + 60), False)
+
+
+def test_no_divider_is_drawn_for_a_chat_not_stored_or_a_first_send(tmp_path):
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    run(send(ctx, steward_session(ctx), "first", chat_id=STEWARD_CHAT, op="digest"))
+    ctx.run = answering(ctx.calls, identity={**IDENTITY, "thread": "native-2"})
+    run(send(ctx, steward_session(ctx), "second", chat_id=STEWARD_CHAT, op="digest"))
+    assert messages(ctx) == []
+
+
+# John's message by the conductor route (C3.4, C2.2, C11.4).
+
+def test_a_sent_message_reads_sent_until_its_reply_and_the_chat_waits_on_the_agent(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            r = await chat_message(c, d, "Status, please.\u200b")
+            body = await r.json()
+            await ctx.holds.tick(NOW)
+            return r.status, body
+    status, body = run(go())
+    assert status == 202 and list(body) == HOLD_KEYS and (body["op"], body["message_id"]) == ("message", MID)
+    (john,) = messages(ctx)
+    assert list(john["delivery"]) == DELIVERY_KEYS
+    assert (john["from"], john["text"], john["delivery"]["state"], john["delivery"]["line"],
+            john["delivery"]["sent_at"], john["delivery"]["resend"]) == (
+        "john", "Status, please.", "sent", "Sent; no reply matched yet", ts(NOW), False)
+    assert (sends(ctx)[0][1], rows(ctx)[0]["message_id"], rows(ctx)[0]["state"]) == ("Status, please.", MID, "sent")
+    assert get_item(ctx.db, STEWARD_CHAT)["chat"]["turn"] == "agent"
+    receipt = json.loads(answers_row(ctx, d)["receipt"])
+    assert (receipt["state"], receipt["code"], receipt["text"]) == ("sent", None, "Sent; no reply matched yet")
+    (record,) = records(ctx, "conductor-send")
+    assert (record["send_op"], record["message_id"], record["hold_id"], record["device_id"]) == (
+        "message", MID, body["hold_id"], d)
+
+
+@pytest.mark.parametrize("fields", [{"status": "stopped"}, {"status": "error"}, {"id": "0f0f0f0f-1794000000"}])
+def test_a_message_whose_session_stopped_during_its_hold_is_held_unsent_with_send_again(tmp_path, fields):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
+            await relisted(ctx, **fields)
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    (john,) = messages(ctx)
+    assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["resend"]) == (
+        "held_unsent", "Held: the session changed; nothing sent", True)
+    receipt = json.loads(answers_row(ctx, d)["receipt"])
+    assert sends(ctx) == [] and (receipt["state"], receipt["code"]) == ("held_unsent", "session_changed")
+
+
+def test_a_message_whose_path_was_paused_after_its_acceptance_is_refused_with_the_paused_line(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
+            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            # the hold manager meets no path's pause: the executor's own check refuses it
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    (john,) = messages(ctx)
+    assert (john["delivery"]["state"], john["delivery"]["line"]) == (
+        "refused", "Answers paused on conductor until you approve the refresh")
+    assert sends(ctx) == []
+
+
+def test_the_conductor_path_and_the_switches_refuse_a_message_before_it_is_held(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            r = await chat_message(c, d, "Status, please.")
+            paused = (r.status, await r.json())
+            ctx.switches.resume_path("conductor")
+            ctx.cfg.kill_switch_path.touch()
+            r = await chat_message(c, d, "Status, please.")
+            return paused, (r.status, (await r.json())["error"]["code"])
+    (status, body), disabled = run(go())
+    assert (status, body["error"]["code"], body["error"]["args"]) == (503, "router_drift", {"path": "conductor"})
+    assert disabled == (503, "writes_disabled") and messages(ctx) == [] and ctx.calls == []
+
+
+def test_an_undone_message_on_the_conductor_route_is_cancelled_and_sent_nothing(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            body = await (await chat_message(c, d, "Status, please.", hold_ms=3000)).json()
+            r = await signed(c, "DELETE", f"/v1/holds/{body['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+            assert r.status == 200
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    (john,) = messages(ctx)
+    assert john["delivery"]["state"] == "cancelled" and sends(ctx) == [] and rows(ctx) == []
+
+
+@pytest.mark.parametrize("text,kw,code", [("nix-4 B only if CI passes", {}, "use_answer_bar"),
+                                          ("digest", {}, "use_answer_bar"),
+                                          ("Thanks.\nD-3 undo", {}, "confirm_control"),
+                                          ("close", {"confirm": "pause"}, "confirm_control"),
+                                          ("/compact", {}, "confirm_command")])
+def test_a_stewards_chat_holds_its_text_to_the_grammar_on_every_line(tmp_path, text, kw, code):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            r = await chat_message(c, d, text, **kw)
+            return r.status, await r.json()
+    status, body = run(go())
+    assert (status, body["error"]["code"]) == (422, code) and messages(ctx) == []
+    if code == "confirm_control" and text == "close":
+        assert body["error"]["args"] == {"control": "close", "effect": "close the topic +nix-config"}
+
+
+def test_a_conductor_that_is_no_steward_takes_text_the_steward_grammar_would_refuse(tmp_path):
+    ctx, d = setup(tmp_path)
+    run(relisted(ctx, conductors=[*STATUS["conductors"], conductor_row("director", "0a1b2c3d-1794000000")]))
+    director = "chat:0a1b2c3d-1794000000"
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await (await post(c, d, "/v1/chats", {"session": "0a1b2c3d-1794000000"})).json())["created"]
+            body = {"message_id": MID, "text": "nix-4 a", "as_command": False, "confirm": None, "hold_ms": 0}
+            return (await post(c, d, f"/v1/chats/{director}/messages", body)).status
+    assert run(go()) == 202
+    chat = get_item(ctx.db, director)
+    assert (chat["asker"]["steward"], chat["asker"]["title"], chat["asker"]["conductor"]) == (
+        None, "ares-pipeline", "director")
+
+
+def test_a_positron_conductors_chat_withholds_its_messages_in_every_event(tmp_path):
+    ctx, d = setup(tmp_path)
+    run(relisted(ctx, conductors=[conductor_row("director", "9b8a7c6d-1794005000")]))  # the Positron group's session
+    chat_id = "chat:9b8a7c6d-1794005000"
+    ctx.run = answering(ctx.calls, identity={**IDENTITY, "session": "9b8a7c6d-1794005000"})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await post(c, d, "/v1/chats", {"session": "9b8a7c6d-1794005000"})
+            body = {"message_id": MID, "text": "Status, please.", "as_command": False, "confirm": None, "hold_ms": 0}
+            assert (await post(c, d, f"/v1/chats/{chat_id}/messages", body)).status == 202
+            await ctx.holds.tick(NOW)
+        ctx.run = answering(ctx.calls, transcript={"outcome": "completed", "content": "Kernels green."})
+        assert await match_replies(ctx, NOW + 30) == 1
+    run(go())
+    assert get_item(ctx.db, chat_id)["positron"] is True
+    sent = [e["data"] for e in events_after(ctx.db, 0, 500) if e["type"] == "message"]
+    assert sent and all(m["withheld"] and m["text"] is None for m in sent)
+    assert [m["text"] for m in messages(ctx, chat_id)] == ["Status, please.", "Kernels green."]  # stored whole
+
+
+# `POST /v1/chats` (C3.4, §7.8).
+
+def test_a_chat_opens_only_a_conductors_session_and_is_made_once(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = []
+            for payload in ({"session": "0a1b2c3d-1794000000"}, {"session": "nobody"}, {}, {"session": SID},
+                            {"session": SID}):
+                r = await post(c, d, "/v1/chats", payload)
+                got.append((r.status, await r.json()))
+            return got
+    unavailable, bad, missing, first, second = run(go())
+    assert (unavailable[0], unavailable[1]["error"]["code"]) == (422, "chat_unavailable")
+    assert (bad[0], bad[1]["error"]["code"], missing[1]["error"]["code"]) == (400, "malformed", "malformed")
+    assert (first, second) == ((200, {"chat_id": STEWARD_CHAT, "created": True}),
+                               (200, {"chat_id": STEWARD_CHAT, "created": False}))
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["kind"], chat["source"], chat["chat"]["route"], chat["chat"]["turn"], chat["since"], chat["stream"],
+            chat["state"], chat["positron"], chat["asker"]["topic"]) == (
+        "chat", "conductor", "conductor", "john", ts(NOW), "rest", "open", False, "nix-config")
+    assert [(r["verdict"], r.get("code"), r["target"], r.get("created")) for r in records(ctx, "chat")] == [
+        ("refused", "chat_unavailable", "chat:0a1b2c3d-1794000000", None), ("refused", "malformed", None, None),
+        ("refused", "malformed", None, None), ("accepted", None, STEWARD_CHAT, True),
+        ("accepted", None, STEWARD_CHAT, False)]
+    assert all(r["device_id"] == d and r["keyid"] == d + ".sig" for r in records(ctx, "chat"))
+
+
+def test_a_stewards_channel_is_served_as_its_topic_only_once_sanitized(tmp_path):
+    ctx, d = setup(tmp_path)
+    stewards_file(ctx, "TOPIC.md", "# +xoxb-nix-config-topic\n")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+    run(go())
+    topic = get_item(ctx.db, STEWARD_CHAT)["asker"]["topic"]
+    assert topic == sanitize("xoxb-nix-config-topic") != "xoxb-nix-config-topic"
+
+
+def test_chat_on_a_steward_question_makes_the_same_chat_as_post_chats(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first = await (await post(c, d, f"/v1/items/{STQ}/chat", {})).json()
+            again = await open_chat(c, d)
+            return first, again
+    assert run(go()) == ({"chat_id": STEWARD_CHAT, "created": True}, {"chat_id": STEWARD_CHAT, "created": False})
+
+
+# More, Drop, Digest and D-n undo (C3.3, C3.4, C8.6).
+
+def item_writes(c, d, item_id):
+    """More and Drop on `item_id`, Drop confirmed."""
+    drop = {"display_digest": "0" * 64, "confirmed": True, "hold_ms": 0}
+    return [post(c, d, f"/v1/items/{item_id}/more", {"hold_ms": 0}), post(c, d, f"/v1/items/{item_id}/drop", drop)]
+
+
+def test_more_and_drop_take_a_steward_question_that_no_other_write_holds(tmp_path):
+    ctx, d = setup(tmp_path)
+    other = blank_item("qna:000000000001", "poll", "menu")
+    other.update(since="2026-11-07T22:10:00.000Z", stream="rest")
+    put_item(ctx.db, other, float(NOW), ctx.tag_key)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = {}
+            for item_id in ("qna:000000000001", "stq:nix-steward:nix-9"):
+                got[item_id] = [(r.status, (await r.json())["error"]["code"]) for r in
+                                [await w for w in item_writes(c, d, item_id)]]
+            stq = get_item(ctx.db, STQ)
+            for state in ("held", "sending", "answered", "uncertain"):
+                put_item(ctx.db, {**stq, "state": state, "stream": None}, float(NOW), ctx.tag_key)
+                got[state] = [(r.status, (await r.json())["error"]["code"]) for r in
+                              [await w for w in item_writes(c, d, STQ)]]
+            return got
+    got = run(go())
+    assert got["qna:000000000001"] == [(422, "not_answerable"), (422, "not_answerable")]
+    assert got["stq:nix-steward:nix-9"] == [(404, "not_found"), (404, "not_found")]
+    for state in ("held", "sending", "answered", "uncertain"):
+        assert got[state] == [(409, "already_answered"), (409, "already_answered")]
+    assert ctx.calls == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+
+
+def test_drop_needs_its_confirmation_a_ready_steward_and_the_digest_john_read(tmp_path):
+    ctx, d = setup(tmp_path)
+    digest = get_item(ctx.db, STQ)["display_digest"]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            path = f"/v1/items/{STQ}/drop"
+            got = []
+            for payload in ({"display_digest": digest, "hold_ms": 0}, {"display_digest": digest, "confirmed": "yes",
+                            "hold_ms": 0}, {"display_digest": "0" * 64, "confirmed": True, "hold_ms": 0},
+                            {"display_digest": None, "confirmed": True, "hold_ms": 0},
+                            {"display_digest": digest, "confirmed": True, "hold_ms": -1}):
+                r = await post(c, d, path, payload)
+                got.append((r.status, (await r.json())["error"]["code"]))
+            stewards_file(ctx, "steward-state.json", '{"next_q": 6}')
+            r = await post(c, d, path, {"display_digest": digest, "confirmed": True, "hold_ms": 0})
+            got.append((r.status, (await r.json())["error"]["code"]))
+            stewards_file(ctx, "steward-state.json", '{"next_q": 6, "text_version": 1}')
+            r = await post(c, d, path, {"display_digest": digest, "confirmed": True, "hold_ms": 0})
+            got.append(r.status)
+            await ctx.holds.tick(NOW)
+            return got
+    assert run(go()) == [(422, "needs_confirmation"), (422, "needs_confirmation"), (409, "item_changed"),
+                         (400, "malformed"), (422, "invalid_hold"), (422, "steward_not_ready"), 202]
+    assert [s[1] for s in sends(ctx)] == ["nix-4 drop"]
+    (row,) = rows(ctx)
+    assert (row["op"], row["item_id"], row["chat_id"], row["state"]) == ("drop", STQ, STEWARD_CHAT, "sent")
+
+
+def test_more_takes_a_steward_question_whose_steward_is_not_ready(tmp_path):
+    ctx, d = setup(tmp_path)
+    stewards_file(ctx, "steward-state.json", '{"next_q": 6}')
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, f"/v1/items/{STQ}/more", {"hold_ms": 0})).status == 202
+            await ctx.holds.tick(NOW)
+    run(go())
+    assert [s[1] for s in sends(ctx)] == ["nix-4 more"]
+
+
+def test_a_steward_call_changes_no_item_and_its_hold_and_record_carry_the_request(tmp_path):
+    ctx, d = setup(tmp_path)
+    before = get_item(ctx.db, STQ)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            bodies = [await (await post(c, d, path, payload)).json() for path, payload in (
+                (f"/v1/items/{STQ}/more", {"hold_ms": 0}), ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}),
+                ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0}))]
+            await ctx.holds.tick(NOW)
+            return bodies
+    more, digest, undo = run(go())
+    assert all(list(body) == HOLD_KEYS for body in (more, digest, undo))
+    assert [(b["op"], b["target"], b["answer_id"], b["message_id"]) for b in (more, digest, undo)] == [
+        ("more", STQ, None, None), ("digest", STEWARD_CHAT, None, None), ("undo-decision", STEWARD_CHAT, None, None)]
+    assert get_item(ctx.db, STQ) == before and get_item(ctx.db, STEWARD_CHAT) is None  # the reply begins a chat
+    assert [s[1] for s in sends(ctx)] == ["nix-4 more", "digest", "D-1 undo"]
+    for op, body, named in (("more", more, {"target": STQ}), ("digest", digest, {"steward": "nix-steward"}),
+                            ("undo-decision", undo, {"steward": "nix-steward", "decision": "D-1"})):
+        (record,) = records(ctx, op)
+        assert (record["verdict"], record["hold_id"], record["device_id"]) == ("accepted", body["hold_id"], d)
+        assert all(record[k] for k in SIG_KEYS) and all(record[k] == v for k, v in named.items())
+    assert [(r["send_op"], r["hold_id"], r["target"]) for r in records(ctx, "conductor-send")] == [
+        ("more", more["hold_id"], STQ), ("digest", digest["hold_id"], STEWARD_CHAT),
+        ("undo-decision", undo["hold_id"], STEWARD_CHAT)]
+
+
+def test_an_undone_steward_call_types_nothing(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = await (await post(c, d, "/v1/stewards/nix-steward/digest", {"hold_ms": 3000})).json()
+            r = await signed(c, "DELETE", f"/v1/holds/{body['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+            assert r.status == 200
+            await ctx.holds.tick(NOW + 3)
+            return body["hold_id"]
+    hold_id = run(go())
+    assert sends(ctx) == [] and rows(ctx) == [] and hold_id not in conductor._TYPED
+
+
+def test_a_steward_call_that_falls_due_while_writes_are_disabled_types_nothing(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = await (await post(c, d, f"/v1/items/{STQ}/more", {"hold_ms": 3000})).json()
+            ctx.cfg.kill_switch_path.touch()
+            await ctx.holds.tick(NOW + 3)
+            return body["hold_id"]
+    hold_id = run(go())
+    state = ctx.db.execute("SELECT state FROM holds WHERE hold_id = ?", (hold_id,)).fetchone()["state"]
+    assert (state, sends(ctx), hold_id in conductor._TYPED) == ("dropped", [], False)
+
+
+@pytest.mark.parametrize("path,payload", [(f"/v1/items/{STQ}/more", {"hold_ms": 0}),
+                                          (f"/v1/items/{STQ}/drop", {"confirmed": True, "hold_ms": 0}),
+                                          ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}),
+                                          ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0})])
+def test_a_steward_call_to_a_steward_with_no_conductor_session_is_chat_unavailable(tmp_path, path, payload):
+    ctx, d = setup(tmp_path)
+    run(relisted(ctx, conductors=[]))
+    if "/drop" in path:
+        payload = {**payload, "display_digest": get_item(ctx.db, STQ)["display_digest"]}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, path, payload)
+            return r.status, (await r.json())["error"]["code"]
+    assert run(go()) == (422, "chat_unavailable") and ctx.calls == []
+
+
+@pytest.mark.parametrize("path,payload", [(f"/v1/items/{STQ}/more", {"hold_ms": 0}),
+                                          ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}),
+                                          ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0})])
+def test_steward_calls_meet_the_conductor_paths_switches_and_spend_typed_tokens(tmp_path, path, payload):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            r = await post(c, d, path, payload)
+            paused = (r.status, (await r.json())["error"]["code"])
+            ctx.switches.resume_path("conductor")
+            statuses = [(await post(c, d, path, {**payload, "hold_ms": 10_000})).status for _ in range(6)]
+            r = await post(c, d, path, payload)
+            return paused, statuses, (await r.json())["error"]["code"]
+    paused, statuses, last = run(go())
+    assert paused == (503, "router_drift") and statuses == [202] * 5 + [429] and last == "device_rate"
+
+
+def test_undo_needs_a_steward_a_decision_of_its_own_and_a_confirmation(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = []
+            for path, payload in (("/v1/decisions/ares-steward/D-1/undo", {"confirmed": True, "hold_ms": 0}),
+                                  ("/v1/decisions/nix-steward/d-1/undo", {"confirmed": True, "hold_ms": 0}),
+                                  ("/v1/decisions/nix-steward/D-01/undo", {"confirmed": True, "hold_ms": 0}),
+                                  ("/v1/decisions/nix-steward/nix-4/undo", {"confirmed": True, "hold_ms": 0}),
+                                  ("/v1/decisions/nix-steward/D-2/undo", {"hold_ms": 0}),
+                                  ("/v1/decisions/nix-steward/D-2/undo", {"confirmed": 1, "hold_ms": 0}),
+                                  ("/v1/stewards/nix/digest", {"hold_ms": 0})):
+                r = await post(c, d, path, payload)
+                got.append((r.status, (await r.json())["error"]["code"]))
+            return got
+    assert run(go()) == [(404, "not_a_steward"), (404, "unknown_decision"), (404, "unknown_decision"),
+                         (404, "unknown_decision"), (422, "needs_confirmation"), (422, "needs_confirmation"),
+                         (404, "not_a_steward")]
+    assert ctx.calls == []
+    assert [(r["code"], r.get("steward"), r.get("decision")) for r in records(ctx, "undo-decision")] == [
+        ("not_a_steward", "ares-steward", "D-1"), ("unknown_decision", "nix-steward", None),
+        ("unknown_decision", "nix-steward", None), ("unknown_decision", "nix-steward", None),
+        ("needs_confirmation", "nix-steward", "D-2"), ("needs_confirmation", "nix-steward", "D-2")]
+    assert [(r["code"], r.get("steward")) for r in records(ctx, "digest")] == [("not_a_steward", None)]
+
+
+# Replies (§7.5), their chats (§7.1, §7.3) and the engine's tick (ruling F-10).
+
+def completed(content):
+    return {"outcome": "completed", "complete": True, "content": content, "state": {"cursor": 9, "completed": True}}
+
+
+def sent_message(tmp_path, text="Status, please."):
+    """A context whose steward chat holds John's `text`, sent by the conductor route and awaiting its reply."""
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, text)).status == 202
+            await ctx.holds.tick(NOW)
+    run(go())
+    assert rows(ctx)[0]["state"] == "sent"
+    return ctx, d
+
+
+def test_a_reply_is_sanitized_into_the_chat_and_becomes_its_newest_agent_message(tmp_path):
+    ctx, d = sent_message(tmp_path)
+    reply = "All quiet: 1 open.\u200b Token sk-ant-api03-abcdefghijklmnopqrstuvwx in a log.\n\nShall I pause the topic?"
+    ctx.run = answering(ctx.calls, transcript=completed(reply))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    john, agent = messages(ctx)
+    assert (agent["from"], agent["text"], agent["format"], agent["at"], agent["after_other_input"]) == (
+        "agent", sanitize(reply), "markdown", ts(NOW + 30), False)
+    assert "sk-ant-api03-abcdefghijklmnopqrstuvwx" not in agent["text"] and "\u200b" not in agent["text"]
+    assert agent["ask"] == "Shall I pause the topic?"
+    assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["sent_at"],
+            john["delivery"]["replied_at"]) == ("replied", None, ts(NOW), ts(NOW + 30))
+    assert json.loads(answers_row(ctx, d)["receipt"])["state"] == "replied"
+    (row,) = rows(ctx)
+    assert (row["state"], row["reply_message_id"]) == ("replied", agent["message_id"])
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["since"], chat["chat"]["last_agent_at"], chat["ask"], chat["chat"]["quick_replies"],
+            chat["chat"]["turn"], chat["stream"]) == (
+        ts(NOW + 30), ts(NOW + 30), "Shall I pause the topic?", ["Yes", "No"], "john", "rest")
+    (poll,) = [call for call in launched(ctx, "transcript") if call["request"]["op"] == "poll"]
+    assert poll["request"] == {"op": "poll", "state": {"cursor": 1}, "prompt": "Status, please."}
+    assert run(match_replies(ctx, NOW + 35)) == 0  # a replied row is read no more
+
+
+def test_a_pending_poll_keeps_its_new_state_and_the_next_poll_goes_on_from_it(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls, transcript={"outcome": "pending", "state": {"cursor": 5, "prompt": "x"}})
+    assert run(match_replies(ctx, NOW + 5)) == 0
+    assert json.loads(rows(ctx)[0]["baseline"])["state"] == {"cursor": 5, "prompt": "x"}
+    ctx.run = answering(ctx.calls, transcript=completed("Done."))
+    assert run(match_replies(ctx, NOW + 10)) == 1
+    polls = [call["request"]["state"] for call in launched(ctx, "transcript") if call["request"]["op"] == "poll"]
+    assert polls == [{"cursor": 1}, {"cursor": 5, "prompt": "x"}]
+    assert json.loads(rows(ctx)[0]["baseline"])["identity"] == IDENTITY  # the identity stays as the send took it
+
+
+def test_a_poll_the_copy_holds_ends_the_row_and_one_the_launcher_failed_is_read_again(tmp_path):
+    ctx, d = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+    assert run(match_replies(ctx, NOW + 5)) == 0 and rows(ctx)[0]["state"] == "sent"
+    held = {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable: A different human "
+                                         "prompt was accepted"}
+    ctx.run = answering(ctx.calls, transcript=held)
+    assert run(match_replies(ctx, NOW + 10)) == 0 and rows(ctx)[0]["state"] == "held"
+    (john,) = messages(ctx)
+    assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["sent_at"]) == (
+        "held_no_reply", "Held: no reply yet; check the session", ts(NOW))
+    assert get_item(ctx.db, STEWARD_CHAT)["chat"]["turn"] == "john"
+    assert json.loads(answers_row(ctx, d)["receipt"])["state"] == "held_no_reply"
+    polls = len(launched(ctx, "transcript"))
+    assert run(match_replies(ctx, NOW + 15)) == 0 and len(launched(ctx, "transcript")) == polls  # read no more
+
+
+def test_a_completed_poll_with_no_text_ends_the_row_with_no_message(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls, transcript=completed("\u200b\n"))
+    assert run(match_replies(ctx, NOW + 5)) == 1
+    (john,) = messages(ctx)
+    assert john["delivery"]["state"] == "replied" and rows(ctx)[0]["reply_message_id"] is None
+
+
+def test_one_row_that_cannot_be_read_is_not_the_others(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = sent_message(tmp_path)
+    run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE conductor_sends SET baseline = '{' WHERE rowid = 1")
+    ctx.run = answering(ctx.calls, transcript=completed("Digest: 2 open."))
+    assert run(match_replies(ctx, NOW + 5)) == 1
+    assert [r["state"] for r in rows(ctx)] == ["sent", "replied"]
+    logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [e["error"] for e in logged if e["event"] == "conductor.match_failed"] == ["jsondecodeerror"]
+
+
+def test_with_no_copy_approved_nothing_is_read(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+    calls = len(ctx.calls)
+    assert run(match_replies(ctx, NOW + 5)) == 0 and len(ctx.calls) == calls and rows(ctx)[0]["state"] == "sent"
+
+
+@pytest.mark.parametrize("path,payload,op", [("/v1/stewards/nix-steward/digest", {"hold_ms": 0}, "digest"),
+                                             (f"/v1/items/{STQ}/more", {"hold_ms": 0}, "more")])
+def test_a_reply_to_more_or_digest_begins_the_stewards_chat(tmp_path, path, payload, op):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d, path, payload)).status == 202
+            await ctx.holds.tick(NOW)
+        ctx.run = answering(ctx.calls, transcript=completed("nix-4: the pin waits on CI."))
+        assert await match_replies(ctx, NOW + 30) == 1
+    run(go())
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["source"], chat["state"], chat["stream"], chat["since"], chat["asker"]["steward"],
+            chat["asker"]["topic"], chat["chat"]["turn"]) == (
+        "conductor", "open", "rest", ts(NOW + 30), "nix-steward", "nix-config", "john")
+    (agent,) = messages(ctx)
+    assert (agent["from"], agent["text"]) == ("agent", "nix-4: the pin waits on CI.")
+
+
+@pytest.mark.parametrize("op", ["drop", "undo-decision", "answer"])
+def test_a_reply_to_any_other_steward_send_begins_no_chat(tmp_path, op):
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    run(send(ctx, steward_session(ctx), "nix-4 drop", chat_id=STEWARD_CHAT, op=op, item_id=STQ))
+    ctx.run = answering(ctx.calls, transcript=completed("applied nix-4 drop at 22:42Z"))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert get_item(ctx.db, STEWARD_CHAT) is None
+    (reply,) = messages(ctx)  # kept for the settle to read, and for the chat when John opens it
+    assert reply["text"] == "applied nix-4 drop at 22:42Z" and rows(ctx)[0]["reply_message_id"] == reply["message_id"]
+    sent = [e["data"] for e in events_after(ctx.db, 0, 500) if e["type"] == "message"]
+    assert sent and all(m["withheld"] for m in sent)  # with no chat stored, the gateway cannot tell it is no Positron's
+
+
+def test_the_reply_to_johns_message_brings_a_chat_done_for_now_back_unparked(tmp_path):
+    ctx, d = sent_message(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, f"/v1/chats/{STEWARD_CHAT}/done", {"hold_ms": 0})
+            assert r.status == 202
+            await ctx.holds.tick(NOW)
+    run(go())
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, True)
+    ctx.run = answering(ctx.calls, transcript=completed("Paused."))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"], chat["chat"]["parked"], chat["reason"]) == ("open", "rest", False, None)
+
+
+def test_a_reply_to_a_drop_joins_a_chat_done_for_now_without_bringing_it_back(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+    run(go())
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    put_item(ctx.db, close(chat, "done_for_now", "done_for_now", float(NOW), ctx.cfg.tz), float(NOW), ctx.tag_key)
+    run(send(ctx, steward_session(ctx), "nix-4 drop", chat_id=STEWARD_CHAT, op="drop", item_id=STQ))
+    ctx.run = answering(ctx.calls, transcript=completed("applied nix-4 drop at 22:42Z"))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"], chat["since"]) == ("done_for_now", None, ts(NOW + 30))
+    assert [m["text"] for m in messages(ctx)] == ["applied nix-4 drop at 22:42Z"]
+
+
+def test_the_chat_waits_on_the_agent_while_any_send_to_it_awaits_its_reply(tmp_path):
+    ctx, d = sent_message(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await chat_message(c, d, "And the backlog?", mid=OTHER_MID)).status == 202
+            await ctx.holds.tick(NOW)
+    run(go())
+    assert [r["state"] for r in rows(ctx)] == ["sent", "sent"]
+    first, second = rows(ctx)
+    async def runner(argv, *, stdin=None, timeout, env=None):  # the first send's reply, the second's still pending
+        request = json.loads(stdin)["request"]
+        reply = completed("Quiet.") if request["prompt"] == "Status, please." else PENDING
+        return result(reply)
+    ctx.run = runner
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    assert [r["state"] for r in rows(ctx)] == ["replied", "sent"]
+    assert get_item(ctx.db, STEWARD_CHAT)["chat"]["turn"] == "agent"
+
+
+def test_the_engines_tick_matches_the_replies_and_wakes_the_streams_for_them(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls, transcript=completed("All quiet."))
+    engine = Engine(ctx, FakeSources(now=NOW + 30, stewards={}))
+    async def go():
+        woken = asyncio.create_task(ctx.bus.wait(30))
+        await asyncio.sleep(0)
+        await engine.tick()
+        await asyncio.wait_for(woken, 1)
+    run(go())
+    assert messages(ctx)[-1]["text"] == "All quiet." and rows(ctx)[0]["state"] == "replied"
+    assert messages(ctx)[-1]["at"] == ts(NOW + 30)  # at the snapshot's time
+
+
+def test_a_failure_matching_replies_loses_no_tick(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = sent_message(tmp_path)
+    engine = Engine(ctx, FakeSources(now=NOW + 30, stewards={}))
+    async def broken(ctx, now):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr("agent_inbox.engine.match_replies", broken)
+    withdrew = []
+    async def withdraw(snap):
+        withdrew.append(snap.now)
+    engine._withdraw = withdraw
+    run(engine.tick())
+    assert withdrew == [NOW + 30] and rows(ctx)[0]["state"] == "sent"
+    logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [e["error"] for e in logged if e["event"] == "engine.replies_failed"] == ["operationalerror"]
+
+
+# The launcher's `identity` (C8.3): the copy's own `identity_for`, from agent-deck's own row of the session.
+
+IDENTITY_STUBS = {
+    "monitor_sessions.py": textwrap.dedent('''\
+        from pathlib import Path
+        CWD = Path(__file__).resolve().parent
+        STATE = CWD / "state.json"
+        LOG = CWD / "task-log.md"
+        LISTED = [{"id": "0a1b2c3d-1794000000", "tool": "claude"},
+                  {"id": "5e6f7a8b-1794003600", "tool": "claude", "tmux_session": "agentdeck_nix",
+                   "claude_session_id": "native-1", "runtime_generation": 7, "command": "export KEY=x && claude"}]
+        def load_json_cmd(args, timeout=20):
+            assert args == ["agent-deck", "list", "--json"]
+            return {"sessions": LISTED}
+        def listify(obj):
+            return obj["sessions"]
+        def id_of(session):
+            return str(session.get("id") or "")
+        def configured_remote_map():
+            return {"andoria-08": {"name": "andoria-08", "host": "andoria-08.lan"}}
+        def direct_remote_sessions(remote, cfg):
+            if cfg is None:
+                return [], [{"where": remote, "error": "unknown remote"}]
+            return [{"id": "9b8a7c6d-1794005000", "tool": "codex", "_direct_host": cfg["host"]}], []
+        '''),
+    "discord_qna.py": "from pathlib import Path\nROOT = Path(__file__).resolve().parent\nDB = ROOT / 'q.sqlite3'\n",
+    "direct_threads.py": textwrap.dedent('''\
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "d.sqlite3"
+        def identity_for(where, session):
+            return {"session": session["id"], "tool": session.get("tool"), "target": session.get("tmux_session"),
+                    "thread": session.get("claude_session_id"), "host": session.get("_direct_host"),
+                    "remote": where.split("/", 1)[0],
+                    "runtime": {"runtime_generation": session.get("runtime_generation")}, "pane": "%1:4242:$1"}
+        '''),
+}
+
+
+def identity_launch(tmp_path, payload):
+    code = tmp_path / "copy" / "director"
+    code.mkdir(parents=True)
+    for name, text in IDENTITY_STUBS.items():
+        (code / name).write_text(text)
+    data = tmp_path / "live"
+    data.mkdir()
+    return subprocess.run([sys.executable, "-I", "-B", str(LAUNCHER), "--code", str(code), "--data", str(data),
+                           "identity"], input=json.dumps(payload), capture_output=True, text=True, timeout=30)
+
+
+def test_the_launchers_identity_is_the_copys_from_agent_decks_own_row_of_the_session(tmp_path):
+    out = identity_launch(tmp_path, {"where": "local/conductor-nix-steward", "session": {"id": SID}})
+    assert out.returncode == 0 and json.loads(out.stdout) == {
+        "session": SID, "tool": "claude", "target": "agentdeck_nix", "thread": "native-1", "host": None,
+        "remote": "local", "runtime": {"runtime_generation": 7}, "pane": "%1:4242:$1"}
+    remote = identity_launch(tmp_path / "remote",
+                             {"where": "andoria-08/worker", "session": {"id": "9b8a7c6d-1794005000"}})
+    assert remote.returncode == 0 and json.loads(remote.stdout)["host"] == "andoria-08.lan"
+
+
+@pytest.mark.parametrize("payload", [{"where": "local/gone", "session": {"id": "0f0f0f0f-1794000000"}},
+                                     {"where": "elsewhere/x", "session": {"id": "9b8a7c6d-1794005000"}}])
+def test_the_launchers_identity_for_a_session_not_listed_prints_nothing(tmp_path, payload):
+    out = identity_launch(tmp_path, payload)
+    assert out.returncode != 0 and out.stdout == ""
