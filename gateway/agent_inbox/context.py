@@ -14,8 +14,9 @@ from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.routercopy import CopyGuard
 
-if TYPE_CHECKING:  # the engine takes a context, so its module is imported here only for the annotation
+if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
     from agent_inbox.engine import Engine
+    from agent_inbox.holds import Holds
 
 
 @dataclass
@@ -35,3 +36,4 @@ class Context:
     health: Callable[[], dict] = lambda: {}  # C10.1's snapshot, for sync and the stream; Task 36 gives the live one
     keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often
     run: Callable[..., Awaitable[RunResult]] = run_json  # the subprocess runner that every call path uses (§12.2)
+    holds: Holds | None = None  # the undo holds (§6.6): placed by the writes, applied as they fall due

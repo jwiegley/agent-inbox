@@ -22,6 +22,7 @@ from yarl import URL
 from agent_inbox.clock import Clock, FakeClock
 from agent_inbox.config import Config, load_config
 from agent_inbox.context import Context
+from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.limits import AddressLimiter, Switches
@@ -240,7 +241,8 @@ CTX_NOW = 1794090010.0
 
 def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
     """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
-    with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW and the test tag key. The store is closed when the context is
+    with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
+    attached to: a test that runs one attaches it (`Holds.attach`). The store is closed when the context is
     collected, at the latest when the interpreter exits, so a test that drops the context leaves no connection for the
     garbage collector to warn about under `-W error`, as the `store` fixture leaves none; a test keeps the context, not
     only its `db`, for as long as it uses the store.
@@ -261,6 +263,7 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
                   switches=Switches(db, cfg), addresses=AddressLimiter())
     weakref.finalize(ctx, db.close)
+    ctx.holds = Holds(ctx)
     if with_fixture_fleet:
         ctx.catalog = fixture_catalog(cfg, ctx.clock)
     return ctx
