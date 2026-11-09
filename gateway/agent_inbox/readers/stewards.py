@@ -9,8 +9,8 @@ with (section 9); and the receipt a steward prints once it has applied an answer
 question already closed (section 10, C8.5).
 
 What a steward wrote is kept as written; whoever serves it sanitizes it first (§12.2 item 2). Reading never withdraws
-anything (§4.8): a LEDGER.md that is missing or cannot be read is no ledger, never an empty one, and every other file
-that is missing or cannot be read reads as empty."""
+anything (§4.8): a LEDGER.md that is missing, cannot be read or is out of its template's form (`parse_ledger`) is no
+ledger, never an empty one, and every other file that is missing or cannot be read reads as empty."""
 import json
 import os
 import re
@@ -112,22 +112,21 @@ def _cells(line: str) -> tuple[str, ...]:
     return tuple(cell.strip() for cell in line.strip().removeprefix("|").removesuffix("|").split("|"))
 
 
-def _table(lines: list[str], heading: str, columns: tuple[str, ...]) -> tuple[dict[str, int], list[tuple[str, ...]]]:
-    """The table under the one `heading` of `lines`: where its header puts each of `columns`, and its rows, each as its
-    cells. The table is the run of lines under the heading that start with a bar, the first of them its header; a
-    separator row and a row whose cell count is not its header's are passed over. A ValueError when the heading is
-    missing or given twice, when no table stands under it, when the header lacks one of `columns`, and when a line that
-    starts with a bar stands under the heading after the table has ended (a blank line inside it, or a second table): a
-    ledger caught half written, or out of its template, is no ledger, since a row it lost would read as a question
-    gone."""
+def _table(lines: list[str], heading: str, columns: tuple[str, ...], *,
+           exact: bool) -> tuple[dict[str, int], list[tuple[str, ...]], int]:
+    """The table under the one `heading` of `lines`: where its header puts each of `columns`, its rows, each as its
+    cells, and the index in `lines` of the heading that ends its section (`len(lines)` when none does). The table is
+    the run of lines under the heading that start with a bar, the first of them its header; a separator row is passed
+    over, and so is a row whose cell count is not its header's, unless `exact`. A ValueError when the heading is missing
+    or given twice, when no table stands under it, when the header lacks one of `columns`, when a line that starts with
+    a bar stands under the heading after the table has ended (a blank line inside it, or a second table), and with
+    `exact` for a row of another width: a ledger caught half written, or out of its template, is no ledger, since a row
+    it lost would read as a question gone."""
     starts = [n for n, line in enumerate(lines) if _words(line) == heading]
     if len(starts) != 1:
         raise ValueError(f"LEDGER.md gives the heading {heading} {len(starts)} times")
-    section = []
-    for line in lines[starts[0] + 1:]:
-        if line.lstrip().startswith("#"):
-            break
-        section.append(line.strip())
+    end = next((n for n in range(starts[0] + 1, len(lines)) if lines[n].lstrip().startswith("#")), len(lines))
+    section = [line.strip() for line in lines[starts[0] + 1:end]]
     rows = [n for n, line in enumerate(section) if line.startswith("|")]
     if not rows:
         raise ValueError(f"LEDGER.md has no table under {heading}")
@@ -135,18 +134,30 @@ def _table(lines: list[str], heading: str, columns: tuple[str, ...]) -> tuple[di
         raise ValueError(f"LEDGER.md's table under {heading} is broken")
     header, *body = (_cells(section[n]) for n in rows)
     names = [_words(cell) for cell in header]
-    return ({name: names.index(name) for name in columns},  # a column the header lacks: list.index's ValueError
-            [row for row in body if len(row) == len(header) and not all(_SEPARATOR.fullmatch(cell) for cell in row)])
+    where = {name: names.index(name) for name in columns}  # a column the header lacks: list.index's ValueError
+    kept = []
+    for row in body:
+        if all(_SEPARATOR.fullmatch(cell) for cell in row):
+            continue
+        if len(row) == len(header):
+            kept.append(row)
+        elif exact:
+            raise ValueError(f"LEDGER.md has a row under {heading} of {len(row)} cells, not its header's {len(header)}")
+    return where, kept, end
 
 
 def parse_ledger(text: str) -> Ledger:
     """LEDGER.md's Items and Questions tables (steward/CLAUDE.md section 11), each cell as written, each column found by
-    its header in any case. A ValueError when either table cannot be found (`_table`): the reader then gives no ledger,
-    never an empty one."""
+    its header in any case. A ValueError when either table cannot be found (`_table`), for a Questions row whose cell
+    count is not its header's, and when the template's `## Workers` heading does not follow the Questions table: the
+    reader then gives no ledger, never an empty one, so that neither a malformed row nor a read cut inside the table
+    withdraws a live question (§4.8). An Items row of another width only feeds the counts, and is passed over."""
     lines = text.splitlines()
-    where, rows = _table(lines, "## items", _ITEM_COLUMNS)
+    where, rows, _ = _table(lines, "## items", _ITEM_COLUMNS, exact=False)
     items = tuple(ItemRow(row[where["slug"]], row[where["owner"]], row[where["state"]], row) for row in rows)
-    where, rows = _table(lines, "## questions", _QUESTION_COLUMNS)
+    where, rows, end = _table(lines, "## questions", _QUESTION_COLUMNS, exact=True)
+    if not any(_words(line) == "## workers" for line in lines[end:]):
+        raise ValueError("LEDGER.md has no ## Workers heading after its Questions table")
     return Ledger(items, tuple(QuestionRow(*(row[where[name]] for name in _QUESTION_COLUMNS)) for row in rows))
 
 
@@ -201,9 +212,10 @@ def parse_decisions(text: str) -> list[Decision]:
 
 @dataclass(frozen=True)
 class StewardState:
-    text_version: int | None  # the version of the steward text it read (C8.5); None when unknown
+    text_version: int | None  # the version of the steward text it read (C8.5), as steward-state.json gives it
     closed: bool  # the file holds `closed`: the topic is closed
     topic_since: float | None = None  # when the topic began, Unix seconds; None when the file gives no time
+    text_ok: bool = True  # False when the steward's own CLAUDE.md is readable and has no `Text version:` line of 1+
 
 
 _DIGITS = re.compile(r"[0-9]+")
@@ -250,8 +262,9 @@ def parse_state(text: str) -> StewardState:
 
 
 def ready(state: StewardState) -> bool:
-    """Whether the steward takes answers from the app (C8.5): a `text_version` of 1 or more, and no `closed`."""
-    return state.text_version is not None and state.text_version >= 1 and not state.closed
+    """Whether the steward takes answers from the app (C8.5): a `text_version` of 1 or more, its own text carrying its
+    version line (`text_ok`), and no `closed`."""
+    return state.text_version is not None and state.text_version >= 1 and state.text_ok and not state.closed
 
 
 @dataclass(frozen=True)
@@ -364,12 +377,13 @@ class StewardFiles:
     channel: str | None  # TOPIC.md's heading while the topic is open; None while it is closed, or with no heading
     status: StewardStatus | None
     status_mtime: float | None  # STATUS's mtime, Unix seconds; None when there was no regular file to read
-    ledger: Ledger | None  # None when LEDGER.md is missing or cannot be read, never an empty Ledger
+    ledger: Ledger | None  # None when LEDGER.md is missing, cannot be read or is out of form; never an empty Ledger
     decisions: tuple[Decision, ...]  # the topic's own: those stamped at or after its topic_since
-    state: StewardState  # text_version None as well when the steward's own text has no version line of 1 or more
+    state: StewardState  # text_ok False when the steward's own text has no version line of 1 or more
 
 
 _UNREAD = object()  # what StewardReader._read gives for a file it could not read, decode or parse
+_Stamps = dict[Path, tuple[tuple[int, int], Any]]  # each file's stamp and the parse it gave
 
 
 def _read_regular(path: Path, known: tuple[int, int] | None) -> tuple[tuple[int, int], bytes | None]:
@@ -396,14 +410,14 @@ def _read_regular(path: Path, known: tuple[int, int] | None) -> tuple[tuple[int,
 class StewardReader:
     """The stewards under `conductor_dir`, each a directory named `*-steward`, read by `scan`. A file is read again only
     when its stamp, `(st_mtime_ns, st_size)`, moves; a file that could not be read, decoded or parsed records no stamp,
-    so the next scan reads it again. A scan reads, never waits, and keeps its cache in the reader: one scan at a
-    time."""
+    so the next scan reads it again. A scan reads, never waits, and keeps the stamps it finds in a dict of its own,
+    which becomes the cache once it ends, so that scans that overlap, as from an executor's threads, each leave a cache
+    of their own reads whole."""
 
     def __init__(self, conductor_dir: Path) -> None:
         self._dir = conductor_dir
         self._names: list[str] = []  # the stewards of the last listing that worked
-        self._cache: dict[Path, tuple[tuple[int, int], Any]] = {}  # each file's stamp and parse, from the last scan
-        self._kept: dict[Path, tuple[tuple[int, int], Any]] = {}  # the same, as this scan finds them
+        self._cache: _Stamps = {}  # what the last scan to end read
 
     def scan(self) -> dict[str, StewardFiles]:
         """Every steward's files, by its directory's name, in name order. When the conductor directory cannot be listed,
@@ -415,16 +429,18 @@ class StewardReader:
                                      if entry.name.endswith("-steward") and entry.is_dir())
         except OSError:
             pass
-        self._kept = {}
-        found = {name: self._steward(self._dir / name) for name in self._names}
-        self._cache = self._kept
+        names = self._names
+        kept: _Stamps = {}  # this scan's stamps, the cache once it ends
+        found = {name: self._steward(self._dir / name, kept) for name in names}
+        self._cache = kept
         return found
 
-    def _read(self, path: Path, parse: Callable[[str], Any], *,
+    def _read(self, path: Path, parse: Callable[[str], Any], kept: _Stamps, *,
               keep_last_good: bool = False) -> tuple[float | None, Any]:
-        """(the file's mtime, `parse` of its text), the last parse standing while the file's stamp has not moved.
-        (None, _UNREAD) when there is no regular file to open and read. For one whose text could not be decoded or
-        parsed, its mtime and _UNREAD, or with `keep_last_good` its last good parse when there is one (C8.5)."""
+        """(the file's mtime, `parse` of its text), the last parse standing while the file's stamp has not moved, and
+        the stamp and the parse it gives recorded in `kept`, this scan's. (None, _UNREAD) when there is no regular file
+        to open and read. For one whose text could not be decoded or parsed, its mtime and _UNREAD, or with
+        `keep_last_good` its last good parse when there is one (C8.5)."""
         known = self._cache.get(path)
         try:
             stamp, data = _read_regular(path, known[0] if known else None)
@@ -432,34 +448,35 @@ class StewardReader:
             return None, _UNREAD
         mtime = stamp[0] / 1_000_000_000
         if data is None:
-            self._kept[path] = known
+            kept[path] = known
             return mtime, known[1]
         try:
             value = parse(data.decode("utf-8"))
         except (ValueError, RecursionError):  # bytes that are no text, or a file out of its form
             if keep_last_good and known is not None:
-                self._kept[path] = known
+                kept[path] = known
                 return mtime, known[1]
             return mtime, _UNREAD
-        self._kept[path] = (stamp, value)
+        kept[path] = (stamp, value)
         return mtime, value
 
-    def _steward(self, path: Path) -> StewardFiles:
-        """One steward's files. The state is steward-state.json's, its last good read kept through a read that does not
-        parse (C8.5); its `text_version` is None as well when the steward's own CLAUDE.md, read through its link, has no
-        `Text version:` line of 1 or more, since that steward reads a text without S2 and S3, and a CLAUDE.md that
-        cannot be read leaves the state to decide. DECISIONS.md is kept from topic to topic while q-ids start again at
-        1, so the lines stamped before `topic_since` are another topic's and are left out."""
-        status_mtime, status = self._read(path / "STATUS", parse_status)
-        _, channel = self._read(path / "TOPIC.md", _channel)
-        _, ledger = self._read(path / "LEDGER.md", parse_ledger)
-        _, decisions = self._read(path / "DECISIONS.md", lambda text: tuple(parse_decisions(text)))
-        _, state = self._read(path / "steward-state.json", _state, keep_last_good=True)
-        _, version = self._read(path / "CLAUDE.md", _text_version)
+    def _steward(self, path: Path, kept: _Stamps) -> StewardFiles:
+        """One steward's files, read into `kept`, this scan's stamps. The state is steward-state.json's, its last good
+        read kept through a read that does not parse (C8.5); its `text_ok` is False when the steward's own CLAUDE.md,
+        read through its link, has no `Text version:` line of 1 or more, since that steward reads a text without S2 and
+        S3, while its `text_version` stays as steward-state.json gives it; a CLAUDE.md that cannot be read leaves the
+        state to decide. DECISIONS.md is kept from topic to topic while q-ids start again at 1, so the lines stamped
+        before `topic_since` are another topic's and are left out."""
+        status_mtime, status = self._read(path / "STATUS", parse_status, kept)
+        _, channel = self._read(path / "TOPIC.md", _channel, kept)
+        _, ledger = self._read(path / "LEDGER.md", parse_ledger, kept)
+        _, decisions = self._read(path / "DECISIONS.md", lambda text: tuple(parse_decisions(text)), kept)
+        _, state = self._read(path / "steward-state.json", _state, kept, keep_last_good=True)
+        _, version = self._read(path / "CLAUDE.md", _text_version, kept)
         if state is _UNREAD:
             state = _NO_STATE
         if version is not _UNREAD and (version is None or version < 1):
-            state = replace(state, text_version=None)
+            state = replace(state, text_ok=False)
         if decisions is _UNREAD:
             decisions = ()
         elif state.topic_since is not None:

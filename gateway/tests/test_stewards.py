@@ -5,6 +5,7 @@ import pytest
 from agent_inbox.readers.stewards import (parse_status, parse_ledger, parse_decisions, parse_state, ready, parse_q_line,
                                           parse_default_by, parse_receipt, StewardReader,
                                           Decision, Ledger, QuestionRow, StewardState, StewardStatus)
+from agent_inbox.readers import stewards as stewards_module
 
 FIX = Path(__file__).parent / "fixtures/conductor/nix-steward"
 T0 = 1794090000.0
@@ -146,10 +147,28 @@ def test_ledger_rows_keep_their_cells():
 def test_a_ledger_with_no_open_question_is_empty_tables_not_an_error():
     assert parse_ledger(ledger(questions=QUESTIONS, items=ITEMS)) == Ledger((), ())
 
-def test_a_row_whose_cells_do_not_match_its_header_is_skipped():
+def test_a_questions_row_whose_cells_do_not_match_its_header_is_no_ledger():
+    # The coordinator's ruling on Task 16: a skipped Questions row would read as a question gone, which §4.8 forbids, so
+    # a row one cell too wide (a bar in a cell) or too short makes the ledger unreadable, which withdraws nothing.
     bar_in_a_cell, short = "| nix-6 | pi | no | 22:30Z | john | hold | a | b | - |\n", "| nix-7 | pi |\n"
-    rows = bar_in_a_cell + short + ROWS
-    assert [q.q for q in parse_ledger(ledger(questions=QUESTIONS + rows)).questions] == ["nix-4", "nix-5"]
+    for row in (bar_in_a_cell, short):
+        with pytest.raises(ValueError):
+            parse_ledger(ledger(questions=QUESTIONS + row + ROWS))
+    # An Items row of the wrong width only feeds the counts, so it is still passed over.
+    item = "| nix-pin | nix-worker-1 | pin | - | - | waiting-john | 22:05Z | 22:10Z | John, nix-4 | - |\n"
+    wide = "| odd | pi | a | bar | in a cell | active | 22:00Z | 22:00Z | - | - | - |\n"
+    led = parse_ledger(ledger(items=ITEMS + wide + item))
+    assert [i.slug for i in led.items] == ["nix-pin"] and [q.q for q in led.questions] == ["nix-4", "nix-5"]
+
+def test_a_ledger_cut_inside_its_questions_table_is_no_ledger():
+    # The coordinator's ruling on Task 16: the template's `## Workers` heading must follow the Questions table, so that
+    # a read cut inside the table is no ledger rather than a shorter one whose later rows read as gone.
+    whole = ledger()
+    with pytest.raises(ValueError):
+        parse_ledger(whole[:whole.index("| nix-5")])  # nix-4's row whole, nix-5's never read
+    with pytest.raises(ValueError):
+        parse_ledger(whole.replace("## Workers\n", ""))  # a heading after the table, but not the template's
+    assert [q.q for q in parse_ledger(whole).questions] == ["nix-4", "nix-5"]
 
 def test_columns_are_found_by_their_header_in_any_case():
     header = ("| Rung | Q | From | Protected | Since | Default  By | Summary | Refs |\n"
@@ -349,7 +368,10 @@ def test_the_fixture_directory_read_in_place_holds_one_question_for_john():
     lambda p: p.write_text(TITLE),
     lambda p: p.write_bytes((FIX / "LEDGER.md").read_bytes() + b"- \xff\n"),
     lambda p: (p.unlink(), p.mkdir()),
-], ids=["missing", "empty", "title-only", "not-utf-8", "a-directory"])
+    lambda p: p.write_text(p.read_text().replace("| seed the backlog |", "| seed | the backlog |")),
+    lambda p: p.write_text(p.read_text().partition("| nix-5")[0]),
+], ids=["missing", "empty", "title-only", "not-utf-8", "a-directory", "a-questions-row-too-wide",
+        "cut-inside-questions"])
 def test_a_ledger_that_cannot_be_read_is_none_never_an_empty_ledger(tmp_path, make):
     d = copy(tmp_path)
     make(d / "LEDGER.md")
@@ -450,7 +472,18 @@ def test_a_readable_text_must_carry_its_version_line(tmp_path, text, is_ready):
     target.write_text(text)
     (copy(tmp_path / "conductor") / "CLAUDE.md").symlink_to(target)
     state = StewardReader(tmp_path / "conductor").scan()["nix-steward"].state
-    assert ready(state) is is_ready and state.text_version == (1 if is_ready else None)
+    assert ready(state) is is_ready and (state.text_version, state.text_ok) == (1, is_ready)
+
+def test_a_text_without_its_version_line_is_not_ok_and_keeps_the_states_version(tmp_path):
+    # The coordinator's ruling on Task 16: the gate is a field of its own, so that text_version stays as
+    # steward-state.json gives it (the fleet view reports both) while the steward's own text lacks its version line.
+    target = tmp_path / "agent-mail/steward/CLAUDE.md"
+    target.parent.mkdir(parents=True)
+    target.write_text("# Topic steward\n\nYou are the steward of one agent-mail topic.\n")
+    (copy(tmp_path / "conductor", {STATE: '{"text_version": 3}'}) / "CLAUDE.md").symlink_to(target)
+    state = StewardReader(tmp_path / "conductor").scan()["nix-steward"].state
+    assert state == StewardState(3, False, None, text_ok=False) and not ready(state)
+    assert ready(StewardState(3, False)) and not ready(StewardState(3, False, text_ok=False))
 
 @pytest.mark.parametrize("make", [
     lambda link, tmp: link.symlink_to(tmp / "gone/CLAUDE.md"),
@@ -485,6 +518,24 @@ def test_a_conductor_directory_that_cannot_be_listed_withdraws_no_steward(tmp_pa
     finally:
         root.chmod(0o755)
     assert list(found) == ["nix-steward"] and found["nix-steward"].ledger is None
+
+def test_overlapping_scans_keep_only_their_own_stamps(tmp_path, monkeypatch):
+    # The coordinator's ruling on Task 16: Task 25 runs the readers in an executor, so two scans of one reader may
+    # overlap. Each keeps what it read in a dict of its own, and the cache a scan leaves is that scan's, whole.
+    copy(tmp_path)
+    shutil.copytree(FIX, tmp_path / "ares-steward")
+    reader, real, started, inner = StewardReader(tmp_path), stewards_module._read_regular, [], []
+    def read_regular(path, known):
+        if not started:  # the outer scan's first read: a whole scan runs here, as another thread's would
+            started.append(path)
+            inner.append(reader.scan())
+            (tmp_path / "ares-steward" / "DECISIONS.md").unlink()  # gone before the outer scan reaches it
+        return real(path, known)
+    monkeypatch.setattr(stewards_module, "_read_regular", read_regular)
+    outer = reader.scan()
+    assert len(inner[0]["ares-steward"].decisions) == 3 and outer["ares-steward"].decisions == ()
+    read = {path for steward in ("ares-steward", "nix-steward") for path in (tmp_path / steward).iterdir()}
+    assert set(reader._cache) == read  # the outer scan's stamps alone, none that only the inner scan read
 
 def test_reading_changes_nothing(tmp_path):
     d = copy(tmp_path)
