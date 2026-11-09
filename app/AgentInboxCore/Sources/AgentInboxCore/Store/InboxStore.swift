@@ -23,6 +23,10 @@ public enum MetaKey: String, Sendable {
     /// approves belongs in it too.
     case knownDevices
     case faceIDState, lastRefreshRequestAt
+    /// An `Int`, 0 when none is kept: how many Face ID enrolments saved at pairing had their `faceid` alarm raised before a
+    /// pairing or a rekey saved the next. It numbers the alarm (`DeviceAlarm.faceIDChanged(at:epoch:)`), so that a change of
+    /// the enrolment after a rekey raises an alarm of its own (ruling carried to Task 31).
+    case faceIDEpoch
     /// A `WireTime`: when the last sync that verified the audit to its head ended, by the device's clock; `SyncEngine` takes
     /// it at launch as the last time hera was heard. It is no floor for the journal: an answer signed before it can still
     /// reach the audit after the read that sync verified.

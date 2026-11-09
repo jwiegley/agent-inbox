@@ -8,7 +8,7 @@ public enum AlarmKind: String, Codable, Sendable {
 /// ID's enrolment changed. The `id` names what the alarm is about, so one finding raises one alarm however many syncs find
 /// it again.
 public struct DeviceAlarm: Codable, Equatable, Identifiable, Sendable {
-    /// `chain:<seq>`, `stranger:<id>`, `unseen:<device_id>` or `faceid`.
+    /// `chain:<seq>`, `stranger:<id>`, `unseen:<device_id>`, or `faceid` (`faceid:<n>` after a rekey).
     public var id: String
     public var kind: AlarmKind
     /// The line shown, from `Lines`.
@@ -50,8 +50,17 @@ public struct DeviceAlarm: Codable, Equatable, Identifiable, Sendable {
                     acknowledgedAt: nil)
     }
 
-    /// Face ID's enrolment changed since pairing, so the `roster` key signs nothing until a rekey.
-    public static func faceIDChanged(at: WireTime) -> DeviceAlarm {
-        DeviceAlarm(id: "faceid", kind: .faceIDChanged, text: Lines.faceIDChanged, raisedAt: at, acknowledgedAt: nil)
+    /// Face ID's enrolment changed since pairing, so the `roster` key signs nothing until a rekey. `epoch` is
+    /// `MetaKey.faceIDEpoch`, which gives the id: `faceid` for the first enrolment that changed, and `faceid:<epoch>` for each
+    /// one saved after a pairing or a rekey replaced it, so that one change raises one alarm, and a change after a rekey
+    /// raises another (ruling carried to Task 31).
+    public static func faceIDChanged(at: WireTime, epoch: Int = 0) -> DeviceAlarm {
+        DeviceAlarm(id: faceIDId(epoch: epoch), kind: .faceIDChanged, text: Lines.faceIDChanged, raisedAt: at,
+                    acknowledgedAt: nil)
+    }
+
+    /// The id of the `faceid` alarm of `epoch`.
+    static func faceIDId(epoch: Int) -> String {
+        epoch == 0 ? "faceid" : "faceid:\(epoch)"
     }
 }

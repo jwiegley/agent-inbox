@@ -143,6 +143,9 @@ public final class InboxApp {
     public private(set) var local = LocalState()
     /// Whether VoiceOver runs, which doubles every write's hold (§6.6).
     public var voiceOverRunning = false
+    /// The pairing the app target sets up, with its Local Network probe, which a pairing link runs (`open(_:)`, Task 31).
+    /// The flow holds the app and the app holds the flow, so that the two live as long as the app runs.
+    public var pairingFlow: PairingFlow?
 
     /// hera's line for the last sync it refused, `nil` once a sync succeeds (the engine's).
     private var lastRefusalLine: String?
@@ -280,7 +283,8 @@ public final class InboxApp {
 
     /// Follows a link to the app (C7.1, C2.4): an item's syncs first, then shows the item whose tag it names, or the stream
     /// when none has it; the stream's shows the stream. Without a pairing, or once the sync has met a revocation, both are
-    /// left for pairing. A pairing link is pairing's (Task 31).
+    /// left for pairing. A pairing link shows pairing and runs `pairingFlow` on it: `handle(_:)`, then `awaitConfirmation()`
+    /// (C6; Task 31). Without a flow it is left alone.
     public func open(_ url: URL) async {
         switch DeepLink.parse(url) {
         case .item(let tag):
@@ -294,7 +298,12 @@ public final class InboxApp {
         case .stream:
             guard pairing != nil else { return }
             route = .stream
-        case .pair, nil:
+        case .pair(let link):
+            guard let pairingFlow else { return }
+            route = .pairing
+            await pairingFlow.handle(link)
+            await pairingFlow.awaitConfirmation()
+        case nil:
             break
         }
     }
@@ -467,16 +476,59 @@ public final class InboxApp {
         watchMarks(of: flow)
     }
 
-    /// hera revoked the device, and the engine wiped the store (§13.7): the pairing's token closes and its flow with it, so
-    /// that nothing of the pairing signs, sends or keeps anything from now on, and every reply on its way is dropped; the
-    /// client, the engine, the flow and the chats go, and the app shows pairing at once, its stream empty and nothing in it
-    /// departed. Then, once every sync and the live loop have stopped, the keys go and the store is wiped again of anything a
-    /// sync on its way wrote since; keys that cannot be discarded are noted in the store, after the wipe, for the next launch
-    /// or foreground (`discardKeysLeftOver()`), and the Positron cache is purged. Nothing of the old pairing stays in memory.
-    /// It reacts once, and only to the engine's `.revoked` or a change's `revoked`.
+    /// The pairing flow stored a pairing hera has taken (`PairingFlow`, Task 31): the connection of the pairing in force, if
+    /// any, as before a later pairing or a rekey, goes as at a revocation, the store and the keys staying; the stored
+    /// pairing's client, engine and flow are built, and the app shows the stream from the store. While the app is in front it
+    /// then catches up as a foreground does, else the next foreground does that; last, it asks once for the badge (§9.8).
+    func completePairing() async {
+        if engine != nil {
+            visits += 1
+            dropConnection()
+            await stopTalking()
+        }
+        guard let pairing = try? store.meta(.pairing, as: Pairing.self) else { return }
+        connect(pairing)
+        route = .stream
+        refresh()
+        if inFront { await foreground() }
+        await platform.badge.requestAuthorization()
+    }
+
+    /// hera revoked the device, and the engine wiped the store (§13.7): the pairing's connection goes at once
+    /// (`dropConnection()`), so that nothing of the pairing signs, sends or keeps anything from now on, and every reply on its
+    /// way is dropped; the app shows pairing at once, its stream empty and nothing in it departed. Then, once every sync and
+    /// the live loop have stopped, the keys go and the store is wiped again of anything a sync on its way wrote since; keys
+    /// that cannot be discarded are noted in the store, after the wipe, for the next launch or foreground
+    /// (`discardKeysLeftOver()`), and the Positron cache is purged. Nothing of the old pairing stays in memory. It reacts
+    /// once, and only to the engine's `.revoked` or a change's `revoked`.
     private func revoked() async {
         guard engine != nil else { return }
         visits += 1
+        dropConnection()
+        ticking?.cancel()
+        ticking = nil
+        counts = nil
+        health = nil
+        roster = []
+        alarms = []
+        connection = .offline(lastSynced: nil)
+        stream.filter = nil
+        show(StreamInput(items: [], counts: nil, health: nil, local: LocalState()))
+        stream.clearDeparted()
+        route = .pairing
+        await stopTalking()
+        let discarded = (try? keys.discard()) != nil
+        try? store.wipe()
+        if !discarded { try? store.setMeta(.keysToDiscard, true) }
+        timing.discardOpenings()
+        await positron.purge()
+    }
+
+    /// The connection of the pairing in force goes, at once: its token closes and its flow with it, so that nothing of it
+    /// signs, sends or keeps anything from now on and every reply on its way is dropped; its client, engine, flow and
+    /// pairing, its chats' models, its swipes and its engine's lines go, and the changes its engine reports are applied no
+    /// more. What is on its way stops at `stopTalking()`; the store and the keys stay.
+    private func dropConnection() {
         token?.close()
         flow?.close()
         token = nil
@@ -490,27 +542,10 @@ public final class InboxApp {
         reports = nil
         applying?.cancel()
         applying = nil
-        ticking?.cancel()
-        ticking = nil
-        counts = nil
-        health = nil
-        roster = []
-        alarms = []
-        connection = .offline(lastSynced: nil)
         lastRefusalLine = nil
         unreadableLine = nil
         swipes = []
         undoneSwipes = []
-        stream.filter = nil
-        show(StreamInput(items: [], counts: nil, health: nil, local: LocalState()))
-        stream.clearDeparted()
-        route = .pairing
-        await stopTalking()
-        let discarded = (try? keys.discard()) != nil
-        try? store.wipe()
-        if !discarded { try? store.setMeta(.keysToDiscard, true) }
-        timing.discardOpenings()
-        await positron.purge()
     }
 
     /// Discards the keys a revocation could not (`MetaKey.keysToDiscard`), unless a pairing is stored, which has made its own
@@ -817,13 +852,40 @@ public final class InboxApp {
         }
     }
 
-    /// Raises `faceid` when Face ID's enrolment differs from the one saved at pairing (§13.3). Before a pairing nothing is
-    /// saved, and there is nothing to compare.
+    /// Raises `faceid` when Face ID's enrolment differs from the one saved at pairing (§13.3), under the id of the enrolment
+    /// saved (`faceIDEpoch`), so that it is raised once for that enrolment, and again for the next. Before a pairing nothing
+    /// is saved, and there is nothing to compare.
     private func noteFaceIDChange() {
         guard let saved = try? store.meta(.faceIDState, as: Data.self),
               BiometryWatch.changed(saved: saved, current: platform.biometryState())
         else { return }
-        try? store.raise(.faceIDChanged(at: WireTime(date: now())))
+        try? store.raise(.faceIDChanged(at: WireTime(date: now()), epoch: faceIDEpoch))
+    }
+
+    /// The epoch of the Face ID enrolment saved at pairing (`MetaKey.faceIDEpoch`), which numbers its `faceid` alarm; 0 when
+    /// none is stored or the store cannot be read.
+    private var faceIDEpoch: Int {
+        (try? store.meta(.faceIDEpoch, as: Int.self)) ?? 0
+    }
+
+    /// Whether the `faceid` alarm was raised for the Face ID enrolment saved at pairing, acknowledged or not: the enrolment
+    /// has changed since the pairing or rekey that saved it, so that a pairing link for the same gateway is a rekey (C6.4;
+    /// Task 31).
+    var faceIDChangedSincePairing: Bool {
+        let id = DeviceAlarm.faceIDId(epoch: faceIDEpoch)
+        return ((try? store.alarms()) ?? []).contains { $0.id == id }
+    }
+
+    /// A pairing or a rekey has saved Face ID's enrolment anew, at `.paired` (§13.3; Task 31): when the `faceid` alarm was
+    /// raised for the enrolment it replaced, that alarm is acknowledged, if it stands, and the epoch moves on, so that a change
+    /// of the new enrolment raises an alarm of its own, as one per device would not once acknowledged (ruling carried to Task
+    /// 31). It can be made again: once the epoch has moved on, its alarm is not raised yet. Throws when the store does.
+    func faceIDEnrolmentReplaced() throws {
+        let epoch = try store.meta(.faceIDEpoch, as: Int.self) ?? 0
+        let id = DeviceAlarm.faceIDId(epoch: epoch)
+        guard let raised = try store.alarms().first(where: { $0.id == id }) else { return }
+        if raised.acknowledgedAt == nil { try store.acknowledge(alarmId: id, at: WireTime(date: now())) }
+        try store.setMeta(.faceIDEpoch, epoch + 1)
     }
 
     /// Keeps what the store may of `item`, a personal item fetched whole: its snapshot when none is stored, and its context.

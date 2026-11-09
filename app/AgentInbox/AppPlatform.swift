@@ -32,6 +32,15 @@ enum AppPlatform {
             now: { Date() }, timeZone: .current, sleep: { try await Task.sleep(for: $0) })
     }
 
+    /// The probe pairing makes of hera's LAN listener (§13.1): `LocalNetworkProbe`, and in fixture mode one that answers
+    /// `true` at once, since the fixtures' listeners are in process and a probe of their addresses could wait 10 s.
+    static func localNetworkProbe() -> any LocalNetworkProbing {
+        #if DEBUG
+        if fixture != nil { return FixtureProbe() }
+        #endif
+        return LocalNetworkProbe()
+    }
+
     #if targetEnvironment(simulator)
     private static let keyFactory: any KeyFactory = SoftwareKeyFactory()
     private static let env = GatewayEnv.dev
@@ -106,6 +115,13 @@ private struct Unprotectable: FileProtector {
 
     func protect(directory: URL) throws {
         throw Refused()
+    }
+}
+
+/// The fixtures' probe of the LAN listener, which reaches it at once.
+private struct FixtureProbe: LocalNetworkProbing {
+    func probe(_ endpoint: HostPort) async -> Bool {
+        true
     }
 }
 #endif

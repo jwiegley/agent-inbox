@@ -254,6 +254,39 @@ public enum Lines {
     /// C3.4): the refusal hera gives a session it does not carry a chat with.
     public static let chatUnavailable = "Chat with this session in the pane for now."
 
+    // MARK: Pairing (§13.1, §13.3; C4.6, C6, C11.1; appendix A)
+
+    // C11.7's `pairingCodesDiffer` and `confirmOnHera(_:)` are pairing's too. Every other line a pairing shows is hera's,
+    // `error.reason` as it stands: the waiting line while hera answers `device_pending`, and any refusal.
+
+    /// C11.1's `simulator_refused` line: a Simulator build given a production gateway's code, which only the development
+    /// gateway pairs with (C4.6).
+    public static let simulatorRefused = "Pair the Simulator with the development gateway."
+
+    /// A device build given the development gateway's code (C4.6).
+    public static let codeForTheDevelopmentGateway = "This code is for the development gateway."
+
+    /// C11.1's `pair_code_invalid` line: a pairing link that is malformed or whose code has expired (C6.1), and a pairing hera
+    /// has not confirmed 10 minutes after its POST, by which time hera has dropped it (C6.3).
+    public static let pairCodeInvalid = "Pairing code invalid or expired: run agent-inbox pair again."
+
+    /// A pairing that no listener answered, after the probe of the LAN listener found nothing there: the Local Network
+    /// permission, when it is off, is why (§13.1).
+    public static let allowLocalNetwork = "Allow Local Network for Agent Inbox in Settings to reach hera at home."
+
+    /// A pairing that no listener answered, or whose answer could not be read, though the probe reached the LAN listener.
+    public static let pairingHeraDidNotAnswer = "Pairing failed: hera did not answer"
+
+    /// A pairing that a listener answered with a certificate other than the one the code pins (§13.1).
+    public static let pairingCertificateMismatch = "Pairing failed: certificate does not match the code"
+
+    /// C11.1's `device_pending` line, which the device shows itself while a rekey waits for hera's terminal: the device stays
+    /// active then, so that hera refuses nothing to say it (C6.4, C6.5).
+    public static let confirmTheCodeOnHera = "Confirm the code on hera."
+
+    /// A pairing whose keys could not be made or could not sign, as in a Secure Enclave that refuses them (§13.3).
+    public static let pairingKeysUnusable = "Pairing failed: this device's keys could not be used"
+
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 
     // The device's line for each held write, shown from the tap until the gateway's `receipt.text` replaces it. `title` is the

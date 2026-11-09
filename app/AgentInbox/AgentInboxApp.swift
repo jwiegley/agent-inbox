@@ -80,6 +80,7 @@ private final class Running {
         #if DEBUG
         AppPlatform.storeFixturePairing(in: app)
         #endif
+        app.pairingFlow = PairingFlow(app: app, probe: AppPlatform.localNetworkProbe())
         self.app = app
         lifecycle = Lifecycle(app: app)
     }
