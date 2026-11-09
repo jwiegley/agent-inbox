@@ -1,33 +1,18 @@
-"""The app's held writes (design §6.6, §12.5; contracts C2.3, C3.1, C3.3): what each held op does once its hold falls
-due, and the call that undoes a hold.
-
-`HOLD_APPLIERS` gives each op of C2.3 its effect: a coroutine function that takes the context and the hold as the hold
-manager applies it (`holds.Holds.tick`), C2.3's Hold with the `answer_id` it was placed under. Tasks 31 to 35 fill it,
-each with its own ops. A hold whose op has no applier is handled as one whose applier failed, although no effect ran:
-`tick` has already marked it `applied`, so an Undo gets `hold_applied`; the lookup's KeyError is logged by its class
-name; the hold's items still `held` or `sending` become `uncertain`, and so does its answer's receipt while unsettled;
-and it is never tried again.
+"""The app's held writes (design §6.6, §12.5; contracts C2.3, C3.1, C3.3): the calls that place holds, and the one
+that undoes a hold. Each held op's effect, and its `on_drop` hook, is its entry of `appliers.HOLD_APPLIERS`, which the
+tasks of the calls fill (Tasks 31 to 35), so that the hold manager imports nothing of the web layer (the coordinator's
+ruling on Task 29).
 
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
 request's signature and names its verdict: `Holds.cancel` writes the accepted one in the cancel's transaction, and a
-refusal is recorded under the same op, `hold-cancel`, with its code (`api.roster`'s rule, the coordinator's ruling on
-Task 12).
+refusal is recorded under the same op, `hold-cancel`, with its code (`api.app._refusal_recorded`, the coordinator's
+ruling on Task 12).
 """
-from collections.abc import Awaitable, Callable
-
 from aiohttp import web
 
 from agent_inbox import ids
-from agent_inbox.api.app import DEVICE, json_response, request_sig
-from agent_inbox.api.roster import _refusal_recorded
+from agent_inbox.api.app import DEVICE, _refusal_recorded, json_response, request_sig
 from agent_inbox.context import Context
-
-HOLD_APPLIERS: dict[str, Callable[[Context, dict], Awaitable[None]]] = {}
-
-
-def apply_hold(ctx: Context, hold: dict) -> Awaitable[None]:
-    """`hold`'s effect, from its op's applier, for the hold manager to await. An op with no applier is a KeyError."""
-    return HOLD_APPLIERS[hold["op"]](ctx, hold)
 
 
 def routes(ctx: Context) -> list[web.RouteDef]:

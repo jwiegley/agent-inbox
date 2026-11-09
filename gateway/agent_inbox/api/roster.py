@@ -5,18 +5,13 @@ Face ID (CC-26), which the authentication middleware has checked before any of t
 The audit record of each call keeps the request's signature and names its verdict (design §12.9; the coordinator's
 ruling on Task 12): the record of the change it makes, under the change's op with the verdict `accepted`, and the
 record of a refusal by its handler, under the same op with the verdict `refused` and the refusal's code, when an
-enrolled device signed the call (`_refusal_recorded`). The middleware's refusals come before any handler and write
-no record."""
-from collections.abc import Iterator
-from contextlib import contextmanager
-
+enrolled device signed the call (`api.app._refusal_recorded`). The middleware's refusals come before any handler and
+write no record."""
 from aiohttp import web
 
 from agent_inbox import ids
-from agent_inbox.api.app import DEVICE, KEYID, json_body, json_response, request_sig
-from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.api.app import DEVICE, KEYID, _refusal_recorded, json_body, json_response, request_sig
 from agent_inbox.context import Context
-from agent_inbox.logrule import log_event
 from agent_inbox.pairing import approve_device, begin_pairing, revoke_device
 from agent_inbox.vocab import GatewayError
 
@@ -62,26 +57,6 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             web.post("/v1/devices/{device_id}/approve", approve),
             web.post("/v1/devices/{device_id}/revoke", revoke),
             web.post("/v1/breaker/reset", reset_breaker)]
-
-
-@contextmanager
-def _refusal_recorded(ctx: Context, request: web.Request, op: str, **named: object) -> Iterator[None]:
-    """Record a refusal that the block raises, then raise it on: `op` with `verdict` `refused`, the refusal's `code`,
-    the ids `named` and the request's signature. A request that no enrolled device signed, a new device's pairing under
-    its `pair:` key, is left unrecorded: that key vouches for no one, so its refusal is one before authentication, as
-    the middleware's are, and recording it would let any host that reaches the listeners grow the audit, and every
-    device's sync, at will. It is logged once instead, as `pair.refused` with its code and nothing else, no address,
-    key or PIN (the coordinator's ruling on Task 15c)."""
-    try:
-        yield
-    except GatewayError as err:
-        if request[DEVICE] is None:
-            log_event("pair.refused", code=err.code)
-        else:
-            now = ctx.clock.now()
-            append_audit(ctx.db, audit_body(op, now, request_sig=request_sig(request), verdict="refused",
-                                            code=err.code, **named), now)
-        raise
 
 
 def _named(device_id: str) -> str | None:

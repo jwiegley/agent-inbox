@@ -1,7 +1,7 @@
 # gateway/tests/test_holds.py
 import pytest
 from agent_inbox.holds import Holds
-from agent_inbox.api import writes
+from agent_inbox.appliers import HOLD_APPLIERS, Applier
 from agent_inbox.api.app import build_app
 from agent_inbox.model import blank_item
 from agent_inbox.store import put_item, get_item, events_after
@@ -33,8 +33,11 @@ def test_place_cancel_and_apply(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path); held_item(ctx)
     applied = []
     # The brief assigns HOLD_APPLIERS["answer"] outright; monkeypatch puts it back after the test, so that the answer
-    # call's own applier (Task 31) is never left replaced for a test module that runs after this one.
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "answer", lambda c, hold: applied.append(hold["hold_id"]) or _done())
+    # call's own applier (Task 31) is never left replaced for a test module that runs after this one. Amended for the
+    # coordinator's ruling on Task 29 (in 30c): the registry is agent_inbox.appliers', its entries Appliers, and a
+    # hold is applied only for a device that the roster holds active.
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(lambda c, hold: applied.append(hold["hold_id"]) or _done()))
+    active(ctx, "7c1e2b9a40d3")
     holds = Holds(ctx)
     h = holds.place("7c1e2b9a40d3", "answer", "qna:2b3b5c56de32", 3000, T0)
     assert (h["state"], h["due_at"], h["op"]) == ("held", "2026-11-07T22:20:13.000Z", "answer")
@@ -89,6 +92,14 @@ DEVICE = "7c1e2b9a40d3"
 ITEM = "qna:2b3b5c56de32"
 ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
 HOLD_KEYS = ["hold_id", "device_id", "op", "target", "targets", "state", "due_at", "reason"]  # C2.3, in its order
+
+def active(ctx, device_id=DEVICE):
+    """`device_id` an active device of the roster, as pairing leaves one, so that a hold it placed is applied: a hold
+    whose device the roster does not hold active is void (the coordinator's ruling on Task 29, in 30c). The keys are
+    any bytes, since the roster keeps only their hashes."""
+    ctx.db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
+                   "created_at, paired_at) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', ?, ?, ?, ?)",
+                   (device_id, b"sig:" + device_id.encode(), b"roster:" + device_id.encode(), T0, T0))
 # A request's signature as api.app.request_sig gives it, for the records that keep one.
 SIG = {"keyid": DEVICE + ".sig", "signature": "inbox=:AAAA:", "content_digest": "sha-256=:BBBB:",
        "signature_input": 'inbox=("@method" "@path" "@query" "content-digest");created=1794090010'}
@@ -270,7 +281,8 @@ def test_a_drop_names_the_winning_device_by_the_roster_and_quotes_no_positron_de
 
 def test_drop_for_target_drops_only_the_pending_holds_on_that_target(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "read", recording([]))
+    active(ctx)  # amended for the coordinator's ruling on Task 29 (in 30c): only an active device's hold applies
+    monkeypatch.setitem(HOLD_APPLIERS, "read", Applier(recording([])))
     applied = ctx.holds.place(DEVICE, "read", ITEM, 0, T0)
     run(ctx.holds.tick(T0))
     cancelled = ctx.holds.place(DEVICE, "read", ITEM, 3000, T0)
@@ -304,8 +316,9 @@ def test_attach_drops_the_hold_of_an_item_the_engine_closes_at_the_clocks_time(t
 
 def test_a_restart_drops_every_pending_hold_whatever_its_due_time_and_applies_none(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
+    active(ctx)  # amended for the coordinator's ruling on Task 29 (in 30c): only an active device's hold applies
     calls = []
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "answer", recording(calls))
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
     pending = answer_held(ctx)
     overdue = answer_held(ctx, item_id="qna:000000000001", hold_ms=1000, answer_id=new_uuid())
     done = answer_held(ctx, item_id="qna:000000000002", hold_ms=0, answer_id=new_uuid())
@@ -329,8 +342,9 @@ def test_a_restart_drops_every_pending_hold_whatever_its_due_time_and_applies_no
 
 def test_tick_applies_every_hold_now_due_in_due_order_and_no_other(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
+    active(ctx)  # amended for the coordinator's ruling on Task 29 (in 30c): only an active device's hold applies
     calls = []
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "read", recording(calls))
+    monkeypatch.setitem(HOLD_APPLIERS, "read", Applier(recording(calls)))
     late = ctx.holds.place(DEVICE, "read", "qna:000000000001", 5000, T0, answer_id=ANSWER_ID)
     early = ctx.holds.place(DEVICE, "read", "qna:000000000002", 1000, T0)
     later = ctx.holds.place(DEVICE, "read", "qna:000000000003", 10000, T0)
@@ -342,20 +356,20 @@ def test_tick_applies_every_hold_now_due_in_due_order_and_no_other(tmp_path, mon
     assert run(ctx.holds.tick(T0 + 5)) == []
     assert [hold["hold_id"] for hold in run(ctx.holds.tick(T0 + 10))] == [later["hold_id"]]
 
-@pytest.mark.parametrize("op,error", [("answer", "runtimeerror"), ("digest", "keyerror")])
+# Amended for the coordinator's ruling on Task 29 (in 30c): an op that no applier takes is no failed applier, but a
+# hold that is dropped Not sent (test_a_hold_whose_op_has_no_applier_is_dropped_not_sent_and_logged).
+@pytest.mark.parametrize("op,error", [("answer", "runtimeerror")])
 def test_a_failed_applier_is_logged_by_its_class_and_leaves_the_item_uncertain_never_retried(tmp_path, monkeypatch,
                                                                                            caplog, op, error):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
+    active(ctx)  # amended for the coordinator's ruling on Task 29 (in 30c): only an active device's hold applies
     calls = []
     async def failing(c, hold):
         calls.append(hold["hold_id"])
         raise RuntimeError("ghp_0123456789abcdef: the session's own words")
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "answer", failing)
-    monkeypatch.delitem(writes.HOLD_APPLIERS, "digest", raising=False)  # an op that no applier takes
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(failing))
     hold = answer_held(ctx, hold_ms=0)
-    if op == "digest":
-        ctx.db.execute("UPDATE holds SET op = 'digest'")
     ctx.clock.advance(5)
     assert [applied["hold_id"] for applied in run(ctx.holds.tick(T0))] == [hold["hold_id"]]
     item = get_item(ctx.db, ITEM)
@@ -374,13 +388,14 @@ def test_a_failed_applier_is_logged_by_its_class_and_leaves_the_item_uncertain_n
 
 def test_a_failed_applier_leaves_an_item_it_settled_as_it_left_it(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
+    active(ctx)  # amended for the coordinator's ruling on Task 29 (in 30c): only an active device's hold applies
     async def settles_then_fails(c, hold):
         item = get_item(c.db, hold["target"])
         put_item(c.db, close(item, "answered", "answered", T0, TZ, key="1", secs=3), T0, c.tag_key)
         c.db.execute("UPDATE answers SET state = 'recorded', receipt = ?",
                      (json.dumps({"state": "recorded", "code": None, "text": "✓ Recorded", "at": ts(T0)}),))
         raise RuntimeError("after the outcome")
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "answer", settles_then_fails)
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(settles_then_fails))
     answer_held(ctx, hold_ms=0)
     run(ctx.holds.tick(T0))
     assert get_item(ctx.db, ITEM)["state"] == "answered" and receipt_of(ctx)["state"] == "recorded"
@@ -388,7 +403,7 @@ def test_a_failed_applier_leaves_an_item_it_settled_as_it_left_it(tmp_path, monk
 def test_a_revoked_devices_hold_is_void_and_never_applied(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
     calls = []
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "answer", recording(calls))
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
     d = enrol(ctx)
     hold = answer_held(ctx, device=d)
     revoke_device(ctx.db, d, "terminal", T0 + 1)
@@ -402,7 +417,10 @@ def test_a_revoked_devices_hold_is_void_and_never_applied(tmp_path, monkeypatch)
 # The loop and the event streams.
 
 def test_the_loop_applies_holds_as_they_fall_due_and_one_slow_owner_holds_up_no_other(tmp_path, monkeypatch):
+    # Amended for the coordinator's ruling on Task 29 (in 30c): a hold of 0 takes effect in the call that placed it, so
+    # the loop's own are holds of a second, the clock moved past each; and only an active device's hold applies.
     ctx = make_ctx(tmp_path)
+    active(ctx)
     started = []
     async def go():
         stop, release = asyncio.Event(), asyncio.Event()
@@ -410,11 +428,13 @@ def test_the_loop_applies_holds_as_they_fall_due_and_one_slow_owner_holds_up_no_
             started.append(hold["target"])
             if hold["target"] == "qna:000000000001":
                 await release.wait()  # an owner that takes its time, as a router call may for 90 s
-        monkeypatch.setitem(writes.HOLD_APPLIERS, "answer", applier)
-        ctx.holds.place(DEVICE, "answer", "qna:000000000001", 0, ctx.clock.now())
+        monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(applier))
+        ctx.holds.place(DEVICE, "answer", "qna:000000000001", 1000, ctx.clock.now())
+        ctx.clock.advance(1)
         loop = asyncio.create_task(ctx.holds.run(stop))
         await until(lambda: started == ["qna:000000000001"])
-        ctx.holds.place(DEVICE, "answer", "qna:000000000002", 0, ctx.clock.now())
+        ctx.holds.place(DEVICE, "answer", "qna:000000000002", 1000, ctx.clock.now())
+        ctx.clock.advance(1)
         await until(lambda: started == ["qna:000000000001", "qna:000000000002"])
         stop.set()
         await asyncio.sleep(0.05)
@@ -427,7 +447,8 @@ def test_the_loop_applies_holds_as_they_fall_due_and_one_slow_owner_holds_up_no_
 
 def test_each_hold_event_wakes_the_event_streams(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "answer", recording([]))
+    active(ctx)  # amended for the coordinator's ruling on Task 29 (in 30c): only an active device's hold applies
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording([])))
     async def wakes(write):
         waiting = asyncio.create_task(ctx.bus.wait(30))
         await asyncio.sleep(0)
@@ -440,8 +461,10 @@ def test_each_hold_event_wakes_the_event_streams(tmp_path, monkeypatch):
         await wakes(lambda: answer_held(ctx, item_id="qna:000000000001", answer_id=new_uuid()))
         await wakes(lambda: ctx.holds.cancel(first["hold_id"], DEVICE, T0))
         await wakes(lambda: ctx.holds.drop_for_target("qna:000000000001", None, T0))
-        answer_held(ctx, item_id="qna:000000000002", hold_ms=0, answer_id=new_uuid())
-        await wakes(lambda: ctx.holds.tick(T0))
+        # Amended for the coordinator's ruling on Task 29 (in 30c): a hold of 0 placed on the loop takes effect in the
+        # call that placed it, so the tick's is a hold of a second.
+        answer_held(ctx, item_id="qna:000000000002", hold_ms=1000, answer_id=new_uuid())
+        await wakes(lambda: ctx.holds.tick(T0 + 1))
         answer_held(ctx, item_id="qna:000000000003", answer_id=new_uuid())
         await wakes(lambda: ctx.holds.drop_pending_at_start(T0))
     run(go())
@@ -450,7 +473,8 @@ def test_each_hold_event_wakes_the_event_streams(tmp_path, monkeypatch):
 
 def test_each_move_of_a_hold_is_recorded_with_its_ids_and_no_text(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "answer", recording([]))
+    active(ctx)  # amended for the coordinator's ruling on Task 29 (in 30c): only an active device's hold applies
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording([])))
     first = ctx.holds.place(DEVICE, "answer", ITEM, 3000, T0, answer_id=ANSWER_ID, request_sig=SIG)
     ctx.holds.cancel(first["hold_id"], DEVICE, T0 + 1, request_sig=SIG)
     second = ctx.holds.place(DEVICE, "answer", ITEM, 0, T0 + 2)
@@ -474,7 +498,7 @@ def test_the_delete_call_records_each_verdict_with_the_requests_signature(tmp_pa
     ctx = make_ctx(tmp_path); held_item(ctx)
     d, ipad = enrol(ctx), enrol(ctx, sig=4, roster=5)
     approve_device(ctx.db, ipad, d, T0)
-    monkeypatch.setitem(writes.HOLD_APPLIERS, "read", recording([]))
+    monkeypatch.setitem(HOLD_APPLIERS, "read", Applier(recording([])))
     hold = ctx.holds.place(d, "answer", ITEM, 3000, T0)
     done = ctx.holds.place(d, "read", "qna:000000000001", 0, T0)
     run(ctx.holds.tick(T0))
@@ -502,3 +526,237 @@ def test_the_delete_call_records_each_verdict_with_the_requests_signature(tmp_pa
     assert all(record["signature"].startswith("inbox=:") and record["content_digest"].startswith("sha-256=:")
                and record["signature_input"].startswith("inbox=(") for record in got)
     assert get_item(ctx.db, ITEM)["state"] == "open"
+
+
+# The coordinator's rulings on Tasks 26 and 29 (applied in Task 30c): the registry in a domain module, a hold that may
+# not take effect dropped Not sent and never guessed applied, the record of a failed applier, a malformed winner and a
+# malformed store at a restart, a hold of 0, the ops' on_drop hooks, a device that is not active, the app's own answer,
+# and the tests the Task 29 review found missing.
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from agent_inbox.limits import make_kill_switch
+
+GATEWAY = Path(__file__).parents[1]
+
+def holds_of(ctx):
+    return dict(ctx.db.execute("SELECT hold_id, state FROM holds").fetchall())
+
+def logged(caplog):
+    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+
+def test_the_hold_manager_imports_nothing_of_the_web_layer():
+    code = "import sys, agent_inbox.holds; print(sorted(m for m in sys.modules if m.split('.')[0] in " \
+           "('aiohttp', 'yarl') or m.startswith('agent_inbox.api')))"
+    done = subprocess.run([sys.executable, "-c", code], cwd=GATEWAY, capture_output=True, text=True, check=True,
+                          env={**os.environ, "PYTHONPATH": str(GATEWAY)})
+    assert done.stdout.strip() == "[]"
+
+def test_a_hold_whose_op_has_no_applier_is_dropped_not_sent_and_logged(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    monkeypatch.delitem(HOLD_APPLIERS, "digest", raising=False)  # an op that no applier takes
+    hold = answer_held(ctx, hold_ms=0)
+    ctx.db.execute("UPDATE holds SET op = 'digest'")
+    assert run(ctx.holds.tick(T0)) == []
+    reason = {"code": "not_sent", "text": "Not sent", "at": ts(T0)}
+    assert hold_events(ctx)[-1] == {**hold, "op": "digest", "state": "dropped", "reason": reason}
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["stream"], item["answer"]["receipt"]) == ("open", "rest", {"state": "dropped",
+                                                                                         **reason})
+    assert receipt_of(ctx) == {"state": "dropped", **reason}
+    assert [(e["event"], e["hold"], e["op"]) for e in logged(caplog)] == [("holds.no_applier", hold["hold_id"],
+                                                                           "digest")]
+    with pytest.raises(GatewayError) as e:
+        ctx.holds.cancel(hold["hold_id"], DEVICE, T0 + 1)
+    assert e.value.code == "hold_not_found"  # never applied: nothing to undo
+
+@pytest.mark.parametrize("stand", ["kill_switch", "breaker"])
+def test_a_hold_that_falls_due_while_writes_are_refused_is_dropped_not_sent_and_never_applied(tmp_path, monkeypatch,
+                                                                                            stand):
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    calls = []
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
+    hold = answer_held(ctx)
+    if stand == "kill_switch":
+        assert make_kill_switch(ctx.cfg)  # `agent-inbox disable`, after the hold was placed
+    else:
+        for _ in range(3):
+            ctx.switches.note_digest_mismatch(T0 + 1)
+    assert run(ctx.holds.tick(T0 + 3)) == [] and calls == []
+    reason = {"code": "not_sent", "text": "Not sent", "at": ts(T0 + 3)}
+    assert hold_events(ctx)[-1] == {**hold, "state": "dropped", "reason": reason}
+    assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)) == ("open", {"state": "dropped", **reason})
+    assert [record["code"] for record in records(ctx, "hold-drop")] == ["not_sent"]
+
+def test_a_failed_applier_leaves_a_record_of_its_class(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    async def failing(c, hold):
+        raise TimeoutError("the session's own words")
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(failing))
+    hold = answer_held(ctx, hold_ms=0)
+    run(ctx.holds.tick(T0))
+    (record,) = records(ctx, "hold-uncertain")
+    assert {k: record[k] for k in ("hold_id", "hold_op", "target", "answer_id", "device_id", "code")} == {
+        "hold_id": hold["hold_id"], "hold_op": "answer", "target": ITEM, "answer_id": ANSWER_ID, "device_id": DEVICE,
+        "code": "timeouterror"}
+    assert "words" not in json.dumps(record)
+
+def test_a_failed_applier_that_left_its_item_sending_leaves_it_uncertain(tmp_path, monkeypatch):
+    # The state an answer's applier leaves before its first await (Tasks 31 to 35): the item out of `held`.
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    async def sends_then_fails(c, hold):
+        item = get_item(c.db, hold["target"])
+        put_item(c.db, {**item, "state": "sending"}, T0, c.tag_key)
+        await asyncio.sleep(0)
+        raise ConnectionError("lost")
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(sends_then_fails))
+    answer_held(ctx, hold_ms=0)
+    run(ctx.holds.tick(T0))
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"]["state"], receipt_of(ctx)["state"]) == ("uncertain",) * 3
+
+def test_a_malformed_winner_is_logged_by_a_code_and_drops_its_hold_not_sent(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    answer_held(ctx)
+    (dropped,) = ctx.holds.drop_for_target(ITEM, {**WINNER, "by": "nobody", "choice": "2"}, T0 + 1)
+    assert dropped["reason"]["text"] == "Not sent"
+    assert [(e["event"], e["target"], e["error"]) for e in logged(caplog)] == [("holds.bad_winner", ITEM, "keyerror")]
+
+def test_a_restart_drops_each_hold_alone_and_a_malformed_item_loses_only_its_own(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    good = answer_held(ctx, item_id="qna:000000000001", answer_id=new_uuid())
+    bad = answer_held(ctx, item_id="qna:000000000002", answer_id=new_uuid())
+    ctx.db.execute("UPDATE items SET data = '{' WHERE id = 'qna:000000000002'")  # a row the store cannot read back
+    assert ctx.holds.drop_pending_at_start(T0 + 600) == 2
+    assert holds_of(ctx) == {good["hold_id"]: "dropped", bad["hold_id"]: "dropped"}
+    assert get_item(ctx.db, "qna:000000000001")["reason"]["text"] == "Not sent: gateway restarted"
+    assert [(e["event"], e["hold"], e["error"]) for e in logged(caplog)] == [
+        ("holds.restart_failed", bad["hold_id"], "jsondecodeerror")]
+    assert [event["hold_id"] for event in hold_events(ctx)[-2:]] == [good["hold_id"], bad["hold_id"]]
+    assert run(ctx.holds.tick(T0 + 601)) == []
+
+def test_a_hold_of_0_takes_effect_in_the_call_that_placed_it(tmp_path, monkeypatch):
+    # C3.1: a hold of 0 takes effect at once. The placing call's own tick begins it as soon as the call next yields,
+    # with no wait for the loop's next look, and its applier runs under the hold manager, which `run` waits for.
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    calls = []
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
+    async def go():
+        placed = answer_held(ctx, hold_ms=0)  # the placing call
+        later = answer_held(ctx, item_id="qna:000000000001", hold_ms=3000, answer_id=new_uuid())
+        assert holds_of(ctx)[placed["hold_id"]] == "held"
+        await asyncio.sleep(0)
+        assert holds_of(ctx) == {placed["hold_id"]: "applied", later["hold_id"]: "held"}
+        await asyncio.sleep(0)
+        assert calls == [placed["hold_id"]]
+        with pytest.raises(GatewayError) as e:
+            ctx.holds.cancel(placed["hold_id"], DEVICE, T0)
+        assert e.value.code == "hold_applied"
+        return placed["hold_id"]
+    placed = run(go())
+    assert [record["hold_id"] for record in records(ctx, "hold-apply")] == [placed]
+
+def test_an_ops_on_drop_hook_is_told_of_its_hold_at_a_cancel_a_drop_and_a_restart(tmp_path, monkeypatch):
+    # Task 34 registers the message hold's, to settle the message's delivery: each in the transaction of the hold's end.
+    ctx = make_ctx(tmp_path)
+    told = []
+    def on_drop(c, hold):
+        told.append((hold["hold_id"], hold["state"], (hold["reason"] or {}).get("code"), hold["answer_id"],
+                     c.db.in_transaction))
+    monkeypatch.setitem(HOLD_APPLIERS, "message", Applier(recording([]), on_drop=on_drop))
+    chat = "chat:0a1b2c3d-1794000000"
+    cancelled = ctx.holds.place(DEVICE, "message", chat, 3000, T0, answer_id=ANSWER_ID)
+    ctx.holds.cancel(cancelled["hold_id"], DEVICE, T0 + 1)
+    resolved = ctx.holds.place(DEVICE, "message", chat, 3000, T0)
+    ctx.holds.drop_for_target(chat, None, T0 + 1)
+    restarted = ctx.holds.place(DEVICE, "message", chat, 3000, T0)
+    ctx.holds.drop_pending_at_start(T0 + 2)
+    assert told == [(cancelled["hold_id"], "cancelled", None, ANSWER_ID, True),
+                    (resolved["hold_id"], "dropped", "resolved", None, True),
+                    (restarted["hold_id"], "dropped", "restart", None, True)]
+
+def test_a_hold_of_a_device_the_roster_does_not_hold_active_is_void(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)  # DEVICE is no enrolled device here: whose hold it is cannot be told, and it fails closed
+    calls = []
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
+    hold = answer_held(ctx)
+    assert run(ctx.holds.tick(T0 + 3)) == [] and calls == []
+    assert hold_events(ctx)[-1]["reason"] == {"code": "revoked", "text": "Not sent", "at": ts(T0 + 3)}
+
+def test_the_engine_settling_the_apps_own_answer_leaves_its_hold(tmp_path):
+    # Rule 1 reads the router's row of the answer that this hold carries: its own reply is no answer that won over it.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**router_row())]))
+    ctx.holds.attach(engine)
+    run(engine.tick())
+    own = ctx.holds.place(DEVICE, "answer", ITEM, 3000, T0, answer_id=ANSWER_ID)
+    other = ctx.holds.place("aaaaaaaaaaaa", "read", ITEM, 3000, T0)  # another device's, on the same item
+    answer = {"answer_id": ANSWER_ID, "by": "app", "device_id": DEVICE, "via": None, "path": "screen", "choice": "1",
+              "condition": None, "text": None, "given_at": ts(T0), "hold_id": own["hold_id"], "due_at": own["due_at"],
+              "receipt": {"state": "held", "code": None, "text": "Answered 1 · ares-pipeline · Undo", "at": ts(T0)},
+              "decision": None}
+    put_item(ctx.db, {**get_item(ctx.db, ITEM), "state": "held", "stream": None, "answer": answer}, T0, ctx.tag_key)
+    reply = f"app:{DEVICE}:screen:{ANSWER_ID}"
+    engine.sources = FakeSources(now=T0 + 1, router_rows=[RouterRow(**router_row(status="recorded", reply=reply,
+                                                                                    choice=1))])
+    run(engine.tick())
+    assert get_item(ctx.db, ITEM)["state"] == "answered"
+    assert holds_of(ctx) == {own["hold_id"]: "held", other["hold_id"]: "dropped"}
+
+def test_the_loops_failed_look_is_logged_and_the_next_look_tries_again(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    monkeypatch.setattr(holds_module, "POLL_S", 0.01)
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    calls = []
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
+    tick, looks = Holds.tick, []
+    async def flaky(self, now):
+        looks.append(now)
+        if len(looks) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return await tick(self, now)
+    monkeypatch.setattr(Holds, "tick", flaky)
+    hold = answer_held(ctx, hold_ms=1000)
+    ctx.clock.advance(1)
+    async def go():
+        stop = asyncio.Event()
+        loop = asyncio.create_task(ctx.holds.run(stop))
+        await until(lambda: calls == [hold["hold_id"]])
+        stop.set()
+        await asyncio.wait_for(loop, 5)
+    run(go())
+    assert [(e["event"], e["error"]) for e in logged(caplog)][:1] == [("holds.tick_failed", "operationalerror")]
+
+def test_a_batch_hold_returns_each_of_its_held_items_when_it_ends(tmp_path):
+    ctx = make_ctx(tmp_path)
+    pages = ["page:" + "4" * 32, "page:" + "5" * 32, "page:" + "6" * 32]
+    for page_id in pages:
+        item = blank_item(page_id, "notice", "page")
+        item.update(since="2026-11-07T22:08:10.000Z", ask="Progress stalled", state="held", stream=None)
+        put_item(ctx.db, item, T0, ctx.tag_key)
+    batch = ctx.holds.place(DEVICE, "read-batch", pages[0], 3000, T0, targets=pages)
+    ctx.holds.cancel(batch["hold_id"], DEVICE, T0 + 1)
+    assert [get_item(ctx.db, page_id)["state"] for page_id in pages] == ["open", "open", "open"]
+
+def test_a_cancel_and_its_record_are_written_together_or_not_at_all(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    hold = answer_held(ctx)
+    def broken(db, body, now):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(holds_module, "append_audit", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        ctx.holds.cancel(hold["hold_id"], DEVICE, T0 + 1)
+    assert holds_of(ctx) == {hold["hold_id"]: "held"}
+    assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == ("held", "held")
+    assert [event["state"] for event in hold_events(ctx)] == ["held"]

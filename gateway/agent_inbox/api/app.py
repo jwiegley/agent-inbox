@@ -16,17 +16,19 @@ A handler then finds the key id that signed (`KEYID`), its device as C6.5 shows 
 `pair:` key) and the three signature headers whole (`SIG_HEADERS`), and parses the body with `json_body`. Requests
 keep these under `web.RequestKey`s, since aiohttp warns of a plain string key. A handler that writes passes
 `request_sig(request)` to the call that records the write, so that its audit record keeps the request's signature
-(design §12.9).
+(design §12.9), and records a refusal of its own through `_refusal_recorded`, which every group of calls shares.
 """
 import json
 import math
 import ssl
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
 
 from aiohttp import web
 
 from agent_inbox import pairing
+from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.config import Config
 from agent_inbox.context import Context
 from agent_inbox.logrule import log_event
@@ -124,6 +126,27 @@ def request_sig(request: web.Request) -> dict:
     ruling on Task 12): the key id that signed it, `keyid`, and its three signature headers whole, as received,
     `signature`, `signature_input` and `content_digest`, so that it can be verified again off hera (SEC-8)."""
     return {"keyid": request[KEYID], **request[SIG_HEADERS]}
+
+
+@contextmanager
+def _refusal_recorded(ctx: Context, request: web.Request, op: str, **named: object) -> Iterator[None]:
+    """Record a refusal that the block raises, then raise it on: `op` with `verdict` `refused`, the refusal's `code`,
+    the ids `named` and the request's signature (design §12.9; the coordinator's ruling on Task 12). A request that no
+    enrolled device signed, a new device's pairing under its `pair:` key, is left unrecorded: that key vouches for no
+    one, so its refusal is one before authentication, as the middleware's are, and recording it would let any host that
+    reaches the listeners grow the audit, and every device's sync, at will. It is logged once instead, as
+    `pair.refused` with its code and nothing else, no address, key or PIN (the coordinator's ruling on Task 15c). The
+    roster's calls and the writes share it, here, beside `request_sig` (the coordinator's ruling on Task 29)."""
+    try:
+        yield
+    except GatewayError as err:
+        if request[DEVICE] is None:
+            log_event("pair.refused", code=err.code)
+        else:
+            now = ctx.clock.now()
+            append_audit(ctx.db, audit_body(op, now, request_sig=request_sig(request), verdict="refused",
+                                            code=err.code, **named), now)
+        raise
 
 
 def _call_of(request: web.Request) -> tuple[str, str]:
