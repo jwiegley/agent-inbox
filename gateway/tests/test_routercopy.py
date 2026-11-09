@@ -596,8 +596,12 @@ def test_guard_with_the_real_launcher(tmp_path, store):
     copy = CopyGuard(store, cfg, switches)
     live_stores(cfg, r2=False)
     assert run(copy.check_stores(T0)) == [] and switches.paused() == []
-    director = current(store, cfg).dir / "director"
+    info = current(store, cfg)
+    director = info.dir / "director"
     assert sorted(path.name for path in director.iterdir()) == sorted(COPY_FILES)  # the run cached nothing there
+    # The launcher runs under -I -B and imports the copy with sys.dont_write_bytecode set (the coordinator's ruling on
+    # Tasks 17 and 18), so its run leaves no bytecode anywhere under director/ and the copy still verifies.
+    assert not list(director.rglob("__pycache__")) and verify(info)
     assert copy.check_files(T0) is True
     (data_dir(cfg) / "discord-qna.sqlite3").unlink()  # a live router store from before `presentation`
     with closing(sqlite3.connect(data_dir(cfg) / "discord-qna.sqlite3")) as live, live:

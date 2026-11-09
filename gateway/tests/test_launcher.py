@@ -41,8 +41,8 @@ def test_transcript_and_schema(tmp_path):
 def test_argv_and_identity(tmp_path):
     (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
     cfg = load_config("prod", state_dir=tmp_path)
-    assert launcher_argv(cfg, tmp_path / "router/abc", "router") == [
-        str(cfg.conductor_python), "-I", str(LAUNCHER), "--code", str(tmp_path / "router/abc/director"),
+    assert launcher_argv(cfg, tmp_path / "router/abc", "router") == [  # -B: the coordinator's ruling on Tasks 17, 18
+        str(cfg.conductor_python), "-I", "-B", str(LAUNCHER), "--code", str(tmp_path / "router/abc/director"),
         "--data", str(cfg.conductor_dir / "director"), "router"]
     assert data_dir(load_config("dev", state_dir=tmp_path)) == tmp_path / "fleet" / "director"
     assert expected_identity({"session": "s"}, None)["tool"] == "claude"
@@ -180,6 +180,11 @@ def prod_config(tmp_path: Path):
     """A production configuration whose conductor, and so whose live data, is a directory under `tmp_path`."""
     (tmp_path / "gateway.toml").write_text(TOML + f'conductor_dir = "{tmp_path / "conductor"}"\n')
     return load_config("prod", state_dir=tmp_path)
+
+
+def code_of(argv: list[str]) -> str:
+    """The copy's director directory that a launcher command line names, its `--code`."""
+    return argv[argv.index("--code") + 1]
 
 
 def recorder(result=RunResult(0, {"outcome": "pending"}, 22, "0" * 64, False)):
@@ -329,7 +334,7 @@ def test_reads_send_the_worker_s_requests_with_a_30_s_timeout(tmp_path):
         {"identity": identity, "request": {"op": "snapshot", "mode": "continuation"}},
         {"identity": identity, "request": {"op": "poll", "state": {"cursor": 1}, "prompt": "Ship it?"}},
         {"identity": identity, "request": {"op": "poll", "state": {"cursor": 2}}}]
-    assert {(call["argv"][4], call["argv"][-1], call["timeout"]) for call in seen} == {
+    assert {(code_of(call["argv"]), call["argv"][-1], call["timeout"]) for call in seen} == {
         (str(tmp_path / "router/abc/director"), "transcript", 30)}
 
 
@@ -352,8 +357,8 @@ def test_each_read_takes_the_copy_named_when_it_is_made(tmp_path):
     copies = iter([tmp_path / "router/a", tmp_path / "router/b"]); seen, runner = recorder()
     t = Transcripts(prod_config(tmp_path), lambda: next(copies), run=runner)
     run(t.question({"session": "s"}, None)); run(t.question({"session": "s"}, None))
-    assert [call["argv"][4] for call in seen] == [str(tmp_path / "router/a/director"),
-                                                  str(tmp_path / "router/b/director")]
+    assert [code_of(call["argv"]) for call in seen] == [str(tmp_path / "router/a/director"),
+                                                        str(tmp_path / "router/b/director")]
 
 
 def test_expected_identity_adds_a_tool_and_keeps_the_identity_s_own():

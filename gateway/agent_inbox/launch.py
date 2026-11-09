@@ -19,8 +19,11 @@ def data_dir(cfg: Config) -> Path:
 
 
 def launcher_argv(cfg: Config, copy_dir: Path, sub: str) -> list[str]:
-    """C8.7's command line for the launcher's subcommand `sub`, its code the `director/` of the copy at `copy_dir`."""
-    return [str(cfg.conductor_python), "-I", str(LAUNCHER), "--code", str(copy_dir / "director"),
+    """C8.7's command line for the launcher's subcommand `sub`, its code the `director/` of the copy at `copy_dir`, with
+    `-B` beside `-I` (the coordinator's ruling on Tasks 17 and 18): no bytecode is written into the copy, where
+    `routercopy.verify` counts any entry beside the six files as drift and CPython would import a cached `.pyc` in
+    place of the source the hashes cover."""
+    return [str(cfg.conductor_python), "-I", "-B", str(LAUNCHER), "--code", str(copy_dir / "director"),
             "--data", str(data_dir(cfg)), sub]
 
 
