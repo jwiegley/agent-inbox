@@ -7,19 +7,24 @@ Registration is slice 1's rows of §4.3, as this module decides them; Task 26 ad
   transcript (§4.9), read once for each fingerprint of the row, and shaped from the snapshot first seen under that
   fingerprint, so that what the router counts as noise in the body changes nothing. Pi and Codex rows rest on the
   router's parse. The rows of one Claude call are one form, `qna:<first tab's id>`, at the step of its newest row
-  (§4.3 row 12); a step the form has passed is no item while the router holds its row. A row the standing policy
-  answered goes straight to the history; a permission dialog waits until a pass has completed after it registered, so
-  that the policy has had its turn before John is asked (rows 6 to 8).
+  (§4.3 row 12). A row older than its form's current step, whose join names the form's call, is a step the form has
+  passed, and shapes nothing while the router holds it pending; one whose read joins nothing cannot be placed, and is
+  an item of its own. A row the standing policy answered goes straight to the history; a permission dialog waits
+  until a pass has completed after it registered, so that the policy has had its turn before John is asked (rows 6
+  to 8).
 - A Questions row with rung `john`, and a Q line paged from a steward's own conductor session, are that steward's
   question (row 11, §12.4 B).
-- Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2).
+- Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2); a stale steward
+  STATUS page is shaped with that steward's own conductor session.
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
 - A menu that the scanner did not read is a `menu:` item (row 19).
 The first start imports only what is open at its sources, as unread, and none of it is ever notified (§12.11). It
-records what it read of the router's rows, so that no policy answer it read closed is imported later.
+lasts until each of the three stores has been read once, or a minute from its first tick, and records what it read of
+the router's rows, so that no policy answer it read closed is imported later.
 
-Each source's unit is shaped alone: one that raises is logged as `shape.failed` and passed over, and the tick goes on.
-The shapers read no stored state and sanitize what they take (§12.2 item 2); `merge` keeps what the gateway owns.
+Each source's unit is shaped alone: one whose shaping raises, whatever it raises, is logged as `shape.failed` and passed
+over, and the tick goes on. The shapers read no stored state and sanitize what they take (§12.2 item 2); `merge` keeps
+what the gateway owns, the lifecycle's state and a chat's `parked` among it.
 """
 import asyncio
 import contextlib
@@ -42,11 +47,11 @@ from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import Page, StateView
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_q_line
-from agent_inbox.sanitize import sanitize
+from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
 from agent_inbox.shape.chats import RETENTION_S, shape_discussion_chat
-from agent_inbox.shape.pages import missed_menus, shape_missed_menu, shape_page
-from agent_inbox.shape.steward import shape_steward_question, steward_detail
+from agent_inbox.shape.pages import missed_menus, shape_missed_menu, shape_page, stale_steward
+from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import get_item, items_by_ids, meta_get, meta_set, open_items, put_item, put_message, txn
 
@@ -55,6 +60,7 @@ FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imp
 FIRST_START_ROWS = "first_start_rows"  # meta's key: what the first start read of the router's rows (`_rows_read`)
 OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
 HELD_READ_RETRY_S = 60.0  # a transcript read that came back held, which joins nothing, is made again this long after
+FIRST_START_WAIT_S = 60.0  # the first start ends this long after its first tick, its stores read or not (Task 25c)
 _READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
 _JOINED = ("menu", "review")  # the card sources joined with their transcript (§4.9), but for Pi's and Codex's
 _UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's parse, as `shape_card` reads them (§4.9)
@@ -67,32 +73,37 @@ _STEWARD_PANE = re.compile(rf"local/conductor-({STEWARD.pattern})")  # a steward
 _SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "escapes", "blocking",
            "time_sensitive", "deadline", "default", "risk", "command", "fingerprint", "native", "form", "chat",
            "notice_action")
+# What a steward question's ledger says of it, its row and its Items rows: a stored item keeps these while the ledger
+# cannot be read, since a page or a line alone says none of them (the coordinator's ruling on Task 21).
+_LEDGER_SAYS = ("risk", "deadline", "default", "blocking")
 
 
 @dataclass(frozen=True)
 class TickReport:
     created: int  # items the store did not hold before the tick
     updated: int  # items whose stored form the tick changed
-    closed: int  # items that left `open`, `held` or `sending` on outside evidence (Task 26)
+    closed: int  # items the tick took out of `open`, `held` or `sending` on outside evidence: each told to the listeners
 
 
-def merge(stored: dict | None, shaped: dict) -> dict:
+def merge(stored: dict | None, shaped: dict, *, keep: tuple[str, ...] = ()) -> dict:
     """The item to store, as a new dict: `shaped` for an item the store does not hold; otherwise the stored item with
-    everything its source says taken from `shaped`: the fields of `_SHAPED`, `marks.needs_pane` and `marks.still_open`.
-    The stored item keeps its `since`, its state and reason, its answer, `notified` and its other marks, but for three
-    things. A chat's `since` is its newest agent message, the shaper's (C1.1, §7.3). A chat done for now keeps its
-    `chat.parked` until Task 26 reopens it. And while the stored answer's receipt is R1's `label_mismatch` refusal and
-    the item still shows the router row and fingerprint it refused, the item keeps its needs-pane mark, since another
-    answer would be refused the same (C8.2); otherwise the shaper's mark stands (§4.9). Either way the stream is the
-    one the item's state puts it in (`lifecycle.stream_of`)."""
+    everything its source says taken from `shaped`: the fields of `_SHAPED`, but those that `keep` names this time,
+    `marks.needs_pane` and `marks.still_open`. The stored item keeps its `since`, its state and reason, its answer,
+    `notified` and its other marks, which are the lifecycle's, never a shaper's, and a chat's `chat.parked` too, which
+    only the lifecycle sets and clears (Tasks 24 and 26), so a parked chat stays parked and a held or uncertain one
+    keeps its state. Two things are the shaper's all the same. A chat's `since` is its newest agent message (C1.1,
+    §7.3). And the needs-pane mark is the shaper's (§4.9), but while the stored answer's receipt is R1's
+    `label_mismatch` refusal and the item still shows the router row and fingerprint it refused, the item keeps its
+    own, since another answer would be refused the same (C8.2). Either way the stream is the one the item's state puts
+    it in (`lifecycle.stream_of`)."""
     if stored is None:
         out = copy.deepcopy(shaped)
     else:
         out = copy.deepcopy(stored)
-        out.update({key: copy.deepcopy(shaped[key]) for key in _SHAPED if key in shaped})
+        out.update({key: copy.deepcopy(shaped[key]) for key in _SHAPED if key in shaped and key not in keep})
         if out["id"].startswith("chat:"):
             out["since"] = shaped["since"]
-        if stored.get("state") == "done_for_now" and stored.get("chat") and out.get("chat"):
+        if stored.get("chat") and out.get("chat"):
             out["chat"]["parked"] = stored["chat"]["parked"]
         marks = shaped["marks"]
         out["marks"] = {**stored["marks"], "needs_pane": marks["needs_pane"], "still_open": marks["still_open"]}
@@ -136,6 +147,13 @@ class Engine:
         self._responses: dict[str, tuple[tuple, str | None]] = {}  # by steward session id: (its stamps, the response)
         self._chats: dict[str, tuple] = {}  # by session id: what the chat was last shaped from
         self._first_menu_at: dict[str, float] = {}  # by session id
+        self._unknown_stewards: set[str] = set()  # those whose Q line was paged with no files read, logged once each
+        # The first start: when its first tick was, the stores it has read since, what it last read of the router's
+        # rows, and when it last said that it waits.
+        self._first_tick_at: float | None = None
+        self._first_read: set[str] = set()
+        self._first_rows: dict | None = None
+        self._first_waiting_at: float | None = None
         self._report: Counter = Counter()
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -152,10 +170,8 @@ class Engine:
                 await asyncio.wait_for(stop.wait(), max(0.0, TICK_S - (loop.time() - started)))
 
     async def tick(self) -> TickReport:
-        """One pass: the router copy's check of the stores, then one snapshot, registered source by source. The first
-        start ends with the first tick that read the router's store, the discussion store and `state.json`, so that a
-        source unread at the first tick is still imported as the first start's; that tick records what it read of the
-        router's rows with `first_start_done`, in one transaction."""
+        """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
+        first start lasts, then its count of the stores read (`_first_start`)."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
@@ -168,22 +184,45 @@ class Engine:
         if snap.discussions is not None:
             await self._register_chats(snap)
         await self._register_missed_menus(snap)
-        if seen is None and snap.router_rows is not None and snap.discussions is not None and snap.state is not None:
-            with txn(self.ctx.db):
-                meta_set(self.ctx.db, FIRST_START, "1")
-                meta_set(self.ctx.db, FIRST_START_ROWS, json.dumps(_rows_read(snap.router_rows)))
+        if seen is None:
+            self._first_start(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
+
+    def _first_start(self, snap: Snapshot) -> None:
+        """The first start's end (§12.11; the coordinator's ruling on Task 25): once each of the router's store, the
+        discussion store and `state.json` has been read, at whichever tick, or a minute after the first tick, whichever
+        comes first, so that a store that is not there yet holds it for no longer. The tick that ends it records what
+        it last read of the router's rows (none, if it never read them) with `first_start_done`, in one transaction.
+        Until then it says, once a minute, which stores it waits on, and why each was not read."""
+        if self._first_tick_at is None:
+            self._first_tick_at = snap.now
+        if snap.router_rows is not None:
+            self._first_rows = _rows_read(snap.router_rows)
+        sources = {"router_store": (snap.router_rows, snap.router_source),
+                   "discussion_store": (snap.discussions, snap.discussion_source),
+                   "state_json": (snap.state, snap.state_source)}
+        self._first_read |= {name for name, (read, _) in sources.items() if read is not None}
+        unread = {name: cause for name, (_, cause) in sources.items() if name not in self._first_read}
+        if unread and snap.now - self._first_tick_at < FIRST_START_WAIT_S:
+            if self._first_waiting_at is None or snap.now - self._first_waiting_at >= FIRST_START_WAIT_S:
+                log_event("engine.first_start_waiting", **unread)
+                self._first_waiting_at = snap.now
+            return
+        with txn(self.ctx.db):
+            meta_set(self.ctx.db, FIRST_START, "1")
+            meta_set(self.ctx.db, FIRST_START_ROWS, json.dumps(self._first_rows or _rows_read([])))
 
     async def _check_stores(self, now: float) -> None:
         """The router copy's check of the live stores against its schema, once a tick, so that a refresh approved at the
         terminal resumes the paused paths without a restart (the coordinator's ruling on Task 18). The guard keeps the
-        schema and the counts while HEAD and the copy stand still."""
+        schema and the counts while HEAD and the copy stand still. A check that fails, a store the settle found locked
+        (`sqlite3.OperationalError`) among them, is logged, and the tick goes on."""
         if self.ctx.copy is None:
             return
         try:
             await self.ctx.copy.check_stores(now)
         except Exception as error:
-            log_event("engine.check_failed", error=type(error).__name__.lower())
+            log_event("engine.copy_check_failed", error=type(error).__name__.lower())
 
     def _named_rows(self) -> list[str]:
         """The router rows that open `qna:` items name, read whatever their age: each item's own and its current step's
@@ -204,7 +243,9 @@ class Engine:
         return written
 
     def _tell(self, item_id: str, winner: dict | None) -> None:
-        """Call each listener with an item that left `open`, `held` or `sending`, and its winner or None."""
+        """Call each listener with an item that left `open`, `held` or `sending` on outside evidence, and its winner or
+        None; the tick counts it as closed."""
+        self._report["closed"] += 1
         for listener in self.listeners:
             try:
                 listener(item_id, winner)
@@ -241,10 +282,13 @@ class Engine:
         """Shape `row` as its own item, as the current step of its form, or as a later tab of its form, which returns
         the form to `open` at that step (§4.3 row 12). A Claude call's rows are one form when their joins name its
         `tool_use_id`. A row with an item of its own keeps it, and an item that shows a row as its current step keeps
-        that row, whatever the row's join now says; a step that its form has passed shapes nothing, its first tab
-        included, while the router holds its row pending. A newer row is a later tab only when its question's index
-        passes the form's step, the review's last; one at or before that step asks a question again, as its own item,
-        for Task 26's rules 1 and 2 (§4.8; `_place`)."""
+        that row, whatever the row's join now says, and keeps its place in the form, its `form`, `question_index` and
+        `tool_use_id`, while a read of the row joins nothing (Task 25's re-review, N1). A row older than its form's
+        current step, whose join names the form's call, is a step the form has passed, its first tab included, and
+        shapes nothing while the router holds it pending; a passed row whose read joins nothing cannot be placed, and
+        is its own item. A newer row is a later tab only when its question's index passes the form's step, the
+        review's last; one at or before that step asks a question again, as its own item, for Task 26's rules 1 and 2
+        (§4.8; `_place`)."""
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
@@ -266,6 +310,11 @@ class Engine:
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
                           first_created=None if first is None else parse_ts(first["since"]))
+        if first is not None and first["native"]["router_id"] == row.id and (join is None or not join.ok):
+            # The form's current step, re-read to no join: nothing says it has left its place (N1).
+            item["form"] = copy.deepcopy(first["form"])
+            item["native"].update(question_index=first["native"]["question_index"],
+                                  tool_use_id=first["native"]["tool_use_id"])
         merged = merge(stored, item)
         later = first is not None and first["native"]["router_id"] != row.id
         if later:
@@ -293,11 +342,12 @@ class Engine:
     def _place(self, row: RouterRow, join: JoinResult | None, rows: list[RouterRow]) -> tuple[str, dict | None]:
         """Where `row`, which has no item of its own, stands among the items of the rows before it at its location, in
         the read's order: `("step", item)` when an item shows `row` as its current step, whatever `row`'s join now
-        says, since a read held after its fingerprint moved joins nothing; else, for a row of a Claude form, by the
-        form its call began, the newest form item that names the call's `tool_use_id` and `row`'s session:
-        `("passed", form)` when `row` is older than the form's current step, a step the form has passed while the
-        router holds its row pending; `("later", form)` when `row`'s question passes the form's step; and
-        `("own", None)` for a row with an item of its own to come, a newer question at the location among them."""
+        says, since a read held after its fingerprint moved joins nothing; else, for a row whose join names a Claude
+        form's call, by the form that call began, the newest form item that names the call's `tool_use_id` and `row`'s
+        session: `("passed", form)` when `row` is older than the form's current step, a step the form has passed while
+        the router holds its row pending; `("later", form)` when `row`'s question passes the form's step; and
+        `("own", None)` for a row with an item of its own to come: a newer question at the location, and a row whose
+        join names no call, which cannot be placed."""
         earlier = [f"qna:{other.id}" for other in rows
                    if other.location == row.location and (other.created, other.id) < (row.created, row.id)]
         items = items_by_ids(self.ctx.db, earlier)
@@ -321,8 +371,12 @@ class Engine:
 
     async def _register_steward_questions(self, snap: Snapshot) -> None:
         """Each steward's questions to John: its Questions rows with rung `john` and the Q lines paged from its own
-        session. A steward missing from the snapshot is no evidence of anything, and gives nothing here."""
+        session. A steward missing from the snapshot is no evidence of anything, and gives nothing here; a Q line paged
+        for one is logged as `engine.steward_unknown`, once for each steward (the coordinator's ruling on Task 25)."""
         paged = _steward_pages(snap.state)
+        for name in sorted({steward for steward, _ in paged} - snap.stewards.keys() - self._unknown_stewards):
+            log_event("engine.steward_unknown", steward=name)
+            self._unknown_stewards.add(name)
         for name, files in snap.stewards.items():
             try:
                 rows: dict[str, QuestionRow] = {}
@@ -349,46 +403,55 @@ class Engine:
                                    snap: Snapshot) -> None:
         """Question `q_id` of the steward whose files are `files`. Its line is the current page's, else the last line of
         the steward's last response that is that question's (ruling S2130-14), else the one its item shows; its detail
-        is what stands above that line in the last response, else what its item shows (`_shown_line`). The page that
-        brought the line keys the item while no newer one shows."""
+        is what stands above that line in the last response, else what its item shows (`_shown_line`). The item's
+        `since` is the `first_seen` of every shaping, from which a deadline of `HH:MMZ` is counted. The page that
+        brought the line keys the item while no newer one shows. While the steward's ledger cannot be read, the item
+        keeps what its ledger said of it, its risk, deadline, default and blocking (`_LEDGER_SAYS`)."""
         item_id = f"stq:{files.name}:{q_id}"
         stored = get_item(self.ctx.db, item_id)
         page, line = paged if paged is not None else (None, None)
         shown_line, shown_detail = _shown_line(stored, q_id)
-        detail = steward_detail(response, q_id)
+        said, detail = steward_line_and_detail(response, q_id)
         item = shape_steward_question(files, q_id=q_id, row=row, page=page, session=session,
-                                      qline=line or _response_line(response, q_id) or shown_line,
-                                      detail=shown_detail if detail is None else detail,
+                                      qline=line or said or shown_line,
+                                      detail=shown_detail if said is None else detail,
                                       positron_hosts=self.ctx.cfg.positron_hosts,
                                       first_seen=snap.now if stored is None else parse_ts(stored["since"]))
         if page is None and stored is not None:
             item["native"]["dedupe_key"] = stored["native"]["dedupe_key"]
-        self._store(merge(stored, item), stored, snap.now)
+        self._store(merge(stored, item, keep=_LEDGER_SAYS if files.ledger is None else ()), stored, snap.now)
 
     async def _last_response(self, session: Session | None, files: StewardFiles, snap: Snapshot) -> str | None:
-        """The steward's last response, asked of its session again only when its STATUS or `state.json` has moved since
-        it was last asked: a steward rewrites STATUS at the end of every turn, and the scanner's next pass follows the
-        turn, so a quiet steward costs no call a tick. None for a steward whose session the catalog lacks."""
+        """The steward's last response, its escape sequences stripped, asked of its session again only when its STATUS
+        or `state.json` has moved since it was last asked: a steward rewrites STATUS at the end of every turn, and the
+        scanner's next pass follows the turn, so a quiet steward costs no call a tick. None for a steward whose session
+        the catalog lacks."""
         if session is None:
             return None
         stamps = (files.status_mtime, None if snap.state is None else snap.state.mtime_ns)
         kept = self._responses.get(session.id)
         if kept is None or kept[0] != stamps:
-            kept = self._responses[session.id] = (stamps, await self.sources.last_response(session))
+            response = await self.sources.last_response(session)
+            kept = self._responses[session.id] = (stamps, None if response is None else strip_ansi(response))
         return kept[1]
 
     # Pages (§4.3 rows 7, 8, 10, 13 and 14; §8.2).
 
     def _register_pages(self, snap: Snapshot) -> None:
         """Each page of the pass just read that is no one else's: a page with a `question_id` is the router's card, one
-        with a `discussion_id` is in its session's chat, and a steward's Q line is that steward's question."""
+        with a `discussion_id` is in its session's chat, and a steward's Q line is that steward's question. A page is
+        shaped with the catalog's row of its session; a stale steward STATUS page, which names no session, with the
+        steward's own conductor session, so that it is Positron's only as that session is (the coordinator's ruling on
+        Tasks 23 and 25)."""
         for page in snap.state.pass_result.pages:
-            if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
-                continue
             try:
+                if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
+                    continue
                 stored = get_item(self.ctx.db, page.item_id)
-                item = shape_page(page, session=snap.sessions.get(page.session_id),
-                                  positron_hosts=self.ctx.cfg.positron_hosts,
+                steward = stale_steward(page)
+                session = (snap.sessions.get(page.session_id) if steward is None
+                           else _steward_session(steward, snap.sessions))
+                item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                                   first_seen=snap.now if stored is None else parse_ts(stored["since"]))
                 self._store(merge(stored, item), stored, snap.now)
             except Exception as error:
@@ -428,17 +491,19 @@ class Engine:
         """The chat of one session and its messages, each message stored under its one source key. The shaper sanitizes
         every text of the chat, about 0.12 s a megabyte, so it runs in a thread, and only when something it reads has
         moved since it last ran: a discussion, a turn, the session's row (but for its activity times, which move with
-        every keystroke and which no chat shows), or the clock while a turn of John's is `received`, whose delivery line
-        counts its age (C11.4)."""
+        every keystroke and which no chat shows), the hosts whose listing was got, or the clock while a turn of John's
+        is `received`, whose delivery line counts its age (C11.4) or says that its session stopped (§7.6)."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
+        listed = frozenset(host for host, state in snap.hosts.items() if state.reachable)
         read = (discussions, turns, None if session is None else dataclasses.replace(
-            session, last_activity_at=None, viewer_activity=()), unproven)
+            session, last_activity_at=None, viewer_activity=()), unproven, listed)
         if self._chats.get(session_id) == read and not any(turn.state == "received" for turn in turns):
             return
         item, messages = await asyncio.to_thread(
             shape_discussion_chat, session_id, discussions, turns, session=session,
-            positron_hosts=self.ctx.cfg.positron_hosts, tz=self.ctx.cfg.tz, now=snap.now, remote_unproven=unproven)
+            positron_hosts=self.ctx.cfg.positron_hosts, tz=self.ctx.cfg.tz, now=snap.now, remote_unproven=unproven,
+            listed_hosts=listed)
         stored = get_item(self.ctx.db, item["id"])
         written = self._store(merge(stored, item), stored, snap.now)
         for source_key, message in messages:
@@ -473,16 +538,28 @@ class Engine:
     async def _register_menu(self, session: Session, minutes: int, snap: Snapshot) -> None:
         """The missed menu of `session`, shaped once, with the minutes first counted and the pane as it then stood: an
         ask that counted on would change the item's digest every minute (Task 23). A menu missed again after its item
-        closed is a new wait, back in the stream from now (C1.1); an item in any other state stays as it is."""
-        stored = get_item(self.ctx.db, f"menu:{session.id}")
-        if stored is not None and stored["state"] != _REDETECTED:
+        closed is a new wait, back in the stream from now (C1.1); an item in any other state stays as it is. The pane is
+        captured only for an item that would be written, and the item is read again once the capture is back, since a
+        write may have landed meanwhile (Task 25's review)."""
+        item_id = f"menu:{session.id}"
+        if not _menu_due(get_item(self.ctx.db, item_id)):
             return
-        item = shape_missed_menu(session, minutes=minutes, pane_text=await self.sources.pane(session),
+        pane_text = await self.sources.pane(session)
+        stored = get_item(self.ctx.db, item_id)
+        if not _menu_due(stored):
+            return
+        item = shape_missed_menu(session, minutes=minutes, pane_text=pane_text,
                                  positron_hosts=self.ctx.cfg.positron_hosts, first_seen=snap.now)
         merged = merge(stored, item)
         if stored is not None:
             merged = {**reopen(merged), "since": item["since"]}
         self._store(merged, stored, snap.now)
+
+
+def _menu_due(stored: dict | None) -> bool:
+    """Whether a missed menu's item is to be written: there is none yet, or the one there closed and is detected
+    again."""
+    return stored is None or stored["state"] == _REDETECTED
 
 
 def _awaits_policy(row: RouterRow, state: StateView | None) -> bool:
@@ -535,12 +612,13 @@ def _steward_session(name: str, sessions: dict[str, Session]) -> Session | None:
 
 def _steward_question_page(page: Page) -> tuple[str, QLine] | None:
     """(the steward, the line) for a page of a steward's question: a question paged from the steward's own conductor
-    session, `local/conductor-<steward>`, whose text is a Q line (§4.3 row 11; UX-7, SEC-5). A Q line in any other pane
-    is that pane's question, and a page that the router or a discussion holds is theirs: None for each."""
+    session, `local/conductor-<steward>`, whose text, its escape sequences stripped, is a Q line (§4.3 row 11; UX-7,
+    SEC-5). A Q line in any other pane is that pane's question, and a page that the router or a discussion holds is
+    theirs: None for each."""
     if page.kind != "question" or page.question_id or page.discussion_id:
         return None
     pane = _STEWARD_PANE.fullmatch(page.where)
-    line = None if pane is None else parse_q_line(page.detail)
+    line = None if pane is None else parse_q_line(strip_ansi(page.detail))
     return None if line is None else (pane[1], line)
 
 
@@ -553,16 +631,6 @@ def _steward_pages(state: StateView | None) -> dict[tuple[str, str], tuple[Page,
             steward, line = paged
             found[(steward, line.q_id)] = (page, line)
     return found
-
-
-def _response_line(response: str | None, q_id: str) -> QLine | None:
-    """The question's line in the steward's last response: its last line that `parse_q_line` reads as `q_id`, the line
-    that `steward_detail` cuts at (ruling S2130-14)."""
-    for text in reversed((response or "").splitlines()):
-        line = parse_q_line(text)
-        if line is not None and line.q_id == q_id:
-            return line
-    return None
 
 
 def _shown_line(stored: dict | None, q_id: str) -> tuple[QLine | None, str | None]:

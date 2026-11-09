@@ -642,17 +642,17 @@ def test_no_menu_is_missed_on_a_host_not_listed_or_in_a_session_with_an_item(tmp
 # The first start, the store check, the loop and the context.
 
 def test_the_first_start_lasts_until_every_store_has_been_read(tmp_path):
+    # Each source read once, whichever tick read it, ends it (the coordinator's ruling on Task 25, the engine's edges).
     ctx = make_ctx(tmp_path)
     policy = router_row(id="bbbbbbbbbbbb", status="recorded", reply="policy:claude-command-approval:bbbbbbbbbbbb")
-    engine = Engine(ctx, FakeSources(now=T0, router_rows=None, stewards={}, state=view(1)))
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=None, stewards={}, discussions=None, state=None))
+    run(engine.tick())
+    engine.sources = FakeSources(now=T0 + 5, router_rows=None, stewards={}, state=view(1))  # the other two
     run(engine.tick())
     assert meta_get(ctx.db, "first_start_done") is None
-    engine.sources = FakeSources(now=T0 + 5, router_rows=[RouterRow(**policy)], discussions=None, stewards={},
+    engine.sources = FakeSources(now=T0 + 10, router_rows=[RouterRow(**policy)], discussions=None, stewards={},
                                  state=view(1))
-    run(engine.tick())
-    assert meta_get(ctx.db, "first_start_done") is None and get_item(ctx.db, "qna:bbbbbbbbbbbb") is None
-    engine.sources = FakeSources(now=T0 + 10, router_rows=[RouterRow(**policy)], stewards={}, state=view(1))
-    run(engine.tick())
+    run(engine.tick())  # the router's store at last, the discussions not this time: each has been read once
     assert meta_get(ctx.db, "first_start_done") == "1" and get_item(ctx.db, "qna:bbbbbbbbbbbb") is None
     run(engine.tick())  # the first start read it closed: it is never imported
     assert get_item(ctx.db, "qna:bbbbbbbbbbbb") is None
@@ -718,7 +718,8 @@ def test_each_tick_checks_the_stores_once_and_a_failed_check_loses_no_tick(tmp_p
     run(engine.tick())
     run(engine.tick())
     assert checked == [CTX_NOW, CTX_NOW] and get_item(ctx.db, "qna:2b3b5c56de32") is not None
-    assert [e["error"] for e in events(caplog) if e["event"] == "engine.check_failed"] == ["oserror"]
+    # Named for the copy's check (the coordinator's ruling on Task 25, the engine's edges).
+    assert [e["error"] for e in events(caplog) if e["event"] == "engine.copy_check_failed"] == ["oserror"]
 
 def test_run_ticks_until_stopped_and_a_failed_tick_is_not_the_last(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
@@ -754,7 +755,8 @@ def test_make_ctx_closes_its_store_with_the_context(tmp_path):
 
 # merge.
 
-def test_merge_follows_the_state_and_keeps_parked_only_while_done_for_now():
+def test_merge_follows_the_state_and_keeps_parked_whatever_the_state():
+    # chat.parked is the lifecycle's, never a shaper's (the coordinator's ruling on Task 25, the engine's edges).
     stored = {"id": "chat:c3d4e5f6-1794010000", "since": "2026-11-07T22:00:00.000Z", "state": "open", "reason": None,
               "answer": None, "notified": None, "blocking": {"value": False, "how": None, "blocks": None},
               "chat": {"parked": True, "turn": "agent"},
@@ -764,7 +766,7 @@ def test_merge_follows_the_state_and_keeps_parked_only_while_done_for_now():
               "marks": {**stored["marks"], "returned": False}}
     m = merge(stored, shaped)
     assert (m["since"], m["chat"], m["stream"], m["marks"]["returned"]) == (
-        "2026-11-07T23:00:00.000Z", {"parked": False, "turn": "john"}, "rest", True)
+        "2026-11-07T23:00:00.000Z", {"parked": True, "turn": "john"}, "rest", True)
     m = merge({**stored, "state": "done_for_now"}, shaped)
     assert (m["chat"], m["stream"]) == ({"parked": True, "turn": "john"}, None)
     assert merge(None, shaped)["stream"] == "rest" and shaped["chat"]["parked"] is False and stored["chat"]["parked"]
@@ -871,3 +873,268 @@ def test_an_unchanged_reply_of_another_version_drops_the_kept_response(tmp_path)
     assert got == [RESPONSE, None, "Q nix-6: drop the overlay: A drop, B keep?"]
     assert seen == [["session", "output", "--json", NIX], ["session", "output", "--json", "--if-version", "v1", NIX],
                     ["session", "output", "--json", NIX]]
+
+
+# The coordinator's rulings on Tasks 21, 22, 23 and 25 (applied in Task 25c): the engine's edges.
+
+def nix4_row(files, **changes):
+    """The steward's files with nix-4's Questions row changed."""
+    questions = tuple(dataclasses.replace(q, **changes) if q.q == "nix-4" else q for q in files.ledger.questions)
+    return dataclasses.replace(files, ledger=dataclasses.replace(files.ledger, questions=questions))
+
+def test_a_steward_question_keeps_what_its_row_said_while_the_ledger_is_unread(tmp_path):
+    ctx = make_ctx(tmp_path)
+    files = FakeSources(now=T0).stewards["nix-steward"]
+    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1),
+                       stewards={"nix-steward": nix4_row(files, protected="yes")})
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    shown = get_item(ctx.db, "stq:nix-steward:nix-4")
+    said = {key: shown[key] for key in ("risk", "deadline", "default", "blocking")}
+    assert said == {"risk": {"level": "protected", "rule": "steward-protected", "context_word": None},
+                    "deadline": "2026-11-08T17:00:00.000Z", "default": {"text": "hold", "by_text": "17:00Z"},
+                    "blocking": {"value": True, "how": "steward-items", "blocks": 1}}
+    fake.now, fake.stewards = T0 + 5, {"nix-steward": dataclasses.replace(files, ledger=None)}  # a torn read
+    run(engine.tick())
+    kept = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert {key: kept[key] for key in said} == said and kept["options"] == shown["options"]
+    fake.now, fake.stewards = T0 + 10, {"nix-steward": files}  # read again: its row says no protection now
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["risk"] == {"level": "routine", "rule": None,
+                                                                  "context_word": None}
+
+def test_a_shaper_that_raises_loses_only_its_own_item(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    real = engine_module.shape_page
+    def failing(page, **kw):
+        if page.kind == "stall":
+            raise RuntimeError("one page no shaper reads")
+        return real(page, **kw)
+    monkeypatch.setattr(engine_module, "shape_page", failing)
+    ctx = make_ctx(tmp_path)
+    report = run(Engine(ctx, sources([router_row()], state_changed=True)).tick())
+    stall = "page:43d7c292c192d038f8dc63e7bc0d86d9"
+    assert get_item(ctx.db, stall) is None and get_item(ctx.db, "page:78e37fae28ad5fe631e18a68288d7f83") is not None
+    assert report.created == len(open_items(ctx.db)) >= 5
+    assert [(e["item"], e["error"]) for e in events(caplog) if e["event"] == "shape.failed"] == [
+        (stall, "runtimeerror")]
+
+def test_the_first_start_ends_a_minute_after_its_first_tick_with_a_source_never_read(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[RouterRow(**by_policy("bbbbbbbbbbbb", T0 - 600))], discussions=None,
+                       discussion_source="unreadable", stewards={}, state=view(1))
+    engine = Engine(ctx, fake)
+    for now in (T0, T0 + 30, T0 + 59):
+        fake.now = now
+        run(engine.tick())
+        assert meta_get(ctx.db, "first_start_done") is None
+    # Said once a minute, naming only the source unread and why.
+    assert [{k: v for k, v in e.items() if k != "at"} for e in events(caplog)
+            if e["event"] == "engine.first_start_waiting"] == [
+        {"event": "engine.first_start_waiting", "discussion_store": "unreadable"}]
+    fake.now = T0 + 60
+    run(engine.tick())
+    assert meta_get(ctx.db, "first_start_done") == "1"
+    assert json.loads(meta_get(ctx.db, "first_start_rows")) == {"newest": [T0 - 600, "bbbbbbbbbbbb"], "open": []}
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:bbbbbbbbbbbb") is None  # the first start read it closed
+
+def test_the_first_start_records_the_router_rows_it_read_last_though_its_last_tick_read_none(tmp_path):
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[RouterRow(**by_policy("bbbbbbbbbbbb", T0 - 600))], discussions=None,
+                       stewards={}, state=view(1))
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    fake.now, fake.router_rows = T0 + 60, None  # the router's store locked at the minute
+    run(engine.tick())
+    assert json.loads(meta_get(ctx.db, "first_start_rows")) == {"newest": [T0 - 600, "bbbbbbbbbbbb"], "open": []}
+
+def test_a_q_line_page_of_a_steward_the_snapshot_lacks_is_logged_once(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, stewards={}, state=view(1))
+    engine = Engine(ctx, fake)
+    for now in (T0, T0 + 5, T0 + 10):
+        fake.now = now
+        run(engine.tick())
+    assert [{k: v for k, v in e.items() if k != "at"} for e in events(caplog)
+            if e["event"] == "engine.steward_unknown"] == [
+        {"event": "engine.steward_unknown", "steward": "nix-steward"}]
+    assert get_item(ctx.db, "stq:nix-steward:nix-4") is None  # no evidence of anything (the ruling on Task 26, (a))
+
+def test_a_steps_re_read_that_joins_nothing_keeps_its_place_so_the_review_finds_its_form(tmp_path):
+    # Task 25's re-review, N1 (its probe P3): tab 2's read held after its fingerprint moved, then the review registers
+    # with a good read and the router supersedes tab 2. The form keeps its place meanwhile, and the review joins it.
+    ctx = make_ctx(tmp_path)
+    answered = router_row(status="recorded", reply="1")
+    engine = Engine(ctx, form_sources([router_row()]))
+    run(engine.tick())
+    engine.sources = form_sources([answered, TAB2], T0 + 5)
+    run(engine.tick())
+    moved = {**TAB2, "fingerprint": "9" * 64, "snapshot": {**TAB2["snapshot"], "fingerprint": "9" * 64}}
+    engine.sources = FakeSources(now=T0 + 10, router_rows=[RouterRow(**answered), RouterRow(**moved)],
+                                 sessions=SESSIONS, stewards={}, question=HELD)
+    run(engine.tick())
+    held = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (held["form"], held["native"]["question_index"], held["native"]["tool_use_id"]) == (
+        {"step": 2, "steps": 3, "review": False}, 1, "toolu_01FormFormFormFormFormFo")
+    assert held["marks"]["needs_pane"] == LABELS_DIFFER  # it joined nothing: the pane meanwhile
+    engine.sources = form_sources([answered, {**moved, "status": "resolved_elsewhere"}, REVIEW], T0 + 15)
+    run(engine.tick())
+    review = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (get_item(ctx.db, "qna:2b3b5c56de34"), review["native"]["router_id"], review["form"]) == (
+        None, "2b3b5c56de34", {"step": 3, "steps": 3, "review": True})
+
+def test_a_held_re_read_of_the_review_keeps_a_passed_tab_out_of_the_stream(tmp_path):
+    # Task 25's re-review, N1 (its probe P4): tab 2 still pending at the review, then the review's fingerprint moves
+    # and its read is held. Tab 2 is still a step the form has passed, at this tick and the next.
+    ctx = make_ctx(tmp_path)
+    answered = router_row(status="recorded", reply="1")
+    engine = Engine(ctx, form_sources([router_row()]))
+    run(engine.tick())
+    engine.sources = form_sources([answered, TAB2], T0 + 5)
+    run(engine.tick())
+    engine.sources = form_sources([answered, TAB2, REVIEW], T0 + 10)
+    run(engine.tick())
+    moved = {**REVIEW, "fingerprint": "8" * 64, "snapshot": {**REVIEW["snapshot"], "fingerprint": "8" * 64}}
+    engine.sources = FakeSources(now=T0 + 15, router_rows=[RouterRow(**r) for r in (answered, TAB2, moved)],
+                                 sessions=SESSIONS, stewards={}, question=HELD)
+    run(engine.tick())
+    run(engine.tick())
+    assert [item["id"] for item in open_items(ctx.db)] == ["qna:2b3b5c56de32"]
+    form = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (form["native"]["router_id"], form["form"], form["native"]["tool_use_id"]) == (
+        "2b3b5c56de34", {"step": 3, "steps": 3, "review": True}, "toolu_01FormFormFormFormFormFo")
+
+def test_an_item_a_later_tab_takes_out_of_sending_is_counted_as_closed(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, form_sources([router_row()]))
+    run(engine.tick())
+    first = get_item(ctx.db, "qna:2b3b5c56de32")
+    put_item(ctx.db, {**first, "state": "sending", "stream": None}, T0 + 1, ctx.tag_key)
+    answered = router_row(status="recorded", reply="1")
+    engine.sources = form_sources([answered, TAB2], T0 + 5)
+    assert dataclasses.astuple(run(engine.tick())) == (0, 1, 1)  # created, updated, closed
+    engine.sources = form_sources([answered, TAB2, REVIEW], T0 + 10)
+    assert run(engine.tick()).closed == 0  # it was open, so it left nothing
+
+def test_a_chat_keeps_its_state_and_parked_whatever_its_shaper_says(tmp_path):
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[], stewards={},
+                       discussions=chat_parts(turns=[turn("1435990000000000000", T0 - 3000)]))
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
+    put_item(ctx.db, {**chat, "state": "held", "stream": None, "chat": {**chat["chat"], "parked": True}}, T0 + 1,
+             ctx.tag_key)
+    fake.now = T0 + 5
+    fake.discussions = chat_parts(turns=[turn("1435990000000000000", T0 - 3000), turn("1435990000000000001", T0)])
+    run(engine.tick())
+    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
+    assert (chat["state"], chat["chat"]["parked"], chat["since"]) == ("held", True, ts(T0 + 10))
+
+def test_a_locked_store_in_the_copy_check_leaves_the_tick_alive(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    class Locked:
+        async def check_stores(self, now):
+            raise sqlite3.OperationalError("database is locked")
+    ctx.copy = Locked()
+    run(Engine(ctx, sources([router_row()])).tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32") is not None
+    assert [e["error"] for e in events(caplog) if e["event"] == "engine.copy_check_failed"] == ["operationalerror"]
+
+def test_a_stale_steward_page_is_shaped_with_the_stewards_conductor_session(tmp_path):
+    stale, error = "page:f3a6b69950122a7b95b648ffb8ad7214", "page:78e37fae28ad5fe631e18a68288d7f83"
+    def tick(name, sessions):
+        ctx = make_ctx(tmp_path / name)
+        run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=sessions, stewards={}, state=view(1),
+                                    state_changed=True)).tick())
+        return get_item(ctx.db, stale), get_item(ctx.db, error)
+    page, err = tick("personal", SESSIONS)
+    assert (page["asker"]["session_id"], page["asker"]["group"], page["asker"]["steward"], page["positron"]) == (
+        NIX, "conductor", "nix-steward", False)
+    assert (err["asker"]["session_id"], err["positron"]) == (None, False)  # clio's error names no session: by its host
+    page, _ = tick("positron", {**SESSIONS, NIX: dataclasses.replace(SESSIONS[NIX], group="Positron")})
+    assert page["positron"] is True  # Positron's only as the steward's session is
+
+def test_a_missed_menu_is_read_from_the_store_after_its_pane_is_captured(tmp_path):
+    # Task 25's review: every other path reads its stored item after its await. A write that lands while the pane is
+    # captured (up to 15 s, 30 s from a remote) stands, and the menu is not reopened over it.
+    ctx = make_ctx(tmp_path)
+    marked = []
+    class Capturing(FakeSources):
+        async def pane(self, session):
+            stored = get_item(ctx.db, f"menu:{session.id}")
+            if stored is not None and not marked:
+                read, _ = mark_read(stored, self.now, "America/Los_Angeles", noise=False)
+                put_item(ctx.db, read, self.now, ctx.tag_key)
+                marked.append(self.now)
+            return await FakeSources.pane(self, session)
+    fake = Capturing(now=T0, router_rows=[], stewards={}, sessions={ARES: SESSIONS[ARES]},
+                     hosts={"hera": HostState(True, 0.0, T0)})
+    engine = Engine(ctx, fake)
+    for now in (T0, T0 + 180):
+        fake.now = now
+        run(engine.tick())
+    menu = get_item(ctx.db, f"menu:{ARES}")
+    put_item(ctx.db, close(menu, "resolved_elsewhere", "question_gone", T0 + 190, "America/Los_Angeles"), T0 + 190,
+             ctx.tag_key)
+    fake.now, fake.sessions = T0 + 200, {ARES: dataclasses.replace(SESSIONS[ARES], substate="idle-at-empty-prompt")}
+    run(engine.tick())
+    fake.sessions = {ARES: SESSIONS[ARES]}
+    for now in (T0 + 210, T0 + 390):
+        fake.now = now
+        run(engine.tick())
+    assert marked == [T0 + 390] and get_item(ctx.db, f"menu:{ARES}")["state"] == "marked_read"
+
+def test_a_discussion_row_with_no_text_loses_only_its_chat(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    good, _ = chat_parts(turns=[turn("1435990000000000000", T0 - 3000)])
+    def bad(n, **changes):  # a discussion of a session of its own, a column of it NULL
+        return dataclasses.replace(good[0], id=f"{n:024x}", identity={"session": f"a{n}-1794010000"}, **changes)
+    nameless, textless, silent = bad(1, location=None), bad(2, context=None), bad(3)
+    turns = [turn("1435990000000000000", T0 - 3000),
+             turn("1435990000000000003", T0 - 60, discussion=silent.id, body=None)]
+    report = run(Engine(ctx, FakeSources(now=T0, router_rows=[], stewards={},
+                                         discussions=([*good, nameless, textless, silent], turns))).tick())
+    assert get_item(ctx.db, "chat:c3d4e5f6-1794010000") is not None and report.created == 1
+    assert sorted(e["item"] for e in events(caplog) if e["event"] == "shape.failed") == [
+        "chat:a1-1794010000", "chat:a2-1794010000", "chat:a3-1794010000"]
+
+def test_a_saved_turn_of_a_stopped_session_reads_session_stopped(tmp_path):
+    ctx = make_ctx(tmp_path)
+    session = dataclasses.replace(SESSIONS[ARES], id="c3d4e5f6-1794010000", status="stopped",
+                                  last_activity_at=T0 - 600)
+    fake = FakeSources(now=T0, router_rows=[], stewards={}, sessions={session.id: session},
+                       discussions=chat_parts(turns=[turn("app:x", T0 - 30, state="received")]))
+    engine = Engine(ctx, fake)
+    def delivery():
+        (john,) = [m for m in get_messages(ctx.db, "chat:c3d4e5f6-1794010000", None, 10)[0] if m["from"] == "john"]
+        return john["delivery"]["state"], john["delivery"]["line"]
+    run(engine.tick())
+    assert delivery() == ("session_stopped", "Session stopped 14:10; your message was not sent")
+    fake.now, fake.sessions, fake.hosts = T0 + 5, {}, {"hera": HostState(False, T0, T0 - 600)}
+    run(engine.tick())  # gone from a listing that was not got: nothing is known of it
+    assert delivery()[0] == "saved"
+    fake.now, fake.hosts = T0 + 10, {"hera": HostState(True, 0.0, T0 + 10)}
+    run(engine.tick())  # gone from a clean listing of its host
+    assert delivery() == ("session_stopped", "Session stopped 14:19; your message was not sent")
+
+def test_a_steward_line_in_colour_is_still_the_stewards_question(tmp_path):
+    ctx = make_ctx(tmp_path)
+    questions = [{**q, "question": "\x1b[1m" + q["question"] + "\x1b[0m"} if q["where"] == "local/conductor-nix-steward"
+                 else q for q in RAW["questions"]]
+    response = ("\x1b[2mA pins nixpkgs to 24.11; B follows unstable. My recommendation: A.\x1b[0m\n\n\x1b[1m" + LINE
+                + "\x1b[0m")
+    files = FakeSources(now=T0).stewards["nix-steward"]
+    run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1, questions=questions),
+                                state_changed=True, stewards={"nix-steward": dataclasses.replace(files, ledger=None)},
+                                last_responses={NIX: response})).tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert ([o["label"] for o in item["options"]], item["options"][0]["recommended"], item["context"]) == (
+        ["pin", "follow unstable"], True, "A pins nixpkgs to 24.11; B follows unstable. My recommendation: A.")
+    assert not any(i["native"]["location"] == "local/conductor-nix-steward" for i in open_items(ctx.db)
+                   if i["id"].startswith("page:"))
