@@ -6,7 +6,8 @@ A page is an entry of the scanner's pass result that neither the router nor the 
 goes whole into `native.dedupe_key` beside the page's location. A question is a permission dialog the router could not
 verify, a menu it could not drive, or prose; the rest of what the scanner pages (a stall, an error, a stale steward
 STATUS) asks John nothing and is a notice. `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
-`missed_menus` and `shape_missed_menu` the `menu:` items for a menu that stayed open unseen (row 19).
+`missed_menus` and `shape_missed_menu` the `menu:` items for a menu that stayed open unseen (row 19). `stale_steward`
+names the steward of a stale STATUS page, whose conductor session the engine looks up for it.
 
 Every text that comes from a pane or a session is cleaned once, before it is classified, shaped or assessed (§12.2
 item 2, C0.4): a pane's escape sequences are stripped and the sanitizer runs. The reader keeps a page's detail as the
@@ -48,6 +49,14 @@ def _served(text: str) -> str:
     """Pane text, or the scanner's line about it, as it is served: its escape sequences stripped, then C0.4's
     sanitizing (§12.2 item 2)."""
     return sanitize(strip_ansi(text))
+
+
+def stale_steward(page: Page) -> str | None:
+    """The steward that a stale steward STATUS page names (row 14): a `steward` page whose detail, as it is served,
+    starts with the scanner's line `conductor-<steward> STATUS unchanged since ...`, with a C0.5 steward name. None for
+    any other page."""
+    named = _STALE_STEWARD.match(_served(page.detail)) if page.kind == "steward" else None
+    return named[1] if named is not None and STEWARD.fullmatch(named[1]) else None
 
 
 def _pane_modal(item: dict) -> None:
@@ -98,21 +107,24 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     - Otherwise a question of a session whose substate is `interactive-menu` is a `poll` of source `menu`, with no
       options: a form the router could not drive (row 13). Its ask is the text, and its risk is `assess` over it.
     - Any other question is prose (row 10): a `chat` of source `page` whose route is `pane`. Its ask is the last
-      sentence of the text that ends in `?` (§6.3), or the whole text where none does, since the scanner found a
-      question there; the text is its context, as plain text, where it holds more than the ask. It is John's turn, it
-      blocks nothing, and it has a chat's quick replies. Its risk is `assess` over the ask, with the text as context.
+      sentence of the text that ends in `?` (§6.3, `prose_ask`), or the whole text where none does, since the scanner
+      found a question there; the text is its context, as the pane showed it, where it holds more than the ask. It is
+      John's turn, it blocks nothing, and it has a chat's quick replies. Its risk is `assess` over the ask, with the
+      text as context.
     A permission and a menu are modal, and block their session. Each of the three needs the pane: `marks.needs_pane`
     says `Answer in the pane`, and the escapes it would offer, Reply and Chat on a permission and a menu and Chat on a
     chat, are shown and disabled. A stall, an error and a stale steward STATUS (row 14) are notices whose ask is the
     text. They stay `routine`, since they ask nothing to protect, and the steward that a stale STATUS line names is
-    the asker's `steward` and `title`.
+    the asker's `steward` and `title` (`stale_steward`). A prose question with no session to name, from the catalog or
+    the scanner, cannot be a chat, which names its session: it is a notice that still needs the pane, and says so.
 
     The asker is the catalog's session where there is one; else the session the scanner recorded for the page, when
     that is a C0.5 id, titled by the rest of the location; else none, and no title, since a page that names no session,
     as a host that could not be listed, has none. Its host is the location's: hera for a `local/` location, `steward`
-    and `local_scan`. `is_positron` says whether the item is Positron's, so one with no session is (§13.13). A prose
-    question with no session to name, from the catalog or the scanner, cannot be a chat, which names its session, and
-    is a notice."""
+    and `local_scan`. `is_positron` says whether the item is Positron's (§13.13), so one whose session the catalog
+    lacks is; a page that names no session at all, and is given none, is Positron's by its host alone (the
+    coordinator's ruling on Tasks 23 and 25), so that the scanner's line about a host is shown unless the host is a
+    Positron-only one. For a stale steward page the engine gives the steward's own conductor session."""
     text, location = _served(page.detail), sanitize(page.where)
     recorded = page.session_id if SESSION_ID.fullmatch(page.session_id) else None
     dialog = _dialog(text)
@@ -125,7 +137,9 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         asker.update(asker_block(session))
     elif recorded is not None:  # the scanner's record names the session and no tool
         asker.update(session_id=recorded, title=location.partition("/")[2] or None)
-    item["positron"] = is_positron(session, asker["host"], positron_hosts)
+    nameless = session is None and not page.session_id  # the page names no session: Positron's by its host alone
+    item["positron"] = (asker["host"] in positron_hosts if nameless
+                        else is_positron(session, asker["host"], positron_hosts))
     item["since"] = ts(first_seen)
     item["native"].update(dedupe_key=page.key, location=location)
 
@@ -144,7 +158,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     elif form == "prose":
         ask = prose_ask(text) or text
         context = text if text != ask else None
-        item.update(ask=ask, context=context, context_format=None if context is None else "plain",
+        item.update(ask=ask, context=context, context_format=None if context is None else "pane",
                     risk=assess(ask=ask, options=[], command=None, context=context))
         item["escapes"]["chat"] = needs_pane_escape("discussion")
         item["chat"] = chat_block(asker["session_id"], "pane", binding=None, turn="john", live_line=None,
@@ -152,9 +166,10 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         item["marks"]["needs_pane"] = ANSWER_IN_PANE
     else:
         item["ask"] = text
-        named = _STALE_STEWARD.match(text) if page.kind == "steward" else None
-        if named is not None and STEWARD.fullmatch(named[1]):
-            asker.update(title=named[1], steward=named[1])
+        if page.kind == "question":  # a question that no session could be named for: still the pane's to answer
+            item["marks"]["needs_pane"] = ANSWER_IN_PANE
+        if (named := stale_steward(page)) is not None:
+            asker.update(title=named, steward=named)
     return item
 
 
@@ -162,9 +177,10 @@ def shape_pipe(check: str, episode: int, ask: str, now: float, gateway_name: str
                notice_action: str | None = None) -> dict:
     """The `pipe:<check>:<episode>` item of one of the gateway's own notices (§8.1, C11.8): all of it but `seq`, `rev`,
     `display_digest` and `tag`, which the store fills. `ask` is C11.8's line for the check, which the caller composes
-    from `vocab.NOTICE_ASKS`; it is sanitized here all the same, since `{cause}` and `{name}` can carry words that the
-    gateway did not write. `now` is the notice's `since`. The asker is the gateway itself, with no session, on
-    `gateway_name`, the host it runs on.
+    from `vocab.NOTICE_ASKS`; it is cleaned here all the same, as a page's detail is, its escape sequences stripped and
+    then sanitized, since `{cause}` and `{name}` can carry words that the gateway did not write, a subprocess's among
+    them. `now` is the notice's `since`. The asker is the gateway itself, with no session, on `gateway_name`, the host
+    it runs on.
 
     A health notice says that the stream itself may be incomplete, so it is time-sensitive, `how` `health`; the one
     that is not is `router-changed` (§4.5). A notice is never blocking and stays `routine`. It is no session's and holds
@@ -178,7 +194,7 @@ def shape_pipe(check: str, episode: int, ask: str, now: float, gateway_name: str
     item = blank_item(item_id, "notice", "pipeline", gateway_name)
     item["asker"]["title"] = GATEWAY_TITLE
     health = check != "router-changed"
-    item.update(since=ts(now), ask=sanitize(ask), notice_action=notice_action,
+    item.update(since=ts(now), ask=_served(ask), notice_action=notice_action,
                 time_sensitive={"value": health, "how": "health" if health else None})
     return item
 

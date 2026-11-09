@@ -152,8 +152,10 @@ def test_an_error_that_names_no_session_has_no_session_and_no_title():
     assert err["asker"] == {"session_id": None, "title": None, "tool": None, "host": "clio", "group": None,
                             "conductor": None, "steward": None, "topic": None}
     assert err["native"]["location"] == "clio/fallback/~/.local/bin/agent-deck"
-    # No session is no way to tell whether it is Positron's (§13.13), so it is.
-    assert err["positron"] is True
+    # A page that names no session is Positron's by its host alone (the coordinator's ruling on Tasks 23 and 25):
+    # clio is no Positron-only host here, so the scanner's line about it is shown, and on one it would be withheld.
+    assert err["positron"] is False
+    assert shaped(page("error"), session=None, positron_hosts=("clio",))["positron"] is True
 
 
 def test_the_note_is_the_scanners_own():
@@ -203,7 +205,11 @@ def test_a_stale_steward_status_names_its_steward():
     assert seated["asker"] == {"session_id": "5e6f7a8b-1794003600", "title": "nix-steward", "tool": "claude",
                                "host": "hera", "group": "conductor", "conductor": "nix-steward",
                                "steward": "nix-steward", "topic": None}
-    assert (alone["positron"], seated["positron"]) == (True, False)
+    # Positron's as the steward's conductor session is, and with none by its host alone (the coordinator's ruling on
+    # Tasks 23 and 25): the engine passes that session for a stale steward page.
+    assert (alone["positron"], seated["positron"]) == (False, False)
+    assert shaped(p, session=None, positron_hosts=("hera",))["positron"] is True
+    assert shaped(p, session=dataclasses.replace(STEWARD_SESSION, group="Positron"))["positron"] is True
     assert seated["native"]["location"] == "steward" and seated["ask"] == STALE_STEWARD
 
 
@@ -335,7 +341,9 @@ def test_a_prose_page_whole():
     assert (item["id"], item["kind"], item["source"], item["shape"], item["state"], item["since"]) == (
         p.item_id, "chat", "page", "derived", "open", ts(T0))
     assert item["ask"] == "Shall I also migrate the 2025 archive now?"  # not the last sentence, the last question
-    assert (item["context"], item["context_format"]) == (p.detail, "plain")  # the asker's words, none of them lost
+    # The asker's words, none of them lost, as the pane showed them: a scanner detail is pane text on a prose page
+    # as on a permission page (the coordinator's ruling on Tasks 22 and 23).
+    assert (item["context"], item["context_format"]) == (p.detail, "pane")
     assert (item["options"], item["command"], item["fingerprint"], item["form"]) == ([], None, None, None)
     assert item["blocking"] == {"value": False, "how": None, "blocks": None}  # undeclared prose blocks nothing (§4.5)
     assert item["time_sensitive"] == {"value": False, "how": None}
@@ -375,7 +383,9 @@ def test_a_prose_page_whose_session_nobody_knows_is_a_notice_not_a_chat_with_no_
     nameless = said("Which layout?", session_id="")
     item = shaped(nameless, session=None)
     assert (item["kind"], item["source"], item["ask"], item["chat"]) == ("notice", "page", "Which layout?", None)
-    assert (item["escapes"], item["marks"], item["blocking"]["value"]) == (NO_ESCAPES, NO_MARKS, False)
+    # It still needs the pane, and says so (the coordinator's ruling on Tasks 22 and 23).
+    assert (item["escapes"], item["marks"], item["blocking"]["value"]) == (
+        NO_ESCAPES, {**NO_MARKS, "needs_pane": ANSWER_IN_PANE}, False)
     assert item["asker"]["session_id"] is None and item["native"]["dedupe_key"] == nameless.key
     assert shaped(said("Which layout?", session_id="not an id"), session=None)["kind"] == "notice"
     # With the catalog's row, or an id the scanner recorded, it is the chat.
@@ -469,7 +479,7 @@ def test_the_needs_pane_lines_are_c11_1s_without_its_period():
 
 def test_every_form_can_be_stored_with_its_digest_whole_or_withheld(store):
     # The shapers leave `stream` to the engine; the store fills the digest and the tag, and an event carries a Positron
-    # item withheld (C1.6). Each of these has an id of its own, and the stale steward, with no session, is Positron's.
+    # item withheld (C1.6). Each of these has an id of its own.
     forms = [shaped(page("stall")), shaped(page("steward"), session=None), shaped(PROSE),
              shaped(page("question", "local/ares-pipeline"), session=MENU_OPEN),
              shaped(dataclasses.replace(page("question", "local/conductor-nix-steward"),
@@ -739,3 +749,40 @@ def test_the_chat_object_and_the_needs_pane_escape():
     assert common.needs_pane_escape("discussion") == {"enabled": False, "via": "discussion",
                                                       "reason": NEEDS_PANE_FOR_NOW}
     assert common.needs_pane_escape(None) == PANE
+
+
+# The coordinator's rulings on Tasks 22, 23 and 25 (applied in Task 25c): the gateway's notice is cleaned as a page is,
+# a prose page's context is pane text, a question shaped as a notice still needs the pane, a page that names no session
+# is Positron's by its host alone, and the steward a stale STATUS page names is found once, for the engine too.
+
+def test_a_gateway_notices_ask_is_cleaned_as_a_pages_detail_is():
+    # `{cause}` can carry a subprocess's words, colours included: no "[31m" remnant is served.
+    n = shape_pipe("refresh-failed", 1, "Refresh failed on hera: \x1b[31mexit 1\x1b[0m · the iPhone's build expires Nov 14",
+                   T0, "hera")
+    assert n["ask"] == "Refresh failed on hera: exit 1 · the iPhone's build expires Nov 14"
+
+
+def test_a_question_shaped_as_a_notice_still_needs_the_pane():
+    for detail in ("Which layout?", "Pick one:\n1. A\n2. B"):
+        item = shaped(said(detail, session_id=""), session=None)
+        assert (item["kind"], item["marks"]["needs_pane"]) == ("notice", ANSWER_IN_PANE)
+    for kind in ("stall", "error", "steward"):  # a notice that asks nothing needs nothing
+        assert shaped(page(kind), session=None)["marks"]["needs_pane"] is None
+
+
+def test_a_page_that_names_no_session_is_positrons_by_its_host_alone():
+    nameless = said("Which layout?", session_id="")  # andoria-08
+    assert shaped(nameless, session=None)["positron"] is False
+    assert shaped(nameless, session=None, positron_hosts=("andoria-08",))["positron"] is True
+    # A session it names that the catalog lacks, or names in no C0.5 form, cannot be told apart from Positron's.
+    for session_id in (PROSE.session_id, "x/../y"):
+        assert shaped(said("Which layout?", session_id=session_id), session=None)["positron"] is True
+
+
+def test_the_steward_a_stale_status_page_names():
+    assert pages.stale_steward(page("steward")) == "nix-steward"
+    colored = dataclasses.replace(page("steward"), detail="\x1b[33m" + STALE_STEWARD.replace("nix-", f"nix{ZWSP}-"))
+    assert pages.stale_steward(colored) == "nix-steward"  # read as it is served
+    for p in (page("stall"), page("error"), dataclasses.replace(page("stall"), detail=STALE_STEWARD),
+              dataclasses.replace(page("steward"), detail="conductor-Nix_steward STATUS unchanged since x")):
+        assert pages.stale_steward(p) is None
