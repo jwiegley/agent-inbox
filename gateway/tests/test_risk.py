@@ -3,6 +3,7 @@ import hashlib
 import json
 
 import pytest
+from agent_inbox import cli
 from agent_inbox.cli import main
 from agent_inbox.shape.risk import ESCAPES, LEVELS, VOCAB, assess, find_action, is_escape, norm_label, risk_report
 from tests.helpers import make_router_db, router_row
@@ -109,6 +110,24 @@ def test_no_text_holds_no_entry():
     assert find_action(None) is None and find_action("") is None
 
 
+@pytest.mark.parametrize("text,entry", [
+    ("reset  --hard", "reset --hard"), ("rewrite\nhistory", "rewrite history"),
+    ("another session’s files", "another session's files"),
+    ("Run git\tpush now?", "git push"), ("Run rm \n -rf build?", "rm -rf"),
+    ("May I change\u00a0scope?", "change scope"), ("Run home-manager\r\n  switch?", "home-manager switch"),
+    ("Another  Session’s\nFiles?", "another session's files")])
+def test_a_multi_word_entry_holds_across_any_white_space_and_either_apostrophe(text, entry):
+    # The coordinator's ruling on Task 19: a wrapped pane line, a doubled space or a typographic apostrophe keeps the
+    # protection, since rm -rf, reset --hard, gh release and the three phrases have no single word to fall back on.
+    assert find_action(text) == entry
+
+
+@pytest.mark.parametrize("text", ["reset--hard", "rewritehistory", "another sessions files", "another session`s files",
+                                  "gh-release"])
+def test_a_multi_word_entry_still_needs_its_words_apart_and_an_apostrophe(text):
+    assert find_action(text) is None
+
+
 @pytest.mark.parametrize("where", ["ask", "label", "description", "command"])
 def test_every_answer_text_is_read(where):
     texts = {"ask": "Which?", "label": "A", "description": None, "command": None}
@@ -148,6 +167,16 @@ def test_context_word_is_the_entry_only_the_context_holds():
     # a word found only in the context protects nothing
     r = assess(ask="Run it?", options=opts("Yes", "No"), command=None, context="deploy later")
     assert r == {"level": "routine", "rule": None, "context_word": "deploy"}
+
+
+def test_a_routine_item_has_no_rule_whatever_its_floor_rule():
+    # C1.2: `rule` is null when the level is routine (contracts:189).
+    r = assess(ask="Run the tests?", options=opts("Yes", "No"), command=None, context=None, floor="routine",
+               floor_rule="prose-yesno")
+    assert r == {"level": "routine", "rule": None, "context_word": None}
+    r = assess(ask="Push it?", options=opts("Yes", "No"), command=None, context=None, floor="routine",
+               floor_rule="prose-yesno")
+    assert (r["level"], r["rule"]) == ("protected", "vocab:push")
 
 
 def test_a_floor_must_be_a_level():
@@ -227,7 +256,40 @@ def test_report_leaves_out_the_escapes_and_the_body(tmp_path):
 
 def test_report_of_a_store_with_no_cards(tmp_path):
     assert risk_report(make_router_db(tmp_path / "q.sqlite3", [])) == {
-        "cards": 0, "protected": 0, "risky": 0, "share_protected": "0%", "by_rule": {}}
+        "cards": 0, "protected": 0, "risky": 0, "share_protected": "0%", "by_rule": {}, "skipped": 0}
+
+
+def test_report_counts_a_row_out_of_form_in_a_last_skipped_key(tmp_path):
+    # The coordinator's ruling on Task 19: a snapshot that lacks its question, options or body, or whose options are
+    # not C8.1's labels, is left out of the cards and counted, never a traceback.
+    good = card("Merge it?", "Yes", "No", id="000000000001")
+    no_options = router_row(id="000000000002", snapshot={"body": "", "question": "Push it?", "selected": 1,
+                                                         "fingerprint": "f" * 64})
+    report = risk_report(make_router_db(tmp_path / "q.sqlite3", [good, no_options]))
+    assert (report["cards"], report["protected"], report["share_protected"], report["skipped"]) == (1, 1, "100%", 1)
+    assert list(report) == ["cards", "protected", "risky", "share_protected", "by_rule", "skipped"]
+
+
+GONE = "<the key taken away>"
+
+
+@pytest.mark.parametrize("change", [
+    {"question": GONE}, {"body": GONE}, {"options": GONE},
+    {"options": ["Yes", "No"]}, {"options": {"1": "Yes", "2": None}}, {"options": {"1": {"label": "Yes"}}},
+    {"options": "Yes"}, {"options": None}, {"question": None}, {"question": 7}, {"body": ["a pane"]}], ids=repr)
+def test_report_skips_each_snapshot_out_of_form(tmp_path, change):
+    snapshot = {"body": "", "question": "Push it?", "options": {"1": "Yes", "2": "No"}, "selected": 1,
+                "fingerprint": "f" * 64}
+    for key, value in change.items():
+        if value == GONE:
+            del snapshot[key]
+        else:
+            snapshot[key] = value
+    rows = [card("Merge it?", "Yes", "No", id="000000000001", created=1.0),
+            router_row(id="000000000002", created=2.0, snapshot=snapshot)]
+    report = risk_report(make_router_db(tmp_path / "q.sqlite3", rows))
+    assert (report["cards"], report["protected"], report["by_rule"], report["skipped"]) == (1, 1, {"vocab:merge": 1}, 1)
+    assert risk_report(tmp_path / "q.sqlite3", 1)["skipped"] == 1  # the limit takes rows, the most recent first
 
 
 @pytest.mark.parametrize("cards,protected,share", [(1, 1, "100%"), (3, 2, "67%"), (8, 1, "13%"), (8, 3, "38%"),
@@ -282,12 +344,13 @@ def test_the_command_prints_the_report_as_one_line_of_json(tmp_path, capsys):
     assert main([*argv, "risk-report", "--json"]) == 0
     out = capsys.readouterr()
     assert out.err == "" and out.out.count("\n") == 1
-    assert list(json.loads(out.out)) == ["cards", "protected", "risky", "share_protected", "by_rule"]
+    assert list(json.loads(out.out)) == ["cards", "protected", "risky", "share_protected", "by_rule", "skipped"]
     assert json.loads(out.out) == risk_report(path) == {
-        "cards": 4, "protected": 3, "risky": 0, "share_protected": "75%", "by_rule": {"vocab:merge": 2, "vocab:push": 1}}
+        "cards": 4, "protected": 3, "risky": 0, "share_protected": "75%",
+        "by_rule": {"vocab:merge": 2, "vocab:push": 1}, "skipped": 0}
     assert main([*argv, "risk-report", "--limit", "2", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == risk_report(path, 2) == {
-        "cards": 2, "protected": 1, "risky": 0, "share_protected": "50%", "by_rule": {"vocab:merge": 1}}
+        "cards": 2, "protected": 1, "risky": 0, "share_protected": "50%", "by_rule": {"vocab:merge": 1}, "skipped": 0}
 
 
 def test_the_command_prints_a_line_for_each_rule_and_the_share(tmp_path, capsys):
@@ -298,6 +361,30 @@ def test_the_command_prints_a_line_for_each_rule_and_the_share(tmp_path, capsys)
     assert out.out.splitlines() == ["    2 vocab:merge", "    1 vocab:push", "75% protected: 3 of 4 cards"]
     assert main([*argv, "risk-report", "--limit", "1"]) == 0
     assert capsys.readouterr().out.splitlines() == ["0% protected: 0 of 1 cards"]
+
+
+def test_the_command_says_last_how_many_rows_it_left_out(tmp_path, capsys):
+    out_of_form = router_row(id="000000000009", created=104.0, snapshot={"body": "", "question": "Push it?",
+                                                                       "selected": 1, "fingerprint": "f" * 64})
+    argv, _ = risk_cli(tmp_path, *ROWS, out_of_form)
+    assert main([*argv, "risk-report"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["    2 vocab:merge", "    1 vocab:push",
+                                                    "75% protected: 3 of 4 cards", "1 rows skipped"]
+    assert main([*argv, "risk-report", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["skipped"] == 1
+
+
+def test_the_command_refuses_a_negative_limit_before_reading_anything(tmp_path, capsys, monkeypatch):
+    argv, _ = risk_cli(tmp_path, *ROWS)
+    assert main([*argv, "risk-report", "--limit", "0", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["cards"] == 0
+    monkeypatch.setattr(cli, "load_config", lambda *args: pytest.fail("the configuration was read"))
+    monkeypatch.setattr(cli, "risk_report", lambda *args: pytest.fail("the store was read"))
+    for limit in ("-3", "-1", "x"):
+        with pytest.raises(SystemExit) as e:
+            main([*argv, "risk-report", "--limit", limit])
+        out = capsys.readouterr()
+        assert (e.value.code, out.out) == (2, "") and "usage:" in out.err and "--limit" in out.err
 
 
 def test_the_command_reads_the_stores_of_the_development_fleet(tmp_path, capsys):

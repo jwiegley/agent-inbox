@@ -377,14 +377,26 @@ def _show_review(status: dict, commit: str) -> None:
         print(f"  {path}")
 
 
+def _count(text: str) -> int:
+    """argparse's type for a count: a whole number of 0 or more, else a usage error, before anything is read."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, not {value}")
+    return value
+
+
 @command("risk-report", "measure what share of the router's cards the risk rules mark protected, read-only",
-         (("--limit",), {"type": int, "metavar": "N", "help": "only the N most recent cards (default: every card)"}),
+         (("--limit",), {"type": _count, "metavar": "N", "help": "only the N most recent cards (default: every card)"}),
          (("--json",), {"action": "store_true", "help": "print the report as one line of JSON"}))
 def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
     """Measure the risk rules (design §4.6) over the router's store, `discord-qna.sqlite3` in `launch.data_dir(cfg)`,
     which is only read. Print the report as one line of JSON with --json, otherwise a line for each rule that fired,
-    the most frequent first, and a last line for the protected share, and return 0. When the store cannot be read, say
-    why on stderr and return 1."""
+    the most frequent first, then a line for the protected share and, when rows out of form were left out, a last
+    line that counts them, and return 0. When the store cannot be read, say why on stderr and return 1. A negative
+    --limit is a usage error, exit 2."""
     path = data_dir(cfg) / "discord-qna.sqlite3"
     try:
         report = risk_report(path, args.limit)
@@ -397,6 +409,8 @@ def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
         for rule, count in report["by_rule"].items():
             print(f"{count:>5} {rule}")
         print(f"{report['share_protected']} protected: {report['protected']} of {report['cards']} cards")
+        if report["skipped"] > 0:
+            print(f"{report['skipped']} rows skipped")
     return 0
 
 

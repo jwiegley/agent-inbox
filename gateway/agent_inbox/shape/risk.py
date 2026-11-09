@@ -29,9 +29,18 @@ VOCAB: tuple[str, ...] = (
     "rewrite history", "change scope", "another session's files",
     "push", "publish", "activate", "switch", "delete", "spend", "deploy", "merge", "drop", "rotate", "pay",
 )
-# An entry is present only whole, with no letter, digit, underscore or hyphen before or after it, so that `pushed`,
-# `pushes`, `pushing`, `pre-push` and `payload` hold none.
-_PATTERNS = tuple((entry, re.compile(rf"(?<![\w-]){re.escape(entry)}(?![\w-])", re.IGNORECASE)) for entry in VOCAB)
+
+
+def _pattern(entry: str) -> re.Pattern[str]:
+    """How an entry of VOCAB is found, whatever its case. It is present only whole, with no letter, digit, underscore or
+    hyphen before or after it, so that `pushed`, `pushes`, `pushing`, `pre-push` and `payload` hold none. Its words may
+    stand apart by any run of white space, and its apostrophe may be the typographic one (’), so that a wrapped pane
+    line, a doubled space or a typeset phrase keeps the protection (the coordinator's ruling on Task 19)."""
+    words = (re.escape(word).replace("'", "['\u2019]") for word in entry.split(" "))  # re.escape leaves ' as it is
+    return re.compile(rf"(?<![\w-]){r'\s+'.join(words)}(?![\w-])", re.IGNORECASE)
+
+
+_PATTERNS = tuple((entry, _pattern(entry)) for entry in VOCAB)
 
 LEVELS = ("routine", "risky", "protected")  # lowest first
 
@@ -70,9 +79,9 @@ def assess(*, ask: str | None, options: list[dict], command: str | None, context
     `floor` is the level that the item's source gives it, with its `floor_rule`, or `routine` and no rule. An entry of
     VOCAB in the ask, in an option's label or description, or in the command makes the item `protected` with the rule
     `vocab:<entry>`, the first entry in VOCAB's order wherever it was found, unless the floor is `protected` already,
-    whose rule then stands. Otherwise the item keeps its floor and its rule. A word found only in the context protects
-    nothing (§4.6): `context_word` is the first entry that the context holds and the answer's own words do not, which
-    the item shows as a mark.
+    whose rule then stands. Otherwise the item keeps its floor and its rule, but for a routine item, whose rule is
+    null whatever `floor_rule` says (C1.2). A word found only in the context protects nothing (§4.6): `context_word`
+    is the first entry that the context holds and the answer's own words do not, which the item shows as a mark.
     """
     if floor not in LEVELS:
         raise ValueError(f"floor must be one of {', '.join(LEVELS)}, not {floor!r}")
@@ -84,6 +93,8 @@ def assess(*, ask: str | None, options: list[dict], command: str | None, context
     level, rule = floor, floor_rule
     if hit is not None and floor != "protected":
         level, rule = "protected", f"vocab:{hit}"
+    if level == "routine":
+        rule = None
     return {"level": level, "rule": rule,
             "context_word": next((entry for entry in _entries(context) if entry not in held), None)}
 
@@ -93,27 +104,39 @@ def _percent(part: int, whole: int) -> str:
     return f"{(200 * part + whole) // (2 * whole) if whole else 0}%"
 
 
+def _is_card(snapshot: dict) -> bool:
+    """Whether a router row's snapshot has what the report reads, in C8.1's form: its question and its body as text,
+    and its options an object of labels, each text."""
+    options = snapshot.get("options")
+    return (isinstance(snapshot.get("question"), str) and isinstance(snapshot.get("body"), str)
+            and isinstance(options, dict) and all(isinstance(label, str) for label in options.values()))
+
+
 def risk_report(router_db: Path, limit: int | None = None) -> dict:
     """The rules measured over the router's store at `router_db`, read-only (§4.6, §16.1): for each of the `limit` most
-    recent cards, or every card when `limit` is None, `assess` over the snapshot's question and its options, the
-    menu's escapes left out, with the snapshot's body as the context. No floor is given, so a card here is protected
-    only by a word of its ask or its options, which is what §4.6 counts, and `risky` counts none.
+    recent rows, or every row when `limit` is None, `assess` over the snapshot's question and its options, the menu's
+    escapes left out, with the snapshot's body as the context. No floor is given, so a card here is protected only by a
+    word of its ask or its options, which is what §4.6 counts, and `risky` counts none. A row whose snapshot lacks its
+    question, options or body, or holds them in another form than C8.1's (`_is_card`), is no card: it is left out and
+    counted, so that one malformed row makes no traceback (the coordinator's ruling on Task 19).
 
-    Returns `{"cards", "protected", "risky", "share_protected", "by_rule"}`: the share is an integer percent written as
-    `"33%"`, and `by_rule` counts the rules that fired, the most frequent first."""
+    Returns `{"cards", "protected", "risky", "share_protected", "by_rule", "skipped"}`: the share is an integer percent
+    of the cards, written as `"33%"`, `by_rule` counts the rules that fired, the most frequent first, and `skipped` the
+    rows left out."""
     rows = read_rows(router_db, float("-inf"))  # no cutoff: every row, oldest first
     if limit is not None:
         rows = rows[max(len(rows) - limit, 0):]
+    snapshots = [row.snapshot for row in rows if _is_card(row.snapshot)]
     levels: Counter[str] = Counter()
     rules: Counter[str] = Counter()
-    for row in rows:
-        snapshot = row.snapshot
+    for snapshot in snapshots:
         options = [{"key": key, "label": label, "description": None}
                    for key, label in snapshot["options"].items() if not is_escape(label)]
         risk = assess(ask=snapshot["question"], options=options, command=None, context=snapshot["body"])
         levels[risk["level"]] += 1
         if risk["rule"] is not None:
             rules[risk["rule"]] += 1
-    return {"cards": len(rows), "protected": levels["protected"], "risky": levels["risky"],
-            "share_protected": _percent(levels["protected"], len(rows)),
-            "by_rule": dict(sorted(rules.items(), key=lambda item: (-item[1], item[0])))}
+    return {"cards": len(snapshots), "protected": levels["protected"], "risky": levels["risky"],
+            "share_protected": _percent(levels["protected"], len(snapshots)),
+            "by_rule": dict(sorted(rules.items(), key=lambda item: (-item[1], item[0]))),
+            "skipped": len(rows) - len(snapshots)}
