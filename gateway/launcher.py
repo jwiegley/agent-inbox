@@ -5,7 +5,9 @@
 It runs under the conductor venv's interpreter in isolated mode, so it imports only the standard library and the
 copy's modules. `--code` goes first on `sys.path`, so `monitor_sessions`, `discord_qna` and `direct_threads` are the
 copy's own. C8.7's data constants are then pointed into `--data`, and every `ROOT` and `CWD` stays at the copy, where
-the modules find the code they read beside themselves (`thread_transcript.py`, `pi_goal_context.py`).
+the modules find the code they read beside themselves (`thread_transcript.py`, `pi_goal_context.py`). No bytecode is
+written, so `--code` keeps only the copy's files: the gateway counts anything else there as drift (`routercopy.verify`),
+since CPython would import a cached `.pyc` there in place of the source the gateway checked.
 
 Subcommands, each with at most one JSON object on stdin and one on stdout:
 - `router`: R1, `discord_qna.main()`.
@@ -83,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data", type=Path, required=True, help="the director directory the copy's data lives in")
     parser.add_argument("subcommand", choices=SUBCOMMANDS)
     args = parser.parse_args(argv)
+    sys.dont_write_bytecode = True  # before the copy is imported: -I does not stop the cache, and C8.7 adds no -B
     sys.path.insert(0, str(args.code))
     import monitor_sessions, discord_qna, direct_threads  # the copy's, from --code
     point_data_at(args.data, monitor_sessions, discord_qna, direct_threads)

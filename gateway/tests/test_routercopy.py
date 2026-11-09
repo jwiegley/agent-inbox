@@ -70,8 +70,9 @@ def test_status_and_approval(tmp_path, store):
 
 # Everything below goes beyond the three tests above: what the brief states for the copy, the review, the approval,
 # the guard, the two calls and the command, and does not test there.
-import builtins, json, sqlite3, sys
+import builtins, json, os, shutil, sqlite3, sys
 from contextlib import closing
+from pathlib import Path
 from agent_inbox import routercopy
 from agent_inbox.api.app import build_app
 from agent_inbox.cli import main
@@ -128,6 +129,21 @@ def guard(db, cfg, schema, calls=None):
     switches = Switches(db, cfg)
     return CopyGuard(db, cfg, switches, run=fake_runner({"schema": schema}, [] if calls is None else calls)), switches
 
+def schema_launcher(schemas, calls, during=None):
+    """A stand-in for the launcher's `schema` that appends the commit of the copy it runs to `calls`, calls
+    `during(commit)` as the run would, then answers with `schemas[commit]`, read when called, or as a launcher that
+    failed when `schemas` has none for that copy."""
+    async def launcher(argv, *, stdin=None, timeout, env=None):
+        assert argv[-1] == "schema" and stdin is None
+        commit = Path(argv[argv.index("--code") + 1]).parent.name
+        calls.append(commit)
+        if during is not None:
+            during(commit)
+        if commit not in schemas:
+            return RunResult(1, None, 0, EMPTY, False)
+        return RunResult(0, json.loads(json.dumps(schemas[commit])), 2, EMPTY, False)
+    return launcher
+
 def test_vendor_layout_and_modes(tmp_path, store):
     db, cfg, a, b = setup(tmp_path, store)
     info = vendor(cfg.conductor_dir, b, cfg.router_copy_dir)
@@ -171,6 +187,45 @@ def test_verify_fails_closed(tmp_path, store):
     assert not verify(CopyInfo(a, info.dir, {**info.sha256, "extra.py": info.sha256["notify_discord.py"]}))
     assert not verify(CopyInfo(a, tmp_path / "nowhere", info.sha256))
     (info.dir / "director" / "notify_discord.py").unlink()
+    assert not verify(info)
+
+def test_verify_holds_only_while_director_holds_the_six_regular_files_and_nothing_else(tmp_path, store):
+    # The launcher puts director/ first on sys.path. There CPython imports a package directory, an extension module or
+    # a cached .pyc in place of the source verify hashed, and a planted module in place of a standard one, so an entry
+    # added beside the six untouched files is drift as an edit is (Task 18 review, I-2).
+    db, cfg, a, b = setup(tmp_path, store)
+    info = vendor(cfg.conductor_dir, a, cfg.router_copy_dir)
+    director = info.dir / "director"
+    def package():
+        (director / "discord_qna").mkdir(); (director / "discord_qna" / "__init__.py").write_text("planted\n")
+    def pycache():
+        (director / "__pycache__").mkdir()
+        (director / "__pycache__" / f"discord_qna.{sys.implementation.cache_tag}.pyc").write_bytes(b"planted")
+    def extension():
+        (director / "discord_qna.cpython-314-darwin.so").write_bytes(b"planted")
+    def module():
+        (director / "uuid.py").write_text("planted\n")
+    def hidden():
+        (director / ".discord_qna.py.swp").write_text("planted\n")
+    def link():  # one of the six a link to a file of the same bytes
+        same = tmp_path / "same.py"; same.write_bytes((director / "notify_discord.py").read_bytes())
+        (director / "notify_discord.py").unlink(); (director / "notify_discord.py").symlink_to(same)
+    def subdirectory():  # one of the six a directory
+        (director / "notify_discord.py").unlink(); (director / "notify_discord.py").mkdir()
+    def fifo():  # one of the six a FIFO, which verify must neither wait on nor pass
+        (director / "notify_discord.py").unlink(); os.mkfifo(director / "notify_discord.py")
+    def director_link():  # director/ itself a link to a directory holding the same six
+        shutil.copytree(director, tmp_path / "elsewhere"); shutil.rmtree(director)
+        director.symlink_to(tmp_path / "elsewhere")
+    for plant in (package, pycache, extension, module, hidden, link, subdirectory, fifo, director_link):
+        assert verify(info), plant.__name__
+        plant()
+        assert not verify(info), plant.__name__
+        info = vendor(cfg.conductor_dir, a, cfg.router_copy_dir)  # taken again: the six and nothing else
+    assert verify(info)
+    empty = commit_file(cfg.conductor_dir, "notify_discord.py", "", "empty")  # a FIFO reads as empty: its type tells
+    info = vendor(cfg.conductor_dir, empty, cfg.router_copy_dir)
+    (info.dir / "director" / "notify_discord.py").unlink(); os.mkfifo(info.dir / "director" / "notify_discord.py")
     assert not verify(info)
 
 def test_current_and_the_approvals_record(tmp_path, store):
@@ -293,11 +348,12 @@ def test_a_copy_that_drifted_may_be_approved_again(tmp_path, store):
     approve(db, cfg, b, "terminal", T0, listed_only=False)
     (current(db, cfg).dir / "director" / "discord_qna.py").write_text("tampered")
     got = approve(db, cfg, b, BY_DEVICE, T0 + 1, listed_only=True, request_sig=SIG)  # HEAD, so the phone may too
-    assert got == {"commit": b, "approved_at": ts(T0 + 1), "audit_seq": 2} and verify(current(db, cfg))
+    # seq 2 and 3 are the first approval's holds on the two store paths, which no reading of b has released
+    assert got == {"commit": b, "approved_at": ts(T0 + 1), "audit_seq": 4} and verify(current(db, cfg))
     assert router_status(db, cfg)["approved"] == {"commit": b, "approved_at": ts(T0 + 1), "approved_by": BY_DEVICE}
     assert approvals(db, "router-approve")[-1] == {
         "op": "router-approve", "at": ts(T0 + 1), "commit": b, "by": BY_DEVICE, "sha256": current(db, cfg).sha256,
-        "verdict": "accepted", "seq": 2, **SIG}
+        "verdict": "accepted", "seq": 4, **SIG}
     with pytest.raises(GatewayError) as e:
         approve(db, cfg, b, "terminal", T0 + 2, listed_only=False)
     assert e.value.code == "already_approved"
@@ -313,26 +369,34 @@ def test_guard_holds_every_path_until_the_first_approval(tmp_path, store):
     assert copy.status() == {"commit": None, "approved_at": None, "commits_since": 0, "files_changed": 0,
                              "drift": False}
     approve(db, cfg, a, "terminal", T0 + 1, listed_only=False)
-    assert copy.check_files(T0 + 2) is True and switches.paused() == []
-    assert drift_records(db) == [(path, change) for change in ("paused", "resumed")
-                                 for path in ("router", "discussion", "conductor")]
+    assert paused(switches) == ["router", "discussion"]  # the stores' paths, until they are read against the copy
+    assert copy.check_files(T0 + 2) is True and paused(switches) == ["router", "discussion"]
+    live_stores(cfg, r2=True)
+    assert run(copy.check_stores(T0 + 3)) == [] and switches.paused() == []
+    assert drift_records(db) == [("router", "paused"), ("discussion", "paused"), ("conductor", "paused"),
+                                 ("conductor", "resumed"), ("router", "resumed"), ("discussion", "resumed")]
     assert records(db, "router-drift")[0] == {"op": "router-drift", "at": ts(T0), "path": "router",
                                               "change": "paused", "seq": 1}
-    copy.check_files(T0 + 3)
+    assert records(db, "router-drift")[3] == {"op": "router-drift", "at": ts(T0 + 1), "path": "conductor",
+                                              "change": "resumed", "seq": 5}  # in the approval's transaction
+    copy.check_files(T0 + 4)
+    run(copy.check_stores(T0 + 5))
     assert len(drift_records(db)) == 6  # nothing changed, so nothing is written
 
 def test_guard_holds_router_and_discussion_while_the_files_differ(tmp_path, store):
     db, cfg, a, b = setup(tmp_path, store)
     approve(db, cfg, a, "terminal", T0, listed_only=False)
     copy, switches = guard(db, cfg, copy_schema(tmp_path))
-    assert copy.check_files(T0) is True and switches.paused() == [] and drift_records(db) == []
+    live_stores(cfg, r2=True)
+    assert run(copy.check_stores(T0)) == [] and copy.check_files(T0) is True and switches.paused() == []
     (current(db, cfg).dir / "director" / "direct_threads.py").write_text("tampered")
     assert copy.check_files(T0 + 1) is False and paused(switches) == ["router", "discussion"]
     assert copy.status()["drift"] is True and router_status(db, cfg)["drift"] == {"files": True, "stores": False}
     approve(db, cfg, a, "terminal", T0 + 2, listed_only=False)  # taken again from git objects
+    assert switches.paused() == []  # the copy's own readings stand, so the approval itself resumes the paths
     assert copy.check_files(T0 + 3) is True and switches.paused() == []
-    assert drift_records(db) == [("router", "paused"), ("discussion", "paused"),
-                                 ("router", "resumed"), ("discussion", "resumed")]
+    assert drift_records(db) == 2 * [("router", "paused"), ("discussion", "paused"),
+                                     ("router", "resumed"), ("discussion", "resumed")]
 
 def test_guard_holds_a_stores_path_until_the_store_is_clear(tmp_path, store):
     db, cfg, a, b = setup(tmp_path, store)
@@ -347,8 +411,10 @@ def test_guard_holds_a_stores_path_until_the_store_is_clear(tmp_path, store):
         for name, declared in (("wait", "TEXT"), ("wait_at", "REAL"), ("sent_at", "REAL"), ("hold", "TEXT")):
             live.execute(f"ALTER TABLE turns ADD COLUMN {name} {declared}")
     assert run(copy.check_stores(T0 + 2)) == [] and switches.paused() == []
-    assert drift_records(db) == [("discussion", "paused"), ("discussion", "resumed")]
-    assert json.loads(meta_get(db, "router_copy_stores")) == {"router": [], "discussion": []}
+    assert drift_records(db) == [("router", "paused"), ("discussion", "paused"),  # the approval, until a's reading
+                                 ("router", "resumed"), ("discussion", "resumed")]
+    assert json.loads(meta_get(db, "router_copy_stores")) == {"router": {"commit": a, "drift": []},
+                                                              "discussion": {"commit": a, "drift": []}}
     ((argv, stdin),) = calls  # the copy's schema, taken once for the copy, from the copy itself (C8.7)
     assert (argv[-1], argv[argv.index("--code") + 1], stdin) == ("schema", str(current(db, cfg).dir / "director"), None)
 
@@ -373,7 +439,7 @@ def test_guard_reads_no_drift_into_a_store_it_cannot_read(tmp_path, store, monke
     monkeypatch.setattr(routercopy, "table_columns", router_store_locked)
     assert run(copy.check_stores(T0 + 3)) == [] and switches.paused() == []  # the clean reading stands
 
-def test_guard_keeps_the_last_reading_without_the_copys_schema(tmp_path, store):
+def test_guard_holds_the_store_paths_without_the_copys_schema(tmp_path, store):
     db, cfg, a, b = setup(tmp_path, store)
     approve(db, cfg, a, "terminal", T0, listed_only=False)
     live_stores(cfg, r2=False)
@@ -386,9 +452,77 @@ def test_guard_keeps_the_last_reading_without_the_copys_schema(tmp_path, store):
         return next(replies)
     copy = CopyGuard(db, cfg, Switches(db, cfg), run=launcher)
     for at in range(3):  # a failure, a timeout and a reply not of C8.7's shape: no reading, and nothing kept
-        assert run(copy.check_stores(T0 + at)) == [] and copy.switches.paused() == []
+        assert run(copy.check_stores(T0 + at)) == [] and paused(copy.switches) == ["router", "discussion"]
+        assert meta_get(db, "router_copy_stores") is None
     assert run(copy.check_stores(T0 + 3)) == R2_COLUMNS and paused(copy.switches) == ["discussion"]
     assert run(copy.check_stores(T0 + 4)) == R2_COLUMNS and len(calls) == 4
+
+def test_check_stores_never_runs_a_copy_whose_files_differ(tmp_path, store):
+    # The launcher's `schema` imports the copy and runs its connect(): never while its files differ from the approved
+    # commit's, by an edit or by an entry added beside them (Task 18 review, I-1).
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    live_stores(cfg, r2=True)
+    calls = []
+    copy = CopyGuard(db, cfg, Switches(db, cfg), run=schema_launcher({a: copy_schema(tmp_path)}, calls))
+    director = current(db, cfg).dir / "director"
+    (director / "discord_qna.py").write_text("tampered")
+    assert run(copy.check_stores(T0 + 1)) == [] and calls == [] and paused(copy.switches) == ["router", "discussion"]
+    approve(db, cfg, a, "terminal", T0 + 2, listed_only=False)
+    (director / "discord_qna").mkdir(); (director / "discord_qna" / "__init__.py").write_text("planted\n")
+    assert copy.check_files(T0 + 3) is False
+    assert run(copy.check_stores(T0 + 4)) == [] and calls == [] and paused(copy.switches) == ["router", "discussion"]
+    approve(db, cfg, a, "terminal", T0 + 5, listed_only=False)  # John's refresh takes the six again
+    assert run(copy.check_stores(T0 + 6)) == [] and calls == [a] and copy.switches.paused() == []
+
+def test_a_schema_is_kept_only_from_a_run_the_copy_matched_before_and_after(tmp_path, store):
+    # A copy edited while the launcher ran it gave a schema the approved commit may never give: it is no reading, and
+    # it is not kept for the commit, so John's refresh of the same commit takes the schema afresh (Task 18 review, I-1).
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    live_stores(cfg, r2=True)
+    director = current(db, cfg).dir / "director"
+    def edit_the_first_run(commit):
+        if len(calls) == 1:
+            (director / "discord_qna.py").write_text("tampered")
+    calls = []
+    copy = CopyGuard(db, cfg, Switches(db, cfg),
+                     run=schema_launcher({a: copy_schema(tmp_path)}, calls, during=edit_the_first_run))
+    assert run(copy.check_stores(T0 + 1)) == [] and paused(copy.switches) == ["router", "discussion"]
+    assert meta_get(db, "router_copy_stores") is None
+    approve(db, cfg, a, "terminal", T0 + 2, listed_only=False)
+    assert run(copy.check_stores(T0 + 3)) == [] and copy.switches.paused() == [] and calls == [a, a]
+    assert run(copy.check_stores(T0 + 4)) == [] and calls == [a, a]  # a schema the copy matched throughout is kept
+
+def test_a_reading_holds_only_for_the_copy_it_was_read_against(tmp_path, store):
+    # Each store's reading names the commit it was read against; for any other copy it is no reading, and a store path
+    # is held from an approval until the new copy's own reading arrives (Task 18 review, I-3).
+    db, cfg, a, b = setup(tmp_path, store)
+    live_stores(cfg, r2=False)  # the live discussion store has not had R2's migration
+    schemas, calls = {a: copy_schema(tmp_path, r2=False)}, []  # b's connect() makes R2's columns, once its schema comes
+    copy = CopyGuard(db, cfg, Switches(db, cfg), run=schema_launcher(schemas, calls))
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    assert paused(copy.switches) == ["router", "discussion"]  # held by the approval itself until a's own reading
+    assert run(copy.check_stores(T0 + 1)) == [] and copy.switches.paused() == []
+    approve(db, cfg, b, "terminal", T0 + 2, listed_only=False)  # at the terminal, which starts no check of its own
+    assert paused(copy.switches) == ["router", "discussion"]  # a's clean reading does not govern b
+    assert router_status(db, cfg)["drift"] == {"files": False, "stores": False} and copy.status()["drift"] is False
+    assert copy.check_files(T0 + 3) is True and paused(copy.switches) == ["router", "discussion"]
+    assert run(copy.check_stores(T0 + 4)) == [] and paused(copy.switches) == ["router", "discussion"]  # no schema
+    schemas[b] = copy_schema(tmp_path, r2=True)
+    assert run(copy.check_stores(T0 + 5)) == R2_COLUMNS and paused(copy.switches) == ["discussion"]
+    assert json.loads(meta_get(db, "router_copy_stores")) == {
+        "router": {"commit": b, "drift": []}, "discussion": {"commit": b, "drift": R2_COLUMNS}}
+    assert router_status(db, cfg)["drift"] == {"files": False, "stores": True} and copy.status()["drift"] is True
+    (current(db, cfg).dir / "director" / "discord_qna.py").write_text("tampered")
+    assert copy.check_files(T0 + 6) is False and paused(copy.switches) == ["router", "discussion"]
+    approve(db, cfg, b, "terminal", T0 + 7, listed_only=False)  # a refresh of b keeps b's own readings
+    assert paused(copy.switches) == ["discussion"] and calls == [a, b, b]
+    assert drift_records(db) == [
+        ("router", "paused"), ("discussion", "paused"), ("router", "resumed"), ("discussion", "resumed"),
+        ("router", "paused"), ("discussion", "paused"), ("router", "resumed"), ("router", "paused"),
+        ("router", "resumed")]
+    assert [body["at"] for body in records(db, "router-drift")][-1] == ts(T0 + 7)  # in the approval's transaction
 
 def test_status_counts_what_changed_since_the_copy(tmp_path, store):
     db, cfg, a, b = setup(tmp_path, store)
@@ -425,7 +559,9 @@ def test_a_copy_gone_from_the_repository(tmp_path, store, monkeypatch, capsys):
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"]) == 0
     out = capsys.readouterr()
     assert "cannot list the changes since the approved copy" in out.err and f"approved {b}" in out.out
-    assert current(db, cfg).commit == b and copy.check_files(T0 + 1) is True and switches.paused() == []
+    assert current(db, cfg).commit == b and copy.check_files(T0 + 1) is True
+    assert paused(switches) == ["router", "discussion"]  # until the stores are read against b
+    assert run(copy.check_stores(T0 + 2)) == [] and switches.paused() == []
 
 def stub_conductor(tmp_path):
     """A conductor whose committed connect() functions make the director's two stores as its code does, and whose
@@ -460,6 +596,9 @@ def test_guard_with_the_real_launcher(tmp_path, store):
     copy = CopyGuard(store, cfg, switches)
     live_stores(cfg, r2=False)
     assert run(copy.check_stores(T0)) == [] and switches.paused() == []
+    director = current(store, cfg).dir / "director"
+    assert sorted(path.name for path in director.iterdir()) == sorted(COPY_FILES)  # the run cached nothing there
+    assert copy.check_files(T0) is True
     (data_dir(cfg) / "discord-qna.sqlite3").unlink()  # a live router store from before `presentation`
     with closing(sqlite3.connect(data_dir(cfg) / "discord-qna.sqlite3")) as live, live:
         live.executescript(ROUTER_DDL.replace(
@@ -501,6 +640,8 @@ def test_the_review_and_an_approval_over_http(tmp_path, store):
             assert (status, body["error"]["code"]) == (422, "unknown_commit")
             assert ctx.copy.check_files(NOW) is False and paused(ctx.switches) == ["router", "discussion", "conductor"]
             approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
+            assert paused(ctx.switches) == ["router", "discussion"]  # until the stores are read against a
+            assert await ctx.copy.check_stores(NOW) == [] and ctx.switches.paused() == []
             r = await signed(c, "GET", "/v1/router", keyid=d + ".sig", scalar=1, created=NOW)
             review = await r.json()
             assert review == router_status(ctx.db, ctx.cfg) and [entry["commit"] for entry in review["commits"]] == [b]
@@ -508,6 +649,8 @@ def test_the_review_and_an_approval_over_http(tmp_path, store):
             seq = approvals(ctx.db, "router-approve")[-1]["seq"]
             assert (status, body) == (200, {"commit": b, "approved_at": ts(NOW), "audit_seq": seq})
             assert current(ctx.db, ctx.cfg).commit == b and ctx.switches.paused() == []  # the guard checked at once
+            assert {path: reading["commit"] for path, reading in
+                    json.loads(meta_get(ctx.db, "router_copy_stores")).items()} == {"router": b, "discussion": b}
             for given, want in (({"commit": b}, (409, "already_approved")), ({"commit": a}, (422, "unknown_commit")),
                                 ({"commit": "HEAD"}, (400, "malformed")), ({}, (400, "malformed")),
                                 ({"commit": 1}, (400, "malformed"))):
@@ -526,6 +669,32 @@ def test_the_review_and_an_approval_over_http(tmp_path, store):
         ("unknown_commit", b), ("already_approved", b), ("unknown_commit", a), ("malformed", None),
         ("malformed", None), ("malformed", None)]
     assert all(body["by"] == f"device:{d}" and body["keyid"] == f"{d}.sig" and "signature" in body for body in refused)
+
+def test_a_phone_approval_holds_the_store_paths_while_its_own_check_runs(tmp_path, store):
+    # While the handler awaits the launcher's run for the new copy, other requests run; the earlier copy's clean
+    # reading must not let their writes through the new one (Task 18 review, I-3).
+    ctx, a, b = app_ctx(tmp_path, store)
+    d = enrol(ctx)
+    approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
+    assert run(ctx.copy.check_stores(NOW)) == [] and ctx.switches.paused() == []  # a's reading: clear
+    met = []
+    def a_write_meanwhile(commit):
+        for path in ("router", "discussion"):
+            with pytest.raises(GatewayError) as e:
+                ctx.switches.check_writes(NOW, path)
+            met.append((commit, path, e.value.code))
+    (tmp_path / "b").mkdir()
+    calls = []
+    ctx.copy = CopyGuard(ctx.db, ctx.cfg, ctx.switches,
+                         run=schema_launcher({b: copy_schema(tmp_path / "b")}, calls, during=a_write_meanwhile))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", "/v1/router/approve", keyid=d + ".sig", scalar=1, created=NOW,
+                             body=json.dumps({"commit": b}).encode())
+            return r.status
+    assert run(go()) == 200 and calls == [b]
+    assert met == [(b, "router", "router_drift"), (b, "discussion", "router_drift")]
+    assert ctx.switches.paused() == []  # released by b's own reading, once it came
 
 def test_approve_router_at_the_terminal(tmp_path, store, monkeypatch, capsys):
     db, cfg, a, b = setup(tmp_path, store)

@@ -16,17 +16,25 @@ only HEAD or a commit the review lists, or at the terminal (`agent-inbox approve
 
 Writes stop only on drift (`CopyGuard`), the path's pause kept in `meta.paused_paths` by `Switches` with C10.1's one
 cause: all three paths while no copy is approved, since the first approval is John's at a terminal (§16.0);
-`router` and `discussion` while the copy's files do not match their hashes; and the path of each store, while the
-live store lacks a table or a column that the copy's own `connect()` makes, or declares one with another type. Extra
-tables and columns in a live store are not drift. Each pause and each resumption is recorded in the audit as
-`router-drift`, with the path and `paused` or `resumed`, in the transaction that makes it (§12.9; the coordinator's
-ruling on Task 11)."""
+`router` and `discussion` while the copy's files do not match their hashes, or its `director/` holds anything beside
+them (`verify`); and the path of each store, while the live store lacks a table or a column that the copy's own
+`connect()` makes, or declares one with another type, and until the store has been read against the copy at all.
+Extra tables and columns in a live store are not drift. Each reading of a store is kept in `meta.router_copy_stores`
+with the commit it was read against, and a reading of another commit is no reading:
+
+    {"router": {"commit": "<40 hex>", "drift": ["<table>" | "<table>.<column>", ...]}, "discussion": {...}}
+
+So an approval holds both store paths, in its own transaction, until the guard has read the stores against the new
+copy; only a store whose last reading is already of the copy's commit, as after a refresh of the approved commit,
+follows that reading at once. Each pause and each resumption is recorded in the audit as `router-drift`, with the path
+and `paused` or `resumed`, in the transaction that makes it (§12.9; the coordinator's ruling on Task 11)."""
 import asyncio
 import hashlib
 import json
 import os
 import shutil
 import sqlite3
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -55,7 +63,7 @@ SCHEMA_TIMEOUT_S = 30  # the launcher's `schema`, which makes two scratch stores
 # The store each write path writes through the copy (C8.7): C10.1's name of the path is the launcher's `schema` key.
 STORES = {"router": "discord-qna.sqlite3", "discussion": "direct-threads.sqlite3"}
 COPY_KEY = "router_copy"  # meta: the approved copy
-STORES_KEY = "router_copy_stores"  # meta: each store's drift from the copy at the guard's last reading of it
+STORES_KEY = "router_copy_stores"  # meta: each store's last reading, with the commit it was read against
 NO_COPY = {"commit": None, "approved_at": None, "commits_since": 0, "files_changed": 0, "drift": False}  # CC-3
 
 
@@ -97,15 +105,35 @@ def vendor(conductor_dir: Path, commit: str, dest_root: Path) -> CopyInfo:
 
 
 def verify(info: CopyInfo) -> bool:
-    """Whether each of the copy's six files, as it now is on disk, has the SHA-256 recorded for it. A file that is
-    missing or cannot be read has not."""
+    """Whether the copy's `director/` is a directory, not a link to one, that holds the six files and nothing else,
+    each a regular file with the SHA-256 recorded for it. The launcher puts `director/` first on `sys.path`, where
+    CPython imports a package directory, an extension module or a cached `.pyc` in place of the source hashed here,
+    and a module planted there in place of a standard one; so an entry added beside the six is drift, as an edit is.
+    A file that is missing or cannot be read has not its hash, nor has a link, a directory or a FIFO in its place."""
     if set(info.sha256) != set(COPY_FILES):
         return False
+    director = info.dir / "director"
     try:
-        return all(hashlib.sha256((info.dir / "director" / name).read_bytes()).hexdigest() == info.sha256[name]
-                   for name in COPY_FILES)
+        if not stat.S_ISDIR(os.lstat(director).st_mode) or sorted(os.listdir(director)) != sorted(COPY_FILES):
+            return False
+        return all(_regular_sha256(director / name) == info.sha256[name] for name in COPY_FILES)
     except OSError:
         return False
+
+
+def _regular_sha256(path: Path) -> str | None:
+    """The SHA-256 of `path` when it is a regular file, None when it is anything else. It is opened without following
+    a link (an OSError) and without waiting for a FIFO's writer, then checked on the open file itself."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        digest = hashlib.sha256()
+        while chunk := os.read(fd, 1 << 16):
+            digest.update(chunk)
+        return digest.hexdigest()
+    finally:
+        os.close(fd)
 
 
 def current(db: sqlite3.Connection, cfg: Config) -> CopyInfo | None:
@@ -141,16 +169,17 @@ def resolve_commit(conductor_dir: Path, rev: str) -> str | None:
 def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = None) -> dict:
     """C3.2's `GET /v1/router` body: the approved copy; the conductor's HEAD; the commits since the copy that change
     any of the six files, newest first; each file's SHA-256 in the copy and at HEAD, with its diff, capped at
-    DIFF_CAP; and the drift, of the files by `verify` and of the stores by the guard's last reading of them. The
+    DIFF_CAP; and the drift, of the files by `verify` and of the stores by the guard's last reading of them against
+    this copy (a store not read against it yet shows none, though its path is held until it is). The
     commits' subjects and the diffs are the sanitizer's output, since sessions write them (C0.4). Before the first
     approval nothing can be compared: `approved` is null and both lists are empty. With `upto`, a commit's full id,
     the lists and hashes run to that commit instead of HEAD, as `agent-inbox approve-router` shows them."""
     if upto is not None and not ids.COMMIT.fullmatch(upto):
         raise ValueError(f"upto is a commit's full id, not {upto!r}")
     record, head = _record(db), _head(cfg.conductor_dir)
-    stores = any(_stores_drift(db).values())
     if record is None:
-        return {"approved": None, "head": head, "commits": [], "files": [], "drift": {"files": False, "stores": stores}}
+        return {"approved": None, "head": head, "commits": [], "files": [], "drift": {"files": False, "stores": False}}
+    stores = any(_readings(db, record["commit"]).values())  # a store not read against this copy shows no drift yet
     since, target = record["commit"], head if upto is None else upto
     hashes = _hashes(cfg.conductor_dir, target)
     files = []
@@ -169,7 +198,10 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
     return C3.5's `{"commit", "approved_at", "audit_seq"}`. The copy is taken by `vendor`, then the audit record and
     `meta.router_copy` are written in one transaction. The record, `router-approve`, holds the commit, `by`, the six
     files' SHA-256 and the verdict `accepted`, and keeps `request_sig`, the signature of a device's request
-    (`audit_body`); a refusal writes nothing here.
+    (`audit_body`); a refusal writes nothing here. The same transaction settles the write paths for the new copy, as
+    the guard does (`_settle`): a store not yet read against the commit holds its path from this moment until the
+    guard's reading of it, and a path that the commit's own last readings leave clear, or the first copy's
+    `conductor`, goes on at once.
 
     Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, a
     commit that is neither the conductor's HEAD nor one of the commits since the copy that `router_status` lists,
@@ -195,6 +227,7 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
                                              sha256=info.sha256, verdict="accepted"), now)
         meta_set(db, COPY_KEY, _json({"commit": commit, "sha256": info.sha256, "approved_at": ts(now),
                                       "approved_by": by, "audit_seq": seq}))
+        _settle(db, Switches(db, cfg), info, verify(info), now)
     return {"commit": commit, "approved_at": ts(now), "audit_seq": seq}
 
 
@@ -204,8 +237,8 @@ class CopyGuard:
     `check_files` runs before each write through the copy, and `check_stores` at the stores' cadence and at startup.
     Each settles the three write paths by everything known at that moment (see the module's docstring): a path that
     drift holds is paused, and one that nothing holds any more is resumed, whichever check found the drift. The
-    copy's schema is taken once for each copy, and the counts that `status` reports are kept until HEAD or the copy
-    moves."""
+    copy's schema is taken once for each commit, only by running a copy whose files match, before the run and after
+    it, and the counts that `status` reports are kept until HEAD or the copy moves."""
 
     def __init__(self, db: sqlite3.Connection, cfg: Config, switches: Switches, run=run_json) -> None:
         self.db, self.cfg, self.switches, self.run = db, cfg, switches, run
@@ -217,38 +250,45 @@ class CopyGuard:
         the paths are settled, so that a mismatch pauses `router` and `discussion`, and no copy all three paths."""
         info = current(self.db, self.cfg)
         intact = info is not None and verify(info)
-        self._settle(info, intact, now)
+        _settle(self.db, self.switches, info, intact, now)
         return intact
 
     async def check_stores(self, now: float) -> list[str]:
         """Compare the copy's schema, from the launcher's `schema` (C8.7), with each live store's `table_columns`, then
         settle the paths: a store that drifted holds its path, `router` or `discussion`, and one found clear holds it
-        no more. A store that is locked or unreadable, or a copy whose schema the launcher does not give, is no
-        reading, and the last reading of it stands; a store not made yet has none of the copy's tables. The commits
+        no more. The launcher runs the copy's own code, so a copy whose files do not match (`verify`) is never run,
+        and its stores are not read: the mismatch holds both paths already. A store that is locked or unreadable, or
+        a copy whose schema the launcher does not give, is no reading, and the last reading of the store against this
+        copy stands; with none, its path stays held. A store not made yet has none of the copy's tables. The commits
         and files changed since the copy are counted here too, off the event loop, for `status`. Returns each
-        store's drift as it then stands, the router store's first, as `schema_drift` names it."""
+        store's drift from this copy as it then stands, the router store's first, as `schema_drift` names it; a store
+        not read against it adds nothing."""
         info = current(self.db, self.cfg)
         if info is not None:
-            found = await self._read_stores(info)
+            found = await self._read_stores(info) if verify(info) else {}
             await self._count(info)
-            recorded = _stores_drift(self.db)
-            if current(self.db, self.cfg) == info and {**recorded, **found} != recorded:  # not approved meanwhile
+            stored = _stored_readings(self.db)
+            readings = {**stored, **{path: {"commit": info.commit, "drift": drift} for path, drift in found.items()}}
+            if current(self.db, self.cfg) == info and readings != stored:  # not approved meanwhile
                 with txn(self.db):
-                    meta_set(self.db, STORES_KEY, _json({**recorded, **found}))
+                    meta_set(self.db, STORES_KEY, _json(readings))
             info = current(self.db, self.cfg)
-        self._settle(info, info is not None and verify(info), now)
-        drift = _stores_drift(self.db)
-        return [*drift["router"], *drift["discussion"]]
+        _settle(self.db, self.switches, info, info is not None and verify(info), now)
+        if info is None:
+            return []
+        drift = _readings(self.db, info.commit)
+        return [*(drift["router"] or []), *(drift["discussion"] or [])]
 
     def status(self) -> dict:
         """C10.1's `router_copy`: the approved commit and when it was approved, the commits and files changed since
         it as `check_stores` last counted them (0 until it has, for this copy), and whether the copy has drifted, in
-        its files or in either store. Before the first approval every key is there, null or zero (CC-3)."""
+        its files or in either store as last read against it. Before the first approval every key is there, null or
+        zero (CC-3)."""
         record = _record(self.db)
         if record is None:
             return dict(NO_COPY)
         counts = self._counts if self._counts is not None and self._counts["commit"] == record["commit"] else {}
-        drifted = not verify(_info(record, self.cfg)) or any(_stores_drift(self.db).values())
+        drifted = not verify(_info(record, self.cfg)) or any(_readings(self.db, record["commit"]).values())
         return {"commit": record["commit"], "approved_at": record["approved_at"],
                 "commits_since": counts.get("commits_since", 0), "files_changed": counts.get("files_changed", 0),
                 "drift": drifted}
@@ -272,13 +312,18 @@ class CopyGuard:
 
     async def _copy_schema(self, info: CopyInfo) -> dict | None:
         """Both stores' tables and columns as the copy's own `connect()` makes them, by the launcher's `schema`, once
-        for each copy; None when the launcher gives none of C8.7's shape."""
+        for each commit; None when the launcher gives none of C8.7's shape, or when the copy's files no longer match
+        once it has run, since then what ran may not be the approved commit's code. The caller runs it only on a copy
+        that matched before, so a schema kept for a commit is one that the commit's own files gave."""
         if self._schema is not None and self._schema[0] == info.commit:
             return self._schema[1]
         result = await call_launcher(self.cfg, info.dir, "schema", None, SCHEMA_TIMEOUT_S, run=self.run)
         schema = _schema_of(result.data)
         if schema is None:
             log_event("routercopy.schema_unavailable", code=result.code, timed_out=result.timed_out)
+            return None
+        if not verify(info):
+            log_event("routercopy.schema_unverified")
             return None
         self._schema = (info.commit, schema)
         return schema
@@ -298,26 +343,28 @@ class CopyGuard:
         self._counts = {"commit": info.commit, "head": head, "commits_since": len(commits),
                         "files_changed": sum(hashes[name] != info.sha256[name] for name in COPY_FILES)}
 
-    def _settle(self, info: CopyInfo | None, intact: bool, now: float) -> None:
-        """Pause each path that drift holds and resume each it no longer holds, each change and its `router-drift`
-        record in one transaction. No copy holds all three paths; files that do not match hold `router` and
-        `discussion`; and the last reading of each store holds that store's path while it found drift."""
-        if info is None:
-            held = set(PATHS)
-        else:
-            drift = _stores_drift(self.db)
-            held = {path for path in STORES if not intact or drift[path]}
-        paused = {entry["path"] for entry in self.switches.paused()}
-        for path in PATHS:
-            if (path in held) == (path in paused):
-                continue
-            with txn(self.db):
-                if path in held:
-                    self.switches.pause_path(path, PAUSE_CAUSE, now)
-                else:
-                    self.switches.resume_path(path)
-                append_audit(self.db, audit_body("router-drift", now, path=path,
-                                                 change="paused" if path in held else "resumed"), now)
+
+def _settle(db: sqlite3.Connection, switches: Switches, info: CopyInfo | None, intact: bool, now: float) -> None:
+    """Pause each path that drift holds and resume each it no longer holds, each change and its `router-drift` record
+    in one transaction (joining the caller's, when one is open). No copy holds all three paths; files that do not
+    match (`intact` false) hold `router` and `discussion`; and each store holds its path while its last reading
+    against this copy found drift, or while it has none."""
+    if info is None:
+        held = set(PATHS)
+    else:
+        readings = _readings(db, info.commit)
+        held = {path for path in STORES if not intact or readings[path] is None or readings[path]}
+    paused = {entry["path"] for entry in switches.paused()}
+    for path in PATHS:
+        if (path in held) == (path in paused):
+            continue
+        with txn(db):
+            if path in held:
+                switches.pause_path(path, PAUSE_CAUSE, now)
+            else:
+                switches.resume_path(path)
+            append_audit(db, audit_body("router-drift", now, path=path,
+                                        change="paused" if path in held else "resumed"), now)
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -409,10 +456,22 @@ def _info(record: dict, cfg: Config) -> CopyInfo:
     return CopyInfo(record["commit"], cfg.router_copy_dir / record["commit"], dict(record["sha256"]))
 
 
-def _stores_drift(db: sqlite3.Connection) -> dict[str, list[str]]:
-    """Each store's drift at the guard's last reading of it, an empty list before any."""
+def _stored_readings(db: sqlite3.Connection) -> dict:
+    """`meta.router_copy_stores` as it is kept: each store's last reading, with the commit it was read against."""
     value = meta_get(db, STORES_KEY)
-    return {**{path: [] for path in STORES}, **({} if value is None else json.loads(value))}
+    return {} if value is None else json.loads(value)
+
+
+def _readings(db: sqlite3.Connection, commit: str) -> dict[str, list[str] | None]:
+    """Each store's drift at its last reading against the copy of `commit`, by its path; None for a store with no
+    reading of that commit, whether never read or last read against another."""
+    stored = _stored_readings(db)
+    readings = {}
+    for path in STORES:
+        reading = stored.get(path)
+        ours = isinstance(reading, dict) and reading.get("commit") == commit and isinstance(reading.get("drift"), list)
+        readings[path] = reading["drift"] if ours else None
+    return readings
 
 
 def _private_dir(path: Path) -> None:

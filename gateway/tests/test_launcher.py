@@ -215,6 +215,20 @@ def test_code_goes_first_on_sys_path(tmp_path):
     assert out.returncode == 0 and json.loads(out.stdout).get("root") == str(code)
 
 
+def test_the_launcher_writes_no_bytecode_into_the_copy(tmp_path):
+    # routercopy.verify holds only while the copy's director/ holds its files and nothing else, since CPython imports a
+    # cached .pyc there in place of the source it verified; -I does not stop the cache (Task 18 review, I-2). Each
+    # subcommand imports the copy's modules, and R1 imports some only when it runs, as `thread_transcript` here.
+    stubs = {**R_STUBS, "thread_transcript.py": "X = 1\n",
+             "discord_qna.py": R_STUBS["discord_qna.py"].replace("def main():\n",
+                                                                 "def main():\n    import thread_transcript\n")}
+    code, data = code_and_data(tmp_path, stubs)
+    for sub, payload in (("router", {"principal": "app"}), ("discussion-submit", {}),
+                         ("transcript", {"identity": {"tool": "codex"}, "request": {"op": "question"}})):
+        assert launcher(code, data, sub, payload).returncode == 0
+    assert sorted(path.name for path in code.iterdir()) == sorted(stubs)
+
+
 def test_transcript_holds_only_on_a_value_error_with_its_first_300_characters(tmp_path):
     code, data = code_and_data(tmp_path, R_STUBS)
     identity = {"session": "s", "tool": "codex"}

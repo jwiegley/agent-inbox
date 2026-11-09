@@ -4,8 +4,9 @@ key (answer 5), of the conductor's HEAD or a commit the review lists, and of no 
 
 The record of an approval keeps the request's signature and names its verdict, `accepted`; the record of a refusal by
 the handler names `refused` and the refusal's code under the same op, as the roster calls' do (`api.roster`), and
-`audit.approvals` leaves it out. Once a copy is approved, the guard checks it at once, so that the writes paused for
-the drift it mends go on again without waiting for the guard's next round."""
+`audit.approvals` leaves it out. An approval holds both store paths until the stores have been read against the new
+copy (`routercopy.approve`), so the guard checks it at once: the writes it holds, and those paused for the drift it
+mends, go on again without waiting for the guard's next round."""
 from aiohttp import web
 
 from agent_inbox import ids
