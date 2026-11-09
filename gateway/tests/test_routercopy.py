@@ -84,7 +84,7 @@ from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.readers.routerstore import RouterUnavailable, table_columns
 from agent_inbox.readers.run import RunResult
 from agent_inbox.routercopy import DIFF_CAP, CopyGuard, CopyInfo, current
-from agent_inbox.store import meta_get, meta_set
+from agent_inbox.store import meta_get, meta_set, open_store
 from tests.helpers import (DISCUSSION_DDL, ROUTER_DDL, b64url, client_for, fake_runner, make_discussion_db,
                            make_router_db, point_of, run, signed)
 
@@ -523,6 +523,56 @@ def test_a_reading_holds_only_for_the_copy_it_was_read_against(tmp_path, store):
         ("router", "paused"), ("discussion", "paused"), ("router", "resumed"), ("router", "paused"),
         ("router", "resumed")]
     assert [body["at"] for body in records(db, "router-drift")][-1] == ts(T0 + 7)  # in the approval's transaction
+
+def test_a_settle_leaves_alone_a_copy_approved_since_its_reads(tmp_path, store, monkeypatch):
+    # Task 18 re-review, N1 (the coordinator's ruling): John approves b at the terminal, another process with its own
+    # connection to the store, between the gateway's reads of the copy and its settle. The settle reads the copy again
+    # in its own transaction and, finding b where its caller read a, changes nothing: b's hold stands.
+    db, cfg, a, b = setup(tmp_path, store)
+    live_stores(cfg, r2=True)
+    with closing(open_store(cfg.store_path)) as terminal:
+        approve(terminal, cfg, a, "terminal", T0, listed_only=False)
+        copy, switches = guard(db, cfg, copy_schema(tmp_path))
+        assert run(copy.check_stores(T0 + 1)) == [] and switches.paused() == []  # a's clean reading
+        real_verify = routercopy.verify
+        def verify_then_approve_b(info):  # the gateway has read a; John approves b before its settle
+            if info.commit == a and current(terminal, cfg).commit == a:
+                approve(terminal, cfg, b, "terminal", T0 + 2, listed_only=False)
+            return real_verify(info)
+        monkeypatch.setattr(routercopy, "verify", verify_then_approve_b)
+        assert copy.check_files(T0 + 3) is True and current(db, cfg).commit == b  # a's files, as the gateway read them
+    assert paused(switches) == ["router", "discussion"]
+    assert drift_records(db) == [("router", "paused"), ("discussion", "paused"),  # a's approval
+                                 ("router", "resumed"), ("discussion", "resumed"),  # a's clean reading
+                                 ("router", "paused"), ("discussion", "paused")]  # b's approval, and nothing since
+
+def test_an_approval_cannot_come_between_a_settles_snapshot_and_its_changes(tmp_path, store):
+    # The reviewer's own interleaving (Task 18 re-review, N1): the terminal's approval of b just after the gateway has
+    # taken its snapshot of the pauses. The settle takes the snapshot inside its BEGIN IMMEDIATE, so the approval waits
+    # for the settle to commit (here, with no busy timeout, it is refused as locked), and then holds b's paths itself.
+    db, cfg, a, b = setup(tmp_path, store)
+    live_stores(cfg, r2=True)
+    attempts = []
+    with closing(open_store(cfg.store_path)) as terminal:
+        terminal.execute("PRAGMA busy_timeout=0")  # a write that would wait for the lock fails at once instead
+        approve(terminal, cfg, a, "terminal", T0, listed_only=False)
+        class Snapshot(Switches):
+            def paused(self):
+                taken = super().paused()
+                if not attempts:  # John approves b at the terminal, just after the gateway's snapshot
+                    try:
+                        approve(terminal, cfg, b, "terminal", T0 + 2, listed_only=False)
+                        attempts.append("approved")
+                    except sqlite3.OperationalError as error:
+                        attempts.append(str(error))
+                return taken
+        switches = Snapshot(db, cfg)
+        copy = CopyGuard(db, cfg, switches, run=fake_runner({"schema": copy_schema(tmp_path)}, []))
+        assert run(copy.check_stores(T0 + 1)) == [] and switches.paused() == []  # a's reading, settled whole
+        assert attempts == ["database is locked"] and current(db, cfg).commit == a
+        approve(terminal, cfg, b, "terminal", T0 + 3, listed_only=False)  # once the settle has committed
+    assert paused(switches) == ["router", "discussion"]
+    assert drift_records(db)[-2:] == [("router", "paused"), ("discussion", "paused")]
 
 def test_status_counts_what_changed_since_the_copy(tmp_path, store):
     db, cfg, a, b = setup(tmp_path, store)

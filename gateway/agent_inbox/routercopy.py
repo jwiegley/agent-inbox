@@ -345,20 +345,28 @@ class CopyGuard:
 
 
 def _settle(db: sqlite3.Connection, switches: Switches, info: CopyInfo | None, intact: bool, now: float) -> None:
-    """Pause each path that drift holds and resume each it no longer holds, each change and its `router-drift` record
-    in one transaction (joining the caller's, when one is open). No copy holds all three paths; files that do not
-    match (`intact` false) hold `router` and `discussion`; and each store holds its path while its last reading
-    against this copy found drift, or while it has none."""
-    if info is None:
-        held = set(PATHS)
-    else:
-        readings = _readings(db, info.commit)
-        held = {path for path in STORES if not intact or readings[path] is None or readings[path]}
-    paused = {entry["path"] for entry in switches.paused()}
-    for path in PATHS:
-        if (path in held) == (path in paused):
-            continue
-        with txn(db):
+    """Pause each path that drift holds and resume each it no longer holds, each change with its `router-drift` record.
+    No copy holds all three paths; files that do not match (`intact` false) hold `router` and `discussion`; and each
+    store holds its path while its last reading against this copy found drift, or while it has none.
+
+    It all happens in one transaction, `BEGIN IMMEDIATE` (joining the caller's, when one is open): the approved copy
+    read again, the snapshot of the pauses and of the readings, and every change. `info` is the copy as the caller read
+    it, None for none; when the copy approved now is another, John approved it since, in this process or another (the
+    terminal's), and that approval settled the paths for it in its own transaction, so nothing is changed here (the
+    coordinator's ruling on Task 18, N1)."""
+    with txn(db):
+        record = _record(db)
+        if (None if record is None else record["commit"]) != (None if info is None else info.commit):
+            return
+        if info is None:
+            held = set(PATHS)
+        else:
+            readings = _readings(db, info.commit)
+            held = {path for path in STORES if not intact or readings[path] is None or readings[path]}
+        paused = {entry["path"] for entry in switches.paused()}
+        for path in PATHS:
+            if (path in held) == (path in paused):
+                continue
             if path in held:
                 switches.pause_path(path, PAUSE_CAUSE, now)
             else:
