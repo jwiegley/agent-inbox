@@ -27,11 +27,11 @@ import zlib
 from datetime import UTC, datetime, time, timedelta
 
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.executors.router import settle_from_row
+from agent_inbox.executors.router import row_winner, settle_from_row
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
-from agent_inbox.readers.routerstore import RouterRow, winner_of
+from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import PassResult, host_of, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles
 from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt
@@ -139,7 +139,9 @@ class Withdrawal:
         arguments, the receipt of the item's own answer or None), or None for nothing yet.
 
         A row `resolved_elsewhere` was superseded when a newer row shares its location, ended its session when the
-        catalog lists the session's host and not the session, or lists it stopped, and is gone otherwise. A Discord
+        catalog lists the session's host and not the session, or lists it stopped, and is gone otherwise; when its
+        reply names the item's own answer, still `sending`, that answer is left uncertain (`settle_from_row`; the
+        coordinator's ruling on Task 30), never sending, and any other keeps its receipt. A Discord
         reply is `answered_on_discord` and a `policy:` one `policy`, whatever the status. An answer of the app's is
         read as the router executor reads its row (`executors.router.settle_from_row`): `answered` once `recorded`, as
         the executor itself normally settles it first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while
@@ -152,11 +154,16 @@ class Withdrawal:
         unknown winner, and so is a row with no reply, whose listeners are told of no winner (F-7; the coordinator's
         ruling on Task 26). An item never goes back: an uncertain one stays so while its row waits, since
         `awaiting_confirmation` begins only before any outcome."""
-        winner = _router_winner(row, snap.now)
+        winner = row_winner(row.reply, row.choice, snap.now)
         if row.status == "resolved_elsewhere":
             code = ("superseded" if _newer_at(row, snap.router_rows) else
                     "session_ended" if _session_ended(row, snap) else "question_gone")
-            return "resolved_elsewhere", code, winner, 0, {}, None
+            receipt = None
+            if (item["state"] == "sending" and winner is not None
+                    and holds_answer(item, winner.get("device_id"), winner.get("answer_id"))):
+                settled = settle_from_row(row, snap.now, None, launcher_dead=False)
+                receipt = None if settled is None else line_receipt(settled[0], None, snap.now, self.ctx.cfg.tz)
+            return "resolved_elsewhere", code, winner, 0, {}, receipt
         named = winner or {"by": "unknown", "device_id": None, "via": None, "choice": _choice(row), "at": ts(snap.now)}
         receipt = None
         if named["by"] == "discord":
@@ -175,7 +182,7 @@ class Withdrawal:
             if row.status == "submitting" and item["state"] == "sending":
                 entered = _written_at(self.ctx.db, item)
                 called_at = first if entered is None else entered
-            settled = settle_from_row(row, snap.now, called_at)
+            settled = settle_from_row(row, snap.now, called_at, launcher_dead=False)  # rule 1 reads no row still open
             if settled is None:  # submitting, within 90 s; or a status outside C8.1's seven, which says nothing
                 return None
             receipt_state, state = settled
@@ -447,15 +454,6 @@ class Withdrawal:
 def _choice(row: RouterRow) -> str | None:
     """The option the router keyed for `row`, as an option key (C1.2); None when it keyed none."""
     return None if row.choice is None else str(row.choice)
-
-
-def _router_winner(row: RouterRow, now: float) -> dict | None:
-    """C3.1's winner as the router's row names it (C8.1): `winner_of`'s reading of its reply, with `device_id` and `via`
-    None where that gives none, the keyed option as `choice` and `now` as `at`; None for a row with no reply."""
-    named = winner_of(row.reply)
-    if named is None:
-        return None
-    return {"by": None, "device_id": None, "via": None, **named, "choice": _choice(row), "at": ts(now)}
 
 
 def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[int, dict]:

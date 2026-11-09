@@ -185,9 +185,12 @@ def test_another_answers_row_moves_the_item_and_leaves_its_own_answers_receipt(t
     ("recorded", "app:7C1E2B9A40D3:screen:" + ANSWER_ID, None, T0, None),  # not C8.2's message: no one's answer
     ("publishing", None, None, T0, None),
     ("resolved_elsewhere", None, None, T0, None),
+    ("resolved_elsewhere", APP, None, T0, ("uncertain", None)),  # claimed, then gone: the item follows the row
 ])
 def test_settle_from_row_is_c8_2s_last_row(status, reply, called_at, now, expected):
-    assert settle_from_row(RouterRow(**router_row(status=status, reply=reply)), now, called_at) == expected
+    # The executor's settle, its launcher reaped (the coordinator's ruling on Task 30, applied in Task 30c).
+    row = RouterRow(**router_row(status=status, reply=reply))
+    assert settle_from_row(row, now, called_at, launcher_dead=True) == expected
 
 # The executor: what reaches R1.
 
@@ -462,7 +465,8 @@ def test_an_error_after_the_calls_90_s_with_the_row_claimed_is_uncertain(tmp_pat
     (router_row(status="submitting", reply=OTHER), "refused", "not_pending", "sending"),
     (router_row(status="recorded", reply="1435990000000000000", choice=2), "refused", "not_pending", "sending"),
     (router_row(status="publishing"), "refused", "not_sent", "refused"),  # never claimed, still open
-    (router_row(status="resolved_elsewhere"), "refused", "not_sent", "sending"),  # gone with no answer: it follows
+    # gone with no answer: changed, as R1 refuses it, the item following the row (the ruling on Task 30, N3)
+    (router_row(status="resolved_elsewhere"), "refused", "changed", "sending"),
     (router_row(status="awaiting_confirmation", reply=APP), "awaiting_confirmation", None, "awaiting_confirmation"),
     (router_row(status="unconfirmed", reply=APP), "unconfirmed", None, "uncertain"),
 ])
@@ -480,26 +484,32 @@ def test_a_timed_out_call_follows_what_the_row_says(tmp_path, row, receipt, code
 @pytest.mark.parametrize("result", [TIMED_OUT, EXITED, r1("error", "routing_failed"), {"handled": True}])
 def test_a_call_that_tells_nothing_is_refused_as_already_answered_when_another_answer_holds_the_row(tmp_path, result):
     # C11.2 keeps `not_sent` for an error or timeout settled to `pending`; a reply by another surface is R1's own
-    # refusal, `not_pending`, with C11.2's line, on the item's answer and its row of `answers` (the carried ruling).
+    # refusal, `not_pending`, with the winner's line of C11.1, on the item's answer and its row of `answers` (the
+    # carried ruling, and the coordinator's ruling on Task 30).
     ctx = make_ctx(tmp_path); answered(ctx); calls = []
     ctx.run = recording([result], calls)
     discord = router_row(status="recorded", reply="1435990000000000000", choice=2)
     ctx.read_row = lambda qid: RouterRow(**discord)
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
-    taken = {"state": "refused", "code": "not_pending", "text": "Already answered in the pane", "at": ts(T0)}
+    taken = {"state": "refused", "code": "not_pending", "text": "Already answered on Discord: 2.", "at": ts(T0)}
     assert (got, get_item(ctx.db, ITEM)["answer"]["receipt"], answers_row(ctx), len(calls)) == (taken, taken, taken, 1)
     assert get_item(ctx.db, ITEM)["state"] == "sending"  # the item follows the row: the engine's rule 1 reads it
     run(engine_over(ctx, [discord], T0 + 5).tick())
     item = get_item(ctx.db, ITEM)
     assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("answered_on_discord", taken, taken)
 
-def test_an_answer_taken_by_another_after_a_call_that_told_nothing_counts_as_a_refusal(tmp_path):
+@pytest.mark.parametrize("row,code", [(router_row(status="recorded", reply=OTHER, choice=2), "not_pending"),
+                                      (router_row(status="resolved_elsewhere"), "changed")])
+@pytest.mark.parametrize("result", [TIMED_OUT, EXITED, r1("error", "routing_failed"), {"handled": True}])
+def test_the_gateways_own_settle_after_a_call_that_told_nothing_counts_for_nothing(tmp_path, row, code, result):
+    # §13.9 counts the router's refusals, R1's own, and not the gateway's reading of the row after a call that told
+    # nothing (the coordinator's ruling on Task 30, N2).
     ctx = make_ctx(tmp_path); item = d1(ctx)
-    ctx.run = recording([r1("refused", "changed"), r1("refused", "label_mismatch"), TIMED_OUT], [])
-    ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply=OTHER, choice=2))
-    for _ in range(3):
-        run(send_router_answer(ctx, item, ANSWER))
-    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is True  # §13.9: the third in 600 s
+    ctx.run = recording([r1("refused", "changed"), r1("refused", "label_mismatch"), result], [])
+    ctx.read_row = lambda qid: RouterRow(**row)
+    codes = [run(send_router_answer(ctx, item, ANSWER))["code"] for _ in range(3)]
+    assert codes == ["changed", "label_mismatch", code]
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
 
 def test_a_row_taken_during_the_publishing_wait_is_not_sent_and_counts_for_nothing(tmp_path):
     ctx = make_ctx(tmp_path); item = d1(ctx)
@@ -654,3 +664,107 @@ def test_a_context_freed_in_another_thread_has_its_store_closed_in_the_thread_th
     make_ctx(tmp_path / "b")
     with pytest.raises(sqlite3.ProgrammingError):
         db.execute("SELECT 1")
+
+
+# The coordinator's rulings on Task 30 (applied in Task 30c): a row still pending is refused only when the launcher is
+# known dead; a row the item's own answer claimed that then went elsewhere leaves the answer uncertain; a row gone on
+# with no reply after a call that told nothing is `changed`; `claimed` and `not_pending` carry the winner's line; and
+# OUTCOMES maps only the replies it settles.
+
+from agent_inbox.executors.router import OUTCOMES
+from tests.helpers import enrol
+
+@pytest.mark.parametrize("dead,expected", [(True, ("refused", "refused")), (False, ("uncertain", "uncertain"))])
+def test_a_row_still_pending_was_refused_only_when_its_launcher_is_known_dead(dead, expected):
+    # The executor's own call is killed and reaped at its timeout, so R1 in it can claim the row no more; at a startup
+    # (Task 38) a dead gateway's launcher may outlive it, and the answer is uncertain until the row changes.
+    assert settle_from_row(RouterRow(**router_row(status="pending")), T0, None, launcher_dead=dead) == expected
+
+@pytest.mark.parametrize("result", [TIMED_OUT, EXITED, r1("error", "routing_failed"), {"handled": True}])
+def test_a_row_the_items_own_answer_claimed_that_went_elsewhere_leaves_the_answer_uncertain(tmp_path, result):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    gone = router_row(status="resolved_elsewhere", reply=APP)
+    ctx.run = recording([result], [])
+    ctx.read_row = lambda qid: RouterRow(**gone)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(T0)}
+    assert (got, get_item(ctx.db, ITEM)["answer"]["receipt"], answers_row(ctx)) == (uncertain,) * 3
+    assert get_item(ctx.db, ITEM)["state"] == "sending"  # the item follows the row: the engine's rule 1 reads it
+    run(engine_over(ctx, [gone], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"]["state"], answers_row(ctx)["state"]) == (
+        "resolved_elsewhere", "question_gone", "uncertain", "uncertain")
+
+def test_rule_1_leaves_a_sending_answer_uncertain_when_the_row_it_claimed_went_elsewhere(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    run(engine_over(ctx, [router_row(status="resolved_elsewhere", reply=APP)], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(T0 + 5)}
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("resolved_elsewhere", uncertain, uncertain)
+
+@pytest.mark.parametrize("row", [router_row(status="resolved_elsewhere", reply=OTHER),  # another's: its own receipt
+                                 router_row(status="resolved_elsewhere")])
+def test_rule_1_leaves_the_receipt_of_an_answer_that_did_not_claim_the_row_that_went_elsewhere(tmp_path, row):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    run(engine_over(ctx, [row], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("resolved_elsewhere", SENDING, SENDING)
+
+def test_rule_1_leaves_a_settled_answers_receipt_when_the_row_it_claimed_went_elsewhere(tmp_path):
+    waiting = {**SENDING, "state": "awaiting_confirmation", "text": "Sent; the display has not caught up"}
+    ctx = make_ctx(tmp_path); answered(ctx, "awaiting_confirmation", waiting)
+    run(engine_over(ctx, [router_row(status="resolved_elsewhere", reply=APP)], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("resolved_elsewhere", waiting, waiting)
+
+@pytest.mark.parametrize("result", [TIMED_OUT, EXITED, r1("error", "routing_failed"), {"handled": True}])
+def test_a_row_gone_on_with_no_reply_after_a_call_that_told_nothing_is_refused_as_changed(tmp_path, result):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    gone = router_row(status="resolved_elsewhere")
+    ctx.run = recording([result], [])
+    ctx.read_row = lambda qid: RouterRow(**gone)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    changed = {"state": "refused", "code": "changed",
+               "text": "That question changed or was answered locally. No input sent.", "at": ts(T0)}
+    assert (got, get_item(ctx.db, ITEM)["answer"]["receipt"], answers_row(ctx)) == (changed,) * 3
+    assert get_item(ctx.db, ITEM)["state"] == "sending"  # the item follows the row
+    run(engine_over(ctx, [gone], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("resolved_elsewhere", changed, changed)
+
+@pytest.mark.parametrize("reason", ["claimed", "not_pending"])
+@pytest.mark.parametrize("winner,row,text", [
+    ("1435990000000000000", router_row(status="recorded", reply="1435990000000000000", choice=2),
+     "Already answered on Discord: 2."),
+    (OTHER, router_row(status="recorded", reply=OTHER, choice=2), "Already answered on another device: 2."),
+    ("policy:claude-command-approval:2b3b5c56de32",
+     router_row(status="recorded", reply="policy:claude-command-approval:2b3b5c56de32", choice=1),
+     "Approved by your standing policy."),
+    ("ghost", router_row(status="recorded", reply="ghost", choice=3), "Already answered in the pane (3)."),
+    ("1435990000000000000", None, "Already answered on Discord."),  # the row unread: R1's winner, its key unknown
+    (None, None, "Already answered in the pane"),  # no winner known: C11.2's own line
+])
+def test_a_claimed_or_not_pending_receipt_is_the_winners_line(tmp_path, reason, winner, row, text):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([r1("refused", reason, winner=winner)], [])
+    def read(qid):
+        if row is None:
+            raise RouterUnavailable("locked")
+        return RouterRow(**row)
+    ctx.read_row = read
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    taken = {"state": "refused", "code": reason, "text": text, "at": ts(T0)}
+    assert (got, get_item(ctx.db, ITEM)["answer"]["receipt"], answers_row(ctx)) == (taken,) * 3
+    assert get_item(ctx.db, ITEM)["state"] == "sending"  # the item follows the row
+
+def test_a_claimed_receipt_names_an_enrolled_winners_device(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    other = enrol(ctx, 4, 5)
+    reply = f"app:{other}:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+    ctx.run = recording([r1("refused", "claimed", winner=reply)], [])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="submitting", reply=reply, choice=2))
+    assert run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))["text"] == "Already answered on iPhone: 2."
+
+def test_outcomes_maps_only_the_replies_it_settles():
+    assert set(OUTCOMES) == {("recorded", None), ("awaiting_confirmation", None), ("unconfirmed", None),
+                             ("refused", "changed"), ("refused", "session_changed"), ("refused", "label_mismatch")}
