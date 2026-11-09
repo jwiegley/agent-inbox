@@ -96,8 +96,16 @@ public struct DeviceSummary: Equatable, Sendable {
 /// after the keys are discarded or writes after the wipe (ruling on Task 30's revocation, Task 30b).
 @MainActor @Observable
 public final class InboxApp {
-    /// Pairing while no pairing is stored or after a revocation; else the stream, or the item an Open link named.
-    public private(set) var route: Route = .stream
+    /// Pairing while no pairing is stored or after a revocation; else the stream, or the item an Open link named. Each time
+    /// it is set, `routeRequests` moves on.
+    public private(set) var route: Route = .stream {
+        didSet { routeRequests += 1 }
+    }
+    /// How many times the app has been sent somewhere, `route` set: by each link, and by a launch without a pairing, a
+    /// pairing hera took and a revocation. The window follows each one, though `route` already names where it points, as for
+    /// a link to the stream while John is in an item he opened from its row, or a second link to an item he went back from
+    /// (C7.1; review 1 of Task 32).
+    public private(set) var routeRequests = 0
     public let stream: StreamModel
     /// John's answers and other writes; set with `client`, once a pairing is stored.
     public private(set) var flow: AnswerFlow?

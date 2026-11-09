@@ -15,7 +15,8 @@ enum Destination: Hashable {
 
 /// The app's window: pairing while the app's route is pairing (§13.3), else the stream (§5) at the root of a navigation stack
 /// over `Destination`. A link the app follows to an item opens its screen, or its chat's, over the stream, and one to the
-/// stream goes back to it (C7.1).
+/// stream goes back to it (C7.1), each time one comes (`InboxApp.routeRequests`): also when the route already names it, as
+/// for a second link to an item John went back from, or the stream's while he is in an item he opened from its row.
 struct RootView: View {
     let app: InboxApp
     @State private var path: [Destination] = []
@@ -33,7 +34,7 @@ struct RootView: View {
                 }
             }
         }
-        .onChange(of: app.route) { _, route in follow(route) }
+        .onChange(of: app.routeRequests) { follow(app.route) }
     }
 
     /// Shows what `route` names: the stream alone, or the item or chat over it. Pairing is the window's other branch.

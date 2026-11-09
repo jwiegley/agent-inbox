@@ -726,6 +726,32 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(a.route == .pairing && f.requests.isEmpty && a.flow == nil && a.chatModel(for: item(8)) == nil)
     }
 
+    /// Each link is a request of its own, though it names where the route already points: a second link to an item, as after
+    /// John went back from it, and a link to the stream while he is in an item he opened from its row, leave `route` as it is
+    /// and move `routeRequests` on, so that the window follows each one (C7.1; review 1 of Task 32). An unknown tag opens the
+    /// stream, a request too. A link with no pairing to follow it moves nothing.
+    @Test func eachLinkIsARequestOfItsOwn() async throws {
+        let a = try await launched(platform(fake()))
+        await a.networkChanged()
+        let before = a.routeRequests
+        await a.open(URL(string: "agentinbox://item/2805c8d5d9dfcc11")!)
+        #expect(a.route == .item(poll) && a.routeRequests == before + 1)
+        await a.open(URL(string: "agentinbox://item/2805c8d5d9dfcc11")!)
+        #expect(a.route == .item(poll) && a.routeRequests == before + 2)
+        await a.open(URL(string: "agentinbox://stream")!)
+        await a.open(URL(string: "agentinbox://stream")!)
+        #expect(a.route == .stream && a.routeRequests == before + 4)
+        await a.open(URL(string: "agentinbox://item/ffffffffffffffff")!)
+        #expect(a.route == .stream && a.routeRequests == before + 5)
+
+        let unpaired = try await launched(platform(fake()), paired: false)
+        let waiting = unpaired.routeRequests
+        #expect(unpaired.route == .pairing && waiting > 0)
+        await unpaired.open(URL(string: "agentinbox://item/2805c8d5d9dfcc11")!)
+        await unpaired.open(URL(string: "agentinbox://stream")!)
+        #expect(unpaired.route == .pairing && unpaired.routeRequests == waiting)
+    }
+
     @Test func touchesReportPresenceAtMostEveryTenSecondsWhileInFront() async throws {
         let clock = TestClock(), f = fake { clock.now }
         let a = try await launched(platform(f, now: { clock.now }))
