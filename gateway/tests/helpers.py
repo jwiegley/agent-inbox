@@ -32,6 +32,7 @@ from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
 from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.transcripts import Transcripts
@@ -332,10 +333,20 @@ def router_store_of(cfg: Config, tmp_path: Path) -> Path:
     the conductor, or a development context's), else the place the fixture fleet's would be, which holds none. A
     production context without the fleet keeps the default `conductor_dir`, the live conductor's on hera, whose store
     no test may read."""
+    return _test_director(cfg, tmp_path) / STORES["router"]
+
+
+def discussion_store_of(cfg: Config, tmp_path: Path) -> Path:
+    """The discussion store that `make_ctx`'s `find_turn` reads (Task 33): beside `router_store_of`'s router store, by
+    the same rule, so that no test reads the live conductor's either."""
+    return _test_director(cfg, tmp_path) / STORES["discussion"]
+
+
+def _test_director(cfg: Config, tmp_path: Path) -> Path:
+    """The director directory whose stores a context under `tmp_path` reads: `launch.data_dir` while that lies under
+    `tmp_path`, else `tmp_path / "conductor" / "director"` (`router_store_of`)."""
     director = data_dir(cfg)
-    if not director.is_relative_to(tmp_path):
-        director = tmp_path / "conductor" / "director"
-    return director / STORES["router"]
+    return director if director.is_relative_to(tmp_path) else tmp_path / "conductor" / "director"
 
 
 def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
@@ -345,7 +356,8 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads a router store under
     `tmp_path`, never the live conductor's (`router_store_of`): the fixture fleet's under `with_fixture_fleet`, else one
     that is not there, so that a read fails closed (`missing`) on every host, and a test that leads the executor to
-    read a row gives `ctx.read_row` its own rows, or makes that store. The store is closed when the context is
+    read a row gives `ctx.read_row` its own rows, or makes that store. Task 33 adds `find_turn` likewise, which reads
+    the discussion store beside that router store (`discussion_store_of`). The store is closed when the context is
     collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
     test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
     `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
@@ -372,6 +384,7 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     approve_copy(ctx)
     ctx.copy = ApprovedCopy()
     ctx.read_row = functools.partial(read_row, router_store_of(cfg, tmp_path))
+    ctx.find_turn = functools.partial(find_turn, discussion_store_of(cfg, tmp_path))
     if with_fixture_fleet:
         ctx.catalog = fixture_catalog(cfg, ctx.clock)
         ctx.sources = fixture_sources(ctx)

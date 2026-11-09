@@ -1,0 +1,900 @@
+# gateway/tests/test_discussion_chat.py
+import json
+import pytest
+from agent_inbox.api.app import build_app
+from agent_inbox.executors.discussion import submit_payload
+from agent_inbox.model import blank_item
+from agent_inbox.readers.run import RunResult
+from agent_inbox.store import put_item, get_item, get_messages
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner
+
+NOW = 1794090010
+CHAT = "chat:c3d4e5f6-1794010000"
+DISC = "9a8b7c6d5e4f3a2b1c0d9e8f"
+
+def chat(ctx, route="discussion", tool="claude"):
+    item = blank_item(CHAT, "chat", "discussion")
+    item.update(since="2026-11-07T22:08:10.000Z", stream="rest")
+    item["asker"].update(session_id="c3d4e5f6-1794010000", title="ingest-worker-3", tool=tool)
+    item["chat"] = {"session_id": "c3d4e5f6-1794010000", "route": route, "binding": DISC, "turn": "john", "parked": False,
+                    "live_line": None, "quick_replies": [], "last_agent_at": "2026-11-07T22:08:10.000Z"}
+    return put_item(ctx.db, item, float(NOW), ctx.tag_key)
+
+def send(c, d, text, **kw):
+    b = {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "text": text, "as_command": False, "confirm": None, "hold_ms": 0, **kw}
+    return signed(c, "POST", f"/v1/chats/{CHAT}/messages", body=json.dumps(b).encode(), keyid=d + ".sig", scalar=1, created=NOW)
+
+def test_payload():
+    assert submit_payload(DISC, "Append speed most.", "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d") == {
+        "discussion_id": DISC, "body": "Append speed most.", "event_id": "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"}
+
+def test_message_is_held_then_submitted(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx); d = enrol(ctx); calls = []
+    ctx.run = fake_runner({"discussion-submit": {"status": "saved", "reason": None, "state": "received",
+                           "event_id": f"app:{d}:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "discussion_id": DISC}}, calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await send(c, d, "Append speed most, size least.\u200b")
+            assert (r.status, (await r.json())["message_id"]) == (202, "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d")
+            await ctx.holds.tick(NOW)
+            assert json.loads(calls[0][1]) == {"discussion_id": DISC, "body": "Append speed most, size least.",
+                                               "event_id": f"app:{d}:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"}
+            (msg,), _ = get_messages(ctx.db, CHAT, None, 10)
+            assert (msg["from"], msg["via"], msg["delivery"]["state"], msg["delivery"]["line"]) == ("john", "app", "saved", "Saved")
+    run(go())
+
+@pytest.mark.parametrize("text,kw,code", [(" ", {}, "empty_text"), ("é" * 4001, {}, "text_too_long"),
+                                          ("/compact", {}, "confirm_command")])
+def test_refusals(tmp_path, text, kw, code):
+    ctx = make_ctx(tmp_path); chat(ctx); d = enrol(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await (await send(c, d, text, **kw)).json())["error"]["code"] == code
+    run(go())
+
+def test_pane_route_and_submit_failures(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx, route="pane"); d = enrol(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await (await send(c, d, "Hello")).json())["error"]["code"] == "needs_pane"
+    run(go())
+    ctx2 = make_ctx(tmp_path / "b"); chat(ctx2); d2 = enrol(ctx2)
+    async def timed_out(argv, **kw):
+        return RunResult(None, None, 0, "0" * 64, True)
+    ctx2.run = timed_out
+    ctx2.find_turn = lambda event: None
+    async def go2():
+        async with client_for(build_app(ctx2)) as c:
+            assert (await send(c, d2, "Hello")).status == 202
+            await ctx2.holds.tick(NOW)
+            (msg,), _ = get_messages(ctx2.db, CHAT, None, 10)
+            assert msg["delivery"]["state"] == "refused"
+    run(go2())
+
+def test_done_and_parked(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx); d = enrol(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", f"/v1/chats/{CHAT}/done", body=b'{"hold_ms": 0}', keyid=d + ".sig", scalar=1, created=NOW)
+            assert r.status == 202
+            await ctx.holds.tick(NOW)
+            item = get_item(ctx.db, CHAT)
+            assert (item["state"], item["reason"]["text"]) == ("done_for_now", "Done for now 14:20")
+    run(go())
+
+
+# Beyond the brief: the message's acceptance, its record and its 202; idempotency; the hold's end without effect
+# (undo, a drop, a restart, the switches at apply time); each of R2's outcomes and the read that settles a submit that
+# told nothing; the copy and the discussion path; the session's lock; the engine's taking over of the message by its
+# turn's source key, the remote line among it; a Positron chat; Send again; and Done for now with its park.
+
+import asyncio
+import hashlib
+import logging
+
+from agent_inbox import ids
+from agent_inbox.clock import ts
+from agent_inbox.engine import Engine
+from agent_inbox.executors.discussion import submit_turn
+from agent_inbox.launch import data_dir
+from agent_inbox.readers.catalog import Session
+from agent_inbox.readers.discussions import Discussion, Turn
+from agent_inbox.readers.routerstore import RouterUnavailable
+from agent_inbox.routercopy import COPY_KEY, current
+from agent_inbox.store import events_after, put_message, txn
+from tests.fakes import FakeSources
+from tests.helpers import discussion_store_of, make_discussion_db
+
+SID = "c3d4e5f6-1794010000"
+MID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+OTHER_MID = "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
+TEXT = "Append speed most, size least."
+HOLD_KEYS = ["hold_id", "due_at", "op", "target", "answer_id", "message_id", "replayed"]  # C3.1's 202, in its order
+DELIVERY_KEYS = ["state", "wait", "line", "hold_id", "due_at", "saved_at", "sent_at", "replied_at", "resend"]  # C2.2
+SIG_KEYS = ("keyid", "signature", "signature_input", "content_digest")
+PAUSED_LINE = "Answers paused on discussion until you approve the refresh"
+
+def saved_reply(d, mid=MID, status="saved", reason=None):
+    return {"status": status, "reason": reason, "state": "received", "event_id": f"app:{d}:{mid}",
+            "discussion_id": DISC}
+
+def result_of(data, code=0, timed_out=False):
+    stdout = json.dumps(data).encode()
+    return RunResult(code, data if code == 0 else None, len(stdout), hashlib.sha256(stdout).hexdigest(), timed_out)
+
+def setup(tmp_path, **kw):
+    ctx = make_ctx(tmp_path); chat(ctx, **kw); d = enrol(ctx); ctx.calls = []
+    ctx.run = fake_runner({"discussion-submit": saved_reply(d)}, ctx.calls)
+    return ctx, d
+
+def post(c, d, path, payload):
+    return signed(c, "POST", path, body=json.dumps(payload).encode(), keyid=d + ".sig", scalar=1, created=NOW)
+
+def message(c, d, text=TEXT, mid=MID, hold_ms=3000, chat_id=CHAT, **kw):
+    return post(c, d, f"/v1/chats/{chat_id}/messages",
+                {"message_id": mid, "text": text, "as_command": False, "confirm": None, "hold_ms": hold_ms, **kw})
+
+def done(c, d, hold_ms=3000, chat_id=CHAT):
+    return post(c, d, f"/v1/chats/{chat_id}/done", {"hold_ms": hold_ms})
+
+def undo(c, d, hold_id):
+    return signed(c, "DELETE", f"/v1/holds/{hold_id}", keyid=d + ".sig", scalar=1, created=NOW)
+
+async def refusal(r):
+    return r.status, (await r.json())["error"]["code"]
+
+def johns(ctx, chat_id=CHAT):
+    return [m for m in get_messages(ctx.db, chat_id, None, 50)[0] if m["from"] == "john"]
+
+def delivery(ctx, chat_id=CHAT):
+    (m,) = johns(ctx, chat_id)
+    return m["delivery"]
+
+def records(ctx, op):
+    rows = ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))
+    return [json.loads(row["body"]) for row in rows]
+
+def launcher_calls(ctx):
+    return [call for call in ctx.calls if call[0][-1] == "discussion-submit"]
+
+def answers_row(ctx, d, mid=MID):
+    return ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?", (d, mid)).fetchone()
+
+def rewrite(ctx, item_id, **changes):
+    return put_item(ctx.db, {**get_item(ctx.db, item_id), **changes}, float(NOW), ctx.tag_key)
+
+def turn(d, state="received", mid=MID, **changes):
+    fields = {"event": f"app:{d}:{mid}", "discussion": DISC, "body": TEXT, "state": state, "created": NOW + 1.0,
+              "result": None, "wait": None, "wait_at": None, "sent_at": None, "hold": None, "request": None}
+    return Turn(**{**fields, **changes})
+
+def events(ctx, kind):
+    return [event["data"] for event in events_after(ctx.db, 0, 500) if event["type"] == kind]
+
+async def until(done, timeout=5.0):
+    async with asyncio.timeout(timeout):
+        while not done():
+            await asyncio.sleep(0.01)
+
+# The message's acceptance (C3.1, C3.4).
+
+def test_an_accepted_message_is_stored_at_once_in_its_hold_under_its_turns_source_key(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await message(c, d, TEXT + "\u200b")
+            return r.status, await r.json()
+    status, body = run(go())
+    assert status == 202 and list(body) == HOLD_KEYS
+    assert (body["op"], body["target"], body["answer_id"], body["message_id"], body["replayed"]) == (
+        "message", CHAT, None, MID, False)
+    assert body["due_at"] == ts(NOW + 3) and ids.UUID4.fullmatch(body["hold_id"])
+    (stored,) = johns(ctx)
+    assert (stored["message_id"], stored["via"], stored["device_id"], stored["text"], stored["format"],
+            stored["binding"], stored["at"], stored["withheld"]) == (MID, "app", d, TEXT, "plain", DISC, ts(NOW), False)
+    assert list(stored["delivery"]) == DELIVERY_KEYS
+    assert stored["delivery"] == {"state": "in_hold", "wait": None, "line": None, "hold_id": body["hold_id"],
+                                  "due_at": body["due_at"], "saved_at": None, "sent_at": None, "replied_at": None,
+                                  "resend": False}
+    key = ctx.db.execute("SELECT source_key FROM messages WHERE message_id = ?", (MID,)).fetchone()["source_key"]
+    assert key == f"turn:app:{d}:{MID}"  # the chat shaper's key for the turn R2 will insert (Task 22)
+    assert events(ctx, "message")[-1]["delivery"]["state"] == "in_hold"
+    item = get_item(ctx.db, CHAT)
+    assert (item["state"], item["stream"]) == ("open", "rest")  # replying leaves the chat where it is (§7.3)
+    assert launcher_calls(ctx) == []
+    row = answers_row(ctx, d)
+    assert (row["op"], row["target"], row["hold_id"], row["state"]) == ("message", CHAT, body["hold_id"], "in_hold")
+    (record,) = records(ctx, "message")
+    assert (record["device_id"], record["message_id"], record["target"], record["hold_id"], record["verdict"]) == (
+        d, MID, CHAT, body["hold_id"], "accepted")
+    assert all(record[name] for name in SIG_KEYS) and TEXT not in json.dumps(record)
+    (placed,) = records(ctx, "hold-place")
+    assert (placed["hold_op"], placed["target"], placed["answer_id"]) == ("message", CHAT, None)
+
+def test_a_message_sent_again_under_its_id_replays_and_other_text_is_a_mismatch(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first = await (await message(c, d)).json()
+            again = await message(c, d)
+            assert again.status == 202
+            replay = await again.json()
+            assert replay == {**first, "replayed": True}
+            assert await refusal(await message(c, d, "Size most.")) == (422, "idempotency_mismatch")
+    run(go())
+    assert len(johns(ctx)) == 1 and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 1
+    assert [(r["verdict"], r.get("replayed"), r.get("code")) for r in records(ctx, "message")] == [
+        ("accepted", None, None), ("accepted", True, None), ("refused", None, "idempotency_mismatch")]
+
+def test_a_message_id_bound_to_another_op_is_a_mismatch(tmp_path):
+    ctx, d = setup(tmp_path)
+    with txn(ctx.db):
+        ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, "
+                       "receipt, payload, signature, created_at) VALUES (?, ?, 'answer', 'qna:000000000001', ?, NULL, "
+                       "'held', '{}', '{}', NULL, ?)", (d, MID, "0" * 64, float(NOW)))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await message(c, d)) == (422, "idempotency_mismatch")
+    run(go())
+    assert johns(ctx) == []
+
+def test_a_refused_message_binds_no_id_so_the_app_may_confirm_the_command(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await message(c, d, "/compact")) == (422, "confirm_command")
+            r = await message(c, d, "/compact", as_command=True)
+            assert (r.status, (await r.json())["replayed"]) == (202, False)
+    run(go())
+    assert johns(ctx)[0]["text"] == "/compact"
+
+@pytest.mark.parametrize("text,tool,kw,code", [
+    ("!ls", "claude", {}, "confirm_command"),
+    ("  /compact", "claude", {}, "confirm_command"),  # as the composer reads it: its first non-blank character
+    ("/compact", None, {}, "confirm_command"),  # a session whose tool is unknown may be Claude's: it fails closed
+    ("/compact", "codex", {}, None),
+    ("!ls", "pi", {}, None),
+    ("!ls", "claude", {"as_command": True}, None),
+    ("Run /compact later.", "claude", {}, None),
+])
+def test_a_command_to_a_claude_session_needs_as_command(tmp_path, text, tool, kw, code):
+    ctx, d = setup(tmp_path, tool=tool)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await message(c, d, text, **kw)
+            return r.status if code is None else await refusal(r)
+    assert run(go()) == (202 if code is None else (422, code))
+
+@pytest.mark.parametrize("payload,status,code", [
+    ({"message_id": MID.upper()}, 400, "malformed"),
+    ({"message_id": None}, 400, "malformed"),
+    ({"text": 5}, 400, "malformed"),
+    ({"as_command": "yes"}, 400, "malformed"),
+    ({"as_command": None}, 400, "malformed"),
+    ({"confirm": 1}, 400, "malformed"),
+    ({"hold_ms": 10_001}, 422, "invalid_hold"),
+    ({"hold_ms": True}, 422, "invalid_hold"),
+    ({"hold_ms": None}, 422, "invalid_hold"),
+])
+def test_a_message_body_out_of_c3_4s_shape_is_refused_and_nothing_is_held(tmp_path, payload, status, code):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = {"message_id": MID, "text": TEXT, "as_command": False, "confirm": None, "hold_ms": 0, **payload}
+            return await refusal(await post(c, d, f"/v1/chats/{CHAT}/messages", body))
+    assert run(go()) == (status, code)
+    assert johns(ctx) == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+
+def test_the_switches_come_before_the_chat_and_the_discussion_path_only_for_its_route(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            ctx.switches.pause_path("discussion", "router_drift", NOW)
+            r = await message(c, d)
+            assert (r.status, (await r.json())["error"]["args"]) == (503, {"path": "discussion"})
+            rewrite(ctx, CHAT, chat={**get_item(ctx.db, CHAT)["chat"], "route": "pane"})
+            assert await refusal(await message(c, d)) == (422, "needs_pane")  # a pane chat takes no path
+            ctx.switches.resume_path("discussion")
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await refusal(await message(c, d, chat_id="chat:0a1b2c3d-1794000000")) == (503, "writes_disabled")
+    run(go())
+    assert johns(ctx) == []
+
+def test_a_copy_whose_files_do_not_match_refuses_the_message_router_drift(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.copy.check_files = lambda now: False
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await message(c, d)
+            assert (r.status, await r.json()) == (503, {"error": {
+                "code": "router_drift", "reason": "Answers paused on discussion until you approve the refresh.",
+                "args": {"path": "discussion"}, "retry_after_s": None}})
+    run(go())
+
+@pytest.mark.parametrize("chat_id,state,status,code", [
+    ("chat:0a1b2c3d-1794000000", None, 404, "not_found"),  # no such chat
+    ("qna:000000000001", None, 404, "not_found"),  # an item that is no chat
+    (CHAT, "held", 409, "already_answered"),  # Done for now's hold is the pending write
+])
+def test_a_message_needs_a_chat_that_no_hold_holds(tmp_path, chat_id, state, status, code):
+    ctx, d = setup(tmp_path)
+    if chat_id.startswith("qna:"):
+        put_item(ctx.db, {**blank_item(chat_id, "poll", "menu"), "since": ts(NOW), "stream": "rest"}, float(NOW),
+                 ctx.tag_key)
+    if state is not None:
+        rewrite(ctx, CHAT, state=state, stream=None)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await refusal(await message(c, d, chat_id=chat_id))
+    assert run(go()) == (status, code)
+
+@pytest.mark.parametrize("route,binding", [("conductor", None), ("discussion", None)])
+def test_a_chat_with_no_discussion_to_bind_takes_no_text_in_this_build(tmp_path, route, binding):
+    # the conductor route's messages are Task 34's; a discussion route with no binding has nowhere to submit
+    ctx, d = setup(tmp_path)
+    rewrite(ctx, CHAT, chat={**get_item(ctx.db, CHAT)["chat"], "route": route, "binding": binding})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await refusal(await message(c, d))
+    assert run(go()) == (422, "needs_pane")
+
+def test_a_refused_message_spends_no_typed_token_and_the_sixth_in_a_burst_is_device_rate(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for _ in range(5):
+                assert await refusal(await message(c, d, " ", mid=ids.new_uuid())) == (422, "empty_text")
+            for _ in range(5):
+                assert (await message(c, d, mid=ids.new_uuid())).status == 202
+            assert await refusal(await message(c, d, mid=ids.new_uuid())) == (429, "device_rate")
+    run(go())
+
+def test_each_refusal_is_recorded_with_the_requests_signature(tmp_path):
+    ctx, d = setup(tmp_path, route="pane")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await post(c, d, f"/v1/chats/{CHAT}/messages", {"message_id": "nope", "text": TEXT})
+    run(go())
+    assert [(r["code"], r["message_id"], r["target"], r["device_id"]) for r in records(ctx, "message")] == [
+        ("needs_pane", MID, CHAT, d), ("malformed", None, CHAT, d)]
+    assert all(r["verdict"] == "refused" and all(r[name] for name in SIG_KEYS) for r in records(ctx, "message"))
+
+# The hold's end without effect: the hold's on_drop settles the message (C2.2, C3.1).
+
+def test_an_undone_message_is_cancelled_with_its_text_and_nothing_is_submitted(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            hold = await (await message(c, d)).json()
+            assert (await undo(c, d, hold["hold_id"])).status == 200
+            assert await ctx.holds.tick(NOW + 4) == []
+    run(go())
+    (stored,) = johns(ctx)
+    assert (stored["delivery"]["state"], stored["delivery"]["line"], stored["text"]) == ("cancelled", None, TEXT)
+    assert (stored["delivery"]["hold_id"], stored["delivery"]["due_at"]) == (None, None)
+    assert launcher_calls(ctx) == [] and answers_row(ctx, d)["state"] == "cancelled"
+    assert get_item(ctx.db, CHAT)["state"] == "open"
+
+def test_a_restart_inside_the_hold_drops_the_message_not_sent_and_submits_nothing(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+    run(go())
+    assert ctx.holds.drop_pending_at_start(NOW + 1) == 1
+    assert run(ctx.holds.tick(NOW + 4)) == [] and launcher_calls(ctx) == []
+    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("refused", "Not sent: gateway restarted")
+    row = answers_row(ctx, d)
+    assert (row["state"], json.loads(row["receipt"])["code"]) == ("refused", "restart")
+    assert events(ctx, "message")[-1]["delivery"]["line"] == "Not sent: gateway restarted"
+
+def test_a_message_that_falls_due_while_writes_are_disabled_is_not_sent(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await ctx.holds.tick(NOW + 4) == []
+    run(go())
+    assert launcher_calls(ctx) == [] and (delivery(ctx)["state"], delivery(ctx)["line"]) == ("refused", "Not sent")
+
+def test_a_message_whose_chat_resolves_during_its_hold_is_not_sent(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+    run(go())
+    assert len(ctx.holds.drop_for_target(CHAT, None, float(NOW + 1))) == 1  # as the engine's listener drops it
+    assert run(ctx.holds.tick(NOW + 4)) == [] and launcher_calls(ctx) == []
+    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("refused", "Not sent")
+
+def test_a_message_hold_that_no_message_call_placed_takes_no_effect(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.holds.place(d, "message", CHAT, 0, float(NOW))  # off the loop, and with no message behind it
+    assert [hold["op"] for hold in run(ctx.holds.tick(NOW))] == ["message"]
+    assert launcher_calls(ctx) == [] and johns(ctx) == []
+
+@pytest.mark.parametrize("change", ["no_executor", "chat_gone", "not_in_hold"])
+def test_a_message_that_cannot_be_carried_when_its_hold_falls_due_is_sent_nothing(tmp_path, change):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            with txn(ctx.db):
+                if change == "no_executor":  # a route that no executor of this build carries, the conductor's for now
+                    ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.route', 'conductor')")
+                elif change == "chat_gone":
+                    ctx.db.execute("DELETE FROM items WHERE id = ?", (CHAT,))
+                else:  # left its hold some other way: not the applier's to send
+                    (stored,) = johns(ctx)
+                    put_message(ctx.db, {**stored, "delivery": {**stored["delivery"], "state": "saved"}}, float(NOW),
+                                f"turn:app:{d}:{MID}", False)
+            assert [hold["op"] for hold in await ctx.holds.tick(NOW + 4)] == ["message"]
+    run(go())
+    assert launcher_calls(ctx) == []
+    assert delivery(ctx)["state"] == ("saved" if change == "not_in_hold" else "refused")
+    if change != "not_in_hold":
+        assert (delivery(ctx)["line"], answers_row(ctx, d)["state"]) == ("Not sent", "refused")
+    if change == "chat_gone":  # a chat the gateway can no longer tell is taken as Positron's (C1.6)
+        assert events(ctx, "message")[-1]["withheld"] is True
+
+def test_a_chat_done_for_now_takes_a_message_and_stays_done_until_the_reply(tmp_path):
+    ctx, d = setup(tmp_path)
+    rewrite(ctx, CHAT, state="done_for_now", stream=None)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await message(c, d)).status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert delivery(ctx)["state"] == "saved" and get_item(ctx.db, CHAT)["state"] == "done_for_now"
+
+# R2's outcomes (C8.4).
+
+def test_a_saved_message_reads_saved_and_its_call_is_recorded_without_text(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    ((argv, stdin),) = launcher_calls(ctx)
+    copy_dir = current(ctx.db, ctx.cfg).dir
+    assert argv[argv.index("--code") + 1] == str(copy_dir / "director")  # the approved copy (S2130-05, C8.7)
+    assert json.loads(stdin) == {"discussion_id": DISC, "body": TEXT, "event_id": f"app:{d}:{MID}"}
+    assert delivery(ctx) == {"state": "saved", "wait": None, "line": "Saved", "hold_id": None, "due_at": None,
+                             "saved_at": ts(NOW), "sent_at": None, "replied_at": None, "resend": False}
+    assert [m["delivery"]["state"] for m in events(ctx, "message")] == ["in_hold", "sending", "saved"]
+    assert answers_row(ctx, d)["state"] == "saved"
+    (record,) = records(ctx, "discussion-call")
+    named = ("device_id", "message_id", "target", "discussion_id", "status", "reason")
+    assert {name: record[name] for name in named} == {
+        "device_id": d, "message_id": MID, "target": CHAT, "discussion_id": DISC, "status": "saved", "reason": None}
+    assert TEXT not in json.dumps(records(ctx, "discussion-call") + records(ctx, "message"))
+    assert all(TEXT not in record.getMessage() for record in caplog.records)
+
+@pytest.mark.parametrize("reason", ["discussion_inactive", "unknown_discussion", "event_conflict", None])
+def test_r2s_refusal_keeps_the_text_for_the_composer_and_reads_not_sent(tmp_path, reason):
+    ctx, d = setup(tmp_path)
+    ctx.run = fake_runner({"discussion-submit": saved_reply(d, status="refused", reason=reason)}, ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    (stored,) = johns(ctx)
+    assert (stored["delivery"]["state"], stored["delivery"]["line"], stored["text"]) == ("refused", "Not sent", TEXT)
+    assert len(launcher_calls(ctx)) == 1
+    assert json.loads(answers_row(ctx, d)["receipt"])["code"] == (reason or "not_sent")
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("refused", reason)]
+
+def test_a_duplicate_reads_saved(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.run = fake_runner({"discussion-submit": {**saved_reply(d, status="duplicate"), "state": "waiting"}}, ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("saved", "Saved")
+
+@pytest.mark.parametrize("result,reason", [
+    (result_of({}, code=1), "exit"),
+    (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), True), "timeout"),
+    (result_of({"status": "saved"}), "malformed"),  # names no event
+    (result_of({"status": "saved", "reason": None, "event_id": f"app:7c1e2b9a40d3:{MID}"}), "malformed"),  # another's
+    (result_of({"status": "stored", "reason": None, "event_id": None}), "malformed"),
+    (result_of(["saved"]), "malformed"),
+])
+@pytest.mark.parametrize("found,state", [(True, "saved"), (False, "refused")])
+def test_a_submit_that_tells_nothing_is_settled_by_the_turns_row_and_never_called_again(tmp_path, result, reason,
+                                                                                         found, state):
+    ctx, d = setup(tmp_path)
+    looked = []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        return result
+    ctx.run = runner
+    ctx.find_turn = lambda event: looked.append(event) or (turn(d) if found else None)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+            await ctx.holds.tick(NOW + 30)
+    run(go())
+    assert len(launcher_calls(ctx)) == 1 and looked == [f"app:{d}:{MID}"]
+    assert delivery(ctx)["state"] == state
+    assert delivery(ctx)["line"] == ("Saved" if found else "Not sent")
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("error", reason)]
+
+def test_the_turns_row_is_read_from_the_discussion_store_beside_the_router_store(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.run = fake_runner({"discussion-submit": {}}, ctx.calls)  # no object of C8.4's shape
+    store = discussion_store_of(ctx.cfg, tmp_path)
+    store.parent.mkdir(parents=True)
+    make_discussion_db(store, [{"id": DISC, "location": "local/ingest-worker-3", "identity": {"session": SID},
+                                "context": "Which?", "state": "active", "created": NOW - 600.0}],
+                       [{"event": f"app:{d}:{MID}", "discussion": DISC, "body": TEXT, "state": "received",
+                         "created": NOW + 1.0}], r2=True)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert store.parent != data_dir(ctx.cfg) and delivery(ctx)["state"] == "saved"  # never the live conductor's
+
+def test_a_store_that_cannot_be_read_after_a_failed_submit_says_neither_saved_nor_refused(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = setup(tmp_path)
+    ctx.run = fake_runner({"discussion-submit": {}}, ctx.calls)
+    def unreadable(event):
+        raise RouterUnavailable("locked")
+    ctx.find_turn = unreadable
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+            await ctx.holds.tick(NOW + 30)
+    run(go())
+    assert len(launcher_calls(ctx)) == 1
+    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("sending", "Sending")  # for a later read to settle
+    assert answers_row(ctx, d)["state"] == "sending"
+    (uncertain,) = records(ctx, "hold-uncertain")
+    assert (uncertain["hold_op"], uncertain["code"]) == ("message", "routerunavailable")
+    assert get_item(ctx.db, CHAT)["state"] == "open"  # a chat is uncertain only for a turn held after its send (§7.6)
+    logged = [json.loads(record.getMessage()) for record in caplog.records]
+    assert {"event": "discussion.turn_unread", "chat": CHAT, "message": MID, "cause": "locked"}.items() <= next(
+        entry for entry in logged if entry["event"] == "discussion.turn_unread").items()
+
+def test_a_message_whose_path_was_paused_after_its_acceptance_calls_nothing(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            ctx.switches.pause_path("discussion", "router_drift", NOW)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert launcher_calls(ctx) == [] and (delivery(ctx)["state"], delivery(ctx)["line"]) == ("refused", PAUSED_LINE)
+    assert json.loads(answers_row(ctx, d)["receipt"])["code"] == "router_drift"
+
+@pytest.mark.parametrize("change", ["no_copy", "files"])
+def test_a_copy_gone_or_changed_after_acceptance_refuses_router_drift_with_nothing_called(tmp_path, change):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            if change == "no_copy":
+                with txn(ctx.db):
+                    ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+            else:
+                ctx.copy.check_files = lambda now: False
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert launcher_calls(ctx) == [] and (delivery(ctx)["state"], delivery(ctx)["line"]) == ("refused", PAUSED_LINE)
+
+def test_the_submit_runs_under_the_sessions_lock_with_r2s_timeout(tmp_path):
+    ctx, d = setup(tmp_path)
+    seen = []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        seen.append((ctx.locks.lock(SID).locked(), timeout, argv[-1]))
+        return result_of(saved_reply(d))
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert seen == [(True, 25.0, "discussion-submit")] and not ctx.locks.lock(SID).locked()
+
+def test_the_turns_of_one_session_are_submitted_one_at_a_time_in_the_order_they_fell_due(tmp_path):
+    ctx, d = setup(tmp_path)
+    order, gate = [], asyncio.Event()
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        mid = json.loads(stdin)["event_id"].rsplit(":", 1)[1]
+        order.append(("begin", mid))
+        if mid == MID:
+            await gate.wait()
+        order.append(("end", mid))
+        return result_of(saved_reply(d, mid=mid))
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d, hold_ms=1000)
+            await message(c, d, "Keep it greppable.", mid=OTHER_MID, hold_ms=2000)
+            first = asyncio.ensure_future(ctx.holds.tick(NOW + 1))
+            await until(lambda: order == [("begin", MID)])
+            second = asyncio.ensure_future(ctx.holds.tick(NOW + 2))  # another look of the loop's, which waits its turn
+            await until(lambda: sorted(m["delivery"]["state"] for m in johns(ctx)) == ["sending", "sending"])
+            await asyncio.sleep(0.01)
+            assert order == [("begin", MID)]  # the second is sending, but waits at the session's lock
+            gate.set()
+            await asyncio.gather(first, second)
+    run(go())
+    assert order == [("begin", MID), ("end", MID), ("begin", OTHER_MID), ("end", OTHER_MID)]
+    assert [m["delivery"]["state"] for m in johns(ctx)] == ["saved", "saved"]
+
+def test_a_message_the_engine_settled_while_the_submit_ran_keeps_what_the_engine_gave_it(tmp_path):
+    ctx, d = setup(tmp_path)
+    key = f"turn:app:{d}:{MID}"
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        (stored,) = johns(ctx)  # the engine's read of the turn, sent already, while R2's reply was on its way
+        put_message(ctx.db, {**stored, "delivery": {**stored["delivery"], "state": "sent", "line": "Sent 14:20:11"}},
+                    float(NOW), key, False)
+        return result_of(saved_reply(d))
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("sent", "Sent 14:20:11")
+
+@pytest.mark.parametrize("switched,state,line,called", [(False, "saved", "Saved", 1), (True, "refused", "Not sent", 0)])
+def test_submit_turn_returns_the_delivery_it_wrote(tmp_path, switched, state, line, called):
+    # the hold manager drops a hold that falls due under the kill switch; one it set going first meets it at the call
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+    run(go())
+    (stored,) = johns(ctx)
+    sending = put_message(ctx.db, {**stored, "delivery": {**stored["delivery"], "state": "sending"}}, float(NOW),
+                          f"turn:app:{d}:{MID}", False)
+    if switched:
+        ctx.cfg.kill_switch_path.write_text("")
+    got = run(submit_turn(ctx, get_item(ctx.db, CHAT), sending))
+    assert got == delivery(ctx) and (got["state"], got["line"]) == (state, line)
+    assert len(launcher_calls(ctx)) == called
+
+def test_a_message_gone_while_its_submit_ran_is_made_again_nowhere(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        with txn(ctx.db):
+            ctx.db.execute("DELETE FROM messages")
+        return result_of(saved_reply(d))
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert johns(ctx) == [] and answers_row(ctx, d)["state"] == "saved"
+
+# The engine takes the message over by its turn's source key (Task 25): one copy, and the remote line (§7.4 step 7).
+
+def remote_session():
+    return Session(id=SID, title="ingest-worker-3", host="andoria-08", remote="andoria-08", tool="claude",
+                   status="waiting", substate=None, substate_detail=None, group="my-sessions", conductor_name=None,
+                   claude_session_id=None, codex_session_id=None, tmux_session=None, transcript_path=None,
+                   last_activity_at=None, viewer_activity=(), parent_session_id=None)
+
+def discussion():
+    return Discussion(id=DISC, location="andoria-08/ingest-worker-3", identity={"session": SID},
+                      context="Which constraints matter to you for the archive format?", state="active", thread=None,
+                      created=NOW - 600.0, request="r1")
+
+def test_the_engine_takes_the_message_over_by_its_turn_and_makes_no_second_copy(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    fake = FakeSources(now=float(NOW + 6), router_rows=[], stewards={}, sessions={SID: remote_session()},
+                       discussions=([discussion()], [turn(d, "waiting", sent_at=NOW + 5.0)]))
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    (john,) = johns(ctx)
+    assert (john["message_id"], john["text"], john["delivery"]["state"], john["delivery"]["line"]) == (
+        MID, TEXT, "sent", "Sent 14:20:15 · outcome may be unconfirmed")  # remote_delivery_proven is false
+    fake.discussions = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done: day segments in JSONL.")])
+    run(engine.tick())
+    page, _ = get_messages(ctx.db, CHAT, None, 10)
+    assert [(m["from"], m["text"]) for m in page] == [
+        ("agent", "Done: day segments in JSONL."), ("john", TEXT),
+        ("agent", "Which constraints matter to you for the archive format?")]  # by `at`, newest first
+    assert page[1]["delivery"]["state"] == "replied" and page[1]["message_id"] == MID
+
+# A Positron chat (C1.6).
+
+def test_a_positron_chats_message_is_stored_whole_and_announced_withheld(tmp_path):
+    ctx, d = setup(tmp_path)
+    rewrite(ctx, CHAT, positron=True)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+            r = await signed(c, "GET", f"/v1/chats/{CHAT}/messages", keyid=d + ".sig", scalar=1, created=NOW)
+            return await r.json()
+    page = run(go())
+    assert [m["text"] for m in page["messages"]] == [TEXT] and johns(ctx)[0]["text"] == TEXT
+    announced = events(ctx, "message")
+    assert len(announced) == 3 and all(m["withheld"] and m["text"] is None and m["ask"] is None for m in announced)
+
+# Send again (C3.4, CC-20): in slice 1 it binds no new conversation.
+
+def held_unsent(ctx, d, resend=True):
+    (stored,) = johns(ctx)
+    put_message(ctx.db, {**stored, "delivery": {**stored["delivery"], "state": "held_unsent", "resend": resend,
+                                                "line": "Held: the session changed; nothing sent"}},
+                float(NOW), f"turn:app:{d}:{MID}", False)
+
+def resend(c, d, payload, mid=MID, chat_id=CHAT):
+    return post(c, d, f"/v1/chats/{chat_id}/messages/{mid}/resend", payload)
+
+@pytest.mark.parametrize("offered,mid,chat_id,payload,status,code", [
+    (True, MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": 3000}, 422, "resend_needs_pane"),
+    (False, MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": 3000}, 409, "resend_unavailable"),
+    (True, OTHER_MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": 3000}, 409, "resend_unavailable"),
+    (True, MID, "chat:0a1b2c3d-1794000000", {"resend_id": OTHER_MID, "hold_ms": 3000}, 404, "not_found"),
+    (True, MID, CHAT, {"resend_id": OTHER_MID.upper(), "hold_ms": 3000}, 400, "malformed"),
+    (True, MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": -1}, 422, "invalid_hold"),
+])
+def test_send_again_needs_the_pane_while_it_is_offered_and_is_unavailable_otherwise(tmp_path, offered, mid, chat_id,
+                                                                                     payload, status, code):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+            held_unsent(ctx, d, resend=offered)
+            return await refusal(await resend(c, d, payload, mid=mid, chat_id=chat_id))
+    assert run(go()) == (status, code)
+    assert len(launcher_calls(ctx)) == 1 and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 1
+    (record,) = records(ctx, "resend")
+    assert (record["verdict"], record["code"], record["resend_of"], record["device_id"]) == ("refused", code, mid, d)
+    assert record["message_id"] == (OTHER_MID if code != "malformed" else None) and all(record[n] for n in SIG_KEYS)
+
+def test_send_again_meets_the_kill_switch_first(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+            held_unsent(ctx, d)
+            ctx.cfg.kill_switch_path.write_text("")
+            return await refusal(await resend(c, d, {"resend_id": OTHER_MID, "hold_ms": 3000}))
+    assert run(go()) == (503, "writes_disabled")
+
+# Done for now (C3.4, §7.3, UX-9).
+
+def test_done_holds_the_chat_out_of_the_stream_and_then_closes_it_unparked(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await done(c, d)
+            body = await r.json()
+            assert r.status == 202 and list(body) == HOLD_KEYS
+            assert (body["op"], body["target"], body["answer_id"], body["message_id"]) == ("done", CHAT, None, None)
+            held = get_item(ctx.db, CHAT)
+            assert (held["state"], held["stream"], held["reason"]) == ("held", None, None)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    item = get_item(ctx.db, CHAT)
+    assert (item["state"], item["stream"], item["chat"]["parked"]) == ("done_for_now", None, False)
+    assert (item["reason"]["code"], item["reason"]["text"]) == ("done_for_now", "Done for now 14:20")
+    assert launcher_calls(ctx) == []  # nothing is typed into the session (§7.3)
+    (record,) = records(ctx, "done")
+    assert (record["device_id"], record["target"], record["verdict"]) == (d, CHAT, "accepted")
+    assert all(record[name] for name in SIG_KEYS)
+
+@pytest.mark.parametrize("submitted,parked", [("saved", True), ("refused", False), ("in_hold", True)])
+def test_done_with_a_turn_of_johns_unfinished_parks_the_chat(tmp_path, submitted, parked):
+    ctx, d = setup(tmp_path)
+    if submitted == "refused":
+        ctx.run = fake_runner({"discussion-submit": saved_reply(d, status="refused", reason="discussion_inactive")},
+                              ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d, hold_ms=1000 if submitted != "in_hold" else 9000)
+            await done(c, d, hold_ms=2000)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    item = get_item(ctx.db, CHAT)
+    assert (item["state"], item["chat"]["parked"], delivery(ctx)["state"]) == ("done_for_now", parked, submitted)
+
+def test_a_parked_chat_comes_back_unread_with_its_turns_reply(tmp_path):
+    ctx, d = setup(tmp_path)
+    fake = FakeSources(now=float(NOW), router_rows=[], stewards={}, sessions={SID: remote_session()},
+                       discussions=([discussion()], []))
+    engine = Engine(ctx, fake)
+    run(engine.tick())  # the chat's opening question, which the engine registered before John wrote
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d, hold_ms=1000)
+            await done(c, d, hold_ms=2000)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert get_item(ctx.db, CHAT)["chat"]["parked"] is True
+    fake.now, fake.discussions = float(NOW + 6), ([discussion()], [turn(d, "waiting", sent_at=NOW + 5.0)])
+    run(engine.tick())  # John's turn sent: no agent message yet, so the chat stays parked
+    assert (get_item(ctx.db, CHAT)["state"], get_item(ctx.db, CHAT)["chat"]["parked"]) == ("done_for_now", True)
+    fake.discussions = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done.")])
+    run(engine.tick())
+    item = get_item(ctx.db, CHAT)
+    assert (item["state"], item["stream"], item["chat"]["parked"]) == ("open", "rest", False)
+
+def test_an_undone_done_puts_the_chat_back_and_a_restart_too(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            hold = await (await done(c, d)).json()
+            assert (await undo(c, d, hold["hold_id"])).status == 200
+            assert await ctx.holds.tick(NOW + 4) == []
+            assert (get_item(ctx.db, CHAT)["state"], get_item(ctx.db, CHAT)["stream"]) == ("open", "rest")
+            await done(c, d)
+    run(go())
+    assert ctx.holds.drop_pending_at_start(NOW + 5) == 1
+    item = get_item(ctx.db, CHAT)
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("open", "rest", "Not sent: gateway restarted")
+
+@pytest.mark.parametrize("chat_id,state,status,code", [
+    ("chat:0a1b2c3d-1794000000", None, 404, "not_found"),
+    (CHAT, "held", 409, "already_answered"),
+    (CHAT, "done_for_now", 409, "already_answered"),  # out of the stream already
+])
+def test_done_needs_a_chat_in_the_stream_that_no_hold_holds(tmp_path, chat_id, state, status, code):
+    ctx, d = setup(tmp_path)
+    if state is not None:
+        rewrite(ctx, CHAT, state=state, stream=None)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await refusal(await done(c, d, chat_id=chat_id))
+    assert run(go()) == (status, code)
+    assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+    (record,) = records(ctx, "done")
+    assert (record["verdict"], record["code"], record["target"]) == ("refused", code, chat_id)
+
+def test_done_types_nothing_so_it_takes_no_path_and_no_token_but_meets_the_kill_switch(tmp_path):
+    ctx, d = setup(tmp_path)
+    other, stored = "chat:0a1b2c3d-1794000000", get_item(ctx.db, CHAT)
+    put_item(ctx.db, {**stored, "id": other, "seq": 0, "rev": 0, "display_digest": "", "tag": "",
+                      "asker": {**stored["asker"], "session_id": "0a1b2c3d-1794000000"},
+                      "chat": {**stored["chat"], "session_id": "0a1b2c3d-1794000000"}}, float(NOW), ctx.tag_key)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            ctx.switches.pause_path("discussion", "router_drift", NOW)
+            assert (await done(c, d)).status == 202
+            ctx.switches.resume_path("discussion")
+            for _ in range(5):
+                assert (await message(c, d, mid=ids.new_uuid(), chat_id=other)).status == 202
+            ctx.cfg.kill_switch_path.write_text("")
+            assert await refusal(await done(c, d, chat_id=other)) == (503, "writes_disabled")
+    run(go())
+
+def test_an_uncertain_chat_is_done_and_an_undo_leaves_it_uncertain(tmp_path):
+    ctx, d = setup(tmp_path)
+    rewrite(ctx, CHAT, state="uncertain")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            hold = await (await done(c, d)).json()
+            assert get_item(ctx.db, CHAT)["state"] == "uncertain"  # its Check stays while the hold is pending
+            await undo(c, d, hold["hold_id"])
+            assert get_item(ctx.db, CHAT)["state"] == "uncertain"
+            await done(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert get_item(ctx.db, CHAT)["state"] == "done_for_now"

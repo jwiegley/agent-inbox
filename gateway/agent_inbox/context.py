@@ -12,6 +12,7 @@ from agent_inbox.config import Config
 from agent_inbox.executors.locks import SessionLocks
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.discussions import Turn
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.routercopy import CopyGuard
@@ -44,6 +45,10 @@ class Context:
     # The router's row by its id, read off the event loop, for the router executor's waits and settles (C8.2); None
     # reads the router's store in `launch.data_dir` with `readers.routerstore.read_row`.
     read_row: Callable[[str], RouterRow | None] | None = None
+    # The discussion store's turn by its event, read off the event loop, for the discussion executor's settle of a
+    # submit that told nothing (C8.4); None reads the discussion store in `launch.data_dir` with
+    # `readers.discussions.find_turn`.
+    find_turn: Callable[[str], Turn | None] | None = None
     # The engine's sources, which whoever makes the engine (Task 38) gives the context too: the fleet reads the
     # stewards' files through them (CC-22; the coordinator's ruling on Task 28). None reads no steward's files.
     sources: Sources | None = None

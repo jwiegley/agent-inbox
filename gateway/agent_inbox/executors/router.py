@@ -210,11 +210,12 @@ async def _call(ctx: Context, item: dict, answer: dict, payload: dict) -> _Reply
     return reply
 
 
-def _writable_copy(ctx: Context, now: float) -> Path:
-    """The approved copy's directory, for a write through it; else `router_drift` is raised, while no copy is approved
-    or its files do not match, or a check of them cannot be made, so that it fails closed. Then the switches, read
-    after the files' check, since that check settles the paths: `check_writes` raises `writes_disabled`,
-    `breaker_tripped`, or `router_drift` while the `router` path is paused."""
+def _writable_copy(ctx: Context, now: float, path: str = "router") -> Path:
+    """The approved copy's directory, for a write through it on `path`, one of C10.1's write paths, R1's `router` or
+    R2's `discussion` (the discussion executor's too, so that the check has one copy); else `router_drift` is raised
+    for `path`, while no copy is approved or its files do not match, or a check of them cannot be made, so that it
+    fails closed. Then the switches, read after the files' check, since that check settles the paths: `check_writes`
+    raises `writes_disabled`, `breaker_tripped`, or `router_drift` while `path` is paused."""
     try:
         info = routercopy.current(ctx.db, ctx.cfg)
         intact = info is not None and ctx.copy is not None and ctx.copy.check_files(now)
@@ -222,8 +223,8 @@ def _writable_copy(ctx: Context, now: float) -> Path:
         log_event("router.copy_check_failed", error=type(error).__name__.lower())
         intact = False
     if not intact:
-        raise GatewayError("router_drift", path="router")
-    ctx.switches.check_writes(now, path="router")
+        raise GatewayError("router_drift", path=path)
+    ctx.switches.check_writes(now, path=path)
     return info.dir
 
 
