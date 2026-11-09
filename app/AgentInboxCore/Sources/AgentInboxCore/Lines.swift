@@ -256,7 +256,7 @@ public enum Lines {
 
     // MARK: Pairing (§13.1, §13.3; C4.6, C6, C11.1; appendix A)
 
-    // C11.7's `pairingCodesDiffer` and `confirmOnHera(_:)` are pairing's too. Every other line a pairing shows is hera's,
+    // Beside these and C11.7's `pairingCodesDiffer` and `confirmOnHera(_:)`, the lines a pairing shows are hera's
     // `error.reason` as it stands: the waiting line while hera answers `device_pending`, and any refusal.
 
     /// C11.1's `simulator_refused` line: a Simulator build given a production gateway's code, which only the development

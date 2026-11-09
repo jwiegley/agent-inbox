@@ -271,7 +271,8 @@ public final class PairingFlow {
         }
     }
 
-    /// The line for a link `PairingInvite.parse` refuses (C4.6, C11.1): the invite's `env` names the other gateway.
+    /// The line for a link `PairingInvite.parse` refuses (C4.6, C11.1): the other gateway's, which `wrongEnvironment` names
+    /// by the invite's `env`, and `pair_code_invalid`'s for a code that is malformed or has expired.
     private static func line(refusing error: any Error) -> String {
         switch error as? PairingInviteError {
         case .wrongEnvironment(.prod): Lines.simulatorRefused
