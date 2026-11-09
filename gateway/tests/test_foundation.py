@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from agent_inbox import cli, ids
 from agent_inbox.config import load_config, ensure_state_dir, load_tag_key
-from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, local_hhmm, local_hhmmss, utc_hhmm
+from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, is_timestamp, local_hhmm, local_hhmmss, utc_hhmm
 from agent_inbox.logrule import setup_logging, log_event, safe_value
 from agent_inbox.cli import main
 from tests.helpers import run
@@ -179,6 +179,13 @@ def test_timestamps_round_to_milliseconds_and_parse_strictly():
                 "2026-11-07T22:20:05.\u0661\u0662\u0663Z", "\u0662\u0660\u0662\u0666-11-07T22:20:05.123Z"):
         with pytest.raises(ValueError):
             parse_ts(bad)
+
+def test_is_timestamp_takes_c03s_text_alone():
+    # The one reading of C0.3's timestamps that pairing's body and the sync's query and presence share.
+    assert is_timestamp(ts(1794090005.123)) and is_timestamp("2026-11-07T22:20:05.000Z")
+    for bad in (None, 1794090005, 1794090005.123, b"2026-11-07T22:20:05.123Z", ["2026-11-07T22:20:05.123Z"],
+                "2026-11-07T22:20:05Z", "2026-11-07", "", "2026-11-07T22:20:05.\u0661\u0662\u0663Z"):
+        assert not is_timestamp(bad)
 
 def test_local_lines_follow_the_zones_rules():
     assert local_hhmmss(1794090005.0, "America/Los_Angeles") == "14:20:05"

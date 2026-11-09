@@ -42,6 +42,17 @@ def parse_ts(s: str) -> float:
     return (int(whole.timestamp()) * 1000 + int(match[2])) / 1000
 
 
+def is_timestamp(value: object) -> bool:
+    """Whether `value` is C0.3's timestamp text, which `parse_ts` reads."""
+    if not isinstance(value, str):
+        return False
+    try:
+        parse_ts(value)
+    except ValueError:
+        return False
+    return True
+
+
 def local_hhmm(t: float, tz: str) -> str:
     return datetime.fromtimestamp(t, ZoneInfo(tz)).strftime("%H:%M")
 

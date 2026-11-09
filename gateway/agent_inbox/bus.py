@@ -33,7 +33,8 @@ class Bus:
             self._waiting.discard(future)
 
     def close_device(self, device_id: str) -> None:
-        """End the streams of the device, a revoked one, for good: each wakes at once and finds it closed."""
+        """End the streams of the device, a revoked one, for good: a stream that waits wakes at once, and each finds
+        the device closed before its next frame."""
         self._closed.add(device_id)
         self.notify()
 

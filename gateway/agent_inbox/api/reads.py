@@ -10,9 +10,10 @@ A cursor below the highest seq that compaction deleted has missed events, whatev
 coordinator's ruling on Task 5), and one above the head names no event of this store: either is 410 `resync` (C2.5),
 from the sync, and from the stream before it starts.
 
-A stream ends when its device is revoked: at once when this process revoked it (`Bus.close_device`), and at the
-stream's next wake, within `keepalive_s`, when the terminal did, since `agent-inbox revoke` runs in a process of its own
-and the stream finds the device revoked in the store.
+A stream ends when its device is revoked, and sends no event written at or after the revocation (`_send_live`): before
+its next frame when this process revoked it (`Bus.close_device`), and when the terminal did, since `agent-inbox revoke`
+runs in a process of its own and reaches no bus, once the stream reads the store again: after the page it is sending,
+or at its next wake, within `keepalive_s`.
 
 Presence is held in memory (`ctx.presence`) and written to no record: it changes nothing that the audit records
 (design §12.9), and a device reports it as often as every 10 s while John touches the app (CC-16).
@@ -23,15 +24,14 @@ import sqlite3
 
 from aiohttp import web
 
-from agent_inbox import ids
 from agent_inbox.api.app import DEVICE, KEYID, json_body, json_response
 from agent_inbox.audit import audit_summaries
-from agent_inbox.clock import parse_ts, ts
+from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
 from agent_inbox.lifecycle import counts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import snapshot, withhold_message
-from agent_inbox.pairing import lookup_key, rekey_pending, roster
+from agent_inbox.pairing import build_report, lookup_key, rekey_pending, roster
 from agent_inbox.store import compacted_through, events_after, head_seq, items_by_ids, open_items, txn
 from agent_inbox.vocab import GatewayError
 
@@ -40,6 +40,10 @@ _COUNT = re.compile(r"[0-9]{1,16}")  # ASCII digits alone, which int() would not
 _MOST = 2 ** 53 - 1  # C0.3: integers within ±(2^53 − 1)
 # The line breaks of Unicode that JSON writes as they are, and the escapes `_one_line` writes in their place.
 _LINE_BREAKS = {0x85: "\\u0085", 0x2028: "\\u2028", 0x2029: "\\u2029"}
+
+
+class _Revoked(Exception):
+    """The stream's device is revoked: its stream ends where it is, before its next frame (C2.4)."""
 
 
 def routes(ctx: Context) -> list[web.RouteDef]:
@@ -61,7 +65,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         await response.prepare(request)
         try:
             await _send_live(ctx, response, device_id, request[KEYID], after)
-        except ConnectionError:  # the device went away, which a write found
+        except (_Revoked, ConnectionError):  # the device was revoked, or went away, which a write found
             pass
         except Exception as fault:  # a response begun can take no refusal: it ends, and the app syncs and reconnects
             log_event("stream.failed", device=device_id, error=type(fault).__name__.lower())
@@ -74,7 +78,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         (§9.2)."""
         body = json_body(request)
         foreground, touched_at = body.get("foreground"), body.get("touched_at")
-        if not isinstance(foreground, bool) or not (touched_at is None or _is_timestamp(touched_at)):
+        if not isinstance(foreground, bool) or not (touched_at is None or is_timestamp(touched_at)):
             raise GatewayError("malformed")
         ctx.presence[request[DEVICE]["device_id"]] = {"foreground": foreground, "touched_at": touched_at}
         return web.Response(status=204)
@@ -123,39 +127,62 @@ def sse_frame(kind: str, data: dict) -> bytes:
 
 
 async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str, keyid: str, cursor: int) -> None:
-    """The stream's frames until it ends (`_ended`). Each round sends the events after the cursor, in pages of PAGE, the
-    first round's being the replay; then a `counts` frame and a `health` frame, each when it differs from the last one
-    sent, so that both follow the replay; and a `: keepalive <time>` comment when the round sent nothing. Then it waits
-    for the bus, or `keepalive_s` at most, unless an event was written while its frames went out, whose word on the
-    bus came before the wait."""
+    """The stream's frames until its device is revoked (`_Revoked`). Each round sends the events after the cursor, in
+    pages of PAGE, the first round's being the replay; then a `counts` frame and a `health` frame, each when it differs
+    from the last one sent, so that both follow the replay; and a `: keepalive <time>` comment when the round sent
+    nothing. Then it waits for the bus, or `keepalive_s` at most, unless an event was written while its frames went
+    out, whose word on the bus came before the wait.
+
+    A revocation ends the stream wherever it lands, and no event written at or after it is sent. The bus is asked
+    before each frame, since this process's revocation (`Bus.close_device`) can land while a frame goes out, when its
+    word wakes no stream; the store is asked after each page is read and before each wait, since the terminal's
+    revocation reaches no bus. The page is read first, so that a page read while the store held the device active
+    holds nothing of its revocation."""
+
+    async def send(frame: bytes) -> None:
+        """Write `frame`, unless the bus has closed the device's streams since the last one (`_Revoked`)."""
+        if ctx.bus.is_closed(device_id):
+            raise _Revoked
+        await response.write(frame)
+
     shown_counts = shown_health = None
-    while not _ended(ctx, device_id, keyid):
+    while True:
         sent = False
-        while events := _served(ctx.db, events_after(ctx.db, cursor, PAGE)):
+        while events := _page(ctx, device_id, keyid, cursor):
             for event in events:
-                await response.write(sse_event(event))
+                await send(sse_event(event))
             cursor, sent = events[-1]["seq"], True
         tally = current_counts(ctx)
         if tally != shown_counts:
-            await response.write(sse_frame("counts", tally))
+            await send(sse_frame("counts", tally))
             shown_counts, sent = tally, True
         health = ctx.health()
         if health != shown_health:
-            await response.write(sse_frame("health", health))
+            await send(sse_frame("health", health))
             shown_health, sent = health, True
         if not sent:
-            await response.write(f": keepalive {ts(ctx.clock.now())}\n\n".encode("ascii"))
+            await send(f": keepalive {ts(ctx.clock.now())}\n\n".encode("ascii"))
         if not events_after(ctx.db, cursor, 1):
+            _check_active(ctx, device_id, keyid)
             await ctx.bus.wait(ctx.keepalive_s)
 
 
-def _ended(ctx: Context, device_id: str, keyid: str) -> bool:
-    """Whether a device's stream ends: its streams were closed on the bus, or the store no longer holds the key that
-    opened it active, as when the terminal revoked the device."""
+def _page(ctx: Context, device_id: str, keyid: str, cursor: int) -> list[dict]:
+    """The page of events after `cursor`, as served, given only when the stream's device is still active once the page
+    is read (`_check_active`)."""
+    events = _served(ctx.db, events_after(ctx.db, cursor, PAGE))
+    _check_active(ctx, device_id, keyid)
+    return events
+
+
+def _check_active(ctx: Context, device_id: str, keyid: str) -> None:
+    """`_Revoked` when the device's streams were closed on the bus, or the store no longer holds the key that opened
+    the stream active, as when the terminal revoked the device."""
     if ctx.bus.is_closed(device_id):
-        return True
+        raise _Revoked
     key = lookup_key(ctx.db, keyid)
-    return key is None or key.state != "active"
+    if key is None or key.state != "active":
+        raise _Revoked
 
 
 def _check_cursor(db: sqlite3.Connection, after: int) -> int:
@@ -233,22 +260,7 @@ def _count(request: web.Request, name: str, *, default: int | None = None, low: 
 
 
 def _reported_build(request: web.Request) -> dict:
-    """C6.5's `build` as the query reports it (C2.4): `build`, the app's commit or `dev` (C9.4), and
-    `profile_expires`, its profile's expiry, which the Simulator leaves out; anything else is `malformed`."""
-    commit, expires = _one(request, "build"), _one(request, "profile_expires")
-    if not (commit == "dev" or commit is not None and ids.COMMIT.fullmatch(commit)):
-        raise GatewayError("malformed")
-    if expires is not None and not _is_timestamp(expires):
-        raise GatewayError("malformed")
-    return {"commit": commit, "profile_expires_at": expires}
-
-
-def _is_timestamp(value: object) -> bool:
-    """Whether `value` is C0.3's timestamp text."""
-    if not isinstance(value, str):
-        return False
-    try:
-        parse_ts(value)
-    except ValueError:
-        return False
-    return True
+    """C6.5's `build` as the query reports it (C2.4), read as a pairing body's is (`pairing.build_report`): `build`,
+    the app's commit or `dev` (C9.4), and `profile_expires`, its profile's expiry, which the Simulator leaves out;
+    anything else, a missing `build` included, is `malformed`."""
+    return build_report({"commit": _one(request, "build"), "profile_expires_at": _one(request, "profile_expires")})

@@ -400,6 +400,121 @@ def test_a_revocation_at_the_terminal_ends_the_stream_at_its_next_wake(tmp_path)
             assert r.content.at_eof() and b"id: 3" not in rest and not ctx.bus.is_closed(d)
     run(go())
 
+def big(ctx, n):
+    """An item whose event is about 20 KB. Three hundred of them, about 6 MB, are four times what the buffers between
+    a stream and a reader that stopped reading take on hera (1.5 to 1.8 MB), so that the stream's round, a page of
+    them, waits on a write."""
+    item = blank_item(f"qna:{n:012x}", "poll", "menu")
+    item.update(since="2026-11-07T22:08:10.000Z", ask="x" * 20000, stream="rest")
+    return put_item(ctx.db, item, float(NOW), ctx.tag_key)
+
+def ids_in(raw):
+    """The ids of the frames in a stream's bytes, in order."""
+    return [int(line[4:]) for line in raw.decode().split("\n") if line.startswith("id: ")]
+
+def test_a_revocation_while_a_stalled_reader_holds_a_round_ends_the_stream_before_its_next_frame(tmp_path):
+    # The review's probe: the revocation lands while the round waits on a write to a reader that stopped reading, when
+    # no word on the bus reaches the stream. It sends no frame after that write, so nothing more of its page, nothing
+    # of the revocation and nothing written after it, and it ends at once, not at its next keepalive.
+    ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
+    second = enrol(ctx, 4, 5); approve_device(ctx.db, second, first, NOW)  # seq 3 to 5
+    ctx.keepalive_s = 30.0                                        # only the revocation can end it within the test
+    for n in range(1, 301):
+        big(ctx, n)                                               # seq 6 to 305: one page
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await get(c, second, "/v1/stream", "after=5", scalar=4)
+            assert await r.content.readline() == b"id: 6\n"
+            await asyncio.sleep(0.5)                              # the stream fills the buffers and waits on a write
+            revoked = await signed(c, "POST", f"/v1/devices/{second}/revoke", keyid=first + ".roster", scalar=2,
+                                   created=NOW, body=b'{"confirmed": true}')
+            assert (revoked.status, head_seq(ctx.db)) == (200, 306)
+            add(ctx, 999); ctx.bus.notify()                       # seq 307, written after the revocation
+            rest = await asyncio.wait_for(r.content.read(), 2)
+            assert r.content.at_eof()
+            return ids_in(rest)
+    sent = run(go())
+    assert sent == list(range(7, sent[-1] + 1)) and sent[-1] < 305  # the page stopped where the revocation found it
+
+def test_a_revocation_at_the_terminal_during_a_round_ends_the_stream_after_the_page_it_was_sending(tmp_path,
+                                                                                                  monkeypatch):
+    # The terminal's revocation reaches no bus, and the stream reads the store after it reads each page: it sends the
+    # rest of the page it was sending, written before the revocation, then nothing more, the revocation included.
+    monkeypatch.setattr(reads, "PAGE", 50)
+    ctx = make_ctx(tmp_path); d = enrol(ctx)                     # seq 1 and 2
+    ctx.keepalive_s = 30.0                                        # only the revocation can end it within the test
+    for n in range(1, 301):
+        big(ctx, n)                                               # seq 3 to 302, in pages of 3 to 52, 53 to 102...
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await get(c, d, "/v1/stream", "after=2")
+            assert await r.content.readline() == b"id: 3\n"
+            await asyncio.sleep(0.5)                              # the stream fills the buffers and waits on a write
+            revoke_device(ctx.db, d, "terminal", NOW)              # seq 303
+            add(ctx, 999); ctx.bus.notify()                       # seq 304, written after the revocation
+            rest = await asyncio.wait_for(r.content.read(), 2)
+            assert r.content.at_eof() and not ctx.bus.is_closed(d)
+            return ids_in(rest)
+    sent = run(go())
+    assert sent == list(range(4, sent[-1] + 1)) and sent[-1] < 302 and (sent[-1] - 2) % 50 == 0
+
+def test_a_page_read_as_the_terminal_revokes_its_device_is_never_sent(tmp_path, monkeypatch):
+    # The stream reads each page before the device's state: had it read the state first, a revocation committed
+    # between the two reads would let the page out, the revocation's own event included.
+    ctx = make_ctx(tmp_path); d = enrol(ctx)                     # seq 1 and 2
+    ctx.keepalive_s = 30.0                                        # only the revocation can end it within the test
+    read, armed = reads.events_after, []
+    def events_after(db, after, limit):
+        if armed and limit == reads.PAGE:                         # a page's read, not the one-event look before a wait
+            armed.clear()
+            revoke_device(ctx.db, d, "terminal", NOW)              # seq 4, committed just before the page is read
+        return read(db, after, limit)
+    monkeypatch.setattr(reads, "events_after", events_after)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await get(c, d, "/v1/stream", "after=2")
+            await frames(r, 2)                                    # the counts and the health
+            armed.append(True); add(ctx, 1); ctx.bus.notify()     # seq 3
+            assert await asyncio.wait_for(r.content.read(), 2) == b"" and r.content.at_eof()
+    run(go())
+
+@pytest.mark.parametrize("left", ["counts", "health", "keepalive", "nothing"])
+def test_a_device_closed_on_the_bus_while_its_round_goes_out_gets_no_further_frame(tmp_path, left):
+    # `close_device` lands while the round's frames go out, when the stream waits on no bus: the stream ends before
+    # the next frame, the counts, the health or the keepalive that the round had left, or before its wait when it had
+    # none left; and it ends quietly, since a revocation is no fault. The close comes from the hosts that the counts
+    # read, or from the health, which is read after the counts.
+    ctx = make_ctx(tmp_path); d = enrol(ctx)                     # seq 1 and 2
+    ctx.keepalive_s = 30.0                                        # only the bus can end it within the test
+    setup_logging(tmp_path / "gateway.log")
+    closing, closer = [], "hosts" if left == "counts" else "health"
+    def close(where):
+        if closing and where == closer:
+            ctx.bus.close_device(d)                               # the store still holds it active
+            return True
+        return False
+    class Hosts:
+        def hosts(self):
+            close("hosts")
+            return {}
+    def health():
+        closed = close("health")
+        return {"at": "2026-11-07T22:20:15.000Z"} if closed and left == "health" else {}
+    ctx.catalog, ctx.health = Hosts(), health
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await get(c, d, "/v1/stream", "after=2")
+            await frames(r, 2)                                    # the counts and the health
+            closing.append(True)
+            if left != "keepalive":
+                add(ctx, 1)                                       # seq 3: its frame goes out first, then the counts
+            ctx.bus.notify()
+            rest = await asyncio.wait_for(r.content.read(), 2)
+            return [frame.split("\n")[0] for frame in rest.decode().split("\n\n") if frame]
+    assert run(go()) == {"counts": ["id: 3"], "health": ["id: 3", "event: counts"], "keepalive": [],
+                         "nothing": ["id: 3", "event: counts"]}[left]
+    assert (tmp_path / "gateway.log").read_text() == ""
+
 def test_a_fault_once_the_stream_began_ends_it_and_logs_only_its_class(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     setup_logging(tmp_path / "gateway.log")

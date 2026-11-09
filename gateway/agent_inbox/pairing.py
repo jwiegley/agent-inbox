@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from agent_inbox import ids
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import sha256_hex
-from agent_inbox.clock import parse_ts, ts
+from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.config import Config
 from agent_inbox.sanitize import sanitize
 from agent_inbox.sigs import point_from_b64url
@@ -306,12 +306,13 @@ def _pairing_fields(body: object) -> tuple[str, str, str, dict | None]:
     name = sanitize(name) if isinstance(name, str) else ""
     if not name.strip() or platform not in PLATFORMS or key_storage not in KEY_STORAGES:
         raise GatewayError("malformed")
-    return name, platform, key_storage, _build_report(body.get("build"))
+    return name, platform, key_storage, build_report(body.get("build"))
 
 
-def _build_report(build: object) -> dict | None:
+def build_report(build: object) -> dict | None:
     """C6.5's `build` from the body's: null, or its commit (40 hex, or `dev`) and its profile's expiry (a
-    timestamp, or null) and nothing else. Anything else is `malformed`."""
+    timestamp, or null) and nothing else. Anything else is `malformed`. The sync reads the build that its query
+    reports (C2.4) through this too."""
     if build is None:
         return None
     if not isinstance(build, dict):
@@ -319,20 +320,9 @@ def _build_report(build: object) -> dict | None:
     commit, expires = build.get("commit"), build.get("profile_expires_at")
     if not (commit == "dev" or isinstance(commit, str) and ids.COMMIT.fullmatch(commit)):
         raise GatewayError("malformed")
-    if expires is not None and not _is_timestamp(expires):
+    if expires is not None and not is_timestamp(expires):
         raise GatewayError("malformed")
     return {"commit": commit, "profile_expires_at": expires}
-
-
-def _is_timestamp(value: object) -> bool:
-    """Whether `value` is C0.3's timestamp text."""
-    if not isinstance(value, str):
-        return False
-    try:
-        parse_ts(value)
-    except ValueError:
-        return False
-    return True
 
 
 def _usable_code(db: sqlite3.Connection, code: object, rekey: object, now: float) -> tuple[str, str | None]:

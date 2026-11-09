@@ -12,7 +12,8 @@ from agent_inbox import cli
 from agent_inbox.audit import verify_chain
 from agent_inbox.cli import main
 from agent_inbox.clock import FakeClock
-from agent_inbox.pairing import PAIR_CODE_TTL_S, PENDING_TTL_S, KeyRef, code_used_by, device_json, rekey_pending, roster
+from agent_inbox.pairing import (PAIR_CODE_TTL_S, PENDING_TTL_S, KeyRef, build_report, code_used_by, device_json,
+                                 rekey_pending, roster)
 from agent_inbox.sanitize import sanitize
 from agent_inbox.store import events_after
 from agent_inbox.tlsid import ensure_tls, leaf_pin
@@ -350,6 +351,18 @@ def test_a_body_out_of_c62s_shape_is_malformed(tmp_path, change):
     db, cfg = setup(tmp_path)
     request = {**body(issue_pair_code(db, cfg, PIN, T0).code), **change}
     assert refusal(begin_pairing, db, cfg, request, "pair:" + SIG, PIN, T0).code == "malformed"
+
+
+def test_build_report_is_the_one_reading_of_c65s_build_for_pairing_and_the_sync():
+    # The sync reads the query's build and profile_expires through it as the body's build, so a missing commit there,
+    # the query's missing build, is malformed as here.
+    build = {"commit": "a" * 40, "profile_expires_at": "2026-11-14T22:20:00.000Z"}
+    assert build_report(None) is None and build_report({**build, "xcode": "27.2"}) == build
+    assert build_report({"commit": "dev"}) == {"commit": "dev", "profile_expires_at": None}
+    for bad in ("dev", [build], {"commit": None, "profile_expires_at": None}, {"commit": "DEV"}, {"commit": "A" * 40},
+                {"commit": "a" * 39}, {"commit": "dev", "profile_expires_at": "2026-11-14"},
+                {"commit": "dev", "profile_expires_at": 1794090000}):
+        assert refusal(build_report, bad).code == "malformed"
 
 
 def test_a_missing_key_reads_as_null_and_an_unknown_one_is_left_out(tmp_path):
