@@ -56,9 +56,10 @@ public enum ChatPrompt: Equatable, Sendable {
 ///
 /// A message goes with a new lowercase `message_id` and the flow's `hold_ms`, which the setting and VoiceOver decide (§6.6).
 /// It shows in its hold until the store or a fetch brings hera's copy, and the flow's strip offers its Undo, which puts the
-/// text back in the composer, or, once the model is gone, in a personal chat's stored draft (§9.5). While hera cannot be
-/// reached, or when its answer is lost, a personal chat's message waits in the outbox under its id, and a Positron chat's
-/// stays in the composer with `Not sent · Send` (§9.5).
+/// text back in the composer, or, once the model is gone, where the flow puts text back: the chat's open model, else a
+/// personal chat's stored draft (§9.5). While hera cannot be reached, or when its answer is lost, a personal chat's message
+/// waits in the outbox under its id, and a Positron chat's stays in the composer with `Not sent · Send` (§9.5). Text the
+/// flow puts back from elsewhere, a message the outbox's flush could not send among it, comes in through `takeBack`.
 @MainActor @Observable
 public final class ChatModel {
     /// The chat's messages, oldest first, as its screen lists them.
@@ -235,9 +236,10 @@ public final class ChatModel {
     /// id of the same text kept after a send that may have reached hera, with the flow's `hold_ms`.
     ///
     /// hera's 202 shows it in its hold, empties the composer of it, has the bottom offer Next, and puts `Message to {title} ·
-    /// Undo` on the strip, whose Undo puts the text back in the composer. The strip can outlive the model: a personal chat's
-    /// text then goes back to its stored draft, which the composer takes when the chat opens again, and a Positron chat's,
-    /// whose draft lives in its model alone (C1.6), goes with the model. A 422 `confirm_command` or `confirm_control` asks
+    /// Undo` on the strip, whose Undo puts the text back in the composer. The strip can outlive the model: the text then goes
+    /// where the flow puts text back (`AnswerFlow.putBack`), into the chat's open model, a chat opened again meanwhile, else
+    /// into a personal chat's stored draft, which the composer takes when the chat opens again; a Positron chat's, whose draft
+    /// lives in a model alone (C1.6), goes with the model. A 422 `confirm_command` or `confirm_control` asks
     /// `prompt`, and any other refusal shows its `error.reason`; the composer keeps its text either way. While hera cannot be
     /// reached, or when its answer is lost, a personal chat's message waits in the outbox (`Queued: sends when hera
     /// answers`), and a Positron chat's stays in the composer (`Not sent · Send`).
@@ -334,22 +336,33 @@ public final class ChatModel {
     }
 
     /// hera holds `message` (C3.1): it shows in the hold's state, the composer empties of it, the bottom offers Next, and the
-    /// strip offers its Undo. The strip does not keep the model: when hera drops the hold once the model is gone, a personal
-    /// chat's text goes back to its stored draft, and a Positron chat's is never stored (C1.6).
+    /// strip offers its Undo. The strip does not keep the model: when hera drops the hold once the model is gone, the flow
+    /// puts the text back, into the chat's open model, else a personal chat's stored draft; a Positron chat's is never
+    /// stored (C1.6).
     private func accepted(_ message: OutgoingMessage, _ hold: HoldAccepted) {
         unsent = nil
         echoes.append(echo(of: message, held: hold))
         if draft == message.text { draft = "" }
         justSent = true
         rebuild()
-        let store = store, chatId = chat.id, positron = chat.positron
-        flow.track(hold, text: Lines.messageTo(title)) { [weak self] in
+        let flow = self.flow, chatId = chat.id, positron = chat.positron
+        flow.track(hold, text: Lines.messageTo(title)) { [weak self, weak flow] in
             if let self {
                 self.undone(message)
-            } else if !positron {
-                Self.putBack(message.text, inStoredDraftOf: chatId, store: store)
+            } else {
+                flow?.putTextBack(message.text, chatId: chatId, line: nil, storable: !positron)
             }
         }
+    }
+
+    /// Puts `text` back in the composer, before anything typed since, on a line of its own, and shows `line` as the line
+    /// about the last send, `nil` clearing it (ruling on text put back into a chat, Task 25b). The flow's `putBack` routes
+    /// here the text it puts back into this chat while it is open: an Undo hera settled after the model that sent the
+    /// message had gone, `nil`; a message the outbox's flush could not send, or one moved back from the outbox, `Not sent ·
+    /// Send`. A personal chat's stored draft follows, as it does a keystroke; a Positron chat's stays in the model (C1.6).
+    public func takeBack(text: String, line: String?) {
+        draft = Self.composer(putting: text, before: draft)
+        setSendLine(line)
     }
 
     /// hera dropped `message`'s hold on John's Undo: its text goes back in the composer, before anything typed since.
@@ -359,9 +372,10 @@ public final class ChatModel {
         rebuild()
     }
 
-    /// Puts `text` back in a personal chat's stored draft, before what it keeps, for an Undo that hera settles after the chat's
-    /// model has gone: the composer takes it when the chat opens again (§9.5). A draft the store cannot read is left as it is.
-    private static func putBack(_ text: String, inStoredDraftOf chatId: String, store: InboxStore) {
+    /// Puts `text` back in a personal chat's stored draft, before what it keeps, for text the flow puts back while no model of
+    /// the chat is open: the composer takes it when the chat opens again (§9.5). A draft the store cannot read is left as it
+    /// is.
+    static func putBack(_ text: String, inStoredDraftOf chatId: String, store: InboxStore) {
         do {
             let kept = try store.draft(chatId: chatId) ?? ""
             try store.setDraft(composer(putting: text, before: kept), chatId: chatId)

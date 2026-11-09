@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// What became of a tap (§6.5, §6.6, §9.5).
 public enum FlowResult: Equatable, Sendable {
@@ -57,6 +58,14 @@ public final class AnswerFlow {
     public private(set) var sending: Set<String> = []
     /// The items whose answer waits in the outbox, kept in step with it, those an earlier launch left there among them.
     public private(set) var queued: Set<String> = []
+    /// Puts text back into the composer of the chat `chatId` with `line`, `nil` for none, and says whether an open chat took
+    /// it. `InboxApp` sets it (Task 30) and routes the text to the `ChatModel` it keeps open for that chat, through
+    /// `ChatModel.takeBack(text:line:)`. The flow calls it for every text it puts back (§9.5): a message whose Undo hera
+    /// settles once the model that sent it has gone, and a message from the outbox that hera refuses at the flush, with
+    /// `Not sent · Send`, or whose Undo hera settles. When it is not set, or no chat takes the text, the flow writes the text
+    /// into the chat's stored draft itself, before what the draft keeps; a Positron chat's text is never stored (C1.6).
+    /// `InboxApp` keeps a `ChatModel` alive while any hold of its is pending, so that its own Undo reaches it.
+    @ObservationIgnored public var putBack: (@MainActor (_ chatId: String, _ text: String, _ line: String?) -> Bool)?
 
     /// How long an outcome or a refusal stays on the strip (§6.5).
     private static let outcomeSeconds: TimeInterval = 2
@@ -68,6 +77,8 @@ public final class AnswerFlow {
         .recorded, .awaitingConfirmation, .unconfirmed, .uncertain, .refused, .sent, .applied, .notApplied, .dropped,
         .cancelled,
     ]
+    /// Where the flow notes what it does that nothing on the screen shows: ids only, never text (C1.6).
+    private static let log = Logger(subsystem: "com.newartisans.agentinbox", category: "outbox")
 
     private let client: GatewayClient
     private let outbox: Outbox
@@ -420,26 +431,36 @@ public final class AnswerFlow {
 
     // MARK: The outbox (§9.5, §12.6, CC-18)
 
-    /// Sends each answer in the outbox younger than 600 s from its `given_at`, in the order given, with `outbox: true` and its
-    /// stored `answer_id`, `given_at`, digest and `hold_ms`; the strip reads `Sending {key}, given {HH:mm} offline`.
+    /// Sends each entry the outbox holds as due, an answer or a chat message, in the order given, each under its stored id and
+    /// with its stored `hold_ms`, the hold John's setting gave at the tap, which CC-18's binding tuple leaves out (ruling on
+    /// entries that cannot be sent, Task 25b). An entry that has left the outbox since the flush read it is passed over.
     ///
-    /// An answer leaves the outbox on hera's 202, `replayed` or not, or on a refusal of the item itself (400, 404, 409, 413,
-    /// 422). Any other refusal (401, 403, 429, a 5xx) or a call no listener answers keeps it with its `given_at` and ends the
-    /// flush, to be sent again later under the same id, and not before `retry_after_s` when hera gives one; an answer John
-    /// undid while it was on its way leaves the outbox whatever came back, or, when the store keeps it, says it still waits,
-    /// with Undo. Older answers wait for `sendFromReview`. One flush runs at a time.
+    /// An answer goes with `outbox: true` and its stored `given_at` and digest, and the strip reads `Sending {key}, given
+    /// {HH:mm} offline`. A message goes as `MessageBody`, which has no `outbox` key (ruling on Task 23's due messages, Task
+    /// 25b), and its 202 is tracked as a fresh send's is: `Message to {title} · Undo` until its hold's end, and an Undo hera
+    /// settles puts its text back into its chat (`putBack`).
+    ///
+    /// An entry leaves the outbox on hera's 202, `replayed` or not, or on a refusal of the item or the message itself (400,
+    /// 404, 409, 413, 422); a refused message's text goes back into its chat with `Not sent · Send`. Any other refusal (401,
+    /// 403, 429, a 5xx) or a call no listener answers keeps it with its `given_at` and ends the flush, to be sent again later
+    /// under the same id, and not before `retry_after_s` when hera gives one; an answer John undid while it was on its way
+    /// leaves the outbox whatever came back, or, when the store keeps it, says it still waits, with Undo. An answer without
+    /// its key, path or digest, or a message without its text, cannot be sent: it leaves the outbox with one line in the log
+    /// and nothing shown, so that its item is not queued for ever. Older answers wait for `sendFromReview`. One flush runs at
+    /// a time.
     public func flush() async {
         guard !flushing else { return }
         if let retryNotBefore, now() < retryNotBefore { return }
         flushing = true
         defer { flushing = false }
         let due = (try? outbox.due(now: WireTime(date: now()))) ?? []
-        for entry in due where entry.kind == .answer && queued.contains(entry.target) {
+        for entry in due where stillWaits(entry) {
             guard await send(entry).goOn else { return }
         }
     }
 
     /// Sends the outbox's answer `id`, whatever its age, as `flush` sends one, on John's tap under `Not sent ({n}) · Review`.
+    /// A message is never sent from there: one too old to go by itself goes back to its composer.
     public func sendFromReview(_ id: String) async -> FlowResult {
         guard let entry = (try? outbox.all())?.first(where: { $0.id == id && $0.kind == .answer }) else {
             return .refused(line: Lines.nothingToSend)
@@ -448,10 +469,61 @@ public final class AnswerFlow {
         return await send(entry).result
     }
 
-    /// Sends one outbox answer, and says whether a flush may go on to the next.
+    /// Whether the outbox still holds `entry`. A read that fails says it does not, and the entry waits for the next flush.
+    private func stillWaits(_ entry: OutboxEntry) -> Bool {
+        (try? outbox.all())?.contains { $0.id == entry.id } ?? false
+    }
+
+    /// Sends one outbox entry, and says whether a flush may go on to the next.
     private func send(_ entry: OutboxEntry) async -> (result: FlowResult, goOn: Bool) {
+        switch entry.kind {
+        case .answer: await sendAnswer(entry)
+        case .message: await sendMessage(entry)
+        }
+    }
+
+    /// Sends one outbox message (C3.4): `flush` says how.
+    private func sendMessage(_ entry: OutboxEntry) async -> (result: FlowResult, goOn: Bool) {
+        guard let text = entry.text else { return discard(entry, lacking: "its text") }
+        let body = MessageBody(messageId: entry.id, text: text, asCommand: false, confirm: nil, holdMs: entry.holdMs)
+        switch await call(.postMessage(chatId: entry.target, body: body)) {
+        case .accepted(let accepted):
+            removeFromOutbox(entry.id)
+            track(accepted, text: Lines.messageTo(entry.title)) { [weak self] in
+                self?.putTextBack(text, chatId: entry.target, line: nil, storable: true)
+            }
+            return (.held(holdId: accepted.holdId), true)
+        case .refused(let status, let refusal):
+            let forGood = Self.itemLevelRefusals.contains(status)
+            if forGood {
+                // hera refused the message itself, which binds nothing (C3.1). Its text goes back once it has left the
+                // outbox, so that a message the store keeps goes back once, when it leaves at a later flush.
+                if removeFromOutbox(entry.id) {
+                    putTextBack(text, chatId: entry.target, line: Lines.notSentSend, storable: true)
+                }
+            } else if let wait = refusal.error.retryAfterS {
+                retryNotBefore = now().addingTimeInterval(TimeInterval(wait))
+            }
+            show(outcome: refusal.error.reason, tone: .neutral, target: entry.target)
+            return (.refused(line: refusal.error.reason), forGood)
+        case .lost:
+            show(outcome: Lines.queued, tone: .neutral, target: entry.target)
+            return (.queued, false)
+        }
+    }
+
+    /// Takes `entry`, which lacks `what` and so cannot be sent, out of the outbox, with one line in the log and nothing on the
+    /// strip, and lets a flush go on.
+    private func discard(_ entry: OutboxEntry, lacking what: String) -> (result: FlowResult, goOn: Bool) {
+        Self.log.error("Removed outbox entry \(entry.id, privacy: .public), which lacks \(what, privacy: .public)")
+        removeFromOutbox(entry.id)
+        return (.refused(line: Lines.nothingToSend), true)
+    }
+
+    /// Sends one outbox answer (C3.3): `flush` says how.
+    private func sendAnswer(_ entry: OutboxEntry) async -> (result: FlowResult, goOn: Bool) {
         guard let key = entry.key, let path = entry.path, let digest = entry.displayDigest else {
-            return (.refused(line: Lines.nothingToSend), true)
+            return discard(entry, lacking: "its key, path or digest")
         }
         let body = AnswerBody(
             answerId: entry.id, choice: key, condition: entry.condition, displayDigest: digest, givenAt: entry.givenAt,
@@ -517,6 +589,17 @@ public final class AnswerFlow {
     private func refreshQueued() {
         guard let entries = try? outbox.all() else { return }
         queued = Set(entries.filter { $0.kind == .answer }.map(\.target))
+    }
+
+    // MARK: Text put back (§9.5)
+
+    /// Puts `text` back into the chat `chatId`: into its open model's composer, with `line`, when `putBack` finds one, else
+    /// into its stored draft, before what the draft keeps, on a line of its own, unless `storable` is false, as for a
+    /// Positron chat, whose text never reaches the store (C1.6).
+    func putTextBack(_ text: String, chatId: String, line: String?, storable: Bool) {
+        if putBack?(chatId, text, line) == true { return }
+        guard storable else { return }
+        ChatModel.putBack(text, inStoredDraftOf: chatId, store: outbox.store)
     }
 
     // MARK: The write's life

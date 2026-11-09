@@ -555,6 +555,75 @@ import AgentInboxFixtures
         #expect(try store.draft(chatId: chatId) == nil)
     }
 
+    // MARK: Text put back (ruling on text put back into a chat, Task 25b)
+
+    /// `takeBack` puts text into the composer before anything typed since, on a line of its own, shows the line it is given,
+    /// `nil` clearing it, and keeps a personal chat's draft as a keystroke does; a Positron chat's stays in the model.
+    @Test func takeBackPutsTheTextBeforeWhatWasTypedAndShowsItsLine() async throws {
+        let c = try await open(item(chatId), ScriptedTransport())
+        c.model.takeBack(text: "Keep it greppable.", line: "Not sent · Send")
+        #expect(c.model.draft == "Keep it greppable." && c.model.line == "Not sent · Send" && c.model.bottom == .send)
+        #expect(try c.store.draft(chatId: chatId) == "Keep it greppable.")
+        c.model.draft = "And the 2025 archive."
+        c.model.takeBack(text: "Append speed most.", line: nil)
+        #expect(c.model.draft == "Append speed most.\nAnd the 2025 archive." && c.model.line == nil)
+        #expect(try c.store.draft(chatId: chatId) == "Append speed most.\nAnd the 2025 archive.")
+        let positron = try await open(item(chatId) { $0.positron = true }, ScriptedTransport(), load: false)
+        positron.model.takeBack(text: "Retry the shard on gpu-7.", line: "Not sent · Send")
+        #expect(positron.model.draft == "Retry the shard on gpu-7." && positron.model.line == "Not sent · Send")
+        #expect(try positron.store.draft(chatId: chatId) == nil)
+    }
+
+    /// An Undo hera settles once the model that sent the message has gone goes through the flow's `putBack`, which
+    /// `InboxApp` routes to the chat's open model: a chat opened again meanwhile takes the text before what John typed
+    /// since, and its next keystroke keeps both (Task 24's New 1).
+    @Test func anUndoAfterTheChatClosedReachesTheChatOpenedAgain() async throws {
+        let fake = FakeGateway(now: { [clock] in clock.now })
+        let store = try InboxStore.inMemory(), id = chatId, clock = self.clock
+        var first: Chat? = try await open(item(chatId), fake, store: store)
+        let flow = try #require(first?.flow), outbox = try #require(first?.outbox)
+        weak let closed = first?.model
+        first?.model.draft = "Append speed most."
+        await first?.model.send()
+        first = nil
+        #expect(closed == nil && flow.strip?.text == "Message to ingest-worker-3 · Undo")
+        let client = GatewayClient(transport: fake, identity: TestIdentity(), journal: store, now: { clock.now })
+        let again = ChatModel(chat: item(chatId), client: client, store: store, flow: flow, outbox: outbox, now: { clock.now }, timeZone: zone)
+        await again.load()
+        flow.putBack = { [weak again] chatId, text, line in
+            guard chatId == id, let again else { return false }
+            again.takeBack(text: text, line: line)
+            return true
+        }
+        again.draft = "And keep it greppable."
+        await flow.undo()
+        #expect(fake.requests.last?.method == "DELETE")
+        #expect(try again.draft == "Append speed most.\nAnd keep it greppable." && store.draft(chatId: chatId) == again.draft)
+        again.draft += "!"
+        #expect(try store.draft(chatId: chatId) == "Append speed most.\nAnd keep it greppable.!")
+    }
+
+    /// A message queued offline that hera refuses at the flush comes back to its open chat with `Not sent · Send` (ruling on
+    /// Task 23's due messages), and the composer and the stored draft hold it again.
+    @Test func aMessageRefusedAtTheFlushComesBackToItsOpenChat() async throws {
+        let t = ScriptedTransport(), id = chatId
+        let c = try await open(item(chatId), t, knobs: Knobs(.offline(lastSynced: clock.now)))
+        c.flow.putBack = { [weak model = c.model] chatId, text, line in
+            guard chatId == id, let model else { return false }
+            model.takeBack(text: text, line: line)
+            return true
+        }
+        c.model.draft = "Keep it greppable."
+        await c.model.send()
+        #expect(c.model.line == "Queued: sends when hera answers" && c.model.draft.isEmpty && t.sent.isEmpty)
+        c.knobs.connection = .live(lastHeard: clock.now)
+        t.on("POST", messagesPath, status: 422, json: refusal("use_answer_bar", "Use the answer bar."))
+        await c.flow.flush()
+        #expect(try c.outbox.all().isEmpty && posts(t).count == 1)
+        #expect(c.model.draft == "Keep it greppable." && c.model.line == "Not sent · Send" && c.model.bottom == .send)
+        #expect(try c.store.draft(chatId: chatId) == "Keep it greppable.")
+    }
+
     @Test func herasCopyReplacesJohnsOwn() async throws {
         let fake = FakeGateway(now: { [clock] in clock.now })
         let c = try await open(item(chatId), fake)

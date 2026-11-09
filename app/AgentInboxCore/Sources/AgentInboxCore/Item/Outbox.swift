@@ -78,7 +78,9 @@ public final class Outbox: Sendable {
     /// How long after its `givenAt` an entry still goes by itself: 600 s, in milliseconds.
     private static let window: Int64 = 600_000
 
-    private let store: InboxStore
+    /// The store that keeps the entries, where the flow also puts back a message's text, in its chat's draft, when no open
+    /// chat takes it.
+    let store: InboxStore
 
     public init(store: InboxStore) {
         self.store = store

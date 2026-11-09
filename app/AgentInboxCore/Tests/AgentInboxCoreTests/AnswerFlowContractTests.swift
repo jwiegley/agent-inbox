@@ -742,6 +742,148 @@ import AgentInboxFixtures
         #expect(await f.sendFromReview(id) == .refused(line: "Nothing to send."))
     }
 
+    // MARK: The outbox's messages, and text put back (rulings on Task 23's due messages and on text put back, Task 25b)
+
+    /// One text the flow put back into a chat, through `putBack`.
+    struct PutBack: Equatable {
+        let chatId: String
+        let text: String
+        let line: String?
+    }
+
+    /// What `putBack` was given, and what it answers: whether a chat's model took the text.
+    @MainActor final class PutBacks {
+        var calls: [PutBack] = []
+        var taken = true
+    }
+
+    /// `putBacks` as the flow's `putBack`, as `InboxApp` sets it.
+    func route(_ f: AnswerFlow, to putBacks: PutBacks) {
+        f.putBack = { chatId, text, line in
+            putBacks.calls.append(PutBack(chatId: chatId, text: text, line: line))
+            return putBacks.taken
+        }
+    }
+
+    /// The chat's message `text` in the outbox under `id`, given now with a hold of 6 s.
+    func queueMessage(_ outbox: Outbox, _ text: String = "Keep it greppable.", id: String = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10")
+        throws
+    {
+        try outbox.enqueueMessage(chat: item(chat), messageId: id, text: text, givenAt: WireTime(date: clock.now), holdMs: 6000)
+    }
+
+    /// A due message goes as its own body, `MessageBody`, with no `outbox` key: under its stored `message_id` and with its
+    /// stored `hold_ms`, whatever the setting now says, to its chat. hera's 202 takes it out of the outbox and is tracked as
+    /// a fresh send's is: `Message to {title} · Undo` until the hold's `due_at`. Its Undo puts the text back into its chat,
+    /// with no line.
+    @Test func aDueMessageGoesUnderItsIdAndItsHoldAndItsUndoPutsItBack() async throws {
+        let hold = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", id = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/chats/\(chat)/messages", status: 202, json: accepted(hold, op: "message", target: chat))
+        t.on("DELETE", "/v1/holds/\(hold)", status: 200, json: cancelledHold(hold, op: "message", target: chat))
+        let (f, outbox, _) = try make(t), putBacks = PutBacks()
+        route(f, to: putBacks)
+        try queueMessage(outbox)
+        await f.flush()
+        let sent = try #require(posts(t).first)
+        #expect(posts(t).count == 1 && sent.path == "/v1/chats/\(chat)/messages")
+        #expect(String(decoding: sent.body, as: UTF8.self)
+            == #"{"as_command":false,"confirm":null,"hold_ms":6000,"message_id":"\#(id)","text":"Keep it greppable."}"#)
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending.isEmpty)
+        #expect(f.strip == Strip(text: "Message to ingest-worker-3 · Undo", undoable: true, tone: .neutral, target: chat,
+                                 until: WireTime(string: "2026-11-07T22:20:08.000Z")!.date))
+        await f.undo()
+        #expect(deletes(t) == ["/v1/holds/\(hold)"] && f.strip == nil)
+        #expect(putBacks.calls == [PutBack(chatId: chat, text: "Keep it greppable.", line: nil)])
+        #expect(await f.sendFromReview(id) == .refused(line: "Nothing to send.") && posts(t).count == 1)
+    }
+
+    /// A message hera refuses for itself (400, 404, 409, 413, 422) leaves the outbox, and its text goes back to its chat with
+    /// `Not sent · Send`; the strip shows hera's reason, and the flush goes on. Any other refusal, or a call no listener
+    /// answers, keeps it in the outbox, puts nothing back, and ends the flush.
+    @Test func aMessageRefusedForItselfGoesBackToItsChatAndAnyOtherFailureKeepsIt() async throws {
+        for status in [400, 404, 409, 413, 422] {
+            let t = ScriptedTransport()
+            t.on("POST", "/v1/chats/\(chat)/messages", status: status, json: refusal("text_too_long", "Too long: at most 4000 characters."))
+            t.on("POST", "/v1/items/\(stq)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", target: stq))
+            let (f, outbox, _) = try make(t), putBacks = PutBacks()
+            route(f, to: putBacks)
+            try queueMessage(outbox)
+            clock.advance(1)
+            try outbox.enqueueAnswer(item: item(stq), key: "A", condition: nil, path: .screen, answerId: Ids.newUUID(),
+                                     givenAt: WireTime(date: clock.now), holdMs: 3000)
+            await f.flush()
+            #expect(putBacks.calls == [PutBack(chatId: chat, text: "Keep it greppable.", line: "Not sent · Send")], "\(status)")
+            #expect(try outbox.all().isEmpty && posts(t).count == 2 && f.sending == [stq], "\(status): the flush goes on")
+        }
+        for (status, code) in [(401, "signature_stale"), (403, "device_pending"), (429, "rate_limited"), (500, "internal"),
+                               (503, "writes_disabled")] {
+            let t = ScriptedTransport()
+            t.on("POST", "/v1/chats/\(chat)/messages", status: status, json: refusal(code, "Answers paused on hera."))
+            let (f, outbox, _) = try make(t), putBacks = PutBacks()
+            route(f, to: putBacks)
+            try queueMessage(outbox)
+            clock.advance(1)
+            try outbox.enqueueAnswer(item: item(stq), key: "A", condition: nil, path: .screen, answerId: Ids.newUUID(),
+                                     givenAt: WireTime(date: clock.now), holdMs: 3000)
+            await f.flush()
+            #expect(putBacks.calls.isEmpty && posts(t).count == 1 && f.sending.isEmpty, "\(status): the flush ends")
+            #expect(try outbox.all().count == 2 && f.strip?.text == "Answers paused on hera." && f.strip?.undoable == false, "\(status)")
+        }
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, outbox, _) = try make(t), putBacks = PutBacks()
+        route(f, to: putBacks)
+        try queueMessage(outbox)
+        await f.flush()
+        #expect(try putBacks.calls.isEmpty && outbox.all().count == 1 && f.strip?.text == "Queued: sends when hera answers")
+    }
+
+    /// With no open chat to take it, `putBack` unset or answering false, the flow puts the text into the chat's stored
+    /// draft itself, before the words the draft keeps, on a line of their own.
+    @Test func textNoOpenChatTakesGoesToItsStoredDraft() async throws {
+        for taken in [nil, false] {
+            let store = try InboxStore.inMemory()
+            let t = ScriptedTransport()
+            t.on("POST", "/v1/chats/\(chat)/messages", status: 422, json: refusal("empty_text", "Nothing to send."))
+            let (f, outbox, _) = try make(t, store: store), putBacks = PutBacks()
+            if let taken {
+                putBacks.taken = taken
+                route(f, to: putBacks)
+            }
+            try store.setDraft("And the 2025 archive.", chatId: chat)
+            try queueMessage(outbox)
+            await f.flush()
+            #expect(try store.draft(chatId: chat) == "Keep it greppable.\nAnd the 2025 archive.", "\(String(describing: taken))")
+            #expect(try putBacks.calls.count == (taken == nil ? 0 : 1) && outbox.all().isEmpty)
+        }
+    }
+
+    /// Ruling on entries that cannot be sent (Task 25b): an answer entry missing its key, its path or its digest is taken
+    /// out of the outbox at the flush, with nothing shown, so that its item is not queued for ever, and the flush goes on.
+    /// The stored `hold_ms` is what a flushed answer sends, whatever the setting says now.
+    @Test func anAnswerEntryThatCannotBeSentLeavesTheOutbox() async throws {
+        for field in ["key", "path", "display_digest"] {
+            let (store, path, directory) = try onDisk()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let t = ScriptedTransport()
+            t.on("POST", "/v1/items/\(stq)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", target: stq))
+            let outbox = Outbox(store: store), broken = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+            try outbox.enqueueAnswer(item: item(poll), key: "1", condition: nil, path: .screen, answerId: broken,
+                                     givenAt: WireTime(date: clock.now), holdMs: 3000)
+            clock.advance(1)
+            try outbox.enqueueAnswer(item: item(stq), key: "A", condition: nil, path: .screen, answerId: Ids.newUUID(),
+                                     givenAt: WireTime(date: clock.now), holdMs: 6000)
+            _ = try InboxStoreContractTests.sql(path, "UPDATE outbox SET json = json_remove(json, '$.\(field)') WHERE id = '\(broken)'")
+            let (f, kept, _) = try make(t, store: store)
+            #expect(f.queued == [poll, stq], "\(field)")
+            await f.flush()
+            let sent = try #require(posts(t).first)
+            #expect(posts(t).count == 1 && sent.path == "/v1/items/\(stq)/answer" && body(sent)["hold_ms"] as? Int == 6000, "\(field)")
+            #expect(try kept.all().isEmpty && f.queued.isEmpty && f.sending == [stq], "\(field)")
+            #expect(f.strip?.text == "Sending A, given 14:20 offline", "\(field)")
+        }
+    }
+
     // MARK: The lines
 
     @Test func theHoldAndTheStripsLines() {
