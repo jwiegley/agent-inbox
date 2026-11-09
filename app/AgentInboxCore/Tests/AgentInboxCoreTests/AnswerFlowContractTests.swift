@@ -1195,6 +1195,65 @@ import AgentInboxFixtures
         #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending.isEmpty && f.strip == nil && posts(t).count == 3)
     }
 
+    /// Ruling on Task 25b's M-1 (Task 30b): an answer John undid never goes from the outbox. The Undo of a queued answer takes
+    /// its entry out; when the store keeps the entry, the flow remembers the answer as undone for the pairing's life, and a
+    /// later flush sends nothing for it, and takes it out once the store lets it.
+    @Test func aQueuedAnswerJohnUndidNeverGoesFromTheOutbox() async throws {
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, outbox, _) = try make(t, store: store)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        _ = try InboxStoreContractTests.sql(path, Self.keepEntries)
+        await f.undo()
+        #expect(try outbox.all().count == 1 && f.queued == [poll], "the store kept it")
+        clock.advance(3)
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        await f.flush()
+        #expect(posts(t).count == 2, "the flush sends nothing for it")
+        _ = try InboxStoreContractTests.sql(path, Self.keepNoMore)
+        await f.flush()
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && posts(t).count == 2 && f.sending.isEmpty)
+    }
+
+    /// The same for an answer from the outbox that John undid on its way (ruling on Task 25b's M-1, Task 30b): its entry
+    /// leaves at the Undo, and when the store keeps it and the request is lost, the next flush does not send it again, so that
+    /// a sync showing the first request held cannot have the stale Undo delete an answer sent anew.
+    @Test func anOutboxAnswerJohnUndidOnItsWayIsNotSentAgain() async throws {
+        let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+        let (f, outbox, t) = try await queuedAnswer()
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(holdId))
+        t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
+        let flushing = Task { await f.flush() }
+        try await posted.arrived()
+        await f.undo()
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty, "the entry leaves at the Undo")
+        posted.open()
+        await flushing.value
+        #expect(deletes(t) == ["/v1/holds/\(holdId)"] && f.sending.isEmpty)
+
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let u = ScriptedTransport(); u.fail(.lan, with: .lost); u.fail(.wg, with: .lost)
+        let (g, kept, _) = try make(u, store: store)
+        #expect(await g.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        let flushed = u.gate("POST", "/v1/items/\(poll)/answer")
+        u.fail(.lan, with: .lost)
+        u.fail(.wg, with: .lost)
+        _ = try InboxStoreContractTests.sql(path, Self.keepEntries)
+        let resending = Task { await g.flush() }
+        try await flushed.arrived()
+        await g.undo()
+        flushed.open()
+        await resending.value
+        #expect(try kept.all().count == 1 && g.sending == [poll], "the store kept it, and the write waits for a sync")
+        clock.advance(3)
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(holdId))
+        await g.flush()
+        #expect(posts(u).count == 4, "the next flush does not send it again")
+    }
+
     @Test func anOldAnswerGoesOnlyOnJohnsTap() async throws {
         let (f, outbox, t) = try await queuedAnswer()
         let id = try #require(try outbox.all().first?.id)

@@ -113,6 +113,9 @@ public final class AnswerFlow {
     /// never takes one of them for its own, as a lagging stream could have it do (ruling on Task 25b's N-1, Task 30b). Hold
     /// ids are v4 UUIDs (C0.5), so a hold one write placed is never another's.
     private var ownHolds: Set<String> = []
+    /// The answers John undid, by id, kept for the pairing's life: an outbox entry under one of them never goes, however the
+    /// store kept it (ruling on Task 25b's M-1, Task 30b).
+    private var undone: Set<String> = []
     private var flushing = false
     /// When the outbox may be flushed again, after hera asked to wait (`retry_after_s`).
     private var retryNotBefore: Date?
@@ -327,14 +330,20 @@ public final class AnswerFlow {
     /// The strip stops offering Undo at the tap. While a write's Undo is under way, that write keeps Undo's place, so that a
     /// second tap before hera answers undoes nothing older. A queued answer the store cannot remove keeps its write, its strip
     /// and Undo, so that John can take it back again.
+    ///
+    /// An answer John undoes is remembered as undone, and its outbox entry, an answer queued or one from the outbox on its
+    /// way, leaves the outbox at the tap: `flush` never sends an entry under an undone answer's id, should the store keep it
+    /// (ruling on Task 25b's M-1, Task 30b).
     public func undo() async {
         let at = now()
         guard let write = writes.last(where: { $0.undoRequested || $0.inWindow(at: at) }), !write.undoRequested else { return }
+        if let answerId = write.answerId { undone.insert(answerId) }
         if let outboxId = write.outboxId {
             if removeFromOutbox(outboxId) { forget(write) }
             return
         }
         write.undoRequested = true
+        if let answerId = write.answerId { removeFromOutbox(answerId) }
         if stripOwner === write { clearStrip() }
         // Without its 202 the write has no hold to name yet: the 202 sends the DELETE.
         await cancel(write)
@@ -592,8 +601,9 @@ public final class AnswerFlow {
     /// under the same id, and not before `retry_after_s` when hera gives one; an answer John undid while it was on its way
     /// leaves the outbox whatever came back, or, when the store keeps it, says it still waits, with Undo. An answer without
     /// its key, path or digest, or a message without its text, cannot be sent: it leaves the outbox with one line in the log
-    /// and nothing shown, so that its item is not queued for ever. Older answers wait for `sendFromReview`. One flush runs at
-    /// a time.
+    /// and nothing shown, so that its item is not queued for ever. An answer John undid is never sent: its entry, which the
+    /// store kept at the Undo, leaves the outbox now if the store lets it (ruling on Task 25b's M-1, Task 30b). Older answers
+    /// wait for `sendFromReview`. One flush runs at a time.
     public func flush() async {
         guard !flushing else { return }
         if let retryNotBefore, now() < retryNotBefore { return }
@@ -601,6 +611,10 @@ public final class AnswerFlow {
         defer { flushing = false }
         let due = (try? outbox.due(now: WireTime(date: now()))) ?? []
         for entry in due where stillWaits(entry) {
+            if undone.contains(entry.id) {
+                removeFromOutbox(entry.id)
+                continue
+            }
             guard await send(entry).goOn else { return }
         }
     }
