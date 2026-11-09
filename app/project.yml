@@ -4,6 +4,8 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
+  # The Xcode the project is built with, so that it offers no upgrade of the generated project's settings.
+  xcodeVersion: "27.2"
 configFiles:
   Debug: Config/Base.xcconfig
   Release: Config/Base.xcconfig
@@ -45,6 +47,7 @@ targets:
         NSCameraUsageDescription: Scans the pairing code that hera shows.
         NSFaceIDUsageDescription: Face ID approves or revokes devices and clears the breaker.
         AIBuildCommit: $(AI_BUILD_COMMIT)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIApplicationSceneManifest:
