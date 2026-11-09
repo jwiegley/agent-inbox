@@ -168,7 +168,7 @@ struct StreamView: View {
     /// has, since a stream never synced is not known to be clear.
     @ViewBuilder
     private var clearLine: some View {
-        if isClear, let syncedAt = lastHeard {
+        if isClear, let syncedAt = app.lastHeard {
             Text(verbatim: Lines.streamClear(timeS: Lines.hms(syncedAt, app.timeZone)))
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -177,8 +177,8 @@ struct StreamView: View {
         }
     }
 
-    /// The freshness line, which follows the clock a second at a time; the filter bar, whose tap clears the filter; and a
-    /// line shown for 2 s.
+    /// The freshness line, which follows the clock a second at a time; the filter bar, whose tap clears the filter; a line
+    /// shown for 2 s; and the strip about John's latest write, with its Undo (§6.5, §6.6).
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -209,6 +209,7 @@ struct StreamView: View {
                     .font(.footnote)
                     .padding(.bottom, 8)
             }
+            StripView(app: app)
         }
         .padding(.horizontal)
     }
@@ -292,25 +293,13 @@ struct StreamView: View {
         Task { _ = await flow.write(op, item: item) }
     }
 
-    /// Opens `item`'s chat: its own screen for a chat, else the chat hera opens for it (`POST /v1/items/{id}/chat`, C3.4),
-    /// which corrects a full-swipe answer to it (§5.6). hera's refusal, such as `Chat with this session in the pane for now.`,
-    /// shows for 2 s as it stands, and so does the offline line when no listener answers.
+    /// Opens `item`'s chat (`ChatOpening`): its own screen for a chat, else the chat hera opens for it, or hera's refusal, or
+    /// the offline line, for 2 s.
     private func openChat(from item: Item) async {
-        if item.kind == .chat {
-            path.append(.chat(item.id))
-            return
-        }
-        guard let client = app.client else { return }
-        do {
-            let opened = try await client.call(.chatFromItem(itemId: item.id))
-            app.chatOpened(itemId: item.id)
-            path.append(.chat(opened.chatId))
-        } catch GatewayError.refused(_, let body) {
-            show(body.error.reason)
-        } catch GatewayError.transport {
-            show(Lines.offline(lastSynced: lastHeard.map { Lines.hm($0, app.timeZone) }))
-        } catch {
-            // A 2xx that cannot be read, or a pairing that has ended: there is no chat to open.
+        switch await ChatOpening.open(item, app: app) {
+        case .opened(let destination): path.append(destination)
+        case .refused(let line): show(line)
+        case .nothing: break
         }
     }
 
@@ -320,14 +309,6 @@ struct StreamView: View {
         Task {
             try? await app.sleep(.seconds(2))
             if notice == line { notice = nil }
-        }
-    }
-
-    /// When the device last heard hera, `nil` when it never has.
-    private var lastHeard: Date? {
-        switch app.connection {
-        case .live(let lastHeard): lastHeard
-        case .offline(let lastSynced): lastSynced
         }
     }
 

@@ -2,7 +2,8 @@ import AgentInboxCore
 import SwiftUI
 
 /// Where the stream leads (§5, §5.3, §5.4): an item's screen, a chat's, the read history, the health view, the conductors and
-/// the settings. Each shows a placeholder until its screen lands (Tasks 33 to 36).
+/// the settings. An item opens the item screen's pager (Task 33); each other shows a placeholder until its screen lands
+/// (Tasks 34 to 36).
 enum Destination: Hashable {
     case item(String), chat(String), history, health, conductors, settings
 
@@ -29,7 +30,12 @@ struct RootView: View {
                 NavigationStack(path: $path) {
                     StreamView(app: app, path: $path)
                         .navigationDestination(for: Destination.self) { destination in
-                            DestinationPlaceholder(app: app, destination: destination)
+                            switch destination {
+                            case .item(let id):
+                                ItemPagerView(app: app, first: id, path: $path)
+                            default:
+                                DestinationPlaceholder(app: app, destination: destination)
+                            }
                         }
                 }
             }
@@ -52,8 +58,46 @@ struct RootView: View {
     }
 }
 
-/// What a destination shows until its screen lands (Tasks 33 to 36): its title, the row's title of an item or a chat, as its
-/// row shows it, and the destination's name otherwise.
+/// Where Chat on an item leads (§6.9, C3.4), from its row or its screen: a chat's own screen, a `page:` chat's among them;
+/// else the chat hera opens for the item, `POST /v1/items/{id}/chat`, which also corrects a full-swipe answer to it (§5.6);
+/// else the line to show for 2 s: hera's refusal as it stands, such as `Chat with this session in the pane for now.`, or the
+/// offline line when no listener answered. A 2xx that cannot be read, or a pairing that has ended, opens nothing and says
+/// nothing.
+enum ChatOpening {
+    case opened(Destination)
+    case refused(String)
+    case nothing
+
+    @MainActor
+    static func open(_ item: Item, app: InboxApp) async -> ChatOpening {
+        if item.kind == .chat { return .opened(.chat(item.id)) }
+        guard let client = app.client else { return .nothing }
+        do {
+            let opened = try await client.call(.chatFromItem(itemId: item.id))
+            app.chatOpened(itemId: item.id)
+            return .opened(.chat(opened.chatId))
+        } catch GatewayError.refused(_, let body) {
+            return .refused(body.error.reason)
+        } catch GatewayError.transport {
+            return .refused(Lines.offline(lastSynced: app.lastHeard.map { Lines.hm($0, app.timeZone) }))
+        } catch {
+            return .nothing
+        }
+    }
+}
+
+extension InboxApp {
+    /// When the device last heard hera, `nil` when it never has.
+    var lastHeard: Date? {
+        switch connection {
+        case .live(let lastHeard): lastHeard
+        case .offline(let lastSynced): lastSynced
+        }
+    }
+}
+
+/// What a destination shows until its screen lands (Tasks 34 to 36): its title, the row's title of a chat, as its row shows
+/// it, and the destination's name otherwise.
 private struct DestinationPlaceholder: View {
     let app: InboxApp
     let destination: Destination

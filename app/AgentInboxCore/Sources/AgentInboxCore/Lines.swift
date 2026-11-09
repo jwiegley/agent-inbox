@@ -176,6 +176,29 @@ public enum Lines {
         "\(place) of \(total)"
     }
 
+    // The words of the item screen's controls (§5.7, §6.1, §6.6, §6.9, §6.10), which appendix A does not list since they are
+    // no lines. Mark read, Not a question and Copy id are `RowAction`'s names, as on the row's menu.
+
+    /// The Pane button, in the navigation bar and on the needs-the-pane bar (§6.1, §6.4, §6.9).
+    public static let pane = "Pane"
+    /// ∧, which shows the item before this one, and ∨, which skips this one for the rest of the pass (§5.7, §6.10).
+    public static let previousItem = "Previous item"
+    public static let nextItem = "Next item"
+    /// A steward question's Drop, in the ⋯ menu and on its confirmation (§6.4, §6.9).
+    public static let dropQuestion = "Drop"
+    /// The button under the line a pass ends on, which goes back to the stream to review what is left (§5.7).
+    public static let review = "Review"
+    /// The strip's button (§6.5, §6.6).
+    public static let undo = "Undo"
+    /// Closes a sheet without sending.
+    public static let cancel = "Cancel"
+
+    /// The confirmation asked before a steward question's Drop goes (§6.4; appendix A): C11.1's `confirm_control` form,
+    /// `Confirm: drop nix-4.` `qId` is the question's q-id.
+    public static func confirmDrop(qId: String) -> String {
+        confirmControl("drop \(qId)")
+    }
+
     // MARK: The item screen's header (§4.6, §6.2; appendix A)
 
     // The status line is the segments of one source's rule, joined by ` · `: `HeaderLines` picks them by the item's `source`.
@@ -276,6 +299,30 @@ public enum Lines {
     public static func formStep(_ step: Int, of steps: Int) -> String {
         "\(step) of \(steps)"
     }
+
+    /// What the pinned panel reads in place of the answers once the item's display digest changes on screen, until John
+    /// takes the new version (§6.8, CC-12; appendix A).
+    public static let changedShowNewVersion = "Changed · Show new version"
+
+    /// The needs-the-pane bar's heading, above the reason (§6.4).
+    public static let answerInThePaneHeading = "Answer in the pane"
+
+    /// Under a permission dialog's command that the producer clipped (C1.2's `command.clipped`, §4.3 row 8).
+    public static let commandClipped = "command clipped"
+
+    // The words of the answer bar's and the item screen's controls (§6.2 to §6.4, §6.8, §8.3), which appendix A does not
+    // list since they are no lines. A notice's Next is `NoticeActions.next`.
+
+    /// Opens the sheet of every option, when the item has more than the four the bar shows (§6.4, UX-17).
+    public static let moreOptions = "More options"
+    /// Opens the context from AX3 up, where the pinned panel may fill the screen (§6.2, r2 F10).
+    public static let context = "Context"
+    /// The heading of the scrolling block that gives each option its whole description (§6.2).
+    public static let options = "Options"
+    /// The primary button of a bar whose answers have settled or whose item has left the stream (§6.8).
+    public static let next = "Next"
+    /// The steward reply sheet's field, one line of at most 300 characters that may only narrow the letter (§6.4, C3.3).
+    public static let condition = "Condition"
 
     // MARK: Local refusals (C11.1; appendix A)
 

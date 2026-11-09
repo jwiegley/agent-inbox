@@ -1,0 +1,85 @@
+import AgentInboxCore
+import SwiftUI
+
+/// A context whose `context_format` is `markdown` (§6.2, C1.1, C2.2), as `MarkdownBlocks` reads it: the blocks in order, each
+/// one's inline Markdown rendered by `AttributedString(markdown:options:)` with `.inlineOnlyPreservingWhitespace`, and a
+/// fenced block set in SF Mono as written, never read as Markdown. A text whose inline Markdown cannot be read shows as
+/// written. Every bullet takes one glyph, the same dot, since a block cannot tell `- 1. two` from `1. two`: both keep
+/// `1. two` as their text, so a numbered item reads with its own number after the dot. Only this view reads Markdown; a
+/// `plain` or `pane` context, and every other string from the gateway, shows as sent (C0.4).
+struct MarkdownView: View {
+    let blocks: [MarkdownBlock]
+
+    init(_ text: String) {
+        blocks = MarkdownBlocks.parse(text)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                view(of: block)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func view(of block: MarkdownBlock) -> some View {
+        switch block {
+        case .paragraph(let text):
+            Self.inline(text)
+                .font(.body)
+        case .heading(let level, let text):
+            Self.inline(text)
+                .font(Self.font(ofHeading: level))
+                .accessibilityAddTraits(.isHeader)
+        case .code(let text):
+            ScrollView(.horizontal) {
+                Text(verbatim: text)
+                    .font(Theme.mono)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(8)
+            }
+            .background(.fill.tertiary, in: .rect(cornerRadius: 8))
+        case .bullet(let text):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "circle.fill")
+                    .font(.caption2)
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+                Self.inline(text)
+                    .font(.body)
+            }
+        case .quote(let text):
+            Self.inline(text)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(.secondary)
+                        .frame(width: 3)
+                }
+        case .rule:
+            Divider()
+        }
+    }
+
+    /// `text`'s inline Markdown: emphasis, inline code and links, its whitespace kept; the text as written when it cannot be
+    /// read as Markdown.
+    private static func inline(_ text: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard let attributed = try? AttributedString(markdown: text, options: options) else { return Text(verbatim: text) }
+        return Text(attributed)
+    }
+
+    /// A heading's text style by its level, 1 to 6, each a Dynamic Type style (§15).
+    private static func font(ofHeading level: Int) -> Font {
+        switch level {
+        case 1: .title2.bold()
+        case 2: .title3.bold()
+        case 3: .headline
+        default: .subheadline.bold()
+        }
+    }
+}

@@ -770,4 +770,12 @@ import AgentInboxFixtures
         #expect(bytes(element(buttons, 1)?.disabledReason) == bytes(reason))
         #expect(bytes(element(shown.optionsBlock, 1)?.disabledReason) == bytes(reason))
     }
+
+    /// The lines the item screen composes itself (appendix A, C1.2, §6.4, §6.8), as the screen shows them.
+    @Test func theScreensOwnLinesReadAsTheyAreGiven() {
+        #expect(Lines.changedShowNewVersion == "Changed · Show new version")
+        #expect(Lines.confirmDrop(qId: "nix-4") == "Confirm: drop nix-4.")
+        #expect(Lines.commandClipped == "command clipped")
+        #expect(Lines.answerInThePaneHeading == "Answer in the pane")
+    }
 }

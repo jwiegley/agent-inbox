@@ -1,0 +1,159 @@
+import AgentInboxCore
+import SwiftUI
+
+/// Which way a horizontal swipe along the pinned panel moves the pass (§6.10): toward the leading edge like ∨, toward the
+/// trailing edge like ∧.
+enum PanelSwipe {
+    case next, previous
+}
+
+/// The pinned panel (§6.1, §6.2, mockup B, John's answer 8), which never scrolls with the context: a form's step; the
+/// question in bold, whole up to six lines and in a scrolling region of its own beyond them, never clamped away; a permission
+/// dialog's command whole in SF Mono, `command clipped` under it when the producer clipped it, and the dialog's warning; the
+/// default line, in orange when the item has a deadline; a line shown for 2 s; then the answer bar. The item screen sets it in
+/// `.safeAreaBar(edge: .bottom)` on Liquid Glass, so that the scroll edge effect separates it from the context (r2). A
+/// horizontal swipe along it moves like ∨ and ∧. Every string from the gateway shows as it was sent (C0.4).
+struct PinnedPanelView: View {
+    let screen: ItemScreen
+    /// The answer bar, which is the screen's own unless the screen shows a version the item has changed from (§6.8).
+    let bar: AnswerBar
+    let hasDeadline: Bool
+    /// A line shown for 2 s, such as hera's refusal of a chat.
+    let notice: String?
+    let actions: AnswerBarActions
+    let swiped: @MainActor (PanelSwipe) -> Void
+
+    /// How far a swipe along the panel goes before it moves the pass.
+    private static let swipeDistance: CGFloat = 60
+
+    var body: some View {
+        // From AX3 up the panel may fill the screen (§6.2), and what does not fit then scrolls.
+        WholeOrScrolling(maxHeight: nil) {
+            content
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .padding(.horizontal, 8)
+        .contentShape(.rect)
+        .simultaneousGesture(swipe)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let step = screen.step {
+                Text(verbatim: step)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let question = screen.question {
+                QuestionView(question: question)
+            }
+            if let command = screen.command {
+                CommandView(command: command)
+            }
+            Text(verbatim: screen.defaultLine)
+                .font(.caption)
+                .foregroundStyle(hasDeadline ? Theme.deadline : Color.secondary)
+            if let notice {
+                Text(verbatim: notice)
+                    .font(.footnote)
+            }
+            AnswerBarView(bar: bar, actions: actions)
+        }
+    }
+
+    /// A swipe that runs more across than down, so that the question's own scrolling is left alone.
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 24).onEnded { drag in
+            let across = drag.translation.width, down = drag.translation.height
+            guard abs(across) > Self.swipeDistance, abs(across) > 2 * abs(down) else { return }
+            swiped(across < 0 ? .next : .previous)
+        }
+    }
+}
+
+/// The question, whole up to six lines of its text style, and beyond them in a region of its own that scrolls (§6.2, J1),
+/// identified `item-question`.
+private struct QuestionView: View {
+    let question: String
+    /// One line of `Theme.question` at the text size in use.
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 22
+
+    private static let wholeLines: CGFloat = 6
+
+    var body: some View {
+        WholeOrScrolling(maxHeight: lineHeight * Self.wholeLines) {
+            Text(verbatim: question)
+                .font(Theme.question)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("item-question")
+        }
+    }
+}
+
+/// `content` whole, as tall as it is, while it fits in `maxHeight` and in the height offered; beyond that, in a region of
+/// that height that scrolls. Only then is it in a scroll view, which would otherwise take the swipe along the panel.
+private struct WholeOrScrolling<Content: View>: View {
+    /// The most it takes, `nil` for whatever height it is offered.
+    let maxHeight: CGFloat?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        UpToHeight(maxHeight: maxHeight) {
+            ViewThatFits(in: .vertical) {
+                content
+                ScrollView {
+                    content
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+    }
+}
+
+/// Lays out its one view at the height it would take, up to `maxHeight` and up to the height offered.
+private struct UpToHeight: Layout {
+    let maxHeight: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let ideal = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let most = min(maxHeight ?? .infinity, proposal.height ?? .infinity)
+        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, most))
+    }
+
+    /// A view that fits is offered no height, so that it takes its own, rather than its own rounded down, which would cut a
+    /// line of its text; one that does not fit is offered the height it has.
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        let ideal = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        let fits = ideal.height <= bounds.height + 1
+        subview.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: fits ? nil : bounds.height))
+    }
+}
+
+/// A permission dialog's command, whole, so that it reads exactly as it will run (§6.1, §6.7), with `command clipped` when the
+/// producer clipped it and the dialog's own warning.
+private struct CommandView: View {
+    let command: Command
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: command.text)
+                .font(Theme.mono)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if command.clipped {
+                Text(verbatim: Lines.commandClipped)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let warning = command.warning {
+                Text(verbatim: warning)
+                    .font(.caption)
+            }
+        }
+    }
+}

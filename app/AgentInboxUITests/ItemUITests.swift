@@ -1,0 +1,37 @@
+import XCTest
+
+@MainActor
+final class ItemUITests: XCTestCase {
+    // XCTest's `setUp()` is nonisolated, so the class's `@MainActor` does not reach its override, which sets `app`. XCTest
+    // calls `setUp()` and each test on the main thread, which `MainActor.assumeIsolated` checks.
+    nonisolated(unsafe) var app: XCUIApplication!
+    override func setUp() {
+        app = MainActor.assumeIsolated {
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            XCTAssertTrue(app.cells["row-qna:2b3b5c56de32"].waitForExistence(timeout: 10))
+            return app
+        }
+    }
+    func testAnswerAdvancesThenUndo() {
+        app.cells["row-qna:2b3b5c56de32"].tap()
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].exists)
+        app.buttons["option-1"].tap()
+        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline · Undo"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
+        app.buttons["Undo"].tap()
+        XCTAssertFalse(app.staticTexts["Answered 1 · ares-pipeline · Undo"].waitForExistence(timeout: 2))
+    }
+    func testRiskyYesNoPutsNoFirst() {
+        app.cells["row-qna:4a5b6c7d8e9f"].tap()
+        XCTAssertTrue(app.buttons["option-2"].waitForExistence(timeout: 5))
+        XCTAssertLessThan(app.buttons["option-2"].frame.minX, app.buttons["option-1"].frame.minX)
+    }
+    func testStewardReplyCarriesACondition() {
+        app.cells["row-stq:ingest-steward:ingest-2"].tap()
+        app.buttons["Reply (letter, condition)"].tap()
+        app.buttons["A"].tap(); app.textFields["condition"].tap(); app.textFields["condition"].typeText("only after 18:00")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.staticTexts["Answered A · ingest-steward · Undo"].waitForExistence(timeout: 5))
+    }
+}
