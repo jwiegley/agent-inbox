@@ -36,7 +36,7 @@ def test_key_value_and_bearer_and_url_credentials():
     assert "AAAA" not in mask_credentials(block)
 
 def test_sanitize_is_idempotent():
-    text = "ghp_" + "A1b2C3d4" * 5 + " password=abcdefghijklmnopqrst \x1b x‮y Bearer " + "z" * 30
+    text = "ghp_" + "A1b2C3d4" * 5 + " password=abcdefghijklmnopqrst \x1b x\u202ey Bearer " + "z" * 30
     once = sanitize(text)
     assert sanitize(once) == once
 
@@ -44,7 +44,7 @@ def test_strip_ansi():
     assert strip_ansi("\x1b[1;31mred\x1b[0m \x1b]0;title\x07ok") == "red ok"
 
 def test_outbound_limits_and_commands():
-    assert outbound("Append speed most.​") == "Append speed most."
+    assert outbound("Append speed most.\u200b") == "Append speed most."
     with pytest.raises(GatewayError) as e:
         outbound(" \n\t")
     assert e.value.code == "empty_text"
