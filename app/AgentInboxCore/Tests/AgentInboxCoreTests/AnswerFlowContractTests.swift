@@ -859,6 +859,132 @@ import AgentInboxFixtures
         #expect(deletes(t) == ["/v1/holds/\(holdId)"])
     }
 
+    /// Task 25b review 1, I-1: hera may report an answer's hold while the call that placed it is still out, by the hold or
+    /// by the item's answer, and reports it next at its end. The answer keeps that hold, so that an Undo that then waits for
+    /// a sync, after a lost request or a 2xx that cannot be read, takes it at once and its DELETE goes, whether John asked to
+    /// undo before the hold was reported or after; for an answer from the outbox too.
+    @Test func aHoldReportedWhileTheCallIsOutIsUndoneOnceTheUndoWaits() async throws {
+        let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+        let lines = ["lost": "Offline · last synced 14:20", "unreadable": "Uncertain: check the session"]
+        for reply in ["lost", "unreadable"] {
+            for byItem in [false, true] {
+                for undoFirst in [true, false] {
+                    let label = "\(reply), \(byItem ? "the item" : "the hold") reported \(undoFirst ? "after" : "before") the Undo"
+                    let t = ScriptedTransport()
+                    let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+                    if reply == "lost" {
+                        t.fail(.lan, with: .lost)
+                        t.fail(.wg, with: .lost)
+                    } else {
+                        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: "[]")
+                    }
+                    t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
+                    let (f, _, _) = try make(t)
+                    let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
+                    try await posted.arrived()
+                    let answerId = try firstAnswerId(t)
+                    func reportHeld() {
+                        if byItem {
+                            f.itemsChanged([heldAnswer(poll, answerId: answerId, holdId: holdId)])
+                        } else {
+                            f.holdsChanged([hold(holdId, .answer, poll, .held)])
+                        }
+                    }
+                    if undoFirst {
+                        await f.undo()
+                        reportHeld()
+                    } else {
+                        reportHeld()
+                        await f.undo()
+                    }
+                    #expect(deletes(t).isEmpty, "\(label): nothing goes before the reply")
+                    posted.open()
+                    #expect(await answering.value == .uncertain(line: lines[reply] ?? ""), "\(label)")
+                    try await until { !f.sending.contains(poll) }
+                    #expect(deletes(t) == ["/v1/holds/\(holdId)"], "\(label)")
+                }
+            }
+        }
+
+        // From the outbox: the same, and the entry leaves it.
+        let (g, outbox, u) = try await queuedAnswer()
+        let flushed = u.gate("POST", "/v1/items/\(poll)/answer")
+        u.fail(.lan, with: .lost)
+        u.fail(.wg, with: .lost)
+        u.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
+        let flushing = Task { await g.flush() }
+        try await flushed.arrived()
+        await g.undo()
+        g.holdsChanged([hold(holdId, .answer, poll, .held)])
+        flushed.open()
+        await flushing.value
+        try await until { g.sending.isEmpty }
+        #expect(try outbox.all().isEmpty && g.queued.isEmpty && deletes(u) == ["/v1/holds/\(holdId)"])
+    }
+
+    /// The hold an answer keeps while its call is out undoes nothing else (Task 25b review 1, I-1): without an Undo, a lost
+    /// answer waits in the outbox under its id as before; a 202 that does come back names the hold its Undo's DELETE goes
+    /// to, whatever hold was reported meanwhile; a held answer hold on another item, a held hold of another op on the item,
+    /// or a hold the item names for another answer, is not kept, so the Undo waits for a sync, which drops the write when it
+    /// shows the item without the answer; and an answer hold's end reported meanwhile is kept as an early end, by which the
+    /// 202 that names it settles the write.
+    @Test func aHoldReportedWhileTheCallIsOutUndoesNothingElse() async throws {
+        let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", reported = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        let t = ScriptedTransport()
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        let (f, outbox, _) = try make(t)
+        let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await posted.arrived()
+        f.holdsChanged([hold(reported, .answer, poll, .held)])
+        posted.open()
+        #expect(await answering.value == .queued)
+        #expect(try outbox.all().map(\.id) == [firstAnswerId(t)] && f.queued == [poll] && deletes(t).isEmpty)
+
+        let u = ScriptedTransport()
+        let accepting = u.gate("POST", "/v1/items/\(poll)/answer")
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(holdId))
+        u.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
+        let (g, _, _) = try make(u)
+        let answered = Task { await g.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await accepting.arrived()
+        g.holdsChanged([hold(reported, .answer, poll, .held)])
+        await g.undo()
+        accepting.open()
+        #expect(await answered.value == .held(holdId: holdId))
+        #expect(deletes(u) == ["/v1/holds/\(holdId)"] && g.sending.isEmpty)
+
+        // A DELETE would wait at its gate, so a hold taken in error would keep the write from the sync that drops it.
+        let v = ScriptedTransport()
+        let lost = v.gate("POST", "/v1/items/\(poll)/answer"), deleting = v.gate("DELETE", "/v1/holds/")
+        v.fail(.lan, with: .lost)
+        v.fail(.wg, with: .lost)
+        let (h, _, _) = try make(v)
+        let undone = Task { await h.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await lost.arrived()
+        await h.undo()
+        h.holdsChanged([hold(reported, .answer, stq, .held), hold("9b2d7e4f-1a3c-4e5b-8d6f-7a8b9c0d1e2f", .read, poll, .held)])
+        h.itemsChanged([heldAnswer(poll, answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", holdId: reported)])
+        lost.open()
+        #expect(await undone.value == .uncertain(line: "Offline · last synced 14:20"))
+        #expect(h.sending == [poll])
+        h.itemsChanged([item(poll)])
+        #expect(h.sending.isEmpty && deletes(v).isEmpty)
+        deleting.open()
+
+        let w = ScriptedTransport()
+        let ending = w.gate("POST", "/v1/items/\(poll)/answer")
+        w.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(holdId))
+        let (k, _, _) = try make(w)
+        let settling = Task { await k.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await ending.arrived()
+        k.holdsChanged([hold(holdId, .answer, poll, .dropped, reason: "Not sent: gateway restarted")])
+        ending.open()
+        #expect(await settling.value == .held(holdId: holdId))
+        #expect(k.sending.isEmpty && k.strip?.text == "Not sent: gateway restarted")
+    }
+
     // MARK: The outbox's sends (§9.5, CC-18)
 
     /// The poll's answer and then, a second later, the steward question's, both queued.

@@ -57,7 +57,7 @@ public enum WriteOp: Equatable, Sendable {
 /// A write settles once, by whichever comes first of what can settle it: hera's answer to its call or to its Undo, its hold's
 /// end, or its answer's final receipt. The strip offers Undo only for a write that can still be undone, and no longer once its
 /// Undo is under way. An answer whose Undo John asked for before a 202 that never came back, or that could not be read, may
-/// be held on hera all the same: a later sync decides it.
+/// be held on hera all the same: the hold hera reported while its call was out, or else a later sync, decides it.
 @MainActor @Observable
 public final class AnswerFlow {
     /// The line about John's latest write, or `nil`.
@@ -377,11 +377,18 @@ public final class AnswerFlow {
     ///
     /// An answer whose Undo waits for a sync learns its fate from its item's `answer` (ruling on Task 23's lost Undo, Task
     /// 25b): held under a hold the item names, its DELETE goes at once; past its hold, it can no longer be undone, and its
-    /// receipt settles it; and an item without that answer drops it, since hera holds nothing of it.
+    /// receipt settles it; and an item without that answer drops it, since hera holds nothing of it. An answer still waiting
+    /// for the reply to its call keeps the hold its item's `answer` names for it, so that an Undo that then waits for a sync
+    /// takes that hold at once (`awaitSync`).
     public func itemsChanged(_ items: [Item]) {
         for item in items {
             for write in writes where write.holdUnknown && write.marks.contains(item.id) {
                 learn(write, from: item)
+            }
+            if let answer = item.answer, let holdId = answer.holdId {
+                for write in answersAwaitingReply(to: item.id) where write.answerId == answer.answerId {
+                    write.heldBeforeReply = (holdId, answer.dueAt)
+                }
             }
             guard let answer = item.answer, let answerId = answer.answerId,
                   Self.finalReceiptStates.contains(answer.receipt.state),
@@ -399,7 +406,10 @@ public final class AnswerFlow {
     /// A held answer hold on the item of an answer whose Undo waits for a sync is taken for that answer's, and its DELETE
     /// goes at once (ruling on Task 23's lost Undo, Task 25b). Only the device that placed a hold can drop it (C3.1), so
     /// were it another device's, hera would answer 404 and the write would end, rightly, since hera takes one answer to an
-    /// item. Other holds the flow did not place are not its own and are passed over.
+    /// item. A held answer hold on the item of an answer still waiting for the reply to its call is kept for that answer, on
+    /// the same terms, so that an Undo that then waits for a sync takes it at once (`awaitSync`): a sync brings each state of
+    /// a hold once, and after `held` the next is its end. Other holds the flow did not place are not its own and are passed
+    /// over.
     public func holdsChanged(_ holds: [Hold]) {
         for hold in holds {
             if let write = writes.first(where: { $0.holdId == hold.holdId }) {
@@ -407,10 +417,19 @@ public final class AnswerFlow {
             } else if hold.op == .answer, hold.state == .held,
                       let waiting = writes.first(where: { $0.holdUnknown && $0.marks.contains(hold.target) }) {
                 undoOnceHeld(waiting, holdId: hold.holdId, dueAt: hold.dueAt)
+            } else if hold.op == .answer, hold.state == .held {
+                for write in answersAwaitingReply(to: hold.target) {
+                    write.heldBeforeReply = (hold.holdId, hold.dueAt)
+                }
             } else if hold.state != .held, writes.contains(where: \.awaitsAcceptance) {
                 earlyEnds[hold.holdId] = hold
             }
         }
+    }
+
+    /// The answers to `itemId` still waiting for the reply to their call.
+    private func answersAwaitingReply(to itemId: String) -> [TrackedWrite] {
+        writes.filter { $0.answerId != nil && $0.awaitsAcceptance && $0.marks.contains(itemId) }
     }
 
     /// What `item` says of `write`, an answer whose Undo waits for a sync: held, past its hold, or not hera's at all.
@@ -496,10 +515,14 @@ public final class AnswerFlow {
 
     /// John asked to undo `write`, an answer, before a 202 that did not come back, or could not be read (ruling on Task 23's
     /// lost Undo, Task 25b). hera may hold it and apply it, so it is neither queued nor dropped: it stays, its item `sending`
-    /// and its Undo pending, and the strip shows `line` for 2 s. A later sync decides it (`itemsChanged`, `holdsChanged`).
+    /// and its Undo pending, and the strip shows `line` for 2 s. A later sync decides it (`itemsChanged`, `holdsChanged`),
+    /// unless hera reported the hold while the call was out: the write then takes that hold at once, and its DELETE goes, as
+    /// on a late 202 (Task 25b review 1, I-1).
     private func awaitSync(_ write: TrackedWrite, line: String, tone: StripTone) -> FlowResult {
         write.holdUnknown = true
-        return showUncertain(line, tone: tone, target: write.target)
+        let result = showUncertain(line, tone: tone, target: write.target)
+        if let held = write.heldBeforeReply { undoOnceHeld(write, holdId: held.holdId, dueAt: held.dueAt) }
+        return result
     }
 
     /// Shows `line` for 2 s, and says the device cannot tell what hera holds.
@@ -888,6 +911,9 @@ private final class TrackedWrite {
     /// An answer whose Undo John asked for before a 202 that did not come back, or could not be read: hera may hold it
     /// under a hold the device has not learned, and a sync decides it.
     var holdUnknown = false
+    /// For an answer waiting for the reply to its call: the hold hera has meanwhile reported for an answer to its item, by the
+    /// hold itself or by the item's `answer`. An Undo that then waits for a sync takes it at once.
+    var heldBeforeReply: (holdId: String, dueAt: WireTime?)?
 
     init(marks: [String], answerId: String?, target: String, onCancel: (@MainActor () -> Void)? = nil) {
         self.marks = marks
