@@ -283,12 +283,12 @@ class Engine:
         the form to `open` at that step (§4.3 row 12). A Claude call's rows are one form when their joins name its
         `tool_use_id`. A row with an item of its own keeps it, and an item that shows a row as its current step keeps
         that row, whatever the row's join now says, and keeps its place in the form, its `form`, `question_index` and
-        `tool_use_id`, while a read of the row joins nothing (Task 25's re-review, N1). A row older than its form's
-        current step, whose join names the form's call, is a step the form has passed, its first tab included, and
-        shapes nothing while the router holds it pending; a passed row whose read joins nothing cannot be placed, and
-        is its own item. A newer row is a later tab only when its question's index passes the form's step, the
-        review's last; one at or before that step asks a question again, as its own item, for Task 26's rules 1 and 2
-        (§4.8; `_place`)."""
+        `tool_use_id`, while a read of the row joins nothing: a form's later step, and its first tab, whose item is its
+        own (Task 25's re-review, N1; Task 25c's review, I3). A row older than its form's current step, whose join
+        names the form's call, is a step the form has passed, its first tab included, and shapes nothing while the
+        router holds it pending; a passed row whose read joins nothing cannot be placed, and is its own item. A newer
+        row is a later tab only when its question's index passes the form's step, the review's last; one at or before
+        that step asks a question again, as its own item, for Task 26's rules 1 and 2 (§4.8; `_place`)."""
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
@@ -310,11 +310,13 @@ class Engine:
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
                           first_created=None if first is None else parse_ts(first["since"]))
-        if first is not None and first["native"]["router_id"] == row.id and (join is None or not join.ok):
-            # The form's current step, re-read to no join: nothing says it has left its place (N1).
-            item["form"] = copy.deepcopy(first["form"])
-            item["native"].update(question_index=first["native"]["question_index"],
-                                  tool_use_id=first["native"]["tool_use_id"])
+        if (stored is not None and stored["form"] is not None and stored["native"]["router_id"] == row.id
+                and (join is None or not join.ok)):
+            # A form's current step re-read to no join, a later step's (`stored` is then `first`) or the first tab's,
+            # whose item is its own: nothing says it has left its place (N1; Task 25c's review, I3).
+            item["form"] = copy.deepcopy(stored["form"])
+            item["native"].update(question_index=stored["native"]["question_index"],
+                                  tool_use_id=stored["native"]["tool_use_id"])
         merged = merge(stored, item)
         later = first is not None and first["native"]["router_id"] != row.id
         if later:

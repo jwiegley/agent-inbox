@@ -1007,6 +1007,29 @@ def test_a_held_re_read_of_the_review_keeps_a_passed_tab_out_of_the_stream(tmp_p
     assert (form["native"]["router_id"], form["form"], form["native"]["tool_use_id"]) == (
         "2b3b5c56de34", {"step": 3, "steps": 3, "review": True}, "toolu_01FormFormFormFormFormFo")
 
+def test_a_held_re_read_of_the_first_tab_keeps_its_place_so_tab_2_finds_its_form(tmp_path):
+    # Task 25c's review, I3: the form's first tab is its own item and its form's current step, at step 1. Its read held
+    # after its fingerprint moved keeps the form, its index and its call, so tab 2, read well once tab 1 is answered,
+    # is the form's later tab, not a second item.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, form_sources([router_row()]))
+    run(engine.tick())
+    tab1 = router_row()
+    moved = {**tab1, "fingerprint": "9" * 64, "snapshot": {**tab1["snapshot"], "fingerprint": "9" * 64}}
+    engine.sources = FakeSources(now=T0 + 5, router_rows=[RouterRow(**moved)], sessions=SESSIONS, stewards={},
+                                 question=HELD)
+    run(engine.tick())
+    held = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (held["fingerprint"], held["form"], held["native"]["question_index"], held["native"]["tool_use_id"]) == (
+        "9" * 64, {"step": 1, "steps": 3, "review": False}, 0, "toolu_01FormFormFormFormFormFo")
+    assert held["marks"]["needs_pane"] == LABELS_DIFFER  # it joined nothing: the pane meanwhile
+    engine.sources = form_sources([{**moved, "status": "recorded", "reply": "1"}, TAB2], T0 + 10)
+    run(engine.tick())
+    form = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (get_item(ctx.db, "qna:2b3b5c56de33"), form["native"]["router_id"], form["form"]) == (
+        None, "2b3b5c56de33", {"step": 2, "steps": 3, "review": False})
+    assert [item["id"] for item in open_items(ctx.db)] == ["qna:2b3b5c56de32"]
+
 def test_an_item_a_later_tab_takes_out_of_sending_is_counted_as_closed(tmp_path):
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, form_sources([router_row()]))
