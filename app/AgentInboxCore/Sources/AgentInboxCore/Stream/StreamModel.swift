@@ -43,7 +43,7 @@ public enum StreamRow: Identifiable, Equatable, Sendable {
     }
 
     /// The items the row stands for: its item, a group's items, or none.
-    fileprivate var items: [Item] {
+    var items: [Item] {
         switch self {
         case .item(let item): [item]
         case .unreachable(_, _, let items): items
@@ -71,8 +71,9 @@ public final class StreamModel {
     /// (§5.7).
     public private(set) var pill: String?
     /// The ids of the items whose rows were shown when the last update came and that left the stream in it, resolved
-    /// elsewhere. A row the device's `sending` mark took is not among them. The stream screen cancels a swipe on such a row
-    /// and shows its `reason.text` before the row fades (§5.7).
+    /// elsewhere. A row the device's `sending` mark took is not among them. Each update replaces them, so the stream screen,
+    /// which cancels a swipe on such a row and shows its `reason.text` before the row fades (§5.7), takes them with
+    /// `takeDeparted()`, which two updates before one of its reads do not empty.
     public private(set) var departed: Set<String> = []
     /// The filter on the stream, or `nil`. A new model has none, so every launch clears it (§5.5). Setting it counts as a
     /// touch for its idle clock.
@@ -97,6 +98,9 @@ public final class StreamModel {
     private var seen: Set<String> = []
     private var holding = false
     private var lastTouch: Date?
+    /// Every update's `departed` since the stream screen last took them, less the items that have come back into the stream
+    /// since (`takeDeparted()`). No view draws from it.
+    @ObservationIgnored private var untaken: Set<String> = []
 
     public init(now: @escaping @Sendable () -> Date) {
         self.now = now
@@ -108,14 +112,25 @@ public final class StreamModel {
         let wasShown = Set(displayedIDs)
         latest = Arranged(items: items, counts: counts, health: health, local: local)
         departed = wasShown.subtracting(latest.members)
+        untaken = untaken.subtracting(latest.members).union(departed)
         seen = holding ? seen.intersection(latest.members) : latest.members
         arrange()
     }
 
-    /// Empties `departed`: the rows that left in the last update were not resolved elsewhere, as when a revocation ends the
-    /// pairing and every row goes with it (§13.7; ruling on Task 30's edges, Task 30b).
+    /// The ids of the rows that left the stream, resolved elsewhere, in every update since the last call, less those whose
+    /// items have come back into the stream since; the call empties them. The stream screen takes them after each change of
+    /// its rows, so that a second update before it reads, such as the one the outbox's flush makes when it marks an answer
+    /// as sending, does not hide the first one's departures (§5.7; the ruling carried to Task 32, review 1 of Task 32).
+    public func takeDeparted() -> Set<String> {
+        defer { untaken = [] }
+        return untaken
+    }
+
+    /// Empties `departed`, and what `takeDeparted()` would give: the rows that left were not resolved elsewhere, as when a
+    /// revocation ends the pairing and every row goes with it (§13.7; ruling on Task 30's edges, Task 30b).
     func clearDeparted() {
         if !departed.isEmpty { departed = [] }
+        untaken = []
     }
 
     /// `Inbox {unread}`, then ` · {n} on {host}` for each unreachable host, from the newest counts.

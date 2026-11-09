@@ -243,6 +243,82 @@ import AgentInboxFixtures
         #expect(f.due(visible: [withheld(4)], loaded: [], now: t - 3599) == ["qna:000000000004"])
     }
 
+    // MARK: The stream rows' fetches (rulings carried to Task 32)
+
+    /// An item is on screen until the last of its rows has gone: a row drawn anew under its next identity can come on screen
+    /// before the row it replaces goes, or after (review 1 of Task 32). A row that goes without having come changes nothing.
+    @Test func anItemIsOnScreenUntilTheLastOfItsRowsHasGone() {
+        var f = PositronRowFetch()
+        f.appeared("qna:000000000001")
+        f.appeared("qna:000000000001")
+        f.disappeared("qna:000000000001")
+        #expect(f.visible == ["qna:000000000001"])
+        f.disappeared("qna:000000000001")
+        f.disappeared("qna:000000000001")
+        #expect(f.visible.isEmpty)
+        f.disappeared("qna:000000000002")
+        f.appeared("qna:000000000001")
+        f.appeared("qna:000000000002")
+        #expect(f.visible == ["qna:000000000001", "qna:000000000002"])
+    }
+
+    /// A fetch names the rows' withheld Positron items, top first, as the rows show them: none while no row shows one
+    /// withheld, nor one whose copy is current at its stored `rev`; and an id whose fetch is on its way is not named again
+    /// until a failure, or a reply, takes that fetch.
+    @Test func aFetchNamesTheRowsWithheldItemsTopFirstAndOnce() throws {
+        var f = PositronRowFetch()
+        let current = ["qna:000000000001": fetched(1)]
+        #expect(f.due([personal, withheld(1)], copies: current, now: t) == nil)
+        let requestDue = f.due([withheld(3), personal, withheld(1), withheld(2)], copies: current, now: t)
+        let request = try #require(requestDue)
+        #expect(request.ids == ["qna:000000000003", "qna:000000000002"] && f.isCurrent(request))
+        #expect(request.revs == ["qna:000000000003": 1, "qna:000000000002": 1])
+        #expect(f.due([withheld(3), withheld(2)], copies: [:], now: t + 1) == nil)
+        #expect(f.due([withheld(3), withheld(2), withheld(4)], copies: [:], now: t + 1)?.ids == ["qna:000000000004"])
+        f.failed(request)
+        #expect(f.due([withheld(3), withheld(2)], copies: [:], now: t + 1.5) == nil, "the pace")
+        #expect(f.due([withheld(3), withheld(2), withheld(4)], copies: [:], now: t + 2)?.ids == ["qna:000000000003", "qna:000000000002"])
+    }
+
+    /// A copy at least at the `rev` its id was asked for at is shown. An id the reply left out, or brought back older than
+    /// that `rev`, is settled at it: not named again each second while it is on screen, until its stored `rev` moves on. The
+    /// cache's holding an id never loads it.
+    @Test func whatAReplyLeavesOutIsSettledAtItsRev() throws {
+        var f = PositronRowFetch()
+        let rows = [withheld(1), withheld(2, rev: 3), withheld(3)]
+        let requestDue = f.due(rows, copies: [:], now: t)
+        let request = try #require(requestDue)
+        let copies = f.received(request, held: ["qna:000000000001": fetched(1), "qna:000000000002": fetched(2, rev: 2)])
+        #expect(copies == ["qna:000000000001": fetched(1)])
+        #expect(f.due(rows, copies: copies, now: t + 1) == nil)
+        #expect(f.due(rows, copies: copies, now: t + 60) == nil)
+        let movedDue = f.due([withheld(1, rev: 2), withheld(2, rev: 4), withheld(3)], copies: copies, now: t + 60)
+        let moved = try #require(movedDue)
+        #expect(moved.ids == ["qna:000000000001", "qna:000000000002"])
+    }
+
+    /// Nothing a fetch begun before the app left the front brings back is shown, and its failure frees nothing of a later
+    /// fetch; once back, every id may be named again, those settled before among them. The rows on screen stay.
+    @Test func aFetchBegunBeforeTheAppLeftTheFrontShowsNothing() throws {
+        var f = PositronRowFetch()
+        f.appeared("qna:000000000001")
+        let settlingDue = f.due([withheld(2)], copies: [:], now: t)
+        let settling = try #require(settlingDue)
+        #expect(f.received(settling, held: [:]).isEmpty)
+        let requestDue = f.due([withheld(1), withheld(2)], copies: [:], now: t + 1)
+        let request = try #require(requestDue)
+        #expect(request.ids == ["qna:000000000001"])
+        f.forget()
+        #expect(!f.isCurrent(request) && f.received(request, held: ["qna:000000000001": fetched(1)]).isEmpty)
+        #expect(f.visible == ["qna:000000000001"])
+        let laterDue = f.due([withheld(1), withheld(2)], copies: [:], now: t + 2)
+        let later = try #require(laterDue)
+        #expect(later.ids == ["qna:000000000001", "qna:000000000002"])
+        f.failed(request)
+        #expect(f.due([withheld(1), withheld(2)], copies: [:], now: t + 3) == nil)
+        #expect(f.received(later, held: ["qna:000000000001": fetched(1)]) == ["qna:000000000001": fetched(1)])
+    }
+
     // MARK: The copy a row shows
 
     /// A row shows the copy in memory while its `rev` is at least the stored snapshot's, a fetch ahead of the sync included.

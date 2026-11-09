@@ -179,7 +179,8 @@ public final class InboxApp {
     /// The `Not sent` counts the stream last got.
     @ObservationIgnored private var notSent: [StreamRun: Int] = [:]
     /// What the stream was last shown with, so that it is never shown the same again: that update would only empty
-    /// `StreamModel.departed` before the stream screen read it (§5.7).
+    /// `StreamModel.departed`, the last update's departures, though nothing left (§5.7). The stream screen takes every
+    /// update's with `StreamModel.takeDeparted()`.
     @ObservationIgnored private var streamInput: StreamInput?
     /// The swipe answers on their way, by `answer_id`, and those of them John undid before they came back (ruling on Task
     /// 30's swipes, Task 30b).
@@ -715,7 +716,7 @@ public final class InboxApp {
 
     /// Updates the stream with `input`, unless the stream was last shown with the same: a sync of the app's own brings the
     /// screens into step after the engine's change did, and the same update again would empty `departed` (ids only, replaced
-    /// by every update) before the stream screen read it (§5.7).
+    /// by every update) though nothing left (§5.7).
     private func show(_ input: StreamInput) {
         guard input != streamInput else { return }
         streamInput = input
