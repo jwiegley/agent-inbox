@@ -299,11 +299,12 @@ def shape_conductor_chat(name: str, session: Session, *, steward: StewardFiles |
     The route binds no discussion, so the chat has no binding and no ask, and it is John's turn. A steward is shown
     under its own name (C1.2), its topic is its channel, and the app pins the steward's questions in its chat by
     `asker.steward`, which is its name whenever `name` is one (C0.5), files read or not; any other conductor is shown by
-    its session's title, else by its name. The chat is Positron's by the session's group, as §13.13 says of any item,
-    and by the group alone, since no Positron-only host is named here and a conductor is a session of hera's own.
-    `since` is left None: the chat has no agent message yet and the shaper no clock, so whoever opens the chat sets
-    `since`, as C1.1 asks, before it is stored. The messages of the route, which a send and its matched reply make, are
-    Task 34's. A session id outside C0.5 is a ValueError."""
+    its session's title, else by its name. The chat is Positron's by the session's group, as §13.13 says of any item:
+    a Positron group, and a row that names no group, which the gateway cannot tell apart from one (the coordinator's
+    ruling on Task 22); by the group alone, since no Positron-only host is named here and a conductor is a session of
+    hera's own. `since` is left None: the chat has no agent message yet and the shaper no clock, so the caller sets
+    `since` before the item is stored, as C1.1 asks (Task 34). The messages of the route, which a send and its matched
+    reply make, are Task 34's. A session id outside C0.5 is a ValueError."""
     if not SESSION_ID.fullmatch(session.id):
         raise ValueError("a chat's id is C0.5's chat:<session>")
     conductor = sanitize(name)
