@@ -3,8 +3,10 @@ due, and the call that undoes a hold.
 
 `HOLD_APPLIERS` gives each op of C2.3 its effect: a coroutine function that takes the context and the hold as the hold
 manager applies it (`holds.Holds.tick`), C2.3's Hold with the `answer_id` it was placed under. Tasks 31 to 35 fill it,
-each with its own ops. A hold whose op has no applier ends as one whose applier failed: never applied, and never tried
-again.
+each with its own ops. A hold whose op has no applier is handled as one whose applier failed, although no effect ran:
+`tick` has already marked it `applied`, so an Undo gets `hold_applied`; the lookup's KeyError is logged by its class
+name; the hold's items still `held` or `sending` become `uncertain`, and so does its answer's receipt while unsettled;
+and it is never tried again.
 
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
 request's signature and names its verdict: `Holds.cancel` writes the accepted one in the cancel's transaction, and a

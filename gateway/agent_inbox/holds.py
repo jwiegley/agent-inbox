@@ -207,11 +207,11 @@ class Holds:
         return hold
 
     async def _apply(self, hold: dict) -> None:
-        """Await `hold`'s applier. One that raises, as one for an op with none does (KeyError), is logged by its class
-        name alone, since what it says may quote a session, and leaves the write's outcome unknown: the hold's items it
-        left `held` or `sending` become `uncertain`, with that receipt, and so does its answer's row while its receipt
-        is still `held` or `sending` (`_uncertain`). It is never tried again. The event streams are woken once the
-        applier has written anything."""
+        """Await `hold`'s applier. One that raises is logged by its class name alone, since what it says may quote a
+        session, and leaves the write's outcome unknown: the hold's items it left `held` or `sending` become
+        `uncertain`, with that receipt, and so does its answer's row while its receipt is still `held` or `sending`
+        (`_uncertain`). It is never tried again. An op with no applier is handled the same way (`apply_hold`'s
+        KeyError), although nothing ran. The event streams are woken once the applier has written anything."""
         head = head_seq(self.ctx.db)
         try:
             await apply_hold(self.ctx, hold)
