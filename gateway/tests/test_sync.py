@@ -327,8 +327,10 @@ def test_a_stream_replays_from_its_cursor_in_pages_whatever_last_event_id_says(t
     run(go())
 
 def test_a_live_stream_sends_counts_and_health_only_when_they_change(tmp_path):
+    # Amended for the coordinator's ruling on Task 27 (in 30c): the health is compared without its `at`, which moves
+    # with every snapshot, so a frame goes out only when something else in it changed.
     ctx = make_ctx(tmp_path); d = enrol(ctx)
-    health = {"at": "2026-11-07T22:20:10.000Z"}
+    health = {"at": "2026-11-07T22:20:10.000Z", "writes": {"enabled": True}}
     ctx.health = lambda: dict(health)
     ctx.keepalive_s = 30.0                                        # only the bus wakes it within the test
     async def go():
@@ -336,7 +338,10 @@ def test_a_live_stream_sends_counts_and_health_only_when_they_change(tmp_path):
             r = await get(c, d, "/v1/stream", "after=2")
             assert [f[0] for f in await frames(r, 2)] == ["event: counts", "event: health"]
             health["at"] = "2026-11-07T22:20:15.000Z"; ctx.bus.notify()
-            assert await frames(r, 1) == [["event: health", 'data: {"at":"2026-11-07T22:20:15.000Z"}']]
+            assert await frames(r, 1) == [[": keepalive 2026-11-07T22:20:10.000Z"]]  # nothing else changed
+            health["writes"] = {"enabled": False}; ctx.bus.notify()
+            assert await frames(r, 1) == [["event: health",
+                                           'data: {"at":"2026-11-07T22:20:15.000Z","writes":{"enabled":false}}']]
             add(ctx, 1); ctx.bus.notify()                         # seq 3
             item, tally = await frames(r, 2)
             assert (item[:2], tally[0]) == (["id: 3", "event: item"], "event: counts")
@@ -640,3 +645,95 @@ def test_the_bus_wakes_every_waiter_at_the_next_notify_and_closes_a_device_for_g
         await asyncio.wait_for(waiter, 1)
         assert bus.is_closed("7c1e2b9a40d3") and not bus.is_closed("aaaaaaaaaaaa")
     run(go())
+
+
+# The coordinator's rulings on Task 27 (applied in Task 30c): the roster's calls wake the streams, a replay that a
+# compaction overtakes ends for the app's resync, a gone item's events say nothing false of it, and a revocation
+# clears the device's presence.
+
+from agent_inbox.pairing import confirm_pairing as confirm
+
+def ipad(ctx, sig=4, roster_key=5):
+    """C6.2's body for an iPad with the keys whose private scalars are `sig` and `roster_key`, under a fresh code."""
+    return json.dumps({"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, NOW).code, "name": "iPad",
+                       "platform": "ipados", "model": "iPad16,3", "os": "26.2", "key_storage": "secure-enclave",
+                       "sig_key": b64url(point_of(sig)), "roster_key": b64url(point_of(roster_key)),
+                       "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}).encode()
+
+def test_a_pairing_an_approval_and_a_revocation_wake_the_other_streams_at_once(tmp_path):
+    ctx = make_ctx(tmp_path); first = enrol(ctx)                  # seq 1 and 2
+    third = enrol(ctx, 7, 8); approve_device(ctx.db, third, first, NOW)  # seq 3 to 5: a device to revoke
+    ctx.keepalive_s = 30.0                                        # only the bus wakes it within the test
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await get(c, first, "/v1/stream", "after=5")
+            await frames(r, 2)                                    # the counts and the health
+            paired = await signed(c, "POST", "/v1/pair", keyid="pair:" + b64url(point_of(4)), scalar=4, created=NOW,
+                                  body=ipad(ctx))
+            second = (await paired.json())["device_id"]
+            assert [f[:2] for f in await frames(r, 1)] == [["id: 6", "event: roster"]]
+            confirm(ctx.db, second, NOW)                          # seq 7, at the terminal, which reaches no bus
+            approved = await signed(c, "POST", f"/v1/devices/{second}/approve", keyid=first + ".roster", scalar=2,
+                                    created=NOW, body=b"{}")
+            assert approved.status == 200
+            assert [f[:2] for f in await frames(r, 2)] == [["id: 7", "event: roster"], ["id: 8", "event: roster"]]
+            revoked = await signed(c, "POST", f"/v1/devices/{third}/revoke", keyid=first + ".roster", scalar=2,
+                                   created=NOW, body=b'{"confirmed": true}')
+            assert revoked.status == 200
+            assert [f[:2] for f in await frames(r, 1)] == [["id: 9", "event: roster"]]
+    run(go())
+
+def test_a_replay_that_a_compaction_overtakes_ends_with_resync(tmp_path, monkeypatch):
+    # The compaction deletes events after the stream's cursor while it replays: the replay would pass over them unseen,
+    # so the stream ends, and the app's sync before it reconnects meets 410 `resync` (C2.5).
+    monkeypatch.setattr(reads, "PAGE", 2)
+    ctx = make_ctx(tmp_path); d = enrol(ctx)                     # seq 1 and 2
+    for n in (1, 2, 3):
+        item = add(ctx, n)                                        # seq 3, 5 and 7
+        put_item(ctx.db, {**item, "state": "answered", "stream": None}, float(NOW), ctx.tag_key)  # 4, 6 and 8
+    ctx.keepalive_s = 30.0                                        # only the end can end it within the test
+    setup_logging(tmp_path / "gateway.log")
+    read, armed = reads.events_after, [True]
+    def events_after(db, after, limit):
+        if armed and (after, limit) == (4, reads.PAGE):          # the replay's third page
+            armed.clear()
+            compact(ctx.db, NOW + 31 * 86400.0)                   # every event deleted, through seq 8
+        return read(db, after, limit)
+    monkeypatch.setattr(reads, "events_after", events_after)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await get(c, d, "/v1/stream", "after=0")
+            rest = await asyncio.wait_for(r.content.read(), 2)
+            assert r.content.at_eof()
+            return ids_in(rest)
+    assert run(go()) == [1, 2, 3, 4]
+    lines = [json.loads(line) for line in (tmp_path / "gateway.log").read_text().splitlines()]
+    assert lines == [{"at": lines[0]["at"], "event": "stream.ended", "device": d, "code": "resync"}]
+
+def test_a_gone_items_events_are_withheld_and_say_nothing_false_of_it(tmp_path):
+    # Its text is withheld, since the gateway cannot tell whose it was, but it is not said to be Positron's.
+    ctx = make_ctx(tmp_path)
+    gone = add(ctx, 2)                                            # seq 1, written with its text
+    put_item(ctx.db, {**gone, "state": "answered", "stream": None}, float(NOW), ctx.tag_key)  # seq 2
+    prune(ctx.db, NOW + 31 * 86400.0)
+    enrol(ctx)
+    events = sync_body(ctx, roster(ctx.db)[0], 0, 500, 0)["events"]
+    for event in events[:2]:
+        data = event["data"]
+        assert (data["id"], data["positron"], data["withheld"], data["ask"], data["display_digest"]) == (
+            gone["id"], False, True, None, gone["display_digest"])
+
+def test_a_revocation_clears_the_revoked_devices_presence(tmp_path):
+    ctx = make_ctx(tmp_path); first = enrol(ctx)
+    second = enrol(ctx, 4, 5); approve_device(ctx.db, second, first, NOW)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for device, scalar in ((first, 1), (second, 4)):
+                r = await signed(c, "POST", "/v1/presence", body=b'{"foreground": true, "touched_at": null}',
+                                 keyid=device + ".sig", scalar=scalar, created=NOW)
+                assert r.status == 204
+            r = await signed(c, "POST", f"/v1/devices/{second}/revoke", keyid=first + ".roster", scalar=2,
+                             created=NOW, body=b'{"confirmed": true}')
+            assert r.status == 200
+    run(go())
+    assert list(ctx.presence) == [first]

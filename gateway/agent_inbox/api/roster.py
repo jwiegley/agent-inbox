@@ -6,7 +6,10 @@ The audit record of each call keeps the request's signature and names its verdic
 ruling on Task 12): the record of the change it makes, under the change's op with the verdict `accepted`, and the
 record of a refusal by its handler, under the same op with the verdict `refused` and the refusal's code, when an
 enrolled device signed the call (`api.app._refusal_recorded`). The middleware's refusals come before any handler and
-write no record."""
+write no record.
+
+Each change appends its `roster` event, and wakes the event streams at once (`Bus.notify`), so that an approving device
+sees a device pending as it pairs (the coordinator's ruling on Task 27)."""
 from aiohttp import web
 
 from agent_inbox import ids
@@ -23,6 +26,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         with _refusal_recorded(ctx, request, "pair-begin", device_id=None if signer is None else signer["device_id"]):
             started = begin_pairing(ctx.db, ctx.cfg, json_body(request), request[KEYID], ctx.pin, ctx.clock.now(),
                                     request_sig=request_sig(request))
+        ctx.bus.notify()
         return json_response(started, 202)
 
     async def approve(request: web.Request) -> web.Response:
@@ -31,16 +35,21 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         with _refusal_recorded(ctx, request, "device-approve", device_id=_named(target), by=f"device:{approver}"):
             json_body(request)  # an object, whose keys say nothing here (CC-3)
             device = approve_device(ctx.db, target, approver, ctx.clock.now(), request_sig=request_sig(request))
+        ctx.bus.notify()
         return json_response({"device": device})
 
     async def revoke(request: web.Request) -> web.Response:
         """C3.6: the signing device revokes another one, once the body confirms it: `{"confirmed": true}`. The revoked
-        device's event streams end at once (C2.4, `Bus.close_device`)."""
+        device's event streams end at once (C2.4), the others woken by the same word (`Bus.close_device`), and its
+        presence is forgotten, so that it counts as present no longer (§9.2; the coordinator's ruling on Task 27). A
+        revocation at the terminal reaches neither: its device's presence goes stale within a minute, since a revoked
+        device can report none."""
         target, by = request.match_info["device_id"], f"device:{request[DEVICE]['device_id']}"
         with _refusal_recorded(ctx, request, "device-revoke", device_id=_named(target), by=by):
             if json_body(request).get("confirmed") is not True:
                 raise GatewayError("needs_confirmation")
             device = revoke_device(ctx.db, target, by, ctx.clock.now(), request_sig=request_sig(request))
+        ctx.presence.pop(device["device_id"], None)
         ctx.bus.close_device(device["device_id"])
         return json_response({"device": device})
 

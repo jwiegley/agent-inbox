@@ -7,11 +7,16 @@ calls that serve C1.6's text set; and the fleet's conductors (CC-22). A device's
 
 Every event is served in the form C1.6 lets out (`_served`): an item's snapshot, and a chat message, are withheld while
 their item is Positron's as the store holds it now, or is gone, since the gateway then cannot tell. So an event that
-was written with its text before its item was known to be Positron's is never served with it again.
+was written with its text before its item was known to be Positron's is never served with it again. A gone item's
+event is withheld as it stands, its `positron` as it was written, so that it says nothing false of the item (the
+coordinator's ruling on Task 27).
 
 A cursor below the highest seq that compaction deleted has missed events, whatever older event an open item kept (the
 coordinator's ruling on Task 5), and one above the head names no event of this store: either is 410 `resync` (C2.5),
-from the sync, and from the stream before it starts.
+from the sync, and from the stream before it starts. A compaction that overtakes a stream's cursor once it has begun,
+during a long replay or across `prepare()`, ends the stream instead, logged as `stream.ended` with the code `resync`, so
+that the app's sync before it reconnects meets the 410 and nothing is passed over unseen (the coordinator's ruling on
+Task 27).
 
 A stream ends when its device is revoked, and sends no event written at or after the revocation (`_send_live`): before
 its next frame when this process revoked it (`Bus.close_device`), and when the terminal did, since `agent-inbox revoke`
@@ -40,7 +45,7 @@ from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import counts
 from agent_inbox.limits import ReadPacer
 from agent_inbox.logrule import log_event
-from agent_inbox.model import snapshot, withhold_message
+from agent_inbox.model import snapshot, withhold, withhold_message
 from agent_inbox.pairing import build_report, lookup_key, rekey_pending, roster
 from agent_inbox.readers.stewards import StewardFiles, StewardReader, ready
 from agent_inbox.sanitize import sanitize, strip_ansi
@@ -64,6 +69,10 @@ class _Revoked(Exception):
     """The stream's device is revoked: its stream ends where it is, before its next frame (C2.4)."""
 
 
+class _Overtaken(Exception):
+    """A compaction has deleted events after the stream's cursor: the stream ends, for the app's resync (C2.5)."""
+
+
 def routes(ctx: Context) -> list[web.RouteDef]:
     async def sync(request: web.Request) -> web.Response:
         """C2.4: a page of the log after the device's cursor (`sync_body`), the build it reports kept on its row."""
@@ -85,6 +94,8 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             await _send_live(ctx, response, device_id, request[KEYID], after)
         except (_Revoked, ConnectionError):  # the device was revoked, or went away, which a write found
             pass
+        except _Overtaken:  # the app's sync meets 410 `resync` before it reconnects (C2.5)
+            log_event("stream.ended", device=device_id, code="resync")
         except Exception as fault:  # a response begun can take no refusal: it ends, and the app syncs and reconnects
             log_event("stream.failed", device=device_id, error=type(fault).__name__.lower())
         return response
@@ -237,11 +248,12 @@ def sse_frame(kind: str, data: dict) -> bytes:
 
 
 async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str, keyid: str, cursor: int) -> None:
-    """The stream's frames until its device is revoked (`_Revoked`). Each round sends the events after the cursor, in
-    pages of PAGE, the first round's being the replay; then a `counts` frame and a `health` frame, each when it differs
-    from the last one sent, so that both follow the replay; and a `: keepalive <time>` comment when the round sent
-    nothing. Then it waits for the bus, or `keepalive_s` at most, unless an event was written while its frames went
-    out, whose word on the bus came before the wait.
+    """The stream's frames until its device is revoked (`_Revoked`), or a compaction overtakes its cursor
+    (`_Overtaken`). Each round sends the events after the cursor, in pages of PAGE, the first round's being the replay;
+    then a `counts` frame and a `health` frame, each when it differs from the last one sent, the health compared without
+    its `at`, which moves with every snapshot (the coordinator's ruling on Task 27), so that both follow the replay; and
+    a `: keepalive <time>` comment when the round sent nothing. Then it waits for the bus, or `keepalive_s` at most,
+    unless an event was written while its frames went out, whose word on the bus came before the wait.
 
     A revocation ends the stream wherever it lands, and no event written at or after it is sent. The bus is asked
     before each frame, since this process's revocation (`Bus.close_device`) can land while a frame goes out, when its
@@ -267,9 +279,9 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
             await send(sse_frame("counts", tally))
             shown_counts, sent = tally, True
         health = ctx.health()
-        if health != shown_health:
+        if (compared := {key: value for key, value in health.items() if key != "at"}) != shown_health:
             await send(sse_frame("health", health))
-            shown_health, sent = health, True
+            shown_health, sent = compared, True
         if not sent:
             await send(f": keepalive {ts(ctx.clock.now())}\n\n".encode("ascii"))
         if not events_after(ctx.db, cursor, 1):
@@ -279,9 +291,13 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
 
 def _page(ctx: Context, device_id: str, keyid: str, cursor: int) -> list[dict]:
     """The page of events after `cursor`, as served, given only when the stream's device is still active once the page
-    is read (`_check_active`)."""
+    is read (`_check_active`), and when no compaction has deleted events after the cursor before the page was read, or
+    while it was (`_Overtaken`): the mark is read after the page, so that a page read short by a compaction is never
+    sent as whole."""
     events = _served(ctx.db, events_after(ctx.db, cursor, PAGE))
     _check_active(ctx, device_id, keyid)
+    if compacted_through(ctx.db) > cursor:
+        raise _Overtaken
     return events
 
 
@@ -307,27 +323,29 @@ def _check_cursor(db: sqlite3.Connection, after: int) -> int:
 
 def _served(db: sqlite3.Connection, events: list[dict]) -> list[dict]:
     """`events` as they are served (C2.1, C1.6): an `item` event's snapshot through `model.snapshot`, which withholds it
-    when it is Positron's, and is taken as Positron's while its item is now (`_withheld_now`); a `message` event's
-    message withheld while its chat is; `hold` and `roster` events as they were written."""
-    withheld = _withheld_now(db, events)
+    when it is Positron's, and is taken as Positron's while its item is now (`_withheld_now`), and withheld as it
+    stands while its item is gone, which the gateway can tell nothing of, its `positron` as it was written; a `message`
+    event's message withheld while its chat is Positron's or gone; `hold` and `roster` events as they were written."""
+    positron, gone = _withheld_now(db, events)
     served = []
     for event in events:
         data = event["data"]
         if event["type"] == "item":
-            data = snapshot({**data, "positron": data["positron"] or data["id"] in withheld})
-        elif event["type"] == "message" and data["chat_id"] in withheld:
+            data = withhold(data) if data["id"] in gone else snapshot(
+                {**data, "positron": data["positron"] or data["id"] in positron})
+        elif event["type"] == "message" and data["chat_id"] in positron | gone:
             data = withhold_message(data)
         served.append({**event, "data": data})
     return served
 
 
-def _withheld_now(db: sqlite3.Connection, events: list[dict]) -> set[str]:
+def _withheld_now(db: sqlite3.Connection, events: list[dict]) -> tuple[set[str], set[str]]:
     """The items, among those that the `item` and `message` events written with their text name, whose text is
-    withheld now: those that the store holds as Positron's, and those that it holds no longer."""
+    withheld now: those that the store holds as Positron's, and those that it holds no longer, as two sets."""
     named = {event["data"]["id"] if event["type"] == "item" else event["data"]["chat_id"]
              for event in events if event["type"] in ("item", "message") and not event["data"]["withheld"]}
-    positron = {item["id"]: item["positron"] for item in items_by_ids(db, sorted(named))}
-    return {item_id for item_id in named if positron.get(item_id, True)}
+    stored = {item["id"]: item["positron"] for item in items_by_ids(db, sorted(named))}
+    return {item_id for item_id, positron in stored.items() if positron}, named - stored.keys()
 
 
 def _roster(db: sqlite3.Connection) -> list[dict]:
