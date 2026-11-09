@@ -19,15 +19,16 @@ default.
 import re
 
 from agent_inbox.clock import ts
-from agent_inbox.ids import SESSION_ID, STEWARD, UUID4
+from agent_inbox.ids import DEVICE_ID, SESSION_ID, STEWARD, UUID4
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.scanstate import host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.sanitize import sanitize
+from agent_inbox.shape.common import asker_block, chat_block, needs_pane_escape
 from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import ANSWER_IN_PANE, DELIVERY, NEEDS_PANE_FOR_NOW, line
+from agent_inbox.vocab import ANSWER_IN_PANE, DELIVERY, line
 
 WAIT_SHOWN_S = 60  # C2.2: a received turn is `waiting`, not `saved`, once it is this old and a wait is recorded
 NOT_PICKED_UP_S = 120  # C2.2: a received turn older than this, with no worker tick this recent, is not picked up
@@ -41,7 +42,6 @@ _ANSWERED = ("ready", "done", "notice")
 _BINDABLE = ("opening", "active")  # the discussion states R2's submit accepts (C8.4): the states a chat is bound to
 _WAITS = ("queue-prior", "queue-source", "queue-editor")  # the reasons R2 records for a received turn that waits (C8.4)
 _HOLDS = {"not-sent": "held_unsent", "uncertain": "held_uncertain", "no-reply": "held_no_reply"}  # R2's hold reasons
-_TOOLS = ("claude", "codex", "pi")  # C1.2's asker.tool
 
 # §6.3, as the coordinator ruled on Task 22. A prose message breaks, whatever its punctuation, at a blank line, before a
 # list item (`- `, `* `, `+ `, `<n>. `) and before a blockquote, and around a heading, a fence and a table row, each of
@@ -64,7 +64,7 @@ _LOOSE_YES_NO = re.compile("(?:" + "|".join(r"\s+".join(map(re.escape, opener.sp
 # A turn's event (C8.4): a Discord message id is all digits; the app's is `app:<device>:<message id>`, or from a
 # notification `app:ha:<iphone|watch>:<message id>`, the message id a lowercase version 4 UUID.
 _DISCORD_EVENT = re.compile(r"[0-9]+")
-_APP_EVENT = re.compile(rf"app:(?:([0-9a-f]{{12}})|ha:(?:iphone|watch)):({UUID4.pattern})")
+_APP_EVENT = re.compile(rf"app:(?:({DEVICE_ID.pattern})|ha:(?:iphone|watch)):({UUID4.pattern})")
 
 
 def _blocks(text: str) -> list[str]:
@@ -272,26 +272,20 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     newest = sorted(agent, key=lambda entry: entry[0])[-1][1]  # the stable sort leaves the last of equal times last
 
     item = blank_item(chat_id, "chat", "discussion", host_of(location))
-    asker = item["asker"]
-    asker["session_id"] = session_id
-    if session is not None:
-        asker.update(title=None if session.title is None else sanitize(session.title), tool=session.tool,
-                     group=session.group, conductor=session.conductor_name)
-    else:  # what the discussion says: its location's title, and its identity's tool, Claude's when that says none
-        tool = current.identity.get("tool")
-        asker.update(title=location.partition("/")[2] or None, tool=tool if tool in _TOOLS else "claude")
-    item["positron"] = is_positron(session, asker["host"], positron_hosts)
+    # The asker is the catalog's session, else what the discussion says: its location's title and its identity's tool.
+    item["asker"].update(asker_block(session, location, current.identity), session_id=session_id)
+    item["positron"] = is_positron(session, item["asker"]["host"], positron_hosts)
 
     item.update(since=newest["at"], ask=newest["ask"], fingerprint=None if bound is None else bound.id,
                 risk=assess(ask=newest["ask"], options=[], command=None, context=newest["text"]))
-    item["escapes"]["chat"] = {"enabled": bound is not None, "via": "discussion",
-                               "reason": None if bound is not None else NEEDS_PANE_FOR_NOW}
+    item["escapes"]["chat"] = ({"enabled": True, "via": "discussion", "reason": None} if bound is not None
+                               else needs_pane_escape("discussion"))
     item["native"].update(discussion_ids=[d.id for d in ordered], request_id=current.request, location=location)
-    item["chat"] = {"session_id": session_id, "route": "discussion" if bound is not None else "pane",
-                    "binding": None if bound is None else bound.id,
-                    "turn": "agent" if any(t.state in _UNFINISHED for t in registered) else "john", "parked": False,
-                    "live_line": _live_line(session), "quick_replies": quick_replies(newest["ask"]),
-                    "last_agent_at": newest["at"]}
+    item["chat"] = chat_block(session_id, "discussion" if bound is not None else "pane",
+                              binding=None if bound is None else bound.id,
+                              turn="agent" if any(t.state in _UNFINISHED for t in registered) else "john",
+                              live_line=_live_line(session), quick_replies=quick_replies(newest["ask"]),
+                              last_agent_at=newest["at"])
     if bound is None:
         item["marks"]["needs_pane"] = ANSWER_IN_PANE
     return item, messages
@@ -316,10 +310,11 @@ def shape_conductor_chat(name: str, session: Session, *, steward: StewardFiles |
     steward_name = conductor if STEWARD.fullmatch(conductor) else None
     item = blank_item(f"chat:{session.id}", "chat", "conductor", session.host)
     title = steward_name or (sanitize(session.title) if session.title else None) or conductor
-    item["asker"].update(session_id=session.id, title=title, tool=session.tool, group=session.group,
-                         conductor=conductor, steward=steward_name, topic=None if steward is None else steward.channel)
+    item["asker"].update(asker_block(session))
+    item["asker"].update(title=title, conductor=conductor, steward=steward_name,
+                         topic=None if steward is None else steward.channel)
     item["positron"] = is_positron(session, session.host, ())
     item["escapes"]["chat"] = {"enabled": True, "via": "conductor", "reason": None}
-    item["chat"] = {"session_id": session.id, "route": "conductor", "binding": None, "turn": "john", "parked": False,
-                    "live_line": _live_line(session), "quick_replies": [], "last_agent_at": None}
+    item["chat"] = chat_block(session.id, "conductor", binding=None, turn="john", live_line=_live_line(session),
+                              quick_replies=[], last_agent_at=None)
     return item

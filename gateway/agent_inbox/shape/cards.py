@@ -21,23 +21,23 @@ import re
 from dataclasses import dataclass
 
 from agent_inbox.clock import ts
-from agent_inbox.ids import SESSION_ID
 from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import host_of
 from agent_inbox.sanitize import sanitize
+from agent_inbox.shape.common import asker_block, needs_pane_escape
 # The menu's escapes and C8.2's normalization are shape.risk's, imported and never copied, so that the cards and the
 # risk report drop the same options (ruling s1120-8).
 from agent_inbox.shape.risk import ESCAPES, assess, is_escape, norm_label
-from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, RECEIPTS, REFUSALS
+from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, REFUSALS
 
 # The router's pattern for an option it will not type, since choosing one opens a text field (discord_qna.py:21-22,
 # copied). R1 refuses such a choice (C8.2 step 7).
 CUSTOM_CHOICE = re.compile(
     r"type something|chat about|\bother\b|\bcustom\b|write your own answer|none of the above", re.I)
 
-# The lines a card shows (C1.2, C11): each escape's reason (C1.7; vocab's NEEDS_PANE_FOR_NOW); the mark, and each
+# The lines a card shows (C1.2, C11): each escape's reason (C1.7; `needs_pane_escape`); the mark, and each
 # option's reason, of a card whose join failed (§4.9; the line C8.2's label_mismatch refusal shows too), which is also
 # the reason of a Pi or Codex option whose label the sanitizer changed; C11.1's needs_pane line (vocab's
 # ANSWER_IN_PANE), the mark of a permission dialog until R8 (§4.3 rows 7 and 8) and the mark, and each option's
@@ -197,10 +197,6 @@ def permission_command(body: str) -> str:
     return "\n".join(above[kept[0]:kept[-1] + 1]) if kept else ""
 
 
-def _needs_pane_escape() -> dict:
-    return {"enabled": False, "via": None, "reason": NEEDS_PANE_FOR_NOW}
-
-
 def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | None, positron_hosts: tuple[str, ...],
                first_id: str | None = None, first_created: float | None = None) -> dict:
     """The `qna:` item of a router row: all of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills.
@@ -230,15 +226,8 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     item = blank_item(f"qna:{first_id or row.id}", "poll" if multi_select else kind, source, host_of(location))
 
     # The asker is the catalog's session, else what the row's location and identity say; its host is the location's.
-    asker = item["asker"]
-    if session is not None:
-        asker.update(session_id=session.id, title=None if session.title is None else sanitize(session.title),
-                     tool=session.tool, group=session.group, conductor=session.conductor_name)
-    else:
-        session_id = row.identity.get("session")
-        asker.update(session_id=session_id if isinstance(session_id, str) and SESSION_ID.fullmatch(session_id) else None,
-                     title=location.partition("/")[2] or None, tool=row.identity.get("tool") or "claude")
-    item["positron"] = is_positron(session, asker["host"], positron_hosts)
+    item["asker"].update(asker_block(session, location, row.identity))
+    item["positron"] = is_positron(session, item["asker"]["host"], positron_hosts)
 
     if joined is not None and source == "menu":
         shown = [(key, pane, label, description, position == joined.recommended)
@@ -270,7 +259,7 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
                 context_format="pane", options=options, command=command, fingerprint=row.fingerprint,
                 risk=assess(ask=ask, options=options, command=None if command is None else command["text"],
                             context=body, floor=floor, floor_rule=floor_rule))
-    item["escapes"].update(reply=_needs_pane_escape(), chat=_needs_pane_escape())  # until R6 and R8 (C1.2)
+    item["escapes"].update(reply=needs_pane_escape(None), chat=needs_pane_escape(None))  # until R6 and R8 (C1.2)
     if source != "prose-yesno":  # a native modal holds its session; a prose yes/no only if declared (§4.5)
         item["blocking"] = {"value": True, "how": "modal", "blocks": None}
     item["native"].update(router_id=row.id, router_status=row.status,

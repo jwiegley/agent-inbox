@@ -698,3 +698,44 @@ def test_each_session_is_judged_alone_and_they_come_in_the_order_given():
     got = missed_menus(sessions, {b.id}, {a.id: T0 - 400, b.id: T0 - 400, c.id: T0 - 190, d.id: T0 - 400}, T0)
     assert got == [(c, 3), (a, 6)]
     assert missed_menus({}, set(), {}, T0) == []
+
+
+# The coordinator's ruling on Tasks 22 and 23 (applied in Task 25c): one asker block, one chat object and one disabled
+# needs-pane escape, shared by the four shapers in place of their copies.
+
+from agent_inbox.ids import DEVICE_ID
+from agent_inbox.shape import cards, chats, common, pages, steward
+
+
+def test_the_shapers_share_their_blocks_and_copy_none():
+    for module in (cards, chats, pages, steward):
+        assert module.asker_block is common.asker_block and module.needs_pane_escape is common.needs_pane_escape
+    assert chats.chat_block is pages.chat_block is common.chat_block
+    assert chats._APP_EVENT.pattern.startswith(f"app:(?:({DEVICE_ID.pattern})|")  # the device id is ids.DEVICE_ID's
+
+
+def test_the_asker_block_is_the_catalogs_else_what_the_source_recorded():
+    titled = dataclasses.replace(IDLE, title=f"ares{ZWSP}-pipeline")
+    assert common.asker_block(titled, "local/x", {"session": "ffffffff-1"}) == {
+        "session_id": IDLE.id, "title": "ares-pipeline", "tool": "claude", "group": "my-sessions", "conductor": None}
+    identity = {"session": "c3d4e5f6-1794010000", "tool": "codex"}
+    assert common.asker_block(None, "andoria-08/glm-5.2", identity) == {
+        "session_id": "c3d4e5f6-1794010000", "title": "glm-5.2", "tool": "codex"}
+    # An unknown tool passes through; none, or one that is no text, is Claude's (C8.1 names a tool for Pi and Codex).
+    for tool, shown in (("gemini", "gemini"), (None, "claude"), ("", "claude"), (7, "claude")):
+        assert common.asker_block(None, "local/x", {"session": "a-1", "tool": tool})["tool"] == shown
+    assert common.asker_block(None, "local", {"session": "not an id"}) == {"session_id": None, "title": None,
+                                                                         "tool": "claude"}
+    assert common.asker_block(None, "local/x", None) == {} and common.asker_block(None) == {}
+
+
+def test_the_chat_object_and_the_needs_pane_escape():
+    block = common.chat_block("a-1", "pane", binding=None, turn="john", live_line=None, quick_replies=["Yes", "No"],
+                              last_agent_at=ts(T0))
+    assert list(block) == ["session_id", "route", "binding", "turn", "parked", "live_line", "quick_replies",
+                           "last_agent_at"]  # C1.2's order
+    assert block == {"session_id": "a-1", "route": "pane", "binding": None, "turn": "john", "parked": False,
+                     "live_line": None, "quick_replies": ["Yes", "No"], "last_agent_at": ts(T0)}
+    assert common.needs_pane_escape("discussion") == {"enabled": False, "via": "discussion",
+                                                      "reason": NEEDS_PANE_FOR_NOW}
+    assert common.needs_pane_escape(None) == PANE

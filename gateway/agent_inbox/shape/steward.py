@@ -28,8 +28,8 @@ from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.scanstate import Page, host_of
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_default_by, parse_q_line, ready
 from agent_inbox.sanitize import sanitize
+from agent_inbox.shape.common import asker_block, needs_pane_escape
 from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import NEEDS_PANE_FOR_NOW
 
 # The reason on the options, Reply and Drop of a steward that has not read S2 and S3 (C1.7). C11.1's refusal of an
 # answer to such a steward, `steward_not_ready`, is the same line with a period.
@@ -134,10 +134,9 @@ def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow
 
     # The asker is the steward's own session, shown under the steward's name (C1.2).
     asker = item["asker"]
+    asker.update(asker_block(session))
     asker.update(title=sanitize(steward.name), conductor=steward.name, steward=steward.name,
                  topic=None if steward.channel is None else sanitize(steward.channel))
-    if session is not None:
-        asker.update(session_id=session.id, tool=session.tool, group=session.group)
     item["positron"] = is_positron(session, asker["host"], positron_hosts)
 
     ask = sanitize(qline.text if qline is not None else row.summary)
@@ -165,7 +164,8 @@ def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow
                 default=None if words is None else {"text": words, "by_text": stamp},  # Default.text is never null
                 risk=assess(ask=ask, options=options, command=None, context=context, floor=floor,
                             floor_rule=floor_rule))
-    item["escapes"].update(reply=_escape("steward-condition", NEEDS_PANE_FOR_NOW if not options else gate),
+    item["escapes"].update(reply=needs_pane_escape("steward-condition") if not options
+                           else _escape("steward-condition", gate),
                            chat=_escape("conductor", None), more=_escape("conductor", None),
                            drop=_escape("conductor", gate))
     blocks = _blocks(steward, q_id)

@@ -427,8 +427,10 @@ def test_the_asker_from_the_catalog_else_from_the_discussion():
                                   "group": None, "conductor": None, "steward": None, "topic": None}
     remote = chat([dataclasses.replace(D, location="andoria-08/glm-5.2")])[0]["asker"]  # the host is the location's
     assert (remote["host"], remote["title"]) == ("andoria-08", "glm-5.2")
-    # With no catalog row the tool is the identity's if it is one of C1.2's three, else Claude's.
-    for tool, shown in (("codex", "codex"), ("pi", "pi"), ("gemini", "claude"), (None, "claude"), (7, "claude"), ("", "claude")):
+    # With no catalog row the tool is the identity's, an unknown one passed through as a card's is (the coordinator's
+    # ruling on Tasks 22 and 23: one asker block), else Claude's.
+    for tool, shown in (("codex", "codex"), ("pi", "pi"), ("gemini", "gemini"), (None, "claude"), (7, "claude"),
+                        ("", "claude")):
         d = dataclasses.replace(D, identity={"session": SESSION, "tool": tool})
         assert chat([d])[0]["asker"]["tool"] == shown
 

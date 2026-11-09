@@ -25,8 +25,9 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 # it and the floor under its risk are the cards', imported and never copied.
 from agent_inbox.shape.cards import FLOORS, PERMISSION_ASK, permission_command
 from agent_inbox.shape.chats import prose_ask, quick_replies
+from agent_inbox.shape.common import asker_block, chat_block, needs_pane_escape
 from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW
+from agent_inbox.vocab import ANSWER_IN_PANE
 
 # What the scanner adds below the text of a permission dialog that the router did not register, when the dialog's
 # warning names a dangerous operation (`record_question_once` in monitor_sessions.py).
@@ -49,16 +50,11 @@ def _served(text: str) -> str:
     return sanitize(strip_ansi(text))
 
 
-def _needs_pane_escape(via: str | None) -> dict:
-    """An escape that is shown and disabled, since the pane is the only way in for now (C1.2)."""
-    return {"enabled": False, "via": via, "reason": NEEDS_PANE_FOR_NOW}
-
-
 def _pane_modal(item: dict) -> None:
     """Make `item` a native modal that only the pane can answer: it holds its session (§4.5), its Reply and Chat are
     shown and disabled, as a router card's are, and it says so (§4.3 rows 7, 8, 13 and 19)."""
     item["blocking"] = {"value": True, "how": "modal", "blocks": None}
-    item["escapes"].update(reply=_needs_pane_escape(None), chat=_needs_pane_escape(None))
+    item["escapes"].update(reply=needs_pane_escape(None), chat=needs_pane_escape(None))
     item["marks"]["needs_pane"] = ANSWER_IN_PANE
 
 
@@ -84,12 +80,6 @@ def _form(page: Page, dialog: tuple[str, bool] | None, session: Session | None, 
     if session is not None and session.substate == _MENU_SUBSTATE:
         return "menu"
     return "prose" if session is not None or recorded is not None else "notice"
-
-
-def _set_asker(item: dict, session: Session) -> None:
-    """The asker that the catalog's row names. Its host stays the item's own: the location's, or the session's."""
-    item["asker"].update(session_id=session.id, title=None if session.title is None else sanitize(session.title),
-                         tool=session.tool, group=session.group, conductor=session.conductor_name)
 
 
 def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
@@ -132,8 +122,8 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     item = blank_item(page.item_id, kind, source, host_of(location))
     asker = item["asker"]
     if session is not None:
-        _set_asker(item, session)
-    elif recorded is not None:
+        asker.update(asker_block(session))
+    elif recorded is not None:  # the scanner's record names the session and no tool
         asker.update(session_id=recorded, title=location.partition("/")[2] or None)
     item["positron"] = is_positron(session, asker["host"], positron_hosts)
     item["since"] = ts(first_seen)
@@ -156,10 +146,9 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         context = text if text != ask else None
         item.update(ask=ask, context=context, context_format=None if context is None else "plain",
                     risk=assess(ask=ask, options=[], command=None, context=context))
-        item["escapes"]["chat"] = _needs_pane_escape("discussion")
-        item["chat"] = {"session_id": asker["session_id"], "route": "pane", "binding": None, "turn": "john",
-                        "parked": False, "live_line": None, "quick_replies": quick_replies(ask),
-                        "last_agent_at": item["since"]}
+        item["escapes"]["chat"] = needs_pane_escape("discussion")
+        item["chat"] = chat_block(asker["session_id"], "pane", binding=None, turn="john", live_line=None,
+                                  quick_replies=quick_replies(ask), last_agent_at=item["since"])
         item["marks"]["needs_pane"] = ANSWER_IN_PANE
     else:
         item["ask"] = text
@@ -210,7 +199,7 @@ def shape_missed_menu(session: Session, *, minutes: int, pane_text: str | None, 
     pane = _served(pane_text) if pane_text else ""
     context = pane if pane.strip() else None
     item = blank_item(f"menu:{session.id}", "poll", "menu", session.host)
-    _set_asker(item, session)
+    item["asker"].update(asker_block(session))
     item["positron"] = is_positron(session, session.host, positron_hosts)
     item.update(since=ts(first_seen), ask=ask, context=context, context_format=None if context is None else "pane",
                 risk=assess(ask=ask, options=[], command=None, context=context))
