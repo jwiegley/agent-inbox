@@ -79,6 +79,12 @@ REFUSALS: dict[str, tuple[int, str]] = {
 # The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
 DEVICE_PENDING_APPROVE = "Approve this device from an enrolled one."
 
+# The lines of `not_answerable` and `needs_pane` without their closing period, which is how an item's own fields carry
+# them: the reason of a disabled escape (C1.2's own example) and `marks.needs_pane`. Each is taken from its refusal, so
+# that the two cannot drift, and every shaper that says an item needs the pane imports them from here.
+NEEDS_PANE_FOR_NOW = REFUSALS["not_answerable"][1].removesuffix(".")
+ANSWER_IN_PANE = REFUSALS["needs_pane"][1].removesuffix(".")
+
 # C11.1's six lines of `already_answered`, by the winner's `by` (C1.2). The pane's is the row's first line, and a
 # worker's or an unknown winner's takes it too (C11.2).
 _PANE_LINE = REFUSALS["already_answered"][1]

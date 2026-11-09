@@ -27,7 +27,7 @@ from agent_inbox.readers.scanstate import host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.risk import assess
-from agent_inbox.vocab import DELIVERY, line
+from agent_inbox.vocab import ANSWER_IN_PANE, DELIVERY, NEEDS_PANE_FOR_NOW, line
 
 WAIT_SHOWN_S = 60  # C2.2: a received turn is `waiting`, not `saved`, once it is this old and a wait is recorded
 NOT_PICKED_UP_S = 120  # C2.2: a received turn older than this, with no worker tick this recent, is not picked up
@@ -42,12 +42,6 @@ _BINDABLE = ("opening", "active")  # the discussion states R2's submit accepts (
 _WAITS = ("queue-prior", "queue-source", "queue-editor")  # the reasons R2 records for a received turn that waits (C8.4)
 _HOLDS = {"not-sent": "held_unsent", "uncertain": "held_uncertain", "no-reply": "held_no_reply"}  # R2's hold reasons
 _TOOLS = ("claude", "codex", "pi")  # C1.2's asker.tool
-
-# What a chat that takes no text says of itself: the reason of its disabled escape, C1.2's own example, as a native
-# menu's escapes give it; and the mark that a prose page and a permission dialog carry when they need the pane (Tasks 20
-# and 23).
-_NEEDS_PANE_FOR_NOW = "Needs the pane for now"
-_ANSWER_IN_PANE = "Answer in the pane"
 
 # §6.3: sentences are split after a `.`, `!` or `?` that white space follows.
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
@@ -236,7 +230,7 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     item.update(since=newest["at"], ask=newest["ask"], fingerprint=None if bound is None else bound.id,
                 risk=assess(ask=newest["ask"], options=[], command=None, context=newest["text"]))
     item["escapes"]["chat"] = {"enabled": bound is not None, "via": "discussion",
-                               "reason": None if bound is not None else _NEEDS_PANE_FOR_NOW}
+                               "reason": None if bound is not None else NEEDS_PANE_FOR_NOW}
     item["native"].update(discussion_ids=[d.id for d in ordered], request_id=current.request, location=location)
     item["chat"] = {"session_id": session_id, "route": "discussion" if bound is not None else "pane",
                     "binding": None if bound is None else bound.id,
@@ -244,7 +238,7 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
                     "live_line": _live_line(session), "quick_replies": quick_replies(newest["ask"]),
                     "last_agent_at": newest["at"]}
     if bound is None:
-        item["marks"]["needs_pane"] = _ANSWER_IN_PANE
+        item["marks"]["needs_pane"] = ANSWER_IN_PANE
     return item, messages
 
 

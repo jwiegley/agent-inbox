@@ -1,0 +1,236 @@
+"""Scanner pages, the gateway's own notices and the menus the scanner missed, as items (design §4.3 rows 8, 10, 13, 14,
+15 and 19, §4.6, §8; contracts C1.2, C1.3 and C11.8).
+
+A page is an entry of the scanner's pass result that neither the router nor the discussion store holds a row for
+(`readers.scanstate.Page`). `shape_page` makes it a `page:` item named by the first 32 hex of the scanner's key, which
+goes whole into `native.dedupe_key` beside the page's location. A question is a permission dialog the router could not
+verify, a menu it could not drive, or prose; the rest of what the scanner pages (a stall, an error, a stale steward
+STATUS) asks John nothing and is a notice. `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
+`missed_menus` and `shape_missed_menu` the `menu:` items for a menu that stayed open unseen (row 19).
+
+Every text that comes from a pane or a session is cleaned once, before it is classified, shaped or assessed (§12.2
+item 2, C0.4): a pane's escape sequences are stripped and the sanitizer runs. The reader keeps a page's detail as the
+scanner wrote it, since the key hashes that text, and the key is taken from the page as it stands, never made again
+here. The shapers read no stored state: the engine keeps the lifecycle (Tasks 25 and 26).
+"""
+import re
+
+from agent_inbox.clock import ts
+from agent_inbox.ids import ITEM_ID, SESSION_ID, STEWARD
+from agent_inbox.model import blank_item
+from agent_inbox.readers.catalog import Session, is_positron, present
+from agent_inbox.readers.scanstate import Page, host_of
+from agent_inbox.sanitize import sanitize, strip_ansi
+# A permission page and a permission card are one kind of item, so the question that ends a dialog, the command above
+# it and the floor under its risk are the cards', imported and never copied.
+from agent_inbox.shape.cards import FLOORS, PERMISSION_ASK, permission_command
+from agent_inbox.shape.chats import prose_ask, quick_replies
+from agent_inbox.shape.risk import assess
+from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW
+
+# What the scanner adds below the text of a permission dialog that the router did not register, when the dialog's
+# warning names a dangerous operation (`record_question_once` in monitor_sessions.py).
+UNVERIFIED = ("The complete command and live Yes/No controls could not be verified. "
+              "Answer in the session locally.")
+
+MISSED_MENU_AFTER_S = 180  # §4.3 row 19: a menu this long open, with no item and no viewer, is one the scanner missed
+GATEWAY_TITLE = "agent-inbox"  # the asker of the gateway's own notices
+_MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu
+_MENU_ASK = "Menu open {minutes} min, not read by the scanner"  # §4.3 row 19
+_NOTICE_ACTIONS = ("review-router", "review-builds")  # C1.1's `notice_action`
+# The detail of a stale steward STATUS, `conductor-<steward> STATUS unchanged since <stamp> (...)` (the scanner's
+# `steward_status_alert`): only that line, from its start, names the steward that went quiet.
+_STALE_STEWARD = re.compile(r"conductor-(\S+) STATUS unchanged since ")
+
+
+def _served(text: str) -> str:
+    """Pane text, or the scanner's line about it, as it is served: its escape sequences stripped, then C0.4's
+    sanitizing (§12.2 item 2)."""
+    return sanitize(strip_ansi(text))
+
+
+def _needs_pane_escape(via: str | None) -> dict:
+    """An escape that is shown and disabled, since the pane is the only way in for now (C1.2)."""
+    return {"enabled": False, "via": via, "reason": NEEDS_PANE_FOR_NOW}
+
+
+def _pane_modal(item: dict) -> None:
+    """Make `item` a native modal that only the pane can answer: it holds its session (§4.5), its Reply and Chat are
+    shown and disabled, as a router card's are, and it says so (§4.3 rows 7, 8, 13 and 19)."""
+    item["blocking"] = {"value": True, "how": "modal", "blocks": None}
+    item["escapes"].update(reply=_needs_pane_escape(None), chat=_needs_pane_escape(None))
+    item["marks"]["needs_pane"] = ANSWER_IN_PANE
+
+
+def _dialog(text: str) -> tuple[str, bool] | None:
+    """`(dialog, clipped)` where `text`, sanitized, is the page of a permission dialog the router could not verify: it
+    ends with the dialog's own question, or with the scanner's note (`UNVERIFIED`), after which only white space may
+    stand. `dialog` is the text without the note and `clipped` says the note was there; None for any other text."""
+    body = text.rstrip()
+    clipped = body.endswith(UNVERIFIED)
+    dialog = body.removesuffix(UNVERIFIED) if clipped else body
+    return (dialog, clipped) if clipped or dialog.endswith(PERMISSION_ASK) else None
+
+
+def _form(page: Page, dialog: tuple[str, bool] | None, session: Session | None, recorded: str | None) -> str:
+    """How `page` is shown: `permission`, `menu`, `prose` or `notice`. Only a question is anything else than a notice.
+    A permission dialog (`dialog`, from `_dialog`) is judged by its text alone, before the session's substate, since a
+    dialog is a menu to agent-deck too. A prose question that no session can be named for would be a chat with none, so
+    it is a notice."""
+    if page.kind != "question":
+        return "notice"
+    if dialog is not None:
+        return "permission"
+    if session is not None and session.substate == _MENU_SUBSTATE:
+        return "menu"
+    return "prose" if session is not None or recorded is not None else "notice"
+
+
+def _set_asker(item: dict, session: Session) -> None:
+    """The asker that the catalog's row names. Its host stays the item's own: the location's, or the session's."""
+    item["asker"].update(session_id=session.id, title=None if session.title is None else sanitize(session.title),
+                         tool=session.tool, group=session.group, conductor=session.conductor_name)
+
+
+def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+    """The `page:` item of a page that has no `question_id` and no `discussion_id`: all of it but `seq`, `rev`,
+    `display_digest` and `tag`, which the store fills. `session` is the catalog's row for the page's session, None when
+    the catalog lacks it; `first_seen` is the item's `since` (C1.1). The detail, the location and the session's title
+    are cleaned before anything reads them.
+
+    A question is shaped by its text, then by its session (§4.3):
+    - A text that ends with `Do you want to proceed?`, or with the scanner's note (`UNVERIFIED`), is a permission
+      dialog the router could not verify (rows 7 and 8): a `yesno` of source `permission`, with no options, since the
+      page names none. Its ask is the dialog's own question. Its command is the text above that question, as written
+      but for the blank lines at either end (all of the text where the question has no line of its own), `clipped`
+      when the note is there. The whole text is its context, as the pane shows it. Its risk is `risky` by a permission
+      card's floor, and a word of the vocabulary in its command raises it to `protected`.
+    - Otherwise a question of a session whose substate is `interactive-menu` is a `poll` of source `menu`, with no
+      options: a form the router could not drive (row 13). Its ask is the text, and its risk is `assess` over it.
+    - Any other question is prose (row 10): a `chat` of source `page` whose route is `pane`. Its ask is the last
+      sentence of the text that ends in `?` (§6.3), or the whole text where none does, since the scanner found a
+      question there; the text is its context, as plain text, where it holds more than the ask. It is John's turn, it
+      blocks nothing, and it has a chat's quick replies. Its risk is `assess` over the ask, with the text as context.
+    A permission and a menu are modal, and block their session. Each of the three needs the pane: `marks.needs_pane`
+    says `Answer in the pane`, and the escapes it would offer, Reply and Chat on a permission and a menu and Chat on a
+    chat, are shown and disabled. A stall, an error and a stale steward STATUS (row 14) are notices whose ask is the
+    text. They stay `routine`, since they ask nothing to protect, and the steward that a stale STATUS line names is
+    the asker's `steward` and `title`.
+
+    The asker is the catalog's session where there is one; else the session the scanner recorded for the page, when
+    that is a C0.5 id, titled by the rest of the location; else none, and no title, since a page that names no session,
+    as a host that could not be listed, has none. Its host is the location's: hera for a `local/` location, `steward`
+    and `local_scan`. `is_positron` says whether the item is Positron's, so one with no session is (§13.13). A prose
+    question with no session to name, from the catalog or the scanner, cannot be a chat, which names its session, and
+    is a notice."""
+    text, location = _served(page.detail), sanitize(page.where)
+    recorded = page.session_id if SESSION_ID.fullmatch(page.session_id) else None
+    dialog = _dialog(text)
+    form = _form(page, dialog, session, recorded)
+    kind, source = {"permission": ("yesno", "permission"), "menu": ("poll", "menu"), "prose": ("chat", "page"),
+                    "notice": ("notice", "page")}[form]
+    item = blank_item(page.item_id, kind, source, host_of(location))
+    asker = item["asker"]
+    if session is not None:
+        _set_asker(item, session)
+    elif recorded is not None:
+        asker.update(session_id=recorded, title=location.partition("/")[2] or None)
+    item["positron"] = is_positron(session, asker["host"], positron_hosts)
+    item["since"] = ts(first_seen)
+    item["native"].update(dedupe_key=page.key, location=location)
+
+    if form == "permission":
+        dialog_text, clipped = dialog
+        command = permission_command(dialog_text)
+        floor, floor_rule = FLOORS["permission"]
+        item.update(ask=PERMISSION_ASK, context=text, context_format="pane",
+                    command={"text": command, "warning": None, "clipped": clipped},
+                    risk=assess(ask=PERMISSION_ASK, options=[], command=command, context=text, floor=floor,
+                                floor_rule=floor_rule))
+        _pane_modal(item)
+    elif form == "menu":
+        item.update(ask=text, risk=assess(ask=text, options=[], command=None, context=None))
+        _pane_modal(item)
+    elif form == "prose":
+        ask = prose_ask(text) or text
+        context = text if text != ask else None
+        item.update(ask=ask, context=context, context_format=None if context is None else "plain",
+                    risk=assess(ask=ask, options=[], command=None, context=context))
+        item["escapes"]["chat"] = _needs_pane_escape("discussion")
+        item["chat"] = {"session_id": asker["session_id"], "route": "pane", "binding": None, "turn": "john",
+                        "parked": False, "live_line": None, "quick_replies": quick_replies(ask),
+                        "last_agent_at": item["since"]}
+        item["marks"]["needs_pane"] = ANSWER_IN_PANE
+    else:
+        item["ask"] = text
+        named = _STALE_STEWARD.match(text) if page.kind == "steward" else None
+        if named is not None and STEWARD.fullmatch(named[1]):
+            asker.update(title=named[1], steward=named[1])
+    return item
+
+
+def shape_pipe(check: str, episode: int, ask: str, now: float, gateway_name: str,
+               notice_action: str | None = None) -> dict:
+    """The `pipe:<check>:<episode>` item of one of the gateway's own notices (§8.1, C11.8): all of it but `seq`, `rev`,
+    `display_digest` and `tag`, which the store fills. `ask` is C11.8's line for the check, which the caller composes
+    from `vocab.NOTICE_ASKS`; it is sanitized here all the same, since `{cause}` and `{name}` can carry words that the
+    gateway did not write. `now` is the notice's `since`. The asker is the gateway itself, with no session, on
+    `gateway_name`, the host it runs on.
+
+    A health notice says that the stream itself may be incomplete, so it is time-sensitive, `how` `health`; the one
+    that is not is `router-changed` (§4.5). A notice is never blocking and stays `routine`. It is no session's and holds
+    none of a session's words, so it is not Positron's. `notice_action` is `review-router`, `review-builds` or None
+    (C1.1); anything else is a ValueError, and so is a check and an episode that make no id of C0.5."""
+    item_id = f"pipe:{check}:{episode}"
+    if not ITEM_ID.fullmatch(item_id):  # the id's own prefix leaves its `pipe:` form the only one that can match
+        raise ValueError("a gateway notice's id is C0.5's pipe:<check>:<episode>")
+    if notice_action is not None and notice_action not in _NOTICE_ACTIONS:
+        raise ValueError(f"a notice's action is one of {', '.join(_NOTICE_ACTIONS)}, or none")
+    item = blank_item(item_id, "notice", "pipeline", gateway_name)
+    item["asker"]["title"] = GATEWAY_TITLE
+    health = check != "router-changed"
+    item.update(since=ts(now), ask=sanitize(ask), notice_action=notice_action,
+                time_sensitive={"value": health, "how": "health" if health else None})
+    return item
+
+
+def shape_missed_menu(session: Session, *, minutes: int, pane_text: str | None, positron_hosts: tuple[str, ...],
+                      first_seen: float) -> dict:
+    """The `menu:<session>` item of a menu that the scanner did not read (§4.3 row 19): all of it but `seq`, `rev`,
+    `display_digest` and `tag`, which the store fills. It is a `poll` of source `menu` with no options, which needs the
+    pane and answers nothing: the dashboard's own signal brought forward, not a second detector. Its ask counts the
+    `minutes` that the menu has been open. Its context is the live pane, as the pane reads, sanitized; None where the
+    pane is not given or shows nothing. Its risk is `assess` over the ask with the pane as context, which protects
+    nothing and can only mark a word that the pane holds. The scanner never read this menu, so it has no location. The
+    asker is the catalog's session, and its host the item's; `first_seen` is the item's `since`. A session id outside
+    C0.5 is a ValueError."""
+    if not SESSION_ID.fullmatch(session.id):
+        raise ValueError("a missed menu's id is C0.5's menu:<session>")
+    ask = _MENU_ASK.format(minutes=minutes)
+    pane = _served(pane_text) if pane_text else ""
+    context = pane if pane.strip() else None
+    item = blank_item(f"menu:{session.id}", "poll", "menu", session.host)
+    _set_asker(item, session)
+    item["positron"] = is_positron(session, session.host, positron_hosts)
+    item.update(since=ts(first_seen), ask=ask, context=context, context_format=None if context is None else "pane",
+                risk=assess(ask=ask, options=[], command=None, context=context))
+    _pane_modal(item)
+    return item
+
+
+def missed_menus(sessions: dict[str, Session], open_sessions: set[str], first_menu_at: dict[str, float],
+                 now: float) -> list[tuple[Session, int]]:
+    """The sessions whose menu the scanner missed, each with the whole minutes it has been open (§4.3 row 19): `waiting`
+    in the substate `interactive-menu` since the time `first_menu_at` gives, 180 s ago or more, with no item open for
+    it (`open_sessions` holds the ids of the sessions that have one) and no viewer active in the last minute (§9.2:
+    John is at it, and sees the menu himself). A session that `first_menu_at` has no time for has not been watched yet,
+    so it is never missed. The caller keeps `first_menu_at`, the time each session was first seen in a menu, setting and
+    dropping it as the substate comes and goes; nothing here changes it. They come in the order of `sessions`."""
+    missed = []
+    for session in sessions.values():
+        first = first_menu_at.get(session.id)
+        if (first is not None and now - first >= MISSED_MENU_AFTER_S and session.status == "waiting"
+                and session.substate == _MENU_SUBSTATE and session.id not in open_sessions
+                and not present(session, now)):
+            missed.append((session, int((now - first) // 60)))
+    return missed

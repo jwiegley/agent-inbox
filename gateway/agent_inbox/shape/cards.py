@@ -30,21 +30,19 @@ from agent_inbox.sanitize import sanitize
 # The menu's escapes and C8.2's normalization are shape.risk's, imported and never copied, so that the cards and the
 # risk report drop the same options (ruling s1120-8).
 from agent_inbox.shape.risk import ESCAPES, assess, is_escape, norm_label
-from agent_inbox.vocab import RECEIPTS, REFUSALS
+from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, RECEIPTS, REFUSALS
 
 # The router's pattern for an option it will not type, since choosing one opens a text field (discord_qna.py:21-22,
 # copied). R1 refuses such a choice (C8.2 step 7).
 CUSTOM_CHOICE = re.compile(
     r"type something|chat about|\bother\b|\bcustom\b|write your own answer|none of the above", re.I)
 
-# The lines a card shows (C1.2, C11): each escape's reason (C1.7); the mark, and each option's reason, of a card whose
-# join failed (§4.9; the line C8.2's label_mismatch refusal shows too), which is also the reason of a Pi or Codex option
-# whose label the sanitizer changed; C11.1's needs_pane line, the mark of a permission dialog until R8 (§4.3 rows 7 and
-# 8) and the mark, and each option's reason, of a multi-select menu (row 13); and C11.1's line for an option the router
-# cannot type.
-_NEEDS_PANE_FOR_NOW = "Needs the pane for now"
+# The lines a card shows (C1.2, C11): each escape's reason (C1.7; vocab's NEEDS_PANE_FOR_NOW); the mark, and each
+# option's reason, of a card whose join failed (§4.9; the line C8.2's label_mismatch refusal shows too), which is also
+# the reason of a Pi or Codex option whose label the sanitizer changed; C11.1's needs_pane line (vocab's
+# ANSWER_IN_PANE), the mark of a permission dialog until R8 (§4.3 rows 7 and 8) and the mark, and each option's
+# reason, of a multi-select menu (row 13); and C11.1's line for an option the router cannot type.
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
-_ANSWER_IN_PANE = "Answer in the pane"
 _CHOICE_NEEDS_PANE = REFUSALS["choice_needs_pane"][1]
 
 _RECOMMENDED = "(Recommended)"  # what ends the label of the option Claude recommends (C1.2)
@@ -54,8 +52,8 @@ _AFFIRMING = re.compile(r"(?:Yes|Confirm|Submit|Approve|Proceed|Allow)\b")
 _REFUSING = re.compile(r"(?:No|Cancel|Deny|Reject)\b")
 _CONFIRM = re.compile(r"Confirm\b")
 _UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's own parse (§4.9)
-_FLOORS = {"permission": ("risky", "permission-dialog"), "prose-yesno": ("risky", "prose-yesno")}  # §4.6
-_PERMISSION_ASK = "Do you want to proceed?"  # the line below a permission dialog's command
+FLOORS = {"permission": ("risky", "permission-dialog"), "prose-yesno": ("risky", "prose-yesno")}  # §4.6
+PERMISSION_ASK = "Do you want to proceed?"  # the line below a permission dialog's command
 
 
 @dataclass(frozen=True)
@@ -189,18 +187,18 @@ def join_claude(snapshot: dict, transcript: dict, review: bool = False) -> JoinR
                       marked[0] if len(marked) == 1 else None)
 
 
-def _command(body: str) -> str:
+def permission_command(body: str) -> str:
     """A permission dialog's command: its body above the last `Do you want to proceed?` line, verbatim but for the blank
     lines at either end. A body without that line is all command, so that nothing of it is hidden."""
     lines = body.split("\n")
-    asks = [index for index, line in enumerate(lines) if line.strip() == _PERMISSION_ASK]
+    asks = [index for index, line in enumerate(lines) if line.strip() == PERMISSION_ASK]
     above = lines[:asks[-1]] if asks else lines
     kept = [index for index, line in enumerate(above) if line.strip()]
     return "\n".join(above[kept[0]:kept[-1] + 1]) if kept else ""
 
 
 def _needs_pane_escape() -> dict:
-    return {"enabled": False, "via": None, "reason": _NEEDS_PANE_FOR_NOW}
+    return {"enabled": False, "via": None, "reason": NEEDS_PANE_FOR_NOW}
 
 
 def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | None, positron_hosts: tuple[str, ...],
@@ -226,7 +224,7 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     # A failed join reads "Labels differ" (§4.9), but for a menu refused as multi-select: the router cannot drive that
     # menu, so it is a poll that needs the pane however its labels read (§4.3 row 13).
     multi_select = failed and source == "menu" and join is not None and join.multi_select
-    unjoined = _ANSWER_IN_PANE if multi_select else _LABELS_DIFFER
+    unjoined = ANSWER_IN_PANE if multi_select else _LABELS_DIFFER
     step = joined if joined is not None else join if multi_select else None  # what places the card in its call
     location = sanitize(row.location)
     item = blank_item(f"qna:{first_id or row.id}", "poll" if multi_select else kind, source, host_of(location))
@@ -266,8 +264,8 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
         options.append(option(key, label, description, recommended, enabled=reason is None, disabled_reason=reason))
 
     ask, body = sanitize(snapshot["question"]), sanitize(snapshot["body"])
-    command = {"text": _command(body), "warning": None, "clipped": False} if source == "permission" else None
-    floor, floor_rule = _FLOORS.get(source, ("routine", None))
+    command = {"text": permission_command(body), "warning": None, "clipped": False} if source == "permission" else None
+    floor, floor_rule = FLOORS.get(source, ("routine", None))
     item.update(since=ts(row.created if first_created is None else first_created), ask=ask, context=body,
                 context_format="pane", options=options, command=command, fingerprint=row.fingerprint,
                 risk=assess(ask=ask, options=options, command=None if command is None else command["text"],
@@ -281,5 +279,5 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     if step is not None and step.steps is not None:  # a review step's index is the questions' number: the last step
         item["form"] = {"step": step.question_index + 1, "steps": step.steps, "review": source == "review"}
     # A permission dialog's answer is refused until R8 (§4.3 rows 7 and 8): the answer call's needs_pane check.
-    item["marks"]["needs_pane"] = _ANSWER_IN_PANE if source == "permission" else unjoined if failed else None
+    item["marks"]["needs_pane"] = ANSWER_IN_PANE if source == "permission" else unjoined if failed else None
     return item
