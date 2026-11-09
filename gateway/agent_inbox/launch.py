@@ -24,6 +24,18 @@ def launcher_argv(cfg: Config, copy_dir: Path, sub: str) -> list[str]:
             "--data", str(data_dir(cfg)), sub]
 
 
+def development_env(cfg: Config) -> dict[str, str] | None:
+    """What a subprocess the gateway starts in development adds to its environment, so that its tmux reaches the
+    fixture fleet's server and never the live one: `TMUX_TMPDIR` the fleet's, and `TMUX` empty, since tmux dials the
+    socket `TMUX` names before it looks in `TMUX_TMPDIR`, and a gateway started from an agent session inherits that
+    session's (tmux takes an empty `TMUX` for none; `run_json` adds to the environment and cannot take a name out of
+    it). None outside development (`cfg.tmux_tmpdir` unset), where the environment is left as it is. A new dict each
+    call."""
+    if cfg.tmux_tmpdir is None:
+        return None
+    return {"TMUX_TMPDIR": str(cfg.tmux_tmpdir), "TMUX": ""}
+
+
 def _development_path(cfg: Config) -> str:
     """The gateway's own PATH with the directory of `cfg.agent_deck`, the development fleet's stand-in, ahead of it,
     so that the copy's own calls to `agent-deck` by name reach the stand-in, as the gateway's do. A stand-in named
@@ -37,10 +49,10 @@ async def call_launcher(cfg: Config, copy_dir: Path, sub: str, payload: dict | N
                         run=run_json) -> RunResult:
     """Run the launcher's `sub` from the copy at `copy_dir`, with `payload` as JSON on its stdin (an empty stdin when
     None), waiting at most `timeout` seconds. In development (`cfg.tmux_tmpdir` set), the copy's code gets
-    `TMUX_TMPDIR` and the development PATH, so that its tmux and agent-deck calls reach the fixture fleet and never
+    `development_env` and the development PATH, so that its tmux and agent-deck calls reach the fixture fleet and never
     the live one."""
-    env = None
-    if cfg.tmux_tmpdir is not None:
-        env = {"TMUX_TMPDIR": str(cfg.tmux_tmpdir), "PATH": _development_path(cfg)}
+    env = development_env(cfg)
+    if env is not None:
+        env["PATH"] = _development_path(cfg)
     return await run(launcher_argv(cfg, copy_dir, sub), stdin=None if payload is None else json.dumps(payload),
                      timeout=timeout, env=env)

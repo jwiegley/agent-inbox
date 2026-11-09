@@ -58,10 +58,13 @@ def test_argv_and_identity(tmp_path):
 import ast, dataclasses, hashlib, os, sqlite3, textwrap
 from contextlib import closing
 import pytest
-from agent_inbox.launch import call_launcher
+from agent_inbox.launch import call_launcher, development_env
 from agent_inbox.readers.run import RunResult
 
 TOML = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+# A gateway started from an agent session inherits that session's TMUX, which tmux dials before TMUX_TMPDIR (the
+# coordinator's ruling on Task 17): a development call must clear it.
+DECOY_TMUX = "/tmp/decoy,1,0"
 HELD = {"outcome": "held", "reason": "launcher_failed"}
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 # R1 and R2 as the launcher meets them: discord_qna defines TASK_LOG beside itself, as R1 does, and direct_threads has
@@ -93,7 +96,8 @@ R_STUBS = {
             if request.get("prompt") == "crash":
                 raise RuntimeError("not the copy's word on the conversation")
             return {"outcome": "pending", "identity": identity, "request": request,
-                    "tmux": os.environ.get("TMUX_TMPDIR"), "agent_deck": shutil.which("agent-deck")}
+                    "tmux": os.environ.get("TMUX_TMPDIR"), "tmux_socket": os.environ.get("TMUX"),
+                    "agent_deck": shutil.which("agent-deck")}
         """),
 }
 # Stores made the way the live connect() functions make them (row_factory sqlite3.Row; an index; R2's added column),
@@ -276,7 +280,8 @@ def test_launcher_imports_only_the_standard_library_and_the_copy():
     assert names - sys.stdlib_module_names == {"monitor_sessions", "discord_qna", "direct_threads"}
 
 
-def test_call_launcher_sends_json_on_stdin_and_adds_no_environment_in_production(tmp_path):
+def test_call_launcher_sends_json_on_stdin_and_adds_no_environment_in_production(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMUX", DECOY_TMUX)  # production's environment is left as it is, whatever it holds
     cfg = prod_config(tmp_path); copy = tmp_path / "router/abc"; seen, runner = recorder()
     got = run(call_launcher(cfg, copy, "router", {"principal": "app", "text": "1"}, 90, run=runner))
     assert got.data == {"outcome": "pending"} and json.loads(seen[0]["stdin"]) == {"principal": "app", "text": "1"}
@@ -288,16 +293,29 @@ def test_call_launcher_sends_json_on_stdin_and_adds_no_environment_in_production
 
 def test_call_launcher_in_development_reaches_the_fixture_fleet(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("TMUX", DECOY_TMUX)
     (tmp_path / "gateway.toml").write_text(TOML)
     cfg = dataclasses.replace(load_config("dev", state_dir=tmp_path), agent_deck=str(tmp_path / "devbin/agent-deck"),
                               tmux_tmpdir=tmp_path / "tmux")
     copy = tmp_path / "router/abc"; seen, runner = recorder()
     run(call_launcher(cfg, copy, "transcript", {}, 30, run=runner))
-    assert seen[0]["env"] == {"TMUX_TMPDIR": str(tmp_path / "tmux"),
+    assert seen[0]["env"] == {"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": "",
                               "PATH": f"{tmp_path / 'devbin'}{os.pathsep}/usr/bin:/bin"}
     assert seen[0]["argv"][-2] == str(tmp_path / "fleet" / "director")
     run(call_launcher(dataclasses.replace(cfg, agent_deck="agent-deck"), copy, "transcript", {}, 30, run=runner))
-    assert seen[1]["env"] == {"TMUX_TMPDIR": str(tmp_path / "tmux"), "PATH": "/usr/bin:/bin"}
+    assert seen[1]["env"] == {"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": "", "PATH": "/usr/bin:/bin"}
+
+
+def test_development_env_clears_an_inherited_tmux_and_production_has_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMUX", DECOY_TMUX)
+    assert development_env(prod_config(tmp_path)) is None
+    (tmp_path / "gateway.toml").write_text(TOML)
+    dev = dataclasses.replace(load_config("dev", state_dir=tmp_path), tmux_tmpdir=tmp_path / "tmux")
+    assert development_env(dev) == {"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": ""}
+    assert development_env(dataclasses.replace(dev, tmux_tmpdir=None)) is None
+    first = development_env(dev)
+    first["PATH"] = "/usr/bin"  # call_launcher adds its PATH: each call is a dict of its own
+    assert development_env(dev) == {"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": ""}
 
 
 def test_reads_send_the_worker_s_requests_with_a_30_s_timeout(tmp_path):
@@ -357,7 +375,8 @@ def test_transcripts_through_the_real_launcher(tmp_path):
     assert run(t.poll({"session": "s"}, "claude", {"cursor": 1}, "crash")) == HELD
 
 
-def test_in_development_the_copy_s_tmux_and_agent_deck_are_the_fixture_fleet_s(tmp_path):
+def test_in_development_the_copy_s_tmux_and_agent_deck_are_the_fixture_fleet_s(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMUX", DECOY_TMUX)  # the live server's socket, as a gateway started inside tmux inherits it
     copy = make_copy(tmp_path / "router/abc", R_STUBS)
     devbin = tmp_path / "devbin"; devbin.mkdir()
     (devbin / "agent-deck").write_text("#!/bin/sh\nexit 2\n"); (devbin / "agent-deck").chmod(0o755)
@@ -365,7 +384,8 @@ def test_in_development_the_copy_s_tmux_and_agent_deck_are_the_fixture_fleet_s(t
     cfg = dataclasses.replace(load_config("dev", state_dir=tmp_path), conductor_python=Path(sys.executable),
                               agent_deck=str(devbin / "agent-deck"), tmux_tmpdir=tmp_path / "tmux")
     got = run(Transcripts(cfg, lambda: copy).question({"session": "s"}, None))
-    assert (got["tmux"], got["agent_deck"]) == (str(tmp_path / "tmux"), str(devbin / "agent-deck"))
+    assert (got["tmux"], got["tmux_socket"], got["agent_deck"]) == (
+        str(tmp_path / "tmux"), "", str(devbin / "agent-deck"))
 
 
 def test_fake_runner_keys_the_launcher_by_subcommand_and_agent_deck_by_its_longest_prefix(tmp_path):

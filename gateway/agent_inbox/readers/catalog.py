@@ -11,6 +11,7 @@ from datetime import datetime
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config
 from agent_inbox.ids import SESSION_ID
+from agent_inbox.launch import development_env
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.run import RunResult, run_json
 
@@ -215,8 +216,8 @@ class Catalog:
         self._conductors: list[dict] = []
 
     async def _call(self, args: list[str], timeout: float) -> RunResult:
-        env = None if self._cfg.tmux_tmpdir is None else {"TMUX_TMPDIR": str(self._cfg.tmux_tmpdir)}
-        return await self._run([self._cfg.agent_deck, *args], timeout=timeout, env=env)
+        """agent-deck with `args`; in development with `launch.development_env`, so that it lists the fixture fleet."""
+        return await self._run([self._cfg.agent_deck, *args], timeout=timeout, env=development_env(self._cfg))
 
     def _note(self, host: str, listed: bool, now: float) -> None:
         """Record that a listing of `host` was (or was not) got at `now`. `since` moves only when that changes."""

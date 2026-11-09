@@ -364,7 +364,10 @@ def test_present_means_a_viewer_active_in_the_last_minute():
 
 # The catalog
 
-def test_each_call_is_the_cli_with_its_timeout_and_a_development_tmux_directory(tmp_path):
+def test_each_call_is_the_cli_with_its_timeout_and_a_development_tmux_directory(tmp_path, monkeypatch):
+    # A gateway started from an agent session inherits its TMUX, which tmux dials before TMUX_TMPDIR, so a development
+    # call clears it (the coordinator's ruling on Task 17); production's environment is left as it is.
+    monkeypatch.setenv("TMUX", "/tmp/decoy,1,0")
     async def refresh_all(cat):
         await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
     calls = []
@@ -381,18 +384,19 @@ def test_each_call_is_the_cli_with_its_timeout_and_a_development_tmux_directory(
                           tmux_tmpdir=tmp_path / "tmux")
     run(refresh_all(dev))
     assert len(dev_calls) == 5 and [argv[0] for argv, _ in dev_calls] == ["/dev/devbin/agent-deck"] * 5
-    assert [kw["env"] for _, kw in dev_calls] == [{"TMUX_TMPDIR": str(tmp_path / "tmux")}] * 5
+    assert [kw["env"] for _, kw in dev_calls] == [{"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": ""}] * 5
 
 
-def test_the_catalog_through_the_real_runner_against_a_stand_in_for_agent_deck(tmp_path, caplog):
+def test_the_catalog_through_the_real_runner_against_a_stand_in_for_agent_deck(tmp_path, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="agent_inbox")
+    monkeypatch.setenv("TMUX", "/tmp/decoy,1,0")  # the live server's socket, which the stand-in must see cleared
     calls = tmp_path / "calls.jsonl"
     program = stand_in(tmp_path / "agent-deck", f"""
 import json, os, sys
 from pathlib import Path
 fixtures, calls = Path({str(FIX)!r}), Path({str(calls)!r})
 with calls.open("a") as f:
-    f.write(json.dumps([sys.argv[1:], os.environ.get("TMUX_TMPDIR")]) + "\\n")
+    f.write(json.dumps([sys.argv[1:], os.environ.get("TMUX_TMPDIR"), os.environ.get("TMUX")]) + "\\n")
 rows = json.loads((fixtures / "catalog_list.json").read_text())
 replies = {{"list": rows, "remote list": [{{"name": "andoria-08"}}],
            "remote sessions andoria-08": {{"sessions": [rows[1]], "errors": []}},
@@ -411,7 +415,7 @@ print(json.dumps(reply))
     assert {name: state.reachable for name, state in cat.hosts().items()} == {"hera": True, "andoria-08": True}
     assert [c["name"] for c in cat.conductors()] == ["nix-steward"] and cat.status_of_source() == "ok"
     seen = [json.loads(line) for line in calls.read_text().splitlines()]
-    assert seen == [[argv, str(tmp_path / "tmux")] for argv in (
+    assert seen == [[argv, str(tmp_path / "tmux"), ""] for argv in (
         ["list", "--json"], ["remote", "list", "--json"],
         ["remote", "sessions", "andoria-08", "--json", "--with-errors"], ["conductor", "status", "--json"])]
     assert [json.loads(r.getMessage())["event"] for r in caplog.records] == ["run.done"] * 4
