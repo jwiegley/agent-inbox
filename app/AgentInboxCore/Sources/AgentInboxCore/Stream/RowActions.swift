@@ -105,14 +105,6 @@ public struct RowActions: Equatable, Sendable {
 }
 
 extension Item {
-    /// Whether the device holds all it needs to act on the item (§5.6, §6.4): it holds no value this build does not know,
-    /// the item does not need the pane, and its digest can be computed, which a Positron item's can only once its text is
-    /// loaded. It is the one source of these three conditions for every path to an answer: the row's swipes, the item
-    /// screen's answer bar and the flow's refusal. Without it a row offers no full swipe and no answer.
-    var deviceCanAct: Bool {
-        !hasUnknownValues && marks.needsPane == nil && DisplayDigest.document(for: self) != nil
-    }
-
     /// Whether the item is a question a swipe could answer, apart from what the device holds and how risky it is: a poll or
     /// yes/no that is open, or refused while it is still in the stream; that is not being re-read; and that has an enabled
     /// option. A steward that has not read S2 and S3 disables every option, so a swipe never answers its items (§6.4, C1.7).

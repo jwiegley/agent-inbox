@@ -66,8 +66,9 @@ public enum AnswerBar: Equatable, Sendable {
     case needsPane(reason: String)
     /// A notice: Next, and Chat where the session can take one (§6.4).
     case notice(chat: EscapeButton?)
-    /// An item still in the stream whose answer has settled where John must look, or that is being read again: the line
-    /// stands in place of the answers.
+    /// An item still in the stream whose answer has settled where John must look, or that is being read again; or an item
+    /// whose write is on its way, or whose answer waits in the outbox, by the device's own marks: the line stands in place
+    /// of the answers.
     case settled(line: String)
     /// An item that left the stream while John read it: the line in place of the answers, with Next as the primary button
     /// (§6.8).
@@ -81,8 +82,12 @@ public enum AnswerBar: Equatable, Sendable {
 
 extension AnswerBar {
     /// The bar of `item`, by the first rule that applies (§6.4, §6.8, C1.2, CC-12). `displayedDigest` is the digest of the
-    /// version the screen shows, `nil` before it shows one.
+    /// version the screen shows, `nil` before it shows one, and `local` the device's own marks.
     ///
+    /// 0. On its way, whatever the item says (ruling on Task 21's screen, Task 25b): an item in `local.sending` is
+    ///    `.settled` on C11.2's `Sending {key}`, the key of the app's answer the item names while that answer is held or on
+    ///    its way, else `Sending`; one in `local.queued` is `.settled` on `Queued: sends when hera answers`. The row offers no
+    ///    answer for either, and a second answer would be refused.
     /// 1. Out of the stream: `.resolved`, on the gateway's reason, else on its receipt's line.
     /// 2. A shown version whose digest is not the item's: `.changed`.
     /// 3. An item the device cannot act on (`deviceCanAct`, the one source of these conditions for every path to an answer):
@@ -98,10 +103,17 @@ extension AnswerBar {
     ///    refusing option, the one whose label begins with the word `no` or `cancel` in any case, first, its key unchanged.
     ///    Reply is `Reply (letter, condition)` for a steward's condition, Chat is `Chat (No, then chat)` for that `via`, and a
     ///    steward question has More. Each is enabled only when the gateway enables it and its `via` is one slice 1 carries
-    ///    out: a steward's condition for Reply, the conductor or a discussion for Chat, the conductor for More. Any other
-    ///    `via`, one this build does not know among them, shows disabled with `Needs the pane for now`; a disabled one keeps
-    ///    the gateway's reason.
-    static func make(item: Item, displayedDigest: String?, size: TypeSize) -> AnswerBar {
+    ///    out: a steward's condition for Reply, the conductor or a discussion for Chat, the conductor for More. A `via` the
+    ///    contracts list for that escape that slice 1 does not carry out, or none, shows disabled with `Needs the pane for
+    ///    now`; a disabled one keeps the gateway's reason. A `via` outside the escape's own list is a value this build does
+    ///    not know, which rule 3 has sent to the pane (ruling on Task 21's `via`, Task 25b).
+    static func make(item: Item, displayedDigest: String?, size: TypeSize, local: LocalState) -> AnswerBar {
+        if local.sending.contains(item.id) {
+            return .settled(line: Lines.sending(key: appAnswerOnItsWay(of: item)?.choice))
+        }
+        if local.queued.contains(item.id) {
+            return .settled(line: Lines.queued)
+        }
         if item.stream == nil {
             return .resolved(line: item.reason?.text ?? item.answer?.receipt.text ?? "")
         }
@@ -139,6 +151,14 @@ extension AnswerBar {
             more: more,
             style: size == .accessibility3OrLarger ? .fullWidth : (buttons.count == 2 ? .sideBySide : .stacked),
             armed: item.isRiskyOrProtected)
+    }
+
+    /// The item's answer when it is the app's and has not settled, held or on its way to the owner (C1.2): the answer the
+    /// device's `sending` mark stands for once a sync shows it. An answer that has settled, or one from elsewhere, is not.
+    private static func appAnswerOnItsWay(of item: Item) -> Answer? {
+        guard let answer = item.answer, answer.by == .app, answer.receipt.state == .held || answer.receipt.state == .sending
+        else { return nil }
+        return answer
     }
 
     /// The options the bar shows, in the producer's order (§6.2) but for two rules: past four, the first three, then the first

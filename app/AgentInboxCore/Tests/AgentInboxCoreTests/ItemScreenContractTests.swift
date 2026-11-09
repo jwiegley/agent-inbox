@@ -4,8 +4,8 @@ import AgentInboxCore
 import AgentInboxFixtures
 
 /// The item screen's rules beyond `ItemScreenTests`: what each field carries, every rule of the answer bar against each rule
-/// after it, the escapes by their `via`, the buttons past four options and for a risky yes/no, the layout, the first line of
-/// a description, and text kept to the byte.
+/// after it, the escapes by their `via` and an escape whose `via` is outside its list, an answer on its way, the buttons past
+/// four options and for a risky yes/no, the layout, the first line of a description, and text kept to the byte.
 ///
 /// The app imports `AgentInboxCore` without `@testable` (PP-20), and so does this file: it compiles only while every type and
 /// member it uses is `public`, the value types' initializers among them.
@@ -41,6 +41,11 @@ import AgentInboxFixtures
 
     func bar(_ item: Item, displayed: String? = nil, size: TypeSize = .standard) -> AnswerBar {
         screen(item, displayed: displayed, size: size).bar
+    }
+
+    /// The bar of `item` given the device's own marks in `local`.
+    func bar(_ item: Item, displayed: String? = nil, local: LocalState) -> AnswerBar {
+        ItemScreen.make(item: item, displayedDigest: displayed, now: t0, timeZone: tz, size: .standard, local: local).bar
     }
 
     /// The parts of an `.options` bar.
@@ -536,8 +541,6 @@ import AgentInboxFixtures
             ),
             (Escape(enabled: true, via: "router-text", reason: nil), EscapeButton(title: "Reply", enabled: false, reason: pane)),
             (Escape(enabled: true, via: "discussion", reason: nil), EscapeButton(title: "Reply", enabled: false, reason: pane)),
-            (Escape(enabled: true, via: "conductor", reason: nil), EscapeButton(title: "Reply", enabled: false, reason: pane)),
-            (Escape(enabled: true, via: "telepathy", reason: nil), EscapeButton(title: "Reply", enabled: false, reason: pane)),
             (Escape(enabled: true, via: nil, reason: nil), EscapeButton(title: "Reply", enabled: false, reason: pane)),
             (
                 Escape(enabled: false, via: "steward-condition", reason: notReadyLine),
@@ -548,6 +551,14 @@ import AgentInboxFixtures
         for (escape, expected) in table {
             #expect(panel(bar(poll { $0.escapes.reply = escape }))?.reply == expected, "\(String(describing: escape))")
             #expect(panel(bar(item(readyId) { $0.escapes.reply = escape }))?.reply == expected, "a steward's")
+        }
+        // Ruling on Task 21's `via` outside its list (Task 25b): a reply by the conductor, or by a way this build does not
+        // know, is a value outside reply's list (C1.2), so the whole item needs the pane, where these two rows read Reply
+        // disabled `Needs the pane for now` before.
+        for via: EscapeVia in ["conductor", "telepathy"] {
+            let escape = Escape(enabled: true, via: via, reason: nil)
+            #expect(bar(poll { $0.escapes.reply = escape }) == .needsPane(reason: "Answer in the pane."), "\(via.rawValue)")
+            #expect(bar(item(readyId) { $0.escapes.reply = escape }) == .needsPane(reason: "Answer in the pane."), "a steward's")
         }
         #expect(Lines.needsThePaneForNow == pane)
     }
@@ -567,13 +578,18 @@ import AgentInboxFixtures
                 Escape(enabled: false, via: "no-then-chat", reason: pane),
                 EscapeButton(title: "Chat (No, then chat)", enabled: false, reason: pane)
             ),
-            (Escape(enabled: true, via: "steward-condition", reason: nil), EscapeButton(title: "Chat", enabled: false, reason: pane)),
-            (Escape(enabled: true, via: "smoke-signal", reason: nil), EscapeButton(title: "Chat", enabled: false, reason: pane)),
             (Escape(enabled: true, via: nil, reason: nil), EscapeButton(title: "Chat", enabled: false, reason: pane)),
             (Escape(enabled: false, via: "conductor", reason: nil), EscapeButton(title: "Chat", enabled: false, reason: nil)),
         ]
         for (escape, expected) in table {
             #expect(panel(bar(item(yesNoId) { $0.escapes.chat = escape }))?.chat == expected, "\(String(describing: escape))")
+        }
+        // Ruling on Task 21's `via` outside its list (Task 25b): a chat by a steward's condition, or by a way this build does
+        // not know, is a value outside chat's list (C1.2), so the whole item needs the pane, where these two rows read Chat
+        // disabled `Needs the pane for now` before.
+        for via: EscapeVia in ["steward-condition", "smoke-signal"] {
+            let escape = Escape(enabled: true, via: via, reason: nil)
+            #expect(bar(item(yesNoId) { $0.escapes.chat = escape }) == .needsPane(reason: "Answer in the pane."), "\(via.rawValue)")
         }
     }
 
@@ -582,8 +598,6 @@ import AgentInboxFixtures
         let table: [(Escape?, EscapeButton?)] = [
             (nil, nil),
             (Escape(enabled: true, via: "conductor", reason: nil), EscapeButton(title: "More", enabled: true, reason: nil)),
-            (Escape(enabled: true, via: "discussion", reason: nil), EscapeButton(title: "More", enabled: false, reason: pane)),
-            (Escape(enabled: true, via: "relay", reason: nil), EscapeButton(title: "More", enabled: false, reason: pane)),
             (Escape(enabled: true, via: nil, reason: nil), EscapeButton(title: "More", enabled: false, reason: pane)),
             (
                 Escape(enabled: false, via: "conductor", reason: notReadyLine),
@@ -593,8 +607,92 @@ import AgentInboxFixtures
         for (escape, expected) in table {
             #expect(panel(bar(item(readyId) { $0.escapes.more = escape }))?.more == expected, "\(String(describing: escape))")
         }
+        // Ruling on Task 21's `via` outside its list (Task 25b): More by a discussion, or by a way this build does not know,
+        // is a value outside more's list (C1.2), so the whole item needs the pane, where these two rows read More disabled
+        // `Needs the pane for now` before.
+        for via: EscapeVia in ["discussion", "relay"] {
+            let escape = Escape(enabled: true, via: via, reason: nil)
+            #expect(bar(item(readyId) { $0.escapes.more = escape }) == .needsPane(reason: "Answer in the pane."), "\(via.rawValue)")
+        }
         let notSteward = poll { $0.escapes.more = Escape(enabled: true, via: "conductor", reason: nil) }
         #expect(panel(bar(notSteward))?.more == nil, "More is a steward question's alone")
+    }
+
+    /// Ruling on Task 21's `via` outside its list (Task 25b): each escape's `via` is read against that escape's own list
+    /// (C1.2), the drop's too, which the bar does not show. One outside it, a listed value on another escape or a value this
+    /// build does not know, is a value the contracts do not list for it, so the item needs the pane, enabled or not. A `via`
+    /// that is `nil` is no value, and leaves the item answerable.
+    @Test func anEscapeByAViaOutsideItsListNeedsThePane() {
+        // A newer gateway's way of carrying a chat.
+        let routerForm = item(yesNoId) { $0.escapes.chat = Escape(enabled: true, via: "router-form", reason: nil) }
+        #expect(routerForm.hasUnknownValues && bar(routerForm) == .needsPane(reason: "Answer in the pane."))
+        let vias: [EscapeVia] = [.routerText, .discussion, .stewardCondition, .routerChat, .conductor, .noThenChat, "router-form"]
+        let escapes: [(name: String, listed: Set<EscapeVia>, set: (inout Escapes, Escape) -> Void)] = [
+            ("reply", [.routerText, .discussion, .stewardCondition], { $0.reply = $1 }),
+            ("chat", [.routerChat, .discussion, .conductor, .noThenChat], { $0.chat = $1 }),
+            ("more", [.conductor], { $0.more = $1 }),
+            ("drop", [.conductor], { $0.drop = $1 }),
+        ]
+        // The steward question's own escapes are all listed: reply by its condition, the others by the conductor.
+        #expect(!item(readyId).hasUnknownValues && item(readyId).escapes.drop?.via == .conductor)
+        for escape in escapes {
+            for via in vias {
+                for enabled in [true, false] {
+                    let changed = item(readyId) { escape.set(&$0.escapes, Escape(enabled: enabled, via: via, reason: nil)) }
+                    #expect(changed.hasUnknownValues == !escape.listed.contains(via), "\(escape.name) via \(via.rawValue), \(enabled)")
+                }
+            }
+            let none = item(readyId) { escape.set(&$0.escapes, Escape(enabled: true, via: nil, reason: nil)) }
+            #expect(!none.hasUnknownValues, "\(escape.name) via nil")
+        }
+    }
+
+    // MARK: An answer on its way (ruling on Task 21's screen and the device's marks, Task 25b)
+
+    /// The device's own marks come before every rule of the bar: an item in `local.sending` reads `Sending {key}` in place of
+    /// its answers, with the key of the app's answer the item names while that answer is on its way (C11.2), and `Sending`
+    /// while it names none; an item in `local.queued` reads `Queued: sends when hera answers`; one in both is on its way.
+    /// Neither offers an option or an escape, whatever the item's state, and the marks of other items change nothing.
+    @Test func anItemOnItsWayShowsWhereItIsInPlaceOfItsAnswers() {
+        func local(sending: Set<String> = [], queued: Set<String> = []) -> LocalState {
+            LocalState(sending: sending, queued: queued, notSent: [:], opened: [])
+        }
+        let queuedLine = AnswerBar.settled(line: "Queued: sends when hera answers")
+        #expect(bar(poll(), local: local(queued: [pollId])) == queuedLine)
+        #expect(bar(poll(), local: local(sending: [pollId])) == .settled(line: "Sending"))
+        #expect(bar(poll(), local: local(sending: [pollId], queued: [pollId])) == .settled(line: "Sending"))
+        #expect(bar(poll(), local: local(sending: [yesNoId], queued: [readyId])) == bar(poll()))
+        #expect(ItemScreen.make(item: poll(), displayedDigest: nil, now: t0, timeZone: tz, size: .standard, local: LocalState())
+            == screen(poll()))
+        // A sync that shows the app's answer held, or on its way to the owner, names its key, though the item has left the
+        // stream meanwhile.
+        let held = poll {
+            $0.stream = nil
+            $0.state = .held
+            $0.answer = self.answer(receipt: .held, text: "Answered 1 · ares-pipeline · Undo")
+        }
+        #expect(bar(held, local: local(sending: [pollId])) == .settled(line: "Sending 1"))
+        let onItsWay = poll {
+            $0.stream = nil
+            $0.state = .sending
+            $0.answer = self.answer(receipt: .sending, text: "Sending 1")
+        }
+        #expect(bar(onItsWay, local: local(sending: [pollId])) == .settled(line: "Sending 1"))
+        // An answer that has settled, or one not the app's, names no key: here a question refused while it stays in the
+        // stream and answered again, and an answer from Home Assistant.
+        let refused = poll {
+            $0.state = .refused
+            $0.answer = self.answer(receipt: .refused, text: "Not sent")
+        }
+        #expect(bar(refused, local: local(sending: [pollId])) == .settled(line: "Sending"))
+        #expect(bar(poll { $0.answer = self.answer(by: .ha, receipt: .accepted, text: nil) }, local: local(sending: [pollId]))
+            == .settled(line: "Sending"))
+        // Whatever else the item says: changed on screen, in need of the pane, or a notice being marked read.
+        #expect(bar(poll(), displayed: zeros, local: local(queued: [pollId])) == queuedLine)
+        #expect(bar(item(permissionId), local: local(queued: [permissionId])) == queuedLine)
+        #expect(bar(item(noticeId), local: local(sending: [noticeId])) == .settled(line: "Sending"))
+        #expect(Lines.sending(key: "A") == "Sending A" && Lines.sending(key: nil) == "Sending")
+        #expect(Lines.sendingOffline(key: "A", givenAt: "14:02") == "Sending A, given 14:02 offline")
     }
 
     // MARK: Text kept to the byte

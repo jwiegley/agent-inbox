@@ -119,15 +119,24 @@ public struct Item: Codable, Hashable, Sendable {
 
 extension Item {
     /// `true` when `kind`, `source`, `state`, `stream`, `risk.level`, `contextFormat`, `chat.route`, `chat.turn`,
-    /// `answer.by` or `answer.receipt.state` holds a value the contracts do not list (C0.2). The item is then shown as
-    /// "needs the pane" and never guessed at. A field that is `nil` is not unknown: an item in the history has no
-    /// `stream`.
+    /// `answer.by` or `answer.receipt.state` holds a value the contracts do not list (C0.2), or an escape goes by a `via`
+    /// outside that escape's own list (`Escapes.hasUnlistedVia`). The item is then shown as "needs the pane" and never
+    /// guessed at. A field that is `nil` is not unknown: an item in the history has no `stream`, and an escape may name no
+    /// `via`.
     public var hasUnknownValues: Bool {
         if !kind.isKnown || !source.isKnown || !state.isKnown || !risk.level.isKnown { return true }
         if stream?.isKnown == false || contextFormat?.isKnown == false { return true }
         if let chat, !chat.route.isKnown || !chat.turn.isKnown { return true }
         if let answer, !answer.by.isKnown || !answer.receipt.state.isKnown { return true }
-        return false
+        return escapes.hasUnlistedVia
+    }
+
+    /// Whether the device holds all it needs to act on the item (§5.6, §6.4): it holds no value this build does not know,
+    /// the item does not need the pane, and its digest can be computed, which a Positron item's can only once its text is
+    /// loaded. It is the one source of these three conditions for every path to an answer: the row's swipes, the item
+    /// screen's answer bar, the outbox and the flow's refusal. Without it a row offers no full swipe and no answer.
+    var deviceCanAct: Bool {
+        !hasUnknownValues && marks.needsPane == nil && DisplayDigest.document(for: self) != nil
     }
 
     /// The form a stored or pushed copy of a Positron item takes (C1.6, §13.13): `withheld` is `true` and the text set
@@ -238,6 +247,27 @@ public struct Escapes: Codable, Hashable, Sendable {
         self.chat = chat
         self.more = more
         self.drop = drop
+    }
+}
+
+extension Escapes {
+    /// The `via` values the contracts list for each escape (C1.2).
+    private static let replyVias: Set<EscapeVia> = [.routerText, .discussion, .stewardCondition]
+    private static let chatVias: Set<EscapeVia> = [.routerChat, .discussion, .conductor, .noThenChat]
+    private static let moreAndDropVias: Set<EscapeVia> = [.conductor]
+
+    /// `true` when an escape, enabled or not, goes by a `via` outside that escape's own list (C1.2, C0.2): a value this build
+    /// does not know, or one listed for another escape, such as a reply by the conductor (ruling on Task 21's `via`, Task
+    /// 25b). A build that does not understand how an escape is carried does not understand the item.
+    var hasUnlistedVia: Bool {
+        Self.goes(reply, outside: Self.replyVias) || Self.goes(chat, outside: Self.chatVias)
+            || Self.goes(more, outside: Self.moreAndDropVias) || Self.goes(drop, outside: Self.moreAndDropVias)
+    }
+
+    /// Whether `escape` names a `via` that `listed` does not hold. An escape that is absent, or names none, does not.
+    private static func goes(_ escape: Escape?, outside listed: Set<EscapeVia>) -> Bool {
+        guard let via = escape?.via else { return false }
+        return !listed.contains(via)
     }
 }
 

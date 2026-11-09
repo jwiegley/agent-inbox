@@ -12,7 +12,9 @@ private func time(_ string: String) -> WireTime { WireTime(string: string)! }
 /// here, never computed by the code under test.
 @Suite struct ItemContractTests {
     /// Every key of C1.1 and C1.2 with a value, as the gateway would write it. It is no real item (a chat that also has
-    /// options and a form), but it decodes all the same, and no value is `null`, so the encoder gives back every key.
+    /// options and a form), but it decodes all the same, and no value is `null`, so the encoder gives back every key. Each
+    /// escape goes by a `via` of its own list: a drop by the conductor, the one way C1.2 lists for it (ruling on Task 21's
+    /// `via` outside its list, Task 25b, under which a drop by `router-text` makes the item need the pane).
     static let fullJSON = #"""
     {
       "id": "chat:48d63b54-1793914207", "seq": 1050, "rev": 3,
@@ -30,7 +32,7 @@ private func time(_ string: String) -> WireTime { WireTime(string: string)! }
       "escapes": {"reply": {"enabled": true, "via": "steward-condition", "reason": "Reply reason"},
                   "chat": {"enabled": false, "via": "no-then-chat", "reason": "Chat reason"},
                   "more": {"enabled": true, "via": "conductor", "reason": "More reason"},
-                  "drop": {"enabled": false, "via": "router-text", "reason": "Drop reason"}},
+                  "drop": {"enabled": false, "via": "conductor", "reason": "Drop reason"}},
       "blocking": {"value": true, "how": "steward-items", "blocks": 2},
       "time_sensitive": {"value": true, "how": "health"},
       "deadline": "2026-11-08T17:00:00.000Z", "default": {"text": "hold", "by_text": "17:00Z"},
@@ -78,7 +80,7 @@ private func time(_ string: String) -> WireTime { WireTime(string: string)! }
         escapes: Escapes(reply: Escape(enabled: true, via: .stewardCondition, reason: "Reply reason"),
                          chat: Escape(enabled: false, via: .noThenChat, reason: "Chat reason"),
                          more: Escape(enabled: true, via: .conductor, reason: "More reason"),
-                         drop: Escape(enabled: false, via: .routerText, reason: "Drop reason")),
+                         drop: Escape(enabled: false, via: .conductor, reason: "Drop reason")),
         blocking: Blocking(value: true, how: "steward-items", blocks: 2),
         timeSensitive: TimeSensitive(value: true, how: "health"),
         deadline: time("2026-11-08T17:00:00.000Z"), defaultAction: ItemDefault(text: "hold", byText: "17:00Z"),

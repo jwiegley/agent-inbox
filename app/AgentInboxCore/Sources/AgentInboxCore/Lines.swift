@@ -251,10 +251,17 @@ public enum Lines {
         "Answered \(key) · \(title) · Undo"
     }
 
+    /// An answer on its way, C11.2's `sending` template: `Sending A`, and `Sending` while the device knows no key for it, as
+    /// for a write other than an answer. The item screen's bar shows it in place of the answers of an item in
+    /// `LocalState.sending` (ruling on Task 21's screen and the device's marks, Task 25b).
+    public static func sending(key: String?) -> String {
+        key.map { "Sending \($0)" } ?? "Sending"
+    }
+
     /// An answer from the outbox on its way, C11.2's template: `Sending A, given 14:02 offline`. `givenAt` is the `{time}` of
     /// C11.0, from `hm`, of the tap.
     public static func sendingOffline(key: String, givenAt: String) -> String {
-        "Sending \(key), given \(givenAt) offline"
+        "\(sending(key: key)), given \(givenAt) offline"
     }
 
     public static func markedRead(_ title: String) -> String {

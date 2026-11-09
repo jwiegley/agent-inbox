@@ -39,6 +39,16 @@ import AgentInboxFixtures
         var unbound = item("qna:2b3b5c56de32"); unbound.fingerprint = nil
         #expect(bar(unbound) == .needsPane(reason: "Answer in the pane."))
     }
+    /// Ruling on Task 21's screen and an id already sending or queued (Task 25b): the screen agrees with the row.
+    @Test func anAnswerOnItsWayTakesTheAnswersAway() {
+        let poll = item("qna:2b3b5c56de32")
+        func bar(_ local: LocalState) -> AnswerBar {
+            ItemScreen.make(item: poll, displayedDigest: nil, now: now, timeZone: tz, size: .standard, local: local).bar
+        }
+        #expect(bar(LocalState(queued: [poll.id])) == .settled(line: Lines.queued))
+        #expect(bar(LocalState(sending: [poll.id])) == .settled(line: Lines.sending(key: nil)))
+        #expect(bar(LocalState()) == self.bar(poll))
+    }
     @Test func manyOptions() {
         var i = item("qna:2b3b5c56de32")
         i.options = (1...6).map { ItemOption(key: "\($0)", label: "Option \($0)", description: nil, recommended: $0 == 5, enabled: true, disabledReason: nil) }

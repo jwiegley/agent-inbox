@@ -14,7 +14,8 @@ public struct LocalState: Equatable, Sendable {
     /// The items John has opened, whose rows lose the unopened dot (§5.2).
     public var opened: Set<String>
 
-    public init(sending: Set<String>, queued: Set<String>, notSent: [StreamRun: Int], opened: Set<String>) {
+    /// Each field defaults to empty, so that `LocalState()` is a device with no marks of its own.
+    public init(sending: Set<String> = [], queued: Set<String> = [], notSent: [StreamRun: Int] = [:], opened: Set<String> = []) {
         self.sending = sending
         self.queued = queued
         self.notSent = notSent

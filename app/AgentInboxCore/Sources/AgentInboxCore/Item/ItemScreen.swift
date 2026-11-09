@@ -53,16 +53,19 @@ public struct ItemScreen: Equatable, Sendable {
     /// default line.
     ///
     /// `displayedDigest` is the digest of the version the screen shows, `nil` before it shows one. While the item's own
-    /// `displayDigest` differs, the bar is `.changed` until John takes the new version (§6.8). The bar's other rules are
-    /// `AnswerBar.make`'s. The screen does not know what the device has on its way: refusing a second answer to an item
-    /// that is sending or queued is the answer flow's.
-    public static func make(item: Item, displayedDigest: String?, now: Date, timeZone: TimeZone, size: TypeSize) -> ItemScreen {
+    /// `displayDigest` differs, the bar is `.changed` until John takes the new version (§6.8). `local` is the device's own
+    /// marks: an item whose answer, or other write, is on its way, or whose answer waits in the outbox, offers no answer,
+    /// as its row does not, and the bar says where it is instead (ruling on Task 21's screen, Task 25b); the answer flow's
+    /// refusal of a second answer stays behind it. The bar's other rules are `AnswerBar.make`'s.
+    public static func make(
+        item: Item, displayedDigest: String?, now: Date, timeZone: TimeZone, size: TypeSize, local: LocalState = LocalState()
+    ) -> ItemScreen {
         ItemScreen(
             header: HeaderLines.make(item: item, now: now, timeZone: timeZone),
             question: item.ask,
             command: item.command,
             defaultLine: DefaultLine.make(item: item, now: now, timeZone: timeZone),
-            bar: AnswerBar.make(item: item, displayedDigest: displayedDigest, size: size),
+            bar: AnswerBar.make(item: item, displayedDigest: displayedDigest, size: size, local: local),
             optionsBlock: (item.options ?? []).map { OptionButton($0, detail: $0.description) },
             context: item.context,
             contextFormat: item.contextFormat,
