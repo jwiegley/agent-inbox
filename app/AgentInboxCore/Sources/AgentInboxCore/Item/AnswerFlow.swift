@@ -809,6 +809,12 @@ public final class AnswerFlow {
 
     /// C11.7's `Offline · last synced {time}`, from when the device last heard hera.
     private var offlineLine: String {
+        Self.offlineLine(connection, timeZone: timeZone)
+    }
+
+    /// C11.7's `Offline · last synced {time}` for `connection`: the time the device last heard hera, in `timeZone`, or
+    /// `Offline` when it never has. The one rule for the flow's lines and the chat's (ruling on the chat's lines, Task 25b).
+    static func offlineLine(_ connection: ConnectionState, timeZone: TimeZone) -> String {
         switch connection {
         case .live(let lastHeard): Lines.offline(lastSynced: Lines.hm(lastHeard, timeZone))
         case .offline(let lastSynced): Lines.offline(lastSynced: lastSynced.map { Lines.hm($0, timeZone) })
@@ -816,8 +822,8 @@ public final class AnswerFlow {
     }
 
     /// The `{title}` of the strip's lines: the asker's title as the gateway sent it, `Positron item` while the text is
-    /// withheld, and the item's id when the item gives no title.
-    private static func title(of item: Item) -> String {
+    /// withheld, and the item's id when the item gives no title. The one rule for the flow's lines and the chat's.
+    static func title(of item: Item) -> String {
         item.withheld ? Lines.positronItem : item.asker.title ?? item.id
     }
 

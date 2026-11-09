@@ -389,6 +389,31 @@ import AgentInboxFixtures
         #expect(posts(t).count == 1 && c.model.line == nil && c.model.draft.isEmpty)
     }
 
+    /// Ruling on the chat's lines (Task 25b): text that is empty once its whitespace is trimmed is refused on the device as
+    /// hera refuses it (`empty_text`, C11.1's `Nothing to send.`): nothing is sent or queued, and the composer keeps the text.
+    @Test func whitespaceAloneIsNothingToSend() async throws {
+        let t = ScriptedTransport()
+        let c = try await open(item(chatId), t)
+        for text in [" ", "\n", " \n\t ", "\u{3000}\u{2028}\u{00A0}"] {
+            c.model.draft = text
+            await c.model.send()
+            #expect(c.model.line == "Nothing to send." && c.model.draft == text, "\(text.debugDescription)")
+            await c.model.sendQuickReply(text)
+            #expect(c.model.line == "Nothing to send.", "\(text.debugDescription) as a chip's word")
+        }
+        c.knobs.connection = .offline(lastSynced: clock.now)
+        c.model.draft = " \n "
+        await c.model.send()
+        #expect(try t.sent.isEmpty && c.outbox.all().isEmpty && c.model.line == "Nothing to send." && c.model.draft == " \n ")
+        // Words around the whitespace are something to send, kept as they stand.
+        c.knobs.connection = .live(lastHeard: clock.now)
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        c.model.draft = " \u{2028}ok\t"
+        await c.model.send()
+        let sent = try #require(posts(t).first)
+        #expect(posts(t).count == 1 && body(sent)["text"] as? String == " \u{2028}ok\t")
+    }
+
     @Test func theStripNamesAChatWithoutATitleByItsId() async throws {
         let t = ScriptedTransport()
         t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
@@ -1031,6 +1056,48 @@ import AgentInboxFixtures
         #expect(c.model.line == "Offline · last synced 14:20")
         let ids = posts(t).compactMap { body($0)["resend_id"] as? String }
         #expect(ids.count == 3 && ids[1] == ids[2] && ids[0] != ids[1])
+    }
+
+    /// Ruling on the chat's lines (Task 25b): Send again's offline line, offline at the tap or with no answer, speaks of the
+    /// connection, so a fetch that succeeds or a sync clears it (Task 24's New 2); hera's refusal of Send again speaks of the
+    /// send, and stays until the next.
+    @Test func sendAgainsOfflineLineGoesOnceHeraAnswers() async throws {
+        let held = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", offline = "Offline · last synced 14:20"
+        // A Positron chat: a fetch that succeeds clears it.
+        let t = ScriptedTransport()
+        t.on("GET", messagesPath, status: 200, json: page([]))
+        let positron = try await open(item(chatId) { $0.positron = true }, t)
+        positron.knobs.connection = .offline(lastSynced: clock.now)
+        await positron.model.resend(held)
+        #expect(positron.model.line == offline)
+        positron.knobs.connection = .live(lastHeard: clock.now)
+        t.on("GET", messagesPath, status: 200, json: page([message("m-1000", seq: 1000)]))
+        await positron.model.load()
+        #expect(positron.model.line == nil && positron.model.entries.map(\.id) == ["m-1000"])
+        // No answer came: the same.
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        await positron.model.resend(held)
+        #expect(positron.model.line == offline)
+        t.on("GET", messagesPath, status: 200, json: page([message("m-1000", seq: 1000)]))
+        await positron.model.load()
+        #expect(positron.model.line == nil)
+
+        // A personal chat: a sync clears it.
+        let personal = try await open(item(chatId), ScriptedTransport(), knobs: Knobs(.offline(lastSynced: clock.now)))
+        await personal.model.resend(held)
+        #expect(personal.model.line == offline)
+        try keep([message("m-1001", seq: 1001)], in: personal.store)
+        personal.model.messagesChanged(try personal.store.messages(chatId: chatId))
+        #expect(personal.model.line == nil && personal.model.entries.map(\.id) == ["m-1001"])
+
+        // hera's refusal is the send's line, and a sync leaves it.
+        let refusing = ScriptedTransport()
+        refusing.on("POST", "\(messagesPath)/\(held)/resend", status: 422, json: refusal("resend_needs_pane", "Session restarted: answer in the pane."))
+        let refused = try await open(item(chatId), refusing)
+        await refused.model.resend(held)
+        refused.model.messagesChanged(try refused.store.messages(chatId: chatId))
+        #expect(refused.model.line == "Session restarted: answer in the pane.")
     }
 
     @Test func leavingIsDoneForNowForAChatAndMarkReadForAPage() async throws {

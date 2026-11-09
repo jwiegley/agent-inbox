@@ -79,10 +79,11 @@ public final class ChatModel {
     /// The confirmation hera asked for before it takes the message John sent, or `nil`.
     public private(set) var prompt: ChatPrompt?
     /// The line under the composer, `nil` when there is none. It speaks of the last send: why it was not sent, in the device's
-    /// own words (C11.1, C11.7) or hera's `error.reason` as it stands, or that it waits in the outbox; and, for a Positron
-    /// chat, of the last fetch of its text that failed. Each lasts while what it says holds: a send's until the next send, the
-    /// outbox's until the store lists the message or the outbox no longer holds it, and a fetch's until a send or a fetch
-    /// that succeeds. The newer of the two shows, and the other once the newer clears.
+    /// own words (C11.1, C11.7) or hera's `error.reason` as it stands, or that it waits in the outbox; or of the connection:
+    /// a Positron chat's last fetch of its text that failed, or Send again's offline line. Each lasts while what it says
+    /// holds: a send's until the next send, the outbox's until the store lists the message or the outbox no longer holds it,
+    /// and the connection's until a send, a fetch that succeeds or a sync (ruling on the chat's lines, Task 25b). The newer
+    /// of the two shows, and the other once the newer clears.
     public private(set) var line: String?
 
     /// Above this many code points a message is refused, as hera counts them (CC-24).
@@ -116,8 +117,9 @@ public final class ChatModel {
     /// The line about the last send, and the message it says waits in the outbox, if it says that.
     private var sendLine: String?
     private var queuedMessageId: String?
-    /// The line about the last fetch of a Positron chat's text, while it failed.
-    private var fetchLine: String?
+    /// The line about the connection: a Positron chat's last fetch of its text, while it failed, or Send again's offline line,
+    /// until a fetch succeeds or a sync comes.
+    private var connectionLine: String?
     /// Whether a Positron chat's text may be held: from `load` until `forgetPositronText` (C1.6).
     private var holdsText = false
     /// The fetch of a Positron chat's text on its way, and whether another was asked for meanwhile.
@@ -202,8 +204,10 @@ public final class ChatModel {
 
     /// Takes the chat's whole stored list, `store.messages(chatId:)`, after a sync change (§7.5). A personal chat lists it,
     /// and takes its newer stored snapshot. A Positron chat's stored list is withheld: when it, or the chat's stored snapshot,
-    /// shows what the text in memory lacks, the text is fetched again, unless it has been forgotten.
+    /// shows what the text in memory lacks, the text is fetched again, unless it has been forgotten. A sync heard hera, so
+    /// the connection's line goes.
     public func messagesChanged(_ messages: [ChatMessage]) {
+        setConnectionLine(nil)
         stored = messages
         if chat.positron {
             if holdsText && storeIsAhead { fetchText() }
@@ -231,9 +235,11 @@ public final class ChatModel {
     /// Sends the composer's text as John's message.
     ///
     /// The device refuses first, with C11.1's line and nothing sent: a chat that takes no text (`Answer in the pane.`),
-    /// nothing to send (`Nothing to send.`), and more than 4,000 code points (`Too long: at most 4000 characters.`). While a
-    /// message is on its way, nothing else goes. Otherwise the message goes under a new lowercase `message_id`, or under the
-    /// id of the same text kept after a send that may have reached hera, with the flow's `hold_ms`.
+    /// nothing to send once whitespace is trimmed, as hera refuses `empty_text` (`Nothing to send.`), and more than 4,000 code
+    /// points of the text as it stands (`Too long: at most 4000 characters.`), never fewer than hera counts once it has
+    /// sanitized the text. While a message is on its way, nothing else goes. Otherwise the message goes under a new lowercase
+    /// `message_id`, or under the id of the same text kept after a send that may have reached hera, with the flow's
+    /// `hold_ms`.
     ///
     /// hera's 202 shows it in its hold, empties the composer of it, has the bottom offer Next, and puts `Message to {title} ·
     /// Undo` on the strip, whose Undo puts the text back in the composer. The strip can outlive the model: the text then goes
@@ -275,19 +281,22 @@ public final class ChatModel {
     /// Asks hera to send John's held message `messageId` again, Send again under a message whose `delivery.resend` is true
     /// (§7.7), with a new lowercase `resend_id` and the flow's `hold_ms`. hera decides whether it may go: in slice 1 it refuses
     /// with `Session restarted: answer in the pane.`, which shows as it stands. Its 202 puts `Message to {title} · Undo` on
-    /// the strip. While hera cannot be reached, or when no answer comes, the offline line shows.
+    /// the strip. While hera cannot be reached, or when no answer comes, the offline line shows, as the connection's line,
+    /// until a fetch succeeds or a sync comes (ruling on the chat's lines, Task 25b).
     public func resend(_ messageId: String) async {
         clearLines()
         if case .offline = flow.connection {
-            setSendLine(offlineLine)
+            setConnectionLine(offlineLine)
             return
         }
         let body = ResendBody(resendId: Ids.newUUID(), holdMs: flow.holdMs)
         do {
             let hold = try await client.call(.resend(chatId: chat.id, messageId: messageId, body: body))
             flow.track(hold, text: Lines.messageTo(title)) {}
+        } catch let GatewayError.refused(_, refusal) {
+            setSendLine(refusal.error.reason)
         } catch {
-            setSendLine(line(for: error))
+            setConnectionLine(offlineLine)
         }
     }
 
@@ -303,7 +312,7 @@ public final class ChatModel {
         pending = nil
         if paneLine != nil {
             setSendLine(Lines.answerInThePane)
-        } else if text.isEmpty {
+        } else if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             setSendLine(Lines.nothingToSend)
         } else if text.unicodeScalars.count > Self.longestText {
             setSendLine(Lines.textTooLong)
@@ -462,23 +471,23 @@ public final class ChatModel {
     }
 
     /// Shows `text` as the line about the last send, or clears it; `messageId` is the message it says waits in the outbox.
-    /// The fetch's line shows while there is none.
+    /// The connection's line shows while there is none.
     private func setSendLine(_ text: String?, queued messageId: String? = nil) {
         sendLine = text
         queuedMessageId = text == nil ? nil : messageId
-        line = text ?? fetchLine
+        line = text ?? connectionLine
     }
 
-    /// Shows `text` as the line about the last fetch of a Positron chat's text, or clears it. The send's line shows while
-    /// there is none.
-    private func setFetchLine(_ text: String?) {
-        fetchLine = text
+    /// Shows `text` as the line about the connection, a failed fetch's or Send again's offline line, or clears it. The send's
+    /// line shows while there is none.
+    private func setConnectionLine(_ text: String?) {
+        connectionLine = text
         line = text ?? sendLine
     }
 
-    /// A send starts afresh: neither the last send's line nor a failed fetch's stands.
+    /// A send starts afresh: neither the last send's line nor the connection's stands.
     private func clearLines() {
-        fetchLine = nil
+        connectionLine = nil
         setSendLine(nil)
     }
 
@@ -521,10 +530,9 @@ public final class ChatModel {
             withheld: false)
     }
 
-    /// The `{title}` of the strip's line: the asker's title as hera sent it, `Positron item` while the text is withheld, and
-    /// the chat's id when it gives no title.
+    /// The `{title}` of the strip's line, by the flow's rule (`AnswerFlow.title(of:)`).
     private var title: String {
-        chat.withheld ? Lines.positronItem : chat.asker.title ?? chat.id
+        AnswerFlow.title(of: chat)
     }
 
     /// The line for a call that failed: hera's `error.reason` as it stands, or the offline line when no answer came that
@@ -534,12 +542,9 @@ public final class ChatModel {
         return offlineLine
     }
 
-    /// C11.7's `Offline · last synced {time}`, from when the device last heard hera.
+    /// C11.7's `Offline · last synced {time}`, by the flow's rule (`AnswerFlow.offlineLine(_:timeZone:)`).
     private var offlineLine: String {
-        switch flow.connection {
-        case .live(let lastHeard): Lines.offline(lastSynced: Lines.hm(lastHeard, timeZone))
-        case .offline(let lastSynced): Lines.offline(lastSynced: lastSynced.map { Lines.hm($0, timeZone) })
-        }
+        AnswerFlow.offlineLine(flow.connection, timeZone: timeZone)
     }
 
     // MARK: A Positron chat's text (C1.6)
@@ -584,11 +589,11 @@ public final class ChatModel {
             let page = try await client.call(.messages(chatId: chat.id, before: nil, limit: 200))
             guard holdsText else { return }
             fetched = page.messages.compactMap(\.value)
-            setFetchLine(nil)
+            setConnectionLine(nil)
             rebuild()
         } catch {
             guard holdsText else { return }
-            setFetchLine(line(for: error))
+            setConnectionLine(line(for: error))
         }
     }
 
