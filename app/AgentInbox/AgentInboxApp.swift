@@ -19,6 +19,9 @@ struct AgentInboxApp: App {
                     RootView(app: app)
                         .environment(touches)
                         .observingTouches(touches) { app.touched() }
+                } else {
+                    // A view in the window all the same, so that a link still reaches `Running`.
+                    Color.clear
                 }
             }
             .modifier(BlurredUnlessActive())
