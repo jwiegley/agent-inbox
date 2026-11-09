@@ -44,16 +44,19 @@ _WAITS = ("queue-prior", "queue-source", "queue-editor")  # the reasons R2 recor
 _HOLDS = {"not-sent": "held_unsent", "uncertain": "held_uncertain", "no-reply": "held_no_reply"}  # R2's hold reasons
 
 # §6.3, as the coordinator ruled on Task 22. A prose message breaks, whatever its punctuation, at a blank line, before a
-# list item (`- `, `* `, `+ `, `<n>. `) and before a blockquote, and around a heading, a fence and a table row, each of
-# which is a line of its own; within what is left, after a `.`, `!` or `?` that white space follows, with the closing
-# emphasis and quote characters between them, which stay with the sentence they close. A sentence is a question when
-# it ends in `?` seen through those closers.
+# list item (`- `, `* `, `+ `, `<n>. `) and before a blockquote, and around a heading and a table row, each of which is
+# a line of its own; within what is left, after a `.`, `!` or `?` that white space follows, with the closing emphasis
+# and quote characters between them, which stay with the sentence they close. A sentence is a question when it ends in
+# `?` seen through those closers. The lines from a fence to the fence that closes it are code, and hold no sentence
+# (the coordinator's ruling on Task 25c).
 _CLOSERS = "*_\"')»"
 _SENTENCE_END = re.compile(rf"[.!?][{re.escape(_CLOSERS)}]*(?=\s)")
 _LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|[0-9]+\.)[ \t]")
-_ONE_LINE = re.compile(r"[ \t]*(?:#{1,6}(?:[ \t]|$)|```|\|)")  # a heading, a fence or a table row
+_ONE_LINE = re.compile(r"[ \t]*(?:#{1,6}(?:[ \t]|$)|\|)")  # a heading or a table row
+_FENCE = re.compile(r"[ \t]*```")
 _QUOTED = re.compile(r"[ \t]*>")
 _QUOTE_MARKS = re.compile(r"^[ \t]*(?:>[ \t]?)+", re.MULTILINE)  # a blockquote's markers, at the start of each line
+_MARKER = re.compile(r"\A(?:[-*+]|#{1,6})[ \t]+")  # a list item's or a heading's marker, which no ask keeps
 _OPENING_EMPHASIS = re.compile(r"^[*_]+(?=\S)")
 _CLOSING_EMPHASIS = re.compile(r"(?<=\S)[*_]+$")
 # §7.2's loose rule for a yes/no question: an ask that starts with one of these, in any case, as whole words with a run
@@ -67,45 +70,69 @@ _DISCORD_EVENT = re.compile(r"[0-9]+")
 _APP_EVENT = re.compile(rf"app:(?:({DEVICE_ID.pattern})|ha:(?:iphone|watch)):({UUID4.pattern})")
 
 
-def _blocks(text: str) -> list[str]:
-    """`text` cut where a prose message breaks whatever its punctuation: at a blank line; before a list item and
-    before a blockquote that follows a line outside it; and before and after a heading, a fence and a table row."""
-    blocks: list[list[str]] = [[]]
+def _blocks(text: str) -> list[tuple[int, str]]:
+    """`text` cut where a prose message breaks whatever its punctuation, each block with where it starts in `text`: at a
+    blank line; before a list item and before a blockquote that follows a line outside it; and before and after a
+    heading and a table row. A fence, and every line up to the fence that closes it, or to the end where none does, is
+    code and in no block. A block's lines follow one another in `text`, so the block is `text` from where it starts."""
+    blocks: list[list[tuple[int, str]]] = [[]]
+    fenced, start = False, 0
     for line in text.split("\n"):
+        at, start = start, start + len(line) + 1
+        if _FENCE.match(line):
+            fenced = not fenced
+            blocks.append([])
+            continue
+        if fenced:
+            continue
         if not line.strip():
             blocks.append([])
             continue
         alone = _ONE_LINE.match(line) is not None
-        quote = _QUOTED.match(line) is not None and not (blocks[-1] and _QUOTED.match(blocks[-1][-1]))
+        quote = _QUOTED.match(line) is not None and not (blocks[-1] and _QUOTED.match(blocks[-1][-1][1]))
         if alone or quote or _LIST_ITEM.match(line):
             blocks.append([])
-        blocks[-1].append(line)
+        blocks[-1].append((at, line))
         if alone:
             blocks.append([])
-    return ["\n".join(lines) for lines in blocks if lines]
+    return [(lines[0][0], "\n".join(line for _, line in lines)) for lines in blocks if lines]
 
 
-def _sentences(block: str) -> list[str]:
-    """`block`'s sentences, each trimmed: it breaks after each `.`, `!` or `?` that white space follows, closing
-    characters and all, so a `?` inside a word or a URL ends none."""
+def _sentences(block: str) -> list[tuple[int, str]]:
+    """`block`'s sentences, each trimmed, with where each starts in `block`: it breaks after each `.`, `!` or `?` that
+    white space follows, closing characters and all, so a `?` inside a word or a URL ends none."""
     cuts = [0, *(end.end() for end in _SENTENCE_END.finditer(block)), len(block)]
-    return [sentence for start, end in zip(cuts, cuts[1:]) if (sentence := block[start:end].strip())]
+    found = []
+    for start, end in zip(cuts, cuts[1:]):
+        piece = block[start:end]
+        if sentence := piece.strip():
+            found.append((start + len(piece) - len(piece.lstrip()), sentence))
+    return found
+
+
+def prose_parts(text: str | None) -> tuple[str | None, str | None]:
+    """The ask of a prose message and everything before it, its context (§6.3; the coordinator's rulings on Tasks 22
+    and 25c). The ask is the message's last sentence that ends in `?`, the `?` seen through closing emphasis and quote
+    characters, which need not be the message's last sentence. A sentence never reaches back past a blank line, a list
+    item, a blockquote's start, a heading or a table row, so a plan, a list or a heading before the question is no part
+    of it, and none is taken from inside a code fence. The ask is the sentence as it was written, but for the
+    blockquote's markers on its lines, a list item's or a heading's marker, and the emphasis that opens and closes it.
+    Its context is the text before its sentence, trimmed, None where nothing comes before it. (None, None) for no text,
+    and for a text with no such sentence."""
+    if not text:
+        return None, None
+    found = [(at + start, sentence) for at, block in _blocks(text) for start, sentence in _sentences(block)]
+    for start, sentence in reversed(found):
+        if sentence.rstrip(_CLOSERS).endswith("?"):
+            bare = _MARKER.sub("", _QUOTE_MARKS.sub("", sentence).strip())
+            return _CLOSING_EMPHASIS.sub("", _OPENING_EMPHASIS.sub("", bare)), text[:start].strip() or None
+    return None, None
 
 
 def prose_ask(text: str | None) -> str | None:
-    """The ask of a prose message (§6.3; the coordinator's ruling on Task 22): its last sentence that ends in `?`, the
-    `?` seen through closing emphasis and quote characters, which need not be the message's last sentence. A sentence
-    never reaches back past a blank line, a list item, a blockquote's start, a heading, a fence or a table row, so a
-    plan, a list or a heading before the question is no part of it. The ask is the sentence as it was written, but
-    for the blockquote's markers on its lines and the emphasis that opens and closes it; the rest of the message is
-    its context. None for no text, and for a text with no such sentence."""
-    if not text:
-        return None
-    for sentence in reversed([sentence for block in _blocks(text) for sentence in _sentences(block)]):
-        if sentence.rstrip(_CLOSERS).endswith("?"):
-            bare = _QUOTE_MARKS.sub("", sentence).strip()
-            return _CLOSING_EMPHASIS.sub("", _OPENING_EMPHASIS.sub("", bare))
-    return None
+    """The ask of a prose message (`prose_parts`); the rest of the message is its context. None for no text, and for a
+    text with no question sentence."""
+    return prose_parts(text)[0]
 
 
 def quick_replies(ask: str | None) -> list[str]:
@@ -123,29 +150,30 @@ def age_text(seconds: float) -> str:
 
 
 def delivery_of(turn: Turn, now: float, tz: str, *, remote_unproven: bool = False, session: Session | None = None,
-                listed: bool = False) -> dict:
+                absent: bool = False) -> dict:
     """C2.2's Delivery of John's message from R2's row of its turn, with the line of C11.4. Every key is there: `state`,
     `wait` (R2's reason, while the state is `waiting`), `line` (None for `replied`, which has none), `hold_id` and
     `due_at` (the gateway's own hold, which a turn row does not know), `saved_at`, `sent_at` (None until the send
     returned), `replied_at` (None: C8.4 records no completion time) and `resend`. `session` is the catalog's row for
-    the turn's session, None when the catalog lacks it, and `listed` says that the catalog's last listing of the
-    session's host was got, so that a session it lacks is gone from it.
+    the turn's session, None when the catalog lacks it, and `absent` says that the last two listings of the session's
+    host that the catalog got lacked it, its last listing among them, so that it is gone from the host: one listing
+    alone may predate the session, or have a row of it that did not parse (the coordinator's ruling on Task 25c).
 
     A `received` turn is tested in this order. It is `session_stopped` when the catalog lists its session as `stopped`,
-    or when a listing of its host that was got lacks it (§7.6, the coordinator's ruling on Task 22): nothing was sent
-    and nothing is offered again, and the line's time is the session's last activity, else the turn's `created`, since
-    the catalog keeps no time of the stop. It is `not_picked_up` when it is older than 120 s and the worker's last
-    tick that recorded a wait, `wait_at`, is absent or 120 s old or more. It is `waiting` when a wait that R2 records is
-    set and the turn is 60 s old or more, its age counted from `created`; the line of `queue-source` carries that age.
-    Otherwise it is `saved`. The other states map one to one: `submitting` is `sending`; `waiting`, the turn sent and
-    awaiting its completion, is `sent`, whose line says `outcome may be unconfirmed` while `remote_unproven`; `ready`,
-    `done` and `notice` are `replied`; and `held` maps by its `hold`. A `held` turn from before R2 has no `hold`, and a
-    hold or a state that R2 and C8.3 do not list is not understood either: each reads `held_uncertain`, the line that
-    tells John to check the session and never offers a resend. The sent line's time is the turn's `sent_at`, else, for a
-    row that `reconcile()` moved without a send or one sent before R2, its `created`."""
+    or when it is `absent` (§7.6, the coordinator's ruling on Task 22): nothing was sent and nothing is offered again,
+    and the line's time is the session's last activity, else the turn's `created`, since the catalog keeps no time of
+    the stop. It is `not_picked_up` when it is older than 120 s and the worker's last tick that recorded a wait,
+    `wait_at`, is absent or 120 s old or more. It is `waiting` when a wait that R2 records is set and the turn is 60 s
+    old or more, its age counted from `created`; the line of `queue-source` carries that age. Otherwise it is `saved`.
+    The other states map one to one: `submitting` is `sending`; `waiting`, the turn sent and awaiting its completion, is
+    `sent`, whose line says `outcome may be unconfirmed` while `remote_unproven`; `ready`, `done` and `notice` are
+    `replied`; and `held` maps by its `hold`. A `held` turn from before R2 has no `hold`, and a hold or a state that R2
+    and C8.3 do not list is not understood either: each reads `held_uncertain`, the line that tells John to check the
+    session and never offers a resend. The sent line's time is the turn's `sent_at`, else, for a row that `reconcile()`
+    moved without a send or one sent before R2, its `created`."""
     age = now - turn.created
     variant = None
-    stopped = session.status == "stopped" if session is not None else listed
+    stopped = session.status == "stopped" if session is not None else absent
     if turn.state == "received":
         beating = turn.wait_at is not None and now - turn.wait_at < NOT_PICKED_UP_S  # the worker is on the turn
         if stopped:
@@ -215,24 +243,26 @@ def _live_line(session: Session | None) -> str | None:
 
 def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns: list[Turn], *, session: Session | None,
                           positron_hosts: tuple[str, ...], tz: str, now: float, remote_unproven: bool = False,
-                          listed_hosts: frozenset[str] = frozenset()) -> tuple[dict, list[tuple[str, dict]]]:
+                          absent_from: frozenset[str] = frozenset()) -> tuple[dict, list[tuple[str, dict]]]:
     """The `chat:` item of a session, all of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills, and
     its messages as `(source key, message)` pairs.
 
     `discussions` are the session's, in any state, and `turns` those of their turns; a turn of another discussion, and a
     turn older than the 30-day cutoff, is left out. `session` is the catalog's row, None when it lacks one, and
     `remote_unproven` says that delivery to remote hosts is not yet proven, which holds for the chat of a remote
-    session, by the catalog's row and, with none, by a location that is not `local/` (§7.4 step 7). `listed_hosts` are
-    the hosts whose last listing the catalog got: a saved turn of a session that the catalog lists `stopped`, or lacks
-    on the chat's host when that host is among them, reads `session_stopped` (`delivery_of`). A session id outside
-    C0.5 is a ValueError, and so is a chat with no discussion.
+    session, by the catalog's row and, with none, by a location that is not `local/` (§7.4 step 7). `absent_from` are
+    the hosts whose last two listings that the catalog got, its last listing among them, lacked the session, as the
+    engine counts them: a saved turn of a session that the catalog lists `stopped`, or that is absent from the chat's
+    host, reads `session_stopped` (`delivery_of`). A session id outside C0.5 is a ValueError, and so is a chat with no
+    discussion.
 
     The messages are each discussion's opening question, oldest first (`disc:<id>`), then each turn in the order it was
     made: John's text (`turn:<event>`) and, once the turn is `ready`, `done` or `notice` and has a result, the result as
     the agent's reply (`reply:<event>`). A reply is at its turn's `sent_at`, else its `created`, since C8.4 records no
     completion time; an opening question is at its discussion's `created`. `since` and `chat.last_agent_at` are the
     newest agent message's time, and the item's `ask` that message's ask, from which the chips come. The risk is
-    `assess` over that ask, no options and no command, with the message as the context (§4.6, C1.2).
+    `assess` over that ask, no options and no command, with everything before the ask in the message as the context,
+    the whole message where it asks nothing (§6.3, §4.6, C1.2; the coordinator's ruling on Task 25c).
 
     `chat.binding` is the newest discussion in state `opening` or `active`, the states that R2's submit accepts; one
     that is `new` fills the chat but is never bound. With none, the chat has no route for John's text: its `route` is
@@ -252,7 +282,7 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     current = bound or ordered[-1]  # the discussion that places the chat: the one John's text goes to, else the newest
     location = sanitize(current.location)
     remote = session.remote is not None if session is not None else not location.startswith("local/")
-    listed = host_of(location) in listed_hosts
+    absent = host_of(location) in absent_from
 
     messages: list[tuple[str, dict]] = []
     agent: list[tuple[float, dict]] = []  # each agent message with its time
@@ -261,7 +291,7 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
         messages.append((f"disc:{discussion.id}", opening))
         agent.append((discussion.created, opening))
     for t in registered:
-        delivery = delivery_of(t, now, tz, remote_unproven=remote_unproven and remote, session=session, listed=listed)
+        delivery = delivery_of(t, now, tz, remote_unproven=remote_unproven and remote, session=session, absent=absent)
         messages.append((f"turn:{t.event}", _john_message(chat_id, t, sanitize(t.body), delivery)))
         text = sanitize(t.result) if t.state in _ANSWERED and t.result else ""
         if text.strip():
@@ -276,8 +306,9 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     item["asker"].update(asker_block(session, location, current.identity), session_id=session_id)
     item["positron"] = is_positron(session, item["asker"]["host"], positron_hosts)
 
+    before = prose_parts(newest["text"])[1] if newest["ask"] is not None else newest["text"]
     item.update(since=newest["at"], ask=newest["ask"], fingerprint=None if bound is None else bound.id,
-                risk=assess(ask=newest["ask"], options=[], command=None, context=newest["text"]))
+                risk=assess(ask=newest["ask"], options=[], command=None, context=before))
     item["escapes"]["chat"] = ({"enabled": True, "via": "discussion", "reason": None} if bound is not None
                                else needs_pane_escape("discussion"))
     item["native"].update(discussion_ids=[d.id for d in ordered], request_id=current.request, location=location)

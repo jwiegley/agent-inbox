@@ -26,7 +26,7 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 # A permission page and a permission card are one kind of item, so the question that ends a dialog, the command above
 # it and the floor under its risk are the cards', imported and never copied.
 from agent_inbox.shape.cards import FLOORS, PERMISSION_ASK, permission_command
-from agent_inbox.shape.chats import prose_ask, quick_replies
+from agent_inbox.shape.chats import prose_parts, quick_replies
 from agent_inbox.shape.common import asker_block, chat_block, needs_pane_escape
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE
@@ -110,8 +110,8 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     - Any other question is prose (row 10): a `chat` of source `page` whose route is `pane`. Its ask is the last
       sentence of the text that ends in `?` (§6.3, `prose_ask`), or the whole text where none does, since the scanner
       found a question there; the text is its context, as the pane showed it, where it holds more than the ask. It is
-      John's turn, it blocks nothing, and it has a chat's quick replies. Its risk is `assess` over the ask, with the
-      text as context.
+      John's turn, it blocks nothing, and it has a chat's quick replies. Its risk is `assess` over the ask, with
+      everything before the ask as context (§6.3; the coordinator's ruling on Task 25c).
     A permission and a menu are modal, and block their session. Each of the three needs the pane: `marks.needs_pane`
     says `Answer in the pane`, and the escapes it would offer, Reply and Chat on a permission and a menu and Chat on a
     chat, are shown and disabled. A stall, an error and a stale steward STATUS (row 14) are notices whose ask is the
@@ -158,10 +158,11 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         item.update(ask=text, risk=assess(ask=text, options=[], command=None, context=None))
         _pane_modal(item)
     elif form == "prose":
-        ask = prose_ask(text) or text
+        found, before = prose_parts(text)
+        ask = found or text
         context = text if text != ask else None
         item.update(ask=ask, context=context, context_format=None if context is None else "pane",
-                    risk=assess(ask=ask, options=[], command=None, context=context))
+                    risk=assess(ask=ask, options=[], command=None, context=before))
         item["escapes"]["chat"] = needs_pane_escape("discussion")
         item["chat"] = chat_block(asker["session_id"], "pane", binding=None, turn="john", live_line=None,
                                   quick_replies=quick_replies(ask), last_agent_at=item["since"])

@@ -377,6 +377,12 @@ def test_a_prose_pages_words_are_assessed_as_a_chats_are():
     marked = shaped(said("I will push to origin. Shall I go on?"))  # a word only the context holds protects nothing
     assert marked["risk"] == {"level": "routine", "rule": None, "context_word": "push"}
     assert shaped(said("Which layout?"))["risk"]["level"] == "routine"  # no floor but routine (§4.6)
+    # The risk's context is everything before the ask (§6.3; the coordinator's ruling on Task 25c, applied in Task
+    # 30c), while the item still serves the whole text as the pane showed it.
+    after = shaped(said("Shall I go on? Then I will push to origin."))
+    assert (after["ask"], after["context"], after["risk"]) == (
+        "Shall I go on?", "Shall I go on? Then I will push to origin.",
+        {"level": "routine", "rule": None, "context_word": None})
 
 
 def test_a_prose_page_whose_session_nobody_knows_is_a_notice_not_a_chat_with_no_session():
@@ -734,9 +740,13 @@ def test_the_asker_block_is_the_catalogs_else_what_the_source_recorded():
     identity = {"session": "c3d4e5f6-1794010000", "tool": "codex"}
     assert common.asker_block(None, "andoria-08/glm-5.2", identity) == {
         "session_id": "c3d4e5f6-1794010000", "title": "glm-5.2", "tool": "codex"}
-    # An unknown tool passes through; none, or one that is no text, is Claude's (C8.1 names a tool for Pi and Codex).
-    for tool, shown in (("gemini", "gemini"), (None, "claude"), ("", "claude"), (7, "claude")):
+    # A tool outside C1.2's is served as null (the coordinator's ruling on Task 25c, applied in Task 30c), from the
+    # source's record as from the catalog's row; none, or one that is no text, is Claude's (C8.1 names a tool for Pi
+    # and Codex).
+    for tool, shown in (("gemini", None), ("pi", "pi"), (None, "claude"), ("", "claude"), (7, "claude")):
         assert common.asker_block(None, "local/x", {"session": "a-1", "tool": tool})["tool"] == shown
+    for tool, shown in (("gemini", None), ("shell", None), ("codex", "codex"), (None, None)):
+        assert common.asker_block(dataclasses.replace(IDLE, tool=tool))["tool"] == shown
     assert common.asker_block(None, "local", {"session": "not an id"}) == {"session_id": None, "title": None,
                                                                          "tool": "claude"}
     assert common.asker_block(None, "local/x", None) == {} and common.asker_block(None) == {}

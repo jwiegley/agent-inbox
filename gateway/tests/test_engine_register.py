@@ -1144,8 +1144,38 @@ def test_a_saved_turn_of_a_stopped_session_reads_session_stopped(tmp_path):
     run(engine.tick())  # gone from a listing that was not got: nothing is known of it
     assert delivery()[0] == "saved"
     fake.now, fake.hosts = T0 + 10, {"hera": HostState(True, 0.0, T0 + 10)}
-    run(engine.tick())  # gone from a clean listing of its host
+    run(engine.tick())  # gone from one clean listing of its host, which may predate the session
+    assert delivery()[0] == "saved"
+    fake.now = T0 + 15
+    run(engine.tick())  # the same listing again counts once
+    assert delivery()[0] == "saved"
+    fake.now, fake.hosts = T0 + 20, {"hera": HostState(True, 0.0, T0 + 20)}
+    run(engine.tick())  # gone from two clean listings in a row (the ruling on Task 25c, applied in Task 30c)
     assert delivery() == ("session_stopped", "Session stopped 14:19; your message was not sent")
+
+def test_a_listing_that_names_the_session_again_starts_its_absence_over(tmp_path):
+    ctx = make_ctx(tmp_path)
+    session = dataclasses.replace(SESSIONS[ARES], id="c3d4e5f6-1794010000", status="waiting")
+    fake = FakeSources(now=T0, router_rows=[], stewards={}, sessions={}, hosts={"hera": HostState(True, 0.0, T0)},
+                       discussions=chat_parts(turns=[turn("app:x", T0 - 30, state="received")]))
+    engine = Engine(ctx, fake)
+    def delivery():
+        (john,) = [m for m in get_messages(ctx.db, "chat:c3d4e5f6-1794010000", None, 10)[0] if m["from"] == "john"]
+        return john["delivery"]["state"]
+    run(engine.tick())
+    assert delivery() == "saved"  # one listing lacks it
+    fake.now, fake.sessions, fake.hosts = T0 + 10, {session.id: session}, {"hera": HostState(True, 0.0, T0 + 10)}
+    run(engine.tick())  # the next names it
+    assert delivery() == "saved"
+    fake.now, fake.sessions, fake.hosts = T0 + 20, {}, {"hera": HostState(True, 0.0, T0 + 20)}
+    run(engine.tick())  # one listing lacks it again: one, not two
+    assert delivery() == "saved"
+    fake.now, fake.hosts = T0 + 30, {"hera": HostState(False, T0 + 30, T0 + 20)}
+    run(engine.tick())  # a listing that was not got says nothing
+    assert delivery() == "saved"
+    fake.now, fake.hosts = T0 + 40, {"hera": HostState(True, T0 + 40, T0 + 40)}
+    run(engine.tick())  # the next clean one lacks it too: twice in a row of the listings got
+    assert delivery() == "session_stopped"
 
 def test_a_steward_line_in_colour_is_still_the_stewards_question(tmp_path):
     ctx = make_ctx(tmp_path)

@@ -154,6 +154,9 @@ class Engine(Withdrawal):
         self._cards: dict[str, _Card] = {}  # by router row id
         self._responses: dict[str, tuple[tuple, str | None]] = {}  # by steward session id: (its stamps, the response)
         self._chats: dict[str, tuple] = {}  # by session id: what the chat was last shaped from
+        # By a chat's session id, while the catalog lacks it: by host, the time of the latest clean listing that lacked
+        # it, and how many clean listings in a row have (the coordinator's ruling on Task 25c).
+        self._absent: dict[str, dict[str, tuple[float, int]]] = {}
         self._first_menu_at: dict[str, float] = {}  # by session id
         self._unknown_stewards: set[str] = set()  # those whose Q line was paged with no files read, logged once each
         # The first start: when its first tick was, the stores it has read since, what it last read of the router's
@@ -521,6 +524,8 @@ class Engine(Withdrawal):
                 sessions.setdefault(session_id, []).append(discussion)
         for gone in self._chats.keys() - sessions.keys():
             del self._chats[gone]
+        for gone in self._absent.keys() - sessions.keys():
+            del self._absent[gone]
         for session_id, group in sessions.items():
             if not any(discussion.state in ACTIVE for discussion in group):
                 continue
@@ -535,21 +540,22 @@ class Engine(Withdrawal):
         """The chat of one session and its messages, each message stored under its one source key. The shaper sanitizes
         every text of the chat, about 0.12 s a megabyte, so it runs in a thread, and only when something it reads has
         moved since it last ran: a discussion, a turn, the session's row (but for its activity times, which move with
-        every keystroke and which no chat shows), the hosts whose listing was got, or the clock while a turn of John's
-        is `received`, whose delivery line counts its age (C11.4) or says that its session stopped (§7.6). A chat that
-        takes an agent's message the store did not hold is noted for withdrawal's rule 5 (`_new_agent_messages`)."""
+        every keystroke and which no chat shows), the hosts that the session is absent from (`_absent_from`), or the
+        clock while a turn of John's is `received`, whose delivery line counts its age (C11.4) or says that its session
+        stopped (§7.6). A chat that takes an agent's message the store did not hold is noted for withdrawal's rule 5
+        (`_new_agent_messages`)."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
-        listed = frozenset(host for host, state in snap.hosts.items() if state.reachable)
+        absent = self._absent_from(session_id, snap)
         read = (discussions, turns, None if session is None else dataclasses.replace(
-            session, last_activity_at=None, viewer_activity=()), unproven, listed)
+            session, last_activity_at=None, viewer_activity=()), unproven, absent)
         if self._chats.get(session_id) == read and not any(turn.state == "received" for turn in turns):
             return
         head = head_seq(self.ctx.db)  # a message first stored from here on is new
         item, messages = await asyncio.to_thread(
             shape_discussion_chat, session_id, discussions, turns, session=session,
             positron_hosts=self.ctx.cfg.positron_hosts, tz=self.ctx.cfg.tz, now=snap.now, remote_unproven=unproven,
-            listed_hosts=listed)
+            absent_from=absent)
         stored = get_item(self.ctx.db, item["id"])
         written = self._store(merge(stored, item), stored, snap.now)
         for source_key, message in messages:
@@ -561,6 +567,24 @@ class Engine(Withdrawal):
             if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head:
                 self._new_agent_messages.add(written["id"])
         self._chats[session_id] = read
+
+    def _absent_from(self, session_id: str, snap: Snapshot) -> frozenset[str]:
+        """The hosts whose last listing was got and whose last two clean listings, or more in a row, lacked the session
+        (§7.6; the coordinator's ruling on Task 25c): a session that one listing lacks may be newer than it, or have a
+        row in it that did not parse, so one alone stops nothing. Each clean listing counts once, by the time it was
+        got, however many ticks read it; a listing that was not got neither counts nor breaks the run; and a listing
+        that names the session starts it over. None at all while the catalog lists the session."""
+        if session_id in snap.sessions:
+            self._absent.pop(session_id, None)
+            return frozenset()
+        counts = self._absent.setdefault(session_id, {})
+        for host, state in snap.hosts.items():
+            if state.reachable and state.listed_at is not None:
+                at, run = counts.get(host, (None, 0))
+                if at != state.listed_at:
+                    counts[host] = (state.listed_at, run + 1)
+        return frozenset(host for host, (_, run) in counts.items()
+                         if run >= 2 and (state := snap.hosts.get(host)) is not None and state.reachable)
 
     # Missed menus (§4.3 row 19).
 

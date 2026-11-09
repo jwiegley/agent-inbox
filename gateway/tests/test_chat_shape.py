@@ -428,9 +428,9 @@ def test_the_asker_from_the_catalog_else_from_the_discussion():
                                   "group": None, "conductor": None, "steward": None, "topic": None}
     remote = chat([dataclasses.replace(D, location="andoria-08/glm-5.2")])[0]["asker"]  # the host is the location's
     assert (remote["host"], remote["title"]) == ("andoria-08", "glm-5.2")
-    # With no catalog row the tool is the identity's, an unknown one passed through as a card's is (the coordinator's
-    # ruling on Tasks 22 and 23: one asker block), else Claude's.
-    for tool, shown in (("codex", "codex"), ("pi", "pi"), ("gemini", "gemini"), (None, "claude"), (7, "claude"),
+    # With no catalog row the tool is the identity's (the coordinator's ruling on Tasks 22 and 23: one asker block),
+    # one outside C1.2's served as null (the ruling on Task 25c, applied in Task 30c), else Claude's.
+    for tool, shown in (("codex", "codex"), ("pi", "pi"), ("gemini", None), (None, "claude"), (7, "claude"),
                         ("", "claude")):
         d = dataclasses.replace(D, identity={"session": SESSION, "tool": tool})
         assert chat([d])[0]["asker"]["tool"] == shown
@@ -607,7 +607,10 @@ def test_a_list_before_the_question_is_context_not_ask():
     assert messages[0][1]["text"] == PLAN  # the rest of the message is its context, none of it lost
 
 
-@pytest.mark.parametrize("ask", ["**Shall I go on?**", "> Shall I go on?", "_Shall I go on?_"])
+@pytest.mark.parametrize("ask", ["**Shall I go on?**", "> Shall I go on?", "_Shall I go on?_",
+                                 # a list item's or a heading's marker (the ruling on Task 25c, applied in Task 30c)
+                                 "- Shall I go on?", "* Shall I go on?", "+ Shall I go on?", "## Shall I go on?",
+                                 "- **Shall I go on?**", "> - Shall I go on?"])
 def test_the_openers_are_found_on_the_ask_without_its_markers(ask):
     assert quick_replies(prose_ask("I checked both.\n\n" + ask)) == ["Yes", "No"]
 
@@ -624,12 +627,13 @@ def test_a_saved_turn_of_a_stopped_session_says_so(age, wait, wait_at):
     assert d == {"state": "session_stopped", "wait": None, "line": "Session stopped 13:50; your message was not sent",
                  "hold_id": None, "due_at": None, "saved_at": ts(NOW - age), "sent_at": None, "replied_at": None,
                  "resend": False}
-    # Gone from a clean listing of its host: stopped too, at no time the catalog knows, so the turn's own.
-    gone = delivery_of(t, NOW, TZ, session=None, listed=True)
+    # Gone from two clean listings of its host in a row (the ruling on Task 25c, applied in Task 30c): stopped too, at
+    # no time the catalog knows, so the turn's own.
+    gone = delivery_of(t, NOW, TZ, session=None, absent=True)
     assert (gone["state"], gone["line"]) == (
         "session_stopped", f"Session stopped {'14:19' if age == 30 else '14:10'}; your message was not sent")
-    # A listing that was not got says nothing of the session; a running session is no stopped one.
-    assert delivery_of(t, NOW, TZ, session=None, listed=False) == delivery_of(t, NOW, TZ)
+    # Listings that were not got, or one alone, say nothing of the session; a running session is no stopped one.
+    assert delivery_of(t, NOW, TZ, session=None, absent=False) == delivery_of(t, NOW, TZ)
     assert delivery_of(t, NOW, TZ, session=catalogued(0, status="waiting")) == delivery_of(t, NOW, TZ)
 
 
@@ -640,14 +644,66 @@ def test_only_a_saved_turn_reads_session_stopped():
         assert delivery_of(t, NOW, TZ, session=stopped) == delivery_of(t, NOW, TZ)
 
 
-def test_a_chat_reads_session_stopped_from_its_session_and_its_hosts_listing():
+def test_a_chat_reads_session_stopped_from_its_session_and_its_hosts_listings():
     saved = turn(APP, "received", created=NOW - 30)
     _, messages = chat(turns=[saved], session=catalogued(0, status="stopped", last_activity_at=STOPPED_AT))
     assert messages[-1][1]["delivery"]["line"] == "Session stopped 13:50; your message was not sent"
-    _, messages = chat(turns=[saved], listed_hosts=frozenset({"hera"}))  # the catalog lacks it, and listed hera
+    # The engine names the hosts whose clean listings have lacked the session twice in a row (Task 30c).
+    _, messages = chat(turns=[saved], absent_from=frozenset({"hera"}))  # the catalog lacks it, and hera's lack it
     assert messages[-1][1]["delivery"]["state"] == "session_stopped"
     remote = dataclasses.replace(D, location="andoria-08/glm-5.2")
-    _, messages = chat([remote], [saved], listed_hosts=frozenset({"hera"}))  # andoria-08's listing was not got
+    _, messages = chat([remote], [saved], absent_from=frozenset({"hera"}))  # andoria-08's do not
     assert messages[-1][1]["delivery"]["state"] == "saved"
-    _, messages = chat([remote], [saved], listed_hosts=frozenset({"andoria-08"}))
+    _, messages = chat([remote], [saved], absent_from=frozenset({"andoria-08"}))
     assert messages[-1][1]["delivery"]["state"] == "session_stopped"
+
+
+# The coordinator's rulings on Task 25c (applied in Task 30c): the ask loses a list item's or a heading's marker and is
+# never a line inside a code fence; the risk's context is everything before the ask; and a tool outside C1.2's is null.
+
+from agent_inbox.shape.chats import prose_parts
+
+@pytest.mark.parametrize("text,ask", [
+    ("- Shall I go on?", "Shall I go on?"),
+    ("Plan:\n\n* Shall I go on?", "Shall I go on?"),
+    ("Done.\n+ Shall I go on?", "Shall I go on?"),
+    ("## Shall I go on?", "Shall I go on?"),
+    ("###### Shall I go on?", "Shall I go on?"),
+    ("- **Shall I go on?**", "Shall I go on?"),
+    ("> - Shall I go on?", "Shall I go on?"),
+    ("-5 degrees, or colder?", "-5 degrees, or colder?"),  # no marker: a marker is followed by white space
+    ("Shall I merge x - y?", "Shall I merge x - y?"),  # nor is one inside the sentence
+    ("#hashtag or not?", "#hashtag or not?"),
+    ("Run this:\n```\nis it ok?\n```\nDone.", None),  # a ? inside a fence is no ask
+    ("Which one?\n```sh\n[ -f x ] && echo why?\n```\n", "Which one?"),
+    ("Which one?\n  ```\nwhy?\n  ```", "Which one?"),  # an indented fence
+    ("Shall I?\n```\nwhy?", "Shall I?"),  # a fence that never closes runs to the end
+    ("```\nwhy?\n```\nAnd now?", "And now?"),  # the prose after the fence closes is read again
+])
+def test_the_ask_loses_its_marker_and_is_never_a_line_inside_a_fence(text, ask):
+    assert prose_ask(text) == ask
+
+@pytest.mark.parametrize("text,ask,before", [
+    ("I will push the branch. Shall I go on?", "Shall I go on?", "I will push the branch."),
+    ("Shall I go on? Then I will push the branch.", "Shall I go on?", None),
+    ("Plan:\n\n- push it\n- deploy it\n\n- Shall I go on?\n\nThanks.", "Shall I go on?",
+     "Plan:\n\n- push it\n- deploy it"),
+    ("Before I start:\n> Shall I?", "Shall I?", "Before I start:"),
+    ("All done.", None, None), ("", None, None), (None, None, None),
+])
+def test_the_context_of_an_ask_is_everything_before_it(text, ask, before):
+    assert prose_parts(text) == (ask, before)
+
+def test_a_chats_risk_reads_the_words_before_its_ask_and_none_after():
+    after = chat([dataclasses.replace(D, context="Shall I go on? Then I will push the branch.")])[0]
+    assert (after["ask"], after["risk"]) == ("Shall I go on?", {"level": "routine", "rule": None,
+                                                                "context_word": None})
+    before = chat([dataclasses.replace(D, context="I will push the branch. Shall I go on?")])[0]
+    assert before["risk"]["context_word"] == "push"
+    silent = chat([dataclasses.replace(D, context="I will push the branch.")])[0]  # no ask: the message is the context
+    assert (silent["ask"], silent["risk"]["context_word"]) == (None, "push")
+
+def test_a_catalogued_sessions_tool_outside_c1_2s_is_null():
+    for tool, shown in (("claude", "claude"), ("codex", "codex"), ("pi", "pi"), ("gemini", None), ("shell", None),
+                        (None, None)):
+        assert chat(session=catalogued(0, tool=tool))[0]["asker"]["tool"] == shown
