@@ -349,30 +349,38 @@ def _settle(db: sqlite3.Connection, switches: Switches, info: CopyInfo | None, i
     No copy holds all three paths; files that do not match (`intact` false) hold `router` and `discussion`; and each
     store holds its path while its last reading against this copy found drift, or while it has none.
 
-    It all happens in one transaction, `BEGIN IMMEDIATE` (joining the caller's, when one is open): the approved copy
-    read again, the snapshot of the pauses and of the readings, and every change. `info` is the copy as the caller read
-    it, None for none; when the copy approved now is another, John approved it since, in this process or another (the
-    terminal's), and that approval settled the paths for it in its own transaction, so nothing is changed here (the
-    coordinator's ruling on Task 18, N1)."""
+    `info` is the copy as the caller read it, None for none; when the copy approved now is another, John approved it
+    since, in this process or another (the terminal's), and that approval settled the paths for it in its own
+    transaction, so nothing is changed here (the coordinator's ruling on Task 18, N1). The settle first looks with no
+    lock (`_changes`), and returns when nothing would change, as nearly always: `check_files` runs on the event loop
+    before each write, and must not wait out the busy timeout behind another process's write (the coordinator's
+    ruling on Task 20c). Only a change due takes the write lock, `BEGIN IMMEDIATE` (joining the caller's transaction,
+    when one is open); under it the approved copy, the pauses and the readings are read again, and the changes made
+    are the ones that this second look finds, none at all when the copy approved has moved."""
+    if not _changes(db, switches, info, intact):
+        return
     with txn(db):
-        record = _record(db)
-        if (None if record is None else record["commit"]) != (None if info is None else info.commit):
-            return
-        if info is None:
-            held = set(PATHS)
-        else:
-            readings = _readings(db, info.commit)
-            held = {path for path in STORES if not intact or readings[path] is None or readings[path]}
-        paused = {entry["path"] for entry in switches.paused()}
-        for path in PATHS:
-            if (path in held) == (path in paused):
-                continue
-            if path in held:
+        for path, pause in _changes(db, switches, info, intact):
+            if pause:
                 switches.pause_path(path, PAUSE_CAUSE, now)
             else:
                 switches.resume_path(path)
-            append_audit(db, audit_body("router-drift", now, path=path,
-                                        change="paused" if path in held else "resumed"), now)
+            append_audit(db, audit_body("router-drift", now, path=path, change="paused" if pause else "resumed"), now)
+
+
+def _changes(db: sqlite3.Connection, switches: Switches, info: CopyInfo | None, intact: bool) -> list[tuple[str, bool]]:
+    """The paths whose pause `_settle` would change, each with whether it would pause it, in C10.1's order of the
+    paths, as the store stands: none when the approved copy is not the one the caller read (`info`)."""
+    record = _record(db)
+    if (None if record is None else record["commit"]) != (None if info is None else info.commit):
+        return []
+    if info is None:
+        held = set(PATHS)
+    else:
+        readings = _readings(db, info.commit)
+        held = {path for path in STORES if not intact or readings[path] is None or readings[path]}
+    paused = {entry["path"] for entry in switches.paused()}
+    return [(path, path in held) for path in PATHS if (path in held) != (path in paused)]
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:

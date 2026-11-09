@@ -548,8 +548,10 @@ def test_a_settle_leaves_alone_a_copy_approved_since_its_reads(tmp_path, store, 
 
 def test_an_approval_cannot_come_between_a_settles_snapshot_and_its_changes(tmp_path, store):
     # The reviewer's own interleaving (Task 18 re-review, N1): the terminal's approval of b just after the gateway has
-    # taken its snapshot of the pauses. The settle takes the snapshot inside its BEGIN IMMEDIATE, so the approval waits
-    # for the settle to commit (here, with no busy timeout, it is refused as locked), and then holds b's paths itself.
+    # taken its snapshot of the pauses under the lock. A settle with a change due takes the snapshot again inside its
+    # BEGIN IMMEDIATE, so the approval waits for the settle to commit (here, with no busy timeout, it is refused as
+    # locked), and then holds b's paths itself. (The snapshot read with no lock beforehand is another moment, which
+    # the next test takes: the coordinator's ruling on Task 20c, the settle's lock.)
     db, cfg, a, b = setup(tmp_path, store)
     live_stores(cfg, r2=True)
     attempts = []
@@ -559,7 +561,7 @@ def test_an_approval_cannot_come_between_a_settles_snapshot_and_its_changes(tmp_
         class Snapshot(Switches):
             def paused(self):
                 taken = super().paused()
-                if not attempts:  # John approves b at the terminal, just after the gateway's snapshot
+                if not attempts and db.in_transaction:  # John approves b just after the snapshot under the lock
                     try:
                         approve(terminal, cfg, b, "terminal", T0 + 2, listed_only=False)
                         attempts.append("approved")
@@ -573,6 +575,71 @@ def test_an_approval_cannot_come_between_a_settles_snapshot_and_its_changes(tmp_
         approve(terminal, cfg, b, "terminal", T0 + 3, listed_only=False)  # once the settle has committed
     assert paused(switches) == ["router", "discussion"]
     assert drift_records(db)[-2:] == [("router", "paused"), ("discussion", "paused")]
+
+def test_an_approval_between_a_settles_look_and_its_lock_is_found_under_the_lock(tmp_path, store):
+    # The coordinator's ruling on Task 20c (the settle's lock): the settle looks with no lock first, and an approval
+    # can land between that look and its BEGIN IMMEDIATE. The snapshot taken again under the lock finds b where the
+    # caller read a, so the settle changes nothing, and b's own hold stands.
+    db, cfg, a, b = setup(tmp_path, store)
+    live_stores(cfg, r2=True)
+    attempts = []
+    with closing(open_store(cfg.store_path)) as terminal:
+        approve(terminal, cfg, a, "terminal", T0, listed_only=False)
+        class Snapshot(Switches):
+            def paused(self):
+                taken = super().paused()
+                if not attempts and not db.in_transaction:  # John approves b just after the look with no lock
+                    approve(terminal, cfg, b, "terminal", T0 + 2, listed_only=False)
+                    attempts.append("approved")
+                return taken
+        switches = Snapshot(db, cfg)
+        copy = CopyGuard(db, cfg, switches, run=fake_runner({"schema": copy_schema(tmp_path)}, []))
+        assert run(copy.check_stores(T0 + 1)) == [] and attempts == ["approved"]
+    assert current(db, cfg).commit == b and paused(switches) == ["router", "discussion"]
+    assert drift_records(db) == [("router", "paused"), ("discussion", "paused")]  # a's approval; nothing since
+
+def test_a_settle_with_nothing_to_change_takes_no_write_lock(tmp_path, store):
+    # The coordinator's ruling on Task 20c (the settle's lock): check_files runs on the event loop before each write,
+    # so a settle that changes nothing reads with no lock and opens no write transaction, and so never waits out the
+    # busy timeout behind another process's write.
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    live_stores(cfg, r2=True)
+    copy, switches = guard(db, cfg, copy_schema(tmp_path))
+    assert run(copy.check_stores(T0 + 1)) == [] and switches.paused() == []  # settled: nothing holds a path
+    statements = []
+    db.set_trace_callback(statements.append)
+    try:
+        assert copy.check_files(T0 + 2) is True and run(copy.check_stores(T0 + 3)) == []
+    finally:
+        db.set_trace_callback(None)
+    assert statements and not [s for s in statements if s.lstrip().upper().startswith(("BEGIN", "SAVEPOINT"))]
+    with closing(open_store(cfg.store_path)) as terminal:
+        terminal.execute("BEGIN IMMEDIATE")  # another process holds the write lock
+        db.execute("PRAGMA busy_timeout=0")  # a write lock taken now would fail at once
+        try:
+            assert copy.check_files(T0 + 4) is True and switches.paused() == []
+        finally:
+            terminal.execute("ROLLBACK")
+    assert len(drift_records(db)) == 4  # a's approval held both, a's reading resumed both; nothing since
+
+def test_a_settle_for_no_copy_leaves_alone_a_first_approval_made_since(tmp_path, store, monkeypatch):
+    # The other side of the commit comparison (Task 20c's review): the gateway read no copy, and John's first
+    # approval, at the terminal, landed before its settle. That approval settled the paths for a in its own
+    # transaction; the settle for no copy writes nothing, so it pauses no conductor path.
+    db, cfg, a, b = setup(tmp_path, store)
+    copy, switches = guard(db, cfg, copy_schema(tmp_path))
+    real_current = routercopy.current
+    with closing(open_store(cfg.store_path)) as terminal:
+        def current_then_approve(connection, config):
+            found = real_current(connection, config)
+            if connection is db and found is None and current(terminal, cfg) is None:  # John approves a meanwhile
+                approve(terminal, cfg, a, "terminal", T0, listed_only=False)
+            return found
+        monkeypatch.setattr(routercopy, "current", current_then_approve)
+        assert copy.check_files(T0 + 1) is False  # as the gateway read it: no copy
+    assert real_current(db, cfg).commit == a and paused(switches) == ["router", "discussion"]
+    assert drift_records(db) == [("router", "paused"), ("discussion", "paused")]  # a's approval alone
 
 def test_status_counts_what_changed_since_the_copy(tmp_path, store):
     db, cfg, a, b = setup(tmp_path, store)
