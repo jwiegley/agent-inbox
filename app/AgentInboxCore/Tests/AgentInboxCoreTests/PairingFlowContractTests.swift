@@ -1,0 +1,700 @@
+import CryptoKit
+import Foundation
+import Synchronization
+import Testing
+import AgentInboxCore
+import AgentInboxFixtures
+
+/// 2026-11-07T22:20:05Z, the fixtures' now; the invites expire 300 s later.
+private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
+
+/// What `PairingFlowTests` leaves open about pairing (§13.1, §13.3; C4.4, C4.6, C6, C11.1; CC-29 to CC-32), as the rulings carry
+/// it to Task 31: the probe before anything goes; the keys (fresh ones staged for a later pairing and after a reinstall, the
+/// first pairing's own, a rekey's same `sig`); the polls signed with the keys hera holds, under the 202's id; hera's waiting
+/// line beside the comparison code; the pairing in force kept until hera takes the new one, and kept when the new one fails;
+/// a commit that throws retried, never dropped; hera's whole roster as the known devices; the rekey that ends on the new
+/// `roster` key, its 10 minutes, and its `faceid` alarm acknowledged and numbered on; the lines for a refusal, for no listener
+/// answering and for a link the build refuses; a pairing link's route; and a link that comes while one runs.
+///
+/// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
+@MainActor @Suite struct PairingFlowContractTests {
+    /// The pin of vector P1, the one `FakeGateway` covers in its comparison code.
+    let pin = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
+    let code = "day6-mTEWr8OgGabwfPAjg"
+    /// The device id `FakeGateway` gives every pairing.
+    let paired = "7c1e2b9a40d3"
+    let lan = HostPort(host: "192.168.1.10", port: 7444)
+
+    func invite(env: String = "dev", code: String? = nil, exp: Int = 1_794_090_305) -> URL {
+        URL(string: "agentinbox://pair?v=1&env=\(env)&gw=hera&code=\(code ?? self.code)&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=\(pin)&exp=\(exp)")!
+    }
+
+    /// A pairing stored before the link, with `deviceId`, for the invite's gateway.
+    func pairing(_ deviceId: String) -> Pairing {
+        Pairing(
+            gateway: "hera", env: .dev, lan: lan, wg: HostPort(host: "10.100.0.1", port: 7444), pin: pin, deviceId: deviceId,
+            name: "Simulator", keysEnrolled: true)
+    }
+
+    struct Rig {
+        let app: InboxApp
+        let flow: PairingFlow
+        let fake: FakeGateway
+        let secrets: any SecretStore
+        let badge: BadgeLog
+        let face: Enrolment
+        let clock: PairingClock
+        let sleeper: Sleeper
+        let probe: ProbeLog
+    }
+
+    /// A flow over a new app on `FakeGateway`, in the Simulator's environment unless `env` says otherwise, whose LAN probe
+    /// answers `reaches`.
+    func rig(
+        env: GatewayEnv = .dev, secrets: any SecretStore = MemorySecretStore(), face: Data? = Data([1, 2]), reaches: Bool = true
+    ) throws -> Rig {
+        let clock = PairingClock(t0), sleeper = Sleeper(), badge = BadgeLog(), enrolment = Enrolment(face)
+        let fake = FakeGateway(now: { clock.now })
+        let platform = Platform(
+            secrets: secrets, keyFactory: SoftwareKeyFactory(), transport: { _ in fake }, badge: badge, protector: NoProtection(),
+            storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil), deviceName: "Simulator",
+            model: "iPhone17,1", os: "26.4", platformName: env == .dev ? "simulator" : "ios", env: env,
+            biometryState: { enrolment.current }, now: { clock.now }, timeZone: .gmt, sleep: { try await sleeper.sleep($0) })
+        let app = try InboxApp(platform: platform)
+        let probe = ProbeLog(reaches: reaches, fake: fake)
+        return Rig(
+            app: app, flow: PairingFlow(app: app, probe: probe), fake: fake, secrets: secrets, badge: badge, face: enrolment,
+            clock: clock, sleeper: sleeper, probe: probe)
+    }
+
+    func requests(_ fake: FakeGateway, to path: String) -> [HTTPRequest] {
+        fake.requests.filter { $0.path == path }
+    }
+
+    /// The JSON body of the last `POST /v1/pair`.
+    func pairBody(_ fake: FakeGateway) throws -> [String: Any] {
+        let post = try #require(requests(fake, to: "/v1/pair").last)
+        return try #require(try JSONSerialization.jsonObject(with: post.body) as? [String: Any])
+    }
+
+    /// The 65-byte point a pairing body's `sig_key` or `roster_key` spells in base64url.
+    func point(_ body: [String: Any], _ key: String) throws -> Data {
+        var text = try #require(body[key] as? String).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while !text.count.isMultiple(of: 4) { text += "=" }
+        return try #require(Data(base64Encoded: text))
+    }
+
+    func keyId(_ request: HTTPRequest) -> String? {
+        request.headers["Signature-Input"]?.firstMatch(of: /keyid="([^"]*)"/).map { String($0.1) }
+    }
+
+    /// Whether `request`'s signature verifies for the P-256 key whose point is `point` (C4.2).
+    func signed(_ request: HTTPRequest, by point: Data) -> Bool {
+        guard let input = request.headers["Signature-Input"], let digest = request.headers["Content-Digest"],
+              let signature = request.headers["Signature"]
+        else { return false }
+        let base = RequestSigning.signatureBase(
+            method: request.method, path: request.path, query: request.query, contentDigest: digest,
+            params: String(input.dropFirst("inbox=".count)))
+        return RequestSigning.verify(base: base, signatureHeader: signature, publicKeyX963: point)
+    }
+
+    /// A `GET /v1/sync` answer at `head`, with `roster` as its devices' JSON.
+    func syncBody(roster: [String], head: Int = 0) -> String {
+        #"""
+        {"events": [], "next": \#(head), "head": \#(head), "more": false, "audit": {"records": [], "head": 0, "more": false, "base": {"seq": 0, "hash": "\#(String(repeating: "0", count: 64))"}}, "roster": [\#(roster.joined(separator: ", "))], "counts": {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}, "health": null, "server_time": "2026-11-07T22:20:05.000Z"}
+        """#
+    }
+
+    /// An active device on the roster, its `roster` key's SHA-256 `rosterKey`.
+    func device(_ id: String, rosterKey: String = String(repeating: "0", count: 64)) -> String {
+        #"""
+        {"device_id": "\#(id)", "name": "iPad", "platform": "ipados", "key_storage": "secure-enclave", "state": "active", "awaiting": [], "paired_at": "2026-11-07T22:00:00.000Z", "revoked_at": null, "approved_by": "terminal", "sig_key_sha256": "\#(String(repeating: "1", count: 64))", "roster_key_sha256": "\#(rosterKey)", "build": null}
+        """#
+    }
+
+    func refusal(_ status: Int, _ code: String, _ reason: String) -> String {
+        #"{"error": {"code": "\#(code)", "reason": "\#(reason)", "args": {}, "retry_after_s": null}}"#
+    }
+
+    func points(_ keys: DeviceKeys) -> [Data] {
+        [keys.sig.publicKeyX963, keys.roster.publicKeyX963]
+    }
+
+    /// Waits, 2 ms at a time and for at most 5 s, until `ready` holds, for what the flow does in a task of its own.
+    func until(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !ready() {
+            try #require(ContinuousClock.now < deadline, "waited 5 s")
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    // MARK: The probe and the keys (§13.1, CC-31)
+
+    @Test func theProbeReachesForTheLANListenerBeforeAnythingGoes() async throws {
+        let r = try rig()
+        await r.flow.handle(invite())
+        #expect(r.probe.asked == [lan] && r.probe.requestsSeen == [0])
+        #expect(requests(r.fake, to: "/v1/pair").count == 1)
+    }
+
+    @Test func aFirstPairingPairsWithTheKeysTheRingHoldsForIt() async throws {
+        let r = try rig()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        // The keys are the ring's at once, as made for the first pairing, and the call names its `sig` in its key id.
+        #expect(try points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+        #expect(keyId(try #require(requests(r.fake, to: "/v1/pair").last)) == "pair:" + (try #require(body["sig_key"] as? String)))
+        #expect(body["name"] as? String == "Simulator" && body["model"] as? String == "iPhone17,1" && body["os"] as? String == "26.4")
+        #expect(body["code"] as? String == code && (body["build"] as? [String: Any])?["commit"] as? String == "dev")
+    }
+
+    @Test func aReinstallPairsWithFreshKeysNeverTheKeychainsOwn() async throws {
+        // The keychain keeps keys a delete and reinstall left, which hera may hold; the store, new, keeps no pairing.
+        let secrets = MemorySecretStore()
+        let left = try KeyRing(store: secrets, factory: SoftwareKeyFactory()).current()
+        let r = try rig(secrets: secrets)
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        #expect(try point(body, "sig_key") != left.sig.publicKeyX963 && point(body, "roster_key") != left.roster.publicKeyX963)
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(try r.flow.step == .paired && points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+    }
+
+    // MARK: Waiting for hera (C6.3)
+
+    @Test func theWaitShowsHerasLineBesideTheCode() async throws {
+        let r = try rig()
+        await r.flow.handle(invite())
+        guard case .confirm(let code) = r.flow.step else { Issue.record("\(r.flow.step)"); return }
+        #expect(r.flow.comparisonCode == code)
+        r.fake.script("GET", "/v1/sync", status: 403, json: refusal(403, "device_pending", "Approve this device from an enrolled one."))
+        r.sleeper.stopPolls(1)
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .waiting(line: "Approve this device from an enrolled one.") && r.flow.comparisonCode == code)
+        // The attempt is left to a later call, which takes up the wait.
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.flow.comparisonCode == nil)
+    }
+
+    @Test func pairedTakesTheDeviceAsTheAppsPairingAndShowsTheStream() async throws {
+        let r = try rig()
+        await r.flow.handle(invite())
+        #expect(r.app.route == .stream && r.app.pairing == nil && r.app.client == nil)
+        let body = try pairBody(r.fake)
+        r.fake.confirmPairing()
+        r.fake.script("GET", "/v1/sync", status: 403, json: refusal(403, "device_pending", "Confirm the code on hera."))
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.app.route == .stream)
+        #expect(try r.app.pairing == pairing(paired) && r.app.store.meta(.pairing, as: Pairing.self) == pairing(paired))
+        #expect(r.app.client != nil && r.app.flow != nil && r.badge.requests == 1)
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([1, 2]))
+        // Out of front, the app shows the stream from the store, and the next foreground catches up.
+        #expect(r.app.stream.title == "Inbox" && requests(r.fake, to: "/v1/stream").isEmpty)
+        // Each poll is signed with the key the pairing posted, under the 202's device id (ruling 10b).
+        let polls = requests(r.fake, to: "/v1/sync")
+        let sig = try point(body, "sig_key")
+        #expect(polls.count == 2 && polls.allSatisfy { keyId($0) == "\(paired).sig" && signed($0, by: sig) })
+    }
+
+    @Test func aPairingThatEndsInFrontCatchesUpAtOnce() async throws {
+        let r = try rig()
+        await r.app.launched()
+        await r.app.foreground()
+        #expect(r.app.route == .pairing && r.app.stream.title == "Inbox")
+        await r.flow.handle(invite())
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.app.route == .stream && r.app.stream.title == "Inbox 11 · 2 on clio" && r.badge.requests == 1)
+    }
+
+    // MARK: A later pairing keeps the one in force until hera takes it (ruling 10b)
+
+    /// An app paired as `aaaaaaaaaaaa` for the invite's gateway, launched, with the keys it enrolled; then the Face ID state
+    /// its pairing saved, after the launch compared it, so that no `faceid` alarm makes the link a rekey.
+    func laterRig(secrets: any SecretStore = MemorySecretStore()) async throws -> (Rig, DeviceKeys) {
+        let r = try rig(secrets: secrets)
+        try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
+        let enrolled = try r.app.keys.current()
+        await r.app.launched()
+        try r.app.store.setMeta(.faceIDState, Data([9]))
+        return (r, enrolled)
+    }
+
+    @Test func aLaterPairingStagesFreshKeysAndKeepsThePairingInForceUntilHeraTakesThem() async throws {
+        let (r, enrolled) = try await laterRig()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        let staged = [try point(body, "sig_key"), try point(body, "roster_key")]
+        #expect(staged[0] != enrolled.sig.publicKeyX963 && staged[1] != enrolled.roster.publicKeyX963)
+        r.sleeper.stopPolls(1)
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .waiting(line: "Confirm the code on hera."))
+        // Until hera takes the new keys, the pairing in force, its keys and its client stay as they were.
+        #expect(try r.app.store.meta(.pairing, as: Pairing.self) == pairing("aaaaaaaaaaaa") && r.app.pairing == pairing("aaaaaaaaaaaa"))
+        #expect(try points(r.app.keys.current()) == points(enrolled))
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.app.pairing == pairing(paired) && r.app.route == .stream)
+        #expect(try points(r.app.keys.current()) == staged)
+        let polls = requests(r.fake, to: "/v1/sync").filter { keyId($0) == "\(paired).sig" }
+        #expect(polls.count == 2 && polls.allSatisfy { signed($0, by: staged[0]) })
+    }
+
+    @Test func aLaterPairingThatFailsLeavesThePairingInForce() async throws {
+        let (r, enrolled) = try await laterRig()
+        await r.flow.handle(invite())
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([1, 2]))
+        r.fake.script("GET", "/v1/sync", status: 401, json: refusal(401, "unknown_key", "Request refused: unknown key."))
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .failed(line: "Request refused: unknown key.") && r.flow.comparisonCode == nil)
+        // The staged keys went, so that no commit adopts them, and Face ID's state saved for the pairing in force is back.
+        try r.app.keys.commitPairing()
+        #expect(try points(r.app.keys.current()) == points(enrolled))
+        #expect(try r.app.store.meta(.pairing, as: Pairing.self) == pairing("aaaaaaaaaaaa") && r.app.pairing == pairing("aaaaaaaaaaaa"))
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([9]))
+    }
+
+    @Test func aLaterPairingEndsTheConnectionOfThePairingItReplaces() async throws {
+        let (r, _) = try await laterRig()
+        let old = try #require(r.app.client)
+        await r.flow.handle(invite())
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.app.client !== old)
+        // The old pairing's client signs nothing more: its token closed.
+        let sent = r.fake.requests.count
+        await #expect(throws: GatewayError.notPaired) { try await old.call(.openItems()) }
+        #expect(r.fake.requests.count == sent)
+    }
+
+    @Test func aRevocationOfThePairingInForceLeavesALaterPairingToComplete() async throws {
+        let (r, _) = try await laterRig()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        // hera revokes the pairing in force while John walks to the terminal: its keys go and the store is wiped.
+        r.fake.script("GET", "/v1/sync", status: 403, json: refusal(403, "device_revoked", "This device was revoked."))
+        await r.app.networkChanged()
+        #expect(try r.app.route == .pairing && r.app.pairing == nil && r.app.store.meta(.pairing, as: Pairing.self) == nil)
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.app.route == .stream && r.app.pairing == pairing(paired))
+        #expect(try points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([1, 2]) && r.app.store.meta(.knownDevices, as: [String].self) == [])
+    }
+
+    @Test func anAttemptThatFailsAfterARevocationPutsNoFaceIDStateIntoTheWipedStore() async throws {
+        let (r, _) = try await laterRig()
+        await r.flow.handle(invite())
+        r.fake.script("GET", "/v1/sync", status: 403, json: refusal(403, "device_revoked", "This device was revoked."))
+        await r.app.networkChanged()
+        r.fake.script("GET", "/v1/sync", status: 401, json: refusal(401, "unknown_key", "Request refused: unknown key."))
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .failed(line: "Request refused: unknown key."))
+        // The wipe took the state the revoked pairing saved; the attempt gives back nothing of it.
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == nil)
+    }
+
+    @Test func aLinkWhileTheKeysHeraTookAreKeptIsLeftAlone() async throws {
+        let secrets = FlakySecrets()
+        let (r, _) = try await laterRig(secrets: secrets)
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        secrets.failSigWrites(1)
+        r.fake.confirmPairing()
+        r.sleeper.holdNextPoll()
+        let waiting = Task { await r.flow.awaitConfirmation() }
+        try await until { r.sleeper.holding }
+        // hera took the device and its commit threw: a link now replaces nothing, so the keys hera holds are never dropped.
+        await r.flow.handle(invite(code: "AAAAAAAAAAAAAAAAAAAAAA"))
+        #expect(requests(r.fake, to: "/v1/pair").count == 1)
+        r.sleeper.release()
+        await waiting.value
+        #expect(try r.flow.step == .paired && points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+    }
+
+    @Test func aCommitThatThrowsIsRetriedNeverDropped() async throws {
+        let secrets = FlakySecrets()
+        let r = try rig(secrets: secrets)
+        try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
+        _ = try r.app.keys.current()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        secrets.failSigWrites(2)
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        // Two commits threw, each followed by a 2 s wait; the third adopted the keys hera holds.
+        #expect(r.flow.step == .paired && r.sleeper.waits.filter { $0 == .seconds(2) }.count == 2)
+        #expect(try points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+        #expect(r.app.pairing == pairing(paired))
+    }
+
+    @Test func aPairingKnowsHerasWholeRoster() async throws {
+        let r = try rig()
+        try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
+        try r.app.store.setMeta(.knownDevices, ["aaaaaaaaaaaa"])
+        _ = try r.app.keys.current()
+        await r.app.launched()
+        await r.flow.handle(invite())
+        let roster = [device("aaaaaaaaaaaa"), device("bbbbbbbbbbbb"), device(paired)]
+        r.fake.confirmPairing()
+        r.fake.script("GET", "/v1/sync", status: 200, json: syncBody(roster: roster))
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired)
+        #expect(try r.app.store.meta(.knownDevices, as: [String].self) == ["7c1e2b9a40d3", "aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        // The next sync's roster raises no `unseen` for a device enrolled before the pairing.
+        r.fake.script("GET", "/v1/sync", status: 200, json: syncBody(roster: roster, head: 1012))
+        await r.app.networkChanged()
+        #expect(try r.app.store.alarms().isEmpty)
+    }
+
+    // MARK: A rekey (C6.4, C6.5, §13.3)
+
+    /// An app paired as `paired` whose Face ID enrolment changed since: `launched()` raised `faceid`.
+    func rekeyRig() async throws -> (Rig, DeviceKeys) {
+        let r = try rig(face: Data([2]))
+        try r.app.store.setMeta(.pairing, pairing(paired))
+        try r.app.store.setMeta(.faceIDState, Data([1]))
+        let enrolled = try r.app.keys.current()
+        await r.app.launched()
+        #expect(r.app.alarms.map(\.id) == ["faceid"])
+        return (r, enrolled)
+    }
+
+    @Test func aRekeyKeepsTheSigAndEndsOnceTheRosterHoldsTheNewRosterKey() async throws {
+        let (r, enrolled) = try await rekeyRig()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        let post = try #require(requests(r.fake, to: "/v1/pair").last)
+        #expect(body["rekey"] as? String == paired && keyId(post) == "\(paired).sig" && signed(post, by: enrolled.sig.publicKeyX963))
+        let rosterKey = try point(body, "roster_key")
+        #expect(try point(body, "sig_key") == enrolled.sig.publicKeyX963 && rosterKey != enrolled.roster.publicKeyX963)
+        // hera keeps the device active: its syncs succeed, with the old roster key until the terminal confirms.
+        r.fake.confirmPairing()
+        r.fake.script("GET", "/v1/sync", status: 200, json: syncBody(roster: [device(paired)]))
+        r.sleeper.stopPolls(1)
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .waiting(line: "Confirm the code on hera."))
+        r.fake.script("GET", "/v1/sync", status: 200, json: syncBody(roster: [device(paired, rosterKey: SHA256.hash(data: rosterKey).hex)]))
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.app.route == .stream && r.app.pairing == pairing(paired))
+        #expect(try r.app.keys.current().sig.publicKeyX963 == enrolled.sig.publicKeyX963 && r.app.keys.current().roster.publicKeyX963 == rosterKey)
+        // The alarm is acknowledged, the new enrolment saved, and a rekey leaves the known devices alone.
+        #expect(try r.app.alarms.isEmpty && r.app.store.alarms().map(\.id) == ["faceid"])
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([2]) && r.app.store.meta(.knownDevices, as: [String].self) == nil)
+        // A change of Face ID after the rekey raises an alarm of its own (ruling carried to Task 31).
+        r.face.change(to: Data([3]))
+        await r.app.launched()
+        #expect(r.app.alarms.map(\.id) == ["faceid:1"])
+    }
+
+    @Test func aRekeyHeraNeverConfirmsEndsTenMinutesAfterItsPost() async throws {
+        let (r, _) = try await rekeyRig()
+        await r.flow.handle(invite())
+        r.fake.confirmPairing()
+        r.fake.script("GET", "/v1/sync", status: 200, json: syncBody(roster: [device(paired)]))
+        r.sleeper.stopPolls(1)
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .waiting(line: "Confirm the code on hera."))
+        let polls = requests(r.fake, to: "/v1/sync").count
+        r.clock.advance(by: 600)
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .failed(line: "Pairing code invalid or expired: run agent-inbox pair again."))
+        #expect(requests(r.fake, to: "/v1/sync").count == polls && r.app.alarms.map(\.id) == ["faceid"])
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([1]))
+    }
+
+    @Test func aFaceIDAlarmJohnAcknowledgedStillMakesTheLinkARekey() async throws {
+        let (r, _) = try await rekeyRig()
+        try r.app.store.acknowledge(alarmId: "faceid", at: WireTime(date: t0))
+        await r.flow.handle(invite())
+        #expect(try pairBody(r.fake)["rekey"] as? String == paired)
+    }
+
+    @Test func aLinkForAnotherGatewayIsNoRekey() async throws {
+        let (r, _) = try await rekeyRig()
+        try r.app.store.setMeta(.pairing, Pairing(
+            gateway: "hera", env: .dev, lan: lan, wg: HostPort(host: "10.100.0.1", port: 7444),
+            pin: String(repeating: "a", count: 64), deviceId: paired, name: "Simulator", keysEnrolled: true))
+        await r.flow.handle(invite())
+        #expect(try pairBody(r.fake)["rekey"] is NSNull)
+    }
+
+    // MARK: Lines (C4.6, C11.1, appendix A)
+
+    @Test func linksTheBuildRefusesSendNothing() async throws {
+        let device = try rig(env: .prod)
+        await device.flow.handle(invite(env: "dev"))
+        #expect(device.flow.step == .failed(line: "This code is for the development gateway."))
+        let r = try rig()
+        await r.flow.handle(invite(code: "short"))
+        #expect(r.flow.step == .failed(line: "Pairing code invalid or expired: run agent-inbox pair again."))
+        await r.flow.handle(invite(exp: 1_794_090_005))
+        #expect(r.flow.step == .failed(line: "Pairing code invalid or expired: run agent-inbox pair again."))
+        #expect(device.fake.requests.isEmpty && r.fake.requests.isEmpty && device.probe.asked.isEmpty && r.probe.asked.isEmpty)
+    }
+
+    @Test func herasRefusalIsShownAsItStandsAndTheStagedKeysGo() async throws {
+        let r = try rig()
+        try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
+        let enrolled = try r.app.keys.current()
+        r.fake.script("POST", "/v1/pair", status: 401, json: refusal(401, "pair_code_invalid", "Pairing code invalid or expired: run agent-inbox pair again."))
+        await r.flow.handle(invite())
+        #expect(r.flow.step == .failed(line: "Pairing code invalid or expired: run agent-inbox pair again."))
+        #expect(try points(r.app.keys.current()) == points(enrolled) && r.app.store.meta(.pairing, as: Pairing.self) == pairing("aaaaaaaaaaaa"))
+    }
+
+    @Test func noListenerAnsweringSaysWhy() async throws {
+        func failed(reaches: Bool, _ errors: [(Listener, TransportError)]) async throws -> PairingStep {
+            let r = try rig(reaches: reaches)
+            for (listener, error) in errors { r.fake.fail(listener, with: error, times: 1) }
+            await r.flow.handle(invite())
+            return r.flow.step
+        }
+        let local = "Allow Local Network for Agent Inbox in Settings to reach hera at home."
+        let silent = "Pairing failed: hera did not answer", foreign = "Pairing failed: certificate does not match the code"
+        #expect(try await failed(reaches: false, [(.lan, .notConnected), (.wg, .notConnected)]) == .failed(line: local))
+        #expect(try await failed(reaches: true, [(.lan, .notConnected), (.wg, .notConnected)]) == .failed(line: silent))
+        // The pairing call goes once: a request that may have reached hera is not sent to the other listener.
+        #expect(try await failed(reaches: true, [(.lan, .lost)]) == .failed(line: silent))
+        #expect(try await failed(reaches: false, [(.lan, .notConnected), (.wg, .pinMismatch)]) == .failed(line: foreign))
+        #expect(try await failed(reaches: true, [(.lan, .pinMismatch), (.wg, .notConnected)]) == .failed(line: foreign))
+    }
+
+    @Test func aPollNoListenerAnswersEndsThePairing() async throws {
+        let r = try rig()
+        try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
+        let enrolled = try r.app.keys.current()
+        await r.flow.handle(invite())
+        r.fake.fail(.lan, with: .notConnected, times: 1)
+        r.fake.fail(.wg, with: .lost, times: 1)
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .failed(line: "Pairing failed: hera did not answer"))
+        #expect(try points(r.app.keys.current()) == points(enrolled))
+    }
+
+    // MARK: Links (§3.3, C6.1)
+
+    @Test func aPairingLinkShowsPairingAndRunsTheFlow() async throws {
+        let r = try rig()
+        try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
+        _ = try r.app.keys.current()
+        await r.app.launched()
+        // Without a flow a pairing link changes nothing.
+        await r.app.open(invite())
+        #expect(r.app.route == .stream && r.fake.requests.isEmpty)
+        r.app.pairingFlow = r.flow
+        defer { r.app.pairingFlow = nil }
+        r.sleeper.stopPolls(1)
+        await r.app.open(invite())
+        #expect(r.app.route == .pairing && r.flow.step == .waiting(line: "Confirm the code on hera."))
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.app.route == .stream && r.app.pairing == pairing(paired))
+    }
+
+    @Test func theSameLinkAgainIsLeftAloneAndAnotherReplacesTheAttempt() async throws {
+        let r = try rig()
+        try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
+        _ = try r.app.keys.current()
+        await r.flow.handle(invite())
+        let first = try pairBody(r.fake)
+        await r.flow.handle(invite())
+        #expect(requests(r.fake, to: "/v1/pair").count == 1)
+        let other = invite(code: "AAAAAAAAAAAAAAAAAAAAAA")
+        await r.flow.handle(other)
+        let second = try pairBody(r.fake)
+        #expect(requests(r.fake, to: "/v1/pair").count == 2 && second["code"] as? String == "AAAAAAAAAAAAAAAAAAAAAA")
+        #expect(try point(second, "sig_key") != point(first, "sig_key"))
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(try r.flow.step == .paired && points(r.app.keys.current()) == [point(second, "sig_key"), point(second, "roster_key")])
+    }
+
+    @Test func anAttemptThatReplacedAnotherGivesBackFaceIDsStateWhenItFails() async throws {
+        let (r, enrolled) = try await laterRig()
+        await r.flow.handle(invite())
+        await r.flow.handle(invite(code: "AAAAAAAAAAAAAAAAAAAAAA"))
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([1, 2]))
+        r.fake.script("GET", "/v1/sync", status: 401, json: refusal(401, "unknown_key", "Request refused: unknown key."))
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .failed(line: "Request refused: unknown key."))
+        // The state the pairing in force saved, not the one the replaced attempt stored, and the keys it enrolled.
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([9]) && points(r.app.keys.current()) == points(enrolled))
+    }
+}
+
+// MARK: - Helpers
+
+/// A clock a test moves.
+final class PairingClock: Sendable {
+    private let time: Mutex<Date>
+
+    init(_ date: Date) {
+        time = Mutex(date)
+    }
+
+    var now: Date {
+        time.withLock { $0 }
+    }
+
+    func advance(by seconds: TimeInterval) {
+        time.withLock { $0 += seconds }
+    }
+}
+
+/// Face ID's enrolment, as `LAContext` would report it, which a test changes.
+final class Enrolment: Sendable {
+    private let state: Mutex<Data?>
+
+    init(_ state: Data?) {
+        self.state = Mutex(state)
+    }
+
+    var current: Data? {
+        state.withLock { $0 }
+    }
+
+    func change(to state: Data?) {
+        self.state.withLock { $0 = state }
+    }
+}
+
+/// The platform's sleep. It records every wait; it ends at once, as a cancellation, every wait but the 2 s of a pairing's
+/// poll or commit, so that the app's ticks and live loop stop at their first; a 2 s wait it ends or holds only when told,
+/// else it passes at once.
+final class Sleeper: Sendable {
+    private struct State {
+        var waits: [Duration] = []
+        var stops = 0
+        var holdNext = false
+        var held: CheckedContinuation<Void, Never>?
+    }
+
+    private let state = Mutex(State())
+
+    var waits: [Duration] {
+        state.withLock { $0.waits }
+    }
+
+    /// Ends the next `n` 2 s waits.
+    func stopPolls(_ n: Int) {
+        state.withLock { $0.stops = n }
+    }
+
+    /// Holds the next 2 s wait until `release()`.
+    func holdNextPoll() {
+        state.withLock { $0.holdNext = true }
+    }
+
+    /// Whether a wait is held.
+    var holding: Bool {
+        state.withLock { $0.held != nil }
+    }
+
+    func release() {
+        let held = state.withLock { state in
+            defer { state.held = nil }
+            return state.held
+        }
+        held?.resume()
+    }
+
+    func sleep(_ duration: Duration) async throws {
+        enum Next { case stop, hold, pass }
+        let next = state.withLock { state -> Next in
+            state.waits.append(duration)
+            guard duration == .seconds(2) else { return .stop }
+            if state.stops > 0 {
+                state.stops -= 1
+                return .stop
+            }
+            guard state.holdNext else { return .pass }
+            state.holdNext = false
+            return .hold
+        }
+        switch next {
+        case .stop: throw CancellationError()
+        case .hold: await withCheckedContinuation { continuation in state.withLock { $0.held = continuation } }
+        case .pass: await Task.yield()
+        }
+    }
+}
+
+/// The badge, which counts the requests for its permission.
+final class BadgeLog: BadgeSetter, Sendable {
+    private let asked = Mutex(0)
+
+    var requests: Int {
+        asked.withLock { $0 }
+    }
+
+    func set(_ count: Int) async {}
+
+    func requestAuthorization() async {
+        asked.withLock { $0 += 1 }
+    }
+}
+
+/// The LAN probe: it answers `reaches`, and records each listener it is asked about and how many requests hera had seen by
+/// then.
+final class ProbeLog: LocalNetworkProbing, Sendable {
+    let reaches: Bool
+    let fake: FakeGateway
+    private let log = Mutex<(asked: [HostPort], requestsSeen: [Int])>(([], []))
+
+    init(reaches: Bool, fake: FakeGateway) {
+        self.reaches = reaches
+        self.fake = fake
+    }
+
+    var asked: [HostPort] {
+        log.withLock { $0.asked }
+    }
+
+    var requestsSeen: [Int] {
+        log.withLock { $0.requestsSeen }
+    }
+
+    func probe(_ endpoint: HostPort) async -> Bool {
+        let seen = fake.requests.count
+        log.withLock {
+            $0.asked.append(endpoint)
+            $0.requestsSeen.append(seen)
+        }
+        return reaches
+    }
+}
+
+/// A `MemorySecretStore` whose next writes of `sig` fail, as a keychain does while the device locks.
+final class FlakySecrets: SecretStore, Sendable {
+    struct Refused: Error {}
+
+    private let secrets = MemorySecretStore()
+    private let failures = Mutex(0)
+
+    func failSigWrites(_ n: Int) {
+        failures.withLock { $0 = n }
+    }
+
+    func read(_ account: String) throws -> Data? {
+        try secrets.read(account)
+    }
+
+    func write(_ account: String, _ data: Data) throws {
+        let fail = account == "sig" && failures.withLock { failures in
+            guard failures > 0 else { return false }
+            failures -= 1
+            return true
+        }
+        if fail { throw Refused() }
+        try secrets.write(account, data)
+    }
+
+    func delete(_ account: String) throws {
+        try secrets.delete(account)
+    }
+}
