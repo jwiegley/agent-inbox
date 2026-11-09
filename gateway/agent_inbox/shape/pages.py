@@ -3,9 +3,10 @@
 
 A page is an entry of the scanner's pass result that neither the router nor the discussion store holds a row for
 (`readers.scanstate.Page`). `shape_page` makes it a `page:` item named by the first 32 hex of the scanner's key, which
-goes whole into `native.dedupe_key` beside the page's location. A question is a permission dialog the router could not
-verify, a menu it could not drive, or prose; the rest of what the scanner pages (a stall, an error, a stale steward
-STATUS) asks John nothing and is a notice. `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
+goes whole into `native.dedupe_key` beside the page's location and its kind, which withdrawal reads from `native.kind`
+(the coordinator's ruling on Task 26). A question is a permission dialog the router could not verify, a menu it could
+not drive, or prose; the rest of what the scanner pages (a stall, an error, a stale steward STATUS) asks John nothing
+and is a notice. `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
 `missed_menus` and `shape_missed_menu` the `menu:` items for a menu that stayed open unseen (row 19). `stale_steward`
 names the steward of a stale STATUS page, whose conductor session the engine looks up for it.
 
@@ -124,7 +125,8 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     and `local_scan`. `is_positron` says whether the item is Positron's (§13.13), so one whose session the catalog
     lacks is; a page that names no session at all, and is given none, is Positron's by its host alone (the
     coordinator's ruling on Tasks 23 and 25), so that the scanner's line about a host is shown unless the host is a
-    Positron-only one. For a stale steward page the engine gives the steward's own conductor session."""
+    Positron-only one. For a stale steward page the engine gives the steward's own conductor session. Whatever it is
+    shaped as, the item keeps the page's kind, `question`, `stall`, `steward` or `error`, in `native.kind`."""
     text, location = _served(page.detail), sanitize(page.where)
     recorded = page.session_id if SESSION_ID.fullmatch(page.session_id) else None
     dialog = _dialog(text)
@@ -141,7 +143,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     item["positron"] = (asker["host"] in positron_hosts if nameless
                         else is_positron(session, asker["host"], positron_hosts))
     item["since"] = ts(first_seen)
-    item["native"].update(dedupe_key=page.key, location=location)
+    item["native"].update(dedupe_key=page.key, location=location, kind=page.kind)
 
     if form == "permission":
         dialog_text, clipped = dialog

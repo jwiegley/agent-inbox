@@ -1,9 +1,10 @@
 """An answer's receipt (contracts C1.2, C3.1, C11.2; design §6.5): made, and given to the answer where the gateway keeps
 it, by the one set of helpers that every writer of a receipt uses, the holds (`holds.Holds`), the router executor
-(`executors.router`) and the engine's withdrawal (`withdrawal`, rules 1 and 4), so that the answers row and the item
-never take it in two ways. A receipt goes on the answer's row of `answers`, which the answer call's replay returns
-(C3.1), and on the `answer` of the item while the item still holds that answer, the one its device gave under its id
-(a form's next tab may hold a later one). Both writes belong in the caller's transaction."""
+(`executors.router`) and the engine's withdrawal (`withdrawal`: rule 1, and a steward question that rule 4 or its q-id
+asked again closes, each through `Withdrawal._close`), so that the answers row and the item never take it in two ways.
+A receipt goes on the answer's row of `answers`, which the answer call's replay returns (C3.1), and on the `answer` of
+the item while the item still holds that answer, the one its device gave under its id (a form's next tab may hold a
+later one). Both writes belong in the caller's transaction."""
 import copy
 import json
 import sqlite3

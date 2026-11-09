@@ -32,10 +32,9 @@ from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow, winner_of
-# The scanner's own line for a stall, which `shape_page` serves as a stall page's ask (`_page_kind`).
-from agent_inbox.readers.scanstate import _STALL_DETAIL, PassResult, host_clean, host_of, location_clean
+from agent_inbox.readers.scanstate import PassResult, host_of, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles
-from agent_inbox.receipts import holds_answer, line_receipt, record_receipt
+from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
@@ -55,9 +54,9 @@ _CONTINUED = ("superseded", "question_gone")  # the ways the router lets a quest
 _BROUGHT_BACK = ("done_for_now", "resolved_elsewhere")  # the chats that an agent's new message brings back (§7.3)
 _VIA = {"iphone": "iPhone", "watch": "Watch"}  # C1.5's words for a notification answer's source
 _DECIDER = {"john": "pane", "default": "steward-default", "worker": "worker", "other": "unknown"}  # by, from a label
-_STEWARD_PAGES = "steward"  # the scanner's `where` for a stale steward STATUS
 _STEWARD_CHECK = "steward_status"  # the `where` of a pass whose check of the stewards' STATUS failed whole
 _HHMMZ = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])Z")  # a Questions row's `since` (steward/CLAUDE.md section 11)
+_ITEM_CHANGED = ("item_changed", {})  # C11.2's refusal of an answer whose steward question closed with no decision
 
 
 class Withdrawal:
@@ -88,16 +87,26 @@ class Withdrawal:
 
     def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
                receipt: dict | None = None, **args: object) -> dict:
-        """`item` in `state` for the reason `code` (`lifecycle.close`), its answer's receipt replaced by `receipt` when
-        one is given and the item has an answer, written, and told to the listeners with `winner` when it left `open`,
-        `held` or `sending`."""
+        """`item` in `state` for the reason `code` (`lifecycle.close`), written, and told to the listeners with `winner`
+        when it left `open`, `held` or `sending`. `receipt`, when one is given, is the receipt of the item's answer,
+        given it by the shared helpers (`receipts`) in the item's own transaction: on the answer's row of `answers`, as
+        the answer call's replay returns it (C3.1), and on the item while the item holds that answer."""
         closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, **args)
-        if receipt is not None and closed["answer"] is not None:
-            closed["answer"]["receipt"] = receipt
-        written = self._store(closed, item, now)
+        answer = item["answer"]
+        with txn(self.ctx.db):
+            if receipt is not None and answer is not None:
+                record_receipt(self.ctx.db, answer["device_id"], answer["answer_id"], receipt)
+                closed = with_receipt(closed, answer["device_id"], answer["answer_id"], receipt)
+            written = self._store(closed, item, now)
         if item["state"] in _HEARD and state != item["state"]:
             self._tell(item["id"], winner)
         return written
+
+    def _refused_in_sending(self, item: dict, code: str, now: float, **args: object) -> dict | None:
+        """C11.2's receipt `refused` for `code`, filled from `args`, of the answer of a steward question that closes
+        while the answer is still being sent (the coordinator's ruling on Task 26); None for an item in any other
+        state, whose answer keeps its receipt, a hold that the listeners drop included."""
+        return None if item["state"] != "sending" else line_receipt("refused", code, now, self.ctx.cfg.tz, **args)
 
     # Rule 1 (§4.7, §4.8; C8.1, C8.2).
 
@@ -117,12 +126,8 @@ class Withdrawal:
                 outcome = self._row_outcome(item, row, snap, timed)
                 if outcome is not None:
                     state, code, winner, variant, args, receipt = outcome
-                    with txn(self.ctx.db):  # the answer's row of `answers` and its item together, then the listeners
-                        if receipt is not None:
-                            record_receipt(self.ctx.db, item["answer"]["device_id"], item["answer"]["answer_id"],
-                                           receipt)
-                        written.append(self._close(item, state, code, snap.now, winner, variant=variant,
-                                                   receipt=receipt, **args))
+                    written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
+                                               **args))
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         self._row_first_seen = timed
@@ -144,22 +149,23 @@ class Withdrawal:
         reply names the item's own answer, that answer takes the receipt of the same reading (C11.2), as it would from
         the executor, so the strip follows the row (§12.4 A step 7). The first sight of a timed status is kept in
         `timed` for the next tick. A reply that names no one the router knows is answered in the pane, as C11 reads an
-        unknown winner. An item never goes back: an uncertain one stays so while its row waits, since
+        unknown winner, and so is a row with no reply, whose listeners are told of no winner (F-7; the coordinator's
+        ruling on Task 26). An item never goes back: an uncertain one stays so while its row waits, since
         `awaiting_confirmation` begins only before any outcome."""
         winner = _router_winner(row, snap.now)
         if row.status == "resolved_elsewhere":
             code = ("superseded" if _newer_at(row, snap.router_rows) else
                     "session_ended" if _session_ended(row, snap) else "question_gone")
             return "resolved_elsewhere", code, winner, 0, {}, None
-        winner = winner or {"by": "unknown", "device_id": None, "via": None, "choice": _choice(row), "at": ts(snap.now)}
+        named = winner or {"by": "unknown", "device_id": None, "via": None, "choice": _choice(row), "at": ts(snap.now)}
         receipt = None
-        if winner["by"] == "discord":
+        if named["by"] == "discord":
             outcome = "answered_on_discord", "answered_on_discord", 0, {}
-        elif winner["by"] == "policy":
+        elif named["by"] == "policy":
             outcome = "policy", "policy", 0, {}
-        elif winner["by"] not in ("app", "ha"):
-            outcome = "resolved_elsewhere", "answered_in_pane", 0 if winner["choice"] is None else 1, {
-                "key": winner["choice"]}
+        elif named["by"] not in ("app", "ha"):
+            outcome = "resolved_elsewhere", "answered_in_pane", 0 if named["choice"] is None else 1, {
+                "key": named["choice"]}
         else:  # an answer of the app's: its state is one of C1.5's codes too
             first = None
             if row.status in _TIMED:
@@ -175,8 +181,8 @@ class Withdrawal:
             receipt_state, state = settled
             if state == "awaiting_confirmation" and snap.now - first >= AWAITING_CONFIRMATION_S:
                 receipt_state = state = "uncertain"
-            outcome = state, state, *(_answered(item, row, winner, snap.now) if state == "answered" else (0, {}))
-            if holds_answer(item, winner.get("device_id"), winner.get("answer_id")):  # the reply names its own answer
+            outcome = state, state, *(_answered(item, row, named, snap.now) if state == "answered" else (0, {}))
+            if holds_answer(item, named.get("device_id"), named.get("answer_id")):  # the reply names its own answer
                 receipt = line_receipt(receipt_state, None, snap.now, self.ctx.cfg.tz)
         state, code, variant, args = outcome
         if state == item["state"] or (state == "awaiting_confirmation" and item["state"] not in _UNSETTLED):
@@ -249,8 +255,10 @@ class Withdrawal:
     def _steward_evidence(self, snap: Snapshot) -> list[dict]:
         """Each open steward question that its steward's files close (`_steward_outcome`); a question already put back
         in its run as `not_applied` is the settle's to show (Task 35). A steward the snapshot lacks says nothing (the
-        ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused `closed`, `Already
-        decided: D-<n>` (C11.2)."""
+        ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused, on the item and on the
+        answer's row of `answers` (`_close`): `closed`, `Already decided: D-<n>`, by John's line for another letter,
+        and `item_changed`, `Not sent: item changed`, by a closed topic or its q-id asked again (C11.2; the
+        coordinator's ruling on Task 26)."""
         written = []
         for item in open_items(self.ctx.db):
             files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
@@ -260,10 +268,9 @@ class Withdrawal:
                 outcome = _steward_outcome(item, files, snap.now)
                 if outcome is None:
                     continue
-                state, code, winner, variant, args, decided = outcome
-                receipt = None if decided is None else line_receipt("refused", "closed", snap.now, self.ctx.cfg.tz,
-                                                                    decision=f"D-{decided.n}")
-                written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
+                state, code, winner, variant, args, (refused, refusal) = outcome
+                written.append(self._close(item, state, code, snap.now, winner, variant=variant,
+                                           receipt=self._refused_in_sending(item, refused, snap.now, **refusal),
                                            **args))
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
@@ -338,11 +345,12 @@ class Withdrawal:
 
     def _notices_clear(self, snap: Snapshot) -> list[dict]:
         """Each notice whose condition cleared, `cleared` with its own line: a stall page once `progress[where]` moves
-        past its `since` (`Progress resumed`); on a new pass, an error page that the pass no longer lists, its host
-        listed cleanly (`Running again`), and a stale steward page that the pass no longer lists, its check of the
-        stewards clean (`STATUS fresh again`). And a missed menu leaves as gone once another open item asks its
-        session's question (`asks`: a notice of the session's asks none), or once a current listing of its host shows
-        the session out of its menu, or not at all (`_menu_left`)."""
+        past its `since` (`Progress resumed`); on a new pass, an error page that the pass no longer lists, its location
+        read cleanly, its host's listing with it, so that a session that fails again with another text keeps its page
+        (`Running again`; the coordinator's ruling on Task 26), and a stale steward page that the pass no longer lists,
+        its check of the stewards clean (`STATUS fresh again`). And a missed menu leaves as gone once another open item
+        asks its session's question (`asks`: a notice of the session's asks none), or once a current listing of its
+        host shows the session out of its menu, or not at all (`_menu_left`)."""
         state = snap.state
         p = None if state is None else state.pass_result
         new = snap.state_changed and p is not None
@@ -363,7 +371,8 @@ class Withdrawal:
                 if kind == "stall":
                     moved = progress.get(item["native"]["location"])
                     variant = 0 if moved is not None and moved > parse_ts(item["since"]) else None
-                elif kind == "error" and new and item["id"] not in listed and host_clean(p, item["asker"]["host"]):
+                elif (kind == "error" and new and item["id"] not in listed
+                      and location_clean(served, item["native"]["location"])):
                     variant = 1
                 elif (kind == "steward" and new and item["id"] not in listed
                       and location_clean(served, item["native"]["location"])
@@ -452,12 +461,13 @@ def _router_winner(row: RouterRow, now: float) -> dict | None:
 def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[int, dict]:
     """The variant and the arguments of C1.5's `answered` for an answer of the app's that the router recorded: from a
     notification, the option and the iPhone or the Watch; else the option and the seconds from the tap to now, the
-    answer's `given_at` when the item holds that answer, else from the row's `created`."""
+    answer's `given_at` when the item holds that answer, the one its device gave under its id (`holds_answer`), else
+    from the row's `created`."""
     answer = item["answer"] or {}
     key = _choice(row) or answer.get("choice")
     if winner["by"] == "ha":
         return 1, {"key": key, "via": _VIA.get(winner["via"], winner["via"])}
-    ours = answer.get("answer_id") == winner.get("answer_id") and answer.get("given_at")
+    ours = holds_answer(item, winner.get("device_id"), winner.get("answer_id")) and answer.get("given_at")
     given = parse_ts(answer["given_at"]) if ours else row.created
     return 0, {"key": key, "secs": max(0, round(now - given))}
 
@@ -524,15 +534,9 @@ def _refused_at(item: dict) -> float:
 
 
 def _page_kind(item: dict) -> str:
-    """What the scanner paged for a `page:` item, read back from what `shape_page` made of it: `question` for a
-    question (a permission dialog, a menu, prose, or one with no session to name, which still needs the pane);
-    `steward` for a stale steward STATUS, which the scanner pages at `steward`; `stall` for a stall, whose ask is the
-    scanner's own line for one; else `error`."""
-    if item["kind"] != "notice" or item["marks"]["needs_pane"] is not None:
-        return "question"
-    if item["native"]["location"] == _STEWARD_PAGES:
-        return "steward"
-    return "stall" if item["ask"] == _STALL_DETAIL else "error"
+    """What the scanner paged for a `page:` item, `question`, `stall`, `steward` or `error`, as `shape_page` keeps it
+    in `native.kind`, whatever the item was shaped as (the coordinator's ruling on Task 26)."""
+    return item["native"]["kind"]
 
 
 def _read_due(chat_id: str, last: float, now: float) -> bool:
@@ -612,9 +616,10 @@ def _decision_winner(line: Decision) -> dict:
 
 
 def _steward_outcome(item: dict, files: StewardFiles, now: float
-                     ) -> tuple[str, str, dict | None, int, dict, Decision | None] | None:
+                     ) -> tuple[str, str, dict | None, int, dict, tuple[str, dict]] | None:
     """What a steward's files make of its open question at `now`: (state, C1.5 code, winner, variant, the reason's
-    arguments, the decision that refuses an answer in `sending`, or None), or None for nothing.
+    arguments, and the C11.2 code and arguments of the receipt that refuses the question's answer if it is still
+    being sent), or None for nothing.
 
     A question whose q-id a new topic has used again (`asked_again`) is gone, whatever rung the new question has
     reached, since an answer to the old one would be typed with the q-id and applied to the new. Else a DECISIONS.md
@@ -626,7 +631,7 @@ def _steward_outcome(item: dict, files: StewardFiles, now: float
     it, but in `sending`; a ledger that could not be read closes nothing (Task 16)."""
     row = _question_row(files, item["native"]["q_id"])
     if asked_again(item, row, files, now):
-        return "resolved_elsewhere", "question_gone", None, 0, {}, None
+        return "resolved_elsewhere", "question_gone", None, 0, {}, _ITEM_CHANGED
     line = _decision(item, files, row)
     sending = item["state"] == "sending"
     if line is not None:
@@ -642,9 +647,9 @@ def _steward_outcome(item: dict, files: StewardFiles, now: float
         else:
             outcome = "resolved_elsewhere", "resolved_in_session", 0, {}
         state, code, variant, args = outcome
-        return state, code, _decision_winner(line), variant, args, line if sending else None
+        return state, code, _decision_winner(line), variant, args, ("closed", {"decision": f"D-{line.n}"})
     if files.state.closed or (files.ledger is not None and row is None and not sending):
-        return "resolved_elsewhere", "question_gone", None, 0, {}, None
+        return "resolved_elsewhere", "question_gone", None, 0, {}, _ITEM_CHANGED
     return None
 
 

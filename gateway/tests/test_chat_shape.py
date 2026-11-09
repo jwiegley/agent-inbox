@@ -235,9 +235,10 @@ def test_the_item_whole():
     assert item["time_sensitive"] == {"value": False, "how": None}
     assert item["escapes"] == {"reply": None, "chat": {"enabled": True, "via": "discussion", "reason": None},
                                "more": None, "drop": None}  # `escapes.chat` is the only escape
+    # Amended for the coordinator's ruling on Task 26 (in 30c): native's `kind`, a page's kind.
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None, "tool_use_id": None,
                               "steward": None, "q_id": None, "discussion_ids": [D.id], "request_id": "r1",
-                              "dedupe_key": None, "location": "local/ingest-worker-3"}
+                              "dedupe_key": None, "location": "local/ingest-worker-3", "kind": None}
     assert item["chat"] == {"session_id": SESSION, "route": "discussion", "binding": D.id, "turn": "john", "parked": False,
                             "live_line": None, "quick_replies": ["Yes", "No"], "last_agent_at": ts(NOW - 2990)}
     assert item["marks"] == {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False,

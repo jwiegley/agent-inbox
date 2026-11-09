@@ -120,9 +120,10 @@ def test_blank_item_fills_in_what_c11_and_c12_say():
                              "conductor": None, "steward": None, "topic": None}
     assert item["blocking"] == {"value": False, "how": None, "blocks": None}
     assert item["time_sensitive"] == {"value": False, "how": None}
+    # Amended for the coordinator's ruling on Task 26 (in 30c): `kind`, a page's, is a key of every item's native.
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None, "tool_use_id": None,
                               "steward": None, "q_id": None, "discussion_ids": [], "request_id": None,
-                              "dedupe_key": None, "location": None}
+                              "dedupe_key": None, "location": None, "kind": None}
     for key in ("since", "ask", "context", "context_format", "deadline", "default", "command", "fingerprint", "form",
                 "chat", "stream", "reason", "answer", "notice_action", "notified"):
         assert item[key] is None, key  # what the source does not know stays null

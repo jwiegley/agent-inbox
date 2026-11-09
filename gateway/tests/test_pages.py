@@ -114,9 +114,10 @@ def test_a_stall_notice_whole():
     assert (item["deadline"], item["default"], item["form"], item["chat"], item["notice_action"]) == (
         None, None, None, None, None)
     assert item["risk"] == {"level": "routine", "rule": None, "context_word": None}
+    # Amended for the coordinator's ruling on Task 26 (in 30c): native's `kind`, a page's kind.
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None, "tool_use_id": None,
                               "steward": None, "q_id": None, "discussion_ids": [], "request_id": None,
-                              "dedupe_key": p.key, "location": "local/ares-pipeline"}
+                              "dedupe_key": p.key, "location": "local/ares-pipeline", "kind": "stall"}
 
 
 @pytest.mark.parametrize("p", PASS.pages, ids=[f"{p.kind}:{p.where}" for p in PASS.pages])
@@ -515,9 +516,10 @@ def test_a_gateway_notice_whole():
     assert n["time_sensitive"] == {"value": True, "how": "health"}
     assert n["risk"] == {"level": "routine", "rule": None, "context_word": None}
     assert (n["deadline"], n["default"], n["notice_action"], n["answer"], n["reason"]) == (None, None, None, None, None)
+    # Amended for the coordinator's ruling on Task 26 (in 30c): native's `kind`, a page's kind.
     assert n["native"] == {"router_id": None, "router_status": None, "question_index": None, "tool_use_id": None,
                            "steward": None, "q_id": None, "discussion_ids": [], "request_id": None,
-                           "dedupe_key": None, "location": None}
+                           "dedupe_key": None, "location": None, "kind": None}
 
 
 @pytest.mark.parametrize("check", HEALTH)
@@ -597,9 +599,10 @@ def test_a_missed_menu_whole():
     assert (item["deadline"], item["default"], item["notice_action"], item["answer"], item["reason"]) == (
         None, None, None, None, None)
     # The scanner never read it, so no location of its was recorded.
+    # Amended for the coordinator's ruling on Task 26 (in 30c): native's `kind`, a page's kind.
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None, "tool_use_id": None,
                               "steward": None, "q_id": None, "discussion_ids": [], "request_id": None,
-                              "dedupe_key": None, "location": None}
+                              "dedupe_key": None, "location": None, "kind": None}
 
 
 def test_a_missed_menus_ask_counts_the_minutes_it_is_given():
@@ -786,3 +789,20 @@ def test_the_steward_a_stale_status_page_names():
     for p in (page("stall"), page("error"), dataclasses.replace(page("stall"), detail=STALE_STEWARD),
               dataclasses.replace(page("steward"), detail="conductor-Nix_steward STATUS unchanged since x")):
         assert pages.stale_steward(p) is None
+
+
+# The coordinator's ruling on Task 26 (applied in Task 30c): a page's kind travels in its item's native, where
+# withdrawal reads it, and no served text or private line of the scanner's stands in its place.
+
+@pytest.mark.parametrize("p", PASS.pages, ids=[f"{p.kind}:{p.where}" for p in PASS.pages])
+def test_every_page_item_keeps_the_scanners_kind_of_its_page(p):
+    assert shaped(p)["native"]["kind"] == p.kind
+
+
+def test_a_page_keeps_its_kind_whatever_it_is_shaped_as():
+    nameless = dataclasses.replace(PROSE, session_id="")  # a question no session can be named for: a notice
+    for p, session, shown in ((PROSE, IDLE, "chat"), (PROSE, MENU_OPEN, "poll"), (nameless, None, "notice"),
+                              (page("stall"), IDLE, "notice"), (page("error"), None, "notice")):
+        item = shaped(p, session=session)
+        assert (item["kind"], item["native"]["kind"]) == (shown, p.kind)
+    assert shape_pipe("scanner-silent", 1, "x", T0, "hera")["native"]["kind"] is None  # no page, no kind

@@ -103,9 +103,10 @@ def test_the_item_whole(tmp_path):
     assert item["escapes"] == {"reply": {"enabled": True, "via": "steward-condition", "reason": None}, "chat": OPEN,
                                "more": OPEN, "drop": OPEN}
     # Without a page the item is still placed at its steward's own session (§4.3 row 11).
+    # Amended for the coordinator's ruling on Task 26 (in 30c): native's `kind`, a page's kind.
     assert item["native"] == {"router_id": None, "router_status": None, "question_index": None, "tool_use_id": None,
                               "steward": "nix-steward", "q_id": "nix-4", "discussion_ids": [], "request_id": None,
-                              "dedupe_key": None, "location": "local/conductor-nix-steward"}
+                              "dedupe_key": None, "location": "local/conductor-nix-steward", "kind": None}
     # No detail: the context is the row's summary, as plain text.
     assert (item["ask"], item["context"], item["context_format"]) == (
         "pin nixpkgs to 24.11", "pin nixpkgs to 24.11", "plain")

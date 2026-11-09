@@ -444,12 +444,14 @@ class Engine(Withdrawal):
         brought the line keys the item while no newer one shows. While the steward's ledger cannot be read, the item
         keeps what its ledger said of it, its risk, deadline, default and blocking (`_LEDGER_SAYS`). A row that asks
         the q-id again in a new topic (`withdrawal.asked_again`) is a new question under the old id: the old one, still
-        open, is closed as gone first, and the new one registers in its place (the ruling carried to Task 26)."""
+        open, is closed as gone first, an answer still being sent to it refused `item_changed` (the coordinator's ruling
+        on Task 26), and the new one registers in its place (the ruling carried to Task 26)."""
         item_id = f"stq:{files.name}:{q_id}"
         stored = before = get_item(self.ctx.db, item_id)
         if stored is not None and asked_again(stored, row, files, snap.now):
             if is_open(stored):
-                before = self._close(stored, "resolved_elsewhere", "question_gone", snap.now, None)
+                before = self._close(stored, "resolved_elsewhere", "question_gone", snap.now, None,
+                                     receipt=self._refused_in_sending(stored, "item_changed", snap.now))
             stored = None
         page, line = paged if paged is not None else (None, None)
         shown_line, shown_detail = _shown_line(stored, q_id)

@@ -26,8 +26,9 @@ CLOSED_STATES = frozenset({"answered", "resolved_elsewhere", "answered_on_discor
 def blank_item(item_id: str, kind: str, source: str, host: str = "hera") -> dict:
     """A new item with every key of C1.1, in its order. Each sub-object of C1.2 that an item always has carries its
     own keys too; the ones it may lack (`default`, `command`, `form`, `chat`, `answer`, `reason`, `notified`) are
-    null. A shaper sets what its source knows, `since` among it (C1.1 never leaves it null); the store sets `seq`
-    and `rev` and fills `display_digest` and `tag`."""
+    null. Native ends with `kind`, a page's kind as the scanner paged it, which C1.2's table gains (the coordinator's
+    ruling on Task 26). A shaper sets what its source knows, `since` among it (C1.1 never leaves it null); the store
+    sets `seq` and `rev` and fills `display_digest` and `tag`."""
     return {
         "id": item_id, "seq": 0, "rev": 0, "kind": kind, "source": source, "shape": "derived",
         "positron": False, "withheld": False,
@@ -42,7 +43,7 @@ def blank_item(item_id: str, kind: str, source: str, host: str = "hera") -> dict
         "command": None, "fingerprint": None, "display_digest": "",
         "native": {"router_id": None, "router_status": None, "question_index": None, "tool_use_id": None,
                    "steward": None, "q_id": None, "discussion_ids": [], "request_id": None,
-                   "dedupe_key": None, "location": None},
+                   "dedupe_key": None, "location": None, "kind": None},
         "form": None, "chat": None, "state": "open", "stream": None, "reason": None, "answer": None,
         "marks": {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False, "returned": False},
         "notice_action": None, "tag": "", "notified": None,
