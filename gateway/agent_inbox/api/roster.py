@@ -16,6 +16,7 @@ from agent_inbox import ids
 from agent_inbox.api.app import DEVICE, KEYID, json_body, json_response, request_sig
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.context import Context
+from agent_inbox.logrule import log_event
 from agent_inbox.pairing import approve_device, begin_pairing, revoke_device
 from agent_inbox.vocab import GatewayError
 
@@ -67,11 +68,14 @@ def _refusal_recorded(ctx: Context, request: web.Request, op: str, **named: obje
     the ids `named` and the request's signature. A request that no enrolled device signed, a new device's pairing under
     its `pair:` key, is left unrecorded: that key vouches for no one, so its refusal is one before authentication, as
     the middleware's are, and recording it would let any host that reaches the listeners grow the audit, and every
-    device's sync, at will."""
+    device's sync, at will. It is logged once instead, as `pair.refused` with its code and nothing else, no address,
+    key or PIN (the coordinator's ruling on Task 15c)."""
     try:
         yield
     except GatewayError as err:
-        if request[DEVICE] is not None:
+        if request[DEVICE] is None:
+            log_event("pair.refused", code=err.code)
+        else:
             now = ctx.clock.now()
             append_audit(ctx.db, audit_body(op, now, request_sig=request_sig(request), verdict="refused",
                                             code=err.code, **named), now)

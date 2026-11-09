@@ -486,6 +486,30 @@ def test_a_handlers_refusal_is_recorded_when_an_enrolled_device_signed_the_call_
             assert count_records(store) == written
     run(go())
 
+def test_a_refused_pairing_that_no_enrolled_device_signed_is_logged_once_and_never_recorded(tmp_path, store, caplog):
+    # The coordinator's ruling on Task 15c: a pair: key vouches for no one, so its refusal writes no audit record (each
+    # would live a year in a chain every device syncs); it is logged once, as pair.refused with its code alone.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path, store)
+    first = enrol(ctx)
+    unissued, key = "AAAAAAAAAAAAAAAAAAAAAA", b64url(point_of(7))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            written = count_records(store)
+            r, _ = await post_signed(c, "/v1/pair", pair_body(unissued, 7, 8), "pair:" + key, 7)
+            assert await refused(r) == (401, "pair_code_invalid") and count_records(store) == written
+            events = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+            assert [{name: value for name, value in event.items() if name != "at"} for event in events] == [
+                {"event": "pair.refused", "code": "pair_code_invalid"}]
+            assert key not in caplog.text and PIN not in caplog.text and unissued not in caplog.text
+            caplog.clear()
+            # A rekey's refusal, which its enrolled device signed, is recorded in the audit and not logged.
+            r, _ = await post_signed(c, "/v1/pair", pair_body(unissued, 1, 6, name="iPhone", rekey=first),
+                                     first + ".sig", 1)
+            assert await refused(r) == (401, "pair_code_invalid") and count_records(store) == written + 1
+            assert [record for record in caplog.records if record.name == "agent_inbox"] == []
+    run(go())
+
 def test_a_body_is_a_json_object_of_integers_in_utf_8(tmp_path, store):
     ctx = make_ctx(tmp_path, store)
     d = enrol(ctx)
