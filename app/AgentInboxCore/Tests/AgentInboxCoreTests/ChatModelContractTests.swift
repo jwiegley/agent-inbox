@@ -1,0 +1,884 @@
+import Foundation
+import Synchronization
+import Testing
+import AgentInboxCore
+import AgentInboxFixtures
+
+/// What `ChatModelTests` leaves open about a chat (§7.2 to §7.8, §9.5, §13.13, C1.6, C2.2, C3.1, C3.4, C11.1, C11.7): every
+/// divider and muted line, the order and the folding, an undone message, where reading resumes, the bottom and the chips, a
+/// chat that takes no text, a newer snapshot, the message body and the hold, the device's refusals, confirmations, hera's
+/// refusals, Undo, hera's copy of John's message, one message per tap, offline and lost sends, a Positron chat's text held in
+/// memory only and fetched again, Send again, Done for now and Mark read, the pinned answer bars, the draft, and the lines.
+///
+/// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
+@MainActor @Suite struct ChatModelContractTests {
+    let clock = TestClock()
+    let zone = TimeZone(identifier: "America/Los_Angeles")!
+    let chatId = "chat:48d63b54-1793914207"
+    let pageId = "page:fedcba9876543210fedcba9876543210"
+
+    /// What the flow reads at every write, changed between writes.
+    @MainActor final class Knobs {
+        var holdMs = 3000
+        var connection: ConnectionState
+        init(_ connection: ConnectionState) { self.connection = connection }
+    }
+
+    /// How many of a test's tasks have finished.
+    @MainActor final class Finished {
+        var count = 0
+    }
+
+    /// A chat model and what it was built from.
+    struct Chat {
+        let model: ChatModel
+        let store: InboxStore
+        let outbox: Outbox
+        let flow: AnswerFlow
+        let knobs: Knobs
+    }
+
+    // MARK: Helpers
+
+    var messagesPath: String { "/v1/chats/\(chatId)/messages" }
+
+    func item(_ id: String, _ change: (inout Item) -> Void = { _ in }) -> Item {
+        var item = Fixtures.streamBasicItems().first { $0.id == id }!
+        change(&item)
+        return item
+    }
+
+    /// A chat model for `chat` over `t`, its store holding `messages`, loaded unless `load` is false.
+    func open(
+        _ chat: Item, _ t: any HTTPTransport, messages: [ChatMessage] = [], store: InboxStore? = nil, knobs: Knobs? = nil,
+        load: Bool = true
+    ) async throws -> Chat {
+        let clock = self.clock, knobs = knobs ?? Knobs(.live(lastHeard: clock.now))
+        let store = try store ?? InboxStore.inMemory(), outbox = Outbox(store: store)
+        try store.apply(SyncBatch(items: [], messages: messages, holds: [], roster: nil, next: 0, counts: nil, health: nil, audit: nil))
+        let client = GatewayClient(transport: t, identity: TestIdentity(), journal: store, now: { clock.now })
+        let flow = AnswerFlow(
+            client: client, outbox: outbox, holdMs: { knobs.holdMs }, connection: { knobs.connection }, now: { clock.now },
+            timeZone: zone)
+        let model = ChatModel(chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: { clock.now }, timeZone: zone)
+        if load { await model.load() }
+        return Chat(model: model, store: store, outbox: outbox, flow: flow, knobs: knobs)
+    }
+
+    /// `2026-11-07T22:{minute}:00.000Z`, which is 14:{minute} in Los Angeles.
+    func time(_ minute: Int) -> String { String(format: "2026-11-07T22:%02d:00.000Z", minute) }
+
+    func message(
+        _ id: String, seq: Int, at: String = "2026-11-07T22:02:00.000Z", from: MessageFrom = .agent, via: String? = nil,
+        text: String? = "text", divider: String? = nil, delivery: Delivery? = nil, withheld: Bool = false, rev: Int = 1
+    ) -> ChatMessage {
+        ChatMessage(
+            chatId: chatId, messageId: id, seq: seq, rev: rev, from: from, via: via, deviceId: nil, at: WireTime(string: at)!,
+            text: text, format: from == .agent ? .markdown : .plain, ask: nil, binding: nil, divider: divider,
+            afterOtherInput: false, delivery: delivery, withheld: withheld)
+    }
+
+    func delivery(_ state: DeliveryState, resend: Bool = false) -> Delivery {
+        Delivery(state: state, wait: nil, line: nil, holdId: nil, dueAt: nil, savedAt: nil, sentAt: nil, repliedAt: nil, resend: resend)
+    }
+
+    /// `message` as the store keeps a Positron chat's: withheld, without its text and its ask (C1.6).
+    func withheld(_ message: ChatMessage) -> ChatMessage {
+        var copy = message
+        copy.text = nil
+        copy.ask = nil
+        copy.withheld = true
+        return copy
+    }
+
+    /// `n` lines: `1` to `n`, joined by LF.
+    func lines(_ n: Int) -> String { (1...n).map(String.init).joined(separator: "\n") }
+
+    func json(_ value: some Encodable) -> String { String(decoding: try! WireCoding.encoder.encode(value), as: UTF8.self) }
+
+    /// `GET /v1/chats/{id}/messages`'s answer: `messages`, which hera serves newest first.
+    func page(_ messages: [ChatMessage]) -> String {
+        json(MessagesPage(messages: messages.sorted { $0.seq > $1.seq }.map { Lossy(value: $0) }, more: false))
+    }
+
+    func accepted(_ hold: String, op: String = "message", due: String = "2026-11-07T22:20:08.000Z") -> String {
+        #"{"hold_id": "\#(hold)", "due_at": "\#(due)", "op": "\#(op)", "target": "\#(chatId)", "answer_id": null, "message_id": null, "replayed": false}"#
+    }
+
+    func refusal(_ code: String, _ reason: String, args: String = "{}") -> String {
+        #"{"error": {"code": "\#(code)", "reason": "\#(reason)", "args": \#(args), "retry_after_s": null}}"#
+    }
+
+    func body(_ r: HTTPRequest) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body) as? [String: Any]) ?? [:] }
+
+    func posts(_ t: ScriptedTransport) -> [HTTPRequest] { t.sent.map(\.request).filter { $0.method == "POST" } }
+
+    func gets(_ t: ScriptedTransport) -> [String] { t.sent.map(\.request).filter { $0.method == "GET" }.map(\.path) }
+
+    /// Waits up to 2 s for `condition`, which a fetch in the background makes true.
+    func eventually(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func folds(_ messages: [ChatMessage]) -> [Bool?] {
+        ChatModel.entries(from: messages, timeZone: zone).map { entry -> Bool? in
+            if case .message(_, let folded) = entry { folded } else { nil }
+        }
+    }
+
+    // MARK: Entries (§7.2, §7.5, §7.7; C2.2)
+
+    @Test func eachDividerShowsItsLineAtItsTime() {
+        let at = time(40)
+        let entries = ChatModel.entries(from: [
+            message("m-1", seq: 1, at: at, text: nil, divider: "restarted"),
+            message("m-2", seq: 2, at: at, text: nil, divider: "binding-lost"),
+            message("m-3", seq: 3, at: at, text: nil, divider: "fresh-context"),
+            message("m-4", seq: 4, at: at, text: nil, divider: "a-break-this-build-does-not-know"),
+        ], timeZone: zone)
+        #expect(entries == [
+            .divider(id: "m-1", text: "Session restarted 14:40: new conversation"),
+            .divider(id: "m-2", text: "Session restarted 14:40: new conversation"),
+            .divider(id: "m-3", text: "Fresh context 14:40"),
+            .divider(id: "m-4", text: "Session restarted 14:40: new conversation"),
+        ])
+        let utc = ChatModel.entries(from: [message("m-1", seq: 1, at: at, text: nil, divider: "fresh-context")], timeZone: .gmt)
+        #expect(utc == [.divider(id: "m-1", text: "Fresh context 22:40")])
+    }
+
+    @Test func inputFromOutsideTheChatIsMutedAndKeptVerbatim() throws {
+        let typed = "**not bold** `x`\u{2028}[a](b) e\u{301}"
+        let entries = ChatModel.entries(from: [
+            message("m-1", seq: 1, from: .other, via: "pane", text: typed),
+            message("m-2", seq: 2, from: .other, via: "pane", text: nil, withheld: true),
+            message("m-3", seq: 3, from: .other, via: "session", text: "hello"),
+            message("m-4", seq: 4, from: .other, via: nil, text: "hello"),
+        ], timeZone: zone)
+        #expect(entries == [
+            .muted(id: "m-1", text: "You, in the pane: " + typed),
+            .muted(id: "m-2", text: "You, in the pane"),
+            .muted(id: "m-3", text: "Another session sent a message"),
+            .muted(id: "m-4", text: "Another session sent a message"),
+        ])
+        guard case .muted(_, let text) = try #require(entries.first) else { Issue.record("not muted"); return }
+        #expect(Array(text.unicodeScalars) == Array(("You, in the pane: " + typed).unicodeScalars))
+    }
+
+    @Test func entriesRunByTheTimeEachWasMadeThenBySeq() {
+        let entries = ChatModel.entries(from: [
+            message("m-30", seq: 30, at: time(3)),
+            message("m-50", seq: 50, at: time(1)),
+            message("m-12", seq: 12, at: time(2)),
+            message("m-11", seq: 11, at: time(2)),
+        ], timeZone: zone)
+        // m-50 was changed since it was made, so its seq is the highest: it still comes first, by its `at`.
+        #expect(entries.map(\.id) == ["m-50", "m-11", "m-12", "m-30"])
+    }
+
+    @Test func onlyAnOlderAgentMessageOfMoreThanTwelveLinesFolds() {
+        #expect(folds([
+            message("m-1", seq: 1, at: time(1), text: lines(13)),
+            message("m-2", seq: 2, at: time(2), text: lines(12)),
+            message("m-3", seq: 3, at: time(3), text: lines(40)),
+        ]) == [true, false, false])
+        // John's messages never fold, and a newer one of his leaves the agent's newest open.
+        #expect(folds([
+            message("m-1", seq: 1, at: time(1), text: lines(13)),
+            message("j-2", seq: 2, at: time(2), from: .john, via: "app", text: lines(20), delivery: delivery(.sent)),
+        ]) == [false, false])
+        // A divider is no agent message, so the agent's newest is the message before it.
+        #expect(folds([
+            message("m-1", seq: 1, at: time(1), text: lines(13)),
+            message("m-2", seq: 2, at: time(2), text: lines(13)),
+            message("m-3", seq: 3, at: time(3), text: nil, divider: "restarted"),
+        ]) == [true, false, nil])
+        // A message from a sender this build does not know is shown as it came, never folded.
+        #expect(folds([
+            message("x-1", seq: 1, at: time(1), from: "system", text: lines(30)),
+            message("m-2", seq: 2, at: time(2), text: lines(2)),
+        ]) == [false, false])
+    }
+
+    @Test func anUndoneMessageIsNotListed() {
+        let entries = ChatModel.entries(from: [
+            message("m-1", seq: 1, at: time(1)),
+            message("j-2", seq: 2, at: time(2), from: .john, via: "app", delivery: delivery(.cancelled)),
+            message("j-3", seq: 3, at: time(3), from: .john, via: "app", delivery: delivery(.inHold)),
+            message("j-4", seq: 4, at: time(4), from: .john, via: "app", delivery: delivery(.heldUnsent, resend: true)),
+        ], timeZone: zone)
+        #expect(entries.map(\.id) == ["m-1", "j-3", "j-4"])
+    }
+
+    // MARK: Where reading resumes
+
+    @Test func theChatOpensAtTheFirstAgentMessageNotSeen() async throws {
+        let stored = [
+            message("m-996", seq: 996, at: time(2)),
+            message("j-998", seq: 998, at: time(20), from: .john, via: "app", delivery: delivery(.sent)),
+            message("m-999", seq: 999, at: time(21), text: nil, divider: "restarted"),
+            message("m-1000", seq: 1000, at: time(29)),
+        ]
+        let c = try await open(item(chatId), ScriptedTransport(), messages: stored)
+        #expect(c.model.firstUnreadID == "m-996")
+        try c.store.setLastReadSeq(996, chatId: chatId)
+        await c.model.load()
+        // John's message and the divider are passed over.
+        #expect(c.model.firstUnreadID == "m-1000")
+        try c.model.markSeen()
+        #expect(try c.store.lastReadSeq(chatId: chatId) == 1000)
+        // Where the chat opened stands until the next load.
+        #expect(c.model.firstUnreadID == "m-1000")
+        await c.model.load()
+        #expect(c.model.firstUnreadID == nil)
+    }
+
+    @Test func markSeenNeverLowersTheMark() async throws {
+        let c = try await open(item(chatId), ScriptedTransport(), messages: [message("m-1000", seq: 1000)])
+        try c.store.setLastReadSeq(5000, chatId: chatId)
+        try c.model.markSeen()
+        #expect(try c.store.lastReadSeq(chatId: chatId) == 5000)
+        let empty = try await open(item(pageId), ScriptedTransport())
+        try empty.model.markSeen()
+        #expect(try empty.store.lastReadSeq(chatId: pageId) == nil)
+    }
+
+    // MARK: The bottom, the chips and the live line (§7.2)
+
+    @Test func theBottomFollowsTheComposer() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(item(chatId), t)
+        #expect(c.model.bottom == .doneForNow)
+        c.model.draft = "x"
+        #expect(c.model.bottom == .send)
+        c.model.draft = ""
+        #expect(c.model.bottom == .doneForNow)
+        c.model.draft = "Yes, migrate it."
+        await c.model.send()
+        #expect(c.model.bottom == .next)
+        c.model.draft = "a"
+        #expect(c.model.bottom == .send)
+        c.model.draft = ""
+        #expect(c.model.bottom == .doneForNow)
+    }
+
+    @Test func aChatThatTakesNoTextNeedsThePane() async throws {
+        let t = ScriptedTransport()
+        let cases: [(Item, String)] = [
+            (item(pageId), "Answer in the pane"),
+            (item(pageId) { $0.marks.needsPane = nil }, "Answer in the pane."),
+            (item(chatId) { $0.marks.needsPane = "Answer in the pane: the binding was lost" },
+             "Answer in the pane: the binding was lost"),
+            (item(chatId) { $0.chat?.route = "telepathy"; $0.marks.needsPane = "a mark" }, "Answer in the pane."),
+            (item(chatId) { $0.chat = nil }, "Answer in the pane."),
+        ]
+        for (chat, line) in cases {
+            let c = try await open(chat, t)
+            #expect(c.model.bottom == .needsPane(line), "\(line)")
+            #expect(c.model.quickReplies.isEmpty)
+            c.model.draft = "hello"
+            #expect(c.model.bottom == .needsPane(line))
+            await c.model.send()
+            await c.model.sendQuickReply("Yes")
+            #expect(c.model.line == "Answer in the pane." && c.model.draft == "hello")
+        }
+        #expect(t.sent.isEmpty)
+    }
+
+    @Test func chipsWhileTheComposerIsEmptyAndTheLiveLineWhileTheAgentWorks() async throws {
+        let working = item(chatId) { $0.chat?.turn = .agent; $0.chat?.liveLine = "Working · running tests · 6m" }
+        let c = try await open(working, ScriptedTransport())
+        #expect(c.model.liveLine == "Working · running tests · 6m" && c.model.quickReplies == ["Yes", "No"])
+        c.model.draft = " "
+        #expect(c.model.quickReplies.isEmpty)
+        let johns = try await open(item(chatId) { $0.chat?.liveLine = "idle" }, ScriptedTransport())
+        #expect(johns.model.liveLine == nil)
+    }
+
+    @Test func aPersonalChatFollowsItsNewerStoredSnapshot() async throws {
+        let c = try await open(item(chatId), ScriptedTransport())
+        #expect(c.model.liveLine == nil && c.model.quickReplies == ["Yes", "No"])
+        try c.store.upsert(items: [item(chatId) { $0.rev = 2; $0.chat?.turn = .agent; $0.chat?.liveLine = "Working · 1m" }])
+        await c.model.load()
+        #expect(c.model.liveLine == "Working · 1m")
+        try c.store.upsert(items: [item(chatId) {
+            $0.rev = 3; $0.chat?.turn = .agent; $0.chat?.liveLine = "Working · 2m"; $0.chat?.quickReplies = []
+        }])
+        c.model.messagesChanged([])
+        #expect(c.model.liveLine == "Working · 2m" && c.model.quickReplies.isEmpty)
+        // An older snapshot is not taken.
+        try c.store.upsert(items: [item(chatId) { $0.rev = 1 }])
+        c.model.messagesChanged([])
+        #expect(c.model.liveLine == "Working · 2m")
+    }
+
+    // MARK: Sending (§7.4, C3.4)
+
+    @Test func aSendCarriesTheMessageBodyAndShowsItsHold() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        let c = try await open(item(chatId), t)
+        c.knobs.holdMs = 6000
+        let text = "Append *speed* most,\u{2028}size `least`. e\u{301}"
+        c.model.draft = text
+        #expect(try c.store.draft(chatId: chatId) == text)
+        await c.model.send()
+        let sent = try #require(posts(t).first)
+        #expect(posts(t).count == 1 && sent.path == messagesPath)
+        let b = body(sent)
+        #expect(Set(b.keys) == ["message_id", "text", "as_command", "confirm", "hold_ms"])
+        let id = try #require(b["message_id"] as? String)
+        #expect(Ids.isUUID(id) && b["as_command"] as? Bool == false && b["confirm"] is NSNull && b["hold_ms"] as? Int == 6000)
+        #expect((b["text"] as? String).map { Array($0.unicodeScalars) } == Array(text.unicodeScalars))
+        guard case .message(let echo, let folded)? = c.model.entries.last else { Issue.record("no echo"); return }
+        #expect(c.model.entries.count == 1 && echo.messageId == id && echo.from == .john && echo.via == "app" && !folded)
+        #expect(echo.text.map { Array($0.unicodeScalars) } == Array(text.unicodeScalars))
+        #expect(echo.delivery?.state == .inHold && echo.delivery?.holdId == "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b")
+        #expect(echo.at == WireTime(date: clock.now))
+        #expect(c.model.draft.isEmpty && c.model.bottom == .next && c.model.line == nil && c.model.prompt == nil)
+        #expect(try c.store.draft(chatId: chatId) == nil)
+        #expect(c.flow.strip?.text == "Message to ingest-worker-3 · Undo" && c.flow.strip?.undoable == true)
+    }
+
+    @Test func eachMessageHasItsOwnId() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-2"))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "same words"
+        await c.model.send()
+        c.model.draft = "same words"
+        await c.model.send()
+        let ids = posts(t).compactMap { body($0)["message_id"] as? String }
+        #expect(ids.count == 2 && ids[0] != ids[1] && c.model.entries.count == 2)
+    }
+
+    @Test func theDeviceRefusesWhatHeraWouldAndSendsNothing() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(item(chatId), t)
+        await c.model.send()
+        #expect(c.model.line == "Nothing to send." && t.sent.isEmpty)
+        // Characters are counted as hera counts them, in code points: 2,001 of these are 4,002.
+        c.model.draft = String(repeating: "👍🏽", count: 2001)
+        await c.model.send()
+        #expect(c.model.line == "Too long: at most 4000 characters." && t.sent.isEmpty && c.model.draft.count == 2001)
+        c.model.draft = String(repeating: "a", count: 4001)
+        await c.model.send()
+        #expect(c.model.line == "Too long: at most 4000 characters." && t.sent.isEmpty)
+        c.model.draft = String(repeating: "a", count: 4000)
+        await c.model.send()
+        #expect(posts(t).count == 1 && c.model.line == nil && c.model.draft.isEmpty)
+    }
+
+    @Test func aChipSendsItsWordAsJohnsOwnMessage() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(item(chatId), t)
+        await c.model.sendQuickReply("Yes")
+        let b = body(try #require(posts(t).first))
+        #expect(b["text"] as? String == "Yes" && b["as_command"] as? Bool == false && b["confirm"] is NSNull)
+        guard case .message(let echo, _)? = c.model.entries.first else { Issue.record("no echo"); return }
+        #expect(echo.text == "Yes" && c.model.draft.isEmpty && c.model.bottom == .next)
+    }
+
+    @Test func aCommandGoesAgainUnderItsIdOnceConfirmed() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_command", "Send as a command?"))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "/compact"
+        await c.model.send()
+        #expect(c.model.prompt == .command && c.model.draft == "/compact" && c.model.line == nil && c.model.entries.isEmpty)
+        await c.model.confirmPrompt()
+        let sent = posts(t).map(body)
+        try #require(sent.count == 2)
+        #expect(sent[0]["message_id"] as? String == sent[1]["message_id"] as? String)
+        #expect(sent[0]["as_command"] as? Bool == false && sent[1]["as_command"] as? Bool == true && sent[1]["confirm"] is NSNull)
+        #expect(sent[1]["text"] as? String == "/compact")
+        #expect(c.model.prompt == nil && c.model.draft.isEmpty && c.model.entries.count == 1 && c.model.bottom == .next)
+    }
+
+    @Test func confirmationsAddUpUnderOneId() async throws {
+        let t = ScriptedTransport()
+        let control = #"{"control": "pause", "effect": "pause ingest-steward: it stops nudging and offering"}"#
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_control", "Confirm: pause.", args: control))
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_command", "Send as a command?"))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "/pause"
+        await c.model.send()
+        await c.model.confirmPrompt()
+        #expect(c.model.prompt == .command)
+        await c.model.confirmPrompt()
+        let sent = posts(t).map(body)
+        try #require(sent.count == 3)
+        #expect(Set(sent.compactMap { $0["message_id"] as? String }).count == 1)
+        #expect(sent[2]["confirm"] as? String == "pause" && sent[2]["as_command"] as? Bool == true)
+    }
+
+    @Test func cancellingAConfirmationSendsNothing() async throws {
+        let t = ScriptedTransport()
+        let control = #"{"control": "pause", "effect": "pause ingest-steward: it stops nudging and offering"}"#
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_control", "Confirm: pause.", args: control))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "pause"
+        await c.model.send()
+        #expect(c.model.prompt == .control(name: "pause", effect: "pause ingest-steward: it stops nudging and offering"))
+        c.model.cancelPrompt()
+        await c.model.confirmPrompt()
+        #expect(c.model.prompt == nil && posts(t).count == 1 && c.model.draft == "pause" && c.model.entries.isEmpty)
+    }
+
+    @Test func anyOtherRefusalShowsHerasLineAndKeepsTheText() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 422, json: refusal("use_answer_bar", "Use the answer bar."))
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_control", "Confirm: pause."))
+        t.on("POST", messagesPath, status: 503, json: refusal("writes_disabled", "Answers paused on hera."))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "A, only if cheap"
+        await c.model.send()
+        #expect(c.model.line == "Use the answer bar." && c.model.prompt == nil && c.model.draft == "A, only if cheap")
+        #expect(c.model.bottom == .send)
+        // A confirmation hera asks for without naming the control cannot be confirmed: its line shows instead.
+        await c.model.send()
+        #expect(c.model.line == "Confirm: pause." && c.model.prompt == nil)
+        await c.model.send()
+        #expect(c.model.line == "Answers paused on hera." && c.model.draft == "A, only if cheap")
+        #expect(try c.outbox.all().isEmpty)
+        #expect(c.model.entries.isEmpty && c.flow.strip == nil && posts(t).count == 3)
+    }
+
+    @Test func undoPutsTheTextBackInTheComposer() async throws {
+        let fake = FakeGateway(now: { [clock] in clock.now })
+        let c = try await open(item(chatId), fake)
+        c.model.draft = "Append speed most."
+        await c.model.send()
+        #expect(c.model.entries.count == 1 && c.model.draft.isEmpty)
+        await c.flow.undo()
+        #expect(fake.requests.last?.method == "DELETE")
+        #expect(c.model.draft == "Append speed most." && c.model.entries.isEmpty && c.model.bottom == .send)
+        // What John typed since stays, after the text that comes back.
+        await c.model.send()
+        c.model.draft = "And keep it greppable."
+        await c.flow.undo()
+        #expect(c.model.draft == "Append speed most.\nAnd keep it greppable." && c.model.entries.isEmpty)
+    }
+
+    @Test func herasCopyReplacesJohnsOwn() async throws {
+        let fake = FakeGateway(now: { [clock] in clock.now })
+        let c = try await open(item(chatId), fake)
+        c.model.draft = "Keep it greppable."
+        await c.model.send()
+        guard case .message(let echo, _)? = c.model.entries.first else { Issue.record("no echo"); return }
+        let copy = ChatMessage(
+            chatId: chatId, messageId: echo.messageId, seq: 1013, rev: 2, from: .john, via: "app", deviceId: "7c1e2b9a40d3",
+            at: WireTime(date: clock.now), text: "Keep it greppable.", format: .plain, ask: nil, binding: "9a8b7c6d5e4f3a2b1c0d9e8f",
+            divider: nil, afterOtherInput: false,
+            delivery: Delivery(
+                state: .saved, wait: nil, line: "Saved", holdId: nil, dueAt: nil, savedAt: WireTime(date: clock.now), sentAt: nil,
+                repliedAt: nil, resend: false),
+            withheld: false)
+        try c.store.apply(SyncBatch(items: [], messages: [copy], holds: [], roster: nil, next: 0, counts: nil, health: nil, audit: nil))
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        #expect(c.model.entries == [.message(copy, folded: false)])
+    }
+
+    @Test func oneTapSendsOneMessage() async throws {
+        let t = HeldBack()
+        t.script.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        t.script.on("POST", messagesPath, status: 202, json: accepted("h-2"))
+        t.script.on("POST", messagesPath, status: 202, json: accepted("h-3"))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "once"
+        let first = Task { await c.model.send() }
+        try await eventually { t.arrived == 1 }
+        // Two more taps while the first message is held. They are awaited only after the release, so that a model that sends
+        // them fails this test instead of waiting forever on a held request.
+        let finished = Finished()
+        let again = Task { await c.model.send(); finished.count += 1 }
+        let chip = Task { await c.model.sendQuickReply("Yes"); finished.count += 1 }
+        try await eventually { finished.count == 2 || t.arrived > 1 }
+        t.release()
+        await first.value
+        await again.value
+        await chip.value
+        #expect(t.arrived == 1 && c.model.draft.isEmpty && c.model.entries.count == 1)
+    }
+
+    // MARK: Offline and lost sends (§9.5, CC-18)
+
+    @Test func offlineAPersonalMessageWaitsInTheOutbox() async throws {
+        let t = ScriptedTransport()
+        let c = try await open(item(chatId), t, knobs: Knobs(.offline(lastSynced: clock.now)))
+        c.knobs.holdMs = 6000
+        c.model.draft = "Keep it greppable."
+        await c.model.send()
+        #expect(t.sent.isEmpty)
+        let entry = try #require(try c.outbox.all().first)
+        #expect(try c.outbox.all().count == 1)
+        #expect(entry.kind == .message && entry.target == chatId && entry.text == "Keep it greppable." && Ids.isUUID(entry.id))
+        #expect(entry.holdMs == 6000 && entry.givenAt == WireTime(date: clock.now) && entry.title == "ingest-worker-3")
+        #expect(c.model.draft.isEmpty && c.model.line == "Queued: sends when hera answers" && c.model.bottom == .next)
+        #expect(try c.store.draft(chatId: chatId) == nil && c.model.entries.isEmpty)
+    }
+
+    @Test func aLostSendWaitsInTheOutboxUnderItsId() async throws {
+        let t = ScriptedTransport()
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        let c = try await open(item(chatId), t)
+        c.model.draft = "Keep it greppable."
+        await c.model.send()
+        let ids = posts(t).compactMap { body($0)["message_id"] as? String }
+        #expect(ids.count == 2 && Set(ids).count == 1)
+        #expect(try c.outbox.all().map(\.id) == [ids[0]])
+        #expect(c.model.line == "Queued: sends when hera answers" && c.model.draft.isEmpty)
+    }
+
+    @Test func aLostConfirmedMessageStaysInTheComposerAndGoesAgainUnderItsId() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_command", "Send as a command?"))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "/compact"
+        await c.model.send()
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        await c.model.confirmPrompt()
+        // The outbox keeps no confirmation, so the message stays with John.
+        #expect(try c.outbox.all().isEmpty)
+        #expect(c.model.draft == "/compact" && c.model.line == "Not sent · Send" && c.model.bottom == .send)
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        await c.model.send()
+        let ids = posts(t).compactMap { body($0)["message_id"] as? String }
+        #expect(ids.count == 4 && Set(ids).count == 1 && c.model.line == nil && c.model.draft.isEmpty)
+    }
+
+    @Test func offlineAPositronMessageStaysInTheComposer() async throws {
+        let t = ScriptedTransport()
+        t.on("GET", messagesPath, status: 200, json: page([]))
+        let c = try await open(item(chatId) { $0.positron = true }, t)
+        c.knobs.connection = .offline(lastSynced: clock.now)
+        c.model.draft = "Retry the shard on gpu-7."
+        await c.model.send()
+        #expect(posts(t).isEmpty && c.model.draft == "Retry the shard on gpu-7.")
+        #expect(c.model.line == "Not sent · Send" && c.model.bottom == .send)
+        #expect(try c.outbox.all().isEmpty)
+        #expect(try c.store.draft(chatId: chatId) == nil)
+    }
+
+    @Test func aPositronMessageLostOnItsWayGoesAgainUnderItsId() async throws {
+        let t = ScriptedTransport()
+        t.on("GET", messagesPath, status: 200, json: page([]))
+        let c = try await open(item(chatId) { $0.positron = true }, t)
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        c.model.draft = "Retry the shard on gpu-7."
+        await c.model.send()
+        #expect(c.model.draft == "Retry the shard on gpu-7." && c.model.line == "Not sent · Send")
+        #expect(try c.outbox.all().isEmpty)
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-2"))
+        await c.model.send()
+        // Other words are another message, with an id of its own.
+        c.model.draft = "Retry it on gpu-8."
+        await c.model.send()
+        let ids = posts(t).compactMap { body($0)["message_id"] as? String }
+        #expect(ids.count == 4 && ids[0] == ids[1] && ids[1] == ids[2] && ids[3] != ids[0])
+        #expect(try c.store.draft(chatId: chatId) == nil)
+    }
+
+    // MARK: A Positron chat's text (C1.6, §13.13)
+
+    @Test func aPositronChatsTextIsFetchedIntoMemoryOnly() async throws {
+        let t = ScriptedTransport()
+        let positron = item(chatId) { $0.positron = true }
+        let messages = [
+            message("m-996", seq: 996, at: time(2), text: "Which constraints matter to you?"),
+            message("j-998", seq: 998, at: time(20), from: .john, via: "app", text: "Append speed most.", delivery: delivery(.sent)),
+            message("m-1000", seq: 1000, at: time(29), text: "Shall I also migrate the 2025 archive now?"),
+        ]
+        t.on("GET", messagesPath, status: 200, json: page(messages))
+        let store = try InboxStore.inMemory()
+        try store.upsert(items: [positron])
+        let c = try await open(positron, t, store: store)
+        #expect(c.model.entries == messages.map { ChatEntry.message($0, folded: false) })
+        #expect(c.model.firstUnreadID == "m-996")
+        // The copy held is whole and as new as the store's, so only the messages are fetched.
+        #expect(gets(t) == [messagesPath])
+        #expect(try store.messages(chatId: chatId).isEmpty)
+        c.model.draft = "Yes"
+        #expect(try store.draft(chatId: chatId) == nil)
+        // A seq is no text: where John's reading stands is kept.
+        try c.model.markSeen()
+        #expect(try store.lastReadSeq(chatId: chatId) == 1000)
+        #expect(try c.outbox.all().isEmpty)
+    }
+
+    @Test func forgettingDropsThePositronTextAndLoadingFetchesItAgain() async throws {
+        let t = ScriptedTransport()
+        let positron = item(chatId) { $0.positron = true; $0.chat?.turn = .agent; $0.chat?.liveLine = "Working · running tests · 6m" }
+        let reply = message("m-1000", seq: 1000, text: "Shall I also migrate the 2025 archive now?")
+        t.on("GET", messagesPath, status: 200, json: page([reply]))
+        let c = try await open(positron, t)
+        #expect(c.model.entries.count == 1 && c.model.liveLine == "Working · running tests · 6m" && c.model.quickReplies == ["Yes", "No"])
+        c.model.draft = "Yes, and"
+        c.model.forgetPositronText()
+        #expect(c.model.entries.isEmpty && c.model.liveLine == nil && c.model.draft == "Yes, and")
+        c.model.draft = ""
+        #expect(c.model.quickReplies.isEmpty)
+        t.on("GET", "/v1/items/\(chatId)", status: 200, json: json(ItemResponse(item: positron)))
+        t.on("GET", messagesPath, status: 200, json: page([reply]))
+        await c.model.load()
+        #expect(c.model.entries == [.message(reply, folded: false)])
+        #expect(c.model.liveLine == "Working · running tests · 6m" && c.model.quickReplies == ["Yes", "No"])
+        #expect(gets(t) == [messagesPath, "/v1/items/\(chatId)", messagesPath])
+    }
+
+    @Test func aFetchThatComesBackAfterForgettingIsDropped() async throws {
+        let t = HeldBack()
+        t.script.on("GET", messagesPath, status: 200, json: page([message("m-1000", seq: 1000)]))
+        let c = try await open(item(chatId) { $0.positron = true }, t, load: false)
+        let loading = Task { await c.model.load() }
+        try await eventually { t.arrived == 1 }
+        c.model.forgetPositronText()
+        t.release()
+        await loading.value
+        #expect(t.arrived == 1 && c.model.entries.isEmpty && c.model.firstUnreadID == nil)
+    }
+
+    @Test func aWithheldPositronChatIsFetchedWholeWhenShown() async throws {
+        let t = ScriptedTransport()
+        let whole = item(chatId) { $0.positron = true }
+        t.on("GET", "/v1/items/\(chatId)", status: 200, json: json(ItemResponse(item: whole)))
+        t.on("GET", messagesPath, status: 200, json: page([]))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(whole.withheldForm(), t)
+        #expect(c.model.quickReplies == ["Yes", "No"])
+        await c.model.sendQuickReply("Yes")
+        #expect(c.flow.strip?.text == "Message to ingest-worker-3 · Undo")
+        // A chat whose text cannot be fetched names no title.
+        let bare = ScriptedTransport()
+        bare.on("GET", messagesPath, status: 200, json: page([]))
+        bare.on("POST", messagesPath, status: 202, json: accepted("h-2"))
+        let unnamed = try await open(whole.withheldForm(), bare)
+        #expect(unnamed.model.quickReplies.isEmpty && unnamed.model.line == nil)
+        await unnamed.model.sendQuickReply("Yes")
+        #expect(unnamed.flow.strip?.text == "Message to Positron item · Undo")
+    }
+
+    @Test func aFetchThatFailsSaysWhy() async throws {
+        let t = ScriptedTransport()
+        t.on("GET", messagesPath, status: 403, json: refusal("device_revoked", "This device was revoked."))
+        let refused = try await open(item(chatId) { $0.positron = true }, t)
+        #expect(refused.model.line == "This device was revoked." && refused.model.entries.isEmpty)
+        let lost = ScriptedTransport()
+        lost.fail(.lan, with: .notConnected)
+        lost.fail(.wg, with: .notConnected)
+        let offline = try await open(item(chatId) { $0.positron = true }, lost)
+        #expect(offline.model.line == "Offline · last synced 14:20")
+    }
+
+    @Test func aPositronChatFetchesWhatTheStoreShowsIsNew() async throws {
+        let t = ScriptedTransport()
+        let first = message("m-996", seq: 996, at: time(2), text: "Which constraints matter to you?")
+        let reply = message("m-1000", seq: 1000, at: time(29), text: "Done: day segments in JSONL.")
+        t.on("GET", messagesPath, status: 200, json: page([first]))
+        let c = try await open(item(chatId) { $0.positron = true }, t)
+        // The store's withheld copy of what is held: nothing new.
+        c.model.messagesChanged([withheld(first)])
+        t.on("GET", messagesPath, status: 200, json: page([reply, first]))
+        c.model.messagesChanged([withheld(first), withheld(reply)])
+        try await eventually { c.model.entries.count == 2 }
+        #expect(c.model.entries == [.message(first, folded: false), .message(reply, folded: false)])
+        #expect(gets(t) == [messagesPath, messagesPath])
+        // The same list, and a message older than the oldest fetched, are no reason to fetch.
+        c.model.messagesChanged([withheld(message("m-5", seq: 5, at: time(1))), withheld(first), withheld(reply)])
+        // A newer revision of one held is.
+        var edited = reply
+        edited.rev = 2
+        edited.seq = 1001
+        edited.text = "Done: day segments in JSONL, and tests pass."
+        t.on("GET", messagesPath, status: 200, json: page([edited, first]))
+        c.model.messagesChanged([withheld(first), withheld(edited)])
+        try await eventually { gets(t).count == 3 }
+        try await eventually { c.model.entries.last == .message(edited, folded: false) }
+        #expect(c.model.entries.last == .message(edited, folded: false) && gets(t).count == 3)
+        // Once forgotten, nothing is fetched until the next load.
+        c.model.forgetPositronText()
+        c.model.messagesChanged([withheld(first), withheld(edited), withheld(message("m-1002", seq: 1002, at: time(40)))])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(gets(t).count == 3 && c.model.entries.isEmpty)
+    }
+
+    @Test func aPositronChatFetchesItsNewerSnapshot() async throws {
+        let t = ScriptedTransport()
+        let positron = item(chatId) { $0.positron = true }
+        let store = try InboxStore.inMemory()
+        try store.upsert(items: [positron])
+        t.on("GET", messagesPath, status: 200, json: page([]))
+        let c = try await open(positron, t, store: store)
+        let working = item(chatId) { $0.positron = true; $0.rev = 2; $0.chat?.turn = .agent; $0.chat?.liveLine = "Working · 6m" }
+        try store.upsert(items: [working])
+        t.on("GET", "/v1/items/\(chatId)", status: 200, json: json(ItemResponse(item: working)))
+        t.on("GET", messagesPath, status: 200, json: page([]))
+        c.model.messagesChanged([])
+        try await eventually { c.model.liveLine != nil }
+        #expect(c.model.liveLine == "Working · 6m")
+        // The store's copy is withheld, and it never stands in for the text.
+        #expect(try store.item(id: chatId)?.chat?.liveLine == nil)
+        #expect(gets(t) == [messagesPath, "/v1/items/\(chatId)", messagesPath])
+    }
+
+    // MARK: Send again, Done for now and Mark read (§7.3, §7.7)
+
+    @Test func sendAgainGoesWithANewResendId() async throws {
+        let t = ScriptedTransport()
+        let held = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        t.on("POST", "\(messagesPath)/\(held)/resend", status: 202, json: accepted("h-r", op: "resend"))
+        let c = try await open(item(chatId), t)
+        c.knobs.holdMs = 6000
+        await c.model.resend(held)
+        let sent = try #require(posts(t).first)
+        let b = body(sent)
+        #expect(sent.path == "\(messagesPath)/\(held)/resend" && Set(b.keys) == ["resend_id", "hold_ms"])
+        #expect((b["resend_id"] as? String).map(Ids.isUUID) == true && b["hold_ms"] as? Int == 6000)
+        #expect(c.model.line == nil && c.flow.strip?.text == "Message to ingest-worker-3 · Undo")
+        c.knobs.connection = .offline(lastSynced: clock.now)
+        await c.model.resend(held)
+        #expect(c.model.line == "Offline · last synced 14:20" && posts(t).count == 1)
+        c.knobs.connection = .live(lastHeard: clock.now)
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        await c.model.resend(held)
+        #expect(c.model.line == "Offline · last synced 14:20")
+        let ids = posts(t).compactMap { body($0)["resend_id"] as? String }
+        #expect(ids.count == 3 && ids[1] == ids[2] && ids[0] != ids[1])
+    }
+
+    @Test func leavingIsDoneForNowForAChatAndMarkReadForAPage() async throws {
+        let fake = FakeGateway(now: { [clock] in clock.now })
+        let chat = try await open(item(chatId), fake)
+        await chat.model.leave()
+        let done = try #require(fake.requests.last)
+        #expect(done.method == "POST" && done.path == "/v1/chats/\(chatId)/done" && body(done)["hold_ms"] as? Int == 3000)
+        #expect(chat.flow.strip?.text == "Done for now · ingest-worker-3 · Undo")
+        let page = try await open(item(pageId), fake)
+        await page.model.leave()
+        let read = try #require(fake.requests.last)
+        #expect(read.path == "/v1/items/\(pageId)/read" && body(read)["reason"] as? String == "read")
+        #expect(page.flow.strip?.text == "Marked read · mail-dev · Undo")
+    }
+
+    // MARK: Pinned answer bars (§7.1, §7.8)
+
+    @Test func pinnedBarsAreTheOpenQuestionsOfTheSessionOrTheSteward() {
+        let items = Fixtures.streamBasicItems()
+        func pinned(_ chat: Item, _ items: [Item]) -> [String] { ChatModel.pinnedItems(for: chat, in: items).map(\.id) }
+        // A session's polls and yes/no items, in the order given.
+        #expect(pinned(item(chatId) { $0.asker.sessionId = "c3d4e5f6-1794010000" }, items) == ["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"])
+        // Not its notices.
+        #expect(pinned(item(chatId) { $0.asker.sessionId = "d4e5f6a7-1794012000" }, items) == ["qna:c1c2c3c4c5c6"])
+        // Not a question that left the stream: the page's session has only an answered one.
+        #expect(pinned(item(pageId), items).isEmpty)
+        let left = items.map { item in
+            var copy = item
+            if copy.id == "qna:4a5b6c7d8e9f" { copy.stream = nil }
+            if copy.id == "qna:9f3c0d1e2a4b" { copy.state = .refused }
+            return copy
+        }
+        // A question refused while still in the stream stays pinned.
+        #expect(pinned(item(chatId) { $0.asker.sessionId = "c3d4e5f6-1794010000" }, left) == ["qna:9f3c0d1e2a4b"])
+        // A steward's chat pins its own questions only, whatever its session.
+        #expect(pinned(item(chatId) { $0.asker.steward = "nix-steward"; $0.asker.sessionId = "c3d4e5f6-1794010000" }, items)
+            == ["stq:nix-steward:nix-4"])
+        #expect(pinned(item(chatId) { $0.asker.sessionId = nil }, items).isEmpty)
+    }
+
+    // MARK: The draft
+
+    @Test func aPersonalChatsDraftOutlivesItsModel() async throws {
+        let store = try InboxStore.inMemory()
+        let first = try await open(item(chatId), ScriptedTransport(), store: store)
+        first.model.draft = "half a thought"
+        let second = try await open(item(chatId), ScriptedTransport(), store: store)
+        #expect(second.model.draft == "half a thought" && second.model.bottom == .send)
+        // A message put back from the outbox is the composer's text when the chat loads.
+        try store.setDraft("Keep it greppable.", chatId: chatId)
+        let third = try await open(item(chatId), ScriptedTransport(), store: store)
+        #expect(third.model.draft == "Keep it greppable.")
+        third.model.draft = ""
+        #expect(try store.draft(chatId: chatId) == nil)
+        // A draft in the composer is not replaced by the stored one.
+        third.model.draft = "typed"
+        try store.setDraft("stored", chatId: chatId)
+        await third.model.load()
+        #expect(third.model.draft == "typed")
+    }
+
+    // MARK: The lines (C11.1, C11.6, appendix A)
+
+    @Test func theChatsLinesReadAsWritten() {
+        #expect(Lines.sessionRestarted("14:40") == "Session restarted 14:40: new conversation")
+        #expect(Lines.freshContext("14:40") == "Fresh context 14:40")
+        #expect(Lines.youInThePane("git status") == "You, in the pane: git status")
+        #expect(Lines.youInThePane(nil) == "You, in the pane")
+        #expect(Lines.anotherSessionSentAMessage == "Another session sent a message")
+        #expect(Lines.sendAsCommand == "Send as a command?")
+        #expect(Lines.confirmControl("pause ingest-steward: it stops nudging and offering")
+            == "Confirm: pause ingest-steward: it stops nudging and offering.")
+        #expect(Lines.nothingToSend == "Nothing to send.")
+        #expect(Lines.textTooLong == "Too long: at most 4000 characters.")
+    }
+}
+
+/// A transport that holds each request as it arrives until the test lets them through, then answers it from `script`, so
+/// that the test acts while a request is on its way however busy the main actor is, which a delay cannot promise.
+private final class HeldBack: HTTPTransport {
+    let script = ScriptedTransport()
+    private let state = Mutex(State())
+
+    private struct State {
+        var arrived = 0
+        var open = false
+        var held: [CheckedContinuation<Void, Never>] = []
+    }
+
+    /// The requests that have arrived, held or let through.
+    var arrived: Int {
+        state.withLock { $0.arrived }
+    }
+
+    /// Lets every held request through, and every later one at once.
+    func release() {
+        let held = state.withLock { state in
+            state.open = true
+            defer { state.held = [] }
+            return state.held
+        }
+        for request in held {
+            request.resume()
+        }
+    }
+
+    func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
+        await withCheckedContinuation { continuation in
+            let open = state.withLock { state in
+                state.arrived += 1
+                if !state.open { state.held.append(continuation) }
+                return state.open
+            }
+            if open { continuation.resume() }
+        }
+        return try await script.send(request, via: listener, timeout: timeout)
+    }
+
+    func lines(_ request: HTTPRequest, via listener: Listener) async throws
+        -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>)
+    {
+        try await script.lines(request, via: listener)
+    }
+}
