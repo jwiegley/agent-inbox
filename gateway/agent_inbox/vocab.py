@@ -75,6 +75,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "router_drift": (503, "Answers paused on {path} until you approve the refresh."),
     "target_paused": (503, "Answers to {title} paused after a refusal: check the pane."),
     "host_unreachable": (503, "{host} unreachable: answer when it is back."),
+    "store_busy": (503, "Not sent: the discussion store was busy."),
 }
 # The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
 DEVICE_PENDING_APPROVE = "Approve this device from an enrolled one."

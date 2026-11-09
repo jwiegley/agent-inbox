@@ -482,7 +482,7 @@ The conductor route (§7.4 step 6) has no turn row: its messages go `in_hold`, `
 
 ### 2.3 Holds (§6.6)
 
-A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (the ids of a batch, else `null`), `state` (`held`, `applied`, `cancelled`, `dropped`), `due_at`, `reason` (a Reason when dropped: `Not sent: already answered in the pane (B)`, `Not sent: gateway restarted`).
+A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (the ids of a batch, else `null`), `state` (`held`, `applied`, `cancelled`, `dropped`), `due_at`, `reason` (a Reason when dropped: `Not sent: already answered in the pane (B)`, `Not sent: gateway restarted`). One drop follows `applied`: a message's hold, `Not sent: the discussion store was busy`, when its submit told nothing and the discussion store could not be read (C8.4).
 
 `op` is one of `answer`, `reply`, `more`, `drop`, `read`, `unread`, `read-batch`, `message`, `resend`, `done`, `digest`, `undo-decision`.
 
@@ -1229,7 +1229,7 @@ The gateway opens `director/direct-threads.sqlite3` read-only. The schema is at 
 | `duplicate` | `null` (`state` is the existing turn's) | treat as saved |
 | `refused` | `bad_request`, `unknown_discussion`, `discussion_inactive`, `empty_body`, `body_too_long`, `event_conflict` | the message stays in the composer, "Not sent · Send" |
 
-On a non-zero exit or a timeout, the gateway looks the event up read-only. A row means it was saved; no row means it was not, and the text goes back to the composer. A submit inserts and never types, so this check is safe.
+On a non-zero exit or a timeout, the gateway looks the event up read-only. A row means it was saved; no row means it was not, and the text goes back to the composer. A submit inserts and never types, so this check is safe. A store that cannot be read then tells neither, and nothing is called again: the message's hold is dropped, its delivery `refused` with `Not sent: the discussion store was busy` (`store_busy`, C11.1), until a row that R2 did insert takes the message over at the gateway's next read of the store (C2.2).
 
 **The turn row gains four columns** (CC-38). R2 adds them with `ALTER TABLE turns ADD COLUMN` when `PRAGMA table_info(turns)` lacks them, and every insert names its columns, `receive()`'s at `:309-310` included.
 
@@ -1498,6 +1498,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `router_drift` | 503 | `Answers paused on {path} until you approve the refresh.` |
 | `target_paused` | 503 | `Answers to {title} paused after a refusal: check the pane.` |
 | `host_unreachable` | 503 | `{host} unreachable: answer when it is back.` |
+| `store_busy` | 503 | `Not sent: the discussion store was busy.` |
 
 ### 11.2 Receipts and the strip (§6.5, §6.8)
 
@@ -1545,7 +1546,7 @@ C1.5.
 | `held_uncertain` | `Held: input may have landed; check the session` |
 | `held_no_reply` | `Held: no reply yet; check the session` |
 | `session_stopped` | `Session stopped {time}; your message was not sent`, or `Session stopped {time}; sent; no reply` |
-| `refused` | the refusal's line |
+| `refused` | the refusal's line; `Not sent: the discussion store was busy` (`store_busy`) when R2's submit told nothing and the discussion store could not be read (C8.4) |
 
 A reply that follows other input is marked `after other input`.
 

@@ -13,7 +13,7 @@ from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, lin
 TZ = "America/Los_Angeles"
 
 def test_refusal_table_is_c11_1():
-    assert len(REFUSALS) == 65
+    assert len(REFUSALS) == 66  # the brief's 65, and `store_busy` (the coordinator's ruling on Task 14, in Task 33)
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers paused on hera.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -90,7 +90,7 @@ def placeholders(template):
 
 def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
-    assert len(rows) == 65
+    assert len(rows) == 66
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
     assert {status for status, _ in REFUSALS.values()} == {400, 401, 403, 404, 409, 410, 413, 422, 429, 500, 503}
@@ -154,6 +154,13 @@ def test_delivery_lines_are_c11_4():
     assert DELIVERY == {key: rows[cell][n] for key, (cell, n) in DELIVERY_LINES.items()}
     used = {cell for cell, _ in DELIVERY_LINES.values()}
     assert [cell for cell in rows if cell not in used] == ["`replied`", "`refused`"]  # they have no line of their own
+
+def test_c11_4s_store_busy_line_is_c11_1s_refusal_without_its_closing_period():
+    # A submit that told nothing while the discussion store could not be read: the message's hold drops with this line
+    # (the coordinator's ruling on Task 14), as the `refused` row of C11.4 names it.
+    assert REFUSALS["store_busy"] == (503, "Not sent: the discussion store was busy.")
+    named = quoted(contract_row("11.4", "`refused`")[1])
+    assert REFUSALS["store_busy"][1].removesuffix(".") in named and "store_busy" in named
 
 # The C11.6 row, by its first cell, that each key of CONTROL_EFFECTS takes.
 CONTROL_CELLS = {"pause": "`pause`", "resume": "`resume`", "close": "`close`", "drop": "`drop <name>`",

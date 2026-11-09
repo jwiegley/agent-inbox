@@ -4,7 +4,9 @@ undo it until then.
 
 A hold moves from `held` to `applied`, `cancelled` or `dropped`, each time by one conditional UPDATE of its row
 (`WHERE hold_id = ? AND state = 'held'`), so that a cancel, a drop and the loop that applies holds as they fall due
-never both win. Each move is one `hold` event (C2.1) and one audit record (`hold-place`, `hold-apply`, `hold-cancel` or
+never both win. One move leaves `applied`, made the same way: `drop_applied` drops a chat message's hold, applied
+already, whose submit told nothing while the discussion store could not be read (C2.3, C8.4; the coordinator's ruling
+on Task 14). Each move is one `hold` event (C2.1) and one audit record (`hold-place`, `hold-apply`, `hold-cancel` or
 `hold-drop`), written in the transaction that makes it (§12.9). A record holds ids and codes, never text, and the record
 of a move that a request made keeps the request's signature.
 
@@ -162,6 +164,24 @@ class Holds:
         if dropped:
             self.ctx.bus.notify()
         return dropped
+
+    def drop_applied(self, hold_id: str, code: str, text: str, now: float) -> dict | None:
+        """Drop the hold `hold_id`, applied already, in one transaction, the caller's when it has one open, and return
+        it as dropped, its reason `{code, text, at}`; None for a hold that is not `applied`, which is left as it is.
+        This is the one move out of `applied` (C2.3): a chat message's hold whose submit told nothing while the
+        discussion store could not be read, so that whether R2 saved the turn is unknown, `store_busy` (C8.4; the
+        coordinator's ruling on Task 14). It is announced and recorded `hold-drop` with `code`, as any drop is. What
+        the write changed is its applier's to settle, in the same transaction, so no item is returned to the stream,
+        no receipt is set and no `on_drop` is told; and its caller wakes the event streams, as the hold manager does
+        once an applier is done (`_apply`)."""
+        reason = {"code": code, "text": text, "at": ts(now)}
+        with txn(self.ctx.db):
+            if not self._take(hold_id, "dropped", reason, moving="applied"):
+                return None
+            row = self._row(hold_id)
+            hold = self._announce(row, now)
+            self._record("hold-drop", row, now, code=code)
+        return hold
 
     def drop_pending_at_start(self, now: float) -> int:
         """Drop every hold still pending, whatever its due time, as `Not sent: gateway restarted` (code `restart`), and
@@ -358,12 +378,13 @@ class Holds:
             return _NOT_SENT
         return f"{_NOT_SENT}: {said[:1].lower()}{said[1:].removesuffix('.')}"
 
-    def _take(self, hold_id: str, state: str, reason: dict | None = None) -> bool:
-        """Move the hold `hold_id` from `held` to `state`, with `reason`, by the one conditional UPDATE that every move
-        makes, and say whether this call moved it: a hold that another call moved first stays as it left it."""
+    def _take(self, hold_id: str, state: str, reason: dict | None = None, *, moving: str = "held") -> bool:
+        """Move the hold `hold_id` from `moving`, `held` but for `drop_applied`'s move, to `state`, with `reason`, by
+        the one conditional UPDATE that every move makes, and say whether this call moved it: a hold that another call
+        moved first stays as it left it."""
         cursor = self.ctx.db.execute(
-            "UPDATE holds SET state = ?, reason = ? WHERE hold_id = ? AND state = 'held'",
-            (state, None if reason is None else json.dumps(reason, ensure_ascii=False), hold_id))
+            "UPDATE holds SET state = ?, reason = ? WHERE hold_id = ? AND state = ?",
+            (state, None if reason is None else json.dumps(reason, ensure_ascii=False), hold_id, moving))
         return cursor.rowcount == 1
 
     def _pending(self, where: str = "", params: tuple = ()) -> list[str]:

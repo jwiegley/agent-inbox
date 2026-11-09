@@ -20,9 +20,10 @@ an answer's). The chat itself stays where it is: replying does not take it out o
 
 The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, and hands
 it to its route's executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the
-outcome; the conductor route's is Task 34's. The hold's `on_drop` settles a message still `in_hold` when its hold ends
-without taking effect: `cancelled` on an undo, the app putting the text back in the composer, else `refused` with the
-drop's line, `Not sent: gateway restarted` after a restart (C2.2, C3.1).
+outcome, and drops the hold itself, applied already, when its submit told nothing and the discussion store could not be
+read (`store_busy`); the conductor route's is Task 34's. The hold's `on_drop` settles a message still `in_hold` when its
+hold ends without taking effect: `cancelled` on an undo, the app putting the text back in the composer, else `refused`
+with the drop's line, `Not sent: gateway restarted` after a restart (C2.2, C3.1).
 
 `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20) is Send again, for a message that a turn held
 before its send keeps (§7.7). It binds the session's current conversation, which is R5's, slice 2's, so slice 1 refuses
