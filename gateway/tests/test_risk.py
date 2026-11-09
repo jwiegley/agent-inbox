@@ -415,3 +415,12 @@ def test_the_command_leaves_the_stores_as_they_were(tmp_path, capsys):
     assert main([*argv, "risk-report"]) == 0
     capsys.readouterr()
     assert state() == before
+
+
+def test_the_limit_is_said_to_count_rows(capsys):
+    # Task 20c's review (the coordinator's ruling): the limit takes the N most recent rows, skipped rows among them, so
+    # its help says rows, not cards.
+    with pytest.raises(SystemExit) as e:
+        main(["risk-report", "--help"])
+    out = capsys.readouterr().out
+    assert e.value.code == 0 and "only the N most recent rows (default: every row)" in " ".join(out.split())

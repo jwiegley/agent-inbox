@@ -389,7 +389,7 @@ def _count(text: str) -> int:
 
 
 @command("risk-report", "measure what share of the router's cards the risk rules mark protected, read-only",
-         (("--limit",), {"type": _count, "metavar": "N", "help": "only the N most recent cards (default: every card)"}),
+         (("--limit",), {"type": _count, "metavar": "N", "help": "only the N most recent rows (default: every row)"}),
          (("--json",), {"action": "store_true", "help": "print the report as one line of JSON"}))
 def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
     """Measure the risk rules (design §4.6) over the router's store, `discord-qna.sqlite3` in `launch.data_dir(cfg)`,
