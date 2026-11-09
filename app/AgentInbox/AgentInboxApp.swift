@@ -117,11 +117,19 @@ private final class Lifecycle {
         Task { await app.open(url) }
     }
 
-    /// Each path after the first the monitor reports, the one it starts with.
+    /// Each path after the first the monitor reports, the one it starts with, that is another than the last (`differs`).
     private func pathChanged(to path: NWPath) {
         defer { lastPath = path }
-        guard launched, let lastPath, lastPath != path else { return }
+        guard launched, let lastPath, Self.differs(lastPath, path) else { return }
         Task { await app.networkChanged() }
+    }
+
+    /// Whether `new` is another path than `old`: by its status, its gateways or its interfaces, or by `NWPath`'s own
+    /// equality, so that a move from one Wi-Fi network to another with no path between them still makes the client relearn
+    /// where hera is (§13.1; ruling on Task 30's path filter, Task 30b).
+    private static func differs(_ old: NWPath, _ new: NWPath) -> Bool {
+        old != new || old.status != new.status || old.gateways != new.gateways
+            || old.availableInterfaces != new.availableInterfaces
     }
 }
 

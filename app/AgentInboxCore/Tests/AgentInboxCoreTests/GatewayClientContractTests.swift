@@ -531,6 +531,134 @@ import Testing
         #expect(attempts(t) == ["GET lan", "POST lan"])
     }
 
+    /// A sleep the test ends: it notes each duration asked for, and lasts until `wake()` or until its task is cancelled.
+    final class HeldSleep: Sendable {
+        private struct State {
+            var asked: [Duration] = []
+            var waiting: [UUID: CheckedContinuation<Void, any Error>] = [:]
+            var cancelled: Set<UUID> = []
+        }
+
+        private let state = Mutex(State())
+
+        var asked: [Duration] {
+            state.withLock { $0.asked }
+        }
+
+        func sleep(_ duration: Duration) async throws {
+            let id = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                    let cancelled = state.withLock { state -> Bool in
+                        state.asked.append(duration)
+                        guard state.cancelled.remove(id) == nil else { return true }
+                        state.waiting[id] = continuation
+                        return false
+                    }
+                    if cancelled { continuation.resume(throwing: CancellationError()) }
+                }
+            } onCancel: {
+                let continuation = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+                    guard let continuation = state.waiting.removeValue(forKey: id) else {
+                        state.cancelled.insert(id)
+                        return nil
+                    }
+                    return continuation
+                }
+                continuation?.resume(throwing: CancellationError())
+            }
+        }
+
+        /// Ends every sleep under way.
+        func wake() {
+            let waiting = state.withLock { state in
+                defer { state.waiting = [:] }
+                return Array(state.waiting.values)
+            }
+            for continuation in waiting {
+                continuation.resume()
+            }
+        }
+    }
+
+    /// A client whose waits are `sleeps`'.
+    func client(_ t: any HTTPTransport, sleeps: HeldSleep) -> GatewayClient {
+        GatewayClient(
+            transport: t, identity: Identity(), journal: nil, now: { Date(timeIntervalSince1970: 1_794_090_005) },
+            sleep: { try await sleeps.sleep($0) })
+    }
+
+    /// A write waits for the reads that relearn the order for 3 s at most, then makes its own attempts, the LAN first while no
+    /// listener is known, so that a read that never ends holds no answer back for longer (ruling on Task 30's relearn wait,
+    /// Task 30b).
+    @Test func aWriteWaitsForTheRelearningReadsThreeSecondsAtMost() async throws {
+        let t = ScriptedTransport(), sleeps = HeldSleep(), c = client(t, sleeps: sleeps)
+        let relearning = t.gate("GET", "/v1/fleet")
+        let read = Task { _ = try? await c.call(.fleet()) }
+        try await relearning.arrived()
+        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
+        let write = Task { try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: answer())) }
+        try await until { sleeps.asked == [.seconds(3)] }
+        #expect(attempts(t) == ["GET lan"], "the write waits")
+        sleeps.wake()
+        _ = try await write.value
+        #expect(attempts(t) == ["GET lan", "POST lan"])
+        relearning.open()
+        await read.value
+        #expect(sleeps.asked == [.seconds(3)])
+    }
+
+    /// A write that waits for the relearning reads stops waiting when its task is cancelled, and sends nothing: a stop that
+    /// cancels it, as the app's at the background and at a revocation, does not wait for reads it does not own (ruling on
+    /// Task 30's relearn wait, Task 30b). A write whose read ends first stops its 3 s wait.
+    @Test func aCancelledWriteStopsWaitingForTheRelearningReads() async throws {
+        let t = ScriptedTransport(), sleeps = HeldSleep(), c = client(t, sleeps: sleeps)
+        let relearning = t.gate("GET", "/v1/fleet")
+        let read = Task { _ = try? await c.call(.fleet()) }
+        try await relearning.arrived()
+        let write = Task { try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: answer())) }
+        try await until { sleeps.asked == [.seconds(3)] }
+        write.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await write.value }
+        #expect(attempts(t) == ["GET lan"], "nothing was sent")
+        relearning.open()
+        await read.value
+
+        // A read that ends first lets the write go, and its 3 s wait ends with it.
+        let held = t.gate("GET", "/v1/router")
+        await c.networkChanged()
+        let second = Task { _ = try? await c.call(.router()) }
+        try await held.arrived()
+        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: Self.accepted)
+        let next = Task { try await c.call(.answer(itemId: "qna:2b3b5c56de32", body: answer())) }
+        try await until { sleeps.asked.count == 2 }
+        held.open()
+        await second.value
+        _ = try await next.value
+        #expect(attempts(t).suffix(2) == ["GET lan", "POST lan"])
+    }
+
+    /// A read that began before `networkChanged()` and answers after it says nothing of where hera is now, so it records no
+    /// listener: a LAN attempt that ended just as John left home does not turn `isHome` true, and the next read relearns the
+    /// order (ruling on Task 30's read across a network change, Task 30b).
+    @Test func aReadThatBeganBeforeTheNetworkChangedRecordsNoListener() async throws {
+        let t = ScriptedTransport(), c = client(t)
+        _ = try? await c.call(.fleet())
+        #expect(await c.isHome)
+        let straddling = t.gate("GET", "/v1/router")
+        let read = Task { _ = try? await c.call(.router()) }
+        try await straddling.arrived()
+        await c.networkChanged()
+        #expect(await !c.isHome)
+        straddling.open()
+        await read.value
+        #expect(await !c.isHome, "the read's LAN answer is not learned")
+        t.fail(.lan, with: .notConnected)
+        _ = try? await c.call(.fleet())
+        #expect(attempts(t) == ["GET lan", "GET lan", "GET lan", "GET wg"])
+        #expect(await !c.isHome)
+    }
+
     @Test func theListenerPolicy() throws {
         var p = ListenerPolicy()
         #expect(p.preferred == nil && !p.isHome && p.order() == [.lan, .wg])

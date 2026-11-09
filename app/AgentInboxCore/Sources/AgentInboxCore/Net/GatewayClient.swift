@@ -38,24 +38,35 @@ public actor GatewayClient {
     private let journal: (any AnswerJournal)?
     private let now: @Sendable () -> Date
     private let nonce: @Sendable () -> String
+    private let sleep: @Sendable (Duration) async throws -> Void
     private var policy = ListenerPolicy()
+    /// Counts each `networkChanged()`, so that a call that began before one does not record the listener that answered it
+    /// after (ruling on Task 30's read across a network change, Task 30b).
+    private var pathChanges = 0
     /// The reads of `call` on their way that began while no listener was known: the first to get an answer relearns the
     /// order (§13.1).
     private var relearningReads = 0
-    /// The writes waiting for those reads to end (`untilRelearned()`).
-    private var awaitingOrder: [CheckedContinuation<Void, Never>] = []
+    /// The writes waiting for those reads to end, each under its own id (`untilRelearned()`).
+    private var awaitingOrder: [UUID: AwaitingOrder] = [:]
+
+    /// How long a write waits for the reads that relearn the order before it makes its own attempts (ruling on Task 30's
+    /// relearn wait, Task 30b).
+    private static let relearnWait: Duration = .seconds(3)
 
     /// `journal` records the ids the device signs under (§12.9); `nil` keeps no journal. `now` gives each signature its
-    /// `created`, and `nonce` a new nonce for each transmission (C4.3).
+    /// `created`, `nonce` a new nonce for each transmission (C4.3), and `sleep` times a write's wait for the reads that
+    /// relearn the order.
     public init(
         transport: any HTTPTransport, identity: any DeviceIdentity, journal: (any AnswerJournal)?,
-        now: @escaping @Sendable () -> Date, nonce: @escaping @Sendable () -> String = RequestSigning.newNonce
+        now: @escaping @Sendable () -> Date, nonce: @escaping @Sendable () -> String = RequestSigning.newNonce,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.transport = transport
         self.identity = identity
         self.journal = journal
         self.now = now
         self.nonce = nonce
+        self.sleep = sleep
     }
 
     /// Whether the last answer came through the LAN listener (§13.1).
@@ -64,9 +75,11 @@ public actor GatewayClient {
     }
 
     /// Forgets which listener answered last, so that the next request tries the LAN first (§13.1), and a write made while a
-    /// read relearns the order waits for that read (`call`).
+    /// read relearns the order waits for that read (`call`). A call that began before it records no listener when it is
+    /// answered after it, since it says nothing of where hera is now.
     public func networkChanged() {
         policy.networkChanged()
+        pathChanges += 1
     }
 
     /// Makes the call and reads its answer: a 2xx as `R`, an empty body as `NoContent` when `R` is that; any other status
@@ -81,8 +94,11 @@ public actor GatewayClient {
     /// A write (any method but GET) made while no listener is known waits, once journaled, for the reads of `call` on their
     /// way that began so, and then takes the order they leave: after `networkChanged()`, the read that relearns the order
     /// tries the LAN for 3 s, and a write made meanwhile goes where that read found hera instead of waiting 15 s on the LAN
-    /// away from home (§13.1). The wait lasts no longer than those reads, whatever they come to. A read never waits, and the
-    /// stream's opening (`lines`), whose LAN attempt has no 3 s limit, holds back no write.
+    /// away from home (§13.1). The wait lasts no longer than those reads, whatever they come to, and 3 s at most, after which
+    /// the write makes its own attempts in the order then known (ruling on Task 30's relearn wait, Task 30b). A write whose
+    /// task is cancelled while it waits stops waiting and throws `CancellationError`, having sent nothing. A read never
+    /// waits, and the stream's opening (`lines`), whose LAN attempt has no 3 s limit, holds back no write. A call answered
+    /// after a `networkChanged()` that came after it began records no listener.
     ///
     /// Throws `GatewayError` for hera's refusal, a transport failure, an answer that cannot be read or a device that has not
     /// paired. An error from the identity, a key or the journal is thrown as it stands, and nothing more is sent.
@@ -129,20 +145,24 @@ public actor GatewayClient {
     private func transmit<R, Answer>(
         _ endpoint: Endpoint<R>, _ attempt: (HTTPRequest, Listener, Duration) async throws -> Answer
     ) async throws -> Answer {
+        let began = pathChanges
         let signer = try await signingKey(for: endpoint.signWith)
         if let entry = endpoint.journal, let journal {
             try journal.record(entry.id, kind: entry.kind, at: WireTime(date: now()))
         }
         let query = QueryEncoding.encode(endpoint.query)
         let body = endpoint.body.map(CanonicalJSON.encode) ?? Data()
-        if endpoint.method != "GET" { await untilRelearned() }
+        if endpoint.method != "GET" {
+            await untilRelearned()
+            try Task.checkCancellation()
+        }
         var failure = TransportError.notConnected
         for (index, listener) in policy.order().enumerated() {
             let request = try await sign(endpoint.method, endpoint.path, query, body, with: signer)
             let timeout: Duration = index == 0 && listener == .lan && endpoint.method == "GET" ? .seconds(3) : .seconds(15)
             do {
                 let answer = try await attempt(request, listener, timeout)
-                policy.succeeded(listener)
+                if pathChanges == began { policy.succeeded(listener) }
                 return answer
             } catch let error as TransportError {
                 if error.weight > failure.weight { failure = error }
@@ -152,20 +172,54 @@ public actor GatewayClient {
         throw GatewayError.transport(failure)
     }
 
-    /// Returns once a listener is known, or once no read that began while none was is on its way any more: at once when
-    /// either holds already.
+    /// A write waiting for the order: its continuation while it is suspended, and whether its wait is over, its 3 s up or its
+    /// task cancelled.
+    private struct AwaitingOrder {
+        var continuation: CheckedContinuation<Void, Never>?
+        var over = false
+    }
+
+    /// Returns once a listener is known, or once no read that began while none was is on its way any more, at once when
+    /// either holds already; else after 3 s on `sleep`, or once the caller's task is cancelled.
     private func untilRelearned() async {
-        while policy.preferred == nil, relearningReads > 0 {
-            await withCheckedContinuation { awaitingOrder.append($0) }
+        guard policy.preferred == nil, relearningReads > 0 else { return }
+        let id = UUID()
+        awaitingOrder[id] = AwaitingOrder()
+        let bound = Task { [sleep] in
+            do {
+                try await sleep(Self.relearnWait)
+            } catch {
+                return
+            }
+            self.stopAwaitingOrder(id)
         }
+        await withTaskCancellationHandler {
+            while policy.preferred == nil, relearningReads > 0, awaitingOrder[id]?.over == false {
+                await withCheckedContinuation { awaitingOrder[id]?.continuation = $0 }
+            }
+        } onCancel: {
+            Task { await self.stopAwaitingOrder(id) }
+        }
+        awaitingOrder[id] = nil
+        bound.cancel()
+    }
+
+    /// Ends the wait of the write `id`, if it still waits.
+    private func stopAwaitingOrder(_ id: UUID) {
+        guard var waiting = awaitingOrder[id] else { return }
+        let continuation = waiting.continuation
+        waiting.continuation = nil
+        waiting.over = true
+        awaitingOrder[id] = waiting
+        continuation?.resume()
     }
 
     /// Lets the waiting writes look again at what is known of the order.
     private func resumeAwaitingOrder() {
-        let waiting = awaitingOrder
-        awaitingOrder = []
-        for write in waiting {
-            write.resume()
+        for (id, waiting) in awaitingOrder {
+            guard let continuation = waiting.continuation else { continue }
+            awaitingOrder[id]?.continuation = nil
+            continuation.resume()
         }
     }
 
