@@ -8,7 +8,7 @@ import AgentInboxFixtures
 /// key and path; the ids and numbers a record holds and the text it never does; a swipe's record and the ten minutes in which a
 /// full-swipe answer can be corrected; the records since a time, today's answer times beside `History.todayLine`'s own day, the
 /// 30 days an export holds and its form; the log through a store opened again and from many tasks at once; the settings; and the
-/// full-swipe rule at each edge, on the log's own records.
+/// full-swipe rule at each edge, on the log's own records and as a row takes it.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @Suite struct MeasureContractTests {
@@ -670,5 +670,20 @@ import AgentInboxFixtures
         #expect(try enabled())
         try log.corrected(itemId: items[1].id)
         #expect(try !enabled())
+    }
+
+    /// The rule's answer is what a row takes as `fullSwipeEnabled`, as `RowActions.make(item:local:fullSwipeEnabled:)` is built:
+    /// at exactly 2% the routine poll's leading swipe still commits its recommended option, with one correction more it does
+    /// not, `.on` and `.off` decide it alone, and an answer already on its way keeps the swipe off whatever the rule says.
+    @Test func theRulesAnswerGovernsARowsLeadingFullSwipe() {
+        let item = poll()
+        func leadingFullSwipe(_ setting: FullSwipeSetting, corrected: Int, local: LocalState = LocalState()) -> Bool {
+            let enabled = FullSwipeRule.enabled(setting, records: answers(50, corrected: corrected))
+            return RowActions.make(item: item, local: local, fullSwipeEnabled: enabled).leadingFullSwipe
+        }
+        #expect(leadingFullSwipe(.automatic, corrected: 1) && !leadingFullSwipe(.automatic, corrected: 2))
+        #expect(leadingFullSwipe(.on, corrected: 50) && !leadingFullSwipe(.off, corrected: 0))
+        #expect(!leadingFullSwipe(.on, corrected: 0, local: LocalState(sending: [item.id])))
+        #expect(!leadingFullSwipe(.on, corrected: 0, local: LocalState(queued: [item.id])))
     }
 }
