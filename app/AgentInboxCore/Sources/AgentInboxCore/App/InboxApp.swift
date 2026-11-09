@@ -162,6 +162,9 @@ public final class InboxApp {
     @ObservationIgnored private var syncing: [UUID: Task<SyncOutcome, Never>] = [:]
     /// The token of the stored pairing, which every call of it carries; closed once `revoked()` begins.
     @ObservationIgnored private var token: PairingToken?
+    /// The rest of the revocation on its way, from the wait for its pairing's syncs to the wipe (`revoked()`), which a later
+    /// pairing hera has taken lets end before its keys are committed (`endPairingInForce()`).
+    @ObservationIgnored private var revocation: Task<Void, Never>?
     /// One model per chat opened, kept while its screen is open, and once it has closed while a hold of its is pending, so
     /// that the hold settles into it and text the flow puts back reaches it (rulings on text put back into a chat, Task 25b,
     /// and on Task 30's chat models, Task 30b).
@@ -470,22 +473,33 @@ public final class InboxApp {
         self.reports = reports
         applying = Task { [weak self] in
             for await change in reported {
-                await self?.apply(change)
+                await self?.apply(change, from: engine)
             }
         }
         watchMarks(of: flow)
     }
 
-    /// The pairing flow stored a pairing hera has taken (`PairingFlow`, Task 31): the connection of the pairing in force, if
-    /// any, as before a later pairing or a rekey, goes as at a revocation, the store and the keys staying; the stored
-    /// pairing's client, engine and flow are built, and the app shows the stream from the store. While the app is in front it
-    /// then catches up as a foreground does, else the next foreground does that; last, it asks once for the badge (§9.8).
+    /// hera has taken a later pairing, or a rekey, whose keys the pairing flow commits next (`PairingFlow`, Task 31): a
+    /// revocation of the pairing in force on its way ends first, its keys discarded and the store wiped; otherwise the
+    /// connection of the pairing in force goes as at a revocation, the store and the keys staying, and its syncs, live loop
+    /// and flush stop. So nothing of the pairing in force discards the keys the flow then commits or wipes the pairing it
+    /// keeps for them (ruling 10b): neither the revocation's discard and wipe, nor the engine's own wipe at a revocation that
+    /// a sync on its way meets. Nothing of it begins afterwards: without its connection it syncs no more, and what its
+    /// engine reported reaches no later connection (`apply(_:from:)`).
+    func endPairingInForce() async {
+        await revocation?.value
+        guard engine != nil else { return }
+        visits += 1
+        dropConnection()
+        await stopTalking()
+    }
+
+    /// The pairing flow stored a pairing hera has taken (`PairingFlow`, Task 31), once the pairing in force had ended
+    /// (`endPairingInForce()`, which runs again here and finds nothing to end): the stored pairing's client, engine and flow
+    /// are built, and the app shows the stream from the store. While the app is in front it then catches up as a foreground
+    /// does, else the next foreground does that; last, it asks once for the badge (§9.8).
     func completePairing() async {
-        if engine != nil {
-            visits += 1
-            dropConnection()
-            await stopTalking()
-        }
+        await endPairingInForce()
         guard let pairing = try? store.meta(.pairing, as: Pairing.self) else { return }
         connect(pairing)
         route = .stream
@@ -496,11 +510,10 @@ public final class InboxApp {
 
     /// hera revoked the device, and the engine wiped the store (§13.7): the pairing's connection goes at once
     /// (`dropConnection()`), so that nothing of the pairing signs, sends or keeps anything from now on, and every reply on its
-    /// way is dropped; the app shows pairing at once, its stream empty and nothing in it departed. Then, once every sync and
-    /// the live loop have stopped, the keys go and the store is wiped again of anything a sync on its way wrote since; keys
-    /// that cannot be discarded are noted in the store, after the wipe, for the next launch or foreground
-    /// (`discardKeysLeftOver()`), and the Positron cache is purged. Nothing of the old pairing stays in memory. It reacts
-    /// once, and only to the engine's `.revoked` or a change's `revoked`.
+    /// way is dropped; the app shows pairing at once, its stream empty and nothing in it departed. The rest is `revocation`
+    /// while it runs (`forgetRevokedPairing()`), so that a later pairing hera takes meanwhile lets it end before its keys are
+    /// committed, and the discard and the wipe never follow that commit (`endPairingInForce()`; ruling 10b). Nothing of the
+    /// old pairing stays in memory. It reacts once, and only to the engine's `.revoked` or a change's `revoked`.
     private func revoked() async {
         guard engine != nil else { return }
         visits += 1
@@ -516,6 +529,18 @@ public final class InboxApp {
         show(StreamInput(items: [], counts: nil, health: nil, local: LocalState()))
         stream.clearDeparted()
         route = .pairing
+        // Started at once, so that it runs here up to its first wait, as it would inline.
+        let rest = Task.immediate { await self.forgetRevokedPairing() }
+        revocation = rest
+        await rest.value
+        if revocation == rest { revocation = nil }
+    }
+
+    /// A revocation's rest, once its pairing's connection has gone (`revoked()`): once every sync and the live loop have
+    /// stopped, the keys go and the store is wiped again of anything a sync on its way wrote since; keys that cannot be
+    /// discarded are noted in the store, after the wipe, for the next launch or foreground (`discardKeysLeftOver()`), and the
+    /// Positron cache is purged.
+    private func forgetRevokedPairing() async {
         await stopTalking()
         let discarded = (try? keys.discard()) != nil
         try? store.wipe()
@@ -526,8 +551,9 @@ public final class InboxApp {
 
     /// The connection of the pairing in force goes, at once: its token closes and its flow with it, so that nothing of it
     /// signs, sends or keeps anything from now on and every reply on its way is dropped; its client, engine, flow and
-    /// pairing, its chats' models, its swipes and its engine's lines go, and the changes its engine reports are applied no
-    /// more. What is on its way stops at `stopTalking()`; the store and the keys stay.
+    /// pairing, its chats' models, its swipes and its engine's lines go, and what its engine reported is applied no more,
+    /// what it reported before and has yet to be taken included (`apply(_:from:)`). What is on its way stops at
+    /// `stopTalking()`; the store and the keys stay.
     private func dropConnection() {
         token?.close()
         flow?.close()
@@ -583,20 +609,25 @@ public final class InboxApp {
         return outcome
     }
 
-    /// Applies one change the engine reported (§12.6): a revocation; else the store pruned after a resync (§13.7), the
-    /// engine's state read, the screens brought into step, every chat whose model is kept told that hera was heard, so that
-    /// its offline line goes (ruling on the chat's lines, Task 25b), each of them that the change names, by its item or one of
-    /// its messages, given its stored messages again, every one after a resync (ruling on Task 30's chat models, Task 30b;
-    /// review 1 of Task 30b), and the outbox flushed while it holds due entries (§9.5).
-    private func apply(_ change: SyncChange) async {
-        guard engine != nil else { return }
+    /// Applies one change that `reporter`, the engine of the connection in force, reported (§12.6): a revocation; else the
+    /// store pruned after a resync (§13.7), the engine's state read, the screens brought into step, every chat whose model is
+    /// kept told that hera was heard, so that its offline line goes (ruling on the chat's lines, Task 25b), each of them that
+    /// the change names, by its item or one of its messages, given its stored messages again, every one after a resync
+    /// (ruling on Task 30's chat models, Task 30b; review 1 of Task 30b), and the outbox flushed while it holds due entries
+    /// (§9.5).
+    ///
+    /// A change of an engine whose connection has gone is not applied, before or after it waits: a stream that has finished
+    /// still gives what was reported into it before, so the changes behind one that takes long, as a revocation does, come
+    /// once a later pairing's connection may stand, which they must not revoke or bring into step (review 1 of Task 31).
+    private func apply(_ change: SyncChange, from reporter: SyncEngine) async {
+        guard engine === reporter else { return }
         if change.revoked {
             await revoked()
             return
         }
         if change.resynced { try? store.prune(now: WireTime(date: now())) }
         await readEngine()
-        guard engine != nil else { return }
+        guard engine === reporter else { return }
         refresh(holds: change.holds, serverTime: change.serverTime)
         let named = change.items.union(change.messages)
         for (chatId, chat) in chats {

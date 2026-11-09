@@ -12,9 +12,11 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 /// it to Task 31: the probe before anything goes; the keys (fresh ones staged for a later pairing and after a reinstall, the
 /// first pairing's own, a rekey's same `sig`); the polls signed with the keys hera holds, under the 202's id; hera's waiting
 /// line beside the comparison code; the pairing in force kept until hera takes the new one, and kept when the new one fails;
-/// a commit that throws retried, never dropped; hera's whole roster as the known devices; the rekey that ends on the new
-/// `roster` key, its 10 minutes, and its `faceid` alarm acknowledged and numbered on; the lines for a refusal, for no listener
-/// answering and for a link the build refuses; a pairing link's route; and a link that comes while one runs.
+/// once hera takes it, the pairing in force stopped before the new keys are kept, a revocation of it on its way ended first,
+/// and a revocation its connection reported late reaching no later pairing (review 1 of Task 31); a commit that throws
+/// retried, never dropped; hera's whole roster as the known devices; the rekey that ends on the new `roster` key, its 10
+/// minutes, and its `faceid` alarm acknowledged and numbered on; the lines for a refusal, for no listener answering and for a
+/// link the build refuses; a pairing link's route; and a link that comes while one runs.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct PairingFlowContractTests {
@@ -40,6 +42,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         let app: InboxApp
         let flow: PairingFlow
         let fake: FakeGateway
+        /// `fake` behind `Holding`, which the app and the flow go through, when the rig holds a request on its way.
+        let held: Holding?
         let secrets: any SecretStore
         let badge: BadgeLog
         let face: Enrolment
@@ -49,22 +53,25 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     }
 
     /// A flow over a new app on `FakeGateway`, in the Simulator's environment unless `env` says otherwise, whose LAN probe
-    /// answers `reaches`.
+    /// answers `reaches`; with `holding`, the `after + 1`th request to its path is held on its way (`Holding`).
     func rig(
-        env: GatewayEnv = .dev, secrets: any SecretStore = MemorySecretStore(), face: Data? = Data([1, 2]), reaches: Bool = true
+        env: GatewayEnv = .dev, secrets: any SecretStore = MemorySecretStore(), face: Data? = Data([1, 2]), reaches: Bool = true,
+        holding: (path: String, after: Int)? = nil
     ) throws -> Rig {
         let clock = PairingClock(t0), sleeper = Sleeper(), badge = BadgeLog(), enrolment = Enrolment(face)
         let fake = FakeGateway(now: { clock.now })
+        let held = holding.map { Holding(fake, holding: $0.path, after: $0.after) }
+        let transport: any HTTPTransport = if let held { held } else { fake }
         let platform = Platform(
-            secrets: secrets, keyFactory: SoftwareKeyFactory(), transport: { _ in fake }, badge: badge, protector: NoProtection(),
-            storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil), deviceName: "Simulator",
-            model: "iPhone17,1", os: "26.4", platformName: env == .dev ? "simulator" : "ios", env: env,
+            secrets: secrets, keyFactory: SoftwareKeyFactory(), transport: { _ in transport }, badge: badge,
+            protector: NoProtection(), storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil),
+            deviceName: "Simulator", model: "iPhone17,1", os: "26.4", platformName: env == .dev ? "simulator" : "ios", env: env,
             biometryState: { enrolment.current }, now: { clock.now }, timeZone: .gmt, sleep: { try await sleeper.sleep($0) })
         let app = try InboxApp(platform: platform)
         let probe = ProbeLog(reaches: reaches, fake: fake)
         return Rig(
-            app: app, flow: PairingFlow(app: app, probe: probe), fake: fake, secrets: secrets, badge: badge, face: enrolment,
-            clock: clock, sleeper: sleeper, probe: probe)
+            app: app, flow: PairingFlow(app: app, probe: probe), fake: fake, held: held, secrets: secrets, badge: badge,
+            face: enrolment, clock: clock, sleeper: sleeper, probe: probe)
     }
 
     func requests(_ fake: FakeGateway, to path: String) -> [HTTPRequest] {
@@ -128,6 +135,22 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
             try #require(ContinuousClock.now < deadline, "waited 5 s")
             try await Task.sleep(for: .milliseconds(2))
         }
+    }
+
+    /// Whether `happened` comes to hold within `bound`, looked at every 2 ms: for what must not happen while something waits.
+    /// The flow does in microseconds what the bound gives it 200 ms for.
+    func comesTrue(within bound: Duration = .milliseconds(200), _ happened: () throws -> Bool) async throws -> Bool {
+        let deadline = ContinuousClock.now + bound
+        while ContinuousClock.now < deadline {
+            if try happened() { return true }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        return try happened()
+    }
+
+    /// Whether hera has seen a poll of the later pairing, signed under the 202's device id.
+    func polled(_ fake: FakeGateway) -> Bool {
+        requests(fake, to: "/v1/sync").contains { keyId($0) == "\(paired).sig" }
     }
 
     // MARK: The probe and the keys (§13.1, CC-31)
@@ -215,8 +238,10 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 
     /// An app paired as `aaaaaaaaaaaa` for the invite's gateway, launched, with the keys it enrolled; then the Face ID state
     /// its pairing saved, after the launch compared it, so that no `faceid` alarm makes the link a rekey.
-    func laterRig(secrets: any SecretStore = MemorySecretStore()) async throws -> (Rig, DeviceKeys) {
-        let r = try rig(secrets: secrets)
+    func laterRig(
+        secrets: any SecretStore = MemorySecretStore(), holding: (path: String, after: Int)? = nil
+    ) async throws -> (Rig, DeviceKeys) {
+        let r = try rig(secrets: secrets, holding: holding)
         try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
         let enrolled = try r.app.keys.current()
         await r.app.launched()
@@ -296,6 +321,95 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(r.flow.step == .failed(line: "Request refused: unknown key."))
         // The wipe took the state the revoked pairing saved; the attempt gives back nothing of it.
         #expect(try r.app.store.meta(.faceIDState, as: Data.self) == nil)
+    }
+
+    // MARK: The pairing in force as hera takes a later one (ruling 10b; review 1 of Task 31)
+
+    /// A later pairing in front, on `Holding`: the foreground's sync went, and the live loop's first is held on its way, so
+    /// that the connection of the pairing in force cannot stop, nor a revocation of it get past `stopTalking()`, until the
+    /// test lets that sync through. Also the `sig` record the keychain holds for the pairing in force.
+    func heldLiveRig() async throws -> (Rig, Holding, Data?) {
+        let (r, _) = try await laterRig(holding: ("/v1/sync", 1))
+        let held = try #require(r.held)
+        await r.app.foreground()
+        try await held.arrived()
+        return (r, held, try r.secrets.read(KeySlot.sig.rawValue))
+    }
+
+    /// Whether the later pairing has been kept: `.paired`, or the keychain's `sig` record no longer `enrolled`'s.
+    func kept(_ r: Rig, over enrolled: Data?) throws -> Bool {
+        try r.flow.step == .paired || r.secrets.read(KeySlot.sig.rawValue) != enrolled
+    }
+
+    @Test func aRevocationOnItsWayWhenHeraTakesALaterPairingEndsBeforeTheKeysAreKept() async throws {
+        let (r, held, enrolled) = try await heldLiveRig()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        let staged = [try point(body, "sig_key"), try point(body, "roster_key")]
+        // hera revokes the pairing in force, whose revocation waits in `stopTalking()` for the live loop.
+        r.fake.script("GET", "/v1/sync", status: 403, json: refusal(403, "device_revoked", "This device was revoked."))
+        let revoking = Task { await r.app.networkChanged() }
+        try await until { r.app.route == .pairing && r.app.pairing == nil }
+        // Meanwhile hera takes the later pairing: its keys wait for the revocation's discard and wipe.
+        r.fake.confirmPairing()
+        let waiting = Task { await r.flow.awaitConfirmation() }
+        try await until { polled(r.fake) }
+        #expect(try await !comesTrue { try kept(r, over: enrolled) })
+        held.release()
+        await revoking.value
+        await waiting.value
+        // The keys hera took and the pairing kept for them outlast the revocation, which discarded only the revoked keys.
+        #expect(r.flow.step == .paired && r.app.route == .stream && r.app.pairing == pairing(paired))
+        #expect(try r.app.store.meta(.pairing, as: Pairing.self) == pairing(paired) && points(r.app.keys.current()) == staged)
+        #expect(try r.app.store.meta(.keysToDiscard, as: Bool.self) == nil)
+        let last = try #require(requests(r.fake, to: "/v1/sync").last)
+        #expect(keyId(last) == "\(paired).sig" && signed(last, by: staged[0]))
+    }
+
+    @Test func aLaterPairingIsKeptOnlyOnceTheConnectionItReplacesHasStopped() async throws {
+        let (r, held, enrolled) = try await heldLiveRig()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        r.fake.confirmPairing()
+        let waiting = Task { await r.flow.awaitConfirmation() }
+        try await until { polled(r.fake) }
+        // A sync of the pairing in force is on its way: whatever it does as it ends, as wipe the store at a revocation it
+        // meets, it does before the keys hera took are committed and the pairing kept.
+        #expect(try await !comesTrue { try kept(r, over: enrolled) })
+        held.release()
+        await waiting.value
+        #expect(r.flow.step == .paired && r.app.route == .stream && r.app.pairing == pairing(paired))
+        #expect(try points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+        #expect(try r.app.store.meta(.pairing, as: Pairing.self) == pairing(paired))
+    }
+
+    @Test func aRevocationTheReplacedConnectionReportedLateRevokesNoLaterPairing() async throws {
+        let (r, held, enrolled) = try await heldLiveRig()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        let staged = [try point(body, "sig_key"), try point(body, "roster_key")]
+        // Two syncs meet hera's revocation of the pairing in force. The engine wipes the store at each and then reports it;
+        // the badge holds both reports until both are ready, and the main actor takes neither until both are on their way.
+        // So the app takes the first, which revokes and waits for the live loop, with the second queued behind it.
+        r.badge.holdClearings()
+        for _ in 0..<2 {
+            r.fake.script("GET", "/v1/sync", status: 403, json: refusal(403, "device_revoked", "This device was revoked."))
+        }
+        let revoking = [Task { await r.app.networkChanged() }, Task { await r.app.networkChanged() }]
+        try await until { r.badge.heldClearings == 2 }
+        r.badge.releaseClearings()
+        usleep(50_000)
+        try await until { r.app.route == .pairing && r.app.pairing == nil }
+        r.fake.confirmPairing()
+        let waiting = Task { await r.flow.awaitConfirmation() }
+        try await until { polled(r.fake) }
+        #expect(try await !comesTrue { try kept(r, over: enrolled) })
+        // hera's confirmation goes first once the revocation ends; the second report comes after, from a connection gone.
+        held.release()
+        for task in revoking { await task.value }
+        await waiting.value
+        #expect(r.flow.step == .paired && r.app.route == .stream && r.app.pairing == pairing(paired) && r.app.client != nil)
+        #expect(try r.app.store.meta(.pairing, as: Pairing.self) == pairing(paired) && points(r.app.keys.current()) == staged)
     }
 
     @Test func aLinkWhileTheKeysHeraTookAreKeptIsLeftAlone() async throws {
@@ -624,18 +738,54 @@ final class Sleeper: Sendable {
     }
 }
 
-/// The badge, which counts the requests for its permission.
+/// The badge, which counts the requests for its permission, and holds each clearing of it while told to.
 final class BadgeLog: BadgeSetter, Sendable {
-    private let asked = Mutex(0)
-
-    var requests: Int {
-        asked.withLock { $0 }
+    private struct State {
+        var requests = 0
+        var holdingClearings = false
+        var held: [CheckedContinuation<Void, Never>] = []
     }
 
-    func set(_ count: Int) async {}
+    private let state = Mutex(State())
+
+    var requests: Int {
+        state.withLock { $0.requests }
+    }
+
+    /// How many clearings are held.
+    var heldClearings: Int {
+        state.withLock { $0.held.count }
+    }
+
+    /// Holds each clearing of the badge from now on until `releaseClearings()`: the engine clears it at a revocation once it
+    /// has wiped the store, and reports the revocation after.
+    func holdClearings() {
+        state.withLock { $0.holdingClearings = true }
+    }
+
+    /// Lets every clearing held go at once, and holds none from now on.
+    func releaseClearings() {
+        let held = state.withLock { state in
+            state.holdingClearings = false
+            defer { state.held = [] }
+            return state.held
+        }
+        held.forEach { $0.resume() }
+    }
+
+    func set(_ count: Int) async {
+        guard count == 0 else { return }
+        await withCheckedContinuation { continuation in
+            let holding = state.withLock { state in
+                if state.holdingClearings { state.held.append(continuation) }
+                return state.holdingClearings
+            }
+            if !holding { continuation.resume() }
+        }
+    }
 
     func requestAuthorization() async {
-        asked.withLock { $0 += 1 }
+        state.withLock { $0.requests += 1 }
     }
 }
 

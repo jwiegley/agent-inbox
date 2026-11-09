@@ -24,8 +24,10 @@ public protocol LocalNetworkProbing: Sendable {
 /// The pairing's calls sign with the keys the attempt pairs with, under `pair:` and then the device id of hera's 202, so that
 /// the polls are signed with keys hera holds; the key ring adopts a later pairing's staged keys only at `.paired`
 /// (`KeyRing.commitPairing()`), and drops them on every way an attempt fails (`KeyRing.discardPairing()`): until then the
-/// pairing in force, its keys and its stored record stay as they were (ruling 10b). The staged keys live in memory, so a
-/// relaunch between the 202 and `.paired` starts the pairing over, and hera drops the pending device 10 minutes on.
+/// pairing in force, its keys and its stored record stay as they were (ruling 10b). Once hera has taken the device, the
+/// pairing in force ends before the commit, and a revocation of it on its way runs to its end, so that nothing of it discards
+/// the keys hera took or wipes the pairing kept for them (`InboxApp.endPairingInForce()`). The staged keys live in memory,
+/// so a relaunch between the 202 and `.paired` starts the pairing over, and hera drops the pending device 10 minutes on.
 ///
 /// When the stored pairing has the code's pin and Face ID's enrolment has changed since it (the `faceid` alarm was raised for
 /// the enrolment saved then, acknowledged or not), the link is a rekey (C6.4): the same `sig`, a new `roster`, signed
@@ -138,7 +140,8 @@ public final class PairingFlow {
     /// the 202's device id, and shows hera's line (`.waiting`) while it answers `device_pending`, or, for a rekey, which hera
     /// answers while the device's roster entry still holds its old `roster` key, `Lines.confirmTheCodeOnHera`.
     ///
-    /// Once hera takes the device, the key ring commits the staged keys, retried every 2 s while it throws and never
+    /// Once hera takes the device, the pairing in force ends, a revocation of it on its way running to its end first
+    /// (`InboxApp.endPairingInForce()`); then the key ring commits the staged keys, retried every 2 s while it throws and never
     /// dropped then, since hera holds them (ruling 10b); the pairing is stored with Face ID's state, a pairing's known devices
     /// become hera's whole roster as that answer gives it, the `faceid` alarm of the enrolment it replaced is acknowledged
     /// and the next is numbered on (`InboxApp.faceIDEnrolmentReplaced()`); then `.paired`, and the app takes the pairing
@@ -188,11 +191,14 @@ public final class PairingFlow {
 
     // MARK: The attempt's end
 
-    /// hera took the device: the staged keys are committed and the pairing kept, both retried every 2 s while either throws,
-    /// and the attempt is no longer replaced meanwhile; then `.paired`, and the app takes the pairing. A wait the platform's
-    /// sleep ends leaves the attempt to a later `awaitConfirmation()`.
+    /// hera took the device: the pairing in force ends first, a revocation of it on its way running to its end
+    /// (`InboxApp.endPairingInForce()`), so that nothing of it discards the keys hera now holds or wipes the pairing kept for
+    /// them (ruling 10b); then the staged keys are committed and the pairing kept, both retried every 2 s while either
+    /// throws, and the attempt is no longer replaced meanwhile; then `.paired`, and the app takes the pairing. A wait the
+    /// platform's sleep ends leaves the attempt to a later `awaitConfirmation()`.
     private func paired(_ attempt: Attempt, _ accepted: Accepted, roster: [Device]) async {
         attempt.committing = true
+        await app.endPairingInForce()
         while true {
             do {
                 try app.keys.commitPairing()
