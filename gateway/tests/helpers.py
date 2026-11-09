@@ -105,6 +105,23 @@ DISCUSSION_DDL = '''
       event TEXT PRIMARY KEY, request TEXT NOT NULL);
     '''
 
+# A real Claude menu pane, the director's own test fixture: director/test_discord_qna.py:20-33, verbatim (the plan
+# cites :21-33; the assignment spans :20-33 in the live tree and at 9ee41da, byte for byte).
+MENU = """Private transcript must not be posted
+ ☐ Policy
+│ Which policy should be used for this
+│ evaluation?
+
+❯ 1. Strict (Recommended)
+     Reject skipped lanes.
+  2. Permissive
+     Report skipped lanes.
+  3. Type something.
+──────────────────────
+  4. Chat about this
+Enter to select · ↑/↓ to navigate · Esc to cancel
+"""
+
 # What discord_qna.parse() gives for MENU (director/test_discord_qna.py:20-33) asked "Which policy should be used for
 # this evaluation?", worked by hand from discord_qna.py:401-436: the body is the menu from its boxed question down to
 # the line above "Enter to select", each line trimmed, the box's │ and the rule dropped; the fingerprint is the

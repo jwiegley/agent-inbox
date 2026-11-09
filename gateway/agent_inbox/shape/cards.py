@@ -1,0 +1,247 @@
+"""Router cards to items (design §4.3 rows 1 to 8, 12 and 13, §4.9, §6.11; contracts C1, C8.1, C8.2).
+
+A card is a row of the router's store: a menu, a review, a goal draft, a prose yes/no or a permission dialog, as the
+router parsed it from its session's pane, the options keyed "1", "2", ... (C8.1). `shape_card` makes one row a `qna:`
+item. Every text it takes from the row, the catalog or the transcript is sanitized before it is shaped or assessed
+(§12.2 item 2, C0.4). The raw text is read only to foresee the router's own checks of it: the joins' comparison of
+labels and the custom-choice test (C8.2).
+
+A Claude menu is answerable only while its transcript holds exactly the question the pane shows, with labels that match
+the pane's in order (§4.9). `join_claude` compares each label as the item will show it with the pane's label as the
+router stored it, by `labels_match`: the comparison R1 makes when John answers (C8.2), so that the gateway and the
+router agree by construction. A Pi or Codex card rests on the router's own parse, since the transcript readers return
+no questions for those tools.
+"""
+import re
+from dataclasses import dataclass
+
+from agent_inbox.clock import ts
+from agent_inbox.ids import SESSION_ID
+from agent_inbox.model import blank_item, option
+from agent_inbox.readers.catalog import Session, is_positron
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.scanstate import host_of
+from agent_inbox.sanitize import sanitize
+# The menu's escapes and C8.2's normalization are shape.risk's, imported and never copied, so that the cards and the
+# risk report drop the same options (ruling s1120-8).
+from agent_inbox.shape.risk import ESCAPES, assess, is_escape, norm_label
+from agent_inbox.vocab import RECEIPTS, REFUSALS
+
+# The router's pattern for an option it will not type, since choosing one opens a text field (discord_qna.py:21-22,
+# copied). R1 refuses such a choice (C8.2 step 7).
+CUSTOM_CHOICE = re.compile(
+    r"type something|chat about|\bother\b|\bcustom\b|write your own answer|none of the above", re.I)
+
+# The lines a card shows (C1.2, C11): each escape's reason (C1.7); the mark, and each option's reason, of a card whose
+# join failed (§4.9; the line C8.2's label_mismatch refusal shows too); a permission dialog's mark until R8 (§4.3 rows
+# 7 and 8); and C11.1's line for an option the router cannot type.
+_NEEDS_PANE_FOR_NOW = "Needs the pane for now"
+_LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
+_ANSWER_IN_PANE = "Answer in the pane"
+_CHOICE_NEEDS_PANE = REFUSALS["choice_needs_pane"][1]
+
+_RECOMMENDED = "(Recommended)"  # what ends the label of the option Claude recommends (C1.2)
+_REVIEWS = ({"1": "Submit answers", "2": "Cancel"}, {"1": "Submit these answers"})  # Claude's review, then Pi's
+# A yes/no menu's two options begin with one of these words, whole: "Yes, ship it" affirms and "Yesterday" does not.
+_AFFIRMING = re.compile(r"(?:Yes|Confirm|Submit|Approve|Proceed|Allow)\b")
+_REFUSING = re.compile(r"(?:No|Cancel|Deny|Reject)\b")
+_CONFIRM = re.compile(r"Confirm\b")
+_UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's own parse (§4.9)
+_FLOORS = {"permission": ("risky", "permission-dialog"), "prose-yesno": ("risky", "prose-yesno")}  # §4.6
+_PERMISSION_ASK = "Do you want to proceed?"  # the line below a permission dialog's command
+
+
+@dataclass(frozen=True)
+class JoinResult:
+    """What `join_claude` found. When `ok`: the question's 0-based index in its call (for a review step, the number of
+    the call's questions); the form's steps, its questions and then the review, or None for a call of one question,
+    which is no form; the call's `tool_use_id`; and for a question, its labels as the item shows them, sanitized and
+    with one trailing `(Recommended)` removed, their descriptions, sanitized, and the index of the recommended label,
+    None unless exactly one is marked. A review step shows the snapshot's own labels, so its join carries none."""
+    ok: bool
+    question_index: int | None
+    steps: int | None
+    tool_use_id: str | None
+    labels: tuple[str, ...]
+    descriptions: tuple[str | None, ...]
+    recommended: int | None
+
+
+_NO_JOIN = JoinResult(False, None, None, None, (), (), None)
+
+
+def labels_match(shown: str, snapshot_label: str) -> bool:
+    """C8.2's rule, as R1 applies it to the label John chose: normalized by `norm_label`, the labels are equal, or the
+    snapshot's label followed by one space begins the shown one, since the pane showed only the first line of a label
+    that wrapped."""
+    shown, pane = norm_label(shown), norm_label(snapshot_label)
+    return shown == pane or shown.startswith(pane + " ")
+
+
+def _real_options(snapshot: dict) -> list[tuple[str, str]]:
+    """The snapshot's options as (key, label), the label as the router stored it and in its order, the menu's escapes
+    left out. The escape is told by the sanitized label, so that no invisible character passes one off as an option."""
+    return [(key, label) for key, label in snapshot["options"].items() if not is_escape(sanitize(label))]
+
+
+def classify(snapshot: dict) -> tuple[str, str]:
+    """A card's `(source, kind)` (C1.3), from what the router's parse recorded: a permission dialog and a prose yes/no
+    by their flags, a review by its exact options, a Pi goal draft by its confirmation and its first option, and
+    anything else a menu, a yes/no when exactly two real options remain, the first affirming and the second refusing
+    (§4.1), and otherwise a poll."""
+    options = snapshot["options"]
+    if snapshot.get("command_permission"):
+        return "permission", "yesno"
+    if snapshot.get("reply_mode") == "text":
+        return "prose-yesno", "yesno"
+    if options in _REVIEWS:
+        return "review", "yesno"
+    labels = [sanitize(label) for label in options.values()]
+    if snapshot.get("tool") == "pi" and snapshot.get("confirmation") and labels and _CONFIRM.match(labels[0]):
+        return "goal-draft", "yesno"
+    real = [sanitize(label) for _, label in _real_options(snapshot)]
+    if len(real) == 2 and _AFFIRMING.match(real[0]) and _REFUSING.match(real[1]):
+        return "menu", "yesno"
+    return "menu", "poll"
+
+
+def _dicts(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(entry, dict) for entry in value)
+
+
+def _pending_calls(transcript: dict) -> list[dict] | None:
+    """The pending AskUserQuestion calls of a `question` result, as `thread_transcript.py` gives them: each with its
+    `tool_use_id` and its `questions`, each question with its text and its `options`, each option with a `label` and,
+    if it has one, a `description`, all of them text. A held read has none, nor has the launcher's failure, which
+    lacks the key. None for anything else: a result in another shape joins nothing."""
+    calls = transcript.get("pending_questions", [])
+    if not (_dicts(calls) and all(isinstance(call.get("tool_use_id"), str) and _dicts(call.get("questions"))
+                                  for call in calls)):
+        return None
+    for question in (question for call in calls for question in call["questions"]):
+        if not (isinstance(question.get("question"), str) and _dicts(question.get("options"))
+                and all(isinstance(choice.get("label"), str) and isinstance(choice.get("description"), str | None)
+                        for choice in question["options"])):
+            return None
+    return calls
+
+
+def _unmarked(label: str) -> str:
+    """`label` with one trailing `(Recommended)` removed, and the white space before it; any other label as it is."""
+    head = label.rstrip()
+    return head.removesuffix(_RECOMMENDED).rstrip() if head.endswith(_RECOMMENDED) else label
+
+
+def join_claude(snapshot: dict, transcript: dict, review: bool = False) -> JoinResult:
+    """The join of §4.9 between a Claude card and its session's transcript, read by `thread_transcript.py`'s `question`.
+
+    A question joins when exactly one question of the pending calls has the snapshot's question as its text, the two
+    normalized alike, and its labels match the snapshot's real ones in number and in order: each label as the item will
+    show it (sanitized, one trailing `(Recommended)` removed) against the pane's label as the router stored it, by
+    `labels_match`. R1 makes that comparison when John answers (C8.2), so a label the sanitizer changes fails here, as
+    it would there. A review step joins when exactly one pending call asks two or more questions, and its index is
+    their number. Anything else joins nothing."""
+    calls = _pending_calls(transcript)
+    if calls is None:
+        return _NO_JOIN
+    if review:
+        forms = [call for call in calls if len(call["questions"]) >= 2]
+        if len(forms) != 1:
+            return _NO_JOIN
+        count = len(forms[0]["questions"])
+        return JoinResult(True, count, count + 1, forms[0]["tool_use_id"], (), (), None)
+    asked = norm_label(snapshot["question"])  # C8.2's normalization: for a question, its white space
+    found = [(call, index) for call in calls for index, question in enumerate(call["questions"])
+             if norm_label(question["question"]) == asked]
+    if len(found) != 1:
+        return _NO_JOIN
+    call, index = found[0]
+    choices = call["questions"][index]["options"]
+    labels = [sanitize(choice["label"]) for choice in choices]
+    shown = [_unmarked(label) for label in labels]
+    pane = [label for _, label in _real_options(snapshot)]
+    if len(shown) != len(pane) or not all(map(labels_match, shown, pane)):
+        return _NO_JOIN
+    marked = [position for position, (label, plain) in enumerate(zip(labels, shown)) if plain != label]
+    count = len(call["questions"])
+    return JoinResult(True, index, count + 1 if count > 1 else None, call["tool_use_id"], tuple(shown),
+                      tuple(sanitize(choice["description"]) if choice.get("description") else None
+                            for choice in choices),
+                      marked[0] if len(marked) == 1 else None)
+
+
+def _command(body: str) -> str:
+    """A permission dialog's command: its body above the last `Do you want to proceed?` line, verbatim but for the blank
+    lines at either end. A body without that line is all command, so that nothing of it is hidden."""
+    lines = body.split("\n")
+    asks = [index for index, line in enumerate(lines) if line.strip() == _PERMISSION_ASK]
+    above = lines[:asks[-1]] if asks else lines
+    kept = [index for index, line in enumerate(above) if line.strip()]
+    return "\n".join(above[kept[0]:kept[-1] + 1]) if kept else ""
+
+
+def _needs_pane_escape() -> dict:
+    return {"enabled": False, "via": None, "reason": _NEEDS_PANE_FOR_NOW}
+
+
+def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | None, positron_hosts: tuple[str, ...],
+               first_id: str | None = None, first_created: float | None = None) -> dict:
+    """The `qna:` item of a router row: all of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills.
+
+    `join` is `join_claude`'s result for a Claude menu or review step, made with `review` for a review, and None where
+    none was made. Such a card is answerable only while its join holds: without one, every option is disabled and the
+    item needs the pane (§4.9). No other card needs a join, and none given to it is read. `session` is the catalog's
+    row for the card's session, None when the catalog lacks it. A form's later step names its first tab: `first_id`
+    gives the item its id and `first_created` its `since` (§4.3 row 12, §6.11)."""
+    snapshot = row.snapshot
+    source, kind = classify(snapshot)
+    location = sanitize(row.location)
+    item = blank_item(f"qna:{first_id or row.id}", kind, source, host_of(location))
+
+    # The asker is the catalog's session, else what the row's location and identity say; its host is the location's.
+    asker = item["asker"]
+    if session is not None:
+        asker.update(session_id=session.id, title=None if session.title is None else sanitize(session.title),
+                     tool=session.tool, group=session.group, conductor=session.conductor_name)
+    else:
+        session_id = row.identity.get("session")
+        asker.update(session_id=session_id if isinstance(session_id, str) and SESSION_ID.fullmatch(session_id) else None,
+                     title=location.partition("/")[2] or None, tool=row.identity.get("tool") or "claude")
+    item["positron"] = is_positron(session, asker["host"], positron_hosts)
+
+    real = _real_options(snapshot)
+    needs_join = source in ("menu", "review") and snapshot.get("tool") not in _UNJOINED_TOOLS
+    joined = join if needs_join and join is not None and join.ok else None
+    if joined is not None and len(joined.labels) != (len(real) if source == "menu" else 0):
+        joined = None  # a join made for another step, or of another snapshot
+    failed = needs_join and joined is None
+    if joined is not None and source == "menu":
+        shown = [(key, pane, label, description, position == joined.recommended)
+                 for position, ((key, pane), label, description)
+                 in enumerate(zip(real, joined.labels, joined.descriptions))]
+    else:
+        shown = [(key, pane, sanitize(pane), None, False) for key, pane in real]
+    options = []
+    for key, pane, label, description, recommended in shown:
+        # What the router cannot type is what its pattern finds in the pane's label as stored (C8.2 step 7).
+        reason = _LABELS_DIFFER if failed else _CHOICE_NEEDS_PANE if CUSTOM_CHOICE.search(pane) else None
+        options.append(option(key, label, description, recommended, enabled=reason is None, disabled_reason=reason))
+
+    ask, body = sanitize(snapshot["question"]), sanitize(snapshot["body"])
+    command = {"text": _command(body), "warning": None, "clipped": False} if source == "permission" else None
+    floor, floor_rule = _FLOORS.get(source, ("routine", None))
+    item.update(since=ts(row.created if first_created is None else first_created), ask=ask, context=body,
+                context_format="pane", options=options, command=command, fingerprint=row.fingerprint,
+                risk=assess(ask=ask, options=options, command=None if command is None else command["text"],
+                            context=body, floor=floor, floor_rule=floor_rule))
+    item["escapes"].update(reply=_needs_pane_escape(), chat=_needs_pane_escape())  # until R6 and R8 (C1.2)
+    if source != "prose-yesno":  # a native modal holds its session; a prose yes/no only if declared (§4.5)
+        item["blocking"] = {"value": True, "how": "modal", "blocks": None}
+    item["native"].update(router_id=row.id, router_status=row.status,
+                          question_index=0 if joined is None else joined.question_index,
+                          tool_use_id=None if joined is None else joined.tool_use_id, location=location)
+    if joined is not None and joined.steps is not None:  # a review step's index is the questions' number: the last step
+        item["form"] = {"step": joined.question_index + 1, "steps": joined.steps, "review": source == "review"}
+    # A permission dialog's answer is refused until R8 (§4.3 rows 7 and 8): the answer call's needs_pane check.
+    item["marks"]["needs_pane"] = _ANSWER_IN_PANE if source == "permission" else _LABELS_DIFFER if failed else None
+    return item
