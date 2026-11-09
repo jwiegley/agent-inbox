@@ -1,5 +1,6 @@
 """The command-line tool: the global options, and the registry that each task's commands join."""
 import argparse
+import json
 import sqlite3
 import stat
 import subprocess
@@ -13,9 +14,12 @@ from pathlib import Path
 from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.factor import factor_for, install_helper
+from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
+from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.routercopy import GitFailed, approve, resolve_commit, router_status
+from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
 from agent_inbox.vocab import GatewayError, error_body
@@ -371,6 +375,29 @@ def _show_review(status: dict, commit: str) -> None:
     print(f"Files changed: {len(changed)}")
     for path in changed:
         print(f"  {path}")
+
+
+@command("risk-report", "measure what share of the router's cards the risk rules mark protected, read-only",
+         (("--limit",), {"type": int, "metavar": "N", "help": "only the N most recent cards (default: every card)"}),
+         (("--json",), {"action": "store_true", "help": "print the report as one line of JSON"}))
+def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
+    """Measure the risk rules (design §4.6) over the router's store, `discord-qna.sqlite3` in `launch.data_dir(cfg)`,
+    which is only read. Print the report as one line of JSON with --json, otherwise a line for each rule that fired,
+    the most frequent first, and a last line for the protected share, and return 0. When the store cannot be read, say
+    why on stderr and return 1."""
+    path = data_dir(cfg) / "discord-qna.sqlite3"
+    try:
+        report = risk_report(path, args.limit)
+    except RouterUnavailable as err:
+        print(f"cannot read {path}: {err.cause}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(report))
+    else:
+        for rule, count in report["by_rule"].items():
+            print(f"{count:>5} {rule}")
+        print(f"{report['share_protected']} protected: {report['protected']} of {report['cards']} cards")
+    return 0
 
 
 def _why(err: Exception) -> str:
