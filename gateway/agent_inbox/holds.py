@@ -27,7 +27,6 @@ an event wakes the event streams (`Bus.notify`).
 """
 import asyncio
 import contextlib
-import copy
 import json
 import sqlite3
 from typing import TYPE_CHECKING
@@ -40,6 +39,7 @@ from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.pairing import roster
+from agent_inbox.receipts import new_receipt, record_receipt, with_receipt
 from agent_inbox.store import append_event, get_item, head_seq, items_by_ids, put_item, txn
 from agent_inbox.vocab import RECEIPTS, GatewayError, already_answered_line
 
@@ -112,7 +112,7 @@ class Holds:
                 raise GatewayError("hold_applied" if row["state"] == "applied" else "hold_not_found")
             row = self._row(hold_id)
             if cancelled:
-                self._release(row, _receipt("cancelled", None, None, now), now)
+                self._release(row, new_receipt("cancelled", None, None, now), now)
                 self._announce(row, now)
             self._record("hold-cancel", row, now, request_sig=request_sig, verdict="accepted", replayed=not cancelled)
         if cancelled:
@@ -226,15 +226,15 @@ class Holds:
         """After a failed applier, at `now`: each item of `hold` still `held` or `sending` in state `uncertain`, which
         keeps it in its run with a Check badge (C1.4), its answer's receipt `uncertain` on the item and on the answer's
         row while that is unsettled. An item the applier settled before it failed is left as it is."""
-        receipt = _receipt("uncertain", None, _UNCERTAIN, now)
+        receipt = new_receipt("uncertain", None, _UNCERTAIN, now)
         db = self.ctx.db
         with txn(db):
             for item in items_by_ids(db, [hold["target"], *(hold["targets"] or ())]):
                 if item["state"] in _IN_FLIGHT:
                     out = close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz)
-                    put_item(db, _with_receipt(out, hold["device_id"], hold["answer_id"], receipt), now,
+                    put_item(db, with_receipt(out, hold["device_id"], hold["answer_id"], receipt), now,
                              self.ctx.tag_key)
-            self._answer_receipt(hold["device_id"], hold["answer_id"], receipt, unsettled_only=True)
+            record_receipt(db, hold["device_id"], hold["answer_id"], receipt, unsettled_only=True)
 
     def _drop(self, hold_id: str, code: str, text: str, now: float, *, restart: bool = False) -> dict | None:
         """Drop the hold `hold_id`, if it is still pending, in the caller's transaction, and return it as dropped, its
@@ -244,7 +244,7 @@ class Holds:
         if not self._take(hold_id, "dropped", reason):
             return None
         row = self._row(hold_id)
-        self._release(row, {"state": "dropped", **reason}, now, restart=restart)
+        self._release(row, new_receipt("dropped", code, text, now), now, restart=restart)
         hold = self._announce(row, now)
         self._record("hold-drop", row, now, code=code)
         return hold
@@ -261,22 +261,10 @@ class Holds:
                 out = reopen(item)
                 if restart:
                     out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz)
-            out = _with_receipt(out, row["device_id"], row["answer_id"], receipt)
+            out = with_receipt(out, row["device_id"], row["answer_id"], receipt)
             if out is not item:
                 put_item(db, out, now, self.ctx.tag_key)
-        self._answer_receipt(row["device_id"], row["answer_id"], receipt)
-
-    def _answer_receipt(self, device_id: str, answer_id: str | None, receipt: dict, *,
-                        unsettled_only: bool = False) -> None:
-        """Give the answer `answer_id` of `device_id` `receipt` on its row of `answers`, if it has one, with the
-        receipt's state in the row's `state`; with `unsettled_only`, only while the row's receipt is `held` or
-        `sending`."""
-        if answer_id is None:
-            return
-        unsettled = " AND json_extract(receipt, '$.state') IN ('held', 'sending')" if unsettled_only else ""
-        self.ctx.db.execute(
-            f"UPDATE answers SET state = ?, receipt = ? WHERE device_id = ? AND answer_id = ?{unsettled}",
-            (receipt["state"], json.dumps(receipt, ensure_ascii=False), device_id, answer_id))
+        record_receipt(db, row["device_id"], row["answer_id"], receipt)
 
     def _resolved(self, winner: dict | None, target: str) -> str:
         """The text of a drop on `target`, which resolved during its hold with `winner` (`drop_for_target`)."""
@@ -335,20 +323,3 @@ def _hold_json(row: sqlite3.Row) -> dict:
 
 def _targets(row: sqlite3.Row) -> list[str] | None:
     return None if row["targets"] is None else json.loads(row["targets"])
-
-
-def _receipt(state: str, code: str | None, text: str | None, now: float) -> dict:
-    """A receipt of C1.2: `{state, code, text, at}`."""
-    return {"state": state, "code": code, "text": text, "at": ts(now)}
-
-
-def _with_receipt(item: dict, device_id: str, answer_id: str | None, receipt: dict) -> dict:
-    """`item` with `receipt` as its answer's, as a copy, when its answer is the one `device_id` gave under `answer_id`;
-    else `item` itself."""
-    answer = item["answer"]
-    if answer_id is None or answer is None or (answer.get("device_id"), answer.get("answer_id")) != (device_id,
-                                                                                                     answer_id):
-        return item
-    out = copy.deepcopy(item)
-    out["answer"]["receipt"] = dict(receipt)
-    return out

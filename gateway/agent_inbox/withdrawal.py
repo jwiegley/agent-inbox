@@ -25,9 +25,8 @@ import dataclasses
 import re
 from datetime import UTC, datetime, time, timedelta
 
-from agent_inbox import vocab
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.executors.router import answer_receipt, record_receipt, settle_from_row
+from agent_inbox.executors.router import settle_from_row
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -35,6 +34,7 @@ from agent_inbox.readers.routerstore import RouterRow, winner_of
 # The scanner's own line for a stall, which `shape_page` serves as a stall page's ask (`_page_kind`).
 from agent_inbox.readers.scanstate import _STALL_DETAIL, PassResult, host_clean, host_of, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles
+from agent_inbox.receipts import holds_answer, line_receipt, record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
@@ -172,8 +172,8 @@ class Withdrawal:
             if state == "awaiting_confirmation" and snap.now - first >= AWAITING_CONFIRMATION_S:
                 receipt_state = state = "uncertain"
             outcome = state, state, *(_answered(item, row, winner, snap.now) if state == "answered" else (0, {}))
-            if _holds_reply(item, winner):
-                receipt = answer_receipt(receipt_state, None, snap.now, self.ctx.cfg.tz)
+            if holds_answer(item, winner.get("device_id"), winner.get("answer_id")):  # the reply names its own answer
+                receipt = line_receipt(receipt_state, None, snap.now, self.ctx.cfg.tz)
         state, code, variant, args = outcome
         if state == item["state"] or (state == "awaiting_confirmation" and item["state"] not in _UNSETTLED):
             return None
@@ -257,10 +257,8 @@ class Withdrawal:
                 if outcome is None:
                     continue
                 state, code, winner, variant, args, decided = outcome
-                receipt = None if decided is None else {
-                    "state": "refused", "code": "closed", "at": ts(snap.now),
-                    "text": vocab.line(vocab.RECEIPTS[("refused", "closed")], self.ctx.cfg.tz,
-                                       decision=f"D-{decided.n}")}
+                receipt = None if decided is None else line_receipt("refused", "closed", snap.now, self.ctx.cfg.tz,
+                                                                    decision=f"D-{decided.n}")
                 written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
                                            **args))
             except Exception as error:
@@ -450,14 +448,6 @@ def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[int
     ours = answer.get("answer_id") == winner.get("answer_id") and answer.get("given_at")
     given = parse_ts(answer["given_at"]) if ours else row.created
     return 0, {"key": key, "secs": max(0, round(now - given))}
-
-
-def _holds_reply(item: dict, winner: dict) -> bool:
-    """Whether the item's answer is the one the row's `app:` reply names (C8.2's `message`): the same answer id, from
-    the same device, none for a notification's."""
-    answer = item["answer"]
-    return answer is not None and (answer.get("device_id"), answer.get("answer_id")) == (winner.get("device_id"),
-                                                                                       winner.get("answer_id"))
 
 
 def _newer_at(row: RouterRow, rows: list[RouterRow]) -> bool:

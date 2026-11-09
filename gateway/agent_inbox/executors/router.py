@@ -16,30 +16,29 @@ timeout may have pressed a key, so R1 is never called again for it: the row sett
 is recorded in the audit as `router-call`, with the question id, the status, the reason and `replayed`, never text.
 
 The receipt's text is C11.2's line (`vocab.RECEIPTS`), and the answer's row of `answers` takes the receipt, as the
-item's `answer.receipt` does while the item still holds this answer. The item's state moves only while the item is
-`sending`, as the answer's applier left it: an item that the engine settled meanwhile, on the row's own evidence, keeps
-the state it was given. Where C8.2 says that the item follows the row, another answer having claimed it, the executor
-leaves the state to the engine's rule 1, which reads the row every 5 s."""
+item's `answer.receipt` does while the item still holds this answer (`receipts`, which the holds and the engine's rule 1
+share). The item's state moves only while the item is `sending`, as the answer's applier left it: an item that the
+engine settled meanwhile, on the row's own evidence, keeps the state it was given. Where C8.2 says that the item
+follows the row, another answer having claimed it, the executor leaves the state to the engine's rule 1, which reads
+the row every 5 s."""
 import asyncio
-import copy
 import functools
-import json
 import re
-import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
 from agent_inbox import routercopy
 from agent_inbox.audit import append_audit, audit_body
-from agent_inbox.clock import parse_ts, ts
+from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.launch import call_launcher, data_dir
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_row, winner_of
 from agent_inbox.readers.run import RunResult
+from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt
 from agent_inbox.store import get_item, put_item, txn
-from agent_inbox.vocab import RECEIPTS, GatewayError, line
+from agent_inbox.vocab import RECEIPTS, GatewayError
 
 R1_TIMEOUT_S = 90.0  # C8.2: R1 is given as long as the bridge gives the router (bridge.py:2552-2558)
 PUBLISHING_POLL_S = 5.0  # C8.2: while the scanner posts the card, its row is read this often
@@ -125,19 +124,6 @@ def settle_from_row(row: RouterRow, now: float, called_at: float | None) -> tupl
     return None
 
 
-def answer_receipt(state: str, code: str | None, now: float, tz: str, **args: object) -> dict:
-    """C1.2's Receipt, `{state, code, text, at}`, its text C11.2's line for the state and the code (`vocab.RECEIPTS`),
-    filled from `args`."""
-    return {"state": state, "code": code, "text": line(RECEIPTS[(state, code)], tz, **args), "at": ts(now)}
-
-
-def record_receipt(db: sqlite3.Connection, device_id: str, answer_id: str, receipt: dict) -> None:
-    """Give the answer `answer_id` of `device_id` `receipt` on its row of `answers`, the receipt's state in the row's
-    `state`, as the replay of the answer call returns it (C3.1). An answer with no row changes nothing."""
-    db.execute("UPDATE answers SET state = ?, receipt = ? WHERE device_id = ? AND answer_id = ?",
-               (receipt["state"], json.dumps(receipt, ensure_ascii=False), device_id, answer_id))
-
-
 async def send_router_answer(ctx: Context, item: dict, answer: dict) -> dict:
     """Carry `answer`, the app's answer to the card `item` as its applier hands it over (`answer_id`, `choice`,
     `device_id`, `path` and the request's `signature`), to R1, under the lock of the card's session, and return the
@@ -151,7 +137,7 @@ async def send_router_answer(ctx: Context, item: dict, answer: dict) -> dict:
         outcome = await _carry(ctx, item, answer)
         now = ctx.clock.now()
         if outcome.receipt is None:
-            return answer_receipt("sending", None, now, ctx.cfg.tz, key=answer["choice"])
+            return line_receipt("sending", None, now, ctx.cfg.tz, key=answer["choice"])
         return _write(ctx, item["id"], answer, outcome, now)
 
 
@@ -297,7 +283,8 @@ async def _read(ctx: Context, qid: str) -> RouterRow | None:
 def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: float) -> dict:
     """The receipt of `outcome` written, in one transaction, and returned: on the answer's row of `answers`; on the item
     while its answer is this one; and the item in the outcome's state while it is still `sending`."""
-    receipt = answer_receipt(outcome.receipt, outcome.code, now, ctx.cfg.tz)
+    receipt = line_receipt(outcome.receipt, outcome.code, now, ctx.cfg.tz)
+    device_id, answer_id = answer["device_id"], answer["answer_id"]
     db = ctx.db
     with txn(db):
         stored = get_item(db, item_id)
@@ -305,12 +292,10 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: flo
             out = stored
             if outcome.state is not None and stored["state"] == "sending":
                 out = _moved(stored, outcome, answer, now, ctx.cfg.tz)
-            if _holds_answer(out, answer):
-                out = copy.deepcopy(out)
-                out["answer"]["receipt"] = receipt
+            out = with_receipt(out, device_id, answer_id, receipt)
             if out is not stored:
                 put_item(db, out, now, ctx.tag_key)
-        record_receipt(db, answer["device_id"], answer["answer_id"], receipt)
+        record_receipt(db, device_id, answer_id, receipt)
     return receipt
 
 
@@ -320,7 +305,7 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str) -> 
     the item need the pane, its labels differing (C8.2); a `session_changed` marks it re-reading until the engine's
     next clean pass (UX-15)."""
     if outcome.state == "answered":
-        held = _holds_answer(item, answer) and item["answer"].get("given_at")
+        held = holds_answer(item, answer["device_id"], answer["answer_id"]) and item["answer"].get("given_at")
         given = parse_ts(item["answer"]["given_at"] if held else item["since"])
         out = close(item, "answered", "answered", now, tz, key=answer["choice"], secs=max(0, round(now - given)))
     else:  # awaiting_confirmation, uncertain and refused are C1.5's codes as well as C1.4's states
@@ -330,10 +315,3 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str) -> 
     if outcome.code == "session_changed":
         out["marks"]["rereading"] = True
     return out
-
-
-def _holds_answer(item: dict, answer: dict) -> bool:
-    """Whether the item's answer is `answer`, the one its device gave under its id."""
-    held = item["answer"]
-    return held is not None and (held.get("device_id"), held.get("answer_id")) == (answer["device_id"],
-                                                                                 answer["answer_id"])
