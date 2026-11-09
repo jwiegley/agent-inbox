@@ -1,5 +1,7 @@
 """What the engine reads (design §12.2 item 1, §4.8; contracts C8.1, C8.3, C10.1): one snapshot of its sources a tick,
-and the three reads it makes of one session when it needs them.
+and the three reads it makes of one session when it needs them; and the stewards' files, which the fleet (CC-22) reads
+through the engine's sources (`Context.sources`), so that the two share one reader and its last good reads (C8.5; the
+coordinator's ruling on Task 28).
 
 `LiveSources` reads the router's store, the discussion store and `state.json` from `launch.data_dir(cfg)`, and the
 stewards' files, each in a thread, off the event loop: a store's read waits out a writer's lock for up to 1.4 s
@@ -58,6 +60,9 @@ class Sources(Protocol):
     async def pane(self, session: Session) -> str | None:
         """The session's pane as it stands, escape sequences and all; None when it could not be captured."""
 
+    async def stewards(self) -> dict[str, StewardFiles]:
+        """The stewards' files as they stand, by the reader that the snapshots read them with."""
+
 
 def stewards_dir(cfg: Config) -> Path:
     """Where the stewards' directories are: the conductor's own in production, and in development the fixture fleet's
@@ -101,7 +106,7 @@ class LiveSources:
         except RouterUnavailable as error:
             discussions, discussion_source = None, _cause(error)
         view = await asyncio.to_thread(self._state.read)
-        stewards = await asyncio.to_thread(self._stewards.scan)
+        stewards = await self.stewards()
         return Snapshot(now, rows, router_source, discussions, self._state.last_good, view is not None, stewards,
                         self._catalog.sessions(), self._catalog.hosts(), discussion_source, self._state.status)
 
@@ -137,6 +142,11 @@ class LiveSources:
 
     async def pane(self, session: Session) -> str | None:
         return await capture_pane(self._cfg, self._run, session)
+
+    async def stewards(self) -> dict[str, StewardFiles]:
+        """`StewardReader.scan` in a thread, off the event loop. The snapshots and the fleet each call it, and their
+        scans may overlap, as the reader allows."""
+        return await asyncio.to_thread(self._stewards.scan)
 
 
 async def capture_pane(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session) -> str | None:

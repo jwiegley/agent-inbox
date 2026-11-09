@@ -33,8 +33,10 @@ from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult
+from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES
 from agent_inbox.sigs import content_digest, signature_base
+from agent_inbox.sources import LiveSources
 from agent_inbox.store import meta_set, open_store, txn
 from tests.fakes import FIXTURES
 
@@ -328,8 +330,9 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
 
     `with_fixture_fleet` (Task 28) adds the fixture fleet: `tests/fixtures/conductor` copied to
     `tmp_path / "conductor"`, which `gateway.toml` makes `conductor_dir`, where a production context reads its stewards
-    (`sources.stewards_dir`), so that a test may write into the stewards' files and none writes into the fixtures; and
-    a Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors."""
+    (`sources.stewards_dir`), so that a test may write into the stewards' files and none writes into the fixtures; a
+    Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors; and, from Task 30c, the sources
+    that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
     settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
@@ -349,7 +352,17 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     ctx.read_row = functools.partial(read_row, router_store_of(cfg, tmp_path))
     if with_fixture_fleet:
         ctx.catalog = fixture_catalog(cfg, ctx.clock)
+        ctx.sources = fixture_sources(ctx)
     return ctx
+
+
+def fixture_sources(ctx: Context) -> LiveSources:
+    """The LiveSources of `ctx`'s configuration and catalog, as Task 38 makes them for the engine and the context. No
+    program is ever run through them: a call is a KeyError (`fake_runner` with no replies), so that none reaches the
+    live agent-deck or the launcher."""
+    refuse = fake_runner({}, [])
+    return LiveSources(ctx.cfg, ctx.catalog, Transcripts(ctx.cfg, lambda: ctx.cfg.router_copy_dir, run=refuse),
+                       run=refuse)
 
 
 def fixture_catalog(cfg: Config, clock: Clock, conductors: list[dict] | None = None) -> Catalog:

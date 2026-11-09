@@ -87,7 +87,7 @@ from agent_inbox.readers.run import run_json
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.store import events_after, get_item, head_seq, history_page, put_message
 from tests.fakes import FIXTURES
-from tests.helpers import CTX_NOW, fixture_catalog
+from tests.helpers import CTX_NOW, fixture_catalog, fixture_sources
 
 MALFORMED = {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": None}
 AT = "2026-11-07T22:19:00.000Z"  # when the closed items below left the stream, unless they say otherwise
@@ -552,6 +552,7 @@ def test_a_conductor_is_on_its_sessions_host_and_no_stewards_files_are_read_whil
                                                                                                   monkeypatch):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     remote_catalog(ctx, [{"name": "director", "running": False, "session_id": ANDORIA, "session_title": None}])
+    ctx.sources = fixture_sources(ctx)  # the engine's, through which the fleet would read them (Task 30c)
     def unread(self):
         raise AssertionError("no steward is named, so no steward's files are read")
     monkeypatch.setattr(StewardReader, "scan", unread)
@@ -587,3 +588,144 @@ def test_the_fixture_fleet_is_a_copy_of_the_conductor_fixtures_and_a_catalog_of_
     assert sorted(ctx.catalog.sessions()) == ["0a1b2c3d-1794000000", "5e6f7a8b-1794003600", "9b8a7c6d-1794005000"]
     (copy / "nix-steward" / "STATUS").write_text("written by a test\n")
     assert (fixtures / "nix-steward" / "STATUS").read_text().startswith("20261107T224000Z")
+
+
+# The coordinator's rulings on Task 28 (applied in Task 30c): the history is read in a thread on a read-only connection
+# of its own and paced at 10 pages a minute; only its cursor is the device's to blame; a device has one capture of a
+# pane in flight at a time; and the fleet reads the stewards' files through the engine's sources, with no reader of its
+# own.
+
+import asyncio
+import sqlite3
+import threading
+from agent_inbox.api import reads
+from agent_inbox.store import history_position, txn
+
+def test_the_history_is_read_in_a_thread_on_a_read_only_connection_while_the_loop_answers_others(tmp_path,
+                                                                                                monkeypatch):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    with txn(ctx.db):
+        keep(ctx, *(closed(n) for n in range(1, 4001)))
+    seen, answered, real = [], threading.Event(), reads.history_page
+    def gated(db, *args):
+        seen.append((db is ctx.db, threading.current_thread() is threading.main_thread()))
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            db.execute("DELETE FROM items")
+        assert answered.wait(5), "the loop answered nothing while the search ran"
+        return real(db, *args)
+    monkeypatch.setattr(reads, "history_page", gated)
+    async def search(c):
+        return await (await get(c, d, "/v1/history", "q=no+such+text")).json()
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            searching = asyncio.create_task(search(c))
+            while not seen:
+                await asyncio.sleep(0.01)
+            other = await asyncio.wait_for(get(c, d, "/v1/items", "state=open"), 5)  # while the search waits
+            assert other.status == 200
+            answered.set()
+            assert await searching == {"items": [], "next_cursor": None, "head": head_seq(ctx.db)}
+    run(go())
+    assert seen == [(False, False)]
+
+def test_the_history_is_paced_at_10_pages_a_minute_for_each_device_and_a_malformed_page_spends_nothing(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    e = enrol(ctx, 4, 5); approve_device(ctx.db, e, d, NOW)
+    keep(ctx, closed(1))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for query in ("cursor=!!", "limit=0", "since=yesterday"):  # refused before it is paced
+                assert (await get(c, d, "/v1/history", query)).status == 400
+            assert [(await get(c, d, "/v1/history")).status for _ in range(10)] == [200] * 10
+            assert await refusal(await get(c, d, "/v1/history")) == (429, {
+                "code": "rate_limited", "reason": "Too many requests: wait 6 s.", "args": {"n": 6}, "retry_after_s": 6})
+            assert (await read(c, e, "/v1/history", scalar=4)).status == 200  # each device its own
+            assert (await get(c, d, "/v1/items", "state=open")).status == 200  # apart from its item reads
+            ctx.clock.advance(5.999)
+            assert (await get(c, d, "/v1/history")).status == 429
+            ctx.clock.advance(0.001)  # one page more every 6 s
+            assert (await get(c, d, "/v1/history")).status == 200
+            assert (await get(c, d, "/v1/history")).status == 429
+    run(go())
+
+def test_a_fault_in_the_stored_history_is_the_gateways_and_only_a_cursor_is_malformed(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    keep(ctx, closed(1), closed(2))
+    with txn(ctx.db):  # JSON5, which SQLite reads and Python's json does not: no row that the gateway writes
+        ctx.db.execute("UPDATE items SET data = ? WHERE id = 'qna:000000000001'",
+                       (f"{{reason: {{at: '{AT}'}}, id: 'qna:000000000001',}}",))
+    cursor = b64(json.dumps([AT, "qna:000000000002"]))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await get(c, d, "/v1/history", f"cursor={cursor}")) == (500, {
+                "code": "internal", "reason": "Gateway error: nothing sent.", "args": {}, "retry_after_s": None})
+            assert await refusal(await get(c, d, "/v1/history", "cursor=" + b64("[1, 2]"))) == (400, MALFORMED)
+    run(go())
+    assert history_position(cursor) == (AT, "qna:000000000002")
+    with pytest.raises(ValueError):
+        history_position(b64("[1, 2]"))
+
+def test_a_second_pane_read_while_the_devices_capture_is_in_flight_is_refused_and_spends_nothing(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    e = enrol(ctx, 4, 5); approve_device(ctx.db, e, d, NOW)
+    gate = {}
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        gate["started"].set()
+        await gate["release"].wait()
+        return RunResult(0, {"success": True, "role": "pane", "content": "$ make test"}, 1, "0" * 64, False)
+    ctx.run = runner
+    async def pane(c, device, scalar):
+        return (await read(c, device, PANE, scalar=scalar)).status
+    async def go():
+        gate.update(started=asyncio.Event(), release=asyncio.Event())
+        async with client_for(build_app(ctx)) as c:
+            try:
+                first = asyncio.create_task(pane(c, d, 1))
+                await asyncio.wait_for(gate["started"].wait(), 5)
+                ctx.clock.advance(2)  # the pace alone would take another read now
+                assert await refusal(await asyncio.wait_for(get(c, d, PANE), 5)) == (429, {
+                    "code": "rate_limited", "reason": "Too many requests: wait 1 s.", "args": {"n": 1},
+                    "retry_after_s": 1})
+                gate["started"].clear()
+                other = asyncio.create_task(pane(c, e, 4))
+                await asyncio.wait_for(gate["started"].wait(), 5)  # another device's capture is in flight beside it
+            finally:
+                gate["release"].set()
+            assert (await first, await other) == (200, 200)
+            assert (await get(c, d, PANE)).status == 200  # the refusal spent none of the device's pace
+    run(go())
+
+def test_a_capture_that_fails_ends_its_flight(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        raise OSError("agent-deck went away")
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await get(c, d, PANE)).status == 500
+            ctx.clock.advance(1)
+            assert (await get(c, d, PANE)).status == 500  # not refused as in flight
+    run(go())
+
+def test_the_fleet_reads_the_stewards_files_through_the_engines_sources_and_makes_no_reader_of_its_own(tmp_path,
+                                                                                                      monkeypatch):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    made = []
+    monkeypatch.setattr(reads, "StewardReader", lambda *args: made.append(args), raising=False)
+    async def nix(c):
+        (found,) = (await (await get(c, d, "/v1/fleet")).json())["conductors"]
+        return found["topic"], found["text_version"], found["text_ok"], found["answers_enabled"]
+    read_files = ctx.sources.stewards
+    async def none_read():
+        return {}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await nix(c) == ("nix-config", 1, True, True)
+            ctx.sources.stewards = none_read  # the engine's sources read no steward's files
+            assert await nix(c) == (None, None, None, False)
+            ctx.sources.stewards = read_files
+            assert await nix(c) == ("nix-config", 1, True, True)
+            ctx.sources = None  # a context with no sources reads none
+            assert await nix(c) == (None, None, None, False)
+    run(go())
+    assert made == []

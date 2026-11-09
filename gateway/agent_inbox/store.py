@@ -327,7 +327,7 @@ def history_page(db: sqlite3.Connection, since: float, q: str | None, limit: int
     a Positron item's text included (§13.13), its case folded on both sides; a key of the item is no text of it. The
     cursor is opaque: base64url, unpadded, of the JSON of the last item's `[reason.at, id]`. A text that is not one
     such is a ValueError."""
-    after_at, after_id = (None, None) if cursor is None else _history_position(cursor)
+    after_at, after_id = (None, None) if cursor is None else history_position(cursor)
     needle = q.casefold() if q else None
     rows = db.execute(
         "SELECT data FROM (SELECT id, data, json_extract(data, '$.reason.at') AS left_at FROM items "
@@ -354,8 +354,10 @@ def _history_cursor(at: str, item_id: str) -> str:
     return base64.urlsafe_b64encode(_json([at, item_id]).encode("utf-8")).rstrip(b"=").decode("ascii")
 
 
-def _history_position(cursor: str) -> tuple[str, str]:
-    """The `[reason.at, id]` that `_history_cursor` wrote into `cursor`; a ValueError for any other text."""
+def history_position(cursor: str) -> tuple[str, str]:
+    """The `[reason.at, id]` that `_history_cursor` wrote into `cursor`; a ValueError for any other text. The history
+    call decodes its cursor with it before it reads a page, since only a cursor is the device's fault (the
+    coordinator's ruling on Task 28)."""
     try:
         at, item_id = json.loads(base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True))
     except (ValueError, TypeError, RecursionError):  # not base64, UTF-8 or JSON, nested past the parser, or no pair

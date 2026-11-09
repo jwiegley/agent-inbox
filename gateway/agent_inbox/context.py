@@ -19,6 +19,7 @@ from agent_inbox.routercopy import CopyGuard
 if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
     from agent_inbox.engine import Engine
     from agent_inbox.holds import Holds
+    from agent_inbox.sources import Sources
 
 
 @dataclass
@@ -43,3 +44,6 @@ class Context:
     # The router's row by its id, read off the event loop, for the router executor's waits and settles (C8.2); None
     # reads the router's store in `launch.data_dir` with `readers.routerstore.read_row`.
     read_row: Callable[[str], RouterRow | None] | None = None
+    # The engine's sources, which whoever makes the engine (Task 38) gives the context too: the fleet reads the
+    # stewards' files through them (CC-22; the coordinator's ruling on Task 28). None reads no steward's files.
+    sources: Sources | None = None

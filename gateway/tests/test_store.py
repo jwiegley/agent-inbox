@@ -371,7 +371,7 @@ def test_put_message_numbers_the_gateways_own_and_upserts_by_source_key(store):
     assert events[1]["data"] == edited and events[1]["at"] == ts(T0 + 2)
 
 
-def test_get_messages_pages_newest_first_by_seq(store):
+def test_get_messages_pages_newest_first_by_at_then_seq(store):  # one `at` for all, so their seqs order them
     first = put_message(store, said("agent", None, "Which file?"), T0, "disc:41", False)               # seq 1
     john = put_message(store, said("john", JOHN, "File 2."), T0 + 1, f"turn:app:{DEVICE}:{JOHN}", False)  # seq 2
     reply = put_message(store, said("agent", None, "Done."), T0 + 2, f"reply:app:{DEVICE}:{JOHN}", False)  # seq 3

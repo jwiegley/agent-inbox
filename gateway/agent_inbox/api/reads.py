@@ -2,8 +2,8 @@
 the pages of the event log a device catches up with; `GET /v1/stream`, the same events as server-sent events while the
 app is in front; and `POST /v1/presence`, whether John is using the app. Then the reads (C3.2): the open items and the
 history, which serve snapshots; the rows on screen, one item whole, a chat's messages and a session's pane, the four
-calls that serve C1.6's text set; and the fleet's conductors (CC-22). A device's item and pane reads are paced
-(`limits.ReadPacer`; design §13.9).
+calls that serve C1.6's text set; and the fleet's conductors (CC-22). A device's item reads, history pages and pane
+reads are paced, and it has one capture of a pane in flight at a time (`limits.ReadPacer`; design §13.9).
 
 Every event is served in the form C1.6 lets out (`_served`): an item's snapshot, and a chat message, are withheld while
 their item is Positron's as the store holds it now, or is gone, since the gateway then cannot tell. So an event that
@@ -27,13 +27,18 @@ Presence is held in memory (`ctx.presence`) and written to no record: it changes
 (design §12.9), and a device reports it as often as every 10 s while John touches the app (CC-16).
 
 The reads write nothing and record nothing. The pane is looked up in the catalog first, then its host's reachability,
-then the device's pace, so that only a capture that will be tried spends a read; the item reads check their query
-before they spend one.
+then the device's capture in flight and its pace, so that only a capture that will be tried spends a read; the item
+reads and the history check their query before they spend one. A page of the history is read in a thread, on a
+read-only connection of its own (`_history`), since a search reads every item out of the stream: the event loop, and
+with it every stream, goes on meanwhile, and the store's writers are not held back (the coordinator's ruling on Task
+28).
 """
 import asyncio
 import json
 import re
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 
 from aiohttp import web
 
@@ -47,11 +52,12 @@ from agent_inbox.limits import ReadPacer
 from agent_inbox.logrule import log_event
 from agent_inbox.model import snapshot, withhold, withhold_message
 from agent_inbox.pairing import build_report, lookup_key, rekey_pending, roster
-from agent_inbox.readers.stewards import StewardFiles, StewardReader, ready
+from agent_inbox.readers.routerstore import connect_ro
+from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.sources import capture_pane, stewards_dir
+from agent_inbox.sources import capture_pane
 from agent_inbox.store import (compacted_through, events_after, get_item, get_messages, head_seq, history_page,
-                               items_by_ids, open_items, txn)
+                               history_position, items_by_ids, open_items, txn)
 from agent_inbox.vocab import GatewayError
 
 PAGE = 500  # C2.4: a sync's `limit` is at most this, and this when not given; the stream replays in pages of it too
@@ -113,7 +119,6 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return web.Response(status=204)
 
     pacer = ReadPacer()  # §13.9's paced reads, for as long as the app serves
-    stewards = StewardReader(stewards_dir(ctx.cfg))  # the fleet's reading of the stewards' files, each read as it moves
     shown_conductors: list[dict] | None = None  # the conductors the fleet last served, and their `fleet_rev`
     fleet_rev = 0
 
@@ -141,19 +146,21 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response({"item": found})
 
     async def history(request: web.Request) -> web.Response:
-        """C3.2: a page of the history (`store.history_page`) as snapshots (C1.6), with the head read beside it. `since`
-        is a C0.3 timestamp, no bound when it is not given; `q` is searched on hera, Positron text included; `limit` is
-        1 to 200, 100 when not given; `cursor` is a `next_cursor` this call gave, and a text that cannot be one is
-        `malformed`."""
+        """C3.2: a page of the history (`store.history_page`) as snapshots (C1.6), with the head read beside it, both
+        in a thread (`_history`). `since` is a C0.3 timestamp, no bound when it is not given; `q` is searched on hera,
+        Positron text included; `limit` is 1 to 200, 100 when not given; `cursor` is a `next_cursor` this call gave, and
+        a text that cannot be one is `malformed`, the only fault of the read that is the device's (the coordinator's
+        ruling on Task 28). Then the device's pace."""
         since = _since(request)
         q, cursor = _one(request, "q"), _one(request, "cursor")
         limit = _count(request, "limit", default=HISTORY_PAGE, low=1, high=HISTORY_MOST)
-        with txn(ctx.db):
+        if cursor is not None:
             try:
-                page, next_cursor = history_page(ctx.db, since, q, limit, cursor)
-            except ValueError:  # the cursor, which is no cursor of history_page's
+                history_position(cursor)
+            except ValueError:
                 raise GatewayError("malformed") from None
-            head = head_seq(ctx.db)
+        pacer.take_history_page(request[DEVICE]["device_id"], ctx.clock.now())
+        page, next_cursor, head = await asyncio.to_thread(_history, ctx.cfg.store_path, since, q, limit, cursor)
         return json_response({"items": [snapshot(item) for item in page], "next_cursor": next_cursor, "head": head})
 
     async def messages(request: web.Request) -> web.Response:
@@ -167,32 +174,34 @@ def routes(ctx: Context) -> list[web.RouteDef]:
     async def pane(request: web.Request) -> web.Response:
         """C3.2, §6.9: the session's pane as it is now, read only. A session the catalog does not list is `not_found`,
         and one on a host whose last listing failed is `host_unreachable`, before any program runs; then the device's
-        pace. The capture runs through `ctx.run`, and one that fails is `host_unreachable` too. Its text is stripped of
-        escape sequences and then sanitized (C0.4), off the event loop; it is a Positron session's too, since this is
-        one of C1.6's four calls. `captured_at` is the gateway's clock once the capture is in hand."""
+        capture in flight and its pace (`ReadPacer.pane_read`), the capture in flight until its text is in hand. The
+        capture runs through `ctx.run`, and one that fails is `host_unreachable` too. Its text is stripped of escape
+        sequences and then sanitized (C0.4), off the event loop; it is a Positron session's too, since this is one of
+        C1.6's four calls. `captured_at` is the gateway's clock once the capture is in hand."""
         session = None if ctx.catalog is None else ctx.catalog.session(request.match_info["session_id"])
         if session is None:
             raise GatewayError("not_found")
         if not _reachable(ctx, session.host):
             raise GatewayError("host_unreachable", host=session.host)
-        pacer.take_pane_read(request[DEVICE]["device_id"], ctx.clock.now())
-        content = await capture_pane(ctx.cfg, ctx.run, session)
-        captured_at = ts(ctx.clock.now())
-        if content is None:
-            raise GatewayError("host_unreachable", host=session.host)
-        text = await asyncio.to_thread(lambda: sanitize(strip_ansi(content)))
+        with pacer.pane_read(request[DEVICE]["device_id"], ctx.clock.now()):
+            content = await capture_pane(ctx.cfg, ctx.run, session)
+            captured_at = ts(ctx.clock.now())
+            if content is None:
+                raise GatewayError("host_unreachable", host=session.host)
+            text = await asyncio.to_thread(lambda: sanitize(strip_ansi(content)))
         return json_response({"session_id": session.id, "text": text, "captured_at": captured_at,
                               "lines": _lines(text)})
 
     async def fleet(request: web.Request) -> web.Response:
         """CC-22: the director and the stewards, which the app chats with (§7.8), each a Conductor (`_conductor`), in
         agent-deck's order; `at`, the gateway's clock; and `fleet_rev`, from 1 at the gateway's start and one more
-        whenever the conductors served change. The stewards' files are read off the event loop, and only while
-        agent-deck names a steward."""
+        whenever the conductors served change. The stewards' files are read through the engine's sources
+        (`Sources.stewards`), off the event loop, and only while agent-deck names a steward; a context with no sources
+        reads none (the coordinator's ruling on Task 28)."""
         nonlocal shown_conductors, fleet_rev
         listed = [] if ctx.catalog is None else ctx.catalog.conductors()
         named = any(STEWARD.fullmatch(row["name"]) for row in listed)
-        files = await asyncio.to_thread(stewards.scan) if named else {}
+        files = await ctx.sources.stewards() if named and ctx.sources is not None else {}
         conductors = [found for found in (_conductor(ctx, row, files) for row in listed) if found is not None]
         if conductors != shown_conductors:
             shown_conductors, fleet_rev = conductors, fleet_rev + 1
@@ -401,6 +410,19 @@ def _open_items_body(db: sqlite3.Connection) -> dict:
     with txn(db):
         items, head = open_items(db), head_seq(db)
     return {"items": [snapshot(item) for item in items], "head": head}
+
+
+def _history(path: Path, since: float, q: str | None, limit: int,
+             cursor: str | None) -> tuple[list[dict], str | None, int]:
+    """`history_page` of the store at `path`, its next cursor and the head, read in one read transaction on a read-only
+    connection of its own, closed as soon as it returns, so that the head is the page's. In WAL mode a reader waits for
+    no writer and holds none back, so a search that reads every item out of the stream holds no lock that a write of
+    the gateway's waits for; it is run in a thread."""
+    with closing(connect_ro(path)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        page, next_cursor = history_page(db, since, q, limit, cursor)
+        return page, next_cursor, head_seq(db)
 
 
 def _since(request: web.Request) -> float:
