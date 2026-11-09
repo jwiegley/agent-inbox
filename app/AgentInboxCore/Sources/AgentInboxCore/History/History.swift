@@ -1,12 +1,17 @@
 import Foundation
 
 /// One day of the read history (§5.4): the items that left the stream on that day, newest first.
-public struct HistoryDay: Equatable, Sendable {
+public struct HistoryDay: Equatable, Identifiable, Sendable {
+    /// The day's start, midnight in the time zone the days were drawn in: what tells two days apart, since two can share a
+    /// title, as Saturday 7 November in 2020 and in 2026 do (ruling on Task 25's days, Task 25b). A list keys on it, never on
+    /// the title.
+    public let id: Date
     /// `Today`, `Yesterday`, else the day as `Thursday 5 November`.
     public let title: String
     public let items: [Item]
 
-    public init(title: String, items: [Item]) {
+    public init(id: Date, title: String, items: [Item]) {
+        self.id = id
         self.title = title
         self.items = items
     }
@@ -40,14 +45,13 @@ public enum History {
     ]
     /// What John set aside without answering: a read, a report of noise, or a chat closed for now (C1.5).
     private static let readCodes: Set<String> = ["marked_read", "noise", "done_for_now"]
-    /// The standing policy's own answer, which John did not handle and so does not count as handled (§5.4, C1.5).
-    private static let policyCode = "policy"
 
     // MARK: The days
 
-    /// The items grouped by the local day of their `reason.at`, the newest day first, each titled `Today`, `Yesterday` or
-    /// else its date as `Thursday 5 November` (`EEEE d MMMM`, en_US), with its items newest first. Items that left at the same
-    /// moment come in the order of their ids, as the store lists the history (`InboxStore.historyItems(since:)`).
+    /// The items grouped by the local day of their `reason.at`, the newest day first, each known by its start and titled
+    /// `Today`, `Yesterday` or else its date as `Thursday 5 November` (`EEEE d MMMM`, en_US), with its items newest first.
+    /// Items that left at the same moment come in the order of their ids, as the store lists the history
+    /// (`InboxStore.historyItems(since:)`).
     ///
     /// `Yesterday` is the day before the one `now` is in, so a day of 23 or 25 hours, where the clocks change, is one day.
     public static func days(_ items: [Item], now: Date, timeZone: TimeZone) -> [HistoryDay] {
@@ -77,7 +81,7 @@ public enum History {
             case yesterday: "Yesterday"
             default: formatter.string(from: group.start)
             }
-            return HistoryDay(title: title, items: group.items)
+            return HistoryDay(id: group.start, title: title, items: group.items)
         }
     }
 
@@ -87,11 +91,14 @@ public enum History {
     /// {elsewhere} elsewhere · {read} read`. It counts the items that left the stream today, the local day `now` is in, by
     /// their `reason.at`.
     ///
-    /// - handled: every one of today's items except those with reason `policy`, which the standing policy answered;
     /// - answered: reasons `answered` and `answered_text`;
     /// - elsewhere: `answered_on_discord`, `answered_in_pane`, `superseded`, `question_gone`, `session_ended`,
     ///   `resolved_in_session`, `default_applied`, `dropped` and `cleared`;
-    /// - read: `marked_read`, `noise` and `done_for_now`.
+    /// - read: `marked_read`, `noise` and `done_for_now`;
+    /// - handled: their sum, as the design's example reads it, 63 = 41 + 15 + 7 (ruling on Task 25's counts, Task 25b). An
+    ///   item whose reason is in none of the three, such as `policy`, which the standing policy answered, a code of an item on
+    ///   its way to an outcome (`not_sent_restart`, `uncertain`, `refused`, `not_applied`, `awaiting_confirmation`), or one a
+    ///   later build adds, is listed in its day and counted in none.
     ///
     /// `answerDurationsMs` is the device's own log of what today's answers took (`TimingLog.todayAnswerDurationsMs`), and is
     /// not taken from `items`. Its median is shown in seconds with one decimal, a half rounding up, and an even count's median
@@ -99,10 +106,9 @@ public enum History {
     public static func todayLine(_ items: [Item], answerDurationsMs: [Int], now: Date, timeZone: TimeZone) -> String {
         let calendar = calendar(in: timeZone)
         let today = calendar.startOfDay(for: now)
-        var handled = 0, answered = 0, elsewhere = 0, read = 0
+        var answered = 0, elsewhere = 0, read = 0
         for item in items {
             guard let reason = item.reason, calendar.startOfDay(for: reason.at.date) == today else { continue }
-            if reason.code != policyCode { handled += 1 }
             if answeredCodes.contains(reason.code) {
                 answered += 1
             } else if elsewhereCodes.contains(reason.code) {
@@ -112,7 +118,8 @@ public enum History {
             }
         }
         return Lines.today(
-            handled: handled, answered: answered, medianSeconds: medianSeconds(answerDurationsMs), elsewhere: elsewhere, read: read)
+            handled: answered + elsewhere + read, answered: answered, medianSeconds: medianSeconds(answerDurationsMs),
+            elsewhere: elsewhere, read: read)
     }
 
     // MARK: What each item offers

@@ -143,11 +143,26 @@ import AgentInboxFixtures
     }
 
     @Test func twoDaysWithOneTitleStayTwoDays() {
-        // Saturday 7 November fell in 2020 as it does in 2026, so the title alone does not tell the days apart.
+        // Saturday 7 November fell in 2020 as it does in 2026, so the title alone does not tell the days apart; each day's id,
+        // its start in the zone given, does (ruling on Task 25's days, Task 25b).
         let items = [left("answered", at: "2026-11-07T20:00:00.000Z", 1), left("answered", at: "2020-11-07T20:00:00.000Z", 2)]
         let days = History.days(items, now: date("2026-11-10T20:00:00.000Z"), timeZone: tz)
         #expect(days.map(\.title) == ["Saturday 7 November", "Saturday 7 November"])
         #expect(ids(days) == [[id(1)], [id(2)]])
+        #expect(days.map(\.id) == [date("2026-11-07T08:00:00.000Z"), date("2020-11-07T08:00:00.000Z")])
+    }
+
+    /// Each day's id is its start, midnight in the zone given, whatever the length of the day, so that the history's list keys
+    /// on it and never on a title (ruling on Task 25's days, Task 25b).
+    @Test func eachDayIsKnownByItsStart() {
+        let items = [
+            left("answered", at: "2026-11-07T21:40:00.000Z", 1), left("answered", at: "2026-11-06T21:40:00.000Z", 2),
+            left("answered", at: "2026-11-01T07:30:00.000Z", 3),  // 23:30 PST on the 1st, the day of 25 hours, which began PDT
+        ]
+        let days = History.days(items, now: now, timeZone: tz)
+        #expect(days.map(\.id) == [date("2026-11-07T08:00:00.000Z"), date("2026-11-06T08:00:00.000Z"), date("2026-11-01T07:00:00.000Z")])
+        let inTokyo = History.days(items, now: now, timeZone: tokyo)
+        #expect(inTokyo.map(\.id).first == date("2026-11-07T15:00:00.000Z"), "midnight on the 8th in Tokyo")
     }
 
     // MARK: The day so far
@@ -157,19 +172,35 @@ import AgentInboxFixtures
         let answered = "Today: 1 handled · 1 answered · 0 elsewhere · 0 read"
         let elsewhere = "Today: 1 handled · 0 answered · 1 elsewhere · 0 read"
         let read = "Today: 1 handled · 0 answered · 0 elsewhere · 1 read"
-        let handledOnly = "Today: 1 handled · 0 answered · 0 elsewhere · 0 read"
         let lines: [(code: String, line: String)] = [
             ("answered", answered), ("answered_text", answered),
             ("answered_on_discord", elsewhere), ("answered_in_pane", elsewhere), ("superseded", elsewhere),
             ("question_gone", elsewhere), ("session_ended", elsewhere), ("resolved_in_session", elsewhere),
             ("default_applied", elsewhere), ("dropped", elsewhere), ("cleared", elsewhere),
             ("marked_read", read), ("noise", read), ("done_for_now", read),
-            // The standing policy's answers are nobody's handling; a code of a later build is handled, in no bucket.
-            ("policy", none), ("a_code_a_later_build_adds", handledOnly),
+            // The standing policy's answers are nobody's handling.
+            ("policy", none),
+            // Ruling on Task 25's counts (Task 25b): handled is the sum of its parts, so a code in no part counts nowhere: the
+            // C1.5 codes of an item that left the stream on its way to an outcome, and one a later build adds, which this
+            // row counted as handled before.
+            ("not_sent_restart", none), ("uncertain", none), ("refused", none), ("not_applied", none),
+            ("awaiting_confirmation", none), ("a_code_a_later_build_adds", none),
         ]
         for (code, line) in lines {
             #expect(todayLine([left(code, at: "2026-11-07T21:40:00.000Z", 1)]) == line, "\(code)")
         }
+    }
+
+    /// Ruling on Task 25's counts (Task 25b): handled is answered + elsewhere + read, as the design's example reads it
+    /// (63 = 41 + 15 + 7); an item whose code is in no part is listed in its day and counted in none.
+    @Test func handledIsTheSumOfItsParts() {
+        let items = [
+            left("answered", at: "2026-11-07T21:40:00.000Z", 1), left("answered_in_pane", at: "2026-11-07T21:30:00.000Z", 2),
+            left("noise", at: "2026-11-07T21:20:00.000Z", 3), left("not_sent_restart", at: "2026-11-07T21:10:00.000Z", 4),
+            left("policy", at: "2026-11-07T21:00:00.000Z", 5),
+        ]
+        #expect(todayLine(items) == "Today: 3 handled · 1 answered · 1 elsewhere · 1 read")
+        #expect(ids(History.days(items, now: now, timeZone: tz)) == [[id(1), id(2), id(3), id(4), id(5)]])
     }
 
     @Test func onlyTheLocalDayCounts() {
@@ -332,9 +363,11 @@ import AgentInboxFixtures
     @Test func theTypesAreValuesTheAppCanBuild() {
         #expect(isEquatableAndSendable(HistoryDay.self) && isEquatableAndSendable(HistoryAction.self))
         let item = left("answered", at: "2026-11-07T21:40:00.000Z", 1)
-        let day = HistoryDay(title: "Today", items: [item])
-        #expect(day.title == "Today" && day.items == [item] && day == HistoryDay(title: "Today", items: [item]))
-        #expect(day != HistoryDay(title: "Yesterday", items: [item]) && day != HistoryDay(title: "Today", items: []))
+        let start = date("2026-11-07T08:00:00.000Z")
+        let day = HistoryDay(id: start, title: "Today", items: [item])
+        #expect(day.id == start && day.title == "Today" && day.items == [item] && day == HistoryDay(id: start, title: "Today", items: [item]))
+        #expect(day != HistoryDay(id: start, title: "Yesterday", items: [item]) && day != HistoryDay(id: start, title: "Today", items: []))
+        #expect(day != HistoryDay(id: date("2020-11-07T08:00:00.000Z"), title: "Today", items: [item]))
         #expect(HistoryAction.markUnread != .chat)
         #expect(HistoryAction.undoDecision(steward: "a", decision: "D-1") == .undoDecision(steward: "a", decision: "D-1"))
         #expect(HistoryAction.undoDecision(steward: "a", decision: "D-1") != .undoDecision(steward: "b", decision: "D-1"))
