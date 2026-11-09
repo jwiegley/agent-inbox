@@ -1,0 +1,473 @@
+import Foundation
+import Testing
+import AgentInboxCore
+import AgentInboxFixtures
+
+/// What `AnswerFlowTests` leaves open about the answer flow (§6.5 to §6.8, §9.5, C2.3, C3.1, C3.3, C11.1, C11.2, CC-18): the
+/// setting and the connection read at every write, each local refusal and its order, offline and lost answers that may not
+/// wait, a second answer, the strip from the tap to the 202 and to each outcome, an outcome behind a newer Undo, holds that
+/// end, every write's call and line, undo's rules, the flush's statuses and its wait, the review's send, and the strip's lines.
+///
+/// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
+@MainActor @Suite struct AnswerFlowContractTests {
+    let clock = TestClock()
+    let zone = TimeZone(identifier: "America/Los_Angeles")!
+    let poll = "qna:2b3b5c56de32"
+    let chat = "chat:48d63b54-1793914207"
+    let stq = "stq:ingest-steward:ingest-2"
+
+    /// What the flow reads at every write, changed between writes.
+    @MainActor final class Knobs {
+        var seconds = 3
+        var voiceOver = false
+        var connection: ConnectionState
+        init(_ connection: ConnectionState) { self.connection = connection }
+    }
+
+    // MARK: Helpers
+
+    func item(_ id: String, _ change: (inout Item) -> Void = { _ in }) -> Item {
+        var item = Fixtures.streamBasicItems().first { $0.id == id }!
+        change(&item)
+        return item
+    }
+
+    func make(_ t: any HTTPTransport, store: InboxStore? = nil, knobs: Knobs? = nil) throws -> (AnswerFlow, Outbox, Knobs) {
+        let clock = self.clock, knobs = knobs ?? Knobs(.live(lastHeard: clock.now))
+        let store = try store ?? InboxStore.inMemory(), outbox = Outbox(store: store)
+        let client = GatewayClient(transport: t, identity: TestIdentity(), journal: store, now: { clock.now })
+        let flow = AnswerFlow(
+            client: client, outbox: outbox, holdMs: { HoldPolicy.holdMs(seconds: knobs.seconds, voiceOver: knobs.voiceOver) },
+            connection: { knobs.connection }, now: { clock.now }, timeZone: zone)
+        return (flow, outbox, knobs)
+    }
+
+    func fake() -> FakeGateway { FakeGateway(now: { [clock] in clock.now }) }
+
+    func body(_ r: HTTPRequest) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body) as? [String: Any]) ?? [:] }
+
+    func posts(_ t: ScriptedTransport) -> [HTTPRequest] { t.sent.map(\.request).filter { $0.method == "POST" } }
+
+    /// A 202 for `op` on `target`, due at `due`, with `receipt` as the JSON of its receipt.
+    func accepted(_ hold: String, op: String = "answer", target: String = "qna:2b3b5c56de32",
+                  due: String = "2026-11-07T22:20:08.000Z", receipt: String = "null") -> String {
+        #"{"hold_id": "\#(hold)", "due_at": "\#(due)", "op": "\#(op)", "target": "\#(target)", "answer_id": null, "message_id": null, "replayed": false, "receipt": \#(receipt)}"#
+    }
+
+    func refusal(_ code: String, _ reason: String, retryAfter: String = "null") -> String {
+        #"{"error": {"code": "\#(code)", "reason": "\#(reason)", "args": {}, "retry_after_s": \#(retryAfter)}}"#
+    }
+
+    /// `item` with the app's answer `answerId` standing at `state`, whose line is `text`.
+    func settled(_ id: String, answerId: String?, _ state: ReceiptState, _ text: String?) -> Item {
+        item(id) {
+            $0.stream = nil
+            $0.answer = Answer(
+                answerId: answerId, by: .app, deviceId: "7c1e2b9a40d3", via: nil, path: "screen", choice: "1", condition: nil,
+                text: nil, givenAt: WireTime(date: clock.now), holdId: nil, dueAt: nil,
+                receipt: Receipt(state: state, code: nil, text: text, at: nil), decision: nil)
+        }
+    }
+
+    func hold(_ id: String, _ op: HoldOp, _ target: String, _ state: HoldState, reason: String? = nil) -> Hold {
+        Hold(holdId: id, deviceId: "7c1e2b9a40d3", op: op, target: target, targets: nil, state: state,
+             dueAt: WireTime(date: clock.now + 3), reason: reason.map { Reason(code: "not_sent_restart", text: $0, at: WireTime(date: clock.now)) })
+    }
+
+    func heldId(_ result: FlowResult) -> String? {
+        if case .held(let id) = result { id } else { nil }
+    }
+
+    /// An answer to the poll queued by two lost attempts, under a transport that answers nothing else yet.
+    func queuedAnswer() async throws -> (AnswerFlow, Outbox, ScriptedTransport) {
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, outbox, _) = try make(t)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        return (f, outbox, t)
+    }
+
+    // MARK: What every write reads
+
+    @Test func theSettingVoiceOverAndTheConnectionReachEveryWrite() async throws {
+        let f0 = fake(); let (f, _, knobs) = try make(f0)
+        #expect(f.holdMs == 3000 && f.connection == .live(lastHeard: clock.now))
+        _ = await f.write(.read, item: item(poll))
+        knobs.voiceOver = true
+        _ = await f.write(.noise, item: item("page:0123456789abcdef0123456789abcdef"))
+        knobs.seconds = 9
+        _ = await f.answer(item(stq), key: "A", condition: nil, path: .screen)
+        knobs.seconds = 0; knobs.voiceOver = false
+        _ = await f.write(.digest(steward: "nix-steward"))
+        #expect(f0.requests.map { body($0)["hold_ms"] as? Int } == [3000, 6000, 10_000, 0] && f.holdMs == 0)
+        knobs.connection = .offline(lastSynced: nil)
+        #expect(f.connection == .offline(lastSynced: nil))
+        #expect(await f.write(.read, item: item(chat)) == .refused(line: "Offline") && f0.requests.count == 4)
+    }
+
+    // MARK: Refusals before anything is sent (C11.1)
+
+    @Test func eachLocalRefusalInItsOrder() async throws {
+        let f0 = fake(); let (f, _, _) = try make(f0)
+        let cases: [(Item, AnswerPath, String)] = [
+            // A value this build does not know comes first, even on a risky item from a swipe.
+            (item("qna:4a5b6c7d8e9f") { $0.kind = ItemKind(rawValue: "survey") }, .swipe, "Answer in the pane."),
+            (item(poll) { $0.risk.level = RiskLevel(rawValue: "severe") }, .swipe, "Answer in the pane."),
+            (item("qna:4a5b6c7d8e9f"), .swipe, "Risky: answer it on the item screen."),
+            (item("qna:7d0e4b1c9a2f"), .swipe, "Risky: answer it on the item screen."),
+            (item("qna:9f3c0d1e2a4b"), .screen, "Answer in the pane."),
+            (item("qna:7d0e4b1c9a2f"), .screen, "Answer in the pane."),
+            (item(poll) { $0.fingerprint = nil }, .screen, "Answer in the pane."),
+            (item(poll) { $0.native.routerId = nil }, .keyboard, "Answer in the pane."),
+        ]
+        for (target, path, line) in cases {
+            #expect(await f.answer(target, key: "1", condition: nil, path: path) == .refused(line: line), "\(target.id) \(path)")
+            #expect(f.strip == Strip(text: line, undoable: false, tone: .neutral, target: target.id, until: clock.now + 2))
+        }
+        #expect(f0.requests.isEmpty && f.sending.isEmpty && f.queued.isEmpty)
+        // A risky item takes a keyboard's answer, which arms and confirms (§6.7).
+        #expect(heldId(await f.answer(item("qna:4a5b6c7d8e9f"), key: "2", condition: nil, path: .keyboard)) != nil)
+        #expect(body(f0.requests[0])["path"] as? String == "keyboard")
+    }
+
+    // MARK: Offline, and lost on the way (§9.5)
+
+    @Test func offlineOnlyARoutineAnswerThatIsNotPositronsWaits() async throws {
+        let f0 = fake(); let (f, outbox, _) = try make(f0, knobs: Knobs(.offline(lastSynced: clock.now)))
+        #expect(await f.answer(item("qna:4a5b6c7d8e9f"), key: "1", condition: nil, path: .screen)
+            == .refused(line: "Offline: answer it when hera is reachable."))
+        #expect(await f.answer(item(poll) { $0.positron = true }, key: "1", condition: nil, path: .screen)
+            == .refused(line: "Offline: answer it when hera is reachable."))
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty)
+        #expect(await f.answer(item(poll), key: "2", condition: nil, path: .swipe) == .queued)
+        #expect(f.strip == Strip(text: "Queued: sends when hera answers", undoable: true, tone: .neutral, target: poll, until: clock.now + 2))
+        let entry = try #require(try outbox.all().first)
+        #expect(entry.target == poll && entry.key == "2" && entry.path == .swipe && entry.givenAt == WireTime(date: clock.now) && entry.holdMs == 3000)
+        #expect(Ids.isUUID(entry.id) && f.queued == [poll] && f.sending.isEmpty && f0.requests.isEmpty)
+    }
+
+    @Test func aLostAnswerThatMayNotWaitIsRefused() async throws {
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, outbox, _) = try make(t)
+        #expect(await f.answer(item("qna:4a5b6c7d8e9f"), key: "1", condition: nil, path: .screen)
+            == .refused(line: "Offline: answer it when hera is reachable."))
+        #expect(try outbox.all().isEmpty && f.sending.isEmpty && f.queued.isEmpty && posts(t).count == 2)
+    }
+
+    // MARK: A second answer (the standing ruling)
+
+    @Test func aSecondAnswerToAnItemOnItsWayIsRefused() async throws {
+        let f0 = fake(); let (f, _, _) = try make(f0)
+        _ = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
+        let shown = f.strip
+        #expect(await f.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Answered 1 · ares-pipeline · Undo"))
+        #expect(f.strip == shown && f0.requests.count == 1 && f.sending == [poll])
+
+        let (queuedFlow, outbox, t) = try await queuedAnswer()
+        #expect(await queuedFlow.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Queued: sends when hera answers"))
+        #expect(try outbox.all().count == 1 && posts(t).count == 2)
+    }
+
+    @Test func aReopenedOutboxMarksItsItemsQueued() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        do {
+            let o = Outbox(store: try .open(at: dir, protector: NoProtection()))
+            try o.enqueueAnswer(item: item(poll), key: "1", condition: nil, path: .screen, answerId: Ids.newUUID(), givenAt: WireTime(date: clock.now), holdMs: 3000)
+            try o.enqueueMessage(chat: item(chat), messageId: Ids.newUUID(), text: "hi", givenAt: WireTime(date: clock.now), holdMs: 3000)
+        }
+        let f0 = fake(); let (f, _, _) = try make(f0, store: try .open(at: dir, protector: NoProtection()))
+        #expect(f.queued == [poll])
+        #expect(await f.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Queued: sends when hera answers"))
+        #expect(f0.requests.isEmpty)
+    }
+
+    // MARK: The strip, from the tap to the outcome (§6.5, C11.2)
+
+    @Test func theLineShowsAtOnceThenTheReceiptAndItsDueTime() async throws {
+        let t = ScriptedTransport(), id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due = WireTime(string: "2026-11-07T22:20:08.123Z")!
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(id, due: due.string,
+             receipt: #"{"state": "held", "code": null, "text": "Answered 1 · Undo", "at": null}"#), delay: .milliseconds(200))
+        let (f, _, _) = try make(t)
+        let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(f.strip == Strip(text: "Answered 1 · ares-pipeline · Undo", undoable: true, tone: .neutral, target: poll, until: nil))
+        #expect(f.sending == [poll])
+        #expect(await answering.value == .held(holdId: id))
+        #expect(f.strip == Strip(text: "Answered 1 · Undo", undoable: true, tone: .neutral, target: poll, until: due.date))
+        f.tick(now: WireTime(millis: due.millis - 1).date); #expect(f.strip != nil)
+        f.tick(now: due.date); #expect(f.strip == nil && f.sending == [poll])
+    }
+
+    @Test func eachFinalReceiptShowsForTwoSecondsInItsTone() async throws {
+        let cases: [(ReceiptState, String, StripTone)] = [
+            (.recorded, "✓ Recorded", .success), (.applied, "✓ Applied", .success),
+            (.unconfirmed, "⚠ Unconfirmed: check the pane", .warning), (.uncertain, "Uncertain: check the session", .warning),
+            (.sent, "Sent · the steward applies it at its next turn", .neutral),
+            (.awaitingConfirmation, "Sent; the display has not caught up", .neutral), (.refused, "Not sent: item changed", .neutral),
+            (.notApplied, "Default applied 17:00Z: hold; your 1 was not applied", .neutral),
+            (.dropped, "Not sent: already answered in the pane (2)", .neutral),
+        ]
+        for (state, text, tone) in cases {
+            let f0 = fake(); let (f, _, _) = try make(f0)
+            _ = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
+            let id = body(f0.requests[0])["answer_id"] as? String
+            f.itemsChanged([settled(poll, answerId: id, .held, "Answered 1 · ares-pipeline · Undo"), settled(poll, answerId: id, .sending, "Sending 1")])
+            #expect(f.sending == [poll] && f.strip?.undoable == true, "\(state.rawValue): not final yet")
+            f.itemsChanged([settled(poll, answerId: Ids.newUUID(), state, text), item(stq)])
+            #expect(f.sending == [poll], "\(state.rawValue): another answer's receipt is not this one's")
+            f.itemsChanged([settled(poll, answerId: id, state, text)])
+            #expect(f.strip == Strip(text: text, undoable: false, tone: tone, target: poll, until: clock.now + 2) && f.sending.isEmpty,
+                    "\(state.rawValue)")
+        }
+    }
+
+    @Test func anOutcomeWaitsBehindANewerUndo() async throws {
+        let f0 = fake(); let (f, _, _) = try make(f0), notice = "page:0123456789abcdef0123456789abcdef"
+        _ = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
+        let id = body(f0.requests[0])["answer_id"] as? String
+        _ = await f.write(.read, item: item(notice))
+        let newer = f.strip
+        f.itemsChanged([settled(poll, answerId: id, .recorded, "✓ Recorded")])
+        #expect(f.strip == newer && newer?.text == "Marked read · director · Undo" && f.sending == [notice])
+    }
+
+    // MARK: Holds that end (C2.3)
+
+    @Test func holdsThatEndSettleTheirWrites() async throws {
+        let f0 = fake(); let (f, _, _) = try make(f0), notice = "page:0123456789abcdef0123456789abcdef"
+        let read = try #require(heldId(await f.write(.read, item: item(notice))))
+        f.holdsChanged([hold(read, .read, notice, .held), hold("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", .read, notice, .applied)])
+        #expect(f.sending == [notice], "a hold still held, and one this flow did not place, settle nothing")
+        f.holdsChanged([hold(read, .read, notice, .applied)])
+        #expect(f.sending.isEmpty)
+
+        let done = try #require(heldId(await f.write(.done(chatId: chat), item: item(chat))))
+        #expect(f.sending == [chat])
+        f.holdsChanged([hold(done, .done, chat, .dropped, reason: "Not sent: gateway restarted")])
+        #expect(f.sending.isEmpty)
+        #expect(f.strip == Strip(text: "Not sent: gateway restarted", undoable: false, tone: .neutral, target: chat, until: clock.now + 2))
+
+        let noise = try #require(heldId(await f.write(.noise, item: item(notice))))
+        f.holdsChanged([hold(noise, .read, notice, .cancelled)])
+        #expect(f.sending.isEmpty && f.strip == nil)
+
+        let answer = try #require(heldId(await f.answer(item(poll), key: "1", condition: nil, path: .screen)))
+        f.holdsChanged([hold(answer, .answer, poll, .applied)])
+        #expect(f.sending == [poll], "an answer waits for its receipt")
+        await f.undo()
+        #expect(f0.requests.last?.method == "POST", "an applied hold is not undone")
+    }
+
+    @Test func aHoldThatEndsBeforeIts202StillSettles() async throws {
+        let t = ScriptedTransport(), id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", notice = "page:0123456789abcdef0123456789abcdef"
+        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice), delay: .milliseconds(200))
+        let (f, _, _) = try make(t)
+        let writing = Task { await f.write(.read, item: item(notice)) }
+        try await Task.sleep(for: .milliseconds(50))
+        f.holdsChanged([hold(id, .read, notice, .applied)])
+        #expect(f.sending == [notice])
+        #expect(await writing.value == .held(holdId: id) && f.sending.isEmpty)
+    }
+
+    // MARK: Each write (C3.3, C3.4; appendix A)
+
+    @Test func eachWriteCallsItsEndpointWithItsLine() async throws {
+        let notices = ["page:0123456789abcdef0123456789abcdef", "page:00112233445566778899aabbccddeeff"]
+        let digest = try #require(DisplayDigest.compute(for: item(stq)))
+        let cases: [(WriteOp, Item?, String, String, String, String, Set<String>)] = [
+            (.read, item("qna:7d0e4b1c9a2f"), "/v1/items/qna:7d0e4b1c9a2f/read", #"{"hold_ms":3000,"read":true,"reason":"read"}"#,
+             "Marked read · Positron item · Undo", "qna:7d0e4b1c9a2f", ["qna:7d0e4b1c9a2f"]),
+            (.noise, item(notices[0]), "/v1/items/\(notices[0])/read", #"{"hold_ms":3000,"read":true,"reason":"noise"}"#,
+             "Noise · director · Undo", notices[0], [notices[0]]),
+            (.unread, item(poll), "/v1/items/\(poll)/read", #"{"hold_ms":3000,"read":false,"reason":null}"#,
+             "Marked unread · ares-pipeline · Undo", poll, []),
+            (.more, item(stq), "/v1/items/\(stq)/more", #"{"hold_ms":3000}"#, "More · ingest-2 · Undo", stq, []),
+            (.drop, item(stq), "/v1/items/\(stq)/drop", #"{"confirmed":true,"display_digest":"\#(digest)","hold_ms":3000}"#,
+             "Drop · ingest-2 · Undo", stq, []),
+            (.undoDecision(steward: "nix-steward", decision: "D-3"), item("stq:nix-steward:nix-4"), "/v1/decisions/nix-steward/D-3/undo",
+             #"{"confirmed":true,"hold_ms":3000}"#, "D-3 undo · nix-steward · Undo", "nix-steward", []),
+            (.done(chatId: chat), item(chat), "/v1/chats/\(chat)/done", #"{"hold_ms":3000}"#, "Done for now · ingest-worker-3 · Undo", chat, [chat]),
+            (.digest(steward: "nix-steward"), nil, "/v1/stewards/nix-steward/digest", #"{"hold_ms":3000}"#, "Digest · nix-steward · Undo",
+             "nix-steward", []),
+            (.readBatch(notices), nil, "/v1/items/read", #"{"hold_ms":3000,"ids":["\#(notices[0])","\#(notices[1])"]}"#,
+             "Marked read: 2 notices · Undo", notices[0], Set(notices)),
+        ]
+        for (op, target, path, sent, line, heldTarget, marks) in cases {
+            let f0 = fake(); let (f, _, _) = try make(f0)
+            #expect(heldId(await f.write(op, item: target)) != nil, "\(op)")
+            let request = try #require(f0.requests.last)
+            #expect(request.method == "POST" && request.path == path && String(decoding: request.body, as: UTF8.self) == sent, "\(op)")
+            #expect(f.strip == Strip(text: line, undoable: true, tone: .neutral, target: heldTarget, until: clock.now + 3), "\(op)")
+            #expect(f.sending == marks, "\(op)")
+        }
+    }
+
+    @Test func aWriteTheDeviceCannotMakeIsRefused() async throws {
+        let f0 = fake(); let (f, _, _) = try make(f0)
+        #expect(await f.write(.drop, item: item(stq) { $0.marks.needsPane = "Answer in the pane" }) == .refused(line: "Answer in the pane."))
+        #expect(await f.write(.read) == .refused(line: "Answer in the pane."))
+        #expect(f0.requests.isEmpty && f.sending.isEmpty)
+        let t = ScriptedTransport(); t.fail(.lan, with: .notConnected); t.fail(.wg, with: .notConnected)
+        let (g, _, _) = try make(t)
+        #expect(await g.write(.read, item: item(poll)) == .refused(line: "Offline · last synced 14:20"))
+        #expect(g.sending.isEmpty && g.strip == Strip(text: "Offline · last synced 14:20", undoable: false, tone: .neutral, target: poll,
+                                                      until: clock.now + 2))
+    }
+
+    // MARK: Undo (§6.6, C3.3)
+
+    @Test func undoTakesBackTheNewestWriteWhileItCan() async throws {
+        let f0 = fake(); let (f, _, _) = try make(f0), notice = "page:0123456789abcdef0123456789abcdef"
+        _ = await f.write(.read, item: item(notice))
+        let answer = try #require(heldId(await f.answer(item(poll), key: "1", condition: nil, path: .screen)))
+        await f.undo()
+        #expect(f0.requests.last?.path == "/v1/holds/\(answer)" && f.sending == [notice] && f.strip == nil)
+        clock.advance(3)
+        await f.undo()
+        #expect(f0.requests.last?.path == "/v1/holds/\(answer)", "a hold at its due time is not undone")
+    }
+
+    @Test func tooLateToUndoShowsHerasLine() async throws {
+        let t = ScriptedTransport(), id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(id))
+        t.on("DELETE", "/v1/holds/\(id)", status: 409, json: refusal("hold_applied", "Too late to undo: already sent."))
+        let (f, _, _) = try make(t)
+        _ = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
+        await f.undo()
+        #expect(f.strip == Strip(text: "Too late to undo: already sent.", undoable: false, tone: .neutral, target: poll, until: clock.now + 2))
+        #expect(f.sending == [poll])
+        await f.undo()
+        #expect(t.sent.filter { $0.request.method == "DELETE" }.count == 1)
+    }
+
+    @Test func undoTakesAQueuedAnswerOutOfTheOutboxWhileItsStripShows() async throws {
+        let (f, outbox, t) = try await queuedAnswer()
+        await f.undo()
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.strip == nil && t.sent.count == 2)
+        let (g, kept, _) = try await queuedAnswer()
+        clock.advance(2)
+        await g.undo()
+        #expect(try kept.all().count == 1 && g.queued == [poll])
+    }
+
+    @MainActor final class Calls { var count = 0 }
+
+    @Test func aTrackedWriteIsUndoneAndItsCancelRuns() async throws {
+        let id = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", calls = Calls()
+        let held = HoldAccepted(holdId: id, dueAt: WireTime(string: "2026-11-07T22:20:08.000Z")!, op: .message, target: chat, answerId: nil,
+                                messageId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", replayed: false, receipt: nil)
+        let t = ScriptedTransport()
+        t.on("DELETE", "/v1/holds/\(id)", status: 200, json: #"{"hold_id": "\#(id)", "state": "cancelled", "op": "message", "target": "\#(chat)"}"#)
+        let (f, _, _) = try make(t)
+        f.track(held, text: "Message to ingest-worker-3 · Undo") { calls.count += 1 }
+        #expect(f.strip == Strip(text: "Message to ingest-worker-3 · Undo", undoable: true, tone: .neutral, target: chat, until: held.dueAt.date))
+        await f.undo()
+        #expect(calls.count == 1 && f.strip == nil && t.sent.map(\.request.path) == ["/v1/holds/\(id)"])
+
+        // The cancel's answer is lost; the hold's end says it was dropped.
+        let lost = ScriptedTransport(); lost.fail(.lan, with: .lost); lost.fail(.wg, with: .lost)
+        let (g, _, _) = try make(lost)
+        g.track(held, text: "Message to ingest-worker-3 · Undo") { calls.count += 1 }
+        await g.undo()
+        #expect(calls.count == 1 && g.strip?.text == "Offline · last synced 14:20")
+        g.holdsChanged([hold(id, .message, chat, .cancelled)])
+        #expect(calls.count == 2)
+    }
+
+    // MARK: The outbox's sends (§9.5, CC-18)
+
+    /// The poll's answer and then, a second later, the steward question's, both queued.
+    func twoQueued() async throws -> (AnswerFlow, Outbox, ScriptedTransport) {
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost, times: 2); t.fail(.wg, with: .lost, times: 2)
+        let (f, outbox, _) = try make(t)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        clock.advance(1)
+        #expect(await f.answer(item(stq), key: "A", condition: nil, path: .screen) == .queued)
+        return (f, outbox, t)
+    }
+
+    @Test func aRefusalOfTheItemRemovesItsEntryAndTheFlushGoesOn() async throws {
+        let (f, outbox, t) = try await twoQueued()
+        t.on("POST", "/v1/items/\(poll)/answer", status: 409, json: refusal("item_changed", "Item changed: look again."))
+        t.on("POST", "/v1/items/\(stq)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", target: stq))
+        await f.flush()
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending == [stq] && posts(t).count == 6)
+    }
+
+    @Test func anyOtherFailureKeepsEveryEntryAndEndsTheFlush() async throws {
+        for (status, json) in [(403, refusal("device_pending", "Confirm the code on hera.")), (500, refusal("internal", "Gateway error: nothing sent.")),
+                               (503, refusal("writes_disabled", "Answers paused on hera.")), (410, refusal("resync", "Too far behind: reloading."))] {
+            let (f, outbox, t) = try await twoQueued()
+            t.on("POST", "/v1/items/\(poll)/answer", status: status, json: json)
+            await f.flush()
+            #expect(try outbox.all().count == 2 && f.queued == [poll, stq] && f.sending.isEmpty && posts(t).count == 5, "\(status)")
+            #expect(f.strip?.undoable == false && f.strip?.until == clock.now + 2, "\(status)")
+        }
+        let (f, outbox, t) = try await twoQueued()
+        t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        await f.flush()
+        #expect(try outbox.all().count == 2 && posts(t).count == 6 && f.strip?.text == "Queued: sends when hera answers")
+    }
+
+    @Test func theFlushSaysWhatItSendsAndWaitsOutRetryAfter() async throws {
+        let (f, outbox, t) = try await queuedAnswer()
+        let id = try #require(try outbox.all().first?.id)
+        t.on("POST", "/v1/items/\(poll)/answer", status: 429, json: refusal("rate_limited", "Too many requests: wait 5 s.", retryAfter: "5"))
+        await f.flush()
+        #expect(f.strip?.text == "Too many requests: wait 5 s.")
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"), delay: .milliseconds(200))
+        clock.advance(4); await f.flush()
+        #expect(posts(t).count == 3, "not before retry_after_s")
+        clock.advance(1)
+        let flushing = Task { await f.flush() }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(f.strip == Strip(text: "Sending 1, given 14:20 offline", undoable: true, tone: .neutral, target: poll, until: nil))
+        await flushing.value
+        #expect(try posts(t).count == 4 && body(posts(t)[3])["answer_id"] as? String == id && outbox.all().isEmpty && f.sending == [poll])
+        f.itemsChanged([settled(poll, answerId: id, .recorded, "✓ Recorded")])
+        #expect(f.sending.isEmpty && f.strip?.text == "✓ Recorded")
+    }
+
+    @Test func anAnswerUndoneOnItsWayFromTheOutboxDoesNotWaitAgain() async throws {
+        let (f, outbox, t) = try await queuedAnswer()
+        t.on("POST", "/v1/items/\(poll)/answer", status: 503, json: refusal("writes_disabled", "Answers paused on hera."),
+             delay: .milliseconds(200))
+        let flushing = Task { await f.flush() }
+        try await Task.sleep(for: .milliseconds(50))
+        await f.undo()
+        await flushing.value
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending.isEmpty && f.strip == nil && posts(t).count == 3)
+    }
+
+    @Test func anOldAnswerGoesOnlyOnJohnsTap() async throws {
+        let (f, outbox, t) = try await queuedAnswer()
+        let id = try #require(try outbox.all().first?.id)
+        clock.advance(600)
+        await f.flush()
+        #expect(try posts(t).count == 2 && outbox.review(now: WireTime(date: clock.now)).map(\.id) == [id])
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due: "2026-11-07T22:30:08.000Z"))
+        #expect(await f.sendFromReview(id) == .held(holdId: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        let sent = body(try #require(posts(t).last))
+        #expect(sent["answer_id"] as? String == id && sent["outbox"] as? Bool == true && sent["given_at"] as? String == "2026-11-07T22:20:05.000Z")
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending == [poll])
+        #expect(await f.sendFromReview(id) == .refused(line: "Nothing to send."))
+    }
+
+    // MARK: The lines
+
+    @Test func theHoldAndTheStripsLines() {
+        #expect(HoldPolicy.holdMs(seconds: -1, voiceOver: true) == 0 && HoldPolicy.holdMs(seconds: 5, voiceOver: false) == 5000)
+        #expect(HoldPolicy.holdMs(seconds: 6, voiceOver: false) == 5000 && HoldPolicy.holdMs(seconds: 4, voiceOver: true) == 8000)
+        #expect(Lines.answered(key: "A", title: "ares-pipeline") == "Answered A · ares-pipeline · Undo")
+        #expect(Lines.sendingOffline(key: "A", givenAt: "14:02") == "Sending A, given 14:02 offline")
+        #expect(Lines.markedRead("t") == "Marked read · t · Undo" && Lines.noise("t") == "Noise · t · Undo")
+        #expect(Lines.markedUnread("t") == "Marked unread · t · Undo" && Lines.doneForNow("t") == "Done for now · t · Undo")
+        #expect(Lines.more(qId: "nix-4") == "More · nix-4 · Undo" && Lines.drop(qId: "nix-4") == "Drop · nix-4 · Undo")
+        #expect(Lines.digest(steward: "nix-steward") == "Digest · nix-steward · Undo")
+        #expect(Lines.decisionUndo("D-3", steward: "nix-steward") == "D-3 undo · nix-steward · Undo")
+        #expect(Lines.markedReadNotices(3) == "Marked read: 3 notices · Undo" && Lines.markedReadNotices(1) == "Marked read: 1 notice · Undo")
+        #expect(Lines.messageTo("ingest-worker-3") == "Message to ingest-worker-3 · Undo")
+        #expect(Lines.riskyPath == "Risky: answer it on the item screen." && Lines.riskyOutbox == "Offline: answer it when hera is reachable.")
+        #expect(Lines.answerInThePane == "Answer in the pane." && Lines.nothingToSend == "Nothing to send.")
+    }
+}
