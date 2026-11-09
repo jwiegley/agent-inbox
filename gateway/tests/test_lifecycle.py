@@ -1,0 +1,318 @@
+# gateway/tests/test_lifecycle.py
+import copy, json
+import pytest
+from agent_inbox.model import blank_item
+from agent_inbox.lifecycle import stream_of, close, reopen, mark_read, counts
+from agent_inbox.lifecycle import MARK_READ_RETURN_S, RUN_STATES
+from agent_inbox.store import events_after, get_item, open_items, put_item
+from agent_inbox.vocab import REASONS
+
+TZ = "America/Los_Angeles"
+NOW = 1794090005.0
+
+def item(item_id, kind="poll", blocking=False, ts=False, host="hera", state="open", positron=False):
+    i = blank_item(item_id, kind, "menu", host=host)
+    i["blocking"]["value"], i["time_sensitive"]["value"], i["state"], i["positron"] = blocking, ts, state, positron
+    i["stream"] = stream_of(i)
+    return i
+
+def test_streams():
+    assert stream_of(item("qna:000000000001", blocking=True)) == "blocking"
+    assert stream_of(item("qna:000000000002")) == "rest"
+    assert stream_of(item("qna:000000000003", state="uncertain", blocking=True)) == "blocking"
+    refused = item("qna:000000000004", state="refused")
+    assert stream_of(refused, question_open=True) == "rest" and stream_of(refused, question_open=False) is None
+    for state in ("held", "sending", "answered", "marked_read", "done_for_now", "policy"):
+        assert stream_of(item("qna:000000000005", state=state)) is None
+
+def test_close_and_reopen():
+    done = close(item("qna:000000000001", blocking=True), "answered", "answered", NOW, TZ, key="A", secs=9)
+    assert (done["state"], done["stream"]) == ("answered", None)
+    assert done["reason"] == {"code": "answered", "text": "Answered A · 9 s", "at": "2026-11-07T22:20:05.000Z"}
+    dflt = close(item("stq:nix-steward:nix-4", positron=True), "defaulted", "default_applied", NOW, TZ, default="hold", hhmm="17:00")
+    assert "hold" not in dflt["reason"]["text"]
+    back = reopen(dflt, returned=True)
+    assert (back["state"], back["reason"], back["marks"]["returned"], back["stream"]) == ("open", None, True, "rest")
+
+def test_mark_read_returns_questions_only():
+    q, at = mark_read(item("qna:000000000001"), NOW, TZ, noise=False)
+    assert (q["state"], q["stream"], q["reason"]["text"], at) == ("marked_read", None, "Marked read", NOW + 14400)
+    n, at = mark_read(item("page:" + "0" * 32, kind="notice"), NOW, TZ, noise=True)
+    assert (n["reason"]["code"], n["reason"]["text"], at) == ("noise", "Noise", None)
+
+def test_counts():
+    items = [item("qna:000000000001", blocking=True), item("qna:000000000002"),
+             item("qna:000000000003", blocking=True, host="clio"), item("qna:000000000004", state="uncertain"),
+             item("pipe:scanner-silent:1", kind="notice", ts=True), item("qna:000000000005", state="held")]
+    assert counts(items, {"clio"}) == {"unread": 5, "blocking": 2, "rest": 3, "badge": 2, "check": 1, "unreachable": {"clio": 1}}
+
+
+# Beyond the brief: C1.4's whole table, every C1.5 text close composes, the Positron rule on each line that quotes a
+# default, what reopen and mark_read leave alone, and each row of C2.6.
+
+AT = "2026-11-07T22:20:05.000Z"  # NOW as C0.3 prints it; 14:20 in hera's zone, which is on PST by 2026-11-07
+
+# C1.4's fifteen states and the stream of each, as its table gives it: "run" for the item's run of the two.
+C1_4 = {"open": "run", "held": None, "sending": None, "answered": None, "awaiting_confirmation": None,
+        "uncertain": "run", "refused": "run while open", "not_applied": "run", "resolved_elsewhere": None,
+        "answered_on_discord": None, "defaulted": None, "policy": None, "marked_read": None, "done_for_now": None,
+        "cleared": None}
+
+def prose_chat(state="open", **chat):
+    """A prose page that is a chat (C1.3), with C1.2's Chat; `chat` overrides its fields."""
+    i = item("page:" + "1" * 32, kind="chat", state=state)
+    i["chat"] = {"session_id": "c3d4e5f6-1794010000", "route": "pane", "binding": None, "turn": "john",
+                 "parked": False, "live_line": None, "quick_replies": [], "last_agent_at": None, **chat}
+    return i
+
+def rest_of(i, *changed):
+    """`i` without the fields named in `changed`, to see that nothing else moved."""
+    return {k: v for k, v in i.items() if k not in changed}
+
+
+def test_the_run_states_and_the_return_are_c1_4s_and_4_7s():
+    assert RUN_STATES == frozenset({"open", "uncertain", "not_applied"})
+    assert MARK_READ_RETURN_S == 14400 and type(MARK_READ_RETURN_S) is int
+
+@pytest.mark.parametrize("state", sorted(C1_4))
+@pytest.mark.parametrize("blocking", [True, False])
+@pytest.mark.parametrize("question_open", [True, False])
+def test_every_state_takes_the_stream_c1_4_gives_it(state, blocking, question_open):
+    run = "blocking" if blocking else "rest"
+    expected = {"run": run, "run while open": run if question_open else None, None: None}[C1_4[state]]
+    assert stream_of(item("qna:000000000001", blocking=blocking, state=state), question_open=question_open) == expected
+
+def test_only_blocking_moves_an_item_between_the_runs():
+    # §4.5, §5.1: a time-sensitive item, an uncertain answer and a notice keep the run their blocking gives them
+    assert stream_of(item("pipe:scanner-silent:1", kind="notice", ts=True)) == "rest"
+    assert stream_of(item("qna:000000000001", ts=True, state="uncertain")) == "rest"
+    assert stream_of(item("qna:000000000002", blocking=True, ts=True, state="not_applied")) == "blocking"
+
+def test_stream_of_reads_the_state_not_the_stored_stream_and_changes_nothing():
+    i = item("qna:000000000001", blocking=True)
+    i["stream"] = None
+    before = copy.deepcopy(i)
+    assert stream_of(i) == "blocking" and i == before
+
+
+# Each C1.5 text, by its code and variant, with the state an item closes into and what fills it.
+TEXTS = [
+    ("answered", 0, "answered", {"key": "A", "secs": 9}, "Answered A · 9 s"),
+    ("answered", 1, "answered", {"key": "A", "via": "Watch"}, "Answered A from the Watch"),
+    ("answered_text", 0, "answered", {}, "Answered (text)"),
+    ("answered_on_discord", 0, "answered_on_discord", {}, "Answered on Discord"),
+    ("answered_in_pane", 0, "resolved_elsewhere", {}, "Answered in the pane"),
+    ("answered_in_pane", 1, "resolved_elsewhere", {"key": "B"}, "Answered in the pane: B"),
+    ("superseded", 0, "resolved_elsewhere", {}, "Superseded"),
+    ("question_gone", 0, "resolved_elsewhere", {}, "Question gone"),
+    ("session_ended", 0, "resolved_elsewhere", {}, "Session ended"),
+    ("resolved_in_session", 0, "resolved_elsewhere", {}, "Resolved in the session"),
+    ("default_applied", 0, "defaulted", {"default": "hold", "hhmm": "17:00"}, "Default applied: hold, 17:00Z"),
+    ("dropped", 0, "resolved_elsewhere", {"default": "hold"}, "Dropped: hold applies"),
+    ("policy", 0, "policy", {}, "Approved by your standing policy"),
+    ("marked_read", 0, "marked_read", {}, "Marked read"),
+    ("noise", 0, "marked_read", {}, "Noise"),
+    ("done_for_now", 0, "done_for_now", {}, "Done for now 14:20"),
+    ("cleared", 0, "cleared", {}, "Progress resumed 14:20"),
+    ("cleared", 1, "cleared", {}, "Running again 14:20"),
+    ("cleared", 2, "cleared", {}, "STATUS fresh again 14:20"),
+    ("not_sent_restart", 0, "open", {}, "Not sent: gateway restarted"),
+    ("uncertain", 0, "uncertain", {}, "Uncertain: check the session"),
+    ("refused", 0, "refused", {}, "Changed or answered in the pane; nothing sent"),
+    ("not_applied", 0, "not_applied", {"default": "hold", "hhmm": "17:00", "key": "B"},
+     "Default applied 17:00Z: hold; your B was not applied"),
+    ("awaiting_confirmation", 0, "awaiting_confirmation", {}, "Sent; the display has not caught up"),
+]
+
+@pytest.mark.parametrize("code,variant,state,args,text", TEXTS)
+def test_each_text_is_c1_5s_and_the_code_stays_whatever_the_variant(code, variant, state, args, text):
+    out = close(item("qna:000000000001"), state, code, NOW, TZ, variant=variant, **args)
+    assert out["reason"] == {"code": code, "text": text, "at": AT}
+
+def test_every_c1_5_text_is_in_the_table_above():
+    assert {(code, variant) for code, variant, *_ in TEXTS} == {
+        (code, n) for code, texts in REASONS.items() for n in range(len(texts))}
+
+def test_time_is_now_in_heras_zone_unless_the_caller_gives_it():
+    i = item("page:" + "2" * 32, kind="notice")
+    assert close(i, "cleared", "cleared", NOW, "UTC", variant=1)["reason"]["text"] == "Running again 22:20"
+    given = close(i, "cleared", "cleared", NOW, TZ, time="2026-11-07T21:40:00.000Z")
+    assert given["reason"] == {"code": "cleared", "text": "Progress resumed 13:40", "at": AT}
+
+def test_the_reason_is_stamped_now_to_the_millisecond():
+    assert close(item("qna:000000000001"), "answered", "answered_text", NOW + 0.123, TZ)["reason"]["at"] == \
+        "2026-11-07T22:20:05.123Z"
+
+@pytest.mark.parametrize("state,code,args,personal,positron", [
+    ("defaulted", "default_applied", {"hhmm": "17:00"}, "Default applied: hold, 17:00Z", "Default applied, 17:00Z"),
+    ("resolved_elsewhere", "dropped", {}, "Dropped: hold applies", "Dropped applies"),
+    ("not_applied", "not_applied", {"hhmm": "17:00", "key": "B"},
+     "Default applied 17:00Z: hold; your B was not applied", "Default applied 17:00Z; your B was not applied"),
+])
+def test_a_positron_items_reason_leaves_out_its_default_and_nothing_else(state, code, args, personal, positron):
+    mine, theirs = item("stq:nix-steward:nix-4"), item("stq:nix-steward:nix-4", positron=True)
+    assert close(mine, state, code, NOW, TZ, default="hold", **args)["reason"]["text"] == personal
+    assert close(theirs, state, code, NOW, TZ, default="hold", **args)["reason"]["text"] == positron
+    assert close(theirs, state, code, NOW, TZ, **args)["reason"]["text"] == positron  # no default needed
+    with pytest.raises(KeyError):
+        close(mine, state, code, NOW, TZ, **args)  # a personal item's line still needs its default
+
+def test_every_default_c1_5_quotes_is_one_part_the_positron_rule_takes_out_whole():
+    quoting = {code for code, texts in REASONS.items() if any("{default}" in t for t in texts)}
+    assert quoting == {"default_applied", "dropped", "not_applied"}
+    for text in (t for code in quoting for t in REASONS[code]):
+        assert text.count(": {default}") == 1 and "{default}" not in text.replace(": {default}", "")
+
+def test_a_positron_items_other_texts_are_as_composed():
+    theirs = item("qna:000000000001", positron=True)
+    assert close(theirs, "answered", "answered", NOW, TZ, key="2", secs=9)["reason"]["text"] == "Answered 2 · 9 s"
+    assert close(theirs, "resolved_elsewhere", "answered_in_pane", NOW, TZ, variant=1, key="2")["reason"]["text"] == \
+        "Answered in the pane: 2"
+
+@pytest.mark.parametrize("state", ["uncertain", "not_applied", "refused", "open"])
+def test_a_reason_can_keep_the_item_in_its_run(state):
+    # an uncertain answer, a default that won (C1.4), a refusal while the question is open, and a hold the
+    # gateway's restart dropped (UX-16) stay in their run with their reason
+    code = {"uncertain": "uncertain", "not_applied": "not_applied", "refused": "refused", "open": "not_sent_restart"}
+    out = close(item("qna:000000000001", blocking=True), state, code[state], NOW, TZ, default="hold", hhmm="17:00",
+                key="B")
+    assert (out["state"], out["stream"], out["reason"]["code"]) == (state, "blocking", code[state])
+
+def test_close_returns_a_copy_and_changes_nothing_else():
+    i = item("qna:000000000001", blocking=True)
+    before = copy.deepcopy(i)
+    out = close(i, "answered", "answered", NOW, TZ, key="A", secs=9)
+    assert i == before and rest_of(out, "state", "stream", "reason") == rest_of(before, "state", "stream", "reason")
+    out["marks"]["returned"], out["asker"]["title"] = True, "changed"
+    assert i == before
+
+def test_a_positron_items_closing_event_quotes_nothing_of_its_asker(store):
+    # C1.6: the event withholds the text set but keeps reason.text as composed, so the text itself must be safe
+    theirs = item("stq:nix-steward:nix-4", positron=True)
+    theirs.update(since=AT, ask="Pin nixpkgs to 24.11, or hold?", default={"text": "hold", "by_text": "17:00Z"})
+    closed = close(theirs, "defaulted", "default_applied", NOW, TZ, default="hold", hhmm="17:00")
+    put_item(store, closed, NOW, b"k" * 32)
+    (event,) = events_after(store, 0, 10)
+    assert (event["data"]["withheld"], event["data"]["reason"]["text"]) == (True, "Default applied, 17:00Z")
+    assert "hold" not in json.dumps(event["data"])
+
+def test_close_refuses_what_c1_4_and_c1_5_do_not_list():
+    i = item("qna:000000000001")
+    with pytest.raises(ValueError):
+        close(i, "closed", "answered_text", NOW, TZ)
+    with pytest.raises(KeyError):
+        close(i, "answered", "answered_by_magic", NOW, TZ)
+    for code, variant in (("superseded", 1), ("cleared", 3), ("cleared", -1), ("answered_in_pane", -2)):
+        with pytest.raises(IndexError):
+            close(i, "resolved_elsewhere", code, NOW, TZ, variant=variant)
+    with pytest.raises(KeyError):
+        close(i, "answered", "answered", NOW, TZ, key="A")  # {secs} has no value
+
+
+def test_reopen_puts_a_closed_item_back_in_its_run():
+    closed = close(item("qna:000000000001", blocking=True), "marked_read", "marked_read", NOW, TZ)
+    back = reopen(closed)
+    assert (back["state"], back["stream"], back["reason"], back["marks"]["returned"]) == \
+        ("open", "blocking", None, False)
+
+def test_returned_says_whether_this_reopen_is_mark_reads_return():
+    came_back = reopen(close(item("qna:000000000001"), "marked_read", "marked_read", NOW, TZ), returned=True)
+    assert came_back["marks"]["returned"] is True
+    # read again, then marked unread from the history: back, but not by the 4 hours
+    unread = reopen(close(came_back, "marked_read", "marked_read", NOW + 60, TZ))
+    assert (unread["state"], unread["marks"]["returned"]) == ("open", False)
+
+def test_a_reopened_chat_is_no_longer_parked():
+    # C1.2, C1.4: parked is a chat done for now with a turn of John's unfinished; back in the stream, it is not
+    parked = prose_chat(state="done_for_now", parked=True)
+    back = reopen(parked)
+    assert (back["state"], back["stream"], back["chat"]["parked"]) == ("open", "rest", False)
+    assert parked["chat"]["parked"] is True
+
+def test_a_closed_item_reopened_is_open_again_in_the_store(store):
+    # nothing assumes that an item in a closed state stays closed: the store clears closed_at when it returns
+    def closed_at():
+        return store.execute("SELECT closed_at FROM items WHERE id = ?", ("qna:000000000001",)).fetchone()["closed_at"]
+    i = item("qna:000000000001", blocking=True)
+    i["since"] = AT
+    put_item(store, i, NOW, b"k" * 32)
+    answered = close(get_item(store, i["id"]), "answered", "answered", NOW, TZ, key="A", secs=9)
+    put_item(store, answered, NOW + 1, b"k" * 32)
+    assert (closed_at(), open_items(store)) == (NOW + 1, [])
+    put_item(store, reopen(get_item(store, i["id"])), NOW + 2, b"k" * 32)
+    assert (closed_at(), [x["id"] for x in open_items(store)]) == (None, ["qna:000000000001"])
+
+def test_reopen_returns_a_copy_and_changes_nothing_else():
+    closed = close(item("qna:000000000001", blocking=True), "answered", "answered", NOW, TZ, key="A", secs=9)
+    before = copy.deepcopy(closed)
+    back = reopen(closed, returned=True)
+    assert closed == before
+    assert rest_of(back, "state", "stream", "reason", "marks") == rest_of(before, "state", "stream", "reason", "marks")
+    assert rest_of(back["marks"], "returned") == rest_of(before["marks"], "returned")
+    back["marks"]["needs_pane"], back["asker"]["title"] = "changed", "changed"
+    assert closed == before
+
+
+def test_mark_read_and_not_a_question_both_mark_read():
+    q, at = mark_read(item("qna:000000000001", blocking=True), NOW, TZ, noise=True)
+    assert (q["state"], q["stream"], q["reason"], at) == \
+        ("marked_read", None, {"code": "noise", "text": "Noise", "at": AT}, NOW + MARK_READ_RETURN_S)
+    n, at = mark_read(item("page:" + "0" * 32, kind="notice", ts=True), NOW, TZ, noise=False)
+    assert (n["state"], n["stream"], n["reason"], at) == \
+        ("marked_read", None, {"code": "marked_read", "text": "Marked read", "at": AT}, None)
+
+def test_a_prose_chat_marked_read_returns_and_a_notice_never_does():
+    chat, at = mark_read(prose_chat(), NOW, TZ, noise=False)
+    assert (chat["state"], at) == ("marked_read", NOW + 14400)
+    for kind, expected in (("yesno", NOW + 14400), ("poll", NOW + 14400), ("notice", None)):
+        assert mark_read(item("page:" + "3" * 32, kind=kind), NOW, TZ, noise=False)[1] == expected
+
+def test_mark_read_changes_nothing_of_the_item_it_is_given():
+    i = item("qna:000000000001", blocking=True)
+    before = copy.deepcopy(i)
+    out, _ = mark_read(i, NOW, TZ, noise=False)
+    assert i == before and rest_of(out, "state", "stream", "reason") == rest_of(before, "state", "stream", "reason")
+
+
+def test_counts_of_an_empty_stream():
+    assert counts([], set()) == {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}
+    assert counts([item("qna:000000000001", state="answered")], {"clio"})["unreachable"] == {}
+
+def test_counts_keep_c2_4s_order_and_are_integers():
+    items = [item("qna:000000000001", blocking=True), item("qna:000000000002", host="clio", state="uncertain")]
+    c = counts(iter(items), {"clio"})
+    assert list(c) == ["unread", "blocking", "rest", "badge", "check", "unreachable"]
+    assert all(type(c[k]) is int for k in list(c)[:5]) and all(type(n) is int for n in c["unreachable"].values())
+
+def test_items_on_an_unreachable_host_count_as_rows_and_checks_but_never_in_the_badge():
+    items = [item("qna:000000000001", blocking=True, host="clio"), item("qna:000000000002", ts=True, host="clio"),
+             item("qna:000000000003", state="uncertain", host="clio"),
+             item("qna:000000000004", blocking=True, host="ares")]
+    c = counts(items, {"clio", "ares", "nyx"})
+    assert c == {"unread": 4, "blocking": 2, "rest": 2, "badge": 0, "check": 1, "unreachable": {"ares": 1, "clio": 3}}
+    assert list(c["unreachable"]) == ["ares", "clio"]  # by host; nyx has no rows, so no entry
+    assert counts(items, set()) == {"unread": 4, "blocking": 2, "rest": 2, "badge": 3, "check": 1, "unreachable": {}}
+
+def test_the_badge_counts_each_row_once_and_only_blocking_or_time_sensitive_ones():
+    items = [item("qna:000000000001", blocking=True, ts=True), item("qna:000000000002"),
+             item("qna:000000000003", ts=True, state="not_applied"),
+             item("qna:000000000004", blocking=True, state="refused")]
+    assert counts(items, set()) == {"unread": 4, "blocking": 2, "rest": 2, "badge": 3, "check": 0, "unreachable": {}}
+
+def test_counts_read_the_stored_stream_not_the_state():
+    gone = item("qna:000000000001", blocking=True, state="refused")
+    gone["stream"] = stream_of(gone, question_open=False)
+    assert counts([gone], set())["unread"] == 0
+    assert counts([item("qna:000000000002", blocking=True, state="refused")], set())["blocking"] == 1
+    odd = item("qna:000000000003")
+    odd["stream"] = "later"
+    with pytest.raises(KeyError):
+        counts([odd], set())
+
+def test_a_blocking_question_marked_read_leaves_the_counts_until_it_returns():
+    # §5.3: it leaves the badge until it returns (§4.7)
+    q = item("qna:000000000001", blocking=True)
+    read, _ = mark_read(q, NOW, TZ, noise=False)
+    assert counts([read], set()) == counts([], set())
+    assert counts([reopen(read, returned=True)], set()) == counts([q], set()) == {
+        "unread": 1, "blocking": 1, "rest": 0, "badge": 1, "check": 0, "unreachable": {}}
