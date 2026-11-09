@@ -12,11 +12,17 @@ import Foundation
 /// with `GET /v1/items/{id}`, and every change to the item, its context included, raises its `rev` (C1.1), so the two are the
 /// same item, and the item screen keeps the context it fetched.
 ///
-/// Nothing here is written anywhere. `InboxApp` purges the cache whenever the app leaves the foreground (Task 30), and the rows
-/// on screen fetch their text again once it is back.
+/// Nothing here is written anywhere. `InboxApp` purges the cache whenever the app leaves the foreground and at a revocation
+/// (Task 30; §13.7), and the rows on screen fetch their text again once it is back. Each purge begins a new `epoch`, and a
+/// fetch keeps its copies only in the epoch in which it began, so that a reply that comes back after a purge puts no text back
+/// in memory (ruling on Task 26's replies after the purge, Task 30b).
 public actor PositronTextCache {
     /// The copies held, by item id.
     private var copies: [String: Item] = [:]
+
+    /// The epoch the cache is in: a fetch reads it when it begins and hands it to `store(_:epoch:)` with what it brought.
+    /// `purge()` begins the next.
+    public private(set) var epoch = 0
 
     public init() {}
 
@@ -25,10 +31,12 @@ public actor PositronTextCache {
         copies[id]
     }
 
-    /// Keeps each of `items` that is a Positron item fetched with its text, in place of the copy held of that item unless the
-    /// held copy's `rev` is higher, or is the same and the held copy has a context where the new one has none. Any other item
-    /// is passed over.
-    public func store(_ items: [Item]) {
+    /// Keeps each of `items`, which a fetch begun in `epoch` brought, that is a Positron item fetched with its text, in place of
+    /// the copy held of that item unless the held copy's `rev` is higher, or is the same and the held copy has a context where
+    /// the new one has none. Any other item is passed over, and every item when the cache has been purged since the fetch
+    /// began, `epoch` being an earlier one.
+    public func store(_ items: [Item], epoch: Int) {
+        guard epoch == self.epoch else { return }
         for item in items where item.positron && !item.withheld {
             if let held = copies[item.id],
                held.rev > item.rev || (held.rev == item.rev && held.context != nil && item.context == nil) {
@@ -38,9 +46,11 @@ public actor PositronTextCache {
         }
     }
 
-    /// Drops every copy held, for when the app leaves the foreground (C1.6, §13.13).
+    /// Drops every copy held, for when the app leaves the foreground (C1.6, §13.13) and at a revocation (§13.7), and begins the
+    /// next epoch, so that no fetch begun before it keeps anything.
     public func purge() {
         copies.removeAll()
+        epoch += 1
     }
 
     /// The number of items whose copies are held.
@@ -69,9 +79,14 @@ public struct VisibleFetch: Sendable {
     /// `rev`, or is on its way. The ids are those of the visible Positron items whose text is withheld and that `loaded` does not
     /// name, in the order of `visible`, at most 50 of them.
     ///
-    /// Within a second of the last time it gave ids, `due` gives `nil` and the rows wait. The second is measured either way, so a
-    /// clock set back holds the fetches for less than two seconds, not for as long as it went back. It also gives `nil` when no
-    /// visible item needs its text, and such a call does not start a second.
+    /// Within a second of the last time it gave ids, `due` gives `nil` and the rows wait, with no time to retry at: the caller
+    /// calls again a second later, about once a second while withheld Positron rows are visible, so that rows that come on
+    /// screen meanwhile are not left waiting. The second is measured either way, so a clock set back holds the fetches for less
+    /// than two seconds, not for as long as it went back. It also gives `nil` when no visible item needs its text, and such a
+    /// call does not start a second.
+    ///
+    /// The fetch of the ids given carries the cache's `epoch` from when it begins, which it hands to
+    /// `PositronTextCache.store(_:epoch:)` with what comes back, so that a reply that comes back after a purge is dropped.
     public mutating func due(visible: [Item], loaded: Set<String>, now: Date) -> [String]? {
         if let lastBatchAt, abs(now.timeIntervalSince(lastBatchAt)) < Self.pace { return nil }
         let ids = Array(visible.lazy.filter { $0.positron && $0.withheld && !loaded.contains($0.id) }.map(\.id)

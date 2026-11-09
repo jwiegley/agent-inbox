@@ -5,9 +5,9 @@ import AgentInboxFixtures
 
 /// What `PositronTests` leaves open about Positron text in memory (C1.6, C3.2, CC-24, §13.13): every kind of item the cache
 /// passes over, a copy kept whole, a reply that comes back after a newer one, a row's copy beside a whole copy of the same
-/// `rev`, purging and filling again; which visible rows a fetch names and in what order, the 50-id limit at its edges, the pace
-/// at its edges and under a clock set back; the copy a row shows at each `rev`; and the whole path from hera's two item calls to
-/// a row and a digest.
+/// `rev`, purging and filling again, a reply to a fetch begun before a purge; which visible rows a fetch names and in what
+/// order, the 50-id limit at its edges, the pace at its edges and under a clock set back; the copy a row shows at each `rev`;
+/// and the whole path from hera's two item calls to a row and a digest.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20). An
 /// `await` stands only at the left of an expectation: the right of `&&` is an autoclosure that cannot suspend.
@@ -70,7 +70,7 @@ import AgentInboxFixtures
         var whole = fetched(1)
         whole.context = "Shard 12 failed twice."
         let passedOver = [withheld(2), personal, answered.withheldForm()]
-        await cache.store(passedOver + [whole])
+        await cache.store(passedOver + [whole], epoch: cache.epoch)
         #expect(await cache.count == 1)
         #expect(await cache.item(whole.id) == whole)
         for item in passedOver {
@@ -85,18 +85,18 @@ import AgentInboxFixtures
     @Test func aCopyGivesWayOnlyToOneOfAtLeastItsRev() async {
         let cache = PositronTextCache()
         let id = "qna:000000000001"
-        await cache.store([fetched(1, rev: 2, ask: "second")])
-        await cache.store([fetched(1, rev: 1, ask: "first")])
+        await cache.store([fetched(1, rev: 2, ask: "second")], epoch: cache.epoch)
+        await cache.store([fetched(1, rev: 1, ask: "first")], epoch: cache.epoch)
         #expect(await cache.item(id)?.ask == "second")
-        await cache.store([fetched(1, rev: 3, ask: "third")])
+        await cache.store([fetched(1, rev: 3, ask: "third")], epoch: cache.epoch)
         #expect(await cache.item(id)?.ask == "third")
         var whole = fetched(1, rev: 3, ask: "third")
         whole.context = "Shard 12 failed twice."
-        await cache.store([whole])
+        await cache.store([whole], epoch: cache.epoch)
         #expect(await cache.item(id) == whole)
-        await cache.store([fetched(1, rev: 3, ask: "third")])
+        await cache.store([fetched(1, rev: 3, ask: "third")], epoch: cache.epoch)
         #expect(await cache.item(id) == whole)
-        await cache.store([fetched(1, rev: 5, ask: "fifth"), fetched(1, rev: 4, ask: "fourth")])
+        await cache.store([fetched(1, rev: 5, ask: "fifth"), fetched(1, rev: 4, ask: "fourth")], epoch: cache.epoch)
         #expect(await cache.item(id)?.ask == "fifth")
         #expect(await cache.count == 1)
     }
@@ -112,23 +112,23 @@ import AgentInboxFixtures
         whole.context = "Shard 12 failed twice."
         let rowCopy = fetched(1, rev: 3)
         let cache = PositronTextCache()
-        await cache.store([whole])
-        await cache.store([rowCopy])
+        await cache.store([whole], epoch: cache.epoch)
+        await cache.store([rowCopy], epoch: cache.epoch)
         #expect(await cache.item(id) == whole)
         let held = await cache.item(id)
         #expect(PositronMerge.display(withheld(1, rev: 3), cached: held).context == "Shard 12 failed twice.")
         for order in [[whole, rowCopy], [rowCopy, whole]] {
             let fresh = PositronTextCache()
-            await fresh.store(order)
+            await fresh.store(order, epoch: fresh.epoch)
             #expect(await fresh.item(id) == whole, "\(order.map { $0.context ?? "no context" })")
         }
 
         let changed = fetched(1, rev: 4, ask: "Retry the shard on gpu-8?")
-        await cache.store([changed])
+        await cache.store([changed], epoch: cache.epoch)
         #expect(await cache.item(id) == changed)
         var changedWhole = changed
         changedWhole.context = "Shard 12 failed three times."
-        await cache.store([changedWhole, changed, whole])
+        await cache.store([changedWhole, changed, whole], epoch: cache.epoch)
         #expect(await cache.item(id) == changedWhole)
         #expect(await cache.count == 1)
     }
@@ -139,17 +139,39 @@ import AgentInboxFixtures
         let cache = PositronTextCache()
         await cache.purge()
         #expect(await cache.count == 0)
-        await cache.store((1...3).map { fetched($0) })
-        await cache.store([])
+        await cache.store((1...3).map { fetched($0) }, epoch: cache.epoch)
+        await cache.store([], epoch: cache.epoch)
         #expect(await cache.count == 3)
         await cache.purge()
         #expect(await cache.count == 0)
         for n in 1...3 {
             #expect(await cache.item(fetched(n).id) == nil, "\(n)")
         }
-        await cache.store([fetched(2)])
+        await cache.store([fetched(2)], epoch: cache.epoch)
         #expect(await cache.count == 1)
         #expect(await cache.item("qna:000000000002") == fetched(2))
+    }
+
+    /// Each purge begins a new epoch, and a fetch begun in an earlier one stores nothing: a reply that comes back after the
+    /// app left the foreground puts no text back in memory (ruling on Task 26's replies after the purge, Task 30b). The copy of
+    /// a fetch begun since is kept, and a purge with nothing held still begins an epoch.
+    @Test func aCopyFromAFetchBegunBeforeAPurgeIsDropped() async {
+        let cache = PositronTextCache()
+        let first = await cache.epoch
+        await cache.purge()
+        let second = await cache.epoch
+        #expect(second != first)
+        await cache.store([fetched(1)], epoch: first)
+        #expect(await cache.count == 0)
+        #expect(await cache.item(fetched(1).id) == nil)
+        await cache.store([fetched(1)], epoch: second)
+        #expect(await cache.count == 1)
+        let held = await cache.epoch
+        await cache.purge()
+        await cache.store([fetched(2)], epoch: held)
+        #expect(await cache.count == 0)
+        await cache.store([fetched(2)], epoch: cache.epoch)
+        #expect(await cache.item(fetched(2).id) == fetched(2))
     }
 
     // MARK: The fetch for the rows on screen
@@ -259,9 +281,11 @@ import AgentInboxFixtures
         let due = fetch.due(visible: rows, loaded: [], now: clock.now)
         let ids = try #require(due)
         #expect(ids == [stored.id])
+        // Each fetch carries the cache's epoch from when it begins (ruling on Task 26's replies after the purge, Task 30b).
+        let rowsBegan = await cache.epoch
         let page = try await client.call(.items(ids: ids + [personal.id]))
         #expect(page.items.count == 2)
-        await cache.store(page.items.compactMap(\.value))
+        await cache.store(page.items.compactMap(\.value), epoch: rowsBegan)
         #expect(await cache.count == 1)
         let copy = await cache.item(stored.id)
         let shown = PositronMerge.display(stored, cached: copy)
@@ -269,12 +293,14 @@ import AgentInboxFixtures
         #expect(DisplayDigest.compute(for: shown) == stored.displayDigest)
         #expect(fetch.due(visible: rows.map { $0.id == stored.id ? shown : $0 }, loaded: [], now: clock.now + 1) == nil)
 
+        let openingBegan = await cache.epoch
         let whole = try await client.call(.item(id: stored.id)).item
-        await cache.store([whole])
+        await cache.store([whole], epoch: openingBegan)
         #expect(await cache.item(stored.id)?.context == "Shard 12 failed twice.")
+        let lateBegan = await cache.epoch
         let late = try await client.call(.items(ids: ids))
         #expect(late.items.compactMap(\.value).map(\.rev) == [whole.rev])
-        await cache.store(late.items.compactMap(\.value))
+        await cache.store(late.items.compactMap(\.value), epoch: lateBegan)
         #expect(await cache.item(stored.id) == whole)
 
         await cache.purge()

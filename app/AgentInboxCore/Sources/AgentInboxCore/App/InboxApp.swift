@@ -296,15 +296,18 @@ public final class InboxApp {
     /// snapshot too when none is stored, as for a chat opened this way, so that a mark or a draft has its item (PP-9); a
     /// Positron item's whole copy goes into the cache and nowhere else (C1.6). Returns the copy to show: the newer of the
     /// stored snapshot, with the context saved for its `rev`, and the copy with the text (`PositronMerge`); `nil` when the
-    /// item is neither stored nor fetched. A Positron copy that comes back once the app has left the front is dropped.
+    /// item is neither stored nor fetched. A Positron copy that comes back while the app is out of front is dropped, and so is
+    /// one whose read began before the cache was last purged, though the app is in front again (the epoch the read carries;
+    /// ruling on Task 26's replies after the purge, Task 30b).
     public func whole(_ id: String) async -> Item? {
         var fetched: Item?
+        let epoch = await positron.epoch
         if let client, let item = try? await client.call(.item(id: id)).item, item.id == id {
             fetched = item
             if !item.positron {
                 keepWhole(item)
             } else if inFront {
-                await positron.store([item])
+                await positron.store([item], epoch: epoch)
             }
         }
         return await shown(id, fetched: fetched)

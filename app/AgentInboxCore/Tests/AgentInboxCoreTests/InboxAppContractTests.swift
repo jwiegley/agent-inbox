@@ -524,6 +524,50 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(flow.strip?.text == "Marked read · ares-pipeline · Undo")
     }
 
+    /// A whole Positron item whose read began before the app left the front, and whose reply comes back once it is in front
+    /// again, is not kept: the cache's epoch has moved on with the purge (ruling on Task 26's replies after the purge, Task
+    /// 30b). A read begun since is kept.
+    @Test func aPositronItemReadAcrossAPurgeIsNotKept() async throws {
+        let held = Holding(fake(), holding: "/v1/items/\(positronId)")
+        let a = try await launched(platform(held))
+        await a.foreground()
+        let reading = Task { await a.whole(positronId) }
+        try await held.arrived()
+        await a.background()
+        await a.foreground()
+        held.release()
+        #expect(await reading.value?.withheld == true)
+        #expect(await a.positron.count == 0)
+        #expect(await a.whole(positronId)?.withheld == false)
+        #expect(await a.positron.count == 1)
+    }
+
+    /// Revocation leaves no Positron text in memory (§13.7, C1.6): the copies the cache held go, and a whole item read when
+    /// hera revoked the device, whose reply comes back after, is not kept (ruling on Task 26's replies after the purge, Task
+    /// 30b).
+    @Test func aRevocationLeavesThePositronCacheEmpty() async throws {
+        let f = fake()
+        let held = Holding(f, holding: "/v1/items/\(positronId)", after: 1)
+        let a = try await launched(platform(held))
+        await a.foreground()
+        #expect(await a.whole(positronId)?.withheld == false)
+        #expect(await a.positron.count == 1)
+        let reading = Task { await a.whole(positronId) }
+        try await held.arrived()
+        f.script("GET", "/v1/sync", status: 403, json: revokedBody)
+        await a.networkChanged()
+        #expect(a.route == .pairing)
+        // The change that reports the revocation may run `revoked()` past the sync's return: wait for its purge.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await a.positron.count != 0 {
+            try #require(ContinuousClock.now < deadline, "the revocation left the cache full for 5 s")
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        held.release()
+        _ = await reading.value
+        #expect(await a.positron.count == 0)
+    }
+
     @Test func aPositronItemReadWholeOutOfFrontIsNotKept() async throws {
         let a = try await launched(platform(fake()))
         await a.networkChanged()

@@ -13,7 +13,8 @@ import AgentInboxFixtures
     @Test func keepsOnlyFetchedPositronCopies() async throws {
         let cache = PositronTextCache()
         let poll = Fixtures.streamBasicItems()[0]
-        try await cache.store([positron(1, withheld: false), positron(2), poll])
+        // Ruling on Task 26's replies after the purge (Task 30b): a fetch's copies carry the cache's epoch from when it began.
+        try await cache.store([positron(1, withheld: false), positron(2), poll], epoch: cache.epoch)
         #expect(await cache.count == 1); #expect(await cache.item("qna:000000000001")?.ask == "Retry the shard on gpu-7?")
         await cache.purge(); #expect(await cache.count == 0)
     }

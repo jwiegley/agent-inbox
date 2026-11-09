@@ -96,7 +96,14 @@ private final class Lifecycle {
             Task { await app.foreground() }
         case .background:
             away = true
-            Task { await app.background() }
+            // iOS may suspend the app soon after it leaves the front: the purge of Positron text and the stop of what talks to
+            // hera run under a background task, so that they end first (C1.6, §13.7; ruling on Task 26's replies after the
+            // purge, Task 30b).
+            let task = BackgroundTask(named: "Leaving the front")
+            Task {
+                await app.background()
+                task.end()
+            }
         default:
             break
         }
@@ -115,6 +122,24 @@ private final class Lifecycle {
         defer { lastPath = path }
         guard launched, let lastPath, lastPath != path else { return }
         Task { await app.networkChanged() }
+    }
+}
+
+/// A background task (`UIApplication.beginBackgroundTask`): iOS lets the app run on while it is open, until `end()` or until
+/// its time runs out, which ends it too.
+@MainActor
+private final class BackgroundTask {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(named name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in self?.end() }
+    }
+
+    /// Ends the task, once.
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 

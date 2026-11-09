@@ -26,7 +26,8 @@ import AgentInboxFixtures
     }
     @Test func backgroundForgetsPositronAndReportsAbsence() async throws {
         let f = fake(); let (a, _) = try await app(f); await a.foreground()
-        await a.positron.store([Fixtures.streamBasicItems()[1].withText(from: "positron-text")])
+        // Ruling on Task 26's replies after the purge (Task 30b): a fetch's copies carry the cache's epoch from when it began.
+        await a.positron.store([Fixtures.streamBasicItems()[1].withText(from: "positron-text")], epoch: a.positron.epoch)
         #expect(await a.positron.count == 1)
         await a.background()
         #expect(await a.positron.count == 0)
