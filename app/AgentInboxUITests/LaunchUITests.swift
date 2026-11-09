@@ -8,4 +8,14 @@ final class LaunchUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["Inbox 11 · 2 on clio"].waitForExistence(timeout: 10))
     }
+
+    /// A store that cannot open leaves the app running with its line in the window, not an empty one (review 1 of Task 30b).
+    @MainActor
+    func testAStoreThatCannotOpenSaysSo() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AIFixture", "unopenable", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Store could not open: tries again each time the app opens"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.state, .runningForeground)
+    }
 }

@@ -2,6 +2,7 @@ import AgentInboxCore
 import Network
 import SwiftUI
 import UIKit
+import os
 
 /// The app (§3.3): one window over `InboxApp`. It launches the app's model before anything else reaches it, then tells it of
 /// each move to and from the front, each link that opens the app, each change of network path, each touch and each shake.
@@ -15,12 +16,16 @@ struct AgentInboxApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
+                // Without the model, a view in the window all the same, so that a link still reaches `Running`.
                 if let app = running.app {
                     RootView(app: app)
                         .environment(touches)
                         .observingTouches(touches) { app.touched() }
+                } else if running.failed {
+                    Text(verbatim: Lines.storeCouldNotOpen)
+                        .multilineTextAlignment(.center)
+                        .padding()
                 } else {
-                    // A view in the window all the same, so that a link still reaches `Running`.
                     Color.clear
                 }
             }
@@ -33,12 +38,19 @@ struct AgentInboxApp: App {
 
 /// The app's model and what reaches it from outside the window, made at launch. A store whose file is damaged never stops
 /// that: `InboxApp` moves it aside and opens a fresh one. When the model cannot be made all the same, as when the store's
-/// protection cannot be set or the locked device keeps its file closed (§13.7), the window shows nothing, and the next return
-/// to the front, or a link, tries again; the app never stops itself (ruling on Task 30's store, Task 30b).
+/// protection cannot be set, a migration fails on a full disk, a damaged store cannot be moved aside, or the locked device
+/// keeps its file closed (§13.7), the error goes to the unified log, the window says `Lines.storeCouldNotOpen`, and the next
+/// return to the front, or a link, tries again; the app never stops itself (ruling on Task 30's store, Task 30b; review 1 of
+/// Task 30b).
 @MainActor @Observable
 private final class Running {
     private(set) var app: InboxApp?
+    /// Whether the last try to make the model failed, so that the window says so.
+    private(set) var failed = false
     @ObservationIgnored private var lifecycle: Lifecycle?
+
+    /// Where a failed try notes its error, which names files and SQLite's result codes, never what the store holds.
+    private static let log = Logger(subsystem: "com.newartisans.agentinbox", category: "launch")
 
     init() {
         make()
@@ -54,9 +66,17 @@ private final class Running {
         lifecycle?.open(url)
     }
 
-    /// Makes the app's model and its lifecycle, unless the model cannot be made now.
+    /// Makes the app's model and its lifecycle, unless the model cannot be made now, which is logged and shown.
     private func make() {
-        guard let app = try? InboxApp(platform: AppPlatform.make()) else { return }
+        let app: InboxApp
+        do {
+            app = try InboxApp(platform: AppPlatform.make())
+        } catch {
+            Self.log.error("The store could not open: \(String(describing: error), privacy: .public)")
+            failed = true
+            return
+        }
+        failed = false
         #if DEBUG
         AppPlatform.storeFixturePairing(in: app)
         #endif

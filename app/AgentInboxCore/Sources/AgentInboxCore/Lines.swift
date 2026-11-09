@@ -499,6 +499,14 @@ public enum Lines {
         "Full swipe turned off: \(n) of \(m) corrected"
     }
 
+    // MARK: A store that cannot open (§13.7)
+
+    /// The window's line while the app's model cannot be made because its store does not open: a protection that cannot be
+    /// set, a migration that fails on a full disk, or a damaged store that cannot be moved aside. The app tries again each
+    /// time it comes to the front, and at each link it is opened with; the error itself goes to the unified log, never to the
+    /// screen (review 1 of Task 30b; a line appendix A does not list yet).
+    public static let storeCouldNotOpen = "Store could not open: tries again each time the app opens"
+
     // MARK: The Face ID prompt (§13.3)
 
     /// The reason the Face ID prompt gives each time the `roster` key signs (C4.4).

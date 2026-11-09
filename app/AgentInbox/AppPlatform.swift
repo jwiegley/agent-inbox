@@ -11,10 +11,11 @@ import AgentInboxFixtures
 /// the build's own report, `prod` on a device and `dev` in the Simulator, and the device's clock and zone.
 ///
 /// A Debug build launched with `-AIFixture <name>` runs on the fixtures instead: `FakeGateway(fixture: name)` (`name` names a
-/// file in `AgentInboxFixtures/Resources`, and `unpaired` runs `stream-basic` with no pairing), keys in software and in
-/// memory, a store in memory, the clock frozen at `-AIFixtureNow` and the zone fixed at `America/Los_Angeles`, so that the UI
-/// tests read the same times on any machine. The fake gateway's holds take effect only when its time is advanced, which the
-/// frozen clock never does, so a hold in fixture mode stays open to Undo.
+/// file in `AgentInboxFixtures/Resources`, `unpaired` runs `stream-basic` with no pairing, and `unopenable` has a store whose
+/// protection can never be set, so that it never opens), keys in software and in memory, a store in memory, the clock frozen
+/// at `-AIFixtureNow` and the zone fixed at `America/Los_Angeles`, so that the UI tests read the same times on any machine.
+/// The fake gateway's holds take effect only when its time is advanced, which the frozen clock never does, so a hold in
+/// fixture mode stays open to Undo.
 @MainActor
 enum AppPlatform {
     static func make() -> Platform {
@@ -69,13 +70,18 @@ enum AppPlatform {
 
     /// The fixture that runs without a pairing.
     private static let unpaired = "unpaired"
+    /// The fixture whose store never opens, for the window's line (`Lines.storeCouldNotOpen`).
+    private static let unopenable = "unopenable"
 
     private static func fixturePlatform(_ name: String) -> Platform {
         let frozen = UserDefaults.standard.string(forKey: "AIFixtureNow").flatMap(WireTime.init(string:))?.date ?? Date()
-        let gateway = FakeGateway(fixture: name == unpaired ? "stream-basic" : name, now: { frozen })
+        let unopened = name == unopenable
+        let gateway = FakeGateway(fixture: name == unpaired || unopened ? "stream-basic" : name, now: { frozen })
+        let protector: any FileProtector = unopened ? Unprotectable() : CompleteFileProtector()
+        let storeDirectory = unopened ? URL.temporaryDirectory.appending(path: "AgentInbox", directoryHint: .isDirectory) : nil
         return Platform(
             secrets: MemorySecretStore(), keyFactory: SoftwareKeyFactory(), transport: { _ in gateway }, badge: AppBadge(),
-            protector: CompleteFileProtector(), storeDirectory: nil, build: BuildInfo.report(bundle: .main),
+            protector: protector, storeDirectory: storeDirectory, build: BuildInfo.report(bundle: .main),
             deviceName: UIDevice.current.name, model: modelIdentifier, os: UIDevice.current.systemVersion,
             platformName: platformName, env: env, biometryState: biometryState, now: { frozen },
             timeZone: TimeZone(identifier: "America/Los_Angeles")!, sleep: { try await Task.sleep(for: $0) })
@@ -92,3 +98,14 @@ enum AppPlatform {
     }
     #endif
 }
+
+#if DEBUG
+/// The protection of the fixture `unopenable`, which can never be set: its store then opens nothing (§13.7).
+private struct Unprotectable: FileProtector {
+    struct Refused: Error {}
+
+    func protect(directory: URL) throws {
+        throw Refused()
+    }
+}
+#endif
