@@ -6,7 +6,7 @@ from agent_inbox.context import Context
 from agent_inbox.limits import Switches, AddressLimiter
 from agent_inbox.pairing import issue_pair_code, begin_pairing, confirm_pairing, revoke_device
 from agent_inbox.api.app import build_app
-from tests.helpers import run, client_for, signed, point_of, b64url
+from tests.helpers import run, client_for, signed, point_of, b64url, enrol
 import asyncio
 import dataclasses
 import logging
@@ -39,15 +39,6 @@ def make_ctx(tmp_path, store):
     db = store
     return Context(cfg=cfg, db=db, clock=FakeClock(float(NOW)), tag_key=bytes(range(32)), pin=PIN,
                    switches=Switches(db, cfg), addresses=AddressLimiter())
-
-def enrol(ctx, sig=1, roster=2):
-    s, r = b64url(point_of(sig)), b64url(point_of(roster))
-    body = {"code": issue_pair_code(ctx.db, ctx.cfg, PIN, NOW).code, "name": "iPhone", "platform": "ios",
-            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
-            "roster_key": r, "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
-    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, PIN, NOW)["device_id"]
-    confirm_pairing(ctx.db, device, NOW)
-    return device
 
 def test_auth_order_and_key_types(tmp_path, store):
     ctx = make_ctx(tmp_path, store)

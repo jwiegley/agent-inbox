@@ -24,6 +24,7 @@ from agent_inbox.context import Context
 from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.readers.run import RunResult
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.store import open_store
@@ -248,3 +249,17 @@ def make_ctx(tmp_path: Path, env: str = "prod") -> Context:
                   switches=Switches(db, cfg), addresses=AddressLimiter())
     weakref.finalize(ctx, db.close)
     return ctx
+
+
+def enrol(ctx: Context, sig: int = 1, roster: int = 2) -> str:
+    """Task 12's device, moved here from tests/test_app.py by Task 27: an iPhone paired with the keys whose private
+    scalars are `sig` and `roster` and confirmed at the terminal, both at the context's clock, so that it is active.
+    Its id. The store takes two `roster` events and two audit records."""
+    now = ctx.clock.now()
+    s, r = b64url(point_of(sig)), b64url(point_of(roster))
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, now).code, "name": "iPhone", "platform": "ios",
+            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
+            "roster_key": r, "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
+    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, now)["device_id"]
+    confirm_pairing(ctx.db, device, now)
+    return device

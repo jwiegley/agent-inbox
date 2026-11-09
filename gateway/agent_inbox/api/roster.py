@@ -39,12 +39,14 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response({"device": device})
 
     async def revoke(request: web.Request) -> web.Response:
-        """C3.6: the signing device revokes another one, once the body confirms it: `{"confirmed": true}`."""
+        """C3.6: the signing device revokes another one, once the body confirms it: `{"confirmed": true}`. The revoked
+        device's event streams end at once (C2.4, `Bus.close_device`)."""
         target, by = request.match_info["device_id"], f"device:{request[DEVICE]['device_id']}"
         with _refusal_recorded(ctx, request, "device-revoke", device_id=_named(target), by=by):
             if json_body(request).get("confirmed") is not True:
                 raise GatewayError("needs_confirmation")
             device = revoke_device(ctx.db, target, by, ctx.clock.now(), request_sig=request_sig(request))
+        ctx.bus.close_device(device["device_id"])
         return json_response({"device": device})
 
     async def reset_breaker(request: web.Request) -> web.Response:

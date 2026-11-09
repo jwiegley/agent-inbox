@@ -1,6 +1,7 @@
 """The engine (design §4.3, §4.8, §12.2 item 4, §12.11; contracts C1.1, C1.4): a tick every 5 s reads one snapshot of
 the sources, shapes each thing they hold open into its item, merges that with what the store holds of the item, and
-writes only what changed; then it withdraws what the sources say has left, and runs the lifecycle's timers.
+writes only what changed; then it withdraws what the sources say has left, and runs the lifecycle's timers. A tick
+that appended any event tells the bus when it is done, which wakes the event streams (Task 27).
 
 Registration is slice 1's rows of §4.3, as this module decides them; withdrawal and the timers are the rules of
 `agent_inbox.withdrawal`, which the engine mixes in and the tick applies once registration is done.
@@ -175,6 +176,17 @@ class Engine(Withdrawal):
                 await asyncio.wait_for(stop.wait(), max(0.0, TICK_S - (loop.time() - started)))
 
     async def tick(self) -> TickReport:
+        """One tick (`_tick`), and then, when it appended any event to the log, a word on the bus (Task 27), so that the
+        event streams send at once what it wrote. Any event counts, whichever step wrote it, so a step needs no count
+        of its own; and a tick that fails part way still tells of what it wrote before it failed."""
+        head = head_seq(self.ctx.db)
+        try:
+            return await self._tick()
+        finally:
+            if head_seq(self.ctx.db) != head:
+                self.ctx.bus.notify()
+
+    async def _tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
         first start lasts, then its count of the stores read (`_first_start`); and last the rules of withdrawal and the
         timers, in their order (`Withdrawal._withdraw`)."""

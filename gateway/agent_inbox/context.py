@@ -2,9 +2,11 @@
 its switches. Later tasks each add the field they name, with a default, so that a context made with these seven
 alone still builds."""
 import sqlite3
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from agent_inbox.bus import Bus
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config
 from agent_inbox.limits import AddressLimiter, Switches
@@ -27,3 +29,7 @@ class Context:
     copy: CopyGuard | None = None  # the router copy's checks and C10.1's router_copy (§12.1)
     engine: Engine | None = None  # registration and withdrawal (§12.2 item 4)
     catalog: Catalog | None = None  # agent-deck's sessions, hosts and conductors (§10.7)
+    bus: Bus = field(default_factory=Bus)  # wakes the event streams, and ends a revoked device's (C2.4)
+    presence: dict[str, dict] = field(default_factory=dict)  # each device's latest report, by its id (CC-16)
+    health: Callable[[], dict] = lambda: {}  # C10.1's snapshot, for sync and the stream; Task 36 gives the live one
+    keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often
