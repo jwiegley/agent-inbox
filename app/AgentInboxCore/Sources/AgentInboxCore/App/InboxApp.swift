@@ -85,8 +85,9 @@ public struct DeviceSummary: Equatable, Sendable {
 ///
 /// The gateway decides every state and every number (C1.1, C2.6). After each change the engine reports, and after each sync
 /// of the app's own, the screens get what the store then holds, with the device's own marks: the stream, the counts, the
-/// health, the roster and the alarms; the flow, with every stored item it marks as sending and the holds the change brought;
-/// and every chat opened, with its stored messages (§7.5).
+/// health, the roster and the alarms; and the flow, with every stored item it marks as sending and the holds the change
+/// brought. After each change, every chat opened hears that hera was heard, and each one the change names gets its stored
+/// messages (§7.5).
 ///
 /// Every swipe answer and every Undo in the app goes through here, so that the time log sees each one (§5.6).
 ///
@@ -548,9 +549,10 @@ public final class InboxApp {
     }
 
     /// Applies one change the engine reported (§12.6): a revocation; else the store pruned after a resync (§13.7), the
-    /// engine's state read, the screens brought into step, each chat opened that the change names, by its item or one of its
-    /// messages, given its stored messages again, every one after a resync (ruling on Task 30's chat models, Task 30b), and
-    /// the outbox flushed while it holds due entries (§9.5).
+    /// engine's state read, the screens brought into step, every chat whose model is kept told that hera was heard, so that
+    /// its offline line goes (ruling on the chat's lines, Task 25b), each of them that the change names, by its item or one of
+    /// its messages, given its stored messages again, every one after a resync (ruling on Task 30's chat models, Task 30b;
+    /// review 1 of Task 30b), and the outbox flushed while it holds due entries (§9.5).
     private func apply(_ change: SyncChange) async {
         guard engine != nil else { return }
         if change.revoked {
@@ -562,8 +564,11 @@ public final class InboxApp {
         guard engine != nil else { return }
         refresh(holds: change.holds, serverTime: change.serverTime)
         let named = change.items.union(change.messages)
-        for (chatId, chat) in chats where change.resynced || named.contains(chatId) {
-            if let messages = try? store.messages(chatId: chatId) { chat.messagesChanged(messages) }
+        for (chatId, chat) in chats {
+            chat.heardHera()
+            if change.resynced || named.contains(chatId), let messages = try? store.messages(chatId: chatId) {
+                chat.messagesChanged(messages)
+            }
         }
         if hasDueEntries { startFlush() }
     }

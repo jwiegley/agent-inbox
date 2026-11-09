@@ -205,9 +205,9 @@ public final class ChatModel {
     /// Takes the chat's whole stored list, `store.messages(chatId:)`, after a sync change (§7.5). A personal chat lists it,
     /// and takes its newer stored snapshot. A Positron chat's stored list is withheld: when it, or the chat's stored snapshot,
     /// shows what the text in memory lacks, the text is fetched again, unless it has been forgotten. A sync heard hera, so
-    /// the connection's line goes.
+    /// the connection's line goes (`heardHera()`).
     public func messagesChanged(_ messages: [ChatMessage]) {
-        setConnectionLine(nil)
+        heardHera()
         stored = messages
         if chat.positron {
             if holdsText && storeIsAhead { fetchText() }
@@ -215,6 +215,15 @@ public final class ChatModel {
         }
         takeStoredSnapshot()
         rebuild()
+    }
+
+    /// hera was heard: a change came from a sync or the stream, whether or not it named this chat, so the connection's line,
+    /// a failed fetch's or Send again's offline line, goes (ruling on the chat's lines, Task 25b). `InboxApp` calls it for
+    /// every chat whose model it keeps at each change, and `messagesChanged(_:)` only for the chats the change names (ruling
+    /// on Task 30's chat models, Task 30b; review 1 of Task 30b).
+    public func heardHera() {
+        guard connectionLine != nil else { return }
+        setConnectionLine(nil)
     }
 
     /// Drops a Positron chat's text from memory when the app leaves the foreground: its messages, John's own still in their

@@ -1091,12 +1091,23 @@ import AgentInboxFixtures
         personal.model.messagesChanged(try personal.store.messages(chatId: chatId))
         #expect(personal.model.line == nil && personal.model.entries.map(\.id) == ["m-1001"])
 
-        // hera's refusal is the send's line, and a sync leaves it.
+        // A change that does not name the chat clears it too, and gives the chat no messages (`heardHera()`; review 1 of Task
+        // 30b).
+        let unnamed = try await open(item(chatId), ScriptedTransport(), knobs: Knobs(.offline(lastSynced: clock.now)))
+        await unnamed.model.resend(held)
+        #expect(unnamed.model.line == offline)
+        try keep([message("m-1001", seq: 1001)], in: unnamed.store)
+        unnamed.model.heardHera()
+        #expect(unnamed.model.line == nil && unnamed.model.entries.isEmpty)
+
+        // hera's refusal is the send's line, and a sync leaves it, whether it names the chat or not.
         let refusing = ScriptedTransport()
         refusing.on("POST", "\(messagesPath)/\(held)/resend", status: 422, json: refusal("resend_needs_pane", "Session restarted: answer in the pane."))
         let refused = try await open(item(chatId), refusing)
         await refused.model.resend(held)
         refused.model.messagesChanged(try refused.store.messages(chatId: chatId))
+        #expect(refused.model.line == "Session restarted: answer in the pane.")
+        refused.model.heardHera()
         #expect(refused.model.line == "Session restarted: answer in the pane.")
     }
 

@@ -15,7 +15,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 /// messages; an Undo whose call was lost, also over a catch-up of two pages; the time log's swipe records and corrections, by
 /// answer; the device's `sending` mark on the stream, and `local`; the refresh request; links and presence; the ticks and the
 /// live loop; Positron text and titles at background; whole items; the prune; the alarms; this device's keys, the stored
-/// items, the chat models, closed chats, and the messages the open chats a change names get.
+/// items, the chat models, closed chats, the messages the open chats a change names get, and the offline line every open chat
+/// loses at each change.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct InboxAppContractTests {
@@ -924,6 +925,34 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         await a.networkChanged()
         try await until { named.entries.map(\.id) == ["m-2000"] }
         #expect(other.entries.isEmpty, "a change that names neither its item nor its messages leaves it as it was")
+    }
+
+    /// A change clears the offline line of every open chat, one it does not name included, since it heard hera; it gives
+    /// stored messages only to the chats it names. A personal chat whose Send again found hera unreachable says so until the
+    /// next change, not until a change names it (ruling on the chat's lines, Task 25b; ruling on Task 30's chat models, Task
+    /// 30b; review 1 of Task 30b).
+    @Test func aChangeClearsTheOfflineLineOfAChatItDoesNotName() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        let chat = try #require(a.chatModel(for: item(8)))
+        await chat.load()
+        f.fail(.lan, with: .lost, times: 1)
+        f.fail(.wg, with: .lost, times: 1)
+        await a.networkChanged()
+        #expect(a.connection == .offline(lastSynced: t0))
+        await chat.resend("m-1000")
+        #expect(chat.line == "Offline · last synced 22:20")
+        let note = #"""
+            {"chat_id": "\#(item(8).id)", "message_id": "m-3000", "seq": 900, "rev": 1, "from": "agent", "via": null, "device_id": null, "at": "2026-11-07T22:19:00.000Z", "text": "Read it.", "format": "plain", "ask": null, "binding": null, "divider": null, "after_other_input": false, "delivery": null, "withheld": false}
+            """#
+        let message = try WireCoding.decoder.decode(ChatMessage.self, from: Data(note.utf8))
+        try a.store.apply(SyncBatch(
+            items: [], messages: [message], holds: [], roster: nil, next: try a.store.cursor(), counts: nil, health: nil,
+            audit: nil))
+        await a.networkChanged()
+        try await until { chat.line == nil }
+        #expect(chat.entries.isEmpty, "a change that names neither its item nor its messages gives it none")
     }
 
     /// A second swipe refused while the first is still out leaves the first's Undo counted: swipes are known by their answers,
