@@ -19,12 +19,14 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
 - Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2); a stale steward
   STATUS page is shaped with that steward's own conductor session.
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
-- A menu that the scanner did not read is a `menu:` item (row 19).
+- A menu that the scanner did not read is a `menu:` item (row 19), while no open item asks its session's question.
 Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
-an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first.
+an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first. The notes
+are kept until withdrawal's rule 5 has used them, so a tick that fails before then leaves them to the next.
 The first start imports only what is open at its sources, as unread, and none of it is ever notified (§12.11). It
 lasts until each of the three stores has been read once, or a minute from its first tick, and records what it read of
-the router's rows, so that no policy answer it read closed is imported later.
+the router's rows, so that no policy answer it read closed is imported later; one that never read them records its
+end, before which no policy answer is imported.
 
 Each source's unit is shaped alone: one whose shaping raises, whatever it raises, is logged as `shape.failed` and passed
 over, and the tick goes on. The shapers read no stored state and sanitize what they take (§12.2 item 2); `merge` keeps
@@ -59,7 +61,7 @@ from agent_inbox.shape.steward import shape_steward_question, steward_line_and_d
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, items_by_ids, meta_get, meta_set, open_items, put_item, put_message,
                                txn)
-from agent_inbox.withdrawal import OPEN_ROWS, Withdrawal, asked_again, is_open
+from agent_inbox.withdrawal import OPEN_ROWS, Withdrawal, asked_again, asks, is_open
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
@@ -178,12 +180,18 @@ class Engine(Withdrawal):
     async def tick(self) -> TickReport:
         """One tick (`_tick`), and then, when it appended any event to the log, a word on the bus (Task 27), so that the
         event streams send at once what it wrote. Any event counts, whichever step wrote it, so a step needs no count
-        of its own; and a tick that fails part way still tells of what it wrote before it failed."""
+        of its own; and a tick that fails part way still tells of what it wrote before it failed. A head that cannot be
+        read after the tick wakes the streams too, which read the log themselves, and never stands in the place of the
+        tick's own error, which is the one `run` logs (the coordinator's ruling on Task 27)."""
         head = head_seq(self.ctx.db)
         try:
             return await self._tick()
         finally:
-            if head_seq(self.ctx.db) != head:
+            try:
+                moved = head_seq(self.ctx.db) != head
+            except sqlite3.Error:
+                moved = True
+            if moved:
                 self.ctx.bus.notify()
 
     async def _tick(self) -> TickReport:
@@ -191,7 +199,6 @@ class Engine(Withdrawal):
         first start lasts, then its count of the stores read (`_first_start`); and last the rules of withdrawal and the
         timers, in their order (`Withdrawal._withdraw`)."""
         self._report = Counter()
-        self._new_cards, self._new_agent_messages = [], set()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
         seen = _first_start_read(self.ctx.db)
@@ -212,8 +219,10 @@ class Engine(Withdrawal):
         """The first start's end (§12.11; the coordinator's ruling on Task 25): once each of the router's store, the
         discussion store and `state.json` has been read, at whichever tick, or a minute after the first tick, whichever
         comes first, so that a store that is not there yet holds it for no longer. The tick that ends it records what
-        it last read of the router's rows (none, if it never read them) with `first_start_done`, in one transaction.
-        Until then it says, once a minute, which stores it waits on, and why each was not read."""
+        it last read of the router's rows with `first_start_done`, in one transaction; a first start that never read
+        them records its end as the cutoff instead, so that the policy answers the router held from before it are not
+        imported later as new (the coordinator's ruling on Task 25c). Until then it says, once a minute, which stores it
+        waits on, and why each was not read."""
         if self._first_tick_at is None:
             self._first_tick_at = snap.now
         if snap.router_rows is not None:
@@ -228,9 +237,10 @@ class Engine(Withdrawal):
                 log_event("engine.first_start_waiting", **unread)
                 self._first_waiting_at = snap.now
             return
+        read = self._first_rows if self._first_rows is not None else {**_rows_read([]), "cutoff": snap.now}
         with txn(self.ctx.db):
             meta_set(self.ctx.db, FIRST_START, "1")
-            meta_set(self.ctx.db, FIRST_START_ROWS, json.dumps(self._first_rows or _rows_read([])))
+            meta_set(self.ctx.db, FIRST_START_ROWS, json.dumps(read))
 
     async def _check_stores(self, now: float) -> None:
         """The router copy's check of the live stores against its schema, once a tick, so that a refresh approved at the
@@ -556,7 +566,10 @@ class Engine(Withdrawal):
         """A `menu:` item for each session that `missed_menus` finds, among the sessions of hosts whose listing is
         current: a remote that is down keeps its last listing, in which a session would sit in its menu for good. When
         each session entered its menu is kept here, from the first snapshot that showed it there to the first that
-        does not. An open `menu:` item counts as the session's item, as any other does, since it is shaped once."""
+        does not. A session holds its place only by an open item that asks its question (`withdrawal.asks`), an open
+        `menu:` item among them, since it is shaped once; a notice of the session's asks nothing, so a stale steward's
+        notice, shaped with its conductor session, never holds back that session's menu (the coordinator's ruling on
+        Task 25c)."""
         listed = {session_id: session for session_id, session in snap.sessions.items()
                   if (host := snap.hosts.get(session.host)) is not None and host.reachable}
         for session_id in [session_id for session_id in self._first_menu_at
@@ -565,7 +578,7 @@ class Engine(Withdrawal):
         for session_id, session in listed.items():
             if session.substate == _MENU_SUBSTATE:
                 self._first_menu_at.setdefault(session_id, snap.now)
-        asked = {item["asker"]["session_id"] for item in open_items(self.ctx.db)}
+        asked = {item["asker"]["session_id"] for item in open_items(self.ctx.db) if asks(item)}
         for session, minutes in missed_menus(listed, asked, self._first_menu_at, snap.now):
             try:
                 await self._register_menu(session, minutes, snap)
@@ -610,10 +623,10 @@ def _awaits_policy(row: RouterRow, state: StateView | None) -> bool:
 
 
 def _first_start_read(db: sqlite3.Connection) -> dict | None:
-    """What the first start read of the router's rows (`_rows_read`), or None while the first start lasts: until meta
-    holds both `first_start_done` and that record, which the tick that ends the first start writes together. A store
-    that holds the one without the other makes its first start again: one tick more takes no policy answer, and then
-    records what it read."""
+    """What the first start read of the router's rows (`_rows_read`), with its `cutoff` when it read none of them
+    (`Engine._first_start`), or None while the first start lasts: until meta holds both `first_start_done` and that
+    record, which the tick that ends the first start writes together. A store that holds the one without the other
+    makes its first start again: one tick more takes no policy answer, and then records what it read."""
     if meta_get(db, FIRST_START) is None or (value := meta_get(db, FIRST_START_ROWS)) is None:
         return None
     return json.loads(value)
@@ -630,9 +643,12 @@ def _read_closed(row: RouterRow, seen: dict) -> bool:
     """Whether the first start read `row` closed: a row no newer than the newest it read, in the read's order, was in
     its read, and closed there unless the record lists it open. A permission dialog that it read open, waiting for its
     pass, was answered after it, and a row newer than any it read is one it never read: the history takes both
-    (§12.11)."""
+    (§12.11). A first start that read none of the router's rows counts every row created by its end, its `cutoff`,
+    as read closed; one that read the rows and found none counts none."""
     newest = seen["newest"]
-    return newest is not None and (row.created, row.id) <= tuple(newest) and row.id not in seen["open"]
+    if newest is None:
+        return seen.get("cutoff") is not None and row.created <= seen["cutoff"]
+    return (row.created, row.id) <= tuple(newest) and row.id not in seen["open"]
 
 
 def _session(row: RouterRow, snap: Snapshot) -> Session | None:

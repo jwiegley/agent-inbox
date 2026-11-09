@@ -23,6 +23,7 @@ DECISIONS.md line names one, and with None otherwise.
 import copy
 import dataclasses
 import re
+import zlib
 from datetime import UTC, datetime, time, timedelta
 
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
@@ -44,9 +45,10 @@ from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, events_after, get_
 OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
 AWAITING_CONFIRMATION_S = 120.0  # C1.4: `awaiting_confirmation` unsettled this long is uncertain
 CONTINUITY_S = 600.0  # UX-15: a question asked again within 10 minutes of the last one leaving keeps its place
-CHAT_READ_S = 60.0  # rule 5: one `question` read a minute for each open discussion chat
+CHAT_READ_S = 60.0  # rule 5: one `question` read a minute for each open discussion chat, at its own second of it
 
 _HEARD = ("open", "held", "sending")  # the states whose leaving the listeners hear
+_ASKING = ("qna", "stq", "menu")  # the items that ask their session's question whatever they show (`asks`)
 _TIMED = ("awaiting_confirmation", "submitting")  # the rows of the app's answers whose first sight starts a timer
 _UNSETTLED = ("open", "held", "sending", "refused")  # no outcome yet: `awaiting_confirmation` may begin from these
 _CONTINUED = ("superseded", "question_gone")  # the ways the router lets a question go when it is asked again
@@ -62,23 +64,25 @@ class Withdrawal:
     """The rules of withdrawal and the timers, mixed into the engine as its private methods. They use the engine's
     context and sources, its `_store` and `_tell`, and what registration noted in the tick: the cards it registered as
     items of their own (`_new_cards`), the chats that took an agent's new message (`_new_agent_messages`) and the
-    sessions it last saw in a menu on a host whose listing is current (`_first_menu_at`). What they keep between ticks
-    is in memory and costs nothing to lose but a timer's start: when each row was first seen in a timed status, and
-    when each chat was last read."""
+    sessions it last saw in a menu on a host whose listing is current (`_first_menu_at`). The cards and the chats stay
+    noted until rule 5 has run, which uses the last of them, so that a tick that fails before then leaves them to the
+    next (the coordinator's ruling on Task 26). What the rules keep between ticks is in memory and costs nothing to
+    lose but a timer's start: when each row was first seen in a timed status, and when each chat was last read."""
 
     def __init__(self) -> None:
         self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
         self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
-        self._new_cards: list[tuple[RouterRow, str]] = []  # this tick's rows registered as items of their own
-        self._new_agent_messages: set[str] = set()  # this tick's chats that took an agent's new message
+        self._new_cards: list[tuple[RouterRow, str]] = []  # rows registered as items of their own, until rule 5 ran
+        self._new_agent_messages: set[str] = set()  # chats that took an agent's new message, until rule 5 ran
 
     async def _withdraw(self, snap: Snapshot) -> None:
-        """The rules, in their order (§4.8)."""
+        """The rules, in their order (§4.8); the cards that registration noted are done with once rule 5 has run."""
         self._router_left_pending(snap)
         self._superseded_with_continuity(snap)
         self._question_gone(snap)
         self._steward_evidence(snap)
         await self._chat_evidence(snap)
+        self._new_cards = []
         self._notices_clear(snap)
         self._returns(snap)
 
@@ -268,10 +272,12 @@ class Withdrawal:
     # Rule 5 (§4.8, §7.3; UX-2, UX-9).
 
     async def _chat_evidence(self, snap: Snapshot) -> list[dict]:
-        """Once a minute, each open discussion chat whose session shows a human request the gateway did not send
-        leaves as `Answered in the pane` (`_chat_read`). Then each chat done for now, or answered in the pane, that took
-        an agent's new message in this tick comes back to the stream, unread and no longer parked: a reply to John's
-        turn, or a new bound question (§7.3)."""
+        """Once in each minute of its own (`_read_due`), each open discussion chat whose session shows a human request
+        the gateway did not send leaves as `Answered in the pane` (`_chat_read`); a chat first seen counts as read
+        then, so that its first read too falls at its own second of the minute. Then each chat done for now, or
+        answered in the pane, that took an agent's new message since rule 5 last ran comes back to the stream, unread
+        and no longer parked: a reply to John's turn, or a new bound question (§7.3). Each comes back on its own: one
+        whose write fails is logged, and noted again for the next tick."""
         written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
@@ -279,8 +285,7 @@ class Withdrawal:
             for item in open_items(self.ctx.db):
                 if not item["id"].startswith("chat:") or item["source"] != "discussion" or item["state"] != "open":
                     continue
-                if item["id"] in self._chat_read_at:
-                    reads[item["id"]] = self._chat_read_at[item["id"]]
+                reads[item["id"]] = self._chat_read_at.get(item["id"], snap.now)
                 try:
                     closed = await self._chat_read(item, discussions, turns, snap, reads)
                     if closed is not None:
@@ -288,19 +293,26 @@ class Withdrawal:
                 except Exception as error:
                     log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
             self._chat_read_at = reads
+        failed = set()
         for chat_id in sorted(self._new_agent_messages):
-            item = get_item(self.ctx.db, chat_id)
-            if item is not None and item["state"] in _BROUGHT_BACK:
-                written.append(self._store(reopen(item), item, snap.now))
+            try:
+                item = get_item(self.ctx.db, chat_id)
+                if item is not None and item["state"] in _BROUGHT_BACK:
+                    written.append(self._store(reopen(item), item, snap.now))
+            except Exception as error:  # one chat that cannot come back is not the others'
+                log_event("withdraw.failed", item=chat_id, error=type(error).__name__.lower())
+                failed.add(chat_id)
+        self._new_agent_messages = failed
         return written
 
     async def _chat_read(self, item: dict, discussions: list[Discussion], turns: list[Turn], snap: Snapshot,
                          reads: dict[str, float]) -> dict | None:
         """The chat closed when a `question` read of its session finds a newest request that is neither one of its
         discussions' requests nor one of their turns', else None. The read is of the newest discussion that is open,
-        bound to its identity, and is made at most once a minute (`reads`). It is not made for a chat whose newest
-        discussion's request, or a sent turn's, is not on record, since any request would read as new; a read that
-        held, or that found no request, says nothing. The chat is read again from the store once the read is back."""
+        bound to its identity, and is made once in each minute of the chat's own (`_read_due`, from its last read in
+        `reads`). It is not made for a chat whose newest discussion's request, or a sent turn's, is not on record, since
+        any request would read as new; a read that held, or that found no request, says nothing. The chat is read again
+        from the store once the read is back."""
         session_id = item["chat"]["session_id"]
         mine = [discussion for discussion in discussions if discussion.identity.get("session") == session_id]
         bound = max((discussion for discussion in mine if discussion.state in ACTIVE),
@@ -308,7 +320,7 @@ class Withdrawal:
         theirs = [turn for turn in turns if turn.discussion in {discussion.id for discussion in mine}]
         if (bound is None or bound.request is None
                 or any(turn.request is None and turn.state != "received" for turn in theirs)
-                or snap.now - reads.get(item["id"], float("-inf")) < CHAT_READ_S):
+                or not _read_due(item["id"], reads[item["id"]], snap.now)):
             return None
         reads[item["id"]] = snap.now
         session = snap.sessions.get(session_id)
@@ -328,9 +340,9 @@ class Withdrawal:
         """Each notice whose condition cleared, `cleared` with its own line: a stall page once `progress[where]` moves
         past its `since` (`Progress resumed`); on a new pass, an error page that the pass no longer lists, its host
         listed cleanly (`Running again`), and a stale steward page that the pass no longer lists, its check of the
-        stewards clean (`STATUS fresh again`). And a missed menu leaves as gone once another item is open for its
-        session, or once a current listing of its host shows the session out of its menu, or not at all
-        (`_menu_left`)."""
+        stewards clean (`STATUS fresh again`). And a missed menu leaves as gone once another open item asks its
+        session's question (`asks`: a notice of the session's asks none), or once a current listing of its host shows
+        the session out of its menu, or not at all (`_menu_left`)."""
         state = snap.state
         p = None if state is None else state.pass_result
         new = snap.state_changed and p is not None
@@ -338,7 +350,7 @@ class Withdrawal:
         served = None if p is None else _as_served(p)
         progress = {} if state is None else _served_progress(state.progress)
         items = open_items(self.ctx.db)
-        asked = {item["asker"]["session_id"] for item in items if not item["id"].startswith("menu:")}
+        asked = {item["asker"]["session_id"] for item in items if asks(item) and not item["id"].startswith("menu:")}
         written = []
         for item in items:
             try:
@@ -364,9 +376,9 @@ class Withdrawal:
         return written
 
     def _menu_left(self, item: dict, snap: Snapshot, asked: set[str | None]) -> bool:
-        """Whether a missed menu's session no longer waits in it: another open item is its session's (`asked`), or a
-        current listing of its host shows the session out of its menu, or not at all, as registration has just kept it
-        (`_first_menu_at`). A host whose listing was not got says nothing."""
+        """Whether a missed menu's session no longer waits in it: another open item asks its session's question
+        (`asked`), or a current listing of its host shows the session out of its menu, or not at all, as registration
+        has just kept it (`_first_menu_at`). A host whose listing was not got says nothing."""
         session_id = item["asker"]["session_id"]
         if session_id in asked:
             return True
@@ -523,6 +535,14 @@ def _page_kind(item: dict) -> str:
     return "stall" if item["ask"] == _STALL_DETAIL else "error"
 
 
+def _read_due(chat_id: str, last: float, now: float) -> bool:
+    """Whether a chat's `question` read is due at `now`, its last at `last`: once in each minute of the chat's own, a
+    minute that starts at the second a CRC-32 of its id gives it, so that the reads of many chats spread over the minute
+    rather than fall due in one tick, each a subprocess (the coordinator's ruling on Task 26)."""
+    slot = zlib.crc32(chat_id.encode("utf-8")) % int(CHAT_READ_S)
+    return (now - slot) // CHAT_READ_S > (last - slot) // CHAT_READ_S
+
+
 def _observed_request(result: dict) -> str | None:
     """The newest request that a `question` read found in the session's transcript, which `thread_transcript.py` keeps
     in the read's `state`; None for a read that held, or that found none."""
@@ -626,6 +646,15 @@ def _steward_outcome(item: dict, files: StewardFiles, now: float
     if files.state.closed or (files.ledger is not None and row is None and not sending):
         return "resolved_elsewhere", "question_gone", None, 0, {}, None
     return None
+
+
+def asks(item: dict) -> bool:
+    """Whether an item asks its session's question, and so holds the session's place for §4.3 row 19: a router card,
+    a steward question, a missed menu and a page of a question do; a notice of a stall, an error or a stale steward
+    STATUS asks the session nothing, nor does a chat, which waits on John's words (the coordinator's ruling on Task
+    25c)."""
+    kind = item["id"].partition(":")[0]
+    return kind in _ASKING or (kind == "page" and _page_kind(item) == "question")
 
 
 def is_open(item: dict) -> bool:

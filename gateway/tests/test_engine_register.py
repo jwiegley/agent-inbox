@@ -1162,3 +1162,85 @@ def test_a_steward_line_in_colour_is_still_the_stewards_question(tmp_path):
         ["pin", "follow unstable"], True, "A pins nixpkgs to 24.11; B follows unstable. My recommendation: A.")
     assert not any(i["native"]["location"] == "local/conductor-nix-steward" for i in open_items(ctx.db)
                    if i["id"].startswith("page:"))
+
+# The coordinator's rulings on Tasks 25c and 27 (applied in Task 30c): who holds a session's place for a missed menu,
+# the first start's cutoff when the router's store was never read, and a tick whose head cannot be read after it.
+
+STALE_PAGE = "page:f3a6b69950122a7b95b648ffb8ad7214"  # the fixture pass's stale STATUS page of nix-steward
+
+def test_a_stale_stewards_notice_holds_back_no_missed_menu_of_its_conductor_session(tmp_path):
+    # The review's probe: the notice is shaped with the steward's conductor session, and only an item that asks holds a
+    # session's place for §4.3 row 19, never a notice; nor does rule 6 take the notice for an item that asks.
+    ctx = make_ctx(tmp_path)
+    nix = dataclasses.replace(SESSIONS[NIX], status="waiting", substate="interactive-menu")
+    fake = FakeSources(now=T0, router_rows=[], stewards={}, sessions={NIX: nix},
+                       hosts={"hera": HostState(True, 0.0, T0)}, state=view(1), state_changed=True)
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    notice = get_item(ctx.db, STALE_PAGE)
+    assert (notice["kind"], notice["asker"]["session_id"], notice["stream"]) == ("notice", NIX, "rest")
+    fake.state_changed = False
+    for now in (T0 + 180, T0 + 185):
+        fake.now = now
+        run(engine.tick())
+        menu = get_item(ctx.db, f"menu:{NIX}")
+        assert (menu["state"], menu["stream"], menu["ask"]) == ("open", "blocking",
+                                                                "Menu open 3 min, not read by the scanner")
+    assert get_item(ctx.db, STALE_PAGE)["state"] == "open"
+
+def test_a_steward_question_or_a_question_page_still_holds_its_sessions_place(tmp_path):
+    ctx = make_ctx(tmp_path)
+    nix = dataclasses.replace(SESSIONS[NIX], status="waiting", substate="interactive-menu")
+    fake = FakeSources(now=T0, router_rows=[], sessions={NIX: nix}, hosts={"hera": HostState(True, 0.0, T0)},
+                       state=view(1), state_changed=True)  # the fixture's steward, whose nix-4 its pane pages
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["asker"]["session_id"] == NIX
+    fake.now, fake.state_changed = T0 + 180, False
+    run(engine.tick())
+    assert get_item(ctx.db, f"menu:{NIX}") is None
+
+def test_a_first_start_that_ends_by_its_bound_with_the_router_unread_imports_no_earlier_policy_answer(tmp_path):
+    # The coordinator's ruling on Task 25c: with nothing read of the router's rows, the first start's end is the
+    # history's cutoff, so the week of policy answers the router holds is not imported as new.
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=None, router_source="unreadable", stewards={}, state=view(1))
+    engine = Engine(ctx, fake)
+    for now in (T0, T0 + 30, T0 + 59):
+        fake.now = now
+        run(engine.tick())
+        assert meta_get(ctx.db, "first_start_done") is None
+    fake.now = T0 + 60
+    run(engine.tick())
+    assert json.loads(meta_get(ctx.db, "first_start_rows")) == {"newest": None, "open": [], "cutoff": T0 + 60}
+    rows = [by_policy("bbbbbbbbbbbb", T0 - 600), by_policy("cccccccccccc", T0 + 60), by_policy("dddddddddddd", T0 + 61)]
+    fake.now, fake.router_rows = T0 + 65, [RouterRow(**row) for row in rows]
+    run(engine.tick())
+    assert [get_item(ctx.db, f"qna:{c * 12}") for c in "bc"] == [None, None]
+    assert get_item(ctx.db, "qna:dddddddddddd")["state"] == "policy"
+    run(Engine(ctx, FakeSources(now=T0 + 70, router_rows=fake.router_rows, stewards={})).tick())  # after a restart
+    assert [get_item(ctx.db, f"qna:{c * 12}") for c in "bc"] == [None, None]
+
+def test_a_head_that_cannot_be_read_after_a_failed_tick_hides_no_error_of_the_ticks(tmp_path, monkeypatch):
+    # The coordinator's ruling on Task 27: the tick's own error is the one `run` logs, and the streams are woken, since
+    # whether the tick wrote cannot be told.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, sources([]))
+    heads = []
+    def head_seq(db):
+        heads.append(db)
+        if len(heads) == 2:
+            raise sqlite3.OperationalError("disk I/O error")
+        return 0
+    monkeypatch.setattr(engine_module, "head_seq", head_seq)
+    async def failing():
+        raise RuntimeError("the tick's own")
+    engine._tick = failing
+    async def go():
+        woken = asyncio.create_task(ctx.bus.wait(30))
+        await asyncio.sleep(0)
+        with pytest.raises(RuntimeError, match="the tick's own"):
+            await engine.tick()
+        await asyncio.wait_for(woken, 1)
+    run(go())
+    assert len(heads) == 2

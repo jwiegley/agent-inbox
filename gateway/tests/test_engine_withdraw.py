@@ -491,18 +491,23 @@ def chat_sources(now, turns, observed=None):
                        question=None if observed is None else read)
 
 def test_a_request_the_gateway_did_not_send_closes_the_chat_a_minute_at_a_time(tmp_path):
+    # Amended for the coordinator's ruling on Task 26 (in 30c): the chat is read at its own second of the minute, the
+    # first time too, so not at its first sight but at T0 + 10 (`slot_after`), and then a minute on.
     ctx = make_ctx(tmp_path)
     turns = [turn("1435990000000000000", T0 - 3000, "native:r2")]
-    engine = Engine(ctx, chat_sources(T0, turns, "native:r2"))  # the request its own turn made
-    run(engine.tick())
-    for now, observed in ((T0 + 30, "native:r9"), (T0 + 60, "native:r9")):
-        assert get_item(ctx.db, CHAT)["state"] == "open"
+    first = slot_after(CHAT, T0)
+    engine, reads = Engine(ctx, chat_sources(T0, turns)), []
+    for now, observed, state in ((T0, "native:r9", "open"),  # its first sight
+                                 (first, "native:r2", "open"),  # the request its own turn made
+                                 (first + 30, "native:r9", "open"), (first + 60, "native:r9", "resolved_elsewhere")):
         engine.sources = chat_sources(now, turns, observed)
         run(engine.tick())
+        reads.append(len([call for call in engine.sources.calls if call[0] == "question"]))
+        assert get_item(ctx.db, CHAT)["state"] == state
     chat = get_item(ctx.db, CHAT)
     assert (chat["state"], chat["stream"], chat["reason"]["text"]) == ("resolved_elsewhere", None,
                                                                        "Answered in the pane")
-    assert [call[1] for call in engine.sources.calls if call[0] == "question"] == [DISCUSSION.identity]
+    assert reads == [0, 1, 0, 1]
 
 def test_a_chat_whose_turn_has_no_request_on_record_is_never_read(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -631,3 +636,115 @@ def test_a_return_waits_while_its_card_cannot_be_read(tmp_path):
     engine.sources = snap([ROW], changed=False, now=at + 5)
     run(engine.tick())
     assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+
+# The coordinator's rulings on Task 26 (applied in Task 30c): what registration notes for withdrawal survives a tick
+# that fails before rule 5 has used it, rule 5 brings each chat back on its own, and each chat is read at the second of
+# the minute that a hash of its id gives it.
+
+import logging
+import sqlite3
+import zlib
+
+def slot_after(chat_id, now):
+    """The first time after `now` that falls in a later minute of the chat's reads, a minute that starts at the second
+    a CRC-32 of its id gives it."""
+    slot = zlib.crc32(chat_id.encode()) % 60
+    return slot + 60 * ((now - slot) // 60 + 1)
+
+def test_a_tick_whose_rule_5_raises_keeps_its_bookkeeping_for_the_next_tick(tmp_path):
+    ctx = make_ctx(tmp_path)
+    one, two = turn("1435990000000000000", T0 - 3000, None), turn("1435990000000000001", T0, None)
+    engine = Engine(ctx, chat_sources(T0, [one]))
+    run(engine.tick())
+    chat = close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", T0 + 1, TZ)
+    put_item(ctx.db, {**chat, "chat": {**chat["chat"], "parked": True}}, T0 + 1, ctx.tag_key)
+    async def raising(snap):
+        raise sqlite3.OperationalError("database is locked")
+    engine._chat_evidence = raising
+    engine.sources = FakeSources(now=T0 + 10, router_rows=[RouterRow(**ROW)], stewards={},
+                                 discussions=([DISCUSSION], [one, two]), question=TRANSCRIPT)
+    with pytest.raises(sqlite3.OperationalError):
+        run(engine.tick())
+    assert get_item(ctx.db, CHAT)["state"] == "done_for_now"  # the reply is stored, and the chat not yet back
+    assert ([item_id for _, item_id in engine._new_cards], engine._new_agent_messages) == (["qna:2b3b5c56de32"],
+                                                                                          {CHAT})
+    del engine._chat_evidence  # the rule as it is
+    engine.sources = chat_sources(T0 + 15, [one, two])
+    run(engine.tick())
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["chat"]["parked"]) == ("open", False)
+    assert (engine._new_cards, engine._new_agent_messages) == ([], set())
+
+def test_a_card_noted_in_a_tick_that_failed_before_rule_2_keeps_its_place_at_the_next(tmp_path):
+    gone = {**ROW, "status": "resolved_elsewhere"}
+    again = router_row(id="dddddddddddd", created=T0 + 60)
+    ctx, engine = settle(tmp_path, snap([gone], changed=False, now=T0 + 5))
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["reason"]["code"] == "question_gone"
+    def raising(snap):
+        raise sqlite3.OperationalError("database is locked")
+    engine._router_left_pending = raising
+    engine.sources = snap([gone, again], changed=False, now=T0 + 70)
+    with pytest.raises(sqlite3.OperationalError):
+        run(engine.tick())
+    assert get_item(ctx.db, "qna:dddddddddddd")["since"] == ts(T0 + 60)  # registered, and rule 2 not yet run
+    del engine._router_left_pending
+    engine.sources = snap([gone, again], changed=False, now=T0 + 75)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:dddddddddddd")
+    assert (item["since"], item["marks"]["reread_at"]) == (ts(ROW["created"]), ts(T0 + 75))
+
+OTHER_CHAT = "chat:5e6f7a8b-1794003600"
+OTHER = Discussion(id="0f1e2d3c4b5a69788796a5b4", location="local/conductor-nix-steward",
+                   identity={"session": "5e6f7a8b-1794003600"}, context="Which layout?", state="active", thread=None,
+                   created=T0 - 3600, request="native:o1")
+
+def other_turn(event, at):
+    return dataclasses.replace(turn(event, at, None), discussion=OTHER.id)
+
+def two_chats(now, turns):
+    return FakeSources(now=now, router_rows=[], stewards={}, discussions=([DISCUSSION, OTHER], turns))
+
+def test_each_chat_comes_back_on_its_own_and_one_that_fails_is_tried_again(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    first = [turn("1435990000000000000", T0 - 3000, None), other_turn("1435990000000000100", T0 - 3000)]
+    engine = Engine(ctx, two_chats(T0, first))
+    run(engine.tick())
+    for chat_id in (CHAT, OTHER_CHAT):
+        put_item(ctx.db, close(get_item(ctx.db, chat_id), "done_for_now", "done_for_now", T0 + 1, TZ), T0 + 1,
+                 ctx.tag_key)
+    store = engine._store
+    def failing(item, stored, now):
+        if item["id"] == CHAT and stored is not None and (stored["state"], item["state"]) == ("done_for_now", "open"):
+            raise sqlite3.OperationalError("disk I/O error")
+        return store(item, stored, now)
+    engine._store = failing
+    replies = [*first, turn("1435990000000000001", T0, None), other_turn("1435990000000000101", T0)]
+    engine.sources = two_chats(T0 + 10, replies)
+    run(engine.tick())
+    assert [get_item(ctx.db, chat_id)["state"] for chat_id in (CHAT, OTHER_CHAT)] == ["done_for_now", "open"]
+    logged = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+    assert [(e["item"], e["error"]) for e in logged if e["event"] == "withdraw.failed"] == [(CHAT, "operationalerror")]
+    del engine._store
+    engine.sources = two_chats(T0 + 15, replies)
+    run(engine.tick())
+    assert get_item(ctx.db, CHAT)["state"] == "open"
+
+def test_each_chats_reads_fall_at_its_own_second_of_the_minute(tmp_path):
+    # Two chats whose ids hash to the 20th and the 6th second: each is read once in each of its own minutes, the first
+    # time at its own second too, so the reads of many chats spread over the minute instead of falling due together.
+    assert [zlib.crc32(chat_id.encode()) % 60 for chat_id in (CHAT, OTHER_CHAT)] == [20, 6]
+    ctx = make_ctx(tmp_path)
+    turns = [turn("1435990000000000000", T0 - 3000, "native:r2"), other_turn("1435990000000000100", T0 - 3000)]
+    turns[1] = dataclasses.replace(turns[1], request="native:o2")
+    engine = Engine(ctx, two_chats(T0, turns))
+    read = {CHAT: [], OTHER_CHAT: []}
+    for now in range(int(T0), int(T0) + 130, 5):
+        engine.sources = two_chats(float(now), turns)
+        run(engine.tick())
+        for call in engine.sources.calls:
+            if call[0] == "question":
+                read[f"chat:{call[1]['session']}"].append(now - T0)
+    # CHAT's minutes start at T0 + 10 and the other's at T0 + 56, which the next tick, at T0 + 60, reads.
+    assert (slot_after(CHAT, T0), slot_after(OTHER_CHAT, T0)) == (T0 + 10, T0 + 56)
+    assert read == {CHAT: [10, 70], OTHER_CHAT: [60, 120]}
