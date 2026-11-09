@@ -548,13 +548,18 @@ def _question_row(files: StewardFiles, q_id: str) -> QuestionRow | None:
 def asked_again(stored: dict, row: QuestionRow | None, files: StewardFiles, now: float) -> bool:
     """Whether the Questions row of a stored steward question's q-id is another question's: the topic began again
     after the item did (`topic_since` after its `since`) and the row says it was asked since then, its q-id used again,
-    since q-ids start at 1 with each topic. A `topic_since` that a steward writes for the first time after the question
-    was asked, in the same topic, leaves the question as it is (§4.8)."""
+    since q-ids start at 1 with each topic. The row's `HH:MMZ` names only its minute, so it is compared with the minute
+    that `topic_since` falls in: a question asked in the topic's first minute, as a topic's first question often is,
+    is the new topic's. Compared to the second, it would read as the old question, be merged into that item and keep
+    its state, hidden for good when the old question had closed. A `topic_since` that a steward writes for the first
+    time after the question was asked, in the same topic (steward/CLAUDE.md section 13, step 2), leaves the question
+    as it is (§4.8) unless it was asked in that same minute; then the question is closed and registered afresh, losing
+    its place and any answer held for it, but it is never hidden."""
     topic = files.state.topic_since
     if topic is None or row is None or parse_ts(stored["since"]) >= topic:
         return False
     asked = _row_since(row.since, now)
-    return asked is not None and asked >= topic
+    return asked is not None and asked >= topic - topic % 60
 
 
 def _decision(item: dict, files: StewardFiles, row: QuestionRow | None) -> Decision | None:

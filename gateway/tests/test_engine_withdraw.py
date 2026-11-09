@@ -404,36 +404,72 @@ def test_a_steward_question_is_gone_with_its_row_or_its_topic(tmp_path, stewards
         assert item["reason"]["code"] == "question_gone"
 
 def restarted(files, row_since, rung="john"):
-    """The steward's files after its topic restarted at T0 + 30, nix-4's row saying since `row_since`."""
+    """The steward's files after its topic restarted at T0 + 30 (22:20:40Z), nix-4's row saying since `row_since`."""
     questions = tuple(dataclasses.replace(q, since=row_since, rung=rung) if q.q == "nix-4" else q
                       for q in files.ledger.questions)
     return dataclasses.replace(files, ledger=dataclasses.replace(files.ledger, questions=questions),
                                state=dataclasses.replace(files.state, topic_since=T0 + 30))
 
-def test_a_reused_q_id_closes_the_old_topics_question_before_the_new_one_registers(tmp_path):
+def holding(ctx, item_id, at, choice="A"):
+    """The stored item in `held`, with an answer of the app's given at `at` and held 10 s, as the hold leaves it."""
+    item = get_item(ctx.db, item_id)
+    receipt = {"state": "held", "code": None, "text": f"Answered {choice} · nix-steward · Undo", "at": ts(at)}
+    answer = {"answer_id": "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "by": "app", "device_id": "7c1e2b9a40d3",
+              "via": None, "path": "screen", "choice": choice, "condition": None, "text": None, "given_at": ts(at),
+              "hold_id": "5d2c8e1f-6b10-4c1d-8b8e-0f8e5a529a77", "due_at": ts(at + 10), "receipt": receipt,
+              "decision": None}
+    return put_item(ctx.db, {**item, "state": "held", "stream": None, "answer": answer}, at, ctx.tag_key)
+
+# A row's `HH:MMZ` names only its minute, so a q-id asked again in the minute the new topic began (22:20:40Z) has a row
+# that says 22:20Z, before topic_since to the second, and is asked again all the same.
+REASKED = ["22:20Z", "22:21Z"]
+
+@pytest.mark.parametrize("row_since", REASKED)
+@pytest.mark.parametrize("held", [False, True])
+def test_a_reused_q_id_closes_the_old_topics_question_before_the_new_one_registers(tmp_path, row_since, held):
+    # The new question takes neither the old one's place nor the answer held for it.
     ctx, engine, heard, files = steward_engine(tmp_path)
-    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, "22:21Z")})
+    if held:
+        holding(ctx, "stq:nix-steward:nix-4", T0 + 1)
+    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, row_since)})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
-    assert (item["state"], item["since"], item["reason"]) == ("open", ts(T0 + 120), None)
+    assert (item["state"], item["since"], item["reason"], item["answer"]) == ("open", ts(T0 + 120), None, None)
     states = [e["data"]["state"] for e in events_after(ctx.db, 0, 1000) if e["type"] == "item"
               and e["data"]["id"] == "stq:nix-steward:nix-4"]
     assert states[-2:] == ["resolved_elsewhere", "open"] and heard == [("stq:nix-steward:nix-4", None)]
 
-def test_a_reused_q_id_closes_the_old_question_before_the_new_one_reaches_john(tmp_path):
+@pytest.mark.parametrize("row_since", REASKED)
+def test_a_reused_q_id_registers_afresh_over_the_old_topics_closed_question(tmp_path, row_since):
+    # Merged into the old question's item, closed and kept for 30 days, the new question would never reach the stream,
+    # and its default would apply at its deadline unseen.
+    ctx, engine, heard, files = steward_engine(tmp_path)
+    defaulted = "D-4 20261107T222015Z nix-4 A hold | by: steward default | post: - | mail: -"
+    engine.sources = snap([], changed=False, now=T0 + 5).with_stewards({"nix-steward": lines(files, defaulted)})
+    run(engine.tick())
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "defaulted" and len(heard) == 1
+    engine.sources = snap([], changed=False, now=T0 + 60).with_stewards({"nix-steward": restarted(files, row_since)})
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:nix-steward:nix-4")
+    assert (item["state"], item["stream"], item["since"], item["reason"]) == ("open", "blocking", ts(T0 + 60), None)
+    assert len(heard) == 1  # the old question had closed already: no one is told of it again
+
+@pytest.mark.parametrize("row_since", REASKED)
+def test_a_reused_q_id_closes_the_old_question_before_the_new_one_reaches_john(tmp_path, row_since):
     # Else an answer to the old question would be typed as `nix-4 A`, and the steward would apply it to the new one.
     ctx, engine, heard, files = steward_engine(tmp_path)
     unpaged = {**RAW, "questions": [q for q in RAW["questions"] if q["where"] != "local/conductor-nix-steward"]}
     engine.sources = snap([], raw=unpaged, changed=False, now=T0 + 120).with_stewards(
-        {"nix-steward": restarted(files, "22:21Z", rung="routed")})
+        {"nix-steward": restarted(files, row_since, rung="routed")})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert (item["state"], item["reason"]["code"], heard) == ("resolved_elsewhere", "question_gone",
                                                               [("stq:nix-steward:nix-4", None)])
 
-def test_a_topic_since_written_after_the_question_was_asked_closes_nothing(tmp_path):
+@pytest.mark.parametrize("row_since", ["22:10Z", "22:19Z"])  # asked before the minute topic_since was written in
+def test_a_topic_since_written_after_the_question_was_asked_closes_nothing(tmp_path, row_since):
     ctx, engine, heard, files = steward_engine(tmp_path)
-    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, "22:10Z")})
+    engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, row_since)})
     run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert (item["state"], item["since"], heard) == ("open", ts(T0), [])
