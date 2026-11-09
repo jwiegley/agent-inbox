@@ -563,3 +563,88 @@ def test_a_conductors_live_line_and_positron_rule():
 def test_a_conductor_session_id_outside_c0_5_makes_no_chat(session_id):
     with pytest.raises(ValueError):
         shape_conductor_chat("nix-steward", dataclasses.replace(CONDUCTOR, id=session_id), steward=STEWARD)
+
+
+# The coordinator's rulings on Task 22 (applied in Task 25c): the ask is the last sentence of its paragraph, and a
+# stopped session's saved turn says so.
+
+PLAN = "Plan:\n\n1. Push the branch\n2. Deploy it\n\nShall I go on?"
+
+
+@pytest.mark.parametrize("text,ask", [
+    (PLAN, "Shall I go on?"),  # a numbered list before the question
+    ("Two layouts:\n\n- day segments\n- one file per source\n\nWhich do you prefer?", "Which do you prefer?"),
+    ("Options:\n* one\n+ two\n- three\n\nWhich one?", "Which one?"),
+    ("Steps:\n9. Build it\n10. Ship it.\nShall I go on?", "Shall I go on?"),  # any N.
+    ("## Summary\nI will run the tests\n\nShall I go on?", "Shall I go on?"),  # after a heading
+    ("## Shall I go on now\nThen say so?", "Then say so?"),  # a heading is a line of its own
+    ("Run this:\n```\nnix build .#hera\n```\nShall I run it?", "Shall I run it?"),  # after a fence
+    ("| host | state |\n|---|---|\n| hera | ok |\nShall I go on?", "Shall I go on?"),  # after a table row
+    ("I checked both.\n\n**Shall I go on?**", "Shall I go on?"),  # a question in bold
+    ("I checked both. __Shall I merge it?__", "Shall I merge it?"),
+    ("*Shall I go on?*", "Shall I go on?"),
+    ("Before I start:\n> Shall I?", "Shall I?"),  # a quoted question
+    ("> Is this the one\n> you meant?", "Is this the one\nyou meant?"),  # each quoted line
+    ('He asked: "Shall I go on?"', 'He asked: "Shall I go on?"'),  # a question that a closing quote ends
+    ("(Shall I go on?)", "(Shall I go on?)"),
+    ("Wait. Ready? Shall I go on?»", "Shall I go on?»"),
+    ("**Shall I go on?** It takes a minute.", "Shall I go on?"),  # a closer before the break is the question's
+    ("Done. Is that right?\n\nThanks.", "Is that right?"),  # the last question, which need not end the text
+])
+def test_the_ask_is_the_last_sentence_of_its_paragraph(text, ask):
+    assert prose_ask(text) == ask
+
+
+def test_a_list_before_the_question_is_context_not_ask():
+    # The brief's example: the chips come back, and the plan's words ("push", then "deploy") only mark the context.
+    item, messages = chat([dataclasses.replace(D, context=PLAN)])
+    assert (item["ask"], item["chat"]["quick_replies"], messages[0][1]["ask"]) == (
+        "Shall I go on?", ["Yes", "No"], "Shall I go on?")
+    assert item["risk"] == {"level": "routine", "rule": None, "context_word": "push"}
+    assert messages[0][1]["text"] == PLAN  # the rest of the message is its context, none of it lost
+
+
+@pytest.mark.parametrize("ask", ["**Shall I go on?**", "> Shall I go on?", "_Shall I go on?_"])
+def test_the_openers_are_found_on_the_ask_without_its_markers(ask):
+    assert quick_replies(prose_ask("I checked both.\n\n" + ask)) == ["Yes", "No"]
+
+
+STOPPED_AT = NOW - 1800  # 13:50:05 in hera's zone
+
+
+@pytest.mark.parametrize("age,wait,wait_at", [(30, None, None), (600, "queue-source", 5), (600, None, None)])
+def test_a_saved_turn_of_a_stopped_session_says_so(age, wait, wait_at):
+    # Design 7.6, C2.2: the catalog shows the session stopped; nothing was sent, and nothing is offered again.
+    t = turn("e", "received", created=NOW - age, wait=wait, wait_at=None if wait_at is None else NOW - wait_at)
+    stopped = catalogued(0, status="stopped", last_activity_at=STOPPED_AT)
+    d = delivery_of(t, NOW, TZ, session=stopped)
+    assert d == {"state": "session_stopped", "wait": None, "line": "Session stopped 13:50; your message was not sent",
+                 "hold_id": None, "due_at": None, "saved_at": ts(NOW - age), "sent_at": None, "replied_at": None,
+                 "resend": False}
+    # Gone from a clean listing of its host: stopped too, at no time the catalog knows, so the turn's own.
+    gone = delivery_of(t, NOW, TZ, session=None, listed=True)
+    assert (gone["state"], gone["line"]) == (
+        "session_stopped", f"Session stopped {'14:19' if age == 30 else '14:10'}; your message was not sent")
+    # A listing that was not got says nothing of the session; a running session is no stopped one.
+    assert delivery_of(t, NOW, TZ, session=None, listed=False) == delivery_of(t, NOW, TZ)
+    assert delivery_of(t, NOW, TZ, session=catalogued(0, status="waiting")) == delivery_of(t, NOW, TZ)
+
+
+def test_only_a_saved_turn_reads_session_stopped():
+    stopped = catalogued(0, status="stopped", last_activity_at=STOPPED_AT)
+    for t in (turn("e", "submitting"), turn("e", "waiting", sent_at=NOW - 20), turn("e", "done", result="Done."),
+              turn("e", "held", hold="not-sent")):
+        assert delivery_of(t, NOW, TZ, session=stopped) == delivery_of(t, NOW, TZ)
+
+
+def test_a_chat_reads_session_stopped_from_its_session_and_its_hosts_listing():
+    saved = turn(APP, "received", created=NOW - 30)
+    _, messages = chat(turns=[saved], session=catalogued(0, status="stopped", last_activity_at=STOPPED_AT))
+    assert messages[-1][1]["delivery"]["line"] == "Session stopped 13:50; your message was not sent"
+    _, messages = chat(turns=[saved], listed_hosts=frozenset({"hera"}))  # the catalog lacks it, and listed hera
+    assert messages[-1][1]["delivery"]["state"] == "session_stopped"
+    remote = dataclasses.replace(D, location="andoria-08/glm-5.2")
+    _, messages = chat([remote], [saved], listed_hosts=frozenset({"hera"}))  # andoria-08's listing was not got
+    assert messages[-1][1]["delivery"]["state"] == "saved"
+    _, messages = chat([remote], [saved], listed_hosts=frozenset({"andoria-08"}))
+    assert messages[-1][1]["delivery"]["state"] == "session_stopped"
