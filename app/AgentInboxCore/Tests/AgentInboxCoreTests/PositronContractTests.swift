@@ -1,0 +1,239 @@
+import Foundation
+import Testing
+import AgentInboxCore
+import AgentInboxFixtures
+
+/// What `PositronTests` leaves open about Positron text in memory (C1.6, C3.2, CC-24, §13.13): every kind of item the cache
+/// passes over, a copy kept whole, a reply that comes back after a newer one, purging and filling again; which visible rows a
+/// fetch names and in what order, the 50-id limit at its edges, the pace at its edges and under a clock set back; the copy a row
+/// shows at each `rev`; and the whole path from hera's two item calls to a row and a digest.
+///
+/// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20). An
+/// `await` stands only at the left of an expectation: the right of `&&` is an autoclosure that cannot suspend.
+@Suite struct PositronContractTests {
+    let t = Date(timeIntervalSince1970: 1_794_090_005)
+    let zone = TimeZone(identifier: "America/Los_Angeles")!
+
+    // MARK: Helpers
+
+    /// A Positron poll as a sync serves it, its text set withheld (C1.6): `stream-basic.json`'s, under an id of its own that
+    /// ends in `n` (12 hex), at `rev`.
+    func withheld(_ n: Int, rev: Int = 1) -> Item {
+        var item = Fixtures.streamBasicItems().first { $0.id == "qna:7d0e4b1c9a2f" }!
+        item.id = "qna:" + String(format: "%012x", n)
+        item.rev = rev
+        return item
+    }
+
+    /// The same poll as `GET /v1/items?ids=` returns it (C3.2): not withheld, with `positron-text.json`'s title and options,
+    /// saying `ask`, and no context.
+    func fetched(_ n: Int, rev: Int = 1, ask: String = "Retry the shard on gpu-7?") -> Item {
+        var item = withheld(n, rev: rev)
+        item.withheld = false
+        item.asker.title = "pos-train"
+        item.ask = ask
+        item.options = [
+            ItemOption(key: "1", label: "Retry", description: nil, recommended: true, enabled: true, disabledReason: nil),
+            ItemOption(key: "2", label: "Skip", description: nil, recommended: false, enabled: true, disabledReason: nil),
+        ]
+        return item
+    }
+
+    /// `ares-pipeline`'s routine poll: a personal item, whose text hera never withholds (C1.6).
+    var personal: Item {
+        Fixtures.streamBasicItems()[0]
+    }
+
+    /// The row of `item` (Task 17), with no marks of the device's own.
+    func row(_ item: Item) -> RowPresentation {
+        RowPresentation.make(item: item, local: LocalState(), now: t, timeZone: zone)
+    }
+
+    // MARK: The cache
+
+    /// Only a Positron item that came with its text is kept, and it is kept whole, its context included. A Positron item's
+    /// withheld snapshot, a personal item and a personal item that retention cut to its withheld form are passed over.
+    @Test func theCacheKeepsOnlyPositronCopiesThatCameWithTheirText() async {
+        let cache = PositronTextCache()
+        var whole = fetched(1)
+        whole.context = "Shard 12 failed twice."
+        let answered = Fixtures.streamBasicItems().first { $0.id == "qna:e1e2e3e4e5e6" }!
+        let passedOver = [withheld(2), personal, answered.withheldForm()]
+        await cache.store(passedOver + [whole])
+        #expect(await cache.count == 1)
+        #expect(await cache.item(whole.id) == whole)
+        for item in passedOver {
+            #expect(await cache.item(item.id) == nil, "\(item.id)")
+        }
+        #expect(await cache.item("qna:ffffffffffff") == nil)
+    }
+
+    /// A copy takes the place of the one held of its item unless that one has a higher `rev`: a reply that comes back after a
+    /// newer one leaves the newer, within one call too, and a copy of the same `rev` takes the place of the one held, whichever
+    /// of the two calls brought each.
+    @Test func aCopyGivesWayOnlyToOneOfAtLeastItsRev() async {
+        let cache = PositronTextCache()
+        let id = "qna:000000000001"
+        await cache.store([fetched(1, rev: 2, ask: "second")])
+        await cache.store([fetched(1, rev: 1, ask: "first")])
+        #expect(await cache.item(id)?.ask == "second")
+        await cache.store([fetched(1, rev: 3, ask: "third")])
+        #expect(await cache.item(id)?.ask == "third")
+        var whole = fetched(1, rev: 3, ask: "third")
+        whole.context = "Shard 12 failed twice."
+        await cache.store([whole])
+        #expect(await cache.item(id) == whole)
+        await cache.store([fetched(1, rev: 3, ask: "third")])
+        #expect(await cache.item(id) == fetched(1, rev: 3, ask: "third"))
+        await cache.store([fetched(1, rev: 5, ask: "fifth"), fetched(1, rev: 4, ask: "fourth")])
+        #expect(await cache.item(id)?.ask == "fifth")
+        #expect(await cache.count == 1)
+    }
+
+    /// `purge` drops every copy, an empty cache too, and the cache fills again after it, as when the app comes back to the
+    /// foreground. Storing nothing changes nothing.
+    @Test func purgingDropsEveryCopyAndTheCacheFillsAgain() async {
+        let cache = PositronTextCache()
+        await cache.purge()
+        #expect(await cache.count == 0)
+        await cache.store((1...3).map { fetched($0) })
+        await cache.store([])
+        #expect(await cache.count == 3)
+        await cache.purge()
+        #expect(await cache.count == 0)
+        for n in 1...3 {
+            #expect(await cache.item(fetched(n).id) == nil, "\(n)")
+        }
+        await cache.store([fetched(2)])
+        #expect(await cache.count == 1)
+        #expect(await cache.item("qna:000000000002") == fetched(2))
+    }
+
+    // MARK: The fetch for the rows on screen
+
+    /// A fetch names the visible Positron items whose text is withheld and that are not loaded, in the rows' order: never a
+    /// personal item, one that retention cut to its withheld form, a Positron item shown from memory, or one whose text is
+    /// loaded or on its way. The fetch's state crosses actors (`Sendable`).
+    @Test func aFetchNamesTheVisiblePositronItemsStillWithheld() {
+        var f = VisibleFetch()
+        let answered = Fixtures.streamBasicItems().first { $0.id == "qna:e1e2e3e4e5e6" }!
+        let visible = [personal, withheld(4), fetched(1), answered.withheldForm(), withheld(3), withheld(2)]
+        #expect(f.due(visible: visible, loaded: ["qna:000000000003"], now: t) == ["qna:000000000004", "qna:000000000002"])
+        let sendable: any Sendable = f
+        #expect(sendable is VisibleFetch)
+    }
+
+    /// The first fetch is never held back, whatever the clock says.
+    @Test func theFirstFetchGoesAtOnce() {
+        for now in [t, Date(timeIntervalSince1970: 0), Date.distantPast, Date.distantFuture] {
+            var f = VisibleFetch()
+            #expect(f.due(visible: [withheld(1)], loaded: [], now: now) == ["qna:000000000001"], "\(now)")
+        }
+    }
+
+    /// One fetch names at most 50 ids (CC-24), the first 50 in the rows' order; the rest go a second later.
+    @Test func aFetchNamesAtMostFiftyIds() {
+        for (shown, named) in [(1, 1), (49, 49), (50, 50), (51, 50), (120, 50)] {
+            var f = VisibleFetch()
+            let visible = (1...shown).map { withheld($0) }
+            #expect(f.due(visible: visible, loaded: [], now: t) == visible.prefix(named).map(\.id), "\(shown) rows")
+        }
+        var f = VisibleFetch()
+        let visible = (1...51).map { withheld($0) }
+        #expect(f.due(visible: visible, loaded: [], now: t)?.count == 50)
+        #expect(f.due(visible: visible, loaded: Set(visible.prefix(50).map(\.id)), now: t + 1) == ["qna:000000000033"])
+    }
+
+    /// The rows fetch at most once a second, whatever they show: a call within the second of the last fetch gives `nil` and
+    /// does not move the second, and the fetch a second on starts the next.
+    @Test func theRowsFetchAtMostOnceASecond() {
+        var f = VisibleFetch()
+        #expect(f.due(visible: [withheld(1)], loaded: [], now: t) == ["qna:000000000001"])
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 0.5) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 0.999) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 1) == ["qna:000000000002"])
+        #expect(f.due(visible: [withheld(3)], loaded: [], now: t + 1.5) == nil)
+        #expect(f.due(visible: [withheld(3)], loaded: [], now: t + 2) == ["qna:000000000003"])
+    }
+
+    /// A call with nothing to fetch gives `nil` and starts no second, so rows that come on screen just after it fetch at once.
+    @Test func nothingToFetchStartsNoSecond() {
+        var f = VisibleFetch()
+        #expect(f.due(visible: [personal, fetched(1)], loaded: [], now: t) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: ["qna:000000000002"], now: t + 0.1) == nil)
+        #expect(f.due(visible: [], loaded: [], now: t + 0.2) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 0.3) == ["qna:000000000002"])
+    }
+
+    /// The second is measured either way. A clock set back by a second or more lets the next fetch go at once, so a clock set
+    /// back an hour does not stop the rows' text for an hour; one set back by less holds it until the clock is a second past
+    /// the last fetch.
+    @Test func aClockSetBackHoldsTheFetchesForUnderTwoSeconds() {
+        var f = VisibleFetch()
+        #expect(f.due(visible: [withheld(1)], loaded: [], now: t) == ["qna:000000000001"])
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t - 0.5) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 0.9) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t - 1) == ["qna:000000000002"])
+        #expect(f.due(visible: [withheld(3)], loaded: [], now: t - 3600) == ["qna:000000000003"])
+        #expect(f.due(visible: [withheld(4)], loaded: [], now: t - 3599.5) == nil)
+        #expect(f.due(visible: [withheld(4)], loaded: [], now: t - 3599) == ["qna:000000000004"])
+    }
+
+    // MARK: The copy a row shows
+
+    /// A row shows the copy in memory while its `rev` is at least the stored snapshot's, a fetch ahead of the sync included.
+    /// Otherwise, and with no copy, it shows the snapshot, which reads `Positron item` and takes no answer until the text is
+    /// fetched afresh.
+    @Test func aRowShowsTheCopyInMemoryOnlyWhileItIsCurrent() {
+        let stored = withheld(1, rev: 3)
+        #expect(PositronMerge.display(stored, cached: nil) == stored)
+        #expect(PositronMerge.display(stored, cached: fetched(1, rev: 2)) == stored)
+        #expect(PositronMerge.display(stored, cached: fetched(1, rev: 3)) == fetched(1, rev: 3))
+        #expect(PositronMerge.display(stored, cached: fetched(1, rev: 4)) == fetched(1, rev: 4))
+        let changed = PositronMerge.display(stored, cached: fetched(1, rev: 2))
+        let current = PositronMerge.display(stored, cached: fetched(1, rev: 3))
+        #expect(row(changed).title == "Positron item" && row(changed).line == nil)
+        #expect(DisplayDigest.document(for: changed) == nil)
+        #expect(row(current).title == "pos-train" && row(current).line == "Retry the shard on gpu-7?")
+        #expect(DisplayDigest.document(for: current) != nil)
+    }
+
+    // MARK: From hera to the row
+
+    /// The whole path on the fake gateway. The stream's one Positron row is fetched by itself, and the cache keeps its copy and
+    /// nothing of the personal item hera returns beside it. The row then reads its text, and the digest computed from that copy
+    /// is the snapshot's (C1.6), so the item can be answered. Opening it keeps its whole copy, context included. A purge brings
+    /// the row back to `Positron item`, and a second later the rows fetch it again.
+    @Test func heraFillsTheCacheAndTheRowsReadTheirText() async throws {
+        let clock = TestClock()
+        let fake = FakeGateway(now: { clock.now })
+        let client = GatewayClient(transport: fake, identity: TestIdentity(), journal: nil, now: { clock.now })
+        let cache = PositronTextCache()
+        var fetch = VisibleFetch()
+        let rows = Fixtures.streamBasicItems().filter { $0.stream != nil }
+        let stored = try #require(rows.first { $0.positron })
+
+        let due = fetch.due(visible: rows, loaded: [], now: clock.now)
+        let ids = try #require(due)
+        #expect(ids == [stored.id])
+        let page = try await client.call(.items(ids: ids + [personal.id]))
+        #expect(page.items.count == 2)
+        await cache.store(page.items.compactMap(\.value))
+        #expect(await cache.count == 1)
+        let copy = await cache.item(stored.id)
+        let shown = PositronMerge.display(stored, cached: copy)
+        #expect(row(shown).title == "pos-train" && row(shown).line == "Retry the shard on gpu-7?")
+        #expect(DisplayDigest.compute(for: shown) == stored.displayDigest)
+        #expect(fetch.due(visible: rows.map { $0.id == stored.id ? shown : $0 }, loaded: [], now: clock.now + 1) == nil)
+
+        let whole = try await client.call(.item(id: stored.id)).item
+        await cache.store([whole])
+        #expect(await cache.item(stored.id)?.context == "Shard 12 failed twice.")
+
+        await cache.purge()
+        let purged = await cache.item(stored.id)
+        #expect(row(PositronMerge.display(stored, cached: purged)).title == "Positron item")
+        clock.advance(1)
+        #expect(fetch.due(visible: rows, loaded: [], now: clock.now) == [stored.id])
+    }
+}
