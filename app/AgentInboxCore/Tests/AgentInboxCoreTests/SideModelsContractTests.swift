@@ -6,10 +6,10 @@ import Synchronization
 import Testing
 
 /// What `SideModelsTests` leaves open about the side models (§6.9, §7.8, §12.1, §14.3; C3.2 to C3.6, C11.1; ruling F1, M12, PP-18):
-/// the attach command for every host and for a value the shell would read as syntax; the pane's pace, its 429s, its refusals and
-/// its failures, its text kept as sent, and `forgetText()` with a read on its way, a run that is taken over and a task that is
-/// cancelled; the conductors' list and the chat that opens even when the fleet names one; the router's and the builds' reviews
-/// and their approvals; the roster's three acts, the key each signs with, and Face ID stopping one.
+/// the attach command for every host and for a value the shells would read as syntax (on macOS, read by real shells); the pane's
+/// pace, its 429s, its refusals and its failures, its text kept as sent, and `forgetText()` with a read on its way, a run that
+/// is taken over and a task that is cancelled; the conductors' list and the chat that opens even when the fleet names one; the
+/// router's and the builds' reviews and their approvals; the roster's three acts, the key each signs with, and Face ID stopping one.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20). An
 /// `await` stands only at the left of an expectation: the right of `&&` is an autoclosure that cannot suspend.
@@ -231,32 +231,122 @@ import Testing
     }
 
     /// A host or an id with anything but letters, digits, `.`, `_` and `-` comes out in single quotes, a `'` in it written as
-    /// `'\''`, so that what John pastes into a terminal cannot be split into another command.
+    /// `'\''`, so that what John pastes into a terminal cannot be split into another command. A session on hera is read by one
+    /// shell, John's, and its id is quoted once. A session on another host is read by two: John's shell hands ssh the words of the
+    /// line, and ssh joins those after the host with spaces into a command that a shell on the host reads again (ssh(1)). The id
+    /// is quoted for each, the quoting for the second inside that for the first, and the host once, since only John's shell reads it.
     @Test func aValueTheShellReadsAsSyntaxIsQuoted() {
-        #expect(AttachCommand.make(host: "my box; reboot", sessionId: "48d63b54-1793914207") == "ssh -t 'my box; reboot' agent-deck session attach 48d63b54-1793914207")
+        // On hera, once.
         #expect(AttachCommand.make(host: "hera", sessionId: "x; reboot") == "agent-deck session attach 'x; reboot'")
-        #expect(AttachCommand.make(host: "clio", sessionId: "it's") == #"ssh -t clio agent-deck session attach 'it'\''s'"#)
-        #expect(AttachCommand.make(host: "$(id)", sessionId: "`id`") == "ssh -t '$(id)' agent-deck session attach '`id`'")
-        #expect(AttachCommand.make(host: "", sessionId: "") == "ssh -t '' agent-deck session attach ''")
+        #expect(AttachCommand.make(host: "hera", sessionId: "it's") == #"agent-deck session attach 'it'\''s'"#)
+        #expect(AttachCommand.make(host: "hera", sessionId: "`id`") == "agent-deck session attach '`id`'")
         #expect(AttachCommand.make(host: "hera", sessionId: "a\nb") == "agent-deck session attach 'a\nb'")
-        // Characters that are plain stay bare, whatever their case.
+        // On another host, the id twice.
+        #expect(AttachCommand.make(host: "clio", sessionId: "x; reboot") == #"ssh -t clio agent-deck session attach ''\''x; reboot'\'''"#)
+        #expect(AttachCommand.make(host: "clio", sessionId: "it's") == #"ssh -t clio agent-deck session attach ''\''it'\''\'\'''\''s'\'''"#)
+        #expect(AttachCommand.make(host: "clio", sessionId: "`id`") == #"ssh -t clio agent-deck session attach ''\''`id`'\'''"#)
+        #expect(AttachCommand.make(host: "clio", sessionId: "a\nb") == "ssh -t clio agent-deck session attach ''\\''a\nb'\\'''")
+        #expect(AttachCommand.make(host: "clio", sessionId: "") == #"ssh -t clio agent-deck session attach ''\'''\'''"#)
+        // The host once.
+        #expect(AttachCommand.make(host: "my box; reboot", sessionId: "48d63b54-1793914207") == "ssh -t 'my box; reboot' agent-deck session attach 48d63b54-1793914207")
+        #expect(AttachCommand.make(host: "$(id)", sessionId: "48d63b54-1793914207") == "ssh -t '$(id)' agent-deck session attach 48d63b54-1793914207")
+        #expect(AttachCommand.make(host: "it's", sessionId: "48d63b54-1793914207") == #"ssh -t 'it'\''s' agent-deck session attach 48d63b54-1793914207"#)
+        #expect(AttachCommand.make(host: "", sessionId: "48d63b54-1793914207") == "ssh -t '' agent-deck session attach 48d63b54-1793914207")
+        // Characters that are plain stay bare, whatever their case, in an id as in a host.
         #expect(AttachCommand.make(host: "Andoria_08.lan", sessionId: "AB-12.3_4") == "ssh -t Andoria_08.lan agent-deck session attach AB-12.3_4")
+        #expect(AttachCommand.make(host: "hera", sessionId: "AB-12.3_4") == "agent-deck session attach AB-12.3_4")
     }
 
     /// Every printable ASCII character but a letter, a digit, `.`, `_` and `-` takes the word it stands in into single quotes, alone
-    /// in a host or in an id, and so does a character beyond ASCII; no character of the plain set does.
+    /// in a host or in an id, and so does a character beyond ASCII; no character of the plain set does. An id on another host is
+    /// quoted a second time, whole.
     @Test func everyOtherCharacterQuotesTheWordItStandsIn() {
         let plain = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
         let attach = "agent-deck session attach"
+        /// `text` in single quotes, each `'` in it closed, written as `\'` and opened again.
+        func quoted(_ text: String) -> String {
+            "'" + text.unicodeScalars.map { $0 == "'" ? #"'\''"# : String($0) }.joined() + "'"
+        }
         for code in 0x20...0x7E {
             let c = Character(Unicode.Scalar(UInt8(code)))
             let word = "a\(c)b"
-            let quoted = c == "'" ? #"'a'\''b'"# : "'\(word)'"
-            #expect(AttachCommand.make(host: word, sessionId: "48d63b54-1793914207") == "ssh -t \(plain.contains(c) ? word : quoted) \(attach) 48d63b54-1793914207", "host \(word)")
-            #expect(AttachCommand.make(host: "hera", sessionId: word) == "\(attach) \(plain.contains(c) ? word : quoted)", "id \(word)")
+            let once = plain.contains(c) ? word : quoted(word)
+            let twice = plain.contains(c) ? word : quoted(quoted(word))
+            #expect(AttachCommand.make(host: word, sessionId: "48d63b54-1793914207") == "ssh -t \(once) \(attach) 48d63b54-1793914207", "host \(word)")
+            #expect(AttachCommand.make(host: "hera", sessionId: word) == "\(attach) \(once)", "id \(word) on hera")
+            #expect(AttachCommand.make(host: "clio", sessionId: word) == "ssh -t clio \(attach) \(twice)", "id \(word) on another host")
         }
-        #expect(AttachCommand.make(host: "café", sessionId: "日本") == "ssh -t 'café' agent-deck session attach '日本'")
+        #expect(AttachCommand.make(host: "café", sessionId: "日本") == "ssh -t 'café' agent-deck session attach ''\\''日本'\\'''")
     }
+
+    /// A `'` followed by a combining mark is one Character to Swift, which a search by Character, or by `replacingOccurrences`,
+    /// does not find. A quote left as it stands would end the quoting and let the rest of the value out, so each `'` is found by
+    /// its scalar, in a host and in an id.
+    @Test func aQuoteBeforeACombiningMarkIsQuotedToo() {
+        let tricky = "a'\u{301}; injected; echo '"
+        #expect(AttachCommand.make(host: "hera", sessionId: tricky) == "agent-deck session attach 'a'\\''\u{301}; injected; echo '\\'''")
+        #expect(AttachCommand.make(host: "clio", sessionId: tricky) == "ssh -t clio agent-deck session attach ''\\''a'\\''\\'\\'''\\''\u{301}; injected; echo '\\''\\'\\'''\\'''\\'''")
+        #expect(AttachCommand.make(host: tricky, sessionId: "48d63b54-1793914207") == "ssh -t 'a'\\''\u{301}; injected; echo '\\''' agent-deck session attach 48d63b54-1793914207")
+    }
+
+    /// ssh reads a word that begins with `-` before the destination as an option, quoted or not, since John's shell takes the quotes
+    /// off first. A host that begins with one follows `--`, which ends ssh's options; a host with a `-` anywhere else does not.
+    @Test func aHostThatBeginsWithADashFollowsTwoDashes() {
+        let id = "48d63b54-1793914207"
+        #expect(AttachCommand.make(host: "-v", sessionId: id) == "ssh -t -- -v agent-deck session attach \(id)")
+        #expect(AttachCommand.make(host: "-oProxyCommand=id", sessionId: id) == "ssh -t -- '-oProxyCommand=id' agent-deck session attach \(id)")
+        #expect(AttachCommand.make(host: "-", sessionId: id) == "ssh -t -- - agent-deck session attach \(id)")
+        #expect(AttachCommand.make(host: "--", sessionId: id) == "ssh -t -- -- agent-deck session attach \(id)")
+        // It is the first scalar that counts, not the first Character: a `-` and a combining mark make one Character that is not "-".
+        #expect(AttachCommand.make(host: "-\u{301}x", sessionId: id) == "ssh -t -- '-\u{301}x' agent-deck session attach \(id)")
+        // A host that begins with anything else, a space included, is no option, and nor is one with a `-` later on.
+        #expect(AttachCommand.make(host: " -v", sessionId: id) == "ssh -t ' -v' agent-deck session attach \(id)")
+        #expect(AttachCommand.make(host: "a-", sessionId: id) == "ssh -t a- agent-deck session attach \(id)")
+        #expect(AttachCommand.make(host: "andoria-08", sessionId: id) == "ssh -t andoria-08 agent-deck session attach \(id)")
+    }
+
+    #if os(macOS)
+    /// What the shells make of the quoting, which no expectation above can show: real shells read the lines (AttachTerminal). On
+    /// hera John's shell is the only one, and agent-deck is started with the id as its one argument, whatever the id holds, and
+    /// nothing else runs.
+    @Test(arguments: AttachTerminal.shells)
+    nonisolated func aSessionOnHeraHandsAgentDeckItsIdWhole(shell: AttachTerminal.Shell) async throws {
+        let lines = AttachTerminal.ids.map { AttachCommand.make(host: "hera", sessionId: $0) }
+        let outcomes = try await AttachTerminal.paste(lines, into: shell)
+        for (id, (line, outcome)) in zip(AttachTerminal.ids, zip(lines, outcomes)) {
+            #expect(outcome.arguments == ["session", "attach", id], "id \(id.debugDescription), line \(line.debugDescription): \(outcome)")
+            #expect(!outcome.injectedRan, "id \(id.debugDescription), line \(line.debugDescription): \(outcome)")
+        }
+    }
+
+    /// On another host John's shell reads the line, ssh passes the words after the host on to a second shell, joined with spaces,
+    /// and that shell reads them again: the id still reaches agent-deck as one argument, as it was, nothing else runs, and ssh takes
+    /// the host for its destination.
+    @Test(arguments: AttachTerminal.shells)
+    nonisolated func aSessionOnAnotherHostHandsAgentDeckItsIdWholeThroughTwoShells(shell: AttachTerminal.Shell) async throws {
+        let lines = AttachTerminal.ids.map { AttachCommand.make(host: "clio", sessionId: $0) }
+        let outcomes = try await AttachTerminal.paste(lines, into: shell)
+        for (id, (line, outcome)) in zip(AttachTerminal.ids, zip(lines, outcomes)) {
+            #expect(outcome.arguments == ["session", "attach", id], "id \(id.debugDescription), line \(line.debugDescription): \(outcome)")
+            #expect(!outcome.injectedRan, "id \(id.debugDescription), line \(line.debugDescription): \(outcome)")
+            #expect(outcome.destination == "clio", "id \(id.debugDescription), line \(line.debugDescription): \(outcome)")
+        }
+    }
+
+    /// The host is what ssh takes for its destination, whatever it holds, a host that begins with `-` included, and the id
+    /// still reaches agent-deck whole.
+    @Test(arguments: AttachTerminal.shells)
+    nonisolated func aHostReachesSshAsItsDestinationWhateverItHolds(shell: AttachTerminal.Shell) async throws {
+        let id = "48d63b54-1793914207"
+        let lines = AttachTerminal.hosts.map { AttachCommand.make(host: $0, sessionId: id) }
+        let outcomes = try await AttachTerminal.paste(lines, into: shell)
+        for (host, (line, outcome)) in zip(AttachTerminal.hosts, zip(lines, outcomes)) {
+            #expect(outcome.destination == host, "host \(host.debugDescription), line \(line.debugDescription): \(outcome)")
+            #expect(outcome.arguments == ["session", "attach", id], "host \(host.debugDescription), line \(line.debugDescription): \(outcome)")
+            #expect(!outcome.injectedRan, "host \(host.debugDescription), line \(line.debugDescription): \(outcome)")
+        }
+    }
+    #endif
 
     // MARK: The pane's pace (C3.2, §6.9)
 
