@@ -42,10 +42,12 @@ import AgentInboxFixtures
         m.update(items: items + [arrival], counts: Fixtures.streamBasicCounts, health: Fixtures.streamBasicHealth,
                  local: LocalState(sending: [], queued: [], notSent: [:], opened: []))
         // Ruling on Task 16's I1 (Task 20b): only the arrival is held; the change shows at once, and orderedIDs is the true order.
-        guard case .item(let shown) = m.blocking[0] else { Issue.record("row"); return }
+        // Ruling on the brief tests' hygiene (Task 25b): the first row through #require, so a model that shows nothing fails
+        // here instead of trapping on an index.
+        guard case .item(let shown) = try #require(m.blocking.first) else { Issue.record("row"); return }
         #expect(shown.rev == 2 && m.pill == "1 new blocking ↑" && !m.displayedIDs.contains("qna:0a0a0a0a0a0a") && m.orderedIDs.contains("qna:0a0a0a0a0a0a"))
         m.releaseHeld()
-        guard case .item(let now) = m.blocking[0] else { Issue.record("row"); return }
+        guard case .item(let now) = try #require(m.blocking.first) else { Issue.record("row"); return }
         #expect(now.rev == 2 && m.pill == nil && m.displayedIDs.contains("qna:0a0a0a0a0a0a"))
     }
 }

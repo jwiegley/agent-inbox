@@ -29,12 +29,16 @@ struct NoProtection: FileProtector { func protect(directory: URL) throws {} }
     }
     @Test func outboxSurvivesReopen() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        // Ruling on the brief tests' hygiene (Task 25b): the directory goes when the test ends, and the entry is taken through
+        // #require, so an outbox that comes back empty fails here instead of trapping on an index.
+        defer { try? FileManager.default.removeItem(at: dir) }
         do {
             try Outbox(store: .open(at: dir, protector: NoProtection())).enqueueAnswer(item: item("qna:2b3b5c56de32"), key: "1", condition: nil,
                 path: .screen, answerId: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", givenAt: ago(60), holdMs: 3000)
         }
         let all = try Outbox(store: .open(at: dir, protector: NoProtection())).all()
-        #expect(all.count == 1 && all[0].id == "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10" && all[0].givenAt == ago(60))
-        #expect(all[0].displayDigest == "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a")
+        let first = try #require(all.first)
+        #expect(all.count == 1 && first.id == "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10" && first.givenAt == ago(60))
+        #expect(first.displayDigest == "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a")
     }
 }

@@ -161,8 +161,10 @@ public final class StreamModel {
         if !holding { releaseHeld() }
     }
 
-    /// Shows the held arrivals and clears the pill; holding stays as it is.
+    /// Shows the held arrivals and clears the pill; holding stays as it is. With nothing held, nothing changes, and the rows
+    /// the list observes are left as they are.
     public func releaseHeld() {
+        guard seen != latest.members else { return }
         seen = latest.members
         arrange()
     }

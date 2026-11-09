@@ -85,6 +85,9 @@ import AgentInboxFixtures
         t.fail(.lan, with: .notConnected)
         t.fail(.wg, with: .notConnected)
         await #expect(throws: GatewayError.transport(.notConnected)) { _ = try await c.call(answer(outbox: false)) }
+        // Ruling on Task 20b's hygiene (Task 25b): the failed call journalled the id, so the prune below tells a row moved to
+        // its later signing from one first made by the resend, and cannot pass without the move.
+        #expect(try s.contains(answerId))
         // 31 days on, a sync verifies the audit to its head, and John sends the answer from Review a minute later.
         clock.advance(31 * 86_400)
         let synced = WireTime(date: clock.now)

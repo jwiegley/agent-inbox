@@ -44,11 +44,14 @@ import AgentInboxFixtures
     }
     @Test func undoBeforeThe202() async throws {
         let t = ScriptedTransport()
-        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: #"{"hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "due_at": "2026-11-07T22:20:08.123Z", "op": "answer", "target": "qna:2b3b5c56de32", "answer_id": null, "message_id": null, "replayed": false}"#, delay: .milliseconds(200))
+        t.on("POST", "/v1/items/qna:2b3b5c56de32/answer", status: 202, json: #"{"hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "due_at": "2026-11-07T22:20:08.123Z", "op": "answer", "target": "qna:2b3b5c56de32", "answer_id": null, "message_id": null, "replayed": false}"#)
         t.on("DELETE", "/v1/holds/6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", status: 200, json: #"{"hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "state": "cancelled", "op": "answer", "target": "qna:2b3b5c56de32"}"#)
+        // Ruling on timing in tests (Task 25b): a gate holds the POST, so the Undo lands before its 202 however busy the
+        // machine is, where a 50 ms sleep raced a 200 ms delay.
+        let posted = t.gate("POST", "/v1/items/qna:2b3b5c56de32/answer")
         let (f, _) = try flow(t)
         let answering = Task { await f.answer(item("qna:2b3b5c56de32"), key: "1", condition: nil, path: .screen) }
-        try await Task.sleep(for: .milliseconds(50)); await f.undo(); _ = await answering.value
+        await posted.arrived(); await f.undo(); posted.open(); _ = await answering.value
         #expect(t.sent.map(\.request.method) == ["POST", "DELETE"])
     }
     @Test func riskyNeverFromASwipe() async throws {
@@ -109,6 +112,9 @@ import AgentInboxFixtures
     }
     @Test func reopenedOutboxSendsOnce() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), clock = self.clock
+        // Ruling on the brief tests' hygiene (Task 25b): the directory goes when the test ends, and the first POST is taken
+        // through #require, so a flush that sends nothing fails here instead of trapping on an index.
+        defer { try? FileManager.default.removeItem(at: dir) }
         let t60 = WireTime(string: "2026-11-07T22:19:05.000Z")!, t700 = WireTime(string: "2026-11-07T22:08:25.000Z")!
         do {
             let o = Outbox(store: try .open(at: dir, protector: NoProtection()))
@@ -120,8 +126,9 @@ import AgentInboxFixtures
                            holdMs: { 3000 }, connection: { .live(lastHeard: clock.now) }, now: { clock.now }, timeZone: .gmt)
         await f.flush(); await f.flush()
         let posts = fake.requests.filter { $0.method == "POST" }.map(body)
-        #expect(posts.count == 1 && posts[0]["outbox"] as? Bool == true)
-        #expect(posts[0]["answer_id"] as? String == "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10" && posts[0]["given_at"] as? String == "2026-11-07T22:19:05.000Z")
+        let first = try #require(posts.first)
+        #expect(posts.count == 1 && first["outbox"] as? Bool == true)
+        #expect(first["answer_id"] as? String == "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10" && first["given_at"] as? String == "2026-11-07T22:19:05.000Z")
         #expect(try outbox.review(now: WireTime(date: clock.now)).map(\.target) == ["stq:ingest-steward:ingest-2"])
     }
 }

@@ -82,7 +82,8 @@ extension BadgeSetter {
 /// every page (§12.9, §13.3).
 ///
 /// The gateway decides every state and every number (C1.1, C2.6): the engine stores what hera sends, as `InboxStore` keeps
-/// it, and composes only the device's own alarms and its line for what it could not read. It never touches the outbox.
+/// it, and composes only the device's own alarms and its line for what it could not read. It sends nothing from the outbox,
+/// and touches it only on revocation, whose wipe empties it with everything else the device stored (§9.5, §13.7).
 public actor SyncEngine {
     /// The most events a page asks for (C2.4, CC-24).
     private static let pageLimit = 500

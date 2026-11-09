@@ -5,7 +5,8 @@ import Synchronization
 /// An `HTTPTransport` for tests that answers each request from a script and records every attempt.
 ///
 /// A request first meets the failures queued for its listener, then the responses queued for its method and path, and is
-/// otherwise answered 404 `not_found`.
+/// otherwise answered 404 `not_found`. A request a gate holds is recorded when it arrives and meets the script only once the
+/// test opens the gate.
 public final class ScriptedTransport: HTTPTransport, Sendable {
     private struct Response: Sendable {
         let method: String
@@ -19,6 +20,74 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
         var responses: [Response] = []
         var failures: [Listener: [TransportError]] = [:]
         var sent: [(request: HTTPRequest, listener: Listener)] = []
+        var gates: [Gate] = []
+    }
+
+    /// Holds one request on its way until the test opens it, so that the test acts while the request is on its way however
+    /// busy the main actor is, which a delay cannot promise. The test awaits `arrived()`, does what it means to do meanwhile,
+    /// then calls `open()`, and the request then meets the script: its failure or its response.
+    public final class Gate: Sendable {
+        private struct State {
+            var arrived = false
+            var open = false
+            var awaitingArrival: [CheckedContinuation<Void, Never>] = []
+            var awaitingOpening: [CheckedContinuation<Void, Never>] = []
+        }
+
+        fileprivate let method: String
+        fileprivate let path: String
+        private let state = Mutex(State())
+
+        fileprivate init(method: String, path: String) {
+            self.method = method
+            self.path = path
+        }
+
+        /// Returns once the request this gate holds has arrived, and at once when it already has.
+        public func arrived() async {
+            await withCheckedContinuation { continuation in
+                let already = state.withLock { state in
+                    if !state.arrived { state.awaitingArrival.append(continuation) }
+                    return state.arrived
+                }
+                if already { continuation.resume() }
+            }
+        }
+
+        /// Lets the request through.
+        public func open() {
+            let waiting = state.withLock { state in
+                state.open = true
+                defer { state.awaitingOpening = [] }
+                return state.awaitingOpening
+            }
+            for request in waiting {
+                request.resume()
+            }
+        }
+
+        fileprivate func holds(_ request: HTTPRequest) -> Bool {
+            request.method == method && request.path.hasPrefix(path)
+        }
+
+        /// The request has arrived: whoever waits for it goes on, and the request waits until the gate is open.
+        fileprivate func pass() async {
+            let waiting = state.withLock { state in
+                state.arrived = true
+                defer { state.awaitingArrival = [] }
+                return state.awaitingArrival
+            }
+            for test in waiting {
+                test.resume()
+            }
+            await withCheckedContinuation { continuation in
+                let open = state.withLock { state in
+                    if !state.open { state.awaitingOpening.append(continuation) }
+                    return state.open
+                }
+                if open { continuation.resume() }
+            }
+        }
     }
 
     private let script = Mutex(Script())
@@ -44,6 +113,15 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
         script.withLock { $0.failures[listener, default: []] += Array(repeating: error, count: times) }
     }
 
+    /// Holds the next request whose method is `method` and whose path starts with `path` when it arrives, until the test
+    /// opens the gate this returns. Only then does the request meet a failure or a response, so either may be queued while
+    /// it is held.
+    public func gate(_ method: String, _ path: String) -> Gate {
+        let gate = Gate(method: method, path: path)
+        script.withLock { $0.gates.append(gate) }
+        return gate
+    }
+
     public func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
         let (status, body) = try await answer(request, via: listener)
         return HTTPResponse(status: status, body: body, listener: listener)
@@ -67,17 +145,20 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
         })
     }
 
-    /// Records the attempt, then throws the first failure queued for `listener`, or answers with the first response queued
-    /// for the request after its delay, or with 404 `not_found`.
+    /// Records the attempt; waits at the gate that holds it, if one does; then throws the first failure queued for
+    /// `listener`, or answers with the first response queued for the request after its delay, or with 404 `not_found`.
     private func answer(_ request: HTTPRequest, via listener: Listener) async throws -> (status: Int, body: Data) {
-        let response = try script.withLock { script -> Response? in
+        let (gate, scripted) = try script.withLock { script -> (Gate?, Response?) in
             script.sent.append((request, listener))
-            if let error = script.failures[listener]?.first {
-                script.failures[listener]?.removeFirst()
-                throw error
+            if let held = script.gates.firstIndex(where: { $0.holds(request) }) {
+                return (script.gates.remove(at: held), nil)
             }
-            let matches = { (response: Response) in response.method == request.method && request.path.hasPrefix(response.path) }
-            return script.responses.firstIndex(where: matches).map { script.responses.remove(at: $0) }
+            return (nil, try Self.next(for: request, via: listener, in: &script))
+        }
+        var response = scripted
+        if let gate {
+            await gate.pass()
+            response = try script.withLock { script in try Self.next(for: request, via: listener, in: &script) }
         }
         guard let response else { return (404, Self.notFound) }
         if response.delay > .zero {
@@ -85,6 +166,17 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
             try? await Task.sleep(for: response.delay)
         }
         return (response.status, response.body)
+    }
+
+    /// Takes what the script has for `request`: throws the first failure queued for `listener`, or returns the first response
+    /// queued for its method and path, or `nil` when there is none.
+    private static func next(for request: HTTPRequest, via listener: Listener, in script: inout Script) throws -> Response? {
+        if let error = script.failures[listener]?.first {
+            script.failures[listener]?.removeFirst()
+            throw error
+        }
+        let matches = { (response: Response) in response.method == request.method && request.path.hasPrefix(response.path) }
+        return script.responses.firstIndex(where: matches).map { script.responses.remove(at: $0) }
     }
 
     private static let notFound =

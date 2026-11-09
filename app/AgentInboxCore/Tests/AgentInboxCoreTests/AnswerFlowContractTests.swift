@@ -219,12 +219,15 @@ import AgentInboxFixtures
     @Test func theLineShowsAtOnceThenTheReceiptAndItsDueTime() async throws {
         let t = ScriptedTransport(), id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due = WireTime(string: "2026-11-07T22:20:08.123Z")!
         t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(id, due: due.string,
-             receipt: #"{"state": "held", "code": null, "text": "Answered 1 · Undo", "at": null}"#), delay: .milliseconds(200))
+             receipt: #"{"state": "held", "code": null, "text": "Answered 1 · Undo", "at": null}"#))
+        // Ruling on timing in tests (Task 25b): a gate holds the POST while the strip is read, where a sleep raced a delay.
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
         let (f, _, _) = try make(t)
         let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
-        try await Task.sleep(for: .milliseconds(50))
+        await posted.arrived()
         #expect(f.strip == Strip(text: "Answered 1 · ares-pipeline · Undo", undoable: true, tone: .neutral, target: poll, until: nil))
         #expect(f.sending == [poll])
+        posted.open()
         #expect(await answering.value == .held(holdId: id))
         #expect(f.strip == Strip(text: "Answered 1 · Undo", undoable: true, tone: .neutral, target: poll, until: due.date))
         f.tick(now: WireTime(millis: due.millis - 1).date); #expect(f.strip != nil)
@@ -293,12 +296,16 @@ import AgentInboxFixtures
 
     @Test func aHoldThatEndsBeforeIts202StillSettles() async throws {
         let t = ScriptedTransport(), id = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", notice = "page:0123456789abcdef0123456789abcdef"
-        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice), delay: .milliseconds(200))
+        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(id, op: "read", target: notice))
+        // Ruling on timing in tests (Task 25b): a gate holds the POST until the hold's end has come, where a sleep raced a
+        // delay.
+        let posted = t.gate("POST", "/v1/items/\(notice)/read")
         let (f, _, _) = try make(t)
         let writing = Task { await f.write(.read, item: item(notice)) }
-        try await Task.sleep(for: .milliseconds(50))
+        await posted.arrived()
         f.holdsChanged([hold(id, .read, notice, .applied)])
         #expect(f.sending == [notice])
+        posted.open()
         #expect(await writing.value == .held(holdId: id) && f.sending.isEmpty)
     }
 
@@ -692,13 +699,16 @@ import AgentInboxFixtures
         t.on("POST", "/v1/items/\(poll)/answer", status: 429, json: refusal("rate_limited", "Too many requests: wait 5 s.", retryAfter: "5"))
         await f.flush()
         #expect(f.strip?.text == "Too many requests: wait 5 s.")
-        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"), delay: .milliseconds(200))
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
         clock.advance(4); await f.flush()
         #expect(posts(t).count == 3, "not before retry_after_s")
         clock.advance(1)
+        // Ruling on timing in tests (Task 25b): a gate holds the POST while the strip is read, where a sleep raced a delay.
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
         let flushing = Task { await f.flush() }
-        try await Task.sleep(for: .milliseconds(50))
+        await posted.arrived()
         #expect(f.strip == Strip(text: "Sending 1, given 14:20 offline", undoable: true, tone: .neutral, target: poll, until: nil))
+        posted.open()
         await flushing.value
         #expect(try posts(t).count == 4 && body(posts(t)[3])["answer_id"] as? String == id && outbox.all().isEmpty && f.sending == [poll])
         f.itemsChanged([settled(poll, answerId: id, .recorded, "✓ Recorded")])
@@ -707,11 +717,13 @@ import AgentInboxFixtures
 
     @Test func anAnswerUndoneOnItsWayFromTheOutboxDoesNotWaitAgain() async throws {
         let (f, outbox, t) = try await queuedAnswer()
-        t.on("POST", "/v1/items/\(poll)/answer", status: 503, json: refusal("writes_disabled", "Answers paused on hera."),
-             delay: .milliseconds(200))
+        t.on("POST", "/v1/items/\(poll)/answer", status: 503, json: refusal("writes_disabled", "Answers paused on hera."))
+        // Ruling on timing in tests (Task 25b): a gate holds the POST, so the Undo lands while it is on its way.
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
         let flushing = Task { await f.flush() }
-        try await Task.sleep(for: .milliseconds(50))
+        await posted.arrived()
         await f.undo()
+        posted.open()
         await flushing.value
         #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending.isEmpty && f.strip == nil && posts(t).count == 3)
     }
