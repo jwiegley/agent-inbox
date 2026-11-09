@@ -264,6 +264,10 @@ public enum Lines {
         "\(sending(key: key)), given \(givenAt) offline"
     }
 
+    /// C11.2's line for a receipt whose state is `uncertain`, which the device shows itself when hera's answer to a write
+    /// came back 2xx and could not be read, so that no receipt says it (ruling on Task 23's unreadable 2xx, Task 25b).
+    public static let uncertain = "Uncertain: check the session"
+
     public static func markedRead(_ title: String) -> String {
         "Marked read · \(title) · Undo"
     }

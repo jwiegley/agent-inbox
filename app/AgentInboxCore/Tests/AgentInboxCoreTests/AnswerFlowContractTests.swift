@@ -616,9 +616,9 @@ import AgentInboxFixtures
         #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.strip == nil && t.sent.count == 2)
     }
 
-    /// An answer taken back on its way from the outbox, which hera did not hold, refused by a status that keeps it (503) or
-    /// lost, and whose entry the store keeps, still waits: `queued` names its item, and the strip says it waits, with Undo,
-    /// so that John can take it back again.
+    /// An answer taken back on its way from the outbox, refused by a status that keeps it (503), which hera did not hold, or
+    /// lost, which hera may hold, and whose entry the store keeps, still waits: `queued` names its item, and the strip says it
+    /// waits, with Undo, so that John can take it back again.
     @Test func anAnswerTakenBackOnItsWayThatTheStoreKeepsStillWaits() async throws {
         let (store, path, directory) = try onDisk()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -651,11 +651,212 @@ import AgentInboxFixtures
         try await until { lost.attempts == 1 }
         await g.undo()
         #expect(await sending.value == .queued)
-        #expect(try kept.all().map(\.id) == [id] && g.queued == [poll] && g.sending.isEmpty)
+        // Ruling on Task 23's Undo before a 202 whose request is lost (Task 25b): hera may hold the answer, so its write
+        // stays and its item `sending` until a sync decides, where this read `sending` empty before.
+        #expect(try kept.all().map(\.id) == [id] && g.queued == [poll] && g.sending == [poll])
         #expect(g.strip == Strip(text: "Queued: sends when hera answers", undoable: true, tone: .neutral, target: poll, until: clock.now + 2))
         _ = try InboxStoreContractTests.sql(otherPath, Self.keepNoMore)
         await g.undo()
         #expect(try kept.all().isEmpty && g.queued.isEmpty && g.strip == nil)
+        g.itemsChanged([item(poll)])
+        #expect(g.sending.isEmpty, "a sync that shows the item without the answer drops its write")
+    }
+
+    // MARK: Each write by itself, an Undo whose request is lost, and a 2xx that cannot be read (rulings on Task 23, Task 25b)
+
+    /// The `answer_id` of the first POST `t` was sent.
+    func firstAnswerId(_ t: ScriptedTransport) throws -> String {
+        let first = try #require(posts(t).first)
+        return try #require(body(first)["answer_id"] as? String)
+    }
+
+    /// `item` holding the app's answer `answerId` in its hold `holdId`, as a sync shows it.
+    func heldAnswer(_ id: String, answerId: String?, holdId: String) -> Item {
+        item(id) {
+            $0.stream = nil
+            $0.state = .held
+            $0.answer = Answer(
+                answerId: answerId, by: .app, deviceId: "7c1e2b9a40d3", via: nil, path: "screen", choice: "1", condition: nil,
+                text: nil, givenAt: WireTime(date: clock.now), holdId: holdId, dueAt: WireTime(date: clock.now + 3),
+                receipt: Receipt(state: .held, code: nil, text: "Answered 1 · ares-pipeline · Undo", at: nil), decision: nil)
+        }
+    }
+
+    /// Ruling on Task 23's in-flight slot: each write on its way is tracked by itself, not by its item. A Mark read on an item
+    /// whose answer is on its way, refused or accepted and settled, leaves the answer's `sending` mark and its receipt's
+    /// tracking as they were, and a second answer is still refused with the answer's own line.
+    @Test func aWriteOnAnItemWithAnAnswerOnItsWayLeavesTheAnswerAlone() async throws {
+        let answerHold = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", readHold = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        let held = #"{"state": "held", "code": null, "text": "Answered 1 · Undo", "at": null}"#
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(answerHold, receipt: held))
+        t.on("POST", "/v1/items/\(poll)/read", status: 409, json: refusal("item_changed", "Item changed: look again."))
+        let (f, _, _) = try make(t)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .held(holdId: answerHold))
+        let answerId = try firstAnswerId(t)
+        #expect(await f.write(.read, item: item(poll)) == .refused(line: "Item changed: look again."))
+        #expect(f.sending == [poll], "a refused Mark read leaves the answer's mark")
+        #expect(await f.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Answered 1 · Undo"))
+        f.itemsChanged([settled(poll, answerId: answerId, .recorded, "✓ Recorded")])
+        #expect(f.sending.isEmpty && f.strip?.text == "✓ Recorded", "the answer's receipt still settles it")
+
+        let u = ScriptedTransport()
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(answerHold, receipt: held))
+        u.on("POST", "/v1/items/\(poll)/read", status: 202, json: accepted(readHold, op: "read", target: poll))
+        let (g, _, _) = try make(u)
+        _ = await g.answer(item(poll), key: "1", condition: nil, path: .screen)
+        let id = try firstAnswerId(u)
+        #expect(heldId(await g.write(.read, item: item(poll))) == readHold && g.sending == [poll])
+        #expect(await g.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Answered 1 · Undo"),
+                "the first write's line")
+        g.holdsChanged([hold(readHold, .read, poll, .applied)])
+        #expect(g.sending == [poll], "the Mark read's hold applied, and the answer still waits for its receipt")
+        g.itemsChanged([settled(poll, answerId: id, .recorded, "✓ Recorded")])
+        #expect(g.sending.isEmpty, "the Mark read did not take the answer's tracking")
+    }
+
+    /// Ruling on Task 23's Undo before a 202 whose request is then lost: hera may have taken the answer, so the Undo stays
+    /// pending. The strip says the device is offline, the write is kept, its item stays `sending` and nothing is queued, and
+    /// a second answer is refused. When a sync shows hera holds it, by the answer's hold in `holdsChanged` or the item's
+    /// answer in `itemsChanged`, the DELETE goes at once, as it would on the 202; a sync that shows the item without that
+    /// answer drops the write.
+    @Test func anUndoBeforeA202WhoseRequestIsLostWaitsForASync() async throws {
+        let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", offline = "Offline · last synced 14:20"
+        /// The poll answered, undone before the 202, and the request lost, with the DELETE scripted.
+        func lostAfterUndo() async throws -> (AnswerFlow, Outbox, ScriptedTransport, String) {
+            let t = ScriptedTransport()
+            let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+            t.fail(.lan, with: .lost)
+            t.fail(.wg, with: .lost)
+            t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
+            let (f, outbox, _) = try make(t)
+            let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
+            await posted.arrived()
+            await f.undo()
+            posted.open()
+            #expect(await answering.value == .uncertain(line: offline))
+            let answerId = try firstAnswerId(t)
+            return (f, outbox, t, answerId)
+        }
+
+        let (f, outbox, t, _) = try await lostAfterUndo()
+        #expect(f.strip == Strip(text: offline, undoable: false, tone: .neutral, target: poll, until: clock.now + 2))
+        #expect(try f.sending == [poll] && outbox.all().isEmpty && f.queued.isEmpty && deletes(t).isEmpty)
+        #expect(await f.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Answered 1 · ares-pipeline · Undo"))
+        await f.undo()
+        #expect(deletes(t).isEmpty, "an Undo already asked is not asked again, and reaches nothing older")
+        f.holdsChanged([hold(holdId, .answer, poll, .held)])
+        try await until { !f.sending.contains(poll) }
+        #expect(deletes(t) == ["/v1/holds/\(holdId)"])
+        f.holdsChanged([hold(holdId, .answer, poll, .cancelled)])
+        #expect(deletes(t).count == 1 && f.sending.isEmpty)
+
+        // The item's answer shows it held: the same.
+        let (g, _, u, answerId) = try await lostAfterUndo()
+        g.itemsChanged([heldAnswer(poll, answerId: answerId, holdId: holdId)])
+        try await until { !g.sending.contains(poll) }
+        #expect(deletes(u) == ["/v1/holds/\(holdId)"])
+
+        // The item without that answer: hera never had it, and the write goes, with no DELETE.
+        let (h, _, v, _) = try await lostAfterUndo()
+        h.itemsChanged([item(poll)])
+        #expect(h.sending.isEmpty && deletes(v).isEmpty)
+        _ = await h.answer(item(poll), key: "2", condition: nil, path: .screen)
+        #expect(posts(v).count == 3, "the poll takes an answer again")
+
+        // Past its hold already: it can no longer be undone, and its receipt settles it.
+        let (k, _, w, id) = try await lostAfterUndo()
+        k.itemsChanged([settled(poll, answerId: id, .recorded, "✓ Recorded")])
+        #expect(k.sending.isEmpty && k.strip?.text == "✓ Recorded" && deletes(w).isEmpty)
+    }
+
+    /// The same for an answer from the outbox: taken back on its way and its request lost, it leaves the outbox, and its
+    /// write waits for a sync.
+    @Test func anOutboxAnswerUndoneOnItsWayWhoseRequestIsLostWaitsForASync() async throws {
+        let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+        let (f, outbox, t) = try await queuedAnswer()
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
+        let flushing = Task { await f.flush() }
+        await posted.arrived()
+        await f.undo()
+        posted.open()
+        await flushing.value
+        #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending == [poll])
+        #expect(f.strip?.text == "Offline · last synced 14:20" && f.strip?.undoable == false)
+        f.holdsChanged([hold(holdId, .answer, poll, .held)])
+        try await until { f.sending.isEmpty }
+        #expect(deletes(t) == ["/v1/holds/\(holdId)"])
+    }
+
+    /// Ruling on Task 23's 2xx that cannot be read: hera took the write, so it is neither lost nor queued. It settles
+    /// uncertain: C11.2's `Uncertain: check the session` for 2 s, with no Undo, since the device does not know the hold. An
+    /// answer stays `sending` until a sync settles it by its receipt; a write with no receipt to wait for leaves `sending`.
+    /// An answer from the outbox leaves it, hera having bound its id. A DELETE's 2xx says the hold was dropped, read or not.
+    @Test func aTwoHundredTheDeviceCannotReadSettlesUncertain() async throws {
+        let uncertain = "Uncertain: check the session", unreadable = #"{"hold_id": 7}"#
+        let notice = "page:0123456789abcdef0123456789abcdef"
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: unreadable)
+        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: "")
+        let (f, outbox, _) = try make(t)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .uncertain(line: uncertain))
+        #expect(f.strip == Strip(text: uncertain, undoable: false, tone: .warning, target: poll, until: clock.now + 2))
+        #expect(try f.sending == [poll] && outbox.all().isEmpty && f.queued.isEmpty)
+        await f.undo()
+        #expect(deletes(t).isEmpty, "no Undo")
+        #expect(await f.write(.read, item: item(notice)) == .uncertain(line: uncertain))
+        #expect(f.sending == [poll], "the Mark read leaves sending at once")
+        let answerId = try firstAnswerId(t)
+        f.itemsChanged([settled(poll, answerId: answerId, .recorded, "✓ Recorded")])
+        #expect(f.sending.isEmpty && f.strip?.text == "✓ Recorded")
+
+        // From the outbox: it leaves it, and waits for its receipt.
+        let (g, kept, u) = try await queuedAnswer()
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: unreadable)
+        await g.flush()
+        #expect(try kept.all().isEmpty && g.queued.isEmpty && g.sending == [poll] && g.strip?.text == uncertain)
+
+        // A message from the outbox: it leaves it.
+        let v = ScriptedTransport()
+        v.on("POST", "/v1/chats/\(chat)/messages", status: 202, json: unreadable)
+        let (h, messages, _) = try make(v)
+        try queueMessage(messages)
+        await h.flush()
+        #expect(try messages.all().isEmpty && h.strip?.text == uncertain && h.strip?.undoable == false)
+
+        // A DELETE whose 200 cannot be read dropped the hold all the same.
+        let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+        let w = ScriptedTransport()
+        w.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(holdId, op: "read", target: notice))
+        w.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: "not json")
+        let (k, _, _) = try make(w)
+        _ = await k.write(.read, item: item(notice))
+        await k.undo()
+        #expect(k.sending.isEmpty && k.strip == nil && deletes(w) == ["/v1/holds/\(holdId)"])
+    }
+
+    /// An Undo asked before a 2xx that cannot be read waits for a sync, as after a lost request: hera holds the answer, and
+    /// once a sync shows its hold the DELETE goes.
+    @Test func anUndoBeforeA202ThatCannotBeReadWaitsForASync() async throws {
+        let holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", uncertain = "Uncertain: check the session"
+        let t = ScriptedTransport()
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: "[]")
+        t.on("DELETE", "/v1/holds/\(holdId)", status: 200, json: cancelledHold(holdId, op: "answer", target: poll))
+        let (f, _, _) = try make(t)
+        let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        await posted.arrived()
+        await f.undo()
+        posted.open()
+        #expect(await answering.value == .uncertain(line: uncertain))
+        #expect(f.sending == [poll] && f.strip?.text == uncertain && f.strip?.undoable == false && deletes(t).isEmpty)
+        let answerId = try firstAnswerId(t)
+        f.itemsChanged([heldAnswer(poll, answerId: answerId, holdId: holdId)])
+        try await until { f.sending.isEmpty }
+        #expect(deletes(t) == ["/v1/holds/\(holdId)"])
     }
 
     // MARK: The outbox's sends (§9.5, CC-18)
