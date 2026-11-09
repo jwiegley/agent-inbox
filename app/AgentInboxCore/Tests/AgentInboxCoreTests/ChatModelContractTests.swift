@@ -7,9 +7,10 @@ import AgentInboxFixtures
 /// What `ChatModelTests` leaves open about a chat (§7.2 to §7.8, §9.5, §13.13, C1.6, C2.2, C3.1, C3.4, C11.1, C11.7): every
 /// divider and muted line, the order and the folding, an undone message, where reading resumes, the bottom and the chips, a
 /// chat that takes no text, a newer snapshot, the message body, the hold and the strip's title, the device's refusals,
-/// confirmations and a new send over one, hera's refusals, Undo, hera's copy of John's message, one message per tap, offline
-/// and lost sends, a Positron chat's text held in memory only and fetched again while a personal chat keeps its own, Send
-/// again, Done for now and Mark read, the pinned answer bars, the draft, and the lines.
+/// confirmations and a new send over one, hera's refusals, Undo, also once the chat has closed, hera's copy of John's message,
+/// one message per tap, offline and lost sends, how long the line under the composer lasts, a Positron chat's text held in
+/// memory only and fetched again while a personal chat keeps its own, Send again, Done for now and Mark read, the pinned
+/// answer bars, the draft, and the lines.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct ChatModelContractTests {
@@ -108,6 +109,11 @@ import AgentInboxFixtures
 
     func refusal(_ code: String, _ reason: String, args: String = "{}") -> String {
         #"{"error": {"code": "\#(code)", "reason": "\#(reason)", "args": \#(args), "retry_after_s": null}}"#
+    }
+
+    /// Keeps `messages` in `store`, as a sync does.
+    func keep(_ messages: [ChatMessage], in store: InboxStore) throws {
+        try store.apply(SyncBatch(items: [], messages: messages, holds: [], roster: nil, next: 0, counts: nil, health: nil, audit: nil))
     }
 
     func body(_ r: HTTPRequest) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body) as? [String: Any]) ?? [:] }
@@ -503,6 +509,52 @@ import AgentInboxFixtures
         #expect(c.model.draft == "Append speed most.\nAnd keep it greppable." && c.model.entries.isEmpty)
     }
 
+    @Test func undoAfterTheChatClosedPutsTheTextInItsStoredDraft() async throws {
+        let fake = FakeGateway(now: { [clock] in clock.now })
+        let store = try InboxStore.inMemory()
+        var chat: Chat? = try await open(item(chatId), fake, store: store)
+        let flow = try #require(chat?.flow)
+        weak let closed = chat?.model
+        chat?.model.draft = "Append speed most."
+        await chat?.model.send()
+        #expect(try store.draft(chatId: chatId) == nil)
+        // The chat closes and nothing holds its model, while the strip still offers the message's Undo.
+        chat = nil
+        #expect(closed == nil && flow.strip?.text == "Message to ingest-worker-3 · Undo")
+        await flow.undo()
+        #expect(fake.requests.last?.method == "DELETE" && flow.strip == nil)
+        #expect(try store.draft(chatId: chatId) == "Append speed most.")
+        // The composer holds it when the chat opens again. Sent from there, and the chat closed with other words kept in its
+        // draft, the text that comes back goes before them.
+        var again: Chat? = try await open(item(chatId), fake, store: store)
+        let againFlow = try #require(again?.flow)
+        weak let closedAgain = again?.model
+        #expect(again?.model.draft == "Append speed most." && again?.model.bottom == .send)
+        await again?.model.send()
+        again?.model.draft = "And keep it greppable."
+        again = nil
+        #expect(closedAgain == nil)
+        #expect(try store.draft(chatId: chatId) == "And keep it greppable.")
+        await againFlow.undo()
+        #expect(try store.draft(chatId: chatId) == "Append speed most.\nAnd keep it greppable.")
+    }
+
+    @Test func aClosedPositronChatsUndoneTextIsNeverStored() async throws {
+        let fake = FakeGateway(now: { [clock] in clock.now })
+        let store = try InboxStore.inMemory()
+        var chat: Chat? = try await open(item(chatId) { $0.positron = true }, fake, store: store)
+        let flow = try #require(chat?.flow)
+        weak let closed = chat?.model
+        chat?.model.draft = "Retry the shard on gpu-7."
+        await chat?.model.send()
+        chat = nil
+        #expect(closed == nil)
+        await flow.undo()
+        // hera drops it, and the text does not reach the store: a Positron chat's draft lives in its model alone (C1.6).
+        #expect(fake.requests.last?.method == "DELETE" && flow.strip == nil)
+        #expect(try store.draft(chatId: chatId) == nil)
+    }
+
     @Test func herasCopyReplacesJohnsOwn() async throws {
         let fake = FakeGateway(now: { [clock] in clock.now })
         let c = try await open(item(chatId), fake)
@@ -572,6 +624,58 @@ import AgentInboxFixtures
         #expect(ids.count == 2 && Set(ids).count == 1)
         #expect(try c.outbox.all().map(\.id) == [ids[0]])
         #expect(c.model.line == "Queued: sends when hera answers" && c.model.draft.isEmpty)
+    }
+
+    @Test func theQueuedLineLastsWhileTheMessageWaitsInTheOutbox() async throws {
+        /// hera's copy of John's message `id`, made at 14:`minute` and saved.
+        func saved(_ id: String, seq: Int, minute: Int, _ text: String) -> ChatMessage {
+            message(id, seq: seq, at: time(minute), from: .john, via: "app", text: text, delivery: delivery(.saved))
+        }
+        let c = try await open(item(chatId), ScriptedTransport(), knobs: Knobs(.offline(lastSynced: clock.now)))
+        c.model.draft = "Keep it greppable."
+        await c.model.send()
+        let first = try #require(try c.outbox.all().first?.id)
+        #expect(c.model.line == "Queued: sends when hera answers")
+        // A sync that lists other messages leaves it.
+        let reply = message("m-1000", seq: 1000)
+        try keep([reply], in: c.store)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        #expect(c.model.line == "Queued: sends when hera answers")
+        // The outbox's send reached hera, and a sync lists hera's copy.
+        try keep([saved(first, seq: 1001, minute: 21, "Keep it greppable.")], in: c.store)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        #expect(c.model.line == nil && c.model.entries.map(\.id) == ["m-1000", first])
+        // The line speaks of the last message queued: an earlier one listed leaves it, and a load that lists it clears it.
+        c.model.draft = "And the 2025 archive."
+        await c.model.send()
+        let second = try #require(try c.outbox.all().first { $0.id != first }?.id)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        #expect(c.model.line == "Queued: sends when hera answers")
+        try keep([saved(second, seq: 1002, minute: 22, "And the 2025 archive.")], in: c.store)
+        await c.model.load()
+        #expect(c.model.line == nil && c.model.entries.map(\.id) == ["m-1000", first, second])
+        // A message that leaves the outbox unlisted, sent and not yet synced, or moved back to its composer after 600 s, no
+        // longer waits there either.
+        c.model.draft = "Then compact."
+        await c.model.send()
+        let third = try #require(try c.outbox.all().first { $0.id != first && $0.id != second }?.id)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        #expect(c.model.line == "Queued: sends when hera answers")
+        try c.outbox.remove(id: third)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        #expect(c.model.line == nil && c.model.entries.map(\.id) == ["m-1000", first, second])
+    }
+
+    @Test func aSyncLeavesTheLineOfARefusedSend() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 422, json: refusal("use_answer_bar", "Use the answer bar."))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "A, only if cheap"
+        await c.model.send()
+        try keep([message("m-1000", seq: 1000)], in: c.store)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        await c.model.load()
+        #expect(c.model.line == "Use the answer bar." && c.model.entries.map(\.id) == ["m-1000"])
     }
 
     @Test func aLostConfirmedMessageStaysInTheComposerAndGoesAgainUnderItsId() async throws {
@@ -715,6 +819,70 @@ import AgentInboxFixtures
         lost.fail(.wg, with: .notConnected)
         let offline = try await open(item(chatId) { $0.positron = true }, lost)
         #expect(offline.model.line == "Offline · last synced 14:20")
+    }
+
+    @Test func aFetchThatSucceedsClearsTheLineOfOneThatFailed() async throws {
+        let t = ScriptedTransport()
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        let c = try await open(item(chatId) { $0.positron = true }, t)
+        #expect(c.model.line == "Offline · last synced 14:20" && c.model.entries.isEmpty)
+        let reply = message("m-1000", seq: 1000, text: "Shall I also migrate the 2025 archive now?")
+        t.on("GET", messagesPath, status: 200, json: page([reply]))
+        await c.model.load()
+        #expect(c.model.line == nil && c.model.entries == [.message(reply, folded: false)])
+        // A refusal's line too, here cleared by a fetch that the store's news asks for.
+        t.on("GET", messagesPath, status: 403, json: refusal("device_revoked", "This device was revoked."))
+        await c.model.load()
+        #expect(c.model.line == "This device was revoked." && c.model.entries == [.message(reply, folded: false)])
+        let newer = message("m-1001", seq: 1001, at: time(30), text: "Migrated.")
+        t.on("GET", messagesPath, status: 200, json: page([newer, reply]))
+        c.model.messagesChanged([withheld(reply), withheld(newer)])
+        try await eventually { c.model.entries.count == 2 }
+        #expect(c.model.line == nil && c.model.entries == [.message(reply, folded: false), .message(newer, folded: false)])
+        // A send starts afresh: a failed fetch's line goes, as the last send's does.
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        await c.model.load()
+        #expect(c.model.line == "Offline · last synced 14:20")
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        await c.model.sendQuickReply("Yes")
+        #expect(c.model.line == nil && c.flow.strip?.text == "Message to ingest-worker-3 · Undo")
+        // Send again too.
+        let held = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        await c.model.load()
+        #expect(c.model.line == "Offline · last synced 14:20")
+        t.on("POST", "\(messagesPath)/\(held)/resend", status: 202, json: accepted("h-r", op: "resend"))
+        await c.model.resend(held)
+        #expect(c.model.line == nil)
+    }
+
+    @Test func aFetchLeavesTheLineOfAMessageStillInTheComposer() async throws {
+        let t = ScriptedTransport()
+        let reply = message("m-1000", seq: 1000, text: "Shall I also migrate the 2025 archive now?")
+        t.on("GET", messagesPath, status: 200, json: page([reply]))
+        let c = try await open(item(chatId) { $0.positron = true }, t)
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        c.model.draft = "Retry the shard on gpu-7."
+        await c.model.send()
+        #expect(c.model.line == "Not sent · Send")
+        t.on("GET", messagesPath, status: 200, json: page([reply]))
+        await c.model.load()
+        #expect(c.model.line == "Not sent · Send" && c.model.draft == "Retry the shard on gpu-7.")
+        // A fetch that fails since says so; once one succeeds, the line is the message's again, which still waits.
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        await c.model.load()
+        #expect(c.model.line == "Offline · last synced 14:20")
+        t.on("GET", messagesPath, status: 200, json: page([reply]))
+        await c.model.load()
+        #expect(c.model.line == "Not sent · Send" && c.model.bottom == .send)
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        await c.model.send()
+        #expect(c.model.line == nil && c.model.draft.isEmpty)
     }
 
     @Test func aPositronChatFetchesWhatTheStoreShowsIsNew() async throws {

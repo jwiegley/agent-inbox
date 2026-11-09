@@ -56,8 +56,9 @@ public enum ChatPrompt: Equatable, Sendable {
 ///
 /// A message goes with a new lowercase `message_id` and the flow's `hold_ms`, which the setting and VoiceOver decide (§6.6).
 /// It shows in its hold until the store or a fetch brings hera's copy, and the flow's strip offers its Undo, which puts the
-/// text back in the composer. While hera cannot be reached, or when its answer is lost, a personal chat's message waits in the
-/// outbox under its id, and a Positron chat's stays in the composer with `Not sent · Send` (§9.5).
+/// text back in the composer, or, once the model is gone, in a personal chat's stored draft (§9.5). While hera cannot be
+/// reached, or when its answer is lost, a personal chat's message waits in the outbox under its id, and a Positron chat's
+/// stays in the composer with `Not sent · Send` (§9.5).
 @MainActor @Observable
 public final class ChatModel {
     /// The chat's messages, oldest first, as its screen lists them.
@@ -76,8 +77,11 @@ public final class ChatModel {
     }
     /// The confirmation hera asked for before it takes the message John sent, or `nil`.
     public private(set) var prompt: ChatPrompt?
-    /// The line under the composer about the last send: why it was not sent, in the device's own words (C11.1, C11.7) or hera's
-    /// `error.reason` as it stands, or that it waits in the outbox; `nil` when there is none.
+    /// The line under the composer, `nil` when there is none. It speaks of the last send: why it was not sent, in the device's
+    /// own words (C11.1, C11.7) or hera's `error.reason` as it stands, or that it waits in the outbox; and, for a Positron
+    /// chat, of the last fetch of its text that failed. Each lasts while what it says holds: a send's until the next send, the
+    /// outbox's until the store lists the message or the outbox no longer holds it, and a fetch's until a send or a fetch
+    /// that succeeds. The newer of the two shows, and the other once the newer clears.
     public private(set) var line: String?
 
     /// Above this many code points a message is refused, as hera counts them (CC-24).
@@ -108,6 +112,11 @@ public final class ChatModel {
     /// A message kept in the composer after a send that may have reached hera: the same text sent again goes under its id, so
     /// that hera takes it once (CC-18).
     private var unsent: OutgoingMessage?
+    /// The line about the last send, and the message it says waits in the outbox, if it says that.
+    private var sendLine: String?
+    private var queuedMessageId: String?
+    /// The line about the last fetch of a Positron chat's text, while it failed.
+    private var fetchLine: String?
     /// Whether a Positron chat's text may be held: from `load` until `forgetPositronText` (C1.6).
     private var holdsText = false
     /// The fetch of a Positron chat's text on its way, and whether another was asked for meanwhile.
@@ -168,7 +177,8 @@ public final class ChatModel {
     /// Reads the chat as it stands, and where John's reading resumes. A personal chat's messages, its newer snapshot and its
     /// draft come from the store. A Positron chat's text is fetched into memory, the chat itself too when the copy held is
     /// withheld or older than the store's: the chat view calls this again when the app comes back to the foreground, after
-    /// `forgetPositronText`. A fetch hera refuses shows its `error.reason`, and one that gets no answer the offline line.
+    /// `forgetPositronText`. A fetch hera refuses shows its `error.reason`, and one that gets no answer the offline line, until
+    /// a send or a fetch that succeeds.
     public func load() async {
         if chat.positron {
             holdsText = true
@@ -225,10 +235,12 @@ public final class ChatModel {
     /// id of the same text kept after a send that may have reached hera, with the flow's `hold_ms`.
     ///
     /// hera's 202 shows it in its hold, empties the composer of it, has the bottom offer Next, and puts `Message to {title} ·
-    /// Undo` on the strip, whose Undo puts the text back. A 422 `confirm_command` or `confirm_control` asks `prompt`, and
-    /// any other refusal shows its `error.reason`; the composer keeps its text either way. While hera cannot be reached, or
-    /// when its answer is lost, a personal chat's message waits in the outbox (`Queued: sends when hera answers`), and a
-    /// Positron chat's stays in the composer (`Not sent · Send`).
+    /// Undo` on the strip, whose Undo puts the text back in the composer. The strip can outlive the model: a personal chat's
+    /// text then goes back to its stored draft, which the composer takes when the chat opens again, and a Positron chat's,
+    /// whose draft lives in its model alone (C1.6), goes with the model. A 422 `confirm_command` or `confirm_control` asks
+    /// `prompt`, and any other refusal shows its `error.reason`; the composer keeps its text either way. While hera cannot be
+    /// reached, or when its answer is lost, a personal chat's message waits in the outbox (`Queued: sends when hera
+    /// answers`), and a Positron chat's stays in the composer (`Not sent · Send`).
     public func send() async {
         await post(draft)
     }
@@ -263,9 +275,9 @@ public final class ChatModel {
     /// with `Session restarted: answer in the pane.`, which shows as it stands. Its 202 puts `Message to {title} · Undo` on
     /// the strip. While hera cannot be reached, or when no answer comes, the offline line shows.
     public func resend(_ messageId: String) async {
-        line = nil
+        clearLines()
         if case .offline = flow.connection {
-            line = offlineLine
+            setSendLine(offlineLine)
             return
         }
         let body = ResendBody(resendId: Ids.newUUID(), holdMs: flow.holdMs)
@@ -273,7 +285,7 @@ public final class ChatModel {
             let hold = try await client.call(.resend(chatId: chat.id, messageId: messageId, body: body))
             flow.track(hold, text: Lines.messageTo(title)) {}
         } catch {
-            line = line(for: error)
+            setSendLine(line(for: error))
         }
     }
 
@@ -288,11 +300,11 @@ public final class ChatModel {
         prompt = nil
         pending = nil
         if paneLine != nil {
-            line = Lines.answerInThePane
+            setSendLine(Lines.answerInThePane)
         } else if text.isEmpty {
-            line = Lines.nothingToSend
+            setSendLine(Lines.nothingToSend)
         } else if text.unicodeScalars.count > Self.longestText {
-            line = Lines.textTooLong
+            setSendLine(Lines.textTooLong)
         } else {
             let id = unsent.flatMap { $0.text == text ? $0.id : nil } ?? Ids.newUUID()
             await submit(OutgoingMessage(id: id, text: text))
@@ -301,7 +313,7 @@ public final class ChatModel {
 
     /// Sends `message`, or keeps it while hera cannot be reached, and settles what hera answers.
     private func submit(_ message: OutgoingMessage) async {
-        line = nil
+        clearLines()
         if case .offline = flow.connection {
             keep(message)
             return
@@ -322,21 +334,46 @@ public final class ChatModel {
     }
 
     /// hera holds `message` (C3.1): it shows in the hold's state, the composer empties of it, the bottom offers Next, and the
-    /// strip offers its Undo.
+    /// strip offers its Undo. The strip does not keep the model: when hera drops the hold once the model is gone, a personal
+    /// chat's text goes back to its stored draft, and a Positron chat's is never stored (C1.6).
     private func accepted(_ message: OutgoingMessage, _ hold: HoldAccepted) {
         unsent = nil
         echoes.append(echo(of: message, held: hold))
         if draft == message.text { draft = "" }
         justSent = true
         rebuild()
-        flow.track(hold, text: Lines.messageTo(title)) { [weak self] in self?.undone(message) }
+        let store = store, chatId = chat.id, positron = chat.positron
+        flow.track(hold, text: Lines.messageTo(title)) { [weak self] in
+            if let self {
+                self.undone(message)
+            } else if !positron {
+                Self.putBack(message.text, inStoredDraftOf: chatId, store: store)
+            }
+        }
     }
 
     /// hera dropped `message`'s hold on John's Undo: its text goes back in the composer, before anything typed since.
     private func undone(_ message: OutgoingMessage) {
         echoes.removeAll { $0.messageId == message.id }
-        draft = draft.isEmpty ? message.text : message.text + "\n" + draft
+        draft = Self.composer(putting: message.text, before: draft)
         rebuild()
+    }
+
+    /// Puts `text` back in a personal chat's stored draft, before what it keeps, for an Undo that hera settles after the chat's
+    /// model has gone: the composer takes it when the chat opens again (§9.5). A draft the store cannot read is left as it is.
+    private static func putBack(_ text: String, inStoredDraftOf chatId: String, store: InboxStore) {
+        do {
+            let kept = try store.draft(chatId: chatId) ?? ""
+            try store.setDraft(composer(putting: text, before: kept), chatId: chatId)
+        } catch {
+            // The store can neither give nor keep the draft, and no model holds the text: nothing is left to keep it in.
+        }
+    }
+
+    /// A composer's text once `text` comes back to it while it holds `kept`: `text`, then what was typed since on a line of
+    /// its own.
+    nonisolated private static func composer(putting text: String, before kept: String) -> String {
+        kept.isEmpty ? text : text + "\n" + kept
     }
 
     /// hera refused `message`, which binds nothing (C3.1). A confirmation it asks for becomes `prompt`, the message waiting for
@@ -350,7 +387,7 @@ public final class ChatModel {
                   let effect = args?["effect"]?.stringValue {
             ask(.control(name: name, effect: effect), about: message)
         } else {
-            line = refusal.error.reason
+            setSendLine(refusal.error.reason)
         }
     }
 
@@ -360,18 +397,19 @@ public final class ChatModel {
     }
 
     /// Keeps a message hera did not take. A personal chat's waits in the outbox under its id, and goes by itself once hera
-    /// answers (§9.5). A Positron chat's (C1.6), a confirmed one, whose confirmation the outbox does not keep, and one the
-    /// outbox cannot take stay in the composer with `Not sent · Send`, and the same text goes again under the same id.
+    /// answers (§9.5): `Queued: sends when hera answers` shows until the store lists it or the outbox no longer holds it. A
+    /// Positron chat's (C1.6), a confirmed one, whose confirmation the outbox does not keep, and one the outbox cannot take
+    /// stay in the composer with `Not sent · Send`, and the same text goes again under the same id.
     private func keep(_ message: OutgoingMessage) {
         if !chat.positron && !message.isConfirmed && enqueue(message) {
             unsent = nil
             if draft == message.text { draft = "" }
             justSent = true
-            line = Lines.queued
+            setSendLine(Lines.queued, queued: message.id)
         } else {
             unsent = message
             if draft.isEmpty { draft = message.text }
-            line = Lines.notSentSend
+            setSendLine(Lines.notSentSend)
         }
     }
 
@@ -393,12 +431,41 @@ public final class ChatModel {
         chat.positron ? fetched : stored
     }
 
-    /// Lists hera's messages and John's still in their hold, each once: hera's copy replaces John's own once it comes.
+    /// Lists hera's messages and John's still in their hold, each once: hera's copy replaces John's own once it comes. The
+    /// outbox's line goes once the message it speaks of is listed or has left the outbox, sent or moved back to its composer.
     private func rebuild() {
         let messages = self.messages
         let ids = Set(messages.map(\.messageId))
         echoes.removeAll { ids.contains($0.messageId) }
+        if let queuedMessageId, ids.contains(queuedMessageId) || !outboxHolds(queuedMessageId) { setSendLine(nil) }
         entries = Self.entries(from: messages + echoes, timeZone: timeZone)
+    }
+
+    /// Whether the outbox still holds the message `id`. A read that fails says it does, so that its line stands.
+    private func outboxHolds(_ id: String) -> Bool {
+        guard let entries = try? outbox.all() else { return true }
+        return entries.contains { $0.id == id }
+    }
+
+    /// Shows `text` as the line about the last send, or clears it; `messageId` is the message it says waits in the outbox.
+    /// The fetch's line shows while there is none.
+    private func setSendLine(_ text: String?, queued messageId: String? = nil) {
+        sendLine = text
+        queuedMessageId = text == nil ? nil : messageId
+        line = text ?? fetchLine
+    }
+
+    /// Shows `text` as the line about the last fetch of a Positron chat's text, or clears it. The send's line shows while
+    /// there is none.
+    private func setFetchLine(_ text: String?) {
+        fetchLine = text
+        line = text ?? sendLine
+    }
+
+    /// A send starts afresh: neither the last send's line nor a failed fetch's stands.
+    private func clearLines() {
+        fetchLine = nil
+        setSendLine(nil)
     }
 
     /// The first agent message above the stored `lastReadSeq`, in the order the screen lists them; a divider is no message.
@@ -503,10 +570,11 @@ public final class ChatModel {
             let page = try await client.call(.messages(chatId: chat.id, before: nil, limit: 200))
             guard holdsText else { return }
             fetched = page.messages.compactMap(\.value)
+            setFetchLine(nil)
             rebuild()
         } catch {
             guard holdsText else { return }
-            line = line(for: error)
+            setFetchLine(line(for: error))
         }
     }
 
