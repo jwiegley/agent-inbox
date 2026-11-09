@@ -149,6 +149,9 @@ public final class InboxApp {
     @ObservationIgnored private var visits = 0
     /// The `Not sent` counts the stream last got.
     @ObservationIgnored private var notSent: [StreamRun: Int] = [:]
+    /// What the stream was last shown with, so that it is never shown the same again: that update would only empty
+    /// `StreamModel.departed` before the stream screen read it (§5.7).
+    @ObservationIgnored private var streamInput: StreamInput?
     /// The items a swipe answer is on its way to, and those of them whose answer John undid before it came back.
     @ObservationIgnored private var swipes: Set<String> = []
     @ObservationIgnored private var undoneSwipes: Set<String> = []
@@ -437,7 +440,7 @@ public final class InboxApp {
         swipes = []
         undoneSwipes = []
         stream.filter = nil
-        stream.update(items: [], counts: nil, health: nil, local: LocalState())
+        show(StreamInput(items: [], counts: nil, health: nil, local: LocalState()))
         route = .pairing
         await stopTalking()
         try? keys.discard()
@@ -535,15 +538,25 @@ public final class InboxApp {
             let opened = try store.openedIds()
             notSent = try outbox.notSentCounts(now: WireTime(date: now()))
             let local = LocalState(sending: flow?.sending ?? [], queued: flow?.queued ?? [], notSent: notSent, opened: opened)
-            stream.update(items: items, counts: counts, health: health, local: local)
+            show(StreamInput(items: items, counts: counts, health: health, local: local))
         } catch {
             // As in `refresh`: the stream stays as it is until the store can be read.
         }
     }
 
+    /// Updates the stream with `input`, unless the stream was last shown with the same: a sync of the app's own brings the
+    /// screens into step after the engine's change did, and the same update again would empty `departed` (ids only, replaced
+    /// by every update) before the stream screen read it (§5.7).
+    private func show(_ input: StreamInput) {
+        guard input != streamInput else { return }
+        streamInput = input
+        stream.update(items: input.items, counts: input.counts, health: input.health, local: input.local)
+    }
+
     /// Shows the stream again each time the flow's `sending` or `queued` changes, in an update of its own as soon as it
     /// changes (ruling on Task 20b), so that a row John just answered leaves as his own before any snapshot that settles it
-    /// arrives, and never reads as resolved elsewhere (`StreamModel.departed`).
+    /// arrives, and never reads as resolved elsewhere (`StreamModel.departed`). A change the stream has been shown since, as
+    /// when a change from hera settles a write, which `refresh` shows at once, needs no update, nor a read of the store.
     private func watchMarks(of flow: AnswerFlow) {
         withObservationTracking {
             _ = flow.sending
@@ -551,7 +564,7 @@ public final class InboxApp {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self, self.flow === flow else { return }
-                updateStream()
+                if flow.sending != streamInput?.local.sending || flow.queued != streamInput?.local.queued { updateStream() }
                 watchMarks(of: flow)
             }
         }
@@ -742,6 +755,14 @@ extension InboxApp {
     /// The store and the time log, for the package's tests.
     var storeForTests: InboxStore { store }
     var timingForTests: TimingLog { timing }
+}
+
+/// What `StreamModel.update` is given: the items, the counts, the health and the device's own marks.
+private struct StreamInput: Equatable {
+    var items: [Item]
+    var counts: Counts?
+    var health: Health?
+    var local: LocalState
 }
 
 /// The device as its pairing names it, signing with the key ring's keys (C4.4): `sig` alone through `KeyRing.signingKey()`

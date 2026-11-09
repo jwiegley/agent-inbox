@@ -28,6 +28,10 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         {"error": {"code": "signature_stale", "reason": "Request refused: this device's clock is off by more than a minute.", "args": {}, "retry_after_s": null}}
         """#
     let stale = "Request refused: this device's clock is off by more than a minute."
+    /// The agent's message `m-2000` in the discussion chat (item 8), the first event after the fixture's head.
+    let archiveMigrated = #"""
+        {"seq": 1013, "at": "2026-11-07T22:30:00.000Z", "type": "message", "data": {"chat_id": "chat:48d63b54-1793914207", "message_id": "m-2000", "seq": 1013, "rev": 1, "from": "agent", "via": null, "device_id": null, "at": "2026-11-07T22:30:00.000Z", "text": "Archive migrated.", "format": "plain", "ask": null, "binding": "9a8b7c6d5e4f3a2b1c0d9e8f", "divider": null, "after_other_input": false, "delivery": null, "withheld": false}}
+        """#
 
     func platform(
         _ transport: any HTTPTransport, secrets: any SecretStore = MemorySecretStore(), directory: URL? = nil,
@@ -325,6 +329,29 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try a.store.item(id: poll)?.state == .held && !a.stream.departed.contains(poll))
     }
 
+    /// A row resolved elsewhere stays `departed` (§5.7) after the sync that brought it, whose change also settles John's
+    /// answer: neither the update the flow's `sending` mark then asks for nor the update after the sync of the app's own
+    /// shows the stream again with the same, which would empty `departed` before the screen read it.
+    @Test func aRowResolvedElsewhereStaysDepartedThroughTheChangeThatSettlesJohnsAnswer() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        let chat = try #require(a.chatModel(for: item(8)))
+        await chat.load()
+        let elsewhere = item(4).id
+        #expect(a.stream.displayedIDs.contains(elsewhere))
+        f.emit(archiveMigrated)
+        await a.swipeAnswer(item(0), key: "1", full: false)
+        let client = try #require(a.client)
+        _ = try await client.call(.read(itemId: elsewhere, body: ReadBody(read: true, reason: "read", holdMs: 0)))
+        f.advance(to: t0 + 4)
+        await a.networkChanged()
+        // The chat gets its message only from the change, after the stream: the change has then been applied.
+        try await until { chat.entries.map(\.id) == ["m-2000"] }
+        await Task.yield()
+        #expect(a.flow?.sending == [] && a.stream.departed == [elsewhere])
+    }
+
     // MARK: The refresh request (§14.3, CC-23)
 
     @Test func aRefreshHeraRefusedWaitsSixHoursAndOneWithNoAnswerGoesAgain() async throws {
@@ -506,9 +533,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         let chat = try #require(a.chatModel(for: item(8)))
         await chat.load()
         #expect(chat.entries.isEmpty)
-        f.emit(#"""
-            {"seq": 1013, "at": "2026-11-07T22:30:00.000Z", "type": "message", "data": {"chat_id": "chat:48d63b54-1793914207", "message_id": "m-2000", "seq": 1013, "rev": 1, "from": "agent", "via": null, "device_id": null, "at": "2026-11-07T22:30:00.000Z", "text": "Archive migrated.", "format": "plain", "ask": null, "binding": "9a8b7c6d5e4f3a2b1c0d9e8f", "divider": null, "after_other_input": false, "delivery": null, "withheld": false}}
-            """#)
+        f.emit(archiveMigrated)
         await a.networkChanged()
         try await until { chat.entries.map(\.id) == ["m-2000"] }
     }
