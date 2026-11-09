@@ -111,7 +111,9 @@ class LiveSources:
     async def last_response(self, session: Session) -> str | None:
         """`agent-deck session output --json` for the session, with `--if-version` once a read has given a
         `content_version`: while the transcript has not moved, agent-deck answers `{"unchanged": true}` from a stat
-        alone, logs no read, and the response kept from before stands. None when the call fails or gives no text."""
+        alone, logs no read, and the response kept from before stands. An `unchanged` answer that names another version
+        than the one kept says nothing of the kept response, which is dropped, so that the next call reads in full.
+        None when the call fails or gives no text."""
         known = self._responses.get(session.id)
         result = await self._agent_deck(session, ["session", "output", "--json",
                                                   *(["--if-version", known[0]] if known else []), session.id])
@@ -119,7 +121,10 @@ class LiveSources:
         if result.code != 0 or not isinstance(data, dict):
             return None
         if data.get("unchanged") is True:
-            return known[1] if known is not None and data.get("content_version") == known[0] else None
+            if known is not None and data.get("content_version") == known[0]:
+                return known[1]
+            self._responses.pop(session.id, None)
+            return None
         content, version = data.get("content"), data.get("content_version")
         if not isinstance(content, str):
             return None

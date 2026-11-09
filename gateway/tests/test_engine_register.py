@@ -855,3 +855,19 @@ def test_the_stewards_are_the_conductors_in_production_and_the_fleets_in_develop
         (tmp_path / env / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = "/c"\n')
     assert stewards_dir(load_config("prod", state_dir=tmp_path / "prod")) == Path("/c")
     assert stewards_dir(load_config("dev", state_dir=tmp_path / "dev")) == tmp_path / "dev" / "fleet" / "conductor"
+
+def test_an_unchanged_reply_of_another_version_drops_the_kept_response(tmp_path):
+    # The coordinator's ruling on Task 25: agent-deck answering `unchanged` for a version other than the one kept says
+    # the kept response is no longer the transcript's; it is dropped, so the next call reads the response in full.
+    replies = [{"success": True, "content": RESPONSE, "content_version": "v1"},
+               {"success": True, "unchanged": True, "content_version": "v2"},
+               {"success": True, "content": "Q nix-6: drop the overlay: A drop, B keep?", "content_version": "v3"}]
+    seen = []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        seen.append(argv[1:])
+        return RunResult(0, replies.pop(0), 1, "0" * 64, False)
+    cfg, src = live(tmp_path, runner)
+    got = [run(src.last_response(SESSIONS[NIX])) for _ in range(3)]
+    assert got == [RESPONSE, None, "Q nix-6: drop the overlay: A drop, B keep?"]
+    assert seen == [["session", "output", "--json", NIX], ["session", "output", "--json", "--if-version", "v1", NIX],
+                    ["session", "output", "--json", NIX]]
