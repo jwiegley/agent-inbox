@@ -10,9 +10,14 @@
 		20A88A0CFDF746CBD45B9AD8 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B48EF01C9F3E39E7CACC598 /* Theme.swift */; };
 		29F9801CAEE806433A350CF5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 04E9505D61CD86B7B292BF96 /* Assets.xcassets */; };
 		3DC2882DFA5F5F3710F6C87C /* AgentInboxApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7061A7AEED005A9A4510762 /* AgentInboxApp.swift */; };
+		4AB4DD08B914BC87EA9697C0 /* AppPlatform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 753D65158661B0D788F2F1EA /* AppPlatform.swift */; };
+		5390B6FF0F2D41B36E41AFBA /* BadgeSetter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA068FE91DEB28D87731A40 /* BadgeSetter.swift */; };
+		60B6FC7FA85C25A2FF245ADA /* ShakeDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA91A7E986976F42E221B14 /* ShakeDetector.swift */; };
 		75E49854E882DAEC8497E328 /* AgentInboxCore in Frameworks */ = {isa = PBXBuildFile; productRef = BE528542118030DCB78DA3DF /* AgentInboxCore */; };
 		7AE26019CE6683B36869C0E3 /* LaunchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */; };
 		ABD3D1CCE33B399A5DECA227 /* AgentInboxFixtures in Frameworks */ = {isa = PBXBuildFile; productRef = 78E52709421D7FE840E26CE6 /* AgentInboxFixtures */; };
+		D687FC3E05817F4B68577997 /* TouchObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6683017D2467E6BAAB76EA3 /* TouchObserver.swift */; };
+		DD7DE1B090AC4EA49FA3441E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B71F8485B0CCDF99C025045 /* RootView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -28,13 +33,18 @@
 /* Begin PBXFileReference section */
 		04E9505D61CD86B7B292BF96 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0B8EF7FAFD557B93A9D96C3C /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		3DA91A7E986976F42E221B14 /* ShakeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetector.swift; sourceTree = "<group>"; };
 		5AD3C93211CE71D9E6E157DA /* AgentInboxUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AgentInboxUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5B48EF01C9F3E39E7CACC598 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		65BC8F3C2CAD41A3D729B078 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		753D65158661B0D788F2F1EA /* AppPlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPlatform.swift; sourceTree = "<group>"; };
 		851FA656F6C5F321EA61D222 /* AgentInboxCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AgentInboxCore; path = AgentInboxCore; sourceTree = SOURCE_ROOT; };
 		958DF83306E00918BCC44AF3 /* AgentInbox.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentInbox.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9B71F8485B0CCDF99C025045 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		B6683017D2467E6BAAB76EA3 /* TouchObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchObserver.swift; sourceTree = "<group>"; };
 		B7061A7AEED005A9A4510762 /* AgentInboxApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentInboxApp.swift; sourceTree = "<group>"; };
 		CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchUITests.swift; sourceTree = "<group>"; };
+		FCA068FE91DEB28D87731A40 /* BadgeSetter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BadgeSetter.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -86,6 +96,16 @@
 			name = Packages;
 			sourceTree = "<group>";
 		};
+		78D54EF9F3E015AAB56EC20F /* Platform */ = {
+			isa = PBXGroup;
+			children = (
+				FCA068FE91DEB28D87731A40 /* BadgeSetter.swift */,
+				3DA91A7E986976F42E221B14 /* ShakeDetector.swift */,
+				B6683017D2467E6BAAB76EA3 /* TouchObserver.swift */,
+			);
+			path = Platform;
+			sourceTree = "<group>";
+		};
 		967340CE9C95A6D954E311DC /* Config */ = {
 			isa = PBXGroup;
 			children = (
@@ -98,11 +118,22 @@
 			isa = PBXGroup;
 			children = (
 				B7061A7AEED005A9A4510762 /* AgentInboxApp.swift */,
+				753D65158661B0D788F2F1EA /* AppPlatform.swift */,
 				04E9505D61CD86B7B292BF96 /* Assets.xcassets */,
 				65BC8F3C2CAD41A3D729B078 /* Info.plist */,
 				5B48EF01C9F3E39E7CACC598 /* Theme.swift */,
+				78D54EF9F3E015AAB56EC20F /* Platform */,
+				C47C6FCE8D02DC34F67D5958 /* Views */,
 			);
 			path = AgentInbox;
+			sourceTree = "<group>";
+		};
+		C47C6FCE8D02DC34F67D5958 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				9B71F8485B0CCDF99C025045 /* RootView.swift */,
+			);
+			path = Views;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -204,7 +235,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				3DC2882DFA5F5F3710F6C87C /* AgentInboxApp.swift in Sources */,
+				4AB4DD08B914BC87EA9697C0 /* AppPlatform.swift in Sources */,
+				5390B6FF0F2D41B36E41AFBA /* BadgeSetter.swift in Sources */,
+				DD7DE1B090AC4EA49FA3441E /* RootView.swift in Sources */,
+				60B6FC7FA85C25A2FF245ADA /* ShakeDetector.swift in Sources */,
 				20A88A0CFDF746CBD45B9AD8 /* Theme.swift in Sources */,
+				D687FC3E05817F4B68577997 /* TouchObserver.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

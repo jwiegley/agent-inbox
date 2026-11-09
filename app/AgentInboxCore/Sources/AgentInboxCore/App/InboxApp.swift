@@ -1,0 +1,781 @@
+import CryptoKit
+import Foundation
+import Observation
+
+/// What the app runs on (§3.3, §13.1, §13.3, §13.7): where it keeps its keys and its store, how it reaches hera, what the build
+/// and the device are, and its clock. The app target's `AppPlatform` makes the app's; the tests and the fixture mode make their
+/// own.
+public struct Platform: Sendable {
+    /// Where `KeyRing` keeps the device's keys: the keychain on a device.
+    public let secrets: any SecretStore
+    /// Makes the keys: in the Secure Enclave on a device, in software in the Simulator (§13.3).
+    public let keyFactory: any KeyFactory
+    /// The transport to the two listeners a pairing names, pinned to its certificate (§13.1).
+    public let transport: @Sendable (Pairing) -> any HTTPTransport
+    /// Sets the app's badge to hera's count, and asks once for permission to (§9.8).
+    public let badge: any BadgeSetter
+    /// Protects the store's directory before SQLite creates any file there (§13.7).
+    public let protector: any FileProtector
+    /// The store's directory; `nil` keeps the store in memory, as the tests and the fixture mode do.
+    public let storeDirectory: URL?
+    /// The commit and the profile's end that the build reports with every sync (C9.4).
+    public let build: BuildReport
+    /// The device's name, its model identifier (`iPhone17,1`), its system version (`26.4`), and `ios`, `ipados` or
+    /// `simulator`, as pairing sends them (C6.2).
+    public let deviceName: String
+    public let model: String
+    public let os: String
+    public let platformName: String
+    /// The gateway the build pairs with: `prod` on a device, `dev` in the Simulator (C4.6).
+    public let env: GatewayEnv
+    /// Face ID's enrolment now, `nil` while no face is enrolled (§13.3).
+    public let biometryState: @Sendable () -> Data?
+    public let now: @Sendable () -> Date
+    /// The zone the device's own times show in: the device's, `.current`, in the app (C11.0; ruling on Task 18).
+    public let timeZone: TimeZone
+    /// How the app waits: between its ticks, and before the live loop opens the stream again.
+    public let sleep: @Sendable (Duration) async throws -> Void
+
+    public init(
+        secrets: any SecretStore, keyFactory: any KeyFactory, transport: @escaping @Sendable (Pairing) -> any HTTPTransport,
+        badge: any BadgeSetter, protector: any FileProtector, storeDirectory: URL?, build: BuildReport, deviceName: String,
+        model: String, os: String, platformName: String, env: GatewayEnv, biometryState: @escaping @Sendable () -> Data?,
+        now: @escaping @Sendable () -> Date, timeZone: TimeZone, sleep: @escaping @Sendable (Duration) async throws -> Void
+    ) {
+        self.secrets = secrets
+        self.keyFactory = keyFactory
+        self.transport = transport
+        self.badge = badge
+        self.protector = protector
+        self.storeDirectory = storeDirectory
+        self.build = build
+        self.deviceName = deviceName
+        self.model = model
+        self.os = os
+        self.platformName = platformName
+        self.env = env
+        self.biometryState = biometryState
+        self.now = now
+        self.timeZone = timeZone
+        self.sleep = sleep
+    }
+}
+
+/// Where the app is: pairing, the stream, an item, or a chat.
+public enum Route: Equatable, Sendable {
+    case pairing, stream, item(String), chat(String)
+}
+
+/// This device as the settings show it: where its keys live, and the first 16 hex of the SHA-256 of each key's 65-byte
+/// point, the start of the roster's `sig_key_sha256` and `roster_key_sha256` (C6.5).
+public struct DeviceSummary: Equatable, Sendable {
+    public let keyStorage: KeyStorageKind
+    public let sigFingerprint: String
+    public let rosterFingerprint: String
+
+    public init(keyStorage: KeyStorageKind, sigFingerprint: String, rosterFingerprint: String) {
+        self.keyStorage = keyStorage
+        self.sigFingerprint = sigFingerprint
+        self.rosterFingerprint = rosterFingerprint
+    }
+}
+
+/// The app's composition root and its life (§3.3, §12.6): the store and the models over it, the client, sync engine and
+/// answer flow of the stored pairing, and what runs from launch, through each foreground and background, to a revocation.
+///
+/// The gateway decides every state and every number (C1.1, C2.6). After each change the engine reports, and after each sync
+/// of the app's own, the screens get what the store then holds, with the device's own marks: the stream, the counts, the
+/// health, the roster and the alarms; the flow, with every stored item it marks as sending and the holds the change brought;
+/// and every chat opened, with its stored messages (§7.5).
+///
+/// Every swipe answer and every Undo in the app goes through here, so that the time log sees each one (§5.6).
+@MainActor @Observable
+public final class InboxApp {
+    /// Pairing while no pairing is stored or after a revocation; else the stream, or the item an Open link named.
+    public private(set) var route: Route = .stream
+    public let stream: StreamModel
+    /// John's answers and other writes; set with `client`, once a pairing is stored.
+    public private(set) var flow: AnswerFlow?
+    /// The Positron items' text, in memory while the app is in front (C1.6).
+    public let positron: PositronTextCache
+    public let store: InboxStore
+    public let outbox: Outbox
+    public let timing: TimingLog
+    public let keys: KeyRing
+    public let platform: Platform
+    /// The platform's clock, zone, sleep and build, which the models take.
+    public let now: @Sendable () -> Date
+    public let timeZone: TimeZone
+    public let sleep: @Sendable (Duration) async throws -> Void
+    public let build: BuildReport
+    /// The client of the stored pairing; set with `flow`.
+    public private(set) var client: GatewayClient?
+    /// The stored pairing, and the counts, health and roster that hera last sent: read at launch and after each change.
+    public private(set) var pairing: Pairing?
+    public private(set) var counts: Counts?
+    public private(set) var health: Health?
+    public private(set) var roster: [Device] = []
+    /// Whether the app hears hera, as the engine last said: after each sync, each change and each tick.
+    public private(set) var connection: ConnectionState
+    /// The device's alarms that stand, those John has not acknowledged, earliest raised first.
+    public private(set) var alarms: [DeviceAlarm] = []
+    /// John's settings, kept in the store as they change.
+    public var settings: Settings {
+        didSet { try? store.setMeta(.settings, settings) }
+    }
+    /// Whether VoiceOver runs, which doubles every write's hold (§6.6).
+    public var voiceOverRunning = false
+
+    /// hera's line for the last sync it refused, `nil` once a sync succeeds (the engine's).
+    private var lastRefusalLine: String?
+    /// `{n} items could not be read`, for what the syncs skipped (the engine's).
+    private var unreadableLine: String?
+
+    @ObservationIgnored private var engine: SyncEngine?
+    /// Where the engine reports its changes, which `applying` applies one at a time and in order.
+    @ObservationIgnored private var reports: AsyncStream<SyncChange>.Continuation?
+    @ObservationIgnored private var applying: Task<Void, Never>?
+    @ObservationIgnored private var live: Task<Void, Never>?
+    @ObservationIgnored private var ticking: Task<Void, Never>?
+    @ObservationIgnored private var flushing: Task<Void, Never>?
+    @ObservationIgnored private var syncing: [UUID: Task<SyncOutcome, Never>] = [:]
+    /// One model per chat opened, kept while the pairing lasts, so that a hold of one's settles into it, and text the flow
+    /// puts back reaches it (ruling on text put back into a chat, Task 25b).
+    @ObservationIgnored private var chats: [String: ChatModel] = [:]
+    @ObservationIgnored private var presence = PresenceThrottle()
+    @ObservationIgnored private var inFront = false
+    /// Counts each coming to and leaving the front, and each revocation, so that a foreground that waited can tell that the
+    /// app has left the front since.
+    @ObservationIgnored private var visits = 0
+    /// The `Not sent` counts the stream last got.
+    @ObservationIgnored private var notSent: [StreamRun: Int] = [:]
+    /// The items a swipe answer is on its way to, and those of them whose answer John undid before it came back.
+    @ObservationIgnored private var swipes: Set<String> = []
+    @ObservationIgnored private var undoneSwipes: Set<String> = []
+
+    /// Opens the store, in memory when `platform.storeDirectory` is `nil`, and builds the models over it.
+    public init(platform: Platform) throws {
+        self.platform = platform
+        now = platform.now
+        timeZone = platform.timeZone
+        sleep = platform.sleep
+        build = platform.build
+        store = try platform.storeDirectory.map { try InboxStore.open(at: $0, protector: platform.protector) }
+            ?? InboxStore.inMemory()
+        outbox = Outbox(store: store)
+        timing = TimingLog(store: store, now: platform.now)
+        keys = KeyRing(store: platform.secrets, factory: platform.keyFactory)
+        positron = PositronTextCache()
+        stream = StreamModel(now: platform.now)
+        settings = (try? store.meta(.settings, as: Settings.self)) ?? Settings()
+        connection = .offline(lastSynced: (try? store.meta(.lastSyncAt, as: WireTime.self))?.date)
+    }
+
+    isolated deinit {
+        reports?.finish()
+        for task in [applying, live, ticking, flushing].compactMap({ $0 }) {
+            task.cancel()
+        }
+        for task in syncing.values {
+            task.cancel()
+        }
+    }
+
+    // MARK: The app's life
+
+    /// Prunes the store (§13.7), clears the stream's filter (§5.5), raises `faceid` when Face ID's enrolment differs from the
+    /// one saved at pairing (§13.3), and shows the stream from the store, or pairing when no pairing is stored.
+    public func launched() async {
+        try? store.prune(now: WireTime(date: now()))
+        stream.filter = nil
+        noteFaceIDChange()
+        if let pairing = try? store.meta(.pairing, as: Pairing.self) {
+            if engine == nil { connect(pairing) }
+        } else {
+            route = .pairing
+        }
+        refresh()
+    }
+
+    /// The app came to the front: the time log runs again and the app ticks; it prunes the store, forgets which listener
+    /// answered last, so that a read relearns the order and `isHome` can turn true (§13.1, §14.3), and syncs; then it follows
+    /// hera live, sends the outbox's due entries once hera has answered, moves expired chat messages back to their chats, and
+    /// asks for a refresh when `RefreshPolicy` says so (§9.5, §12.6, §14.3). It stops wherever the app left the front
+    /// meanwhile.
+    public func foreground() async {
+        visits += 1
+        let visit = visits
+        inFront = true
+        try? timing.resumed()
+        startTicking()
+        guard let client else { return }
+        try? store.prune(now: WireTime(date: now()))
+        await client.networkChanged()
+        let outcome = await sync()
+        guard visit == visits else { return }
+        startLive()
+        if outcome?.caughtUp == true { await flushOutbox() }
+        guard visit == visits else { return }
+        moveExpiredMessages()
+        await requestRefreshIfDue(client)
+    }
+
+    /// The app left the front: the ticks and the time log stop, the Positron text in memory goes (C1.6), the live loop, the
+    /// syncs and the flush on their way stop, as before the device locks (§13.7), and then hera hears that John left (CC-16).
+    public func background() async {
+        visits += 1
+        let visit = visits
+        inFront = false
+        ticking?.cancel()
+        ticking = nil
+        try? timing.paused()
+        await forgetPositronText()
+        guard visit == visits else { return }
+        await stopTalking()
+        guard visit == visits, let client else { return }
+        _ = try? await client.call(.presence(presence.leftForeground()))
+    }
+
+    /// The device's network path changed: the next request tries the LAN first again (§13.1), and a sync relearns the order
+    /// and, once hera answers, sends the outbox's due entries.
+    public func networkChanged() async {
+        guard let client else { return }
+        await client.networkChanged()
+        if await sync()?.caughtUp == true { await flushOutbox() }
+    }
+
+    /// Follows a link to the app (C7.1, C2.4): an item's syncs first, then shows the item whose tag it names, or the stream
+    /// when none has it; the stream's shows the stream. Without a pairing, or once the sync has met a revocation, both are
+    /// left for pairing. A pairing link is pairing's (Task 31).
+    public func open(_ url: URL) async {
+        switch DeepLink.parse(url) {
+        case .item(let tag):
+            await sync()
+            guard pairing != nil else { return }
+            if let item = try? store.item(tag: tag) {
+                route = .item(item.id)
+            } else {
+                route = .stream
+            }
+        case .stream:
+            guard pairing != nil else { return }
+            route = .stream
+        case .pair, nil:
+            break
+        }
+    }
+
+    /// A touch went down: it restarts the filter's idle clock (§5.5), holds the stream's arrivals until the screen releases
+    /// them (§5.7), and, at most once every 10 s, tells hera that John is here (CC-16).
+    public func touched() {
+        let at = now()
+        stream.touched(at: at)
+        stream.setHolding(true)
+        guard inFront, let client, let report = presence.touched(at: at) else { return }
+        Task { _ = try? await client.call(.presence(report)) }
+    }
+
+    // MARK: Items and chats
+
+    /// The item `id` whole, read with `GET /v1/items/{id}` (C3.2): a personal item's context is saved for it, and its
+    /// snapshot too when none is stored, as for a chat opened this way, so that a mark or a draft has its item (PP-9); a
+    /// Positron item's whole copy goes into the cache and nowhere else (C1.6). Returns the copy to show: the newer of the
+    /// stored snapshot, with the context saved for its `rev`, and the copy with the text (`PositronMerge`); `nil` when the
+    /// item is neither stored nor fetched. A Positron copy that comes back once the app has left the front is dropped.
+    public func whole(_ id: String) async -> Item? {
+        var fetched: Item?
+        if let client, let item = try? await client.call(.item(id: id)).item, item.id == id {
+            fetched = item
+            if !item.positron {
+                keepWhole(item)
+            } else if inFront {
+                await positron.store([item])
+            }
+        }
+        return await shown(id, fetched: fetched)
+    }
+
+    /// The model of `chat`'s screen, one per chat id, kept while the pairing lasts; `nil` without a flow.
+    public func chatModel(for chat: Item) -> ChatModel? {
+        guard let flow, let client else { return nil }
+        if let model = chats[chat.id] { return model }
+        let model = ChatModel(chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: now, timeZone: timeZone)
+        chats[chat.id] = model
+        return model
+    }
+
+    /// The stored snapshots of `ids`, in their order; an id with none is left out.
+    public func items(ids: [String]) -> [Item] {
+        ids.compactMap { try? store.item(id: $0) }
+    }
+
+    // MARK: Answers from the list and corrections (§5.6)
+
+    /// Answers `item` with `key` from a swipe, through the flow (path `swipe`), and logs the answer in the time log unless the
+    /// flow refused it. `full` marks a full swipe, which the full-swipe rule counts.
+    public func swipeAnswer(_ item: Item, key: String, full: Bool) async {
+        guard let flow else { return }
+        swipes.insert(item.id)
+        let result = await flow.answer(item, key: key, condition: nil, path: .swipe)
+        swipes.remove(item.id)
+        let undone = undoneSwipes.remove(item.id) != nil
+        if case .refused = result { return }
+        try? timing.swipeAnswered(item, key: key, full: full)
+        if undone { corrected(item.id) }
+    }
+
+    /// Undoes John's latest write through the flow, and counts it as a correction of a full-swipe answer to the item the
+    /// strip names, within 10 minutes of it: at once, or, while that answer's call is still out, once its record is written.
+    public func undo() async {
+        guard let flow else { return }
+        if let strip = flow.strip, strip.undoable {
+            if swipes.contains(strip.target) {
+                undoneSwipes.insert(strip.target)
+            } else {
+                corrected(strip.target)
+            }
+        }
+        await flow.undo()
+    }
+
+    /// Chat opened on the item `itemId`: a correction of a full-swipe answer to it within 10 minutes.
+    public func chatOpened(itemId: String) {
+        corrected(itemId)
+    }
+
+    /// `D-n undo` of the decision the item `itemId` made: a correction of a full-swipe answer to it within 10 minutes.
+    public func decisionUndone(itemId: String) {
+        corrected(itemId)
+    }
+
+    // MARK: What the screens show
+
+    /// The freshness line (§5.3, C10.2): `FreshnessLine` over the connection, hera's refusal while it is the last request's
+    /// (the connection went offline with it and nothing was heard since), the stored health and counts, and the days the
+    /// build's profile has left, `Build expired` in place of 0 once it has ended (ruling on an ended profile, Task 18); then
+    /// `{n} items could not be read` while the syncs skip anything (appendix A).
+    public var freshness: String {
+        let at = now()
+        let daysLeft = build.profileExpiresAt.map { BuildExpiry.daysLeft(expires: $0.date, now: at) }
+        let refusal: String? = connection.isLive ? nil : lastRefusalLine
+        var segments = FreshnessLine.segments(
+            connection: connection, refusal: refusal, health: health, counts: counts, buildDaysLeft: daysLeft, now: at,
+            timeZone: timeZone)
+        if daysLeft == 0, let expiry = segments.dropFirst().firstIndex(of: Lines.freshnessBuildExpires(days: 0)) {
+            segments[expiry] = Lines.buildExpired
+        }
+        if let unreadableLine { segments.append(unreadableLine) }
+        return FreshnessLine.text(segments)
+    }
+
+    /// This device's key storage and key fingerprints, `nil` when its keys cannot be read.
+    public func thisDevice() async -> DeviceSummary? {
+        guard let held = try? await Self.current(keys) else { return nil }
+        return DeviceSummary(
+            keyStorage: held.storage, sigFingerprint: Self.fingerprint(held.sig),
+            rosterFingerprint: Self.fingerprint(held.roster))
+    }
+
+    // MARK: Pairing and revocation
+
+    /// Builds the client, the sync engine and the flow of `pairing`, and applies what the engine reports from now on.
+    private func connect(_ pairing: Pairing) {
+        let client = GatewayClient(
+            transport: platform.transport(pairing), identity: PairedDevice(id: pairing.deviceId, ring: keys), journal: store,
+            now: now)
+        let (reported, reports) = AsyncStream.makeStream(of: SyncChange.self)
+        let engine = SyncEngine(
+            client: client, store: store, build: build, deviceName: pairing.name, badge: platform.badge, now: now, sleep: sleep,
+            onChange: { reports.yield($0) })
+        let flow = AnswerFlow(
+            client: client, outbox: outbox,
+            holdMs: { [weak self] in self?.holdMs ?? HoldPolicy.holdMs(seconds: Settings().holdSeconds, voiceOver: false) },
+            connection: { [weak self] in self?.connection ?? .offline(lastSynced: nil) }, now: now, timeZone: timeZone)
+        flow.putBack = { [weak self] chatId, text, line in
+            guard let chat = self?.chats[chatId] else { return false }
+            chat.takeBack(text: text, line: line)
+            return true
+        }
+        self.pairing = pairing
+        self.client = client
+        self.engine = engine
+        self.flow = flow
+        self.reports = reports
+        applying = Task { [weak self] in
+            for await change in reported {
+                await self?.apply(change)
+            }
+        }
+        watchMarks(of: flow)
+    }
+
+    /// hera revoked the device, and the engine wiped the store (§13.7): the client, the engine, the flow and the chats go, and
+    /// the app shows pairing at once; then, once every sync and the live loop have stopped, so that none signs or writes
+    /// after this, the keys go and the store is wiped again of anything a sync on its way wrote since. Nothing of the old
+    /// pairing stays in memory. It reacts once, and only to the engine's `.revoked` or a change's `revoked`.
+    private func revoked() async {
+        guard engine != nil else { return }
+        visits += 1
+        engine = nil
+        client = nil
+        flow = nil
+        pairing = nil
+        chats = [:]
+        reports?.finish()
+        reports = nil
+        applying?.cancel()
+        applying = nil
+        ticking?.cancel()
+        ticking = nil
+        counts = nil
+        health = nil
+        roster = []
+        alarms = []
+        connection = .offline(lastSynced: nil)
+        lastRefusalLine = nil
+        unreadableLine = nil
+        swipes = []
+        undoneSwipes = []
+        stream.filter = nil
+        stream.update(items: [], counts: nil, health: nil, local: LocalState())
+        route = .pairing
+        await stopTalking()
+        try? keys.discard()
+        try? store.wipe()
+        timing.discardOpenings()
+        await positron.purge()
+    }
+
+    // MARK: Syncs and changes
+
+    /// Syncs once, then brings the app into step with the store and the engine; `nil` without a pairing, and when the sync
+    /// was stopped, as when the app leaves the front, or the pairing went while it ran.
+    @discardableResult
+    private func sync() async -> SyncOutcome? {
+        guard let engine else { return nil }
+        let id = UUID()
+        let task = Task { await engine.syncNow() }
+        syncing[id] = task
+        let outcome = await task.value
+        syncing[id] = nil
+        guard !task.isCancelled, self.engine === engine else { return nil }
+        if outcome == .revoked {
+            await revoked()
+        } else {
+            await readEngine()
+            refresh()
+        }
+        return outcome
+    }
+
+    /// Applies one change the engine reported (§12.6): a revocation; else the store pruned after a resync (§13.7), the
+    /// engine's state read, the screens and every chat opened brought into step, and the outbox flushed while it holds due
+    /// entries (§9.5).
+    private func apply(_ change: SyncChange) async {
+        guard engine != nil else { return }
+        if change.revoked {
+            await revoked()
+            return
+        }
+        if change.resynced { try? store.prune(now: WireTime(date: now())) }
+        await readEngine()
+        guard engine != nil else { return }
+        refresh(holds: change.holds)
+        for (chatId, chat) in chats {
+            if let messages = try? store.messages(chatId: chatId) { chat.messagesChanged(messages) }
+        }
+        if hasDueEntries { startFlush() }
+    }
+
+    /// Reads the engine's connection, its last refusal and its unreadable count after each sync, change and tick, since a
+    /// sync the live loop makes reports no outcome (ruling on Task 15). A connection that comes back live flushes the outbox
+    /// while it holds due entries (§9.5).
+    private func readEngine() async {
+        guard let engine else { return }
+        let heard = await engine.connection
+        let refusal = await engine.lastRefusalLine
+        let unreadable = await engine.unreadableLine
+        guard self.engine === engine else { return }
+        let cameBack = !connection.isLive && heard.isLive
+        if connection != heard { connection = heard }
+        if lastRefusalLine != refusal { lastRefusalLine = refusal }
+        if unreadableLine != unreadable { unreadableLine = unreadable }
+        if cameBack, hasDueEntries { startFlush() }
+    }
+
+    /// Brings the screens into step with the store: the counts, the health, the roster and the alarms; the flow, with the
+    /// stored snapshot of every item it marks as sending, changed or not, in the stream or out of it, so that an Undo that
+    /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), and `holds`; then the stream. When the
+    /// store cannot be read, as while the device locks (§13.7; ruling on Task 11), what the screens show stays as it is.
+    private func refresh(holds: [Hold] = []) {
+        do {
+            let counts = try store.meta(.counts, as: Counts.self)
+            let health = try store.meta(.health, as: Health.self)
+            let roster = try store.meta(.roster, as: [Device].self) ?? []
+            let alarms = try store.alarms().filter { $0.acknowledgedAt == nil }
+            let marked = try flow.map { flow in try flow.sending.sorted().compactMap { try store.item(id: $0) } } ?? []
+            if self.counts != counts { self.counts = counts }
+            if self.health != health { self.health = health }
+            if self.roster != roster { self.roster = roster }
+            if self.alarms != alarms { self.alarms = alarms }
+            flow?.itemsChanged(marked)
+        } catch {
+            // The store could not be read: what the screens show stays until the next change.
+        }
+        flow?.holdsChanged(holds)
+        updateStream()
+    }
+
+    /// Shows the stream as the store and the device's marks give it now (§5): the items in the unread stream, the counts and
+    /// the health, and `sending`, `queued` (every outbox answer's item, those waiting for review among them), `Not sent` and
+    /// the items opened.
+    private func updateStream() {
+        do {
+            let items = try store.unreadItems()
+            let opened = try store.openedIds()
+            notSent = try outbox.notSentCounts(now: WireTime(date: now()))
+            let local = LocalState(sending: flow?.sending ?? [], queued: flow?.queued ?? [], notSent: notSent, opened: opened)
+            stream.update(items: items, counts: counts, health: health, local: local)
+        } catch {
+            // As in `refresh`: the stream stays as it is until the store can be read.
+        }
+    }
+
+    /// Shows the stream again each time the flow's `sending` or `queued` changes, in an update of its own as soon as it
+    /// changes (ruling on Task 20b), so that a row John just answered leaves as his own before any snapshot that settles it
+    /// arrives, and never reads as resolved elsewhere (`StreamModel.departed`).
+    private func watchMarks(of flow: AnswerFlow) {
+        withObservationTracking {
+            _ = flow.sending
+            _ = flow.queued
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.flow === flow else { return }
+                updateStream()
+                watchMarks(of: flow)
+            }
+        }
+    }
+
+    // MARK: The outbox (§9.5, §12.6)
+
+    /// Sends the outbox's due entries through the flow, one flush at a time: a call while one runs waits for that one.
+    private func flushOutbox() async {
+        if let flushing {
+            await flushing.value
+            return
+        }
+        guard let flow, hasDueEntries else { return }
+        let task = Task { await flow.flush() }
+        flushing = task
+        await task.value
+        if flushing == task { flushing = nil }
+    }
+
+    private func startFlush() {
+        Task { await flushOutbox() }
+    }
+
+    /// Whether the outbox holds an entry that goes by itself once hera answers.
+    private var hasDueEntries: Bool {
+        !((try? outbox.due(now: WireTime(date: now()))) ?? []).isEmpty
+    }
+
+    /// Moves each chat message the outbox has kept past its 600 s back into its chat with `Not sent · Send`, through the
+    /// flow's put-back: into the chat's open model, else its stored draft (ruling on text put back into a chat, Task 25b).
+    /// A message the store cannot remove stays, to be moved at the next try.
+    private func moveExpiredMessages() {
+        guard let flow, let expired = try? outbox.expiredMessages(now: WireTime(date: now())) else { return }
+        for entry in expired {
+            guard (try? outbox.remove(id: entry.id)) != nil else { continue }
+            if let text = entry.text {
+                flow.putTextBack(text, chatId: entry.target, line: Lines.notSentSend, storable: true)
+            }
+        }
+    }
+
+    // MARK: Running while in front
+
+    /// Follows hera live (C2.4), unless the loop runs already.
+    private func startLive() {
+        guard live == nil, let engine else { return }
+        live = Task { await engine.runLive() }
+    }
+
+    /// Ticks every second on the platform's sleep while the app is in front.
+    private func startTicking() {
+        guard ticking == nil else { return }
+        ticking = Task { [weak self] in
+            while let sleep = self?.sleep {
+                do {
+                    try await sleep(.seconds(1))
+                } catch {
+                    return
+                }
+                await self?.tick()
+            }
+        }
+    }
+
+    /// One tick: the strip's time and the filter's idle time (§5.5, §6.5), the engine's state, the outbox's answers that have
+    /// aged into `Not sent ({n}) · Review`, and its messages that have aged past going by themselves (§9.5).
+    private func tick() async {
+        let at = now()
+        flow?.tick(now: at)
+        stream.expireFilter(now: at)
+        await readEngine()
+        if let counts = try? outbox.notSentCounts(now: WireTime(date: at)), counts != notSent { updateStream() }
+        moveExpiredMessages()
+    }
+
+    /// Stops the live loop, the syncs and the flush on their way, and waits for each to end, so that nothing more reaches
+    /// hera or the store until the next foreground.
+    private func stopTalking() async {
+        let running = [live, flushing].compactMap { $0 }
+        let syncs = Array(syncing.values)
+        live = nil
+        running.forEach { $0.cancel() }
+        syncs.forEach { $0.cancel() }
+        for task in running {
+            await task.value
+        }
+        for task in syncs {
+            _ = await task.value
+        }
+    }
+
+    /// Drops the Positron text the app holds (C1.6, §13.13): the cache, every open chat's, and the strip when it names a
+    /// Positron item.
+    private func forgetPositronText() async {
+        if let flow, let target = flow.strip?.target, await isPositron(target), flow.strip?.target == target {
+            flow.clearStrip()
+        }
+        await positron.purge()
+        for chat in chats.values {
+            chat.forgetPositronText()
+        }
+    }
+
+    /// Whether `id` is a Positron item's or chat's, as the store or the cache knows it.
+    private func isPositron(_ id: String) async -> Bool {
+        if (try? store.item(id: id))?.positron == true { return true }
+        return await positron.item(id) != nil
+    }
+
+    /// Asks hera to build the app again when `RefreshPolicy` says so (§14.3, C3.5), and keeps the time whenever hera answered,
+    /// a refusal (`not_home`, `refresh_running`, `refresh_too_soon`, CC-23) included, so that the device asks again no sooner
+    /// than 6 hours on; with no answer it asks again at the next foreground.
+    private func requestRefreshIfDue(_ client: GatewayClient) async {
+        guard let expires = build.profileExpiresAt else { return }
+        let at = now()
+        let asked = (try? store.meta(.lastRefreshRequestAt, as: WireTime.self))?.date
+        guard RefreshPolicy.shouldRequest(expires: expires.date, now: at, isHome: await client.isHome, lastRequestedAt: asked)
+        else { return }
+        do {
+            _ = try await client.call(.refresh(RefreshBody(profileExpiresAt: expires)))
+        } catch GatewayError.refused {
+            // hera answered, and refused.
+        } catch {
+            return
+        }
+        try? store.setMeta(.lastRefreshRequestAt, WireTime(date: at))
+    }
+
+    // MARK: Helpers
+
+    /// Raises `faceid` when Face ID's enrolment differs from the one saved at pairing (§13.3). Before a pairing nothing is
+    /// saved, and there is nothing to compare.
+    private func noteFaceIDChange() {
+        guard let saved = try? store.meta(.faceIDState, as: Data.self),
+              BiometryWatch.changed(saved: saved, current: platform.biometryState())
+        else { return }
+        try? store.raise(.faceIDChanged(at: WireTime(date: now())))
+    }
+
+    /// Keeps what the store may of `item`, a personal item fetched whole: its snapshot when none is stored, and its context.
+    private func keepWhole(_ item: Item) {
+        if (try? store.item(id: item.id)) == nil { try? store.upsert(items: [item]) }
+        if let context = item.context {
+            try? store.saveContext(context, format: item.contextFormat, for: item.id, rev: item.rev)
+        }
+    }
+
+    /// The copy of `id` to show: the newer of the stored snapshot, with the context saved for its `rev`, and the copy with the
+    /// text, which is the one just fetched for a personal item and the cache's for a Positron item.
+    private func shown(_ id: String, fetched: Item?) async -> Item? {
+        let whole: Item?
+        if let fetched, !fetched.positron {
+            whole = fetched
+        } else {
+            whole = await positron.item(id)
+        }
+        guard var stored = try? store.item(id: id) else { return whole }
+        if let saved = try? store.context(for: id), saved.rev == stored.rev {
+            stored.context = saved.text
+            stored.contextFormat = saved.format
+        }
+        return PositronMerge.display(stored, cached: whole)
+    }
+
+    private func corrected(_ itemId: String) {
+        try? timing.corrected(itemId: itemId)
+    }
+
+    /// The `hold_ms` a write made now carries (§6.6).
+    private var holdMs: Int {
+        HoldPolicy.holdMs(seconds: settings.holdSeconds, voiceOver: voiceOverRunning)
+    }
+
+    /// The keys `ring` holds, read off the main actor: restoring them may wait on the Secure Enclave.
+    @concurrent
+    nonisolated private static func current(_ ring: KeyRing) async throws -> DeviceKeys {
+        try ring.current()
+    }
+
+    /// The first 16 hex of the SHA-256 of `key`'s 65-byte point.
+    nonisolated private static func fingerprint(_ key: any SigningKey) -> String {
+        String(SHA256.hash(data: key.publicKeyX963).hex.prefix(16))
+    }
+}
+
+extension InboxApp {
+    /// The store and the time log, for the package's tests.
+    var storeForTests: InboxStore { store }
+    var timingForTests: TimingLog { timing }
+}
+
+/// The device as its pairing names it, signing with the key ring's keys (C4.4): `sig` alone through `KeyRing.signingKey()`
+/// for every call but the three roster calls, which alone restore `roster` too, so that a `roster` key a change of Face ID's
+/// enrolment has made unusable stops only those (§13.3; ruling on Task 15b).
+private struct PairedDevice: DeviceIdentity {
+    let id: String
+    let ring: KeyRing
+
+    func deviceId() async -> String? {
+        id
+    }
+
+    func keys() async throws -> DeviceKeys {
+        try ring.current()
+    }
+
+    func signingKey() async throws -> any SigningKey {
+        try ring.signingKey()
+    }
+}
+
+extension SyncOutcome {
+    /// Whether the sync caught up with hera.
+    fileprivate var caughtUp: Bool {
+        switch self {
+        case .synced, .resynced: true
+        case .pending, .revoked, .refused, .offline: false
+        }
+    }
+}
+
+extension ConnectionState {
+    fileprivate var isLive: Bool {
+        if case .live = self { true } else { false }
+    }
+}

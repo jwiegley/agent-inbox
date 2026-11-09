@@ -171,6 +171,12 @@ public final class TimingLog: Sendable {
         }
     }
 
+    /// Drops every item on screen without a record, once revocation has wiped the store (§13.7), so that an item open then
+    /// writes nothing back into it when its screen closes.
+    func discardOpenings() {
+        state.withLock { $0.openings.removeAll() }
+    }
+
     /// Ends the timing of `itemId` and writes its record: what John did (`answered`, `read`, `skipped` or `left`) and, for an
     /// answer, its key and how it was given. An item that is not open leaves no record.
     public func closed(_ itemId: String, outcome: String, key: String?, path: AnswerPath?) throws {

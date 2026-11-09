@@ -49,11 +49,35 @@ public enum Fixtures {
     }
 
     /// `<name>.json` read as the wire reads it (C0.2). Traps when it does not read, so a broken fixture fails at once.
-    private static func decode<T: Decodable>(_ type: T.Type, _ name: String) -> T {
+    fileprivate static func decode<T: Decodable>(_ type: T.Type, _ name: String) -> T {
         do {
             return try WireCoding.decoder.decode(type, from: data(name))
         } catch {
             fatalError("Fixtures: \(name).json does not read as \(type): \(error)")
         }
+    }
+}
+
+extension Item {
+    /// The item as `GET /v1/items/{id}` returns a Positron item (C1.6): the text set of the fixture `<name>.json`, whose flat
+    /// form `positron-text.json` has, in place, its `title` as the asker's, `ask`, `context` and `options`, and `withheld`
+    /// `false`. Traps when the file does not read, as every fixture does.
+    public func withText(from name: String) -> Item {
+        let text = Fixtures.decode(TextSet.self, name)
+        var item = self
+        item.asker.title = text.title
+        item.ask = text.ask
+        item.context = text.context
+        item.options = text.options
+        item.withheld = false
+        return item
+    }
+
+    /// The flat text set of a fixture such as `positron-text.json`.
+    private struct TextSet: Decodable {
+        var title: String
+        var ask: String
+        var context: String?
+        var options: [ItemOption]
     }
 }

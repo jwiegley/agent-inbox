@@ -1,14 +1,128 @@
 import AgentInboxCore
+import Network
 import SwiftUI
+import UIKit
 
-/// The app's entry point. For now its one window shows the commit the build was made from (C9.4), until the composition
-/// root replaces it.
+/// The app (§3.3): one window over `InboxApp`. It launches the app's model before anything else reaches it, then tells it of
+/// each move to and from the front, each link that opens the app, each change of network path, each touch and each shake.
+/// The window is blurred whenever its scene is not active, so that the app switcher's snapshot shows nothing (§9.4).
 @main
 struct AgentInboxApp: App {
+    @State private var app: InboxApp
+    @State private var lifecycle: Lifecycle
+    @State private var touches = Touches()
+    @Environment(\.scenePhase) private var phase
+
+    init() {
+        let app: InboxApp
+        do {
+            app = try InboxApp(platform: AppPlatform.make())
+        } catch {
+            fatalError("The inbox's store did not open: \(error)")
+        }
+        #if DEBUG
+        AppPlatform.storeFixturePairing(in: app)
+        #endif
+        _app = State(initialValue: app)
+        _lifecycle = State(initialValue: Lifecycle(app: app))
+    }
+
     var body: some Scene {
         WindowGroup {
-            Text(verbatim: BuildInfo.commit(from: Bundle.main.infoDictionary))
-                .accessibilityIdentifier("build-commit")
+            RootView(app: app)
+                .environment(touches)
+                .observingTouches(touches) { app.touched() }
+                .modifier(BlurredUnlessActive())
+                .onOpenURL { lifecycle.open($0) }
         }
+        .onChange(of: phase, initial: true) { _, phase in lifecycle.phaseChanged(to: phase) }
+    }
+}
+
+/// What reaches `InboxApp` from outside the window: `launched()` first, then each move to and from the front, each link, each
+/// change of network path, each shake (Undo, §6.6), and VoiceOver turning on or off, which doubles a write's hold (§6.6).
+@MainActor
+private final class Lifecycle {
+    private let app: InboxApp
+    private var launched = false
+    /// The scene's phase and the links that came before `launched()` ended, which follow it.
+    private var phaseBeforeLaunch: ScenePhase?
+    private var linksBeforeLaunch: [URL] = []
+    /// Whether the app has been away from the front since it was last there, which a return to `.active` from `.inactive`
+    /// alone, as after Notification Center, has not.
+    private var away = true
+    private let paths = NWPathMonitor()
+    private var lastPath: NWPath?
+    private var shakes: ShakeDetector?
+    private var voiceOver: (any NSObjectProtocol)?
+
+    init(app: InboxApp) {
+        self.app = app
+        Task {
+            await app.launched()
+            launched = true
+            if let phaseBeforeLaunch { phaseChanged(to: phaseBeforeLaunch) }
+            linksBeforeLaunch.forEach(open)
+            linksBeforeLaunch = []
+        }
+        shakes = ShakeDetector { Task { await app.undo() } }
+        app.voiceOverRunning = UIAccessibility.isVoiceOverRunning
+        voiceOver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { app.voiceOverRunning = UIAccessibility.isVoiceOverRunning }
+        }
+        paths.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor in self?.pathChanged(to: path) }
+        }
+        paths.start(queue: DispatchQueue(label: "com.newartisans.agentinbox.paths"))
+    }
+
+    isolated deinit {
+        paths.cancel()
+        voiceOver.map(NotificationCenter.default.removeObserver)
+    }
+
+    /// The app came to the front from away, or left it; a pass through `.inactive` alone changes nothing.
+    func phaseChanged(to phase: ScenePhase) {
+        guard launched else {
+            phaseBeforeLaunch = phase
+            return
+        }
+        switch phase {
+        case .active:
+            guard away else { return }
+            away = false
+            Task { await app.foreground() }
+        case .background:
+            away = true
+            Task { await app.background() }
+        default:
+            break
+        }
+    }
+
+    func open(_ url: URL) {
+        guard launched else {
+            linksBeforeLaunch.append(url)
+            return
+        }
+        Task { await app.open(url) }
+    }
+
+    /// Each path after the first the monitor reports, the one it starts with.
+    private func pathChanged(to path: NWPath) {
+        defer { lastPath = path }
+        guard launched, let lastPath, lastPath != path else { return }
+        Task { await app.networkChanged() }
+    }
+}
+
+/// Blurs the window while its scene is not active, so that the app switcher's snapshot shows nothing of the inbox (§9.4).
+private struct BlurredUnlessActive: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content.blur(radius: phase == .active ? 0 : 24)
     }
 }

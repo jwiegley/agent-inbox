@@ -812,7 +812,10 @@ public final class AnswerFlow {
         show(Strip(text: text, undoable: false, tone: tone, target: target, until: until), owner: nil)
     }
 
-    private func clearStrip() {
+    /// Clears the strip. `InboxApp` calls it when the app leaves the foreground with a strip about a Positron item, whose
+    /// title goes with the rest of its text (C1.6): the write the strip named stays tracked, so its Undo, its hold's end and
+    /// its receipt still settle it.
+    func clearStrip() {
         strip = nil
         stripOwner = nil
     }

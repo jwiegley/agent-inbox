@@ -398,6 +398,14 @@ public enum Lines {
         "Build expires in \(daysText(days))"
     }
 
+    /// The freshness line's build segment once the profile has ended, in place of `Build expires in 0 days` (appendix A;
+    /// ruling on an ended profile, Task 18). `InboxApp.freshness` composes it where the expiry segment stands.
+    public static let buildExpired = "Build expired"
+
+    /// The health view's line once the profile has ended, in place of `This build expires in 0 days` (appendix A; ruling
+    /// on an ended profile, Task 18).
+    public static let buildHasExpired = "This build has expired"
+
     /// The segment for the gateway's `counts.check`.
     public static func toCheck(_ n: Int) -> String {
         "\(n) to check"
