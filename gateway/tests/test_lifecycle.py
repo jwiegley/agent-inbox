@@ -5,7 +5,7 @@ from agent_inbox.model import blank_item
 from agent_inbox.lifecycle import stream_of, close, reopen, mark_read, counts
 from agent_inbox.lifecycle import MARK_READ_RETURN_S, RUN_STATES
 from agent_inbox.store import events_after, get_item, open_items, put_item
-from agent_inbox.vocab import REASONS
+from agent_inbox.vocab import POSITRON_REASONS, REASONS
 
 TZ = "America/Los_Angeles"
 NOW = 1794090005.0
@@ -143,9 +143,11 @@ def test_the_reason_is_stamped_now_to_the_millisecond():
     assert close(item("qna:000000000001"), "answered", "answered_text", NOW + 0.123, TZ)["reason"]["at"] == \
         "2026-11-07T22:20:05.123Z"
 
+# The Positron texts are fixed, one per code (the coordinator's ruling on Task 24, the Positron lines), where removing
+# the quoted segment gave "Dropped applies" and "Default applied, 17:00Z".
 @pytest.mark.parametrize("state,code,args,personal,positron", [
-    ("defaulted", "default_applied", {"hhmm": "17:00"}, "Default applied: hold, 17:00Z", "Default applied, 17:00Z"),
-    ("resolved_elsewhere", "dropped", {}, "Dropped: hold applies", "Dropped applies"),
+    ("defaulted", "default_applied", {"hhmm": "17:00"}, "Default applied: hold, 17:00Z", "Default applied 17:00Z"),
+    ("resolved_elsewhere", "dropped", {}, "Dropped: hold applies", "Dropped 14:20"),
     ("not_applied", "not_applied", {"hhmm": "17:00", "key": "B"},
      "Default applied 17:00Z: hold; your B was not applied", "Default applied 17:00Z; your B was not applied"),
 ])
@@ -157,11 +159,10 @@ def test_a_positron_items_reason_leaves_out_its_default_and_nothing_else(state, 
     with pytest.raises(KeyError):
         close(mine, state, code, NOW, TZ, **args)  # a personal item's line still needs its default
 
-def test_every_default_c1_5_quotes_is_one_part_the_positron_rule_takes_out_whole():
+def test_every_c1_5_text_that_quotes_a_default_has_a_positron_text_that_quotes_none():
     quoting = {code for code, texts in REASONS.items() if any("{default}" in t for t in texts)}
-    assert quoting == {"default_applied", "dropped", "not_applied"}
-    for text in (t for code in quoting for t in REASONS[code]):
-        assert text.count(": {default}") == 1 and "{default}" not in text.replace(": {default}", "")
+    assert quoting == set(POSITRON_REASONS) == {"default_applied", "dropped", "not_applied"}
+    assert not any("{default}" in text for text in POSITRON_REASONS.values())
 
 def test_a_positron_items_other_texts_are_as_composed():
     theirs = item("qna:000000000001", positron=True)
@@ -193,7 +194,7 @@ def test_a_positron_items_closing_event_quotes_nothing_of_its_asker(store):
     closed = close(theirs, "defaulted", "default_applied", NOW, TZ, default="hold", hhmm="17:00")
     put_item(store, closed, NOW, b"k" * 32)
     (event,) = events_after(store, 0, 10)
-    assert (event["data"]["withheld"], event["data"]["reason"]["text"]) == (True, "Default applied, 17:00Z")
+    assert (event["data"]["withheld"], event["data"]["reason"]["text"]) == (True, "Default applied 17:00Z")
     assert "hold" not in json.dumps(event["data"])
 
 def test_close_refuses_what_c1_4_and_c1_5_do_not_list():
@@ -254,9 +255,11 @@ def test_reopen_returns_a_copy_and_changes_nothing_else():
 
 
 def test_mark_read_and_not_a_question_both_mark_read():
+    # Not a question marks the item read, and schedules no return: the report says nothing waits on John (the
+    # coordinator's ruling on Task 24, the return after Mark read).
     q, at = mark_read(item("qna:000000000001", blocking=True), NOW, TZ, noise=True)
     assert (q["state"], q["stream"], q["reason"], at) == \
-        ("marked_read", None, {"code": "noise", "text": "Noise", "at": AT}, NOW + MARK_READ_RETURN_S)
+        ("marked_read", None, {"code": "noise", "text": "Noise", "at": AT}, None)
     n, at = mark_read(item("page:" + "0" * 32, kind="notice", ts=True), NOW, TZ, noise=False)
     assert (n["state"], n["stream"], n["reason"], at) == \
         ("marked_read", None, {"code": "marked_read", "text": "Marked read", "at": AT}, None)
@@ -316,3 +319,30 @@ def test_a_blocking_question_marked_read_leaves_the_counts_until_it_returns():
     assert counts([read], set()) == counts([], set())
     assert counts([reopen(read, returned=True)], set()) == counts([q], set()) == {
         "unread": 1, "blocking": 1, "rest": 0, "badge": 1, "check": 0, "unreachable": {}}
+
+
+# The coordinator's rulings on Task 24 (applied in Task 25c): close cleans the default and the key it quotes, and Mark
+# read brings an item back once at most.
+
+def test_close_cleans_the_default_and_the_key_it_quotes():
+    # DECISIONS.md is read raw: its words reach reason.text as every served string does, escapes stripped first.
+    dflt = close(item("stq:nix-steward:nix-4"), "defaulted", "default_applied", NOW, TZ, default="\x1b[1mhold",
+                 hhmm="17:00")
+    assert dflt["reason"]["text"] == "Default applied: hold, 17:00Z"
+    late = close(item("stq:nix-steward:nix-4"), "not_applied", "not_applied", NOW, TZ, hhmm="17:00",
+                 default="hold ​ghp_" + "A1b2C3d4" * 5, key="B\x1b[0m")
+    assert late["reason"]["text"] == "Default applied 17:00Z: hold ghp_⟨masked 44⟩C3d4; your B was not applied"
+    assert close(item("qna:000000000001"), "resolved_elsewhere", "answered_in_pane", NOW, TZ, variant=1,
+                 key="2​")["reason"]["text"] == "Answered in the pane: 2"
+
+
+def test_mark_read_brings_an_item_back_once_at_most():
+    q, at = mark_read(item("qna:000000000001"), NOW, TZ, noise=False)
+    assert at == NOW + MARK_READ_RETURN_S
+    back = reopen(q, returned=True)  # Task 26 rule 8, four hours on
+    assert mark_read(back, NOW + 20000, TZ, noise=False)[1] is None  # it has come back once: never again
+    # A return already set stands, rather than being moved on by a second Mark read.
+    assert mark_read(item("qna:000000000001"), NOW + 60, TZ, noise=False, return_at=at)[1] == at
+    assert mark_read(item("qna:000000000001"), NOW, TZ, noise=True, return_at=at)[1] is None  # noise: none at all
+    chat = reopen(mark_read(prose_chat(), NOW, TZ, noise=False)[0], returned=True)
+    assert mark_read(chat, NOW + 20000, TZ, noise=False)[1] is None

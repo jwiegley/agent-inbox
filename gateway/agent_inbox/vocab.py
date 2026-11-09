@@ -151,6 +151,19 @@ REASONS: dict[str, tuple[str, ...]] = {
     "awaiting_confirmation": ("Sent; the display has not caught up",),
 }
 
+# The Positron variants of the three C1.5 texts that quote the item's default, which a Positron item's reason never
+# does (C1.5, C1.6, C11.0): fixed texts, one per code, that quote nothing of the asker (the coordinator's ruling on
+# Task 24). Beside each, its personal text in REASONS:
+#   default_applied  "Default applied: {default}, {hhmm}Z"                             (C1.5's own prose for Positron)
+#   dropped          "Dropped: {default} applies"
+#   not_applied      "Default applied {hhmm}Z: {default}; your {key} was not applied"
+# `{hhmm}` is the default's UTC time, as the personal text prints it; `{time}` the reason's own, in hera's zone.
+POSITRON_REASONS: dict[str, str] = {
+    "default_applied": "Default applied {hhmm}Z",
+    "dropped": "Dropped {time}",
+    "not_applied": "Default applied {hhmm}Z; your {key} was not applied",
+}
+
 # C11.4, keyed (delivery.state, variant). The variant is R2's `wait` for `waiting`; for `sent` the route
 # ("discussion", or "remote-unproven" for a discussion on a remote host before its supervised test, or
 # "conductor"); for `session_stopped` whether the message went out ("not-sent" or "sent"); else None.
@@ -238,27 +251,35 @@ def line(template: str, tz: str, **args: object) -> str:
     return template.format_map(shown)
 
 
+def positron_line(code: str, tz: str, **fields: object) -> str:
+    """The Positron text of C1.5's `code` (POSITRON_REASONS), filled from `fields` as `line` fills a template, in the
+    zone `tz`: the line that a Positron item's reason, a winner's line and Task 35's not_applied receipt print, so that
+    a default's text is never quoted and nothing of the line is left dangling. A code that quotes no default has no
+    Positron text, a KeyError, and so is a placeholder with no value."""
+    return line(POSITRON_REASONS[code], tz, **fields)
+
+
 def already_answered_line(winner: dict, device_names: dict[str, str], tz: str, **args: object) -> str:
     """C11.1's line for an answer that won, by `winner["by"]` (a `by` outside C1.2's list is a KeyError).
 
     `winner` has C3.1's shape. `{key}` is its `choice`, `{device}` the name `device_names` gives its `device_id`
     (else "another device") and `{hhmm}` the UTC time of its `at`, which only a steward's default prints. `{default}`
-    is `args["default"]`. Two parts are left out when they cannot be printed: `: {key}` or ` ({key})` when the choice
-    is unknown, and `: {default}` when the item is a Positron one (`args["positron"]`, C11.0) or its default is not
-    known."""
+    is `args["default"]`. `: {key}` or ` ({key})` is left out when the choice is unknown. A steward's default that
+    cannot be quoted, the item being a Positron one (`args["positron"]`, C11.0) or its default not known, prints
+    `default_applied`'s Positron text (`positron_line`) as the line, with its closing period."""
     by = winner["by"]
     template = _WINNER_LINES[by]
     choice = winner.get("choice")
     if choice is None or choice == "":
         template = template.replace(": {key}", "").replace(" ({key})", "")
     default = args.get("default")
-    if args.get("positron") or default is None:
-        template = template.replace(": {default}", "")
     values = {"key": choice, "default": default}
     if by == "app":
         values["device"] = device_names.get(winner.get("device_id")) or "another device"
     if by == "steward-default":
         values["hhmm"] = utc_hhmm(parse_ts(winner["at"]))
+        if args.get("positron") or default is None:
+            return positron_line("default_applied", tz, **values) + "."
     return line(template, tz, **values)
 
 

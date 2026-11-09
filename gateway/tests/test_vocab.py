@@ -371,3 +371,34 @@ def test_control_effects_are_filled_from_their_arguments():
         "close": "close the topic +nix-config", "drop": "drop pi from the topic and orphan its items",
         "undo": "undo decision D-3", "purpose": "change the topic's purpose", "members": "add members to the topic",
         "add": "add members to the topic", "channel": "change the steward's channel"}
+
+
+# The coordinator's ruling on Task 24 (applied in Task 25c): the Positron variants of the three C1.5 texts that quote a
+# default are fixed texts, from one helper, which the lifecycle's reasons and the winner's line use.
+
+from agent_inbox.vocab import POSITRON_REASONS, positron_line
+
+AT = "2026-11-07T22:20:05.000Z"  # 14:20 in hera's zone
+
+
+def test_the_three_positron_texts():
+    assert positron_line("default_applied", TZ, hhmm="17:00") == "Default applied 17:00Z"  # C1.5's own prose
+    assert positron_line("dropped", TZ, time=AT) == "Dropped 14:20"
+    assert positron_line("not_applied", TZ, hhmm="17:00", key="B") == "Default applied 17:00Z; your B was not applied"
+    # Nothing of the asker's: a default given is not printed, and none is needed.
+    assert positron_line("default_applied", TZ, hhmm="17:00", default="hold") == "Default applied 17:00Z"
+
+
+def test_only_a_text_that_quotes_a_default_has_a_positron_variant():
+    for code in REASONS:
+        if any("{default}" in text for text in REASONS[code]):
+            assert "{default}" not in POSITRON_REASONS[code]
+        else:
+            with pytest.raises(KeyError):
+                positron_line(code, TZ, key="B", time=AT, hhmm="17:00", secs=1, via="Watch")
+
+
+def test_a_positron_items_steward_default_wins_with_the_fixed_text():
+    winner = {"by": "steward-default", "choice": "B", "at": "2026-11-07T22:19:58.000Z"}
+    assert already_answered_line(winner, {}, TZ, default="hold", positron=True) == "Default applied 22:19Z."
+    assert already_answered_line(winner, {}, TZ, default="hold", positron=False) == "Default applied 22:19Z: hold."

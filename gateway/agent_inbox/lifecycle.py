@@ -10,7 +10,8 @@ import copy
 from collections.abc import Iterable
 
 from agent_inbox.clock import ts
-from agent_inbox.vocab import REASONS, line
+from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.vocab import POSITRON_REASONS, REASONS, line, positron_line
 
 # C1.4's states, and the three that keep an item in its run of the unread stream. `refused` stays in its run only
 # while its question is open (`stream_of`).
@@ -23,11 +24,9 @@ RUN_STATES = frozenset({"open", "uncertain", "not_applied"})
 # re-page rhythm; a notice never does.
 MARK_READ_RETURN_S = 14400
 
-# The part of a C1.5 text that quotes the item's default. A Positron item's reason never quotes its asker (C1.5, C1.6,
-# C11.0), so for one this part is left out whole and the rest of the line stands as it is: `Default applied 17:00Z:
-# hold; your B was not applied` becomes `Default applied 17:00Z; your B was not applied` (the coordinator's ruling on
-# Task 3).
-_DEFAULT_PART = ": {default}"
+# The arguments of a reason whose words may come from a session's or a steward's files (DECISIONS.md is read raw),
+# which close cleans before it copies them into the text, as every served string is (C0.4).
+_QUOTED = ("default", "key")
 
 
 def stream_of(item: dict, *, question_open: bool = True) -> str | None:
@@ -48,22 +47,26 @@ def close(item: dict, state: str, code: str, now: float, tz: str, *, variant: in
     item's hold (C1.4, §4.7); every other state takes it out of the stream.
 
     The text is the code's C1.5 text number `variant`, in the table's order (`vocab.REASONS`), filled from `args` by
-    `vocab.line`; `{time}` is `now` unless `args` gives it, and prints as `HH:MM` in the zone `tz`. `reason.code` is the
-    C1.5 code whatever the variant (C0.2). For a Positron item the part `: {default}` is left out, the only part of a
-    C1.5 text that quotes the asker, so a default given is not printed (C1.6). A state outside C1.4 is a ValueError, a
-    code outside C1.5 a KeyError, a variant that its code lacks an IndexError, and a placeholder with no value a
-    KeyError."""
+    `vocab.line`; `{time}` is `now` unless `args` gives it, and prints as `HH:MM` in the zone `tz`. The `default` and
+    the `key` it quotes are cleaned first, their escape sequences stripped and then sanitized, since a steward's
+    default comes from DECISIONS.md as written. `reason.code` is the C1.5 code whatever the variant (C0.2). For a
+    Positron item, a code whose text quotes the default (`default_applied`, `dropped`, `not_applied`) takes its fixed
+    Positron text instead (`vocab.positron_line`), so a default given is not printed (C1.6). A state outside C1.4 is a
+    ValueError, a code outside C1.5 a KeyError, a variant that its code lacks an IndexError, and a placeholder with no
+    value a KeyError."""
     if state not in _STATES:
         raise ValueError(f"not a state of C1.4: {state!r}")
     if variant < 0:  # the row refuses a variant past its end itself, but would take a negative one from its end
         raise IndexError(f"no variant {variant} of {code!r}: C1.5's texts are numbered from 0")
     template = REASONS[code][variant]
-    if item["positron"]:
-        template = template.replace(_DEFAULT_PART, "")
+    values = {"time": ts(now), **args}
+    values.update({name: sanitize(strip_ansi(values[name])) for name in _QUOTED if isinstance(values.get(name), str)})
     out = copy.deepcopy(item)
     out["state"] = state
     out["stream"] = stream_of(out)
-    out["reason"] = {"code": code, "text": line(template, tz, **{"time": ts(now), **args}), "at": ts(now)}
+    text = (positron_line(code, tz, **values) if item["positron"] and code in POSITRON_REASONS
+            else line(template, tz, **values))
+    out["reason"] = {"code": code, "text": text, "at": ts(now)}
     return out
 
 
@@ -81,12 +84,18 @@ def reopen(item: dict, *, returned: bool = False) -> dict:
     return out
 
 
-def mark_read(item: dict, now: float, tz: str, *, noise: bool) -> tuple[dict, float | None]:
+def mark_read(item: dict, now: float, tz: str, *, noise: bool,
+              return_at: float | None = None) -> tuple[dict, float | None]:
     """`item` marked read, as a copy in state `marked_read` with the reason `Marked read`, or `Noise` for Not a question
-    (`noise`, §6.10); and when it comes back to the stream: 4 hours on for a question or a prose chat, which its session
-    still waits on (§4.7), None for a notice, which never returns."""
+    (`noise`, §6.10); and when it comes back to the stream, for the caller to keep with `store.set_return_at`. A
+    question or a prose chat comes back once, 4 hours on, since its session still waits on it (§4.7); `return_at` is
+    the return the store holds for it already, which stands. None, no return, for an item that has come back once
+    already (`marks.returned`; the coordinator's ruling on Task 24), for Not a question, which says that nothing waits
+    on John, and for a notice, which never returns."""
     out = close(item, "marked_read", "noise" if noise else "marked_read", now, tz)
-    return out, None if item["kind"] == "notice" else now + MARK_READ_RETURN_S
+    if noise or item["kind"] == "notice" or item["marks"]["returned"]:
+        return out, None
+    return out, now + MARK_READ_RETURN_S if return_at is None else return_at
 
 
 def counts(items: Iterable[dict], unreachable: set[str]) -> dict:
