@@ -28,13 +28,15 @@ of a move that a request made keeps the request's signature.
   from the store and never applied by guess (C3.1, UX-16); each in a transaction of its own, so that one whose items
   cannot be read is dropped alone.
 
-A cancel or a drop returns each item the hold names to its run of the stream only while the item is still `held`, so
-that one the engine has closed meanwhile stays closed; after a restart, with the reason `not_sent_restart`. The item
-keeps its `marks.returned`, so that one that came back once after Mark read comes back no more. The answer the hold
-carries takes the receipt `cancelled`, or `dropped` with the drop's code (`resolved`, `restart`, `revoked` or
-`not_sent`) and text, on its row of `answers` and on its item, and a drop's reason is that same code and text. The op's
-`on_drop` hook, when it has one, is told of the hold in the same transaction. A write that appends an event wakes the
-event streams (`Bus.notify`).
+A cancel or a drop returns each item the hold names to its run of the stream only while the hold holds it (`_holds`):
+while the item is still `held`, so that one the engine has closed meanwhile stays closed, and held by this hold, so
+that one another write holds stays held: never by the hold of an op that holds no item (`Applier.holds_target`
+false), and never while the item holds an answer whose own hold, another, is still pending (the review of Task 34).
+After a restart it comes back with the reason `not_sent_restart`. The item keeps its `marks.returned`, so that one
+that came back once after Mark read comes back no more. The answer the hold carries takes the receipt `cancelled`, or
+`dropped` with the drop's code (`resolved`, `restart`, `revoked` or `not_sent`) and text, on its row of `answers` and
+on its item, and a drop's reason is that same code and text. The op's `on_drop` hook, when it has one, is told of the
+hold in the same transaction. A write that appends an event wakes the event streams (`Bus.notify`).
 """
 import asyncio
 import contextlib
@@ -42,7 +44,7 @@ import json
 import sqlite3
 from typing import TYPE_CHECKING
 
-from agent_inbox.appliers import HOLD_APPLIERS, apply_hold, on_drop
+from agent_inbox.appliers import HOLD_APPLIERS, apply_hold, holds_target, on_drop
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
@@ -50,7 +52,7 @@ from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.pairing import roster
-from agent_inbox.receipts import new_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
 from agent_inbox.store import append_event, get_item, head_seq, items_by_ids, put_item, txn
 from agent_inbox.vocab import RECEIPTS, GatewayError, already_answered_line
 
@@ -61,7 +63,6 @@ HOLD_MS_MOST = 10_000  # C3.1: `hold_ms` is an integer from 0 to 10,000, the 0-t
 OPS = ("answer", "reply", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest",
        "undo-decision")  # C2.3
 POLL_S = 0.25  # `run` looks for holds due this often, so a hold takes effect at most this long after its due time
-_IN_FLIGHT = ("held", "sending")  # the states of an item, and of a receipt, whose write is still on its way
 _NOT_SENT = RECEIPTS[("refused", "not_sent")]  # C11.2's and C11.5's plain "Not sent"
 _RESTARTED = RECEIPTS[("dropped", "restart")]  # "Not sent: gateway restarted"
 _UNCERTAIN = RECEIPTS[("uncertain", None)]  # "Uncertain: check the session"
@@ -309,16 +310,19 @@ class Holds:
                 self.ctx.bus.notify()
 
     def _uncertain(self, hold: dict, now: float, error: Exception) -> None:
-        """After a failed applier, at `now`: each item of `hold` still `held` or `sending` in state `uncertain`, which
-        keeps it in its run with a Check badge (C1.4), its answer's receipt `uncertain` on the item and on the answer's
-        row while that is unsettled. An item the applier settled before it failed is left as it is. The record,
-        `hold-uncertain`, names the error's class as its code, so that the answer's trail does not end at `hold-apply`
-        (§12.9; the coordinator's ruling on Task 29)."""
+        """After a failed applier, at `now`: each item of `hold` that the hold left in flight in state `uncertain`,
+        which keeps it in its run with a Check badge (C1.4), its answer's receipt `uncertain` on the item and on the
+        answer's row while that is unsettled: an item still `held` by the hold (`_holds`), and one `sending` with the
+        hold's own answer, as its applier leaves it before its first await. An item the applier settled before it failed
+        is left as it is, and so is one in flight with another write, as an answer given to a question while its More
+        waits (the review of Task 34). The record, `hold-uncertain`, names the error's class as its code, so that the
+        answer's trail does not end at `hold-apply` (§12.9; the coordinator's ruling on Task 29)."""
         receipt = new_receipt("uncertain", None, _UNCERTAIN, now)
         db = self.ctx.db
         with txn(db):
             for item in items_by_ids(db, [hold["target"], *(hold["targets"] or ())]):
-                if item["state"] in _IN_FLIGHT:
+                if ((item["state"] == "held" and self._holds(hold, item))
+                        or (item["state"] == "sending" and holds_answer(item, hold["device_id"], hold["answer_id"]))):
                     out = close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz)
                     put_item(db, with_receipt(out, hold["device_id"], hold["answer_id"], receipt), now,
                              self.ctx.tag_key)
@@ -343,16 +347,16 @@ class Holds:
 
     def _release(self, row: sqlite3.Row, receipt: dict, now: float, *, restart: bool = False) -> None:
         """After a cancel or a drop, in the caller's transaction: each item that the hold in `row` names back in its run
-        of the stream while it is still `held`, after a restart with the reason `not_sent_restart`, which `reopen`
-        leaves to its caller (the ruling S2130-11), and with its `marks.returned` as the hold found it, since a write
-        that took no effect puts back the item it held, one that came back once after Mark read included, which comes
-        back no more (the coordinator's ruling on Task 24; the review of Task 32); the hold's answer given `receipt`, on
-        its item and on its row of `answers`; and the op's `on_drop` hook told of the hold as it now is, with the
-        `answer_id` it was placed under (`appliers.on_drop`)."""
+        of the stream while the hold holds it, still `held` (`_holds`), after a restart with the reason
+        `not_sent_restart`, which `reopen` leaves to its caller (the ruling S2130-11), and with its `marks.returned` as
+        the hold found it, since a write that took no effect puts back the item it held, one that came back once after
+        Mark read included, which comes back no more (the coordinator's ruling on Task 24; the review of Task 32); the
+        hold's answer given `receipt`, on its item and on its row of `answers`; and the op's `on_drop` hook told of the
+        hold as it now is, with the `answer_id` it was placed under (`appliers.on_drop`)."""
         db = self.ctx.db
         for item in items_by_ids(db, [row["target"], *(_targets(row) or ())]):
             out = item
-            if item["state"] == "held":
+            if item["state"] == "held" and self._holds(row, item):
                 out = reopen(item, returned=item["marks"]["returned"])
                 if restart:
                     out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz)
@@ -361,6 +365,20 @@ class Holds:
                 put_item(db, out, now, self.ctx.tag_key)
         record_receipt(db, row["device_id"], row["answer_id"], receipt)
         on_drop(self.ctx, {**_hold_json(row), "answer_id": row["answer_id"]})
+
+    def _holds(self, hold: sqlite3.Row | dict, item: dict) -> bool:
+        """Whether `item`, `held`, is held by `hold`, a row of `holds` or the Hold its applier got: not when the hold's
+        op holds no item (`appliers.holds_target`), and not when the item holds an answer whose own hold, another, is
+        still pending, since that answer's hold holds it. An item takes a second write only while the first holds none
+        of it (the coordinator's ruling on Task 29: a write on a `held` item is refused), so a held item that neither
+        rule gives to another is this hold's, an answer's stale `hold_id` from a hold that ended included."""
+        if not holds_target(hold["op"]):
+            return False
+        owner = None if item["answer"] is None else item["answer"].get("hold_id")
+        if owner is None or owner == hold["hold_id"]:
+            return True
+        found = self._row(owner)
+        return found is None or found["state"] != "held"
 
     def _resolved(self, winner: dict | None, target: str) -> str:
         """The text of a drop on `target`, which resolved during its hold with `winner` (`drop_for_target`). A winner

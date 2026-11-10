@@ -135,7 +135,7 @@ from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import RunResult
 from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.sanitize import sanitize
-from agent_inbox.store import events_after, get_item, txn
+from agent_inbox.store import events_after, get_item, put_message, txn
 from tests.fakes import FIXTURES, FakeSources
 
 SID = "5e6f7a8b-1794003600"
@@ -1065,3 +1065,347 @@ def test_the_launchers_identity_is_the_copys_from_agent_decks_own_row_of_the_ses
 def test_the_launchers_identity_for_a_session_not_listed_prints_nothing(tmp_path, payload):
     out = identity_launch(tmp_path, payload)
     assert out.returncode != 0 and out.stdout == ""
+
+
+# The review of Task 34: the hold of a steward call, or of a chat message, holds no item, so its end, an undo or a drop,
+# leaves the item or chat that another write holds meanwhile as that write left it.
+
+from agent_inbox.api import writes
+from agent_inbox.model import option
+
+ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+
+
+def answerable(ctx):
+    """The test's nix-4 with the options an answer chooses from, stored, open: its display digest."""
+    item = get_item(ctx.db, STQ)
+    item.update(options=[option("A", "pin"), option("B", "follow unstable")])
+    return put_item(ctx.db, item, float(NOW), ctx.tag_key)["display_digest"]
+
+
+def answer_body(digest, **kw):
+    return {"answer_id": ANSWER_ID, "choice": "A", "condition": None, "display_digest": digest, "given_at": ts(NOW),
+            "hold_ms": 5000, "outbox": False, "path": "screen", **kw}
+
+
+async def undo(c, d, hold_id):
+    r = await signed(c, "DELETE", f"/v1/holds/{hold_id}", keyid=d + ".sig", scalar=1, created=NOW)
+    assert r.status == 200
+
+
+@pytest.mark.parametrize("op", ["more", "drop"])
+@pytest.mark.parametrize("end", ["undo", "kill_switch", "breaker"])
+def test_a_steward_calls_end_leaves_its_question_to_the_answer_that_holds_it(tmp_path, monkeypatch, op, end):
+    # More or Drop, then an answer to the same question: the call's hold ends without taking effect, by an undo or by
+    # its drop at its due time while writes are refused, and the answer's hold, still pending, is the question's.
+    ctx, d = setup(tmp_path)
+    digest = answerable(ctx)
+    carried = []
+    async def executor(c, item, answer):  # the steward's executor, Task 35's, as the answer's applier hands it on
+        carried.append((item["id"], item["state"], answer["answer_id"], answer["choice"]))
+    monkeypatch.setitem(writes._EXECUTORS, "stq", executor)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            call = {"hold_ms": 1000} if op == "more" else {"display_digest": digest, "confirmed": True, "hold_ms": 1000}
+            placed = await (await post(c, d, f"/v1/items/{STQ}/{op}", call)).json()
+            assert (await post(c, d, f"/v1/items/{STQ}/answer", answer_body(digest))).status == 202
+            if end == "undo":
+                await undo(c, d, placed["hold_id"])
+            else:
+                if end == "kill_switch":
+                    ctx.cfg.kill_switch_path.touch()
+                else:
+                    for _ in range(3):
+                        ctx.switches.note_digest_mismatch(float(NOW))
+                await ctx.holds.tick(NOW + 1)  # the call's hold falls due while writes are refused: dropped
+                if end == "kill_switch":
+                    ctx.cfg.kill_switch_path.unlink()
+                else:
+                    ctx.switches.reset_breaker(float(NOW + 1), by="terminal")
+            held = get_item(ctx.db, STQ)
+            assert (held["state"], held["stream"], held["answer"]["choice"], held["answer"]["receipt"]["state"]) == (
+                "held", None, "A", "held")
+            assert json.loads(answers_row(ctx, d, ANSWER_ID)["receipt"])["state"] == "held"
+            await ctx.holds.tick(NOW + 5)
+            return placed["hold_id"]
+    hold_id = run(go())
+    assert carried == [(STQ, "sending", ANSWER_ID, "A")] and sends(ctx) == [] and hold_id not in conductor._TYPED
+    state = ctx.db.execute("SELECT state FROM holds WHERE hold_id = ?", (hold_id,)).fetchone()["state"]
+    assert state == ("cancelled" if end == "undo" else "dropped")
+
+
+@pytest.mark.parametrize("call", ["digest", "undo-decision", "message"])
+def test_a_chat_writes_end_leaves_the_chat_to_the_done_for_now_that_holds_it(tmp_path, call):
+    # Digest, D-n undo or a message to the steward's chat, then Done for now on it: the first write's undo leaves the
+    # chat held by Done for now, which then takes effect.
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            if call == "message":
+                placed = await (await chat_message(c, d, "Status, please.", hold_ms=3000)).json()
+            elif call == "digest":
+                placed = await (await post(c, d, "/v1/stewards/nix-steward/digest", {"hold_ms": 3000})).json()
+            else:
+                placed = await (await post(c, d, "/v1/decisions/nix-steward/D-1/undo",
+                                           {"confirmed": True, "hold_ms": 3000})).json()
+            assert (await post(c, d, f"/v1/chats/{STEWARD_CHAT}/done", {"hold_ms": 5000})).status == 202
+            await undo(c, d, placed["hold_id"])
+            chat = get_item(ctx.db, STEWARD_CHAT)
+            assert (chat["state"], chat["stream"]) == ("held", None)  # Done for now's, still
+            await ctx.holds.tick(NOW + 5)
+    run(go())
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"], sends(ctx)) == ("done_for_now", None, [])
+    if call == "message":
+        assert [m["delivery"]["state"] for m in messages(ctx)] == ["cancelled"]
+
+
+# The review of Task 34: a send cut off between its `sending` row and its settle, by a restart, a crash or the task's
+# cancellation, is settled `uncertain` from its row, never sent again: at the engine's next tick while the gateway
+# runs, and by the startup's call after a restart (`settle_cut_off`).
+
+UNCERTAIN_LINE = "Held: input may have landed; check the session"
+
+
+def blocked(ctx, started, release, reply=SENT):
+    """A runner whose agent-deck send waits for `release`, `started` set once it is called; the launcher's reads are
+    answered at once. Each call is recorded as `answering` records it."""
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        if str(LAUNCHER) in argv:
+            return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
+        started.set()
+        await release.wait()
+        return reply if isinstance(reply, RunResult) else result(reply)
+    return runner
+
+
+async def cut_off(task):
+    """Cancel `task`, a tick of the holds whose send waits on agent-deck, as a shutdown would, and wait for it."""
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.parametrize("by", ["tick", "startup"])
+def test_a_message_cut_off_before_its_settle_is_settled_uncertain_and_never_sent_again(tmp_path, by):
+    ctx, d = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked(ctx, started, release)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            body = await (await chat_message(c, d, "Status, please.", hold_ms=3000)).json()
+            applying = asyncio.create_task(ctx.holds.tick(NOW + 3))
+            await started.wait()
+            assert await match_replies(ctx, NOW + 5) == 0  # in flight, its call awaited: left to its send
+            assert ([r["state"] for r in rows(ctx)], messages(ctx)[0]["delivery"]["state"]) == (["sending"], "sending")
+            await cut_off(applying)
+            assert [r["state"] for r in rows(ctx)] == ["sending"]  # nothing settled it
+            if by == "tick":
+                assert await match_replies(ctx, NOW + 10) == 0
+            else:  # a new process knows no flight: the device and the hold come from the message and its answer row
+                assert conductor._FLIGHTS.pop(rows(ctx)[0]["send_id"]).awaited is False
+                assert conductor.settle_cut_off(ctx, NOW + 10) == 1
+                assert conductor.settle_cut_off(ctx, NOW + 11) == 0  # once
+            return body["hold_id"]
+    hold_id = run(go())
+    (row,) = rows(ctx)
+    assert (row["state"], row["sent_at"]) == ("uncertain", None)
+    (john,) = messages(ctx)
+    assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["sent_at"]) == (
+        "held_uncertain", UNCERTAIN_LINE, None)
+    receipt = json.loads(answers_row(ctx, d)["receipt"])
+    assert (receipt["state"], receipt["code"], receipt["text"]) == ("held_uncertain", None, UNCERTAIN_LINE)
+    (record,) = records(ctx, "conductor-send")
+    assert {k: record[k] for k in ("send_id", "state", "code", "send_op", "message_id", "device_id", "hold_id")} == {
+        "send_id": row["send_id"], "state": "uncertain", "code": "cut_off", "send_op": "message", "message_id": MID,
+        "device_id": d, "hold_id": hold_id}
+    assert get_item(ctx.db, STEWARD_CHAT)["chat"]["turn"] == "john" and len(sends(ctx)) == 1
+
+
+@pytest.mark.parametrize("by", ["tick", "restart"])
+def test_a_steward_call_cut_off_before_its_settle_is_recorded_as_far_as_its_row_tells(tmp_path, by):
+    # While the gateway runs, the record names the call's hold and device as the send knew them; after a restart the
+    # row alone is read, and a steward call's row names neither.
+    ctx, d = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked(ctx, started, release)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = await (await post(c, d, "/v1/stewards/nix-steward/digest", {"hold_ms": 3000})).json()
+            applying = asyncio.create_task(ctx.holds.tick(NOW + 3))
+            await started.wait()
+            await cut_off(applying)
+            if by == "restart":
+                conductor._FLIGHTS.pop(rows(ctx)[0]["send_id"])
+            assert await match_replies(ctx, NOW + 10) == 0
+            return body["hold_id"]
+    hold_id = run(go())
+    assert [r["state"] for r in rows(ctx)] == ["uncertain"] and messages(ctx) == []
+    (record,) = records(ctx, "conductor-send")
+    assert (record["state"], record["code"], record["send_op"], record["target"]) == (
+        "uncertain", "cut_off", "digest", STEWARD_CHAT)
+    assert (record["hold_id"], record["device_id"]) == ((hold_id, d) if by == "tick" else (None, None))
+
+
+def test_a_send_whose_call_fails_after_its_row_is_settled_uncertain_at_the_next_tick(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        if str(LAUNCHER) in argv:
+            return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
+        raise OSError("a runner fault")
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
+            await ctx.holds.tick(NOW + 3)  # the applier fails: the hold's record says so, and the row is cut off
+            assert [r["state"] for r in rows(ctx)] == ["sending"]
+            assert await match_replies(ctx, NOW + 5) == 0
+    run(go())
+    assert [r["state"] for r in rows(ctx)] == ["uncertain"]
+    assert messages(ctx)[0]["delivery"]["state"] == "held_uncertain"
+    assert [r["code"] for r in records(ctx, "hold-uncertain")] == ["oserror"]
+
+
+def test_a_send_its_runner_has_not_given_back_past_its_timeout_is_cut_off_and_its_late_answer_changes_nothing(tmp_path):
+    ctx, d = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked(ctx, started, release)
+    limit = conductor.SEND_TIMEOUT_S + conductor.CUT_OFF_GRACE_S
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.", hold_ms=0)).status == 202
+            applying = asyncio.create_task(ctx.holds.tick(NOW))
+            await started.wait()
+            # past the timeout, the runner kills and reaps agent-deck within the grace: the send is left to it
+            assert await match_replies(ctx, NOW + conductor.SEND_TIMEOUT_S + 1) == 0
+            assert rows(ctx)[0]["state"] == "sending"
+            assert await match_replies(ctx, NOW + limit) == 0 and rows(ctx)[0]["state"] == "sending"
+            assert await match_replies(ctx, NOW + limit + 1) == 0 and rows(ctx)[0]["state"] == "uncertain"
+            release.set()  # agent-deck answers at last, `sent`: the cut-off stands
+            await applying
+    run(go())
+    (row,) = rows(ctx)
+    assert (row["state"], row["sent_at"]) == ("uncertain", None)
+    assert messages(ctx)[0]["delivery"]["state"] == "held_uncertain"
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("uncertain", "cut_off")]
+    assert run(match_replies(ctx, NOW + limit + 30)) == 0 and len(sends(ctx)) == 1
+
+
+def test_a_send_settled_in_flight_leaves_nothing_to_cut_off(tmp_path):
+    ctx, d = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked(ctx, started, release)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.", hold_ms=0)).status == 202
+            applying = asyncio.create_task(ctx.holds.tick(NOW))
+            await started.wait()
+            release.set()
+            await applying
+    run(go())
+    assert [r["state"] for r in rows(ctx)] == ["sent"] and conductor.settle_cut_off(ctx, NOW + 3600) == 0
+    assert messages(ctx)[0]["delivery"]["state"] == "sent"
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("sent", None)]
+
+
+def test_a_send_cut_off_before_its_baseline_is_not_sent_since_agent_deck_was_never_called(tmp_path):
+    # The send's row is written before anything is awaited, so a cut-off while it takes the identity is settled too.
+    ctx, d = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        if argv[-1] == "identity":
+            started.set()
+            await release.wait()
+        return result({"identity": IDENTITY, "transcript": PENDING}.get(argv[-1], SENT))
+    ctx.run = runner
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
+            applying = asyncio.create_task(ctx.holds.tick(NOW + 3))
+            await started.wait()
+            assert [(r["state"], r["baseline"]) for r in rows(ctx)] == [("sending", None)]
+            assert await match_replies(ctx, NOW + 600) == 0 and rows(ctx)[0]["state"] == "sending"  # still awaited
+            await cut_off(applying)
+            assert await match_replies(ctx, NOW + 601) == 0
+    run(go())
+    (row,) = rows(ctx)
+    assert (row["state"], row["baseline"], row["sent_at"]) == ("refused", None, None) and sends(ctx) == []
+    (john,) = messages(ctx)
+    assert (john["delivery"]["state"], john["delivery"]["line"]) == ("refused", "Not sent")
+    receipt = json.loads(answers_row(ctx, d)["receipt"])
+    assert (receipt["state"], receipt["code"]) == ("refused", "not_sent")
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "cut_off")]
+
+
+def test_the_time_limit_counts_from_agent_decks_call_so_a_send_waiting_for_its_session_is_left_to_it(tmp_path):
+    ctx, _ = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked(ctx, started, release)
+    limit = conductor.SEND_TIMEOUT_S + conductor.CUT_OFF_GRACE_S
+    async def go():
+        first = asyncio.create_task(send(ctx, steward_session(ctx), "first", chat_id=STEWARD_CHAT, op="digest"))
+        await started.wait()
+        second = asyncio.create_task(send(ctx, steward_session(ctx), "second", chat_id=STEWARD_CHAT, op="digest"))
+        await asyncio.sleep(0.05)
+        assert [(r["state"], r["baseline"] is None) for r in rows(ctx)] == [("sending", False), ("sending", True)]
+        assert conductor.settle_cut_off(ctx, NOW + limit + 1) == 1  # the first, called that long ago
+        assert [r["state"] for r in rows(ctx)] == ["uncertain", "sending"]
+        release.set()
+        return await asyncio.gather(first, second)
+    first, second = run(go())
+    assert (first["state"], second["state"]) == ("uncertain", "sent")
+    assert [s[1] for s in sends(ctx)] == ["first", "second"]
+
+
+def test_a_send_whose_row_was_settled_while_it_waited_for_its_session_is_never_made(tmp_path):
+    ctx, _ = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked(ctx, started, release)
+    async def go():
+        first = asyncio.create_task(send(ctx, steward_session(ctx), "first", chat_id=STEWARD_CHAT, op="digest"))
+        await started.wait()
+        second = asyncio.create_task(send(ctx, steward_session(ctx), "second", chat_id=STEWARD_CHAT, op="digest"))
+        await asyncio.sleep(0.05)
+        with txn(ctx.db):  # as another settle would leave it while the second send waits for the session's lock
+            ctx.db.execute("UPDATE conductor_sends SET state = 'refused' WHERE rowid = 2")
+        release.set()
+        return await asyncio.gather(first, second)
+    first, second = run(go())
+    assert (first["state"], second["state"]) == ("sent", "refused")
+    assert [s[1] for s in sends(ctx)] == ["first"] and records(ctx, "conductor-send")[-1]["send_op"] == "digest"
+    assert len(records(ctx, "conductor-send")) == 1  # the second's settle was the other settle's, not its own
+
+
+def test_a_message_settled_elsewhere_while_its_send_was_in_flight_keeps_what_it_was_given(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked(ctx, started, release)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.", hold_ms=0)).status == 202
+            applying = asyncio.create_task(ctx.holds.tick(NOW))
+            await started.wait()
+            (john,) = messages(ctx)
+            source = ctx.db.execute("SELECT source_key FROM messages WHERE message_id = ?", (MID,)).fetchone()[0]
+            elsewhere = {**john["delivery"], "state": "session_stopped",
+                         "line": "Session stopped 14:40; sent; no reply"}
+            with txn(ctx.db):
+                put_message(ctx.db, {**john, "delivery": elsewhere}, float(NOW), source, False)
+            release.set()
+            await applying
+            return elsewhere
+    elsewhere = run(go())
+    assert rows(ctx)[0]["state"] == "sent" and messages(ctx)[0]["delivery"] == elsewhere
+    assert json.loads(answers_row(ctx, d)["receipt"])["state"] == "sending"  # as the applier left it
+    logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [e["message"] for e in logged if e["event"] == "conductor.settled_elsewhere"] == [MID]

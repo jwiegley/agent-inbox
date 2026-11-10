@@ -530,7 +530,9 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
                        steward=steward, decision=decision)
 
 
-HOLD_APPLIERS["message"] = Applier(_apply_message, on_drop=_message_dropped)
+# A message's hold holds the message, and Digest and D-n undo change no item: none of them holds the chat out of the
+# stream, so that an undo or a drop of one leaves the chat to a Done for now that holds it meanwhile.
+HOLD_APPLIERS["message"] = Applier(_apply_message, on_drop=_message_dropped, holds_target=False)
 HOLD_APPLIERS["done"] = Applier(_apply_done)
-HOLD_APPLIERS["digest"] = Applier(apply_typed, on_drop=forget_typed)
-HOLD_APPLIERS["undo-decision"] = Applier(apply_typed, on_drop=forget_typed)
+HOLD_APPLIERS["digest"] = Applier(apply_typed, on_drop=forget_typed, holds_target=False)
+HOLD_APPLIERS["undo-decision"] = Applier(apply_typed, on_drop=forget_typed, holds_target=False)

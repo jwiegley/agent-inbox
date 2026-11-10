@@ -47,7 +47,9 @@ More and Drop on a steward question (`POST /v1/items/{item_id}/more`, `POST /v1/
 the steward's own escapes, by the conductor route (C1.2's `via: conductor`): held writes that type `<q-id> more` and
 `<q-id> drop` into the steward's conductor session once their holds fall due (`executors.conductor`), each a typed
 operation (§13.9) on the `conductor` path, and each changing no item: More answers nothing, so it takes any steward
-question, its steward ready or not, and a Drop is the steward's to apply, as DECISIONS.md then says. Drop binds what
+question, its steward ready or not, and a Drop is the steward's to apply, as DECISIONS.md then says. Their holds hold
+no item (`Applier.holds_target`), so that an answer given to the question while one waits, which holds it, is left
+holding it when the call's hold ends without taking effect, and is sent (the review of Task 34). Drop binds what
 John read, its display digest, and needs his confirmation, and only a steward that has read S2 and S3 takes it. A
 steward call to a question that another write holds, or that is decided, is `already_answered`, as an answer would be
 (the coordinator's ruling on Task 29), and one to a steward whose conductor session the catalog does not name is
@@ -963,6 +965,8 @@ def _json(doc: dict) -> str:
 HOLD_APPLIERS["answer"] = Applier(_apply_answer)
 HOLD_APPLIERS["read"] = Applier(_apply_read, on_drop=_forget_read)
 HOLD_APPLIERS["read-batch"] = Applier(_apply_read_batch, on_drop=_forget_read, drop_when_resolved=False)
-HOLD_APPLIERS["unread"] = Applier(_apply_unread)
-HOLD_APPLIERS["more"] = Applier(apply_typed, on_drop=forget_typed)
-HOLD_APPLIERS["drop"] = Applier(apply_typed, on_drop=forget_typed)
+# An unread leaves its item marked read while held, and More and Drop change no item: none of their holds holds an item
+# out of the stream, so that an undo or a drop of one leaves an item that an answer holds meanwhile to that answer.
+HOLD_APPLIERS["unread"] = Applier(_apply_unread, holds_target=False)
+HOLD_APPLIERS["more"] = Applier(apply_typed, on_drop=forget_typed, holds_target=False)
+HOLD_APPLIERS["drop"] = Applier(apply_typed, on_drop=forget_typed, holds_target=False)

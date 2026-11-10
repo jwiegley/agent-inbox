@@ -849,3 +849,63 @@ def test_a_hold_whose_applier_passes_over_what_left_it_is_not_dropped_when_its_t
     assert ctx.holds.drop_for_target(other, None, T0 + 1) == []
     assert holds_of(ctx) == {batch["hold_id"]: "held", single["hold_id"]: "dropped"}
     assert Applier(recording([])).drop_when_resolved is True  # every other op's hold is dropped with its target
+
+# The review of Task 34: a hold's end, or its applier's failure, returns only the items that the hold itself holds.
+
+def test_the_ops_whose_holds_hold_no_item_say_so():
+    # More, Drop, Digest and D-n undo change no item, a message's hold holds the message, and an unread leaves its item
+    # marked read; the others hold an open item out of the stream while they wait.
+    assert [op for op in sorted(HOLD_APPLIERS) if not HOLD_APPLIERS[op].holds_target] == [
+        "digest", "drop", "message", "more", "undo-decision", "unread"]
+    assert [op for op in sorted(HOLD_APPLIERS) if HOLD_APPLIERS[op].holds_target] == [
+        "answer", "done", "read", "read-batch"]
+    assert Applier(recording([])).holds_target is True
+
+@pytest.mark.parametrize("op", ["unread", "read"])
+@pytest.mark.parametrize("end", ["cancel", "drop"])
+def test_a_holds_end_leaves_an_item_that_an_answer_given_meanwhile_holds(tmp_path, monkeypatch, op, end):
+    # An unread, or Not a question, of an item marked read holds nothing of it; an answer from the history then holds
+    # it, and the first hold's end, an undo or its drop at its due time while writes are refused, leaves it held.
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    first = ctx.holds.place(DEVICE, op, ITEM, 1000, T0)
+    answer = answer_held(ctx, hold_ms=3000)
+    if end == "cancel":
+        ctx.holds.cancel(first["hold_id"], DEVICE, T0 + 0.5)
+    else:
+        ctx.cfg.kill_switch_path.touch()
+        run(ctx.holds.tick(T0 + 1))
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["hold_id"], receipt_of(ctx)["state"]) == ("held", answer["hold_id"], "held")
+    assert holds_of(ctx) == {first["hold_id"]: "cancelled" if end == "cancel" else "dropped", answer["hold_id"]: "held"}
+
+def test_an_answers_stale_hold_id_does_not_keep_its_item_from_the_hold_that_holds_it(tmp_path):
+    # An answer undone leaves its item open with the answer and its hold's id; a Mark read then holds the item, and its
+    # undo brings the item back, since the answer's hold no longer holds anything.
+    ctx = make_ctx(tmp_path)
+    answer = answer_held(ctx)
+    ctx.holds.cancel(answer["hold_id"], DEVICE, T0 + 1)
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["hold_id"]) == ("open", answer["hold_id"])
+    put_item(ctx.db, {**item, "state": "held", "stream": None}, T0 + 2, ctx.tag_key)  # as a Mark read holds it
+    read = ctx.holds.place(DEVICE, "read", ITEM, 3000, T0 + 2)
+    ctx.holds.cancel(read["hold_id"], DEVICE, T0 + 3)
+    assert (get_item(ctx.db, ITEM)["state"], get_item(ctx.db, ITEM)["stream"]) == ("open", "rest")
+
+@pytest.mark.parametrize("state", ["held", "sending"])
+def test_a_failed_applier_of_a_hold_that_holds_no_item_leaves_another_answers_item(tmp_path, monkeypatch, state):
+    # More falls due, and its applier fails, while an answer given after it holds the question, or is being sent.
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    async def failing(c, hold):
+        raise ConnectionError("lost")
+    monkeypatch.setitem(HOLD_APPLIERS, "more", Applier(failing, holds_target=False))
+    more = ctx.holds.place(DEVICE, "more", ITEM, 0, T0)
+    answer_held(ctx, hold_ms=3000)
+    if state == "sending":
+        item = get_item(ctx.db, ITEM)
+        put_item(ctx.db, {**item, "state": "sending", "answer": {**item["answer"], "hold_id": None}}, T0, ctx.tag_key)
+    run(ctx.holds.tick(T0))
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["answer"]["receipt"]["state"], receipt_of(ctx)["state"]) == (state, "held", "held")
+    assert [record["hold_id"] for record in records(ctx, "hold-uncertain")] == [more["hold_id"]]

@@ -4,14 +4,18 @@ writes register them, each task its own ops (Tasks 31 to 35), so that the hold m
 part of the web layer (the coordinator's ruling on Task 29).
 
 `HOLD_APPLIERS` gives an op its `Applier`: `apply`, a coroutine function that takes the context and the hold as the
-hold manager applies it, C2.3's Hold with the `answer_id` it was placed under; and `on_drop`, None or a function that
-the hold manager calls with the context and the hold, in its new state, whenever the hold ends without taking effect,
+hold manager applies it, C2.3's Hold with the `answer_id` it was placed under; `on_drop`, None or a function that the
+hold manager calls with the context and the hold, in its new state, whenever the hold ends without taking effect,
 cancelled, dropped on outside evidence or dropped at a restart, within the transaction that ends it, so that what the
-op left waiting on the hold is settled with it (Task 34's message, whose delivery is `in_hold`); and
+op left waiting on the hold is settled with it (Task 34's message, whose delivery is `in_hold`);
 `drop_when_resolved`, true unless the op's applier passes over each item of its hold that left it, as a batch of
 notices read does: `Holds.drop_for_target` then leaves its hold when its target resolves on outside evidence, so that
-one item's end drops nothing of the others' (the review of Task 32). An op that no entry names can take no effect: its
-hold is dropped Not sent when it falls due (`Holds.tick`).
+one item's end drops nothing of the others' (the review of Task 32); and `holds_target`, true unless the op's hold
+never holds the items it names out of the stream, `held`, while it waits: More, Drop, Digest and D-n undo, which change
+no item, a chat message, whose hold holds the message and not its chat, and an unread, which leaves its item marked
+read. A cancel, a drop or a failed applier of such a hold then leaves every item it names as it finds it, since an item
+`held` meanwhile is another write's, as an answer given to a question while its More waits is (the review of Task 34).
+An op that no entry names can take no effect: its hold is dropped Not sent when it falls due (`Holds.tick`).
 """
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -26,6 +30,7 @@ class Applier:
     apply: Callable[[Context, dict], Awaitable[None]]  # the op's effect, awaited by the hold manager
     on_drop: Callable[[Context, dict], None] | None = None  # told of a hold that ended without taking effect
     drop_when_resolved: bool = True  # false: its target resolving leaves its hold, whose applier checks each item
+    holds_target: bool = True  # false: its hold holds no item out of the stream, and its end returns none to it
 
 
 HOLD_APPLIERS: dict[str, Applier] = {}
@@ -34,6 +39,14 @@ HOLD_APPLIERS: dict[str, Applier] = {}
 def apply_hold(ctx: Context, hold: dict) -> Awaitable[None]:
     """`hold`'s effect, from its op's applier, for the hold manager to await. An op with no applier is a KeyError."""
     return HOLD_APPLIERS[hold["op"]].apply(ctx, hold)
+
+
+def holds_target(op: str) -> bool:
+    """Whether a hold of `op` may hold the items it names out of the stream while it waits (`Applier.holds_target`):
+    an op that no entry names is taken to, as every op was before the flag, since its hold is dropped when it falls due
+    and what it held must come back."""
+    applier = HOLD_APPLIERS.get(op)
+    return applier is None or applier.holds_target
 
 
 def on_drop(ctx: Context, hold: dict) -> None:
