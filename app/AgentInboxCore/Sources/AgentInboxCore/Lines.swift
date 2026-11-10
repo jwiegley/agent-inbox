@@ -140,6 +140,8 @@ public enum Lines {
     public static let notSent = "Not sent"
     public static let send = "Send"
     public static let discard = "Discard"
+    /// Starts the choice of notices to mark read together (§8.3); `done` ends it.
+    public static let select = "Select"
 
     // MARK: The end of a pass (§5.7, C11.7; appendix A)
 
@@ -590,6 +592,20 @@ public enum Lines {
     /// C11.6's effect for that control, `Confirm: undo decision D-3.` `decision` is the steward's `D-n`.
     public static func confirmUndoDecision(_ decision: String) -> String {
         confirmControl("undo decision \(decision)")
+    }
+
+    // The words of the history screen's controls (§5.4), which appendix A does not list since they are no lines. Chat is
+    // `RowAction`'s name, as on the row's menu, and Cancel is the item screen's.
+
+    /// The history's filter to the items John answered himself, the untimed alternative to the undo strip (§5.4).
+    public static let recentlyAnswered = "Recently Answered"
+    /// Puts an item the history lists back in the unread stream (§5.4).
+    public static let markUnread = "Mark unread"
+
+    /// The history's button for `D-n undo` of a steward's decision (§5.4): `Undo D-3`. It goes once John has confirmed it
+    /// (`confirmUndoDecision(_:)`). `decision` is the steward's `D-n`.
+    public static func undoDecision(_ decision: String) -> String {
+        "Undo \(decision)"
     }
 
     // MARK: The history's footer (§5.4, C10.1)

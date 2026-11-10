@@ -358,6 +358,45 @@ import AgentInboxFixtures
         #expect(NoticeActions.next == "Next")
     }
 
+    // MARK: The screens' words
+
+    /// The words of the stream's Select and of the history's controls, which the views show through `Lines` (§5.4, §8.3).
+    @Test func theHistoryAndBatchScreensOwnWordsReadAsWritten() {
+        #expect(Lines.select == "Select")
+        #expect(Lines.recentlyAnswered == "Recently Answered")
+        #expect(Lines.markUnread == "Mark unread")
+        #expect(Lines.undoDecision("D-3") == "Undo D-3")
+        // The confirmation that comes before it is `History`'s.
+        #expect(History.undoConfirmation("D-3") == "Confirm: undo decision D-3.")
+    }
+
+    /// `history-actions`, the fixture the history's UI tests run on: the answered poll of `stream-basic`, a steward's question
+    /// answered with its decision `D-3`, a notice marked read, and a notice reported as noise the day before. Each offers what
+    /// the history gives its state, so that a UI test can reach every action, and the day's line counts those of today.
+    @Test func theHistoryActionsFixtureHasAnItemForEachActionTheHistoryOffers() throws {
+        let items = try ["answered", "history-decision", "history-read", "history-noise"].map {
+            try WireCoding.decoder.decode(Item.self, from: Fixtures.data($0))
+        }
+        #expect(items.map(\.id) == [
+            "qna:e1e2e3e4e5e6", "stq:nix-steward:nix-3", "page:8899aabbccddeeff0011223344556677",
+            "page:ccddeeff00112233445566778899aabb",
+        ])
+        #expect(items.map(History.actions(for:)) == [
+            [.chat], [.chat, .undoDecision(steward: "nix-steward", decision: "D-3")], [.markUnread], [.markUnread],
+        ])
+        let days = History.days(items, now: now, timeZone: tz)
+        #expect(days.map(\.title) == ["Today", "Yesterday"] && ids(days).map(\.count) == [3, 1])
+        #expect(
+            days.flatMap(\.items).map { $0.reason?.text }
+                == ["Answered 2 · 9 s", "Answered A · D-3", "Marked read", "Noise"])
+        #expect(History.recentlyAnswered(items).map(\.id) == ["qna:e1e2e3e4e5e6", "stq:nix-steward:nix-3"])
+        #expect(todayLine(items) == "Today: 3 handled · 2 answered · 0 elsewhere · 1 read")
+        // None of the four is in the stream.
+        #expect(items.allSatisfy { $0.stream == nil })
+        // C5.1: a debug build stops at an item whose `display_digest` is not the digest it computes.
+        #expect(items.allSatisfy { DisplayDigest.compute(for: $0) == $0.displayDigest })
+    }
+
     // MARK: The types, and the store
 
     @Test func theTypesAreValuesTheAppCanBuild() {
