@@ -331,6 +331,25 @@ import AgentInboxFixtures
         #expect(records.count == 1 && records.first?.activeMs == 6_000 && records.first?.maxScrollPercent == 40)
     }
 
+    /// The pager's calls when John opens the pane over an item, comes back and answers it (review 1 of Task 36): the pane
+    /// stops the item's clock and leaves it open, its screen showing again runs the clock on, and the answer is one record,
+    /// timed on the item's own screen, with no `left` before it.
+    @Test func aLookAtThePaneBeforeAnAnswerLeavesOneRecord() throws {
+        let log = try makeLog()
+        let item = poll()
+        try log.opened(item)
+        clock.advance(4)
+        try log.leftScreen(item.id)
+        clock.advance(30)
+        try log.opened(item)
+        clock.advance(2)
+        try log.leftScreen(item.id)
+        try log.closed(item.id, outcome: .answered, key: "1", path: .screen, after: .held(holdId: "h-8"))
+        let records = try log.records(since: epoch)
+        #expect(records.map(\.outcome) == ["answered"] && records.map(\.activeMs) == [6_000])
+        #expect(try log.todayAnswerDurationsMs(now: clock.now, timeZone: zone) == [6_000])
+    }
+
     /// Leaving the screen of an item that is not open, or closing one after a result, writes nothing and does not fail.
     @Test func leavingTheScreenOfAnItemNotOpenChangesNothing() throws {
         let log = try makeLog()

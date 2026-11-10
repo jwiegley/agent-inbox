@@ -29,8 +29,9 @@ import UIKit
 /// Each item it draws is loaded whole through `InboxApp.whole`, again after its `rev` changes, since only that fetch brings
 /// the context and a Positron item's text, and the copies stay in memory only. When the app leaves the front they go, with
 /// every Positron text the pager holds, and they load again when it comes back (C1.6, §13.13). The time log closes each item
-/// with what John did (§6.12): an answer or a Mark read once the flow has given its outcome, its clock stopped at the tap.
-/// Views call `Lines` members and compose no text (C11.0).
+/// with what John did (§6.12): an answer or a Mark read once the flow has given its outcome, its clock stopped at the tap. A
+/// screen opened over the pager, the pane or a chat, keeps the item shown open, its clock stopped until its screen shows
+/// again; going back to the list closes it as `left`. Views call `Lines` members and compose no text (C11.0).
 struct ItemPagerView: View {
     let app: InboxApp
     /// The item the pager opened on, which a link to it shows again (C7.1).
@@ -78,7 +79,7 @@ struct ItemPagerView: View {
             .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
             .onChange(of: app.routeRequests) { followLink() }
-            .onDisappear { close(pager.current, .left) }
+            .onDisappear(perform: disappeared)
     }
 
     /// The screens drawn, or the line the pass ends on, under the strip. `line` is the line shown for 2 s, which goes in the
@@ -410,6 +411,17 @@ struct ItemPagerView: View {
         case .on(let id):
             go(to: id, forward: true, byJohn: false)
         }
+    }
+
+    /// The pager is no longer shown (§6.12). Under a screen opened from it, which lies over it on `path`, the pane or a chat,
+    /// the item shown stays open with its clock stopped (`TimingLog.leftScreen`), and the clock runs on from where it stopped
+    /// when the item's screen shows again, so that a look at the pane before an answer leaves one record, the answer's
+    /// (review 1 of Task 36). Otherwise the pager has gone, back to the list, elsewhere by a link, or with the whole stack for
+    /// pairing, which leaves `path` ending on the pager, and the item is closed as `left`.
+    private func disappeared() {
+        guard path.contains(.item(first)), path.last != .item(first) else { return close(pager.current, .left) }
+        guard let current = pager.current else { return }
+        try? app.timing.leftScreen(current)
     }
 
     /// Ends the timing of `id` with what John did (§6.12): `skipped`, or `left` for an item he moved away from otherwise.

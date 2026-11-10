@@ -114,8 +114,9 @@ public struct TimingRecord: Codable, Equatable, Sendable {
 /// `Retention` prunes after 30 days. An item still open when the app is terminated leaves no record. The time counts only
 /// while the app is in front: `paused` and `resumed` bracket the background. An item whose screen John leaves with a write
 /// still on its way stops its clock there (`leftScreen`), and its record waits for the flow's outcome
-/// (`closed(_:outcome:key:path:after:)`). Every call may be made from any thread: each one that times reads the clock under
-/// the log's lock, so that calls apply in the order of their times (ruling on Task 27's clock, Task 30b).
+/// (`closed(_:outcome:key:path:after:)`); one under a screen opened over it, its pane or a chat, stops its clock the same
+/// way until its screen shows again (`opened`). Every call may be made from any thread: each one that times reads the clock
+/// under the log's lock, so that calls apply in the order of their times (ruling on Task 27's clock, Task 30b).
 ///
 /// `opened`, `leftScreen`, `scrolled`, `paused` and `resumed` touch only what is in memory and throw nothing; they are declared
 /// `throws` like the other calls, so that the app's code reads the same on all of them.
@@ -143,8 +144,9 @@ public final class TimingLog: Sendable {
         /// When the interval now running began, `nil` while the app is out of front, and while John is off the item's screen.
         var runningSince: Date?
         var maxScrollPercent = 0
-        /// Whether John has left the item's screen with a write whose outcome is not yet known (`leftScreen(_:)`): its clock
-        /// stays stopped, through a pause and a resume, until the item is closed or opened again.
+        /// Whether John has left the item's screen with the item still open (`leftScreen(_:)`), with a write whose outcome is
+        /// not yet known or under a screen opened over it: its clock stays stopped, through a pause and a resume, until the
+        /// item is closed or opened again.
         var offScreen = false
 
         /// An opening of `item` at `date`, running unless `running` is `false`.
@@ -218,10 +220,11 @@ public final class TimingLog: Sendable {
         }
     }
 
-    /// Stops the clock of `itemId`, whose screen John has left with a write whose outcome the flow has yet to give, as when he
-    /// answers on the item screen and the next item comes in at once (§6.5): the time it was on screen stays as it is,
-    /// through a pause and a resume, until `closed(_:outcome:key:path:after:)` writes its record once the flow has answered
-    /// (review 1 of Task 33). An item that is not open is passed over.
+    /// Stops the clock of `itemId`, whose screen John has left with the item still open: with a write whose outcome the flow
+    /// has yet to give, as when he answers on the item screen and the next item comes in at once (§6.5), or under a screen
+    /// opened over it, such as its pane (review 1 of Task 36). The time it was on screen stays as it is, through a pause and
+    /// a resume, until the item is opened again, when its clock runs on, or closed, as `closed(_:outcome:key:path:after:)`
+    /// does once the flow has answered (review 1 of Task 33). An item that is not open is passed over.
     public func leftScreen(_ itemId: String) throws {
         state.withLock { state in
             guard state.openings[itemId] != nil else { return }

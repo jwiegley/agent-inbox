@@ -78,6 +78,25 @@ final class SideUITests: XCTestCase {
         XCTAssertTrue(paneText.waitForExistence(timeout: 5) && app.buttons["Copy"].exists)
     }
 
+    /// The pane opened over an item, then closed, leaves the pager on that item, which takes its answer, and Back then leaves
+    /// the pager for the stream: the pager keeps the item open under the pane, and closes the item it shows only once it has
+    /// gone (review 1 of Task 36). The time log's records cannot be read from here, and the fixtures' clock stands still;
+    /// `aLookAtThePaneBeforeAnAnswerLeavesOneRecord` holds the calls the pager makes.
+    func testThePaneOverAnItemGoesBackToItForItsAnswer() {
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        app.buttons["pane-button"].tap()
+        XCTAssertTrue(paneText.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["1 of 11"].exists)
+        app.buttons["option-1"].tap()
+        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 5))
+    }
+
     /// The pane forgets its text when the app goes to the background, which ends its reads, and reads again when the app comes
     /// back (C1.6, §13.13; ruling on Task 28's pane, Task 30b): the text is there again once the app is in front.
     func testThePaneReadsAgainWhenTheAppComesBack() {
