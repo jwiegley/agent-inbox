@@ -364,6 +364,9 @@ def test_an_app_answer_that_the_audit_accepted_is_signed_and_every_other_app_row
                                               (refused, "refused", {}, "bbbbbbbbbbbb")):
         append_audit(ctx.db, audit_body("answer", T0, device_id=device, answer_id=answer_id,
                                         target="qna:" + row_id, path="screen", verdict=verdict, **extra), T0)
+    # amended for F6 of the whole-branch review: the gateway applied the accepted answer's hold, as R1's call needs
+    append_audit(ctx.db, audit_body("hold-apply", T0, device_id=device, hold_id=UUID, hold_op="answer",
+                                    target="qna:aaaaaaaaaaaa", targets=None, answer_id=accepted), T0)
     rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=reply)) for row_id, reply in (
         ("aaaaaaaaaaaa", f"app:{device}:screen:{accepted}"), ("bbbbbbbbbbbb", f"app:{device}:swipe:{refused}"),
         ("cccccccccccc", f"app:ha:watch:{UUID}"), ("dddddddddddd", "app:not-c8-2"),
@@ -818,7 +821,9 @@ def unsigned(ctx):
 def test_an_app_reply_is_signed_only_by_an_answer_accepted_for_its_rows_item_and_not_undone_since(tmp_path):
     ctx = make_ctx(tmp_path)
     device = enrol(ctx)
+    # Amended for F6 of the whole-branch review: each answer that signs was applied after its accepted record.
     answered(ctx, device, COPIED, "qna:aaaaaaaaaaaa")
+    applied(ctx, device, COPIED, "qna:aaaaaaaaaaaa")
     answered(ctx, device, CANCELLED, "qna:bbbbbbbbbbbb")
     hold_ended(ctx, "hold-cancel", device, CANCELLED, "qna:bbbbbbbbbbbb", verdict="accepted", replayed=False)
     answered(ctx, device, CANCELLED, "qna:bbbbbbbbbbbb")  # its replay after the undo signs nothing again
@@ -828,6 +833,7 @@ def test_an_app_reply_is_signed_only_by_an_answer_accepted_for_its_rows_item_and
                                                    "router_id": "dddddddddddd"})
     put_item(ctx.db, {**form, "native": {**form["native"], "router_id": "eeeeeeeeeeee"}}, T0, ctx.tag_key)
     answered(ctx, device, STEP, "qna:dddddddddddd")  # the form's answer, typed at its current step's row
+    applied(ctx, device, STEP, "qna:dddddddddddd", "router-call")
     rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=f"app:{device}:screen:{answer_id}"))
             for row_id, answer_id in (("aaaaaaaaaaaa", COPIED), ("ffffffffffff", COPIED), ("bbbbbbbbbbbb", CANCELLED),
                                       ("cccccccccccc", DROPPED), ("eeeeeeeeeeee", STEP))]
@@ -987,3 +993,45 @@ def test_the_reports_days_are_one_to_3650_and_any_other_is_a_usage_error(tmp_pat
         assert exit_.value.code == 2 and "Traceback" not in err
         assert [line for line in err.splitlines() if "error:" in line] == [
             f"agent-inbox report: error: argument --days: must be 1 to 3650, not {days}"]
+
+
+# F6 of the whole-branch review (standing.md's F7 at health.py:720; the coordinator's ruling, with the verifier's
+# amended fix): an `app:` reply is signed only when, after the first accepted `answer` record of its device and id, the
+# gateway applied that answer, a `hold-apply` or `calling` record of it following, and no `hold-cancel` or `hold-drop`
+# came after that record. No call of R1 comes before the apply, so a reply seen while its answer is still held is one
+# that no call of the gateway's wrote: it is unsigned at once, and no premature signature is kept.
+
+def applied(ctx, device, answer_id, target, op="hold-apply"):
+    """The record of the answer's hold applied, `hold-apply` as `Holds._record` writes it, or its call of R1 begun,
+    `router-call` with the status `calling` as the router executor writes it."""
+    fields = ({"hold_id": UUID, "hold_op": "answer", "targets": None} if op == "hold-apply"
+              else {"question_id": target.removeprefix("qna:"), "status": "calling", "reason": None})
+    append_audit(ctx.db, audit_body(op, T0, device_id=device, answer_id=answer_id, target=target, **fields), T0)
+
+
+def test_a_forged_reply_naming_an_answer_still_held_is_unsigned_at_once_and_its_undo_raises_no_second(tmp_path):
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)
+    answered(ctx, device, COPIED, "qna:aaaaaaaaaaaa")  # John's answer, its hold still pending: nothing applied yet
+    rows = [RouterRow(**router_row(id="aaaaaaaaaaaa", status="recorded", reply=f"app:{device}:screen:{COPIED}"))]
+    h = Health(ctx)
+    check(h, T0, router_rows=rows)
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]
+    hold_ended(ctx, "hold-cancel", device, COPIED, "qna:aaaaaaaaaaaa", verdict="accepted", replayed=False)  # his Undo
+    check(h, T0 + 5, router_rows=rows)
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]  # one notice of the one forgery
+
+
+@pytest.mark.parametrize("op", ["hold-apply", "router-call"])
+def test_an_answer_the_gateway_applied_signs_its_reply_and_one_applied_then_dropped_signs_none(tmp_path, op):
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)
+    answered(ctx, device, COPIED, "qna:aaaaaaaaaaaa")
+    applied(ctx, device, COPIED, "qna:aaaaaaaaaaaa", op)  # the apply, or the call of R1 that follows it
+    answered(ctx, device, DROPPED, "qna:bbbbbbbbbbbb")
+    applied(ctx, device, DROPPED, "qna:bbbbbbbbbbbb")
+    hold_ended(ctx, "hold-drop", device, DROPPED, "qna:bbbbbbbbbbbb", code="not_sent")  # its applier sent nothing
+    rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=f"app:{device}:screen:{answer_id}"))
+            for row_id, answer_id in (("aaaaaaaaaaaa", COPIED), ("bbbbbbbbbbbb", DROPPED))]
+    check(Health(ctx), T0, router_rows=rows)
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]  # the dropped one's alone

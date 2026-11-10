@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from agent_inbox.audit import approvals
+from agent_inbox.audit import CALLING, approvals
 from agent_inbox.builds import last_refreshes
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.gitrepo import GitFailed, resolve_commit
@@ -77,6 +77,9 @@ DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its 
 RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on, each day before it settled
 CHECKED_KEY = "unsigned_checked"  # meta: the router rows' `app:` replies checked, as `[row, reply]` pairs
 _UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's hold untaken (`_signed`)
+# The records of an answer that the gateway applied (`_signed`): its hold's `hold-apply`, and its call of R1 begun,
+# `router-call` with the status `calling`, which only an applied hold's applier makes.
+_APPLIED_OPS = ("hold-apply", "router-call")
 _NOT_READ = "unreadable"  # C10.1's state of a source that no snapshot has read yet
 _GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose commit the snapshot names
 
@@ -693,10 +696,14 @@ def _signed(db: sqlite3.Connection, keys: list[tuple[str, str]], now: float) -> 
     of the app's signs (the coordinator's ruling on Task 36, in 40c): an `answer` record of that device and id whose
     verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the form's item that showed the row as
     its current step over the router rows' window (`_qna_ids`), so that a reply copied onto another row is signed by
-    nothing; and which the audit does not show undone since. The audit names an undone answer by the record that ended
-    its hold untaken, whose `device_id` and `answer_id` are the answer's (`_UNDONE_OPS`): `hold-cancel`, John's Undo
-    (C3.3), and `hold-drop`, the gateway's Not sent, after which R1 was never called for it. Once undone an answer
-    stays so, a replay's record after the undo included, since a replay places no hold again."""
+    nothing; that the gateway applied after the first such record, a `hold-apply` or `calling` record of the answer
+    following it (`_APPLIED_OPS`), since R1 is called for an answer only once its hold is applied, so that a reply
+    seen while the answer is still held is one that no call of the gateway's wrote, and is unsigned at once, no
+    premature signature kept (the whole-branch review's F6); and which the audit does not show undone after that first
+    record. The audit names an undone answer by the record that ended its hold untaken, whose `device_id` and
+    `answer_id` are the answer's (`_UNDONE_OPS`): `hold-cancel`, John's Undo (C3.3), and `hold-drop`, the gateway's
+    Not sent, after which R1 was never called for it, an applied hold's included. Once undone an answer stays so, a
+    replay's record after the undo included, since a replay places no hold again."""
     answers = {key: (who["device_id"], who["answer_id"]) for key in keys
                if (who := winner_of(key[1]))["by"] == "app"}
     if not answers:
@@ -712,12 +719,19 @@ def _signed(db: sqlite3.Connection, keys: list[tuple[str, str]], now: float) -> 
         "SELECT device_id, answer_id, MAX(seq) AS seq FROM audit WHERE op IN (SELECT value FROM json_each(?)) "
         "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
         (json.dumps(_UNDONE_OPS), ids))}
+    applied: dict[tuple[str, str], int] = {}
+    for row in db.execute("SELECT seq, op, device_id, answer_id, json_extract(body, '$.status') AS status FROM audit "
+                          "WHERE op IN (SELECT value FROM json_each(?)) "
+                          "AND answer_id IN (SELECT value FROM json_each(?))", (json.dumps(_APPLIED_OPS), ids)):
+        if row["op"] == "hold-apply" or row["status"] == CALLING:
+            answer = (row["device_id"], row["answer_id"])
+            applied[answer] = max(row["seq"], applied.get(answer, 0))
     steps = _qna_ids(db, now - ROUTER_WINDOW_S)
     signed = set()
     for key, answer in answers.items():
         targets = {"qna:" + key[0], steps.get(key[0])}
         records = [seq for seq, target in accepted.get(answer, ()) if target in targets]
-        if records and undone.get(answer, 0) < min(records):
+        if records and undone.get(answer, 0) < min(records) < applied.get(answer, 0):
             signed.add(key)
     return signed
 
