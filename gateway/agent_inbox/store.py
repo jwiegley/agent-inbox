@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,10 +21,10 @@ from agent_inbox.canonical import sha256_hex
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 4. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 5. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -34,7 +35,11 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # other column holds, the reason of a Mark read or the decision of a D-n undo, and its `prior_state`, the state and
 # the reason each of its items had when the hold took it, which an undo or a restart gives back; and each conductor
 # send its `hold_id` and `device_id`, so that the record of a send cut off names its hold after a restart too (the
-# coordinator's rulings on Tasks 32, 33 and 34): the four columns that version 4 adds to version 3.
+# coordinator's rulings on Tasks 32, 33 and 34): the four columns that version 4 adds to version 3. Version 5 gives each
+# device its `judged_build`, the build a sync last judged, null after pairing, so that the build a device paired with is
+# judged at its first sync; each conductor send its own stamp, `created_at`, by which prune ages a send whose hold is
+# gone; and the audit an index on its op, which the health's and the checks' reads of one kind of record take (the
+# coordinator's rulings on Tasks 36 and 37, in 40c): the two columns and the index that version 5 adds to version 4.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -59,7 +64,7 @@ CREATE INDEX holds_target ON holds (target);
 CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
   key_storage TEXT NOT NULL, state TEXT NOT NULL, awaiting TEXT NOT NULL, sig_key BLOB NOT NULL,
   roster_key BLOB NOT NULL, comparison_code TEXT, created_at REAL NOT NULL, paired_at REAL,
-  revoked_at REAL, approved_by TEXT, build TEXT);
+  revoked_at REAL, approved_by TEXT, build TEXT, judged_build TEXT);
 CREATE TABLE enrolled_keys (key_sha256 TEXT PRIMARY KEY, device_id TEXT NOT NULL);
 CREATE TABLE pair_codes (code_sha256 TEXT PRIMARY KEY, expires_at REAL NOT NULL, rekey TEXT, used_at REAL,
   device_id TEXT, comparison_code TEXT, roster_key BLOB);
@@ -70,11 +75,12 @@ CREATE TABLE checks (name TEXT PRIMARY KEY, episode INTEGER NOT NULL, open INTEG
 CREATE TABLE noise (item_id TEXT NOT NULL, dedupe_key TEXT, location TEXT, device_id TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE conductor_sends (send_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, chat_id TEXT NOT NULL,
   message_id TEXT, item_id TEXT, op TEXT NOT NULL, prompt TEXT NOT NULL, baseline TEXT,
-  sent_at REAL, state TEXT NOT NULL, reply_message_id TEXT, hold_id TEXT, device_id TEXT);
+  sent_at REAL, state TEXT NOT NULL, reply_message_id TEXT, hold_id TEXT, device_id TEXT, created_at REAL);
 CREATE TABLE refresh_requests (request_id TEXT PRIMARY KEY, device_id TEXT NOT NULL,
   requested_at REAL NOT NULL, state TEXT NOT NULL);
 CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL, device_id TEXT,
   answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE INDEX audit_op ON audit (op);
 """
 
 # What version 2 adds to a version 1 store: the rekey's two columns of `pair_codes`, as SCHEMA declares them. Task 10d
@@ -88,6 +94,10 @@ _ADDED_IN_3 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CRE
 # them, last in their tables.
 _ADDED_IN_4 = (("holds", "note", "TEXT"), ("holds", "prior_state", "TEXT"), ("conductor_sends", "hold_id", "TEXT"),
                ("conductor_sends", "device_id", "TEXT"))
+# What version 5 adds to a version 4 store: the devices' column and the sends' one, as SCHEMA declares them, last in
+# their tables, and the audit's index (`_migrate_from_4`).
+_ADDED_IN_5 = (("devices", "judged_build", "TEXT"), ("conductor_sends", "created_at", "REAL"))
+_INDEXED_IN_5 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX audit_op" in statement)
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -168,9 +178,9 @@ def open_store(path: Path) -> sqlite3.Connection:
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions. A new store
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
-    version 2 store to version 3 (`_migrate_from_2`) and a version 3 store to version 4 (`_migrate_from_3`), one step
-    after another, in the transaction that reads its version; a store of any other version is refused with a
-    RuntimeError."""
+    version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`) and a version
+    4 store to version 5 (`_migrate_from_4`), one step after another, in the transaction that reads its version; a
+    store of any other version is refused with a RuntimeError."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.parent.chmod(0o700)
@@ -194,6 +204,8 @@ def open_store(path: Path) -> sqlite3.Connection:
                 _migrate_from_2(db)
             if meta_get(db, "schema_version") == "3":
                 _migrate_from_3(db)
+            if meta_get(db, "schema_version") == "4":
+                _migrate_from_4(db, time.time())
     version = meta_get(db, "schema_version")
     if version != SCHEMA_VERSION:
         db.close()
@@ -238,6 +250,20 @@ def _migrate_from_3(db: sqlite3.Connection) -> None:
     null: no note, no prior state, and no hold or device named."""
     _add_columns(db, _ADDED_IN_4)
     meta_set(db, "schema_version", "4")
+
+
+def _migrate_from_4(db: sqlite3.Connection, now: float) -> None:
+    """Bring a version 4 store to version 5, inside the caller's transaction: add each column of `_ADDED_IN_5` that its
+    table lacks (`_add_columns`) and make the audit's index, as SCHEMA declares them, then record version 5. A device
+    keeps its row, its `judged_build` null, so that its next sync judges the build it reports; and each send takes its
+    own stamp, `created_at`: its `sent_at`, else its hold's `created_at`, else `now`, the migration's time, so that
+    prune can age it once its hold is gone (the coordinator's ruling on Task 36, in 40c)."""
+    _add_columns(db, _ADDED_IN_5)
+    for statement in _INDEXED_IN_5:
+        db.execute(statement)
+    db.execute("UPDATE conductor_sends SET created_at = COALESCE(sent_at, (SELECT created_at FROM holds "
+               "WHERE holds.hold_id = conductor_sends.hold_id), ?) WHERE created_at IS NULL", (now,))
+    meta_set(db, "schema_version", "5")
 
 
 def _kind_in_version_2(item: dict) -> str | None:

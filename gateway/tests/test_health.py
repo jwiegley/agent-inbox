@@ -946,3 +946,28 @@ def test_a_steward_q_line_page_the_app_holds_and_discord_never_confirmed_counts_
     check(h, T0 + 60, state=StateView(1, PASS, confirmed, {}), state_changed=True)
     assert h.snapshot(T0 + 60)["reconciliation"] == {
         "date": "2026-11-07", "discord_pages": 1, "app_items": 1, "missing": 0, "app_only": 1, "missed_menus": 0}
+
+
+# Task 40c, the snapshot's cost (the coordinator's ruling on Task 36): what the snapshot reads of the store at every
+# sync and every stream round reads an index, the audit's by its op, or is served from the engine's last tick: the
+# executors' writes, the messages' scan among them, and the hosts' rows of the stream.
+
+def test_the_snapshot_serves_the_executors_and_the_hosts_rows_from_the_last_tick(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    ctx.catalog.set_hosts({"clio": HostState(False, T0 - 60, None)})
+    h = Health(ctx)
+    stored(ctx, "qna:" + "a" * 12, state="sending")
+    first = h.snapshot(T0)  # before any tick, read for itself
+    assert (first["executors"]["router"], first["hosts"][0]["open_items"]) == (1, 0)
+    check(h, T0)
+    stored(ctx, "qna:" + "b" * 12, state="sending")
+    stored(ctx, "qna:" + "c" * 12, host="clio")
+    message = {**blank_message(CHAT, None, "john", ts(T0)), "text": "Go on.", "delivery": {"state": "sending"}}
+    put_message(ctx.db, message, T0, "turn:go-on", False)
+    between = h.snapshot(T0 + 1)
+    assert between["executors"] == {"router": 1, "discussion": 0, "conductor": 0}  # the last tick's
+    assert between["hosts"][0]["open_items"] == 0
+    check(h, T0 + 5)
+    after = h.snapshot(T0 + 5)
+    assert after["executors"] == {"router": 2, "discussion": 1, "conductor": 0}
+    assert after["hosts"][0]["open_items"] == 1

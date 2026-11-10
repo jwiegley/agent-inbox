@@ -521,8 +521,8 @@ def fail_at_commit(db):
 RECORD_FAILURES = {  # how the record fails, with the store open beside the command, and the line's account of it
     "append": (lambda store, monkeypatch: monkeypatch.setattr(cli, "append_audit", no_audit), "disk I/O error"),
     "commit": (lambda store, monkeypatch: fail_at_commit(store), "FOREIGN KEY constraint failed"),
-    "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),  # version 4 since Task 35c's rulings
-                "the store has schema version 0; this gateway reads version 4"),
+    "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),  # version 5 since Task 40c's rulings
+                "the store has schema version 0; this gateway reads version 5"),
 }
 
 

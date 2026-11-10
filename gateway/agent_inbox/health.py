@@ -428,11 +428,14 @@ class Health:
         self._confirmed: set[str] = set()  # the devices whose `pair-confirm` record has been found
         self._unnamed: set[str] = set()  # the hosts logged as `health.host_unnamed`, once each
         self._reconciliation: dict | None = None  # C10.1's `reconciliation`, as it last ran
+        self._counts: dict[str, tuple[int, int]] | None = None  # each host's rows of the stream at the last tick
+        self._executors: dict | None = None  # C10.1's `executors` at the last tick
 
     async def evaluate(self, snapshot: Snapshot, now: float) -> None:
         """Run every check over `snapshot`, read at `now`, each in a guard of its own, so that one that fails is logged
-        as `health.check_failed` and keeps no other from its turn. The first run reads the gateway's commit, off the
-        event loop, and records in `meta` when the reconciliation's receipts begin (`RECONCILE_FROM`)."""
+        as `health.check_failed` and keeps no other from its turn, after the reads that the snapshot serves until the
+        next tick (`_read_for_snapshot`). The first run reads the gateway's commit, off the event loop, and records in
+        `meta` when the reconciliation's receipts begin (`RECONCILE_FROM`)."""
         if not self._commit_read:
             self._commit, self._commit_read = await asyncio.to_thread(gateway_commit), True
         if meta_get(self.ctx.db, RECONCILE_FROM) is None:
@@ -441,7 +444,8 @@ class Health:
         self._state, self._hosts = snapshot.state, dict(snapshot.hosts)
         self._sources = {"router_store": snapshot.router_source, "discussion_store": snapshot.discussion_source,
                          "state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
-        for name, check in (("scanner-silent", self._scanner_silent), ("host", self._unreachable_hosts),
+        for name, check in (("snapshot", self._read_for_snapshot), ("scanner-silent", self._scanner_silent),
+                            ("host", self._unreachable_hosts),
                             ("router", self._router_copy), ("breaker", self._breaker), ("reconcile", self._reconcile),
                             ("answer-unsigned", self._unsigned_answers), ("roster-unseen", self._unseen_devices)):
             try:
@@ -468,16 +472,21 @@ class Health:
         """C10.1's health snapshot at `now`, every key present: the scanner and the sources as the last check read them,
         `unreadable` before any; each host's state, the catalog's as it stands, and its rows of the stream; the write
         switches; the router copy as its guard reports it (`CopyGuard.status`); the notifier, off in slice 1; the
-        executors' writes in hand; each active device's build; and the latest reconciliation, null before the first."""
+        executors' writes in hand; each active device's build; and the latest reconciliation, null before the first.
+        It is read for every sync and every round of each stream, so what it reads of the store is index-backed, the
+        builds' approvals by the audit's index on its op, or served from the engine's last tick: the hosts' rows and
+        the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and
+        read here only before the first (the coordinator's ruling on Task 36, in 40c)."""
         db, switches = self.ctx.db, self.ctx.switches
         catalog = self.ctx.catalog
         read = self._sources or {}
         kill, breaker = switches.kill_switch_on(), switches.breaker()
+        counts = _open_by_host(db) if self._counts is None else self._counts
         return {
             "at": ts(now),
             "gateway": {"env": self.ctx.cfg.env, "commit": self._commit, "started_at": ts(self._started)},
             "scanner": _scanner(self._state, now),
-            "hosts": _hosts(self._hosts if catalog is None else catalog.hosts(), _open_by_host(db)),
+            "hosts": _hosts(self._hosts if catalog is None else catalog.hosts(), counts),
             "sources": {"router_store": read.get("router_store", _NOT_READ),
                         "discussion_store": read.get("discussion_store", _NOT_READ),
                         "state_json": read.get("state_json", _NOT_READ),
@@ -487,10 +496,15 @@ class Health:
                        "paused": switches.paused()},
             "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
             "notifier": dict(NOTIFIER_OFF),
-            "executors": _executors(db),
+            "executors": _executors(db) if self._executors is None else dict(self._executors),
             "builds": _builds(db, self.ctx.cfg.env),
             "reconciliation": self._reconciliation,
         }
+
+    def _read_for_snapshot(self, snap: Snapshot, now: float) -> None:
+        """The reads of the store that the snapshot serves until the next tick (`snapshot`): each host's rows of the
+        stream, which the host check reads too, and the executors' writes in hand."""
+        self._counts, self._executors = _open_by_host(self.ctx.db), _executors(self.ctx.db)
 
     def _scanner_silent(self, snap: Snapshot, now: float) -> None:
         """`scanner-silent` while the scanner's last pass completed 300 s or more ago, or, with no pass known, while the
@@ -507,8 +521,9 @@ class Health:
         while the host stays unreachable, and cleared once a listing of it is got again or its rows of the stream reach
         0 (the coordinator's ruling on Task 36, in 40c). A host the snapshot does not name says nothing, since a
         catalog that has not listed it since a restart knows nothing of it, and a host whose check would make no id of
-        C0.5 has no notice, and is logged once a process."""
-        counts, raised = _open_by_host(self.ctx.db), self.notices.open_checks()
+        C0.5 has no notice, and is logged once a process. The rows are those the tick read for the snapshot."""
+        counts = _open_by_host(self.ctx.db) if self._counts is None else self._counts
+        raised = self.notices.open_checks()
         for host, state in snap.hosts.items():
             check = f"host-{host}"
             n = counts.get(host, (0, 0))[0]
