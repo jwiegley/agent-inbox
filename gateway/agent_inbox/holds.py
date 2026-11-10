@@ -512,6 +512,23 @@ class Holds:
         return row is None or row["state"] != "active"
 
 
+def restate_held(db: sqlite3.Connection, item_id: str, had: dict) -> bool:
+    """In the caller's transaction: the newest hold still pending that holds the item `item_id`, by an op that holds
+    the items it names (`appliers.holds_target`), its target or among a batch's targets, told that the item had `had`,
+    its state and reason, when the hold took it (`prior_state`), so that an undo, a drop or a restart gives the item
+    `had` back (`Holds._release`); and whether such a hold was found. A notice whose condition clears while a Mark read
+    holds it is given back so, cleared (`health.Notices.clear`; the coordinator's ruling on Task 36, in 40c)."""
+    for row in db.execute("SELECT hold_id, op, prior_state FROM holds WHERE state = 'held' AND (target = ? OR EXISTS "
+                          "(SELECT 1 FROM json_each(holds.targets) WHERE value = ?)) ORDER BY rowid DESC",
+                          (item_id, item_id)).fetchall():
+        if holds_target(row["op"]):
+            prior = {} if row["prior_state"] is None else json.loads(row["prior_state"])
+            db.execute("UPDATE holds SET prior_state = ? WHERE hold_id = ?",
+                       (json.dumps({**prior, item_id: had}, ensure_ascii=False), row["hold_id"]))
+            return True
+    return False
+
+
 def _hold_json(row: sqlite3.Row) -> dict:
     """A row of `holds` as C2.3's Hold, every key in C2.3's order."""
     return {"hold_id": row["hold_id"], "device_id": row["device_id"], "op": row["op"], "target": row["target"],

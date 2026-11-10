@@ -886,3 +886,63 @@ def test_the_ended_days_settlement_and_the_days_advance_commit_together(tmp_path
     check(h, MIDNIGHT + 10, state=view)
     assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
     assert h.snapshot(MIDNIGHT + 10)["reconciliation"]["date"] == "2026-11-08"  # today's, once it could be made
+
+
+# Task 40c, the notices: a host's notice clears once its rows leave the stream; a host that makes no id is logged once
+# a process; a notice cleared under a pending Mark read is given back cleared by an Undo; and the steward Q-line pages
+# that the app holds as `stq:` items count in the day's `app_only` (§12.10).
+
+def test_a_hosts_notice_clears_once_its_rows_leave_the_stream_though_it_stays_unreachable(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    row = stored(ctx, "qna:" + "c" * 12, host="clio")
+    down = {"clio": HostState(False, T0, None)}
+    check(h, T0 + 900, hosts=down)
+    assert notices(ctx) == {"pipe:host-clio:1": "clio unreachable 15 min with 1 open items"}
+    put_item(ctx.db, close(row, "answered", "answered_on_discord", T0 + 905, TZ), T0 + 905, ctx.tag_key)
+    check(h, T0 + 910, hosts=down)
+    assert notices(ctx) == {} and get_item(ctx.db, "pipe:host-clio:1")["state"] == "cleared"
+    stored(ctx, "qna:" + "d" * 12, host="clio")
+    check(h, T0 + 915, hosts=down)  # rows again, long unreachable: a new episode
+    assert notices(ctx) == {"pipe:host-clio:2": "clio unreachable 15 min with 1 open items"}
+
+
+def test_a_host_whose_check_makes_no_id_is_logged_once_a_process(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    stored(ctx, "qna:" + "c" * 12, host="Clio.lan")
+    h = Health(ctx)
+    for now in (T0 + 900, T0 + 905, T0 + 910):
+        check(h, now, hosts={"Clio.lan": HostState(False, T0, None)})
+    assert [e["event"] for e in events(caplog)] == ["health.host_unnamed"]
+
+
+def test_a_notice_cleared_under_a_pending_mark_read_is_cleared_and_an_undo_leaves_it_so(tmp_path):
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)
+    n = Notices(ctx)
+    item = n.open("breaker", T0, cause="digest")
+    hold = ctx.holds.place(device, "read", item["id"], 3000, T0, note="read",
+                           prior_state={item["id"]: {"state": item["state"], "reason": item["reason"]}})
+    put_item(ctx.db, {**item, "state": "held", "reason": None, "stream": None}, T0, ctx.tag_key)  # as Mark read holds it
+    n.clear("breaker", T0 + 60)
+    cleared = get_item(ctx.db, item["id"])
+    assert (cleared["state"], cleared["stream"], cleared["reason"]["text"]) == ("cleared", None, "Running again 14:21")
+    (prior,) = ctx.db.execute("SELECT prior_state FROM holds WHERE hold_id = ?", (hold["hold_id"],)).fetchone()
+    assert json.loads(prior) == {item["id"]: {"state": "cleared", "reason": cleared["reason"]}}
+    ctx.holds.cancel(hold["hold_id"], device, T0 + 61)  # John's Undo
+    assert (get_item(ctx.db, item["id"])["state"], notices(ctx)) == ("cleared", {})
+
+
+def test_a_steward_q_line_page_the_app_holds_and_discord_never_confirmed_counts_in_app_only(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0)
+    native = {**blank_item("stq:x", "poll", "steward")["native"], "steward": "nix-steward", "q_id": "nix-4"}
+    question = stored(ctx, "stq:nix-steward:nix-4", source="steward", since=T0 + 10,
+                      native={**native, "dedupe_key": "k" * 64})
+    put_item(ctx.db, {**question, "native": {**question["native"], "dedupe_key": "m" * 64}}, T0 + 20, ctx.tag_key)
+    confirmed = {"k" * 64: receipt("k" * 64, kind="question", sent_at=T0 + 15)}  # Discord confirmed the first page
+    check(h, T0 + 60, state=StateView(1, PASS, confirmed, {}), state_changed=True)
+    assert h.snapshot(T0 + 60)["reconciliation"] == {
+        "date": "2026-11-07", "discord_pages": 1, "app_items": 1, "missing": 0, "app_only": 1, "missed_menus": 0}

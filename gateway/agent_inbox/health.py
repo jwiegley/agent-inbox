@@ -47,6 +47,7 @@ from agent_inbox.audit import approvals
 from agent_inbox.builds import last_refreshes
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.gitrepo import GitFailed, resolve_commit
+from agent_inbox.holds import restate_held
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.limits import PAUSE_CAUSE
@@ -167,17 +168,23 @@ class Notices:
     def clear(self, check: str, now: float) -> None:
         """End `check`'s open episode at `now`: its notice, while it is still in the stream, closed `cleared` with
         C1.5's `Running again {time}` (`lifecycle.close`, variant 1), and its episode marked ended either way, so that
-        the next time the condition arises it is a new one. A notice John marked read keeps its reason. Nothing is
-        written while no episode is open."""
+        the next time the condition arises it is a new one. A notice that a pending Mark read holds is closed
+        `cleared` too, and the hold told that it had that state and reason (`holds.restate_held`), so that an Undo, a
+        drop or a restart gives it back cleared, and its Mark read, finding it no longer held, leaves it so (the
+        coordinator's ruling on Task 36, in 40c). A notice John marked read keeps its reason. Nothing is written while
+        no episode is open."""
         row = self._row(check)
         if row is None or not row["open"]:
             return
-        with txn(self.ctx.db):
-            self.ctx.db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
-            item = get_item(self.ctx.db, _item_id(check, row["episode"]))
-            if item is not None and item["stream"] is not None:
-                put_item(self.ctx.db, close(item, "cleared", "cleared", now, self.ctx.cfg.tz, variant=1), now,
-                         self.ctx.tag_key)
+        db = self.ctx.db
+        with txn(db):
+            db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
+            item = get_item(db, _item_id(check, row["episode"]))
+            if item is not None and (item["stream"] is not None or item["state"] == "held"):
+                out = close(item, "cleared", "cleared", now, self.ctx.cfg.tz, variant=1)
+                if item["stream"] is not None or restate_held(db, item["id"], {"state": out["state"],
+                                                                               "reason": out["reason"]}):
+                    put_item(db, out, now, self.ctx.tag_key)
         self.ctx.bus.notify()
 
     def open_checks(self) -> set[str]:
@@ -293,6 +300,15 @@ def _held_pages(db: sqlite3.Connection, since: float) -> dict[str, str]:
     return held
 
 
+def _held_first_in(db: sqlite3.Connection, start: float, end: float) -> set[str]:
+    """The keys of the pages that a steward's question holds whose first showing falls between `start` and `end`: each
+    key that an `stq:` item's events show, by the first event that showed it, so that a question's page counts on the
+    day the app first held it, and a newer page of the question on the day it took the place of the last."""
+    rows = db.execute("SELECT json_extract(data, '$.native.dedupe_key') AS key, MIN(at) AS first FROM events "
+                      "WHERE type = 'item' AND target >= 'stq:' AND target < 'stq;' GROUP BY key")
+    return {row["key"] for row in rows if row["key"] and ts(start) <= row["first"] < ts(end)}
+
+
 def _since_in(db: sqlite3.Connection, prefix: str, start: float, end: float, what: str) -> list[sqlite3.Row]:
     """`what` of each item with `prefix` whose `since` falls between `start` and `end`."""
     return _in_range(db, f"SELECT {what} FROM items WHERE {{ids}} AND since >= ? AND since < ?", prefix, ts(start),
@@ -302,7 +318,9 @@ def _since_in(db: sqlite3.Connection, prefix: str, start: float, end: float, wha
 def _reconciled(db: sqlite3.Connection, state: StateView, day: date, tz: str) -> dict:
     """The reconciliation of the local `day` (`reconcile_day`), from `state`'s receipts and what the store holds, kept
     in `meta` as that day's, in its own transaction, and returned. Only the receipts sent since `meta.reconcile_from`
-    count, and a page key that an earlier receipt names is no page of the app's alone."""
+    count, and a page key that an earlier receipt names is no page of the app's alone. The day's pages that the app
+    holds are the `page:` items that began waiting that day and the steward Q-line pages that its `stq:` items first
+    held that day (`_held_first_in`; the coordinator's ruling on Task 36, in 40c)."""
     start, end = _day_bounds(day, tz)
     since = meta_get(db, RECONCILE_FROM)
     counted = {key: receipt for key, receipt in state.receipts.items()
@@ -310,6 +328,7 @@ def _reconciled(db: sqlite3.Connection, state: StateView, day: date, tz: str) ->
     earlier = state.receipts.keys() - counted.keys()
     pages = {row["key"] for row in _since_in(db, "page:", start, end,
                                              "json_extract(data, '$.native.dedupe_key') AS key") if row["key"]}
+    pages |= _held_first_in(db, start, end)
     (menus,) = _since_in(db, "menu:", start, end, "COUNT(*)")[0]
     got = reconcile_day(counted, {row["id"] for row in db.execute("SELECT id FROM items")}, _qna_ids(db, start - DAY),
                         _chat_ids(db), pages - earlier, menus, day, tz, page_items=_held_pages(db, start - DAY))
@@ -407,6 +426,7 @@ class Health:
         self._sources: dict | None = None  # C10.1's sources but the catalog, as the last check read them
         self._hosts: dict[str, HostState] = {}  # the hosts as the last check read them, while there is no catalog
         self._confirmed: set[str] = set()  # the devices whose `pair-confirm` record has been found
+        self._unnamed: set[str] = set()  # the hosts logged as `health.host_unnamed`, once each
         self._reconciliation: dict | None = None  # C10.1's `reconciliation`, as it last ran
 
     async def evaluate(self, snapshot: Snapshot, now: float) -> None:
@@ -484,20 +504,23 @@ class Health:
 
     def _unreachable_hosts(self, snap: Snapshot, now: float) -> None:
         """`host-<host>` once a host has been unreachable for 900 s with rows in the stream, its count kept up to date
-        while the host stays unreachable, and cleared once a listing of it is got again. A host the snapshot does not
-        name says nothing, since a catalog that has not listed it since a restart knows nothing of it, and a host whose
-        check would make no id of C0.5 is logged and has no notice."""
+        while the host stays unreachable, and cleared once a listing of it is got again or its rows of the stream reach
+        0 (the coordinator's ruling on Task 36, in 40c). A host the snapshot does not name says nothing, since a
+        catalog that has not listed it since a restart knows nothing of it, and a host whose check would make no id of
+        C0.5 has no notice, and is logged once a process."""
         counts, raised = _open_by_host(self.ctx.db), self.notices.open_checks()
         for host, state in snap.hosts.items():
             check = f"host-{host}"
-            if state.reachable:
+            n = counts.get(host, (0, 0))[0]
+            if state.reachable or n == 0:
                 self.notices.clear(check, now)
                 continue
-            n = counts.get(host, (0, 0))[0]
-            if check not in raised and (n == 0 or now - state.since < UNREACHABLE_AFTER_S):
+            if check not in raised and now - state.since < UNREACHABLE_AFTER_S:
                 continue
             if not ITEM_ID.fullmatch(_item_id(check, 1)):
-                log_event("health.host_unnamed", host=host)
+                if host not in self._unnamed:
+                    self._unnamed.add(host)
+                    log_event("health.host_unnamed", host=host)
                 continue
             self.notices.open(check, now, host=host, n=n)
 
