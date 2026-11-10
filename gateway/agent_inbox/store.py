@@ -14,11 +14,13 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
 SCHEMA_VERSION = "4"
+BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
 # Version 4. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
@@ -123,6 +125,17 @@ ON CONFLICT (source_key) DO UPDATE SET chat_id = excluded.chat_id, seq = exclude
 """
 
 
+def open_ro(path: Path) -> sqlite3.Connection:
+    """A read-only connection to the store at `path`, for a read off the event loop, as the history's search is: the
+    path percent-encoded in the URI, so that a `?`, `#` or `%` in it names no other file, `mode=ro`, so that a store not
+    there is never made and nothing is written, its rows `sqlite3.Row`s and its transactions begun only by the caller,
+    as `open_store`'s are, and the store's own busy timeout, so that a read waits out a lock as the store's own
+    connection does (the coordinator's ruling on Tasks 30c and 31, in 35c)."""
+    db = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=BUSY_TIMEOUT_S, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
 def open_store(path: Path) -> sqlite3.Connection:
     """Open the store at `path`, making it if need be. Its directory is made mode 0700 and the file 0600, whatever
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
@@ -138,7 +151,7 @@ def open_store(path: Path) -> sqlite3.Connection:
     path.chmod(0o600)
     db = sqlite3.connect(path, isolation_level=None)
     db.row_factory = sqlite3.Row
-    db.execute("PRAGMA busy_timeout=5000")
+    db.execute(f"PRAGMA busy_timeout={round(BUSY_TIMEOUT_S * 1000)}")
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
     with txn(db):

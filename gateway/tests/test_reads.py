@@ -728,3 +728,62 @@ def test_the_fleet_reads_the_stewards_files_through_the_engines_sources_and_make
             assert await nix(c) == (None, None, None, False)
     run(go())
     assert made == []
+
+
+# The coordinator's rulings on Tasks 30c, 31 and 34 (applied in Task 35c): the history's read-only connection comes from
+# the store's own opener, with the store's busy timeout; and the fleet serves a steward's topic sanitized.
+
+import dataclasses
+import time
+from contextlib import closing
+from agent_inbox.sanitize import sanitize
+from agent_inbox.store import BUSY_TIMEOUT_S, open_ro, open_store
+
+def test_a_history_read_waits_out_a_lock_held_on_the_store_as_the_stores_own_connection_does(tmp_path):
+    path = tmp_path / "inbox.sqlite3"
+    with closing(open_store(path)) as db:
+        put_item(db, closed(1), float(NOW), bytes(range(32)))
+        head = head_seq(db)
+    holder = sqlite3.connect(path, isolation_level=None, timeout=5)
+    holder.execute("PRAGMA locking_mode=EXCLUSIVE")  # a connection that keeps the file's lock after its write
+    holder.execute("BEGIN IMMEDIATE")
+    holder.execute("INSERT INTO meta VALUES ('held', '1')")
+    holder.execute("COMMIT")
+    got = []
+    def read():
+        try:
+            got.append(reads._history(path, 0.0, None, 10, None))
+        except sqlite3.Error as error:
+            got.append(error)
+    reader = threading.Thread(target=read)
+    reader.start()
+    time.sleep(1.0)  # past the router store's half second, well inside the store's five
+    holder.close()
+    reader.join(10)
+    ((page, next_cursor, read_head),) = got
+    assert ([item["id"] for item in page], next_cursor, read_head) == (["qna:000000000001"], None, head)
+    assert BUSY_TIMEOUT_S == 5.0
+
+def test_the_stores_read_only_opener_makes_no_store_and_writes_nothing(tmp_path):
+    ctx = make_ctx(tmp_path)
+    with closing(open_ro(ctx.cfg.store_path)) as db:
+        assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "4"
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            db.execute("DELETE FROM items")
+    with pytest.raises(sqlite3.OperationalError):
+        open_ro(tmp_path / "no-such-store.sqlite3").execute("SELECT 1")
+    assert not (tmp_path / "no-such-store.sqlite3").exists()
+
+def test_the_fleet_serves_a_stewards_topic_sanitized(tmp_path):
+    # The reader takes only an agent-mail name from TOPIC.md's heading; the fleet cleans the topic all the same, as the
+    # steward's chat does (`shape.chats`), whatever reader gives it.
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    read, dirty = ctx.sources.stewards, "nix\x1b[31m-config\u202e"
+    async def with_a_dirty_topic():
+        return {name: dataclasses.replace(files, channel=dirty) for name, files in (await read()).items()}
+    ctx.sources.stewards = with_a_dirty_topic
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            (found,) = (await (await get(c, d, "/v1/fleet")).json())["conductors"]
+            return found["topic"]
+    assert run(go()) == sanitize(dirty) == "nix[31m-config"

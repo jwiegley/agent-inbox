@@ -52,12 +52,11 @@ from agent_inbox.limits import ReadPacer
 from agent_inbox.logrule import log_event
 from agent_inbox.model import snapshot, withhold, withhold_message
 from agent_inbox.pairing import build_report, lookup_key, rekey_pending, roster
-from agent_inbox.readers.routerstore import connect_ro
 from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.sources import capture_pane
 from agent_inbox.store import (compacted_through, events_after, get_item, get_messages, head_seq, history_page,
-                               history_position, items_by_ids, open_items, txn)
+                               history_position, items_by_ids, open_items, open_ro, txn)
 from agent_inbox.vocab import GatewayError
 
 PAGE = 500  # C2.4: a sync's `limit` is at most this, and this when not given; the stream replays in pages of it too
@@ -415,11 +414,10 @@ def _open_items_body(db: sqlite3.Connection) -> dict:
 def _history(path: Path, since: float, q: str | None, limit: int,
              cursor: str | None) -> tuple[list[dict], str | None, int]:
     """`history_page` of the store at `path`, its next cursor and the head, read in one read transaction on a read-only
-    connection of its own, closed as soon as it returns, so that the head is the page's. In WAL mode a reader waits for
-    no writer and holds none back, so a search that reads every item out of the stream holds no lock that a write of
-    the gateway's waits for; it is run in a thread."""
-    with closing(connect_ro(path)) as db:
-        db.row_factory = sqlite3.Row
+    connection of its own (`store.open_ro`, with the store's busy timeout), closed as soon as it returns, so that the
+    head is the page's. In WAL mode a reader waits for no writer and holds none back, so a search that reads every item
+    out of the stream holds no lock that a write of the gateway's waits for; it is run in a thread."""
+    with closing(open_ro(path)) as db:
         db.execute("BEGIN")
         page, next_cursor = history_page(db, since, q, limit, cursor)
         return page, next_cursor, head_seq(db)
@@ -451,7 +449,8 @@ def _conductor(ctx: Context, row: dict, stewards: dict[str, StewardFiles]) -> di
     for any other conductor, which slice 1 does not serve. Its `title` is as the conductor's chat shows it (C1.2,
     `shape_conductor_chat`): a steward under its own name, the director by its session's title, sanitized (§12.2 item
     2). Its `host` is its session's, else hera's, whose sessions the conductors are; its chat is `chat:<session>`, None
-    while agent-deck names no session. A steward's `topic` is its channel while its topic is open, and its
+    while agent-deck names no session. A steward's `topic` is its channel while its topic is open, sanitized, as the
+    steward's chat shows it (the coordinator's ruling on Task 34, in 35c), and its
     `text_version` is steward-state.json's, beside `text_ok`, the gate on its own CLAUDE.md, a key that the contracts'
     Conductor gains (the coordinator's ruling on Task 16); `answers_enabled` is whether its state is `ready` (C8.5). A
     steward whose files were not read has neither, and takes no answers; the director takes none."""
@@ -465,7 +464,7 @@ def _conductor(ctx: Context, row: dict, stewards: dict[str, StewardFiles]) -> di
     return {"name": name, "role": "steward" if steward else "director", "session_id": session_id,
             "title": sanitize(name if steward else row["session_title"] or name),
             "host": ctx.cfg.name if session is None else session.host,
-            "topic": None if files is None else files.channel,
+            "topic": None if files is None or files.channel is None else sanitize(files.channel),
             "text_version": None if state is None else state.text_version,
             "text_ok": None if state is None else state.text_ok,
             "answers_enabled": state is not None and ready(state),
