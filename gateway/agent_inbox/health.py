@@ -59,6 +59,7 @@ from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.routercopy import NO_COPY
+from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
@@ -102,6 +103,18 @@ def _item_id(check: str, episode: int) -> str:
     return f"pipe:{check}:{episode}"
 
 
+def _with_context(item: dict, context: str | None) -> dict:
+    """`item`, a notice as `shape_pipe` made it, with its `context` (C1.1): `context` cleaned as its ask is, its escape
+    sequences stripped and then sanitized, since a subprocess wrote it, and its `context_format` `pane`, monospaced, as
+    a build's lines are; or neither, null, for no context or one that keeps nothing visible."""
+    text = None if context is None else sanitize(strip_ansi(context))
+    if text is not None and text.strip():
+        item.update(context=text, context_format="pane")
+    else:
+        item.update(context=None, context_format=None)
+    return item
+
+
 class Notices:
     """The gateway's notices, each check's episodes kept in the store's `checks` table: `open` raises a condition's
     notice, or keeps the one raised up to date; `clear` ends it; `once` raises an event's; `settle` ends a condition's
@@ -112,26 +125,29 @@ class Notices:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
 
-    def open(self, check: str, now: float, *, notice_action: str | None = None, **args: object) -> dict:
+    def open(self, check: str, now: float, *, notice_action: str | None = None, context: str | None = None,
+             **args: object) -> dict:
         """The notice of `check`'s open episode, as stored: a new episode, `pipe:<check>:<n>`, `n` one past the last,
         when none is open (or its item is gone, as after a month marked read), raised at `now`, and else the open one
         with its ask, C11.8's line filled from `args`, updated in place, its `since` and its state kept, so that a
-        notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed`. A check
-        outside C11.8, or whose id is not C0.5's, is a KeyError or a ValueError (`shape_pipe`), and nothing is
-        written."""
+        notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed`; `context`
+        is the item's own (C1.1), monospaced text cleaned as the ask is (`_with_context`), the build's last lines for
+        `refresh-failed` (C9.3), or None. A check outside C11.8, or whose id is not C0.5's, is a KeyError or a
+        ValueError (`shape_pipe`), and nothing is written."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
         row = self._row(check)
         shown = self._shown(check, row)
         if shown is not None:
-            fresh = shape_pipe(check, row["episode"], ask, now, self.ctx.cfg.name, notice_action)
-            if (fresh["ask"], fresh["notice_action"]) == (shown["ask"], shown["notice_action"]):
+            fresh = _with_context(shape_pipe(check, row["episode"], ask, now, self.ctx.cfg.name, notice_action),
+                                  context)
+            kept = ("ask", "notice_action", "context", "context_format")
+            if all(fresh[key] == shown[key] for key in kept):
                 return shown
             with txn(self.ctx.db):
-                written = put_item(self.ctx.db, {**shown, "ask": fresh["ask"], "notice_action": fresh["notice_action"]},
-                                   now, self.ctx.tag_key)
+                written = put_item(self.ctx.db, {**shown, **{key: fresh[key] for key in kept}}, now, self.ctx.tag_key)
         else:
             with txn(self.ctx.db):
-                written = self._begin(check, row, ask, now, notice_action)
+                written = self._begin(check, row, ask, now, notice_action, context)
         self.ctx.bus.notify()
         return written
 
@@ -203,11 +219,12 @@ class Notices:
         """The stored notice of `check`'s open episode; None while none is open, or its item is gone."""
         return None if row is None or not row["open"] else get_item(self.ctx.db, _item_id(check, row["episode"]))
 
-    def _begin(self, check: str, row: sqlite3.Row | None, ask: str, now: float, notice_action: str | None) -> dict:
-        """In the caller's transaction: `check`'s next episode, its notice shaped and stored in the stream, and the
-        episode recorded open."""
+    def _begin(self, check: str, row: sqlite3.Row | None, ask: str, now: float, notice_action: str | None,
+               context: str | None = None) -> dict:
+        """In the caller's transaction: `check`'s next episode, its notice shaped, with `context` (`_with_context`),
+        and stored in the stream, and the episode recorded open."""
         episode = 1 if row is None else row["episode"] + 1
-        item = shape_pipe(check, episode, ask, now, self.ctx.cfg.name, notice_action)
+        item = _with_context(shape_pipe(check, episode, ask, now, self.ctx.cfg.name, notice_action), context)
         item["stream"] = stream_of(item)
         written = put_item(self.ctx.db, item, now, self.ctx.tag_key)
         self.ctx.db.execute("INSERT INTO checks (name, episode, open, opened_at, cleared_at) VALUES (?, ?, 1, ?, NULL) "

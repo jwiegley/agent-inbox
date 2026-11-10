@@ -327,14 +327,14 @@ def _check_active(ctx: Context, device_id: str, keyid: str) -> None:
         raise _Revoked
 
 
-def _check_cursor(db: sqlite3.Connection, after: int) -> int:
-    """The head, when the log can be served from the cursor `after`: from the highest seq that compaction deleted,
-    below which events were missed whatever older event an open item kept, up to the head, above which this store
-    wrote none. Else 410 `resync`, whose `oldest` is the lowest cursor served (C2.5)."""
+def _check_cursor(db: sqlite3.Connection, after: int) -> None:
+    """Refuse a cursor `after` that the log cannot be served from, 410 `resync`, whose `oldest` is the lowest cursor
+    served (C2.5): one below the highest seq that compaction deleted, below which events were missed whatever older
+    event an open item kept, and one above the head, above which this store wrote none. It returns nothing: the sync
+    reads its head after its build's check, whose notice it serves (`sync_body`), and the stream from each page."""
     head, oldest = head_seq(db), compacted_through(db)
     if not oldest <= after <= head:
         raise GatewayError("resync", oldest=oldest, head=head)
-    return head
 
 
 def _served(db: sqlite3.Connection, events: list[dict]) -> list[dict]:

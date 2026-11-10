@@ -24,9 +24,11 @@ import re
 import sqlite3
 import urllib.parse
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from agent_inbox import ids
 from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.builds import recount_refreshes
 from agent_inbox.canonical import sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.config import Config
@@ -34,6 +36,9 @@ from agent_inbox.sanitize import sanitize
 from agent_inbox.sigs import point_from_b64url
 from agent_inbox.store import append_event, txn
 from agent_inbox.vocab import GatewayError
+
+if TYPE_CHECKING:  # health reads the roster here, so its Notices is imported for the annotation alone
+    from agent_inbox.health import Notices
 
 PAIR_CODE_TTL_S = 300  # C6.1: a code is valid 5 minutes
 PENDING_TTL_S = 600  # C6.3: a pending device is dropped 10 minutes after its POST
@@ -210,13 +215,16 @@ def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: 
 
 
 def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *,
-                  request_sig: dict | None = None) -> dict:
+                  request_sig: dict | None = None, notices: Notices | None = None) -> dict:
     """Revoke a device from `now` (C3.6, design §13.8), and return it as it then is. `by` is `terminal`, which
     revokes any device, or `device:<id>`, an active device revoking another one: itself is `self_revoke`, and one
     not active, or whose rekey waits, is refused as a request it signed would be. A pending device may be revoked.
     An unknown device is `not_found`. A device revoked already is returned as it is, and nothing is written. Any
     other `by` is a ValueError. The record names its verdict, `accepted`, and keeps `request_sig`, the signature of
-    a device's request (`audit_body`)."""
+    a device's request (`audit_body`). With `notices`, the context's (`health.Notices`), the refresh notice is
+    recomputed in the revocation's transaction, so that the device's failure no longer counts from it
+    (`builds.recount_refreshes`; the coordinator's ruling on Task 37, in 40c); the terminal, which runs in a process
+    of its own with no context, gives none, and the gateway recomputes it at its next read of the results."""
     revoker = None if by == "terminal" else by.removeprefix("device:")
     if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
@@ -235,6 +243,8 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
         device = _announce(db, device_id, now)
         append_audit(db, audit_body("device-revoke", now, request_sig=request_sig, device_id=device_id, by=by,
                                     verdict="accepted"), now)
+        if notices is not None:
+            recount_refreshes(db, notices, now)
     return device
 
 

@@ -30,14 +30,18 @@ then; one that no result names within RUNNING_S is `no_result`, a failure of its
 ruling from the tools stream).
 
 Each result is read against C9.3, whose `commit`, `xcode.version`, `xcode.build`, `detail` and each device's
-`expires_at` may be null (CC-3; the coordinator's rulings F11 and from the tools stream); one out of that shape is moved
-to `done/` all the same and logged by its file name alone. A result's `detail` is the build's last lines, which only
-the sanitizer's output leaves this module and which is never logged. Each installed device takes an audit record,
-`install` (§12.9). Each device's last refresh, installed or failed, is kept for C10.1's `builds[].last_refresh`
-(`last_refreshes`), which a skipped one leaves as it was, and the refresh notice, `pipe:refresh-failed:<n>` (C9.3,
-C11.8), says what they hold: raised while any device's last refresh failed, for the one whose build expires first, and
-cleared, `Running again`, once none has, so that one device's install leaves another's failure standing. A revoked
-device's failure no longer counts.
+`expires_at` may be null (CC-3; the coordinator's rulings F11 and from the tools stream); one out of that shape, or
+larger than 1 MiB, which is read no further, is moved to `done/` all the same and logged by its file name alone, and a
+name that begins with `.`, the script's own while it writes, is passed over. A result's `detail` is the build's last
+lines, which only the sanitizer's output, cut to C9.3's 2,000 characters, leaves this module, and which is never
+logged. Each installed device takes an audit record, `install` (§12.9). Each device's last refresh, installed or
+failed, is kept for C10.1's `builds[].last_refresh` (`last_refreshes`), which a skipped one leaves as it was, a failure
+that names no cause reading `other`, and the refresh notice, `pipe:refresh-failed:<n>` (C9.3, C11.8), says what they
+hold: raised while any device's last refresh failed, for the one whose build expires first, its context that failure's
+`detail` (§14.3: "The notice gives the build's last lines"), and cleared, `Running again`, once none has, so that one
+device's install leaves another's failure standing. A revoked device's failure no longer counts, from its revocation by
+a device (`pairing.revoke_device`), and from the gateway's next read of the results after one at the terminal, which
+reaches no context (`recount_refreshes`; the coordinator's rulings on Task 37, in 40c).
 
 A device reports its build at every sync (C9.4), and sync passes it here (`check_report`), which checks it unless it
 is the last one checked for the device, kept in `meta.build_checked`: so the build a device paired with, which pairing
@@ -75,7 +79,10 @@ CHECKED_KEY = "build_checked"  # meta: the last build checked for each device, b
 TOO_SOON_S = 6 * 3600  # C3.5: a device's requests at least this far apart
 RUNNING_S = 2 * 3600  # C3.5's `refresh_running`: a request runs this long at most, and has no result after it
 NO_RESULT = "no_result"  # the cause, and the row's state, of a request that no result named within RUNNING_S
+OTHER = "other"  # C9.3's cause of a failure that names none
 UNKNOWN_DATE = "unknown"  # the notice's `{date}` when neither the result nor the device's report gives an expiry
+DETAIL_MOST = 2000  # C9.3: a device's `detail`, the build's last lines, at most this many characters
+RESULT_MOST = 1024 * 1024  # a result file is read no further than this many bytes; a larger one is out of C9.3's shape
 # C9.3's vocabularies.
 TRIGGERS = ("nightly", "device", "approval", "manual")
 RUN_STATUSES = ("ok", "partial", "failed")
@@ -153,7 +160,7 @@ def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now
         raise GatewayError("already_approved")
     if resolve_commit(cfg.app_repo, commit) != commit:
         raise GatewayError("unknown_commit")
-    previous, writing = None, False
+    previous, written = None, False
     try:
         with txn(db):
             previous = _file_bytes(path)  # under the write lock, which every approval writes the file under
@@ -161,10 +168,10 @@ def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now
                                                  verdict="accepted"), now)
             record = {"commit": commit, "approved_at": ts(now), "approved_by": by, "audit_seq": seq}
             meta_set(db, APPROVED_KEY, json.dumps(record, separators=(",", ":")))
-            writing = True
             write_json_atomic(path, {"v": 1, **record})
+            written = True  # replaced: its rename is write_json_atomic's last step, so a failure of it left the file
     except BaseException:
-        if writing:
+        if written:
             _put_back(path, previous)
         raise
     body = {"commit": commit, "approved_at": ts(now), "audit_seq": seq}
@@ -213,16 +220,21 @@ def request_refresh(db: sqlite3.Connection, cfg: Config, device: dict, listener:
 
 def read_results(db: sqlite3.Connection, cfg: Config, notices: Notices, now: float) -> list[dict]:
     """Take each result the script has written, `refresh/results/*.json`, and return those of C9.3's shape, oldest
-    `finished_at` first, each device's `detail` the sanitizer's output. A file that cannot be read, or is out of that
-    shape, is logged as `refresh.result_invalid` by its name alone and moved into `refresh/results/done/` all the
-    same; the name is logged without its `.json`, so that the script's own, its run id, is kept as an id (`logrule`).
-    Each result is taken in a transaction of its own (`_take`), the file moved into `done/` as its last step, so that
-    a result is taken once and whole: one that cannot be moved is logged as `refresh.result_unmoved`, leaves nothing
-    recorded, and is read again the next time. Then each request still `pending` RUNNING_S after it was made
-    has no result (`_unanswered`). `notices` writes through `db`, the context's store."""
+    `finished_at` first, each device's `detail` as it may leave this module (`_detail`). A name that begins with `.` is
+    the script's own while it writes, and is passed over unread. A file that cannot be read, is larger than
+    RESULT_MOST, which is read no further, or is out of that shape, is logged as `refresh.result_invalid` by its name
+    alone and moved into `refresh/results/done/` all the same (the coordinator's ruling on Task 37, in 40c); the name is
+    logged without its `.json`, so that the script's own, its run id, is kept as an id (`logrule`). Each result is
+    taken in a transaction of its own (`_take`), the file moved into `done/` as its last step, so that a result is
+    taken once and whole: one that cannot be moved is logged as `refresh.result_unmoved`, leaves nothing recorded, and
+    is read again the next time. Then each request still `pending` RUNNING_S after it was made has no result
+    (`_unanswered`), and last the refresh notice says what the devices' last refreshes hold now (`recount_refreshes`),
+    so that a revocation at the terminal, which reaches no context, counts by the next read. `notices` writes through
+    `db`, the context's store."""
     results = cfg.refresh_dir / "results"
     done = results / "done"
-    found = [(path, _result(path)) for path in sorted(results.glob("*.json")) if path.is_file()]
+    found = [(path, _result(path)) for path in sorted(results.glob("*.json"))
+             if not path.name.startswith(".") and path.is_file()]
     for path, doc in found:
         if doc is None:
             log_event("refresh.result_invalid", file=path.stem)
@@ -242,7 +254,16 @@ def read_results(db: sqlite3.Connection, cfg: Config, notices: Notices, now: flo
             continue
         taken.append({**doc, "devices": [{**entry, "detail": _detail(entry["detail"])} for entry in doc["devices"]]})
     _unanswered(db, cfg, notices, now)
+    recount_refreshes(db, notices, now)
     return taken
+
+
+def recount_refreshes(db: sqlite3.Connection, notices: Notices, now: float) -> None:
+    """The refresh notice made to say what each device's last refresh holds now (`_refresh_notice`), as a change that
+    is no refresh's leaves it: a revocation, whose device's failure no longer counts (`pairing.revoke_device`; the
+    coordinator's ruling on Task 37, in 40c). Nothing is written while the notice says that already. `notices` writes
+    through `db`, the context's store."""
+    _refresh_notice(db, notices.ctx.cfg, notices, _refreshes(db), now)
 
 
 def last_refreshes(db: sqlite3.Connection) -> dict[str, dict]:
@@ -293,7 +314,9 @@ def check_report(db: sqlite3.Connection, notices: Notices, device: dict, now: fl
 def _take(db: sqlite3.Connection, cfg: Config, notices: Notices, doc: dict, now: float) -> None:
     """In the caller's transaction, one result of C9.3's shape: the request it names `done`; an `install` record for
     each device installed; and each device's last refresh, unless it was skipped, with the refresh notice
-    (`_keep_refreshes`)."""
+    (`_keep_refreshes`): a failure's cause `other` when it names none, as the notice reads it, and its `detail`, the
+    build's last lines as they may leave this module (`_detail`), which the notice shows (the coordinator's rulings on
+    Task 37, in 40c)."""
     if doc["request_id"] is not None:
         db.execute("UPDATE refresh_requests SET state = 'done' WHERE request_id = ?", (doc["request_id"],))
     last = _refreshes(db)
@@ -303,10 +326,11 @@ def _take(db: sqlite3.Connection, cfg: Config, notices: Notices, doc: dict, now:
                                         run_id=doc["run_id"], request_id=doc["request_id"], trigger=doc["trigger"],
                                         expires_at=entry["expires_at"]), now)
         if entry["status"] != "skipped":
-            last[entry["device_id"]] = {"at": doc["finished_at"],
-                                        "status": "ok" if entry["status"] == "installed" else "failed",
-                                        "cause": entry["cause"], "name": entry["name"],
-                                        "expires_at": entry["expires_at"]}
+            failed = entry["status"] == "failed"
+            last[entry["device_id"]] = {"at": doc["finished_at"], "status": "failed" if failed else "ok",
+                                        "cause": (entry["cause"] or OTHER) if failed else entry["cause"],
+                                        "name": entry["name"], "expires_at": entry["expires_at"],
+                                        "detail": _detail(entry["detail"]) if failed else None}
     _keep_refreshes(db, cfg, notices, last, now)
 
 
@@ -326,17 +350,24 @@ def _unanswered(db: sqlite3.Connection, cfg: Config, notices: Notices, now: floa
             named = db.execute("SELECT name FROM devices WHERE device_id = ?", (row["device_id"],)).fetchone()
             last[row["device_id"]] = {"at": ts(now), "status": "failed", "cause": NO_RESULT,
                                       "name": row["device_id"] if named is None else named["name"],
-                                      "expires_at": None}
+                                      "expires_at": None, "detail": None}
         _keep_refreshes(db, cfg, notices, last, now)
 
 
 def _keep_refreshes(db: sqlite3.Connection, cfg: Config, notices: Notices, last: dict[str, dict], now: float) -> None:
     """In the caller's transaction, keep `last`, each device's last refresh (`_refreshes`), and make the refresh notice
-    say what it holds. While any device's last refresh failed, the notice is raised, or brought up to date, for the one
-    whose build expires first, by the expiry its refresh gave or else the one it last reported (C6.5); once none has,
-    it is cleared. So the notice covers each device that failed until that device has installed since, whatever the
-    others do. A revoked device's failure no longer counts."""
+    say what it holds (`_refresh_notice`)."""
     meta_set(db, LAST_REFRESH_KEY, json.dumps(last, separators=(",", ":")))
+    _refresh_notice(db, cfg, notices, last, now)
+
+
+def _refresh_notice(db: sqlite3.Connection, cfg: Config, notices: Notices, last: dict[str, dict], now: float) -> None:
+    """Make the refresh notice say what `last`, each device's last refresh, holds. While any device's last refresh
+    failed, the notice is raised, or brought up to date, for the one whose build expires first, by the expiry its
+    refresh gave or else the one it last reported (C6.5), its context that refresh's `detail`, the build's last lines
+    (§14.3, C9.3); once none has, it is cleared. So the notice covers each device that failed until that device has
+    installed since, whatever the others do. A revoked device's failure no longer counts, from its revocation
+    (`recount_refreshes`)."""
     revoked = {row["device_id"] for row in db.execute("SELECT device_id FROM devices WHERE state = 'revoked'")}
     failed = [(kept["expires_at"] or _reported_expiry(db, device_id), kept) for device_id, kept in last.items()
               if kept["status"] == "failed" and device_id not in revoked]
@@ -344,22 +375,22 @@ def _keep_refreshes(db: sqlite3.Connection, cfg: Config, notices: Notices, last:
         notices.clear("refresh-failed", now)
         return
     expires, kept = min(failed, key=lambda pair: (pair[0] is None, pair[0] or ""))  # the first to expire
-    notices.open("refresh-failed", now, cause=kept["cause"] or "other", name=kept["name"],
+    notices.open("refresh-failed", now, context=kept.get("detail"), cause=kept["cause"] or OTHER, name=kept["name"],
                  date=_local_date(expires, cfg.tz))
 
 
 def _refreshes(db: sqlite3.Connection) -> dict[str, dict]:
     """`meta.refresh_last` as it is kept: each device's last refresh by its id, C10.1's `at`, `status` and `cause`
-    (`last_refreshes`), with the device's `name` and the `expires_at` that its refresh gave, null for none, which the
-    refresh notice reads."""
+    (`last_refreshes`), with the device's `name`, the `expires_at` that its refresh gave and a failure's `detail`, each
+    null for none, which the refresh notice reads; one kept before the detail was has none."""
     value = meta_get(db, LAST_REFRESH_KEY)
     return {} if value is None else json.loads(value)
 
 
 def _result(path: Path) -> dict | None:
     """The result in `path` when it is a JSON object of C9.3's shape, each key that it leaves out filled in as null
-    (CC-3), else None."""
-    doc = _file_doc(path)
+    (CC-3), else None: None too for a file larger than RESULT_MOST, which is read no further than that."""
+    doc = _result_doc(path)
     if not _result_shaped(doc):
         return None
     for key in ("request_id", "commit"):
@@ -411,8 +442,9 @@ def _text_or_null(value: object) -> bool:
 
 def _detail(detail: str | None) -> str | None:
     """A result's `detail`, the build's last lines, as it may leave this module: its escape sequences stripped, then
-    C0.4's sanitizing."""
-    return None if detail is None else sanitize(strip_ansi(detail))
+    C0.4's sanitizing, then cut to its last DETAIL_MOST characters, C9.3's bound, which keeps the last lines whole
+    but for the first (the coordinator's ruling on Task 37, in 40c)."""
+    return None if detail is None else sanitize(strip_ansi(detail))[-DETAIL_MOST:]
 
 
 def _reported_expiry(db: sqlite3.Connection, device_id: str) -> str | None:
@@ -459,6 +491,22 @@ def _file_doc(path: Path) -> object:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        return None
+
+
+def _result_doc(path: Path) -> object:
+    """The JSON in the result at `path`, read no further than RESULT_MOST bytes, or None: for a file larger than that,
+    and for one that cannot be read, is not JSON in UTF-8, or is nested past the parser's depth."""
+    try:
+        with path.open("rb") as file:
+            data = file.read(RESULT_MOST + 1)
+    except OSError:
+        return None
+    if len(data) > RESULT_MOST:
+        return None
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):  # UnicodeDecodeError and JSONDecodeError are ValueErrors
         return None
 
 

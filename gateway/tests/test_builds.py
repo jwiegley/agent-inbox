@@ -94,6 +94,7 @@ from agent_inbox.builds import NO_RESULT, app_status, last_refreshes, write_json
 from agent_inbox.gitrepo import DIFF_CAP
 from agent_inbox.cli import main
 from agent_inbox.clock import local_hhmm, ts
+from agent_inbox.config import replace_file
 from agent_inbox.health import Health
 from agent_inbox.pairing import revoke_device, roster
 from agent_inbox.store import get_item, head_seq, meta_get, txn
@@ -245,12 +246,13 @@ def commit_fails(db):
         yield db
         raise sqlite3.OperationalError("database or disk is full")
 
-def renamed_then_fails(path, doc):
-    """approved.json renamed into place, then a failure before the transaction commits."""
-    write_json_atomic(path, doc)
+def replace_fails(path, data, mode):
+    """`config.replace_file` failing before its rename, its last step, as on an I/O error: the file at `path` is never
+    replaced. Amended for the coordinator's ruling on Task 37 (in 40c): an approval puts back only a file it replaced,
+    and a failure once approved.json is replaced is the commit's, the other fault."""
     raise OSError(errno.EIO, "Input/output error")
 
-FAULTS = {"commit": ("txn", commit_fails), "write": ("write_json_atomic", renamed_then_fails)}  # in builds
+FAULTS = {"commit": ("txn", commit_fails), "write": ("replace_file", replace_fails)}  # in builds
 
 def request_json_full(path, doc):
     """write_json_atomic, with refresh/request.json on a full disk."""
@@ -872,10 +874,11 @@ def test_approve_build_at_the_terminal_says_what_was_not_done(tmp_path, monkeypa
     ctx = make_ctx(tmp_path / "s", app_repo=repo)
     monkeypatch.setattr(builtins, "input", lambda prompt: "y")
     command = ["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "approve-build"]
-    monkeypatch.setattr(builds, "write_json_atomic", renamed_then_fails)
+    monkeypatch.setattr(builds, "replace_file", replace_fails)
     assert main([*command, first]) == 1                             # nothing recorded, nothing left in approved.json
     assert capsys.readouterr().err == f"cannot approve {first}: Input/output error\n"
     assert approvals(ctx.db, "build-approve") == [] and list(ctx.cfg.builds_dir.iterdir()) == []
+    monkeypatch.setattr(builds, "replace_file", replace_file)
     monkeypatch.setattr(builds, "write_json_atomic", request_json_full)
     assert main([*command, first]) == 0                             # approved, though the script was not asked
     out = capsys.readouterr()
@@ -891,3 +894,83 @@ def test_the_health_reports_each_active_devices_last_refresh(tmp_path):
     take(ctx)
     assert Health(ctx).snapshot(T0)["builds"][0]["last_refresh"] == {
         "at": "2026-11-08T10:05:00.000Z", "status": "failed", "cause": "ppq_unavailable"}
+
+
+# Task 40c: the coordinator's rulings on Task 37. The refresh notice carries the build's last lines; a result over
+# 1 MiB is invalid and read no further, and a dot-file is the script's own, unread; a failed device with no cause reads
+# `other`; a revocation recomputes the notice; and approved.json is put back only once it was replaced.
+
+def test_the_refresh_notice_carries_the_builds_last_lines_sanitized_and_cut_to_2000_characters(tmp_path):
+    ctx = make_ctx(tmp_path)
+    lines = "".join(f"line {n}\n" for n in range(400)) + "\x1b[31merror: build failed\x1b[0m\u200b"
+    put_result(ctx, "r1.json", result(entry(status="failed", cause="build_failed", detail=lines), status="failed"))
+    (got,) = take(ctx)
+    (item_id,) = notices(ctx)
+    item = get_item(ctx.db, item_id)
+    assert (item["context_format"], len(item["context"])) == ("pane", 2000)
+    assert item["context"].endswith("line 399\nerror: build failed") and "\x1b" not in item["context"]
+    assert got["devices"][0]["detail"] == item["context"]  # read_results' own, the same lines
+    put_result(ctx, "r2.json", result(entry(status="failed", cause="build_failed", detail="error: still failing"),
+                                      run_id=RUN_2, status="failed", finished_at="2026-11-09T10:05:00.000Z"))
+    take(ctx, T0 + 60)
+    assert get_item(ctx.db, item_id)["context"] == "error: still failing"  # the notice brought up to date
+
+
+def test_a_result_over_1_mib_is_invalid_and_unread_and_a_dot_file_is_the_scripts_own(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    doc = result(entry(status="failed", cause="build_failed", detail="x" * (2 * 1024 * 1024)), status="failed")
+    big = put_result(ctx, "r1.json", doc)
+    temporary = put_result(ctx, ".r2.tmp.json", result(run_id=RUN_2))
+    read = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda path: read.append(path.name) or real(path))
+    monkeypatch.setattr(Path, "read_text", lambda path, *a, **k: read.append(path.name) or "")
+    assert take(ctx) == [] and notices(ctx) == {} and read == []
+    assert (not big.exists(), (big.parent / "done" / "r1.json").exists(), temporary.exists()) == (True, True, True)
+    assert [(e["event"], e["file"]) for e in logged(caplog)] == [("refresh.result_invalid", "r1")]
+
+
+def test_a_failed_device_with_no_cause_reads_other_in_its_last_refresh_as_in_the_notice(tmp_path):
+    ctx = make_ctx(tmp_path)
+    d = enrol(ctx)
+    put_result(ctx, "r1.json", result(entry(device_id=d, status="failed"), status="failed"))
+    take(ctx)
+    assert last_refreshes(ctx.db)[d] == {"at": "2026-11-08T10:05:00.000Z", "status": "failed", "cause": "other"}
+    assert list(notices(ctx).values()) == ["Refresh failed on hera: other · the iPhone's build expires 2026-11-15"]
+
+
+def test_a_revocation_recomputes_the_refresh_notice_at_once_and_the_terminals_at_the_next_read(tmp_path):
+    ctx = make_ctx(tmp_path)
+    phone, pad = enrol(ctx), enrol(ctx, 3, 4)
+    put_result(ctx, "r1.json", result(entry(device_id=pad, name="iPad", status="failed", cause="not_on_wifi"),
+                                      entry(device_id=phone, status="failed", cause="session_expired",
+                                            expires_at="2026-11-20T10:00:00.000Z"), status="failed"))
+    take(ctx)
+    (item_id,) = notices(ctx)
+    assert notices(ctx)[item_id].startswith("Refresh failed on hera: not_on_wifi · the iPad's")
+    revoke_device(ctx.db, pad, f"device:{phone}", T0 + 30, notices=Notices(ctx))  # a device's revocation
+    assert notices(ctx)[item_id].startswith("Refresh failed on hera: session_expired · the iPhone's")
+    revoke_device(ctx.db, phone, "terminal", T0 + 40)  # the terminal's, which reaches no context
+    assert item_id in notices(ctx)
+    take(ctx, T0 + 60)  # the gateway's next read of the results, within a minute
+    assert notices(ctx) == {} and get_item(ctx.db, item_id)["state"] == "cleared"
+
+
+def test_approved_json_never_replaced_is_left_as_it_was_and_put_back_by_no_one(tmp_path, monkeypatch, caplog):
+    # The Task 37 re-review's probe: write_json_atomic fails before its rename, so approved.json was never replaced, and
+    # its put-back, which a full disk would fail too, is never tried.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    repo, commit = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    approved = ctx.cfg.builds_dir / "approved.json"
+    approved.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    approved.write_text('{"v": 1, "commit": "old"}\n')
+    def full(path, doc):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(builds, "write_json_atomic", full)
+    monkeypatch.setattr(builds, "replace_file", full)  # a put-back would meet the same full disk
+    with pytest.raises(OSError):
+        approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
+    assert approved.read_text() == '{"v": 1, "commit": "old"}\n' and approvals(ctx.db, "build-approve") == []
+    assert [e["event"] for e in logged(caplog) if e["event"].startswith("build.")] == []
