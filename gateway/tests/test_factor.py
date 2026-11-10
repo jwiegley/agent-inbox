@@ -317,13 +317,14 @@ def test_factor_install_copies_the_helper_into_bin_then_records_its_sha256(tmp_p
     assert [path.name for path in (state / "bin").iterdir()] == ["hera-factor"]
 
 
+# Amended for the coordinator's ruling on the whole-branch review's triage: gateway.toml takes only the keys it lists,
+# none of them a table, so `factor install` on a file with a table is refused before it runs; the writer still puts
+# its line before the first table of a file written by hand (the two tests after this one).
 @pytest.mark.parametrize("before,after", [
-    ('lan = "192.168.1.20"\nwg = "10.6.0.1"\n\n[later]\nnote = "a table of its own"\n',
-     'lan = "192.168.1.20"\nwg = "10.6.0.1"\n\nfactor_helper_sha256 = "{}"\n[later]\nnote = "a table of its own"\n'),
     ('lan = "192.168.1.20"\nfactor_helper_sha256 = "' + "0" * 64 + '" # by hand\nwg = "10.6.0.1"\n',
      'lan = "192.168.1.20"\nfactor_helper_sha256 = "{}"\nwg = "10.6.0.1"\n'),
     ('lan = "192.168.1.20"\nwg = "10.6.0.1"', 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nfactor_helper_sha256 = "{}"\n')],
-    ids=["before the first table", "in place of the one there", "after a last line with no newline"])
+    ids=["in place of the one there", "after a last line with no newline"])
 def test_factor_install_writes_the_one_line_among_the_top_level_keys(tmp_path, capsys, before, after):
     (tmp_path / "gateway.toml").write_text(before)
     helper = script(tmp_path / "built", "exit 0\n")
@@ -331,9 +332,30 @@ def test_factor_install_writes_the_one_line_among_the_top_level_keys(tmp_path, c
     assert (tmp_path / "gateway.toml").read_text() == after.format(recorded(helper))
 
 
+def test_the_helpers_line_goes_before_the_first_table_of_a_file_written_by_hand(tmp_path):
+    from agent_inbox.config import record_factor_helper_sha256
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n\n[later]\nnote = "a table"\n')
+    record_factor_helper_sha256(cfg, "a" * 64)
+    assert (tmp_path / "gateway.toml").read_text() == ('lan = "192.168.1.20"\nwg = "10.6.0.1"\n\n'
+                                                      'factor_helper_sha256 = "' + "a" * 64 + '"\n'
+                                                      '[later]\nnote = "a table"\n')
+
+
+def test_factor_install_refuses_a_gateway_toml_with_a_table_and_changes_nothing(tmp_path, capsys):
+    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n\n[later]\nnote = "a table of its own"\n'
+    (tmp_path / "gateway.toml").write_text(toml)
+    helper = script(tmp_path / "built", "exit 0\n")
+    assert main(["--state-dir", str(tmp_path), "factor", "install", str(helper)]) == 2
+    assert capsys.readouterr().err == "agent-inbox: gateway.toml: key not listed: later\n"
+    assert (tmp_path / "gateway.toml").read_text() == toml and not (tmp_path / "bin").exists()
+
+
 def test_factor_install_writes_nothing_it_cannot_read_back_as_written(tmp_path, capsys):
     # A line that only looks like the key, inside a multi-line string, would change the string if it were replaced.
-    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nnote = """\nfactor_helper_sha256 = "mine"\n"""\n'
+    # Amended for the coordinator's ruling on the whole-branch review's triage: the string is a listed key's, `name`.
+    toml = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = """\nfactor_helper_sha256 = "mine"\n"""\n'
     (tmp_path / "gateway.toml").write_text(toml)
     helper = script(tmp_path / "built", "exit 0\n")
     assert main(["--state-dir", str(tmp_path), "factor", "install", str(helper)]) == 1

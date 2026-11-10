@@ -22,6 +22,11 @@ HELPER_SHA256_KEY = "factor_helper_sha256"
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _HELPER_SHA256_LINE = re.compile(rf"""[ \t]*(["']?){HELPER_SHA256_KEY}\1[ \t]*=""")  # the key, bare or quoted
 _TABLE_HEADER = re.compile(r"[ \t]*\[")
+# The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
+# misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
+# coordinator's ruling on the whole-branch review's triage).
+KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
+                  "app_repo", "agent_deck", "remote_delivery_proven"})
 
 
 @dataclass(frozen=True)
@@ -99,12 +104,16 @@ def _unicast_ipv4(raw: dict, key: str) -> str:
 
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
-    A value that is missing where required, of the wrong type, or refused is a ValueError."""
+    A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
+    type, or refused are each a ValueError."""
     if env not in PORTS:
         raise ValueError(f"env must be prod or dev, not {env!r}")
     state_dir = Path(state_dir) if state_dir is not None else Path.home() / ".local/share" / STATE_DIRS[env]
     with open(state_dir / "gateway.toml", "rb") as f:
         raw = tomllib.load(f)
+    unknown = sorted(set(raw) - KEYS)
+    if unknown:
+        raise ValueError(f"gateway.toml: {'keys' if len(unknown) > 1 else 'key'} not listed: {', '.join(unknown)}")
     port = _setting(raw, "port", int, PORTS[env])
     if not 1 <= port <= 65535:
         raise ValueError(f"gateway.toml: port must be between 1 and 65535, not {port}")

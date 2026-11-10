@@ -357,3 +357,31 @@ def test_the_projects_pytest_settings_make_a_warning_an_error():
     import tomllib
     settings = tomllib.loads((GATEWAY / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
     assert settings["filterwarnings"] == ["error"]
+
+# The coordinator's ruling on the whole-branch review's triage (Task 1's deferred minor): gateway.toml takes only the
+# keys it lists, and any other is refused by its name, so that a misspelt key, `positron_host` for `positron_hosts`,
+# fails closed rather than leaving its setting at the default; the command line says so on one line and exits 2.
+@pytest.mark.parametrize("line,named", [('positron_host = ["andoria-08"]', "positron_host"), ("Port = 8443", "Port"),
+                                        ('[positron]\nhosts = ["andoria-08"]', "positron"),
+                                        ('lan_address = "192.168.1.21"\nfactors = "yubikey"', "factors, lan_address")])
+def test_config_refuses_a_key_that_is_not_listed_by_its_name(tmp_path, line, named):
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n' + line + "\n")
+    for env in ("prod", "dev"):
+        with pytest.raises(ValueError) as exc:
+            load_config(env, state_dir=tmp_path)
+        assert str(exc.value) == f"gateway.toml: {'keys' if ',' in named else 'key'} not listed: {named}"
+
+def test_config_takes_every_key_it_lists(tmp_path):
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera"\nport = 7443\ntz = "UTC"\n'
+                         'positron_hosts = []\nfactor = "localauth"\nfactor_helper_sha256 = "' + "a" * 64 + '"\n'
+                         'conductor_dir = "~/c"\napp_repo = "/srv/app"\nagent_deck = "agent-deck"\n'
+                         'remote_delivery_proven = false\n')
+    assert load_config("prod", state_dir=tmp_path).factor_helper_sha256 == "a" * 64
+
+def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_line(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "COMMANDS", {})
+    cli.command("probe", "a probe")(lambda args, cfg: 0)
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\npositron_host = ["andoria-08"]\n')
+    assert main(["--state-dir", str(tmp_path), "probe"]) == 2
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "agent-inbox: gateway.toml: key not listed: positron_host\n")

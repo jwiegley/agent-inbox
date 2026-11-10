@@ -89,8 +89,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the command that `argv` names on the gateway.toml of its environment. A gateway.toml that `load_config`
+    refuses, a key not listed among them, is one line on stderr and exit 2, as a usage error is."""
     args = build_parser().parse_args(argv)
-    return args.fn(args, load_config(args.env, args.state_dir))
+    try:
+        cfg = load_config(args.env, args.state_dir)
+    except ValueError as err:
+        print(f"agent-inbox: {err}", file=sys.stderr)
+        return 2
+    return args.fn(args, cfg)
 
 
 @command("audit verify", "check the audit chain from its base to its head, and the records prune kept below its base")
