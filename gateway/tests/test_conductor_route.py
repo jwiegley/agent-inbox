@@ -854,6 +854,110 @@ def test_a_poll_the_copy_holds_ends_the_row_and_one_the_launcher_failed_is_read_
     assert run(match_replies(ctx, NOW + 15)) == 0 and len(launched(ctx, "transcript")) == polls  # read no more
 
 
+THIRD_MID = "6e4f1c3a-0d5f-4b8c-9e3a-4f5a6b7c8d9e"
+SUPERSEDED = {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable: A newer human "
+                                           "request superseded the watched request"}
+
+
+def answered(content, request, observed):
+    """A completed poll whose copy took the prompt as the request `request`, the newest request that the session took
+    before the prompt being `observed` (`observed_request_id`, which the snapshot finds and each poll carries)."""
+    return {**completed(content), "request_id": request,
+            "state": {"cursor": 9, "completed": True, "observed_request_id": observed}}
+
+
+def say(ctx, d, text, mid, *, sent=SENT):
+    """John's `text` in the steward chat under `mid`, opened first when it is not yet, sent by the conductor route as
+    agent-deck answers `sent`."""
+    ctx.run = answering(ctx.calls, sent=sent)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            if get_item(ctx.db, STEWARD_CHAT) is None:
+                await open_chat(c, d)
+            assert (await chat_message(c, d, text, mid=mid)).status == 202
+            await ctx.holds.tick(NOW)
+    run(go())
+
+
+def replies(ctx):
+    """The chat's agent messages, oldest first, as (text, after_other_input)."""
+    return [(m["text"], m["after_other_input"]) for m in messages(ctx) if m["from"] == "agent"]
+
+
+def test_a_reply_after_a_human_request_the_gateway_did_not_send_is_marked_after_other_input(tmp_path):
+    ctx, d = setup(tmp_path)
+    say(ctx, d, "Status, please.", MID)
+    ctx.run = answering(ctx.calls, transcript=answered("Quiet.", "native-1:r1", "native-1:r0"))
+    assert run(match_replies(ctx, NOW + 30)) == 1  # the session's first send: nothing of the gateway's came before
+    assert json.loads(rows(ctx)[0]["baseline"])["request_id"] == "native-1:r1"
+    say(ctx, d, "And the backlog?", OTHER_MID)
+    ctx.run = answering(ctx.calls, transcript=answered("Two open.", "native-1:r3", "native-1:r2"))
+    assert run(match_replies(ctx, NOW + 60)) == 1  # r2, which the gateway did not send, came between r1 and the prompt
+    say(ctx, d, "Thanks.", THIRD_MID)
+    ctx.run = answering(ctx.calls, transcript=answered("Welcome.", "native-1:r4", "native-1:r3"))
+    assert run(match_replies(ctx, NOW + 90)) == 1  # the newest request before the prompt is the gateway's own
+    ctx.run = answering(ctx.calls)
+    run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    ctx.run = answering(ctx.calls, transcript=answered("Digest: quiet.", "native-1:r5", None))
+    assert run(match_replies(ctx, NOW + 120)) == 1  # the copy saw no request before the prompt
+    assert replies(ctx) == [("Quiet.", False), ("Two open.", True), ("Welcome.", False), ("Digest: quiet.", False)]
+    served = [e["data"] for e in events_after(ctx.db, 0, 500) if e["type"] == "message"]  # as the app reads them
+    assert [(m["text"], m["after_other_input"]) for m in served if m["from"] == "agent"] == replies(ctx)
+
+
+@pytest.mark.parametrize("first", ["held", "uncertain", "unreadable"])
+def test_a_previous_send_whose_request_is_not_on_record_marks_nothing(tmp_path, first):
+    ctx, d = setup(tmp_path)
+    say(ctx, d, "Status, please.", MID, sent={**SENT, "tagged": True} if first == "uncertain" else SENT)
+    if first == "held":  # held before any poll gave its request: another came first
+        held = {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable: A different "
+                                             "human prompt was accepted"}
+        ctx.run = answering(ctx.calls, transcript=held)
+        assert run(match_replies(ctx, NOW + 5)) == 0
+    say(ctx, d, "And the backlog?", OTHER_MID)
+    if first == "unreadable":
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE conductor_sends SET state = 'held', baseline = '{' WHERE rowid = 1")
+    assert [r["state"] for r in rows(ctx)] == [{"unreadable": "held"}.get(first, first), "sent"]
+    ctx.run = answering(ctx.calls, transcript=answered("Two open.", "native-1:r3", "native-1:r2"))
+    assert run(match_replies(ctx, NOW + 30)) == 1  # r2 may be the first send's own request: nothing tells
+    assert replies(ctx) == [("Two open.", False)]
+
+
+def test_a_refused_send_typed_nothing_so_the_send_before_it_is_compared(tmp_path):
+    ctx, d = setup(tmp_path)
+    say(ctx, d, "Status, please.", MID)
+    ctx.run = answering(ctx.calls, transcript=answered("Quiet.", "native-1:r1", None))
+    assert run(match_replies(ctx, NOW + 30)) == 1
+    ctx.run = answering(ctx.calls, sent=RunResult(2, None, 80, "0" * 64, False))  # refused before it typed
+    run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert [(r["state"], r["baseline"] is not None) for r in rows(ctx)] == [("replied", True), ("refused", True)]
+    say(ctx, d, "And the backlog?", OTHER_MID)
+    ctx.run = answering(ctx.calls, transcript=answered("Two open.", "native-1:r3", "native-1:r2"))
+    assert run(match_replies(ctx, NOW + 60)) == 1  # r2 is not r1, the request of the send before the refused one
+    assert replies(ctx) == [("Quiet.", False), ("Two open.", True)]
+
+
+def test_a_request_a_pending_poll_gave_is_kept_and_counts_once_its_send_ends_held(tmp_path):
+    ctx, d = setup(tmp_path)
+    say(ctx, d, "Status, please.", MID)
+    ctx.run = answering(ctx.calls, transcript={"outcome": "pending", "request_id": "native-1:r1",
+                                               "state": {"cursor": 5}})
+    assert run(match_replies(ctx, NOW + 5)) == 0
+    assert json.loads(rows(ctx)[0]["baseline"]) == {"identity": IDENTITY, "state": {"cursor": 5},
+                                                    "request_id": "native-1:r1"}
+    ctx.run = answering(ctx.calls, transcript={"outcome": "pending", "request_id": None, "state": {"cursor": 6}})
+    assert run(match_replies(ctx, NOW + 10)) == 0  # a poll that gives none keeps the request a poll gave
+    assert json.loads(rows(ctx)[0]["baseline"]) == {"identity": IDENTITY, "state": {"cursor": 6},
+                                                    "request_id": "native-1:r1"}
+    ctx.run = answering(ctx.calls, transcript=SUPERSEDED)  # r2 came after the prompt: the copy holds
+    assert run(match_replies(ctx, NOW + 15)) == 0 and rows(ctx)[0]["state"] == "held"
+    say(ctx, d, "And the backlog?", OTHER_MID)
+    ctx.run = answering(ctx.calls, transcript=answered("Two open.", "native-1:r3", "native-1:r2"))
+    assert run(match_replies(ctx, NOW + 60)) == 1
+    assert replies(ctx) == [("Two open.", True)]
+
+
 def test_a_completed_poll_with_no_text_ends_the_row_with_no_message(tmp_path):
     ctx, _ = sent_message(tmp_path)
     ctx.run = answering(ctx.calls, transcript=completed("\u200b\n"))

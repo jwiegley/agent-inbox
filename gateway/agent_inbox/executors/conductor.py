@@ -39,15 +39,25 @@ since a new process awaits none.
 
 `match_replies` reads, at each engine tick, each `sent` row's transcript from its baseline for the turn that answers its
 prompt (`poll`, as the discussion worker reads one, §7.5), its new state kept as the row's baseline while the turn is
-still pending, as the worker keeps it. A completed turn is the agent's message in the session's chat, its text sanitized
-first (§12.2 item 2, C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`. A reply to More or
-Digest begins the steward's chat when it has none (§7.1); a reply to John's own asks, his message, More and Digest,
-brings a chat done for now back to the stream (§7.3); any reply is the chat's newest agent message, its `since`, its ask
-and its chips (C1.1, C1.2). The copy's poll takes only the watched prompt as the first human request after the baseline,
-and holds when another comes before it or after it, so a completed reply never follows other input there and
-`after_other_input` stays false. A poll that the copy holds ends the row, `held`, since no reply can be matched from
-that baseline any more, and John's message reads `Held: no reply yet; check the session`; a read that the launcher
-failed is made again at the next tick. While a send to a chat waits for its reply the chat's turn is the agent's.
+still pending, as the worker keeps it, and with it the request that the copy took the prompt as (`request_id`), once a
+poll gives it. A completed turn is the agent's message in the session's chat, its text sanitized first (§12.2 item 2,
+C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`. A reply to More or Digest begins the
+steward's chat when it has none (§7.1); a reply to John's own asks, his message, More and Digest, brings a chat done for
+now back to the stream (§7.3); any reply is the chat's newest agent message, its `since`, its ask and its chips (C1.1,
+C1.2).
+
+The reply is marked `after_other_input` when the poll saw another human request first (§7.5, C2.2): the newest request
+that the session took before the prompt, which the copy's snapshot finds and each poll carries in its state
+(`observed_request_id`, as rule 5 of withdrawal reads it), is not the request of the gateway's previous send to the
+session, so a human request that the gateway did not send came between the two. That previous send is the newest one
+before it that may have typed something, agent-deck called for it and no refusal its outcome; when no poll gave its
+request, or there is none, nothing marks the reply, since any request would then read as other input (rule 5 makes no
+read then either). Other input after the baseline is never passed over: the copy's poll takes only the watched prompt
+as the first human request after the baseline, and holds when another comes before it or after it
+(`thread_transcript.py`'s `_accept`). A poll that the copy holds ends the row, `held`, since no reply can be matched
+from that baseline any more, and John's message reads `Held: no reply yet; check the session`; a read that the
+launcher failed is made again at the next tick. While a send to a chat waits for its reply the chat's turn is the
+agent's.
 
 A chat's messages, the reply, a divider and John's own, are stored withheld in their events when the chat is Positron's
 (C1.6; the coordinator's ruling on Task 22: a conductor's chat is Positron's exactly when `is_positron` says so for its
@@ -79,7 +89,9 @@ from agent_inbox.shape.chats import prose_parts, quick_replies, shape_conductor_
 from agent_inbox.shape.risk import assess
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, RECEIPTS, REFUSALS, GatewayError
-from agent_inbox.withdrawal import _BROUGHT_BACK  # rule 5's own, so that the chats a reply brings back have one copy
+# Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
+# that a read of the copy found in the session's transcript.
+from agent_inbox.withdrawal import _BROUGHT_BACK, _observed_request
 
 SEND_TIMEOUT_S = 90.0  # agent-deck's send waits for a ready composer before it types; a send that runs past this is
 #                        uncertain and never made again (§7.4)
@@ -261,7 +273,8 @@ def _outcome(result: RunResult, send_id: str) -> tuple[str, str | None]:
 
 def _insert(db: sqlite3.Connection, send_id: str, attempt: _Send, text: str) -> None:
     """The send's row of `conductor_sends`, in the caller's transaction, `sending`: its prompt the text typed, which a
-    poll must match; its baseline, the identity and the snapshot's state (§7.5), is kept in it later (`_baselined`)."""
+    poll must match; its baseline, the identity and the snapshot's state (§7.5), is kept in it later (`_baselined`), and
+    with it the request that a poll gives (`_learned`)."""
     db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, baseline, "
                "sent_at, state, reply_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'sending', NULL)",
                (send_id, attempt.session_id, attempt.chat_id, attempt.message_id, attempt.item_id, attempt.op, text))
@@ -548,11 +561,13 @@ async def _match(ctx: Context, transcripts: Transcripts, row: sqlite3.Row, now: 
     result = await transcripts.poll(identity, identity.get("tool"), baseline["state"], row["prompt"])
     outcome = result.get("outcome")
     if outcome == "completed" and isinstance(result.get("content"), str):
-        return await _replied(ctx, row, sanitize(result["content"]), now)
+        return await _replied(ctx, row, sanitize(result["content"]), now, baseline=_learned(baseline, result),
+                              observed=_observed_request(result))
     if outcome == "pending" and isinstance(result.get("state"), dict):
         with txn(ctx.db):
             ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'sent'",
-                           (json.dumps({**baseline, "state": result["state"]}, ensure_ascii=False), row["send_id"]))
+                           (json.dumps({**_learned(baseline, result), "state": result["state"]}, ensure_ascii=False),
+                            row["send_id"]))
         return 0
     if outcome == "held" and result.get("reason") == LAUNCHER_FAILED["reason"]:
         log_event("conductor.poll_failed", send=row["send_id"])
@@ -561,11 +576,43 @@ async def _match(ctx: Context, transcripts: Transcripts, row: sqlite3.Row, now: 
     return 0
 
 
-async def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float) -> int:
+def _learned(baseline: dict, result: dict) -> dict:
+    """The row's `baseline` with the request that the copy took its prompt as, when the poll `result` gives one
+    (`request_id`), kept for the replies to the session's later sends (`_after_other_input`); a poll that gives none
+    keeps the one that an earlier poll gave."""
+    request = result.get("request_id")
+    return {**baseline, "request_id": request} if isinstance(request, str) and request else baseline
+
+
+def _after_other_input(db: sqlite3.Connection, row: sqlite3.Row, observed: str | None) -> bool:
+    """Whether the reply to the send `row` follows other input (§7.5, C2.2), read in the caller's transaction: the
+    newest request that the session took before the send's prompt, `observed`, is not the request of the gateway's
+    previous send to the session, the newest before this one that may have typed something (agent-deck called for it,
+    which its baseline tells, and no refusal its outcome), so that a human request the gateway did not send came between
+    the two. False when the copy saw no request before the prompt, when there is no previous send, and when no poll gave
+    its request, or its row cannot be read, since any request would then read as other input."""
+    if observed is None:
+        return False
+    previous = db.execute("SELECT baseline FROM conductor_sends WHERE session_id = ? AND baseline IS NOT NULL "
+                          "AND state != 'refused' AND rowid < (SELECT rowid FROM conductor_sends WHERE send_id = ?) "
+                          "ORDER BY rowid DESC LIMIT 1", (row["session_id"], row["send_id"])).fetchone()
+    if previous is None:
+        return False
+    try:
+        known = json.loads(previous["baseline"]).get("request_id")
+    except (ValueError, AttributeError):  # a row that cannot be read tells nothing, and keeps no reply from its chat
+        return False
+    return isinstance(known, str) and known != observed
+
+
+async def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, baseline: dict,
+                   observed: str | None) -> int:
     """The reply, `text` sanitized already, written in one transaction: the agent's message in the chat, when it says
-    anything, in a chat that a reply to More or Digest begins when there is none; John's message, `replied`; the chat,
-    its newest agent message this one; and the row, `replied`. A first chat whose session the catalog lacks waits for
-    the next tick."""
+    anything, marked `after_other_input` when the poll saw another human request first, the newest before the prompt
+    being `observed` (`_after_other_input`), in a chat that a reply to More or Digest begins when there is none; John's
+    message, `replied`; the chat, its newest agent message this one; and the row, `replied`, its baseline `baseline`,
+    which keeps the request that the poll gave. A first chat whose session the catalog lacks waits for the next
+    tick."""
     made = None
     if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
         made = await _first_chat(ctx, row["session_id"], now)
@@ -583,11 +630,13 @@ async def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float) -> int
         reply = None
         if text.strip():
             message = blank_message(row["chat_id"], None, "agent", ts(now))
-            message.update(text=text, format="markdown", ask=prose_parts(text)[0])
+            message.update(text=text, format="markdown", ask=prose_parts(text)[0],
+                           after_other_input=_after_other_input(db, row, observed))
             reply = put_message(db, message, now, f"reply:send:{row['send_id']}", positron)
         _johns_delivery(ctx, row, "replied", None, now, positron)
-        db.execute("UPDATE conductor_sends SET state = 'replied', reply_message_id = ? WHERE send_id = ?",
-                   (None if reply is None else reply["message_id"], row["send_id"]))
+        db.execute("UPDATE conductor_sends SET state = 'replied', reply_message_id = ?, baseline = ? WHERE send_id = ?",
+                   (None if reply is None else reply["message_id"], json.dumps(baseline, ensure_ascii=False),
+                    row["send_id"]))
         if chat is not None and chat["chat"] is not None:
             put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=row["op"] in _JOHNS), now,
                      ctx.tag_key)
