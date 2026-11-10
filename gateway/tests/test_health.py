@@ -358,9 +358,12 @@ def test_an_app_answer_that_the_audit_accepted_is_signed_and_every_other_app_row
     ctx = make_ctx(tmp_path)
     device = enrol(ctx)  # the iPhone
     accepted, refused = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", UUID
-    for answer_id, verdict, extra in ((accepted, "accepted", {"replayed": False}), (refused, "refused", {})):
+    # Amended for the coordinator's ruling on Task 36 (in 40c): an answer signs only the reply on its own row's item,
+    # so each record names the row its reply is on.
+    for answer_id, verdict, extra, row_id in ((accepted, "accepted", {"replayed": False}, "aaaaaaaaaaaa"),
+                                              (refused, "refused", {}, "bbbbbbbbbbbb")):
         append_audit(ctx.db, audit_body("answer", T0, device_id=device, answer_id=answer_id,
-                                        target="qna:2b3b5c56de32", path="screen", verdict=verdict, **extra), T0)
+                                        target="qna:" + row_id, path="screen", verdict=verdict, **extra), T0)
     rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=reply)) for row_id, reply in (
         ("aaaaaaaaaaaa", f"app:{device}:screen:{accepted}"), ("bbbbbbbbbbbb", f"app:{device}:swipe:{refused}"),
         ("cccccccccccc", f"app:ha:watch:{UUID}"), ("dddddddddddd", "app:not-c8-2"),
@@ -782,3 +785,104 @@ def test_the_report_says_when_the_store_cannot_be_read_and_makes_none(tmp_path, 
     with pytest.raises(SystemExit) as exit_:
         main(["--env", "prod", "--state-dir", str(tmp_path), "report", "--days", "-1"])
     assert exit_.value.code == 2
+
+
+# Task 40c: the coordinator's rulings on Task 36. An `app:` reply is signed only by an answer accepted for its own
+# row's item and not undone since; the replies checked and the day the reconciliation is on are kept in `meta`, so that
+# a restart raises nothing twice and a day that ended while the gateway was down is reconciled at the next check; and
+# the ended day's settlement and the day's advance are one transaction.
+
+from agent_inbox import health as health_module
+from agent_inbox.health import CHECKED_KEY, RECONCILED_DAY
+
+COPIED, CANCELLED, DROPPED, STEP = ("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+                                    "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f", "3d4e5f6a-7b8c-4d9e-8f1a-2b3c4d5e6f7a")
+
+
+def answered(ctx, device, answer_id, target):
+    """The `answer` record of an answer the app's call accepted for `target`, as `api.writes._accept` writes it."""
+    append_audit(ctx.db, audit_body("answer", T0, device_id=device, answer_id=answer_id, target=target, path="screen",
+                                    verdict="accepted", replayed=False), T0)
+
+
+def hold_ended(ctx, op, device, answer_id, target, **fields):
+    """The record of the answer's hold ended untaken, `hold-cancel` or `hold-drop`, as `Holds._record` writes it."""
+    append_audit(ctx.db, audit_body(op, T0, device_id=device, hold_id=UUID, hold_op="answer", target=target,
+                                    targets=None, answer_id=answer_id, **fields), T0)
+
+
+def unsigned(ctx):
+    return sorted(item_id for item_id in notices(ctx) if item_id.startswith("pipe:answer-unsigned:"))
+
+
+def test_an_app_reply_is_signed_only_by_an_answer_accepted_for_its_rows_item_and_not_undone_since(tmp_path):
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)
+    answered(ctx, device, COPIED, "qna:aaaaaaaaaaaa")
+    answered(ctx, device, CANCELLED, "qna:bbbbbbbbbbbb")
+    hold_ended(ctx, "hold-cancel", device, CANCELLED, "qna:bbbbbbbbbbbb", verdict="accepted", replayed=False)
+    answered(ctx, device, CANCELLED, "qna:bbbbbbbbbbbb")  # its replay after the undo signs nothing again
+    answered(ctx, device, DROPPED, "qna:cccccccccccc")
+    hold_ended(ctx, "hold-drop", device, DROPPED, "qna:cccccccccccc", code="restart")
+    form = stored(ctx, "qna:dddddddddddd", native={**blank_item("qna:x", "poll", "menu")["native"],
+                                                   "router_id": "dddddddddddd"})
+    put_item(ctx.db, {**form, "native": {**form["native"], "router_id": "eeeeeeeeeeee"}}, T0, ctx.tag_key)
+    answered(ctx, device, STEP, "qna:dddddddddddd")  # the form's answer, typed at its current step's row
+    rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=f"app:{device}:screen:{answer_id}"))
+            for row_id, answer_id in (("aaaaaaaaaaaa", COPIED), ("ffffffffffff", COPIED), ("bbbbbbbbbbbb", CANCELLED),
+                                      ("cccccccccccc", DROPPED), ("eeeeeeeeeeee", STEP))]
+    check(Health(ctx), T0, router_rows=rows)
+    # the reply copied onto another row, the one whose answer John undid, and the one the gateway dropped unsent
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1", "pipe:answer-unsigned:2", "pipe:answer-unsigned:3"]
+    assert set(notices(ctx).values()) == {"An answer was recorded in your iPhone's name that it did not send"}
+
+
+def test_a_restart_raises_nothing_twice_for_a_reply_already_checked_and_the_pairs_kept_follow_the_rows(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ghost = RouterRow(**router_row(id="eeeeeeeeeeee", status="recorded", reply=f"app:7c1e2b9a40d3:screen:{UUID}"))
+    other = RouterRow(**router_row(id="ffffffffffff", status="recorded", reply=f"app:7c1e2b9a40d3:swipe:{UUID}"))
+    check(Health(ctx), T0, router_rows=[ghost, other])
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1", "pipe:answer-unsigned:2"]
+    check(Health(ctx), T0 + 5, router_rows=[ghost, other])  # a restart: the pairs checked are the store's
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1", "pipe:answer-unsigned:2"]
+    check(Health(ctx), T0 + 10, router_rows=[ghost])  # a row that left the rows read is forgotten
+    assert json.loads(meta_get(ctx.db, CHECKED_KEY)) == [["eeeeeeeeeeee", ghost.reply]]
+    check(Health(ctx), T0 + 15, router_rows=None)  # a store that could not be read changes nothing
+    assert json.loads(meta_get(ctx.db, CHECKED_KEY)) == [["eeeeeeeeeeee", ghost.reply]]
+
+
+def test_a_day_that_ended_while_no_health_ran_is_reconciled_at_the_next_check(tmp_path):
+    ctx = make_ctx(tmp_path)
+    check(Health(ctx), T0)  # the gateway's last check of 2026-11-07 finds nothing missing, and it stops
+    assert meta_get(ctx.db, RECONCILED_DAY) == "2026-11-07"
+    lost = "a" * 64
+    view = StateView(1, PASS, {lost: receipt(lost, sent_at=MIDNIGHT - 600)}, {})  # Discord took a page at 23:50
+    check(Health(ctx), MIDNIGHT + 3600, state=view, state_changed=True)  # a gateway started the next day
+    assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
+    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-07"))["missing"] == 1
+    assert meta_get(ctx.db, RECONCILED_DAY) == "2026-11-08"
+    check(Health(ctx), MIDNIGHT + 3700, state=view, state_changed=True)  # and once only
+    assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
+
+
+def test_the_ended_days_settlement_and_the_days_advance_commit_together(tmp_path, monkeypatch):
+    # The reviewer's N2: today's reconciliation failing after the ended day's settlement leaves the next check
+    # nothing of that day to settle again, and no second notice of it.
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0)
+    lost = "a" * 64
+    view = StateView(1, PASS, {lost: receipt(lost, sent_at=MIDNIGHT - 600)}, {})
+    real, failed = health_module._reconciled, []
+
+    def fails_once_for_today(db, state, day, tz):
+        if day.isoformat() == "2026-11-08" and not failed:
+            failed.append(day)
+            raise sqlite3.OperationalError("database is locked")
+        return real(db, state, day, tz)
+    monkeypatch.setattr(health_module, "_reconciled", fails_once_for_today)
+    check(h, MIDNIGHT + 5, state=view, state_changed=True)
+    assert failed and list(reconciles(ctx)) == ["pipe:reconcile:1"]
+    check(h, MIDNIGHT + 10, state=view)
+    assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
+    assert h.snapshot(MIDNIGHT + 10)["reconciliation"]["date"] == "2026-11-08"  # today's, once it could be made

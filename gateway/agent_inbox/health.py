@@ -22,7 +22,8 @@ which send a health frame only when it differs from the last one but for its `at
 freshness line shows it.
 
 The reconciliation (§12.10) compares the receipts of the pages that Discord confirmed on a local day with the items
-the gateway holds, after each new `state.json` and once more at local midnight for the day that ended; each day's
+the gateway holds, after each new `state.json` and once more at local midnight for the day that ended, or at the first
+check after it when the gateway was down at midnight, since the day it is on is kept in `meta` too; each day's
 result is kept in `meta`, where the report reads it, and a day with pages that reached Discord but not the app raises
 the `reconcile` notice, which a day that ends with pages still missing leaves in the stream until John reads it. The
 scanner never prunes its receipts, so each day counts only the receipts sent that day, and only those sent since the
@@ -59,7 +60,7 @@ from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.routercopy import NO_COPY
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
-from agent_inbox.sources import Snapshot
+from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
 from agent_inbox.store import DAY, get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import NOTICE_ASKS, VIA_WORDS, line
 
@@ -71,6 +72,9 @@ UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachabl
 NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}  # C10.1 in slice 1
 RECONCILE_FROM = "reconcile_from"  # meta: when the gateway first checked its health, from which receipts count
 DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its local date, `YYYY-MM-DD`
+RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on, each day before it settled
+CHECKED_KEY = "unsigned_checked"  # meta: the router rows' `app:` replies checked, as `[row, reply]` pairs
+_UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's hold untaken (`_signed`)
 _NOT_READ = "unreadable"  # C10.1's state of a source that no snapshot has read yet
 _GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose commit the snapshot names
 
@@ -402,9 +406,7 @@ class Health:
         self._state: StateView | None = None  # the latest good view of state.json, as the last check read it
         self._sources: dict | None = None  # C10.1's sources but the catalog, as the last check read them
         self._hosts: dict[str, HostState] = {}  # the hosts as the last check read them, while there is no catalog
-        self._checked_rows: set[tuple[str, str]] = set()  # the router rows' `app:` replies checked, by (row, reply)
         self._confirmed: set[str] = set()  # the devices whose `pair-confirm` record has been found
-        self._day: date | None = None  # the local day of the last reconciliation
         self._reconciliation: dict | None = None  # C10.1's `reconciliation`, as it last ran
 
     async def evaluate(self, snapshot: Snapshot, now: float) -> None:
@@ -526,20 +528,30 @@ class Health:
 
     def _reconcile(self, snap: Snapshot, now: float) -> None:
         """The reconciliation of the local day, after each new `state.json`, and at the first check of a new day, once
-        more for the day that ended, as for the day of a `reconcile` episode still open from before a restart that
-        missed its midnight; `reconcile` while today's has pages missing from the app, with their number. A day's
-        notice outlives its day while its pages are still missing (`_day_ended`). Nothing is reconciled before
-        `state.json` has been read once."""
+        more for each day that has ended since: the day the reconciliation was on, which `meta.reconcile_day` keeps
+        (RECONCILED_DAY), so that a day that ended while the gateway was down is reconciled at the next check, and the
+        day of a `reconcile` episode still open from before (the coordinator's ruling on Task 36, in 40c). The ended
+        days are settled and the day advanced in one transaction, so that a check that fails after them settles
+        none of them twice (the reviewer's N2). `reconcile` while today's has pages missing from the app, with their
+        number, today's reconciliation made again at each check until it has been made once. A day's notice outlives
+        its day while its pages are still missing (`_day_ended`). Nothing is reconciled before `state.json` has been
+        read once."""
         if snap.state is None:
             return
-        tz = self.ctx.cfg.tz
+        db, tz = self.ctx.db, self.ctx.cfg.tz
         today = _local_day(now, tz)
-        raised = self.notices.opened_at("reconcile")
-        for day in sorted({self._day, None if raised is None else _local_day(raised, tz)} - {None, today}):
-            self._day_ended(_reconciled(self.ctx.db, snap.state, day, tz), now)
-        if snap.state_changed or self._day != today or self._reconciliation is None:
-            self._reconciliation = _reconciled(self.ctx.db, snap.state, today, tz)
-            self._day = today
+        kept = meta_get(db, RECONCILED_DAY)
+        if kept != today.isoformat():
+            raised = self.notices.opened_at("reconcile")
+            days = {None if kept is None else date.fromisoformat(kept),
+                    None if raised is None else _local_day(raised, tz)}
+            with txn(db):
+                for day in sorted(day for day in days if day is not None and day < today):
+                    self._day_ended(_reconciled(db, snap.state, day, tz), now)
+                meta_set(db, RECONCILED_DAY, today.isoformat())
+        if (snap.state_changed or self._reconciliation is None
+                or self._reconciliation["date"] != today.isoformat()):
+            self._reconciliation = _reconciled(db, snap.state, today, tz)
             if self._reconciliation["missing"] > 0:
                 self.notices.open("reconcile", now, n=self._reconciliation["missing"])
             else:
@@ -562,23 +574,32 @@ class Health:
 
     def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
         """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer
-        of the app's accounts for: `app:<device>:<path>:<answer_id>` with no `answer` record of that device and id
-        whose verdict is `accepted`; any `app:ha:` reply, since slice 1 consumes no nonce of Home Assistant's; and an
-        `app:` reply of neither form. Each row is checked once for each reply, the rows the engine has read at this
-        tick; a store that could not be read is checked at the next."""
+        of the app's accounts for: `app:<device>:<path>:<answer_id>` that no answer of that device and id signs for
+        that row (`_signed`); any `app:ha:` reply, since slice 1 consumes no nonce of Home Assistant's; and an `app:`
+        reply of neither form. Each row is checked once for each reply, the rows the engine has read at this tick, and
+        the pairs checked are kept in `meta.unsigned_checked` (CHECKED_KEY), each with the notice it raised in one
+        transaction, so that a restart raises nothing twice (the coordinator's ruling on Task 36, in 40c); a pair is
+        forgotten once its row leaves the rows the engine reads, those created in the last 7 days
+        (`sources.ROUTER_WINDOW_S`) and those an open item names. A store that could not be read is checked at the
+        next tick, and a tick that finds nothing new writes nothing."""
         if snap.router_rows is None:
             return
+        db = self.ctx.db
         present = {(row.id, row.reply) for row in snap.router_rows if row.reply and row.reply.startswith("app:")}
-        self._checked_rows &= present
-        fresh = sorted(present - self._checked_rows)
-        if not fresh:
+        value = meta_get(db, CHECKED_KEY)
+        checked = set() if value is None else {(row_id, reply) for row_id, reply in json.loads(value)}
+        kept = checked & present
+        fresh = sorted(present - kept)
+        if not fresh and kept == checked:
             return
-        named = [(key, winner_of(key[1])) for key in fresh]
-        accepted = _accepted_answers(self.ctx.db, [who["answer_id"] for _, who in named if who["by"] == "app"])
-        for key, who in named:
-            if who["by"] != "app" or (who["device_id"], who["answer_id"]) not in accepted:
-                self.notices.once("answer-unsigned", now, name=self._named(who))
-            self._checked_rows.add(key)
+        with txn(db):
+            signed = _signed(db, fresh, now)
+            for key in fresh:
+                if key not in signed:
+                    self.notices.once("answer-unsigned", now, name=self._named(winner_of(key[1])))
+                kept.add(key)
+            meta_set(db, CHECKED_KEY, json.dumps(sorted([row_id, reply] for row_id, reply in kept),
+                                                 separators=(",", ":")))
 
     def _named(self, who: dict) -> str:
         """The device an unsigned answer was recorded in the name of: an app device by its name in the roster, else by
@@ -612,15 +633,38 @@ class Health:
             self.notices.clear("roster-unseen", now)
 
 
-def _accepted_answers(db: sqlite3.Connection, answer_ids: list[str]) -> set[tuple[str, str]]:
-    """The (device, answer id) of each `answer` record among `answer_ids` whose verdict is `accepted`, a replay's
-    included, read in one pass of the audit."""
-    if not answer_ids:
+def _signed(db: sqlite3.Connection, keys: list[tuple[str, str]], now: float) -> set[tuple[str, str]]:
+    """Those of `keys`, the router rows' `(row, reply)` pairs, whose `app:<device>:<path>:<answer_id>` reply an answer
+    of the app's signs (the coordinator's ruling on Task 36, in 40c): an `answer` record of that device and id whose
+    verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the form's item that showed the row as
+    its current step over the router rows' window (`_qna_ids`), so that a reply copied onto another row is signed by
+    nothing; and which the audit does not show undone since. The audit names an undone answer by the record that ended
+    its hold untaken, whose `device_id` and `answer_id` are the answer's (`_UNDONE_OPS`): `hold-cancel`, John's Undo
+    (C3.3), and `hold-drop`, the gateway's Not sent, after which R1 was never called for it. Once undone an answer
+    stays so, a replay's record after the undo included, since a replay places no hold again."""
+    answers = {key: (who["device_id"], who["answer_id"]) for key in keys
+               if (who := winner_of(key[1]))["by"] == "app"}
+    if not answers:
         return set()
-    rows = db.execute("SELECT device_id, answer_id, body FROM audit WHERE op = 'answer' "
-                      "AND answer_id IN (SELECT value FROM json_each(?))", (json.dumps(answer_ids),))
-    return {(row["device_id"], row["answer_id"]) for row in rows
-            if json.loads(row["body"]).get("verdict") == "accepted"}
+    ids = json.dumps(sorted({answer_id for _, answer_id in answers.values()}))
+    accepted: dict[tuple[str, str], list[tuple[int, object]]] = {}
+    for row in db.execute("SELECT seq, device_id, answer_id, body FROM audit WHERE op = 'answer' "
+                          "AND answer_id IN (SELECT value FROM json_each(?)) ORDER BY seq", (ids,)):
+        body = json.loads(row["body"])
+        if body.get("verdict") == "accepted":
+            accepted.setdefault((row["device_id"], row["answer_id"]), []).append((row["seq"], body.get("target")))
+    undone = {(row["device_id"], row["answer_id"]): row["seq"] for row in db.execute(
+        "SELECT device_id, answer_id, MAX(seq) AS seq FROM audit WHERE op IN (SELECT value FROM json_each(?)) "
+        "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
+        (json.dumps(_UNDONE_OPS), ids))}
+    steps = _qna_ids(db, now - ROUTER_WINDOW_S)
+    signed = set()
+    for key, answer in answers.items():
+        targets = {"qna:" + key[0], steps.get(key[0])}
+        records = [seq for seq, target in accepted.get(answer, ()) if target in targets]
+        if records and undone.get(answer, 0) < min(records):
+            signed.add(key)
+    return signed
 
 
 # The measurements (§16.1, "Measurement from the first day").
