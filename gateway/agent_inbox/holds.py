@@ -21,8 +21,9 @@ of a move that a request made keeps the request's signature.
   device the roster no longer holds active (code `revoked`: a revocation voids the device's writes, C3.6, §13.8); one
   that falls due while the kill switch or the breaker stands (`not_sent`: §13.10 refuses every write); and one whose op
   has no applier (`not_sent`), which can take no effect (the coordinator's ruling on Task 29). An applier that sent
-  nothing has its hold dropped after `applied`, `not_sent`, with the line it gives. A hold of 0 is applied by the call
-  that placed it, without waiting for the loop's next look (C3.1: it takes effect at once).
+  nothing has its hold dropped after `applied`, `not_sent`, with the line it gives; a drop that cannot be written is
+  an applier's failure too, its write's outcome unknown (the coordinator's ruling on Task 35c, in 40d). A hold of 0 is
+  applied by the call that placed it, without waiting for the loop's next look (C3.1: it takes effect at once).
 - `cancel` undoes a hold for the device that placed it (C3.3).
 - `drop_for_target` drops the holds on an item that resolved on outside evidence during its hold, as the engine's
   listener (`attach`), saying why by the winner's line of C11.1 (§6.8); an answer of the app's that the winner names as
@@ -294,21 +295,21 @@ class Holds:
 
     async def _apply(self, hold: dict) -> None:
         """Await `hold`'s applier. One that says it sent nothing (`appliers.NotSent`) has its hold dropped after
-        `applied` (`_unsent`). One that raises is logged by its class name alone, since what it says may quote a
+        `applied` (`_unsent`). One that raises, or whose drop cannot be written, which runs inside the same guard (the
+        coordinator's ruling on Task 35c, in 40d), is logged by its class name alone, since what it says may quote a
         session, and leaves the write's outcome unknown: the hold's items it left `held` or `sending` become
         `uncertain`, with that receipt, and so does its answer's row while its receipt is still `held` or `sending`
-        (`_uncertain`). It is never tried again. The event streams are woken once anything was written, by the applier,
-        by `_unsent` or by `_uncertain`."""
+        (`_uncertain`). It is never tried again, and the task of a hold of 0 ends with nothing to retrieve. The event
+        streams are woken once anything was written, by the applier, by `_unsent` or by `_uncertain`."""
         head = head_seq(self.ctx.db)
         try:
             try:
                 outcome = await apply_hold(self.ctx, hold)
+                if isinstance(outcome, NotSent):
+                    self._unsent(hold, outcome, self.ctx.clock.now())
             except Exception as error:
                 log_event("holds.apply_failed", hold=hold["hold_id"], op=hold["op"], error=type(error).__name__.lower())
                 self._uncertain(hold, self.ctx.clock.now(), type(error).__name__.lower())
-            else:
-                if isinstance(outcome, NotSent):
-                    self._unsent(hold, outcome, self.ctx.clock.now())
         finally:
             if head_seq(self.ctx.db) != head:
                 self.ctx.bus.notify()

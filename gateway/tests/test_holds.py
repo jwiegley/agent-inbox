@@ -907,9 +907,12 @@ def test_an_applier_that_sent_nothing_names_why_in_its_drops_line(tmp_path, monk
     assert receipt_of(ctx) == {"state": "dropped", "code": "not_sent", "text": paused, "at": ts(T0 + 3)}
     assert NOT_SENT == NotSent("Not sent")
 
-def test_a_not_sent_drop_and_its_record_are_written_together_or_not_at_all(tmp_path, monkeypatch):
+def test_a_not_sent_drop_and_its_record_are_written_together_or_not_at_all(tmp_path, monkeypatch, caplog):
     # Amended for the coordinator's rulings on Tasks 30c, 31 and 33 (in 35c): the one move out of `applied` is the drop
-    # of a hold whose applier sent nothing, as `drop_applied`'s store-busy drop was before.
+    # of a hold whose applier sent nothing, as `drop_applied`'s store-busy drop was before. And for the ruling on Task
+    # 35c (in 40d): the drop runs inside the applier's guard, so that one that cannot be written leaves its write's
+    # outcome unknown, as a failed applier does: logged, its item and its answer `uncertain`, never raised.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
     active(ctx)
     async def sent_nothing(c, hold):
@@ -922,11 +925,42 @@ def test_a_not_sent_drop_and_its_record_are_written_together_or_not_at_all(tmp_p
         return real(db, body, now)
     real = holds_module.append_audit
     monkeypatch.setattr(holds_module, "append_audit", broken)
-    with pytest.raises(sqlite3.OperationalError):
-        run(ctx.holds.tick(T0 + 3))
-    assert holds_of(ctx) == {hold["hold_id"]: "applied"}
+    assert [applied["hold_id"] for applied in run(ctx.holds.tick(T0 + 3))] == [hold["hold_id"]]
+    assert holds_of(ctx) == {hold["hold_id"]: "applied"} and records(ctx, "hold-drop") == []  # no drop, no record
     assert [event["state"] for event in hold_events(ctx)] == ["held", "applied"]
-    assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == ("held", "held")
+    assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == ("uncertain", "uncertain")
+    assert [record["code"] for record in records(ctx, "hold-uncertain")] == ["operationalerror"]
+    assert [(line["event"], line["error"]) for line in logged(caplog)] == [("holds.apply_failed", "operationalerror")]
+
+
+def test_a_hold_of_0_whose_not_sent_drop_fails_is_uncertain_and_its_task_ends_with_nothing_to_retrieve(tmp_path,
+                                                                                                      monkeypatch,
+                                                                                                      caplog):
+    # The coordinator's ruling on Task 35c (in 40d): `_unsent` runs inside `_apply`'s guard, so that its failure is
+    # logged as `holds.apply_failed` and takes `_uncertain`'s path, and the task that a hold of 0's own tick began ends
+    # with no exception for no one to retrieve.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    async def sent_nothing(c, hold):
+        return NOT_SENT
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(sent_nothing))
+    def failing(hold, outcome, now):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(ctx.holds, "_unsent", failing)
+    async def go():
+        hold = answer_held(ctx, hold_ms=0)  # placed from the loop: a tick of its own begins it
+        await asyncio.sleep(0)
+        tasks = set(ctx.holds._running)
+        await asyncio.wait(tasks)
+        return hold, [task.exception() for task in tasks]
+    hold, raised = run(go())
+    assert raised == [None]
+    item = get_item(ctx.db, ITEM)
+    assert (holds_of(ctx), item["state"], item["answer"]["receipt"]["state"], receipt_of(ctx)["state"]) == (
+        {hold["hold_id"]: "applied"}, "uncertain", "uncertain", "uncertain")
+    assert [(line["event"], line["hold"], line["error"]) for line in logged(caplog)] == [
+        ("holds.apply_failed", hold["hold_id"], "operationalerror")]
 
 @pytest.mark.parametrize("hook", ["tells", "fails"])
 def test_a_hold_dropped_alone_at_a_restart_still_reaches_its_ops_on_drop(tmp_path, monkeypatch, caplog, hook):
