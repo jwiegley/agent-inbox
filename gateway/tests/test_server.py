@@ -565,12 +565,12 @@ def test_serving_reads_the_results_and_drops_pending_devices_each_minute_and_pru
     run(go())
 
 def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_path, monkeypatch):
-    # `serve` whole, as `agent-inbox --env dev serve` runs it, its agent-deck and conductor this test's own, so that no
-    # call reaches the live fleet. Each listener takes a free port: the two addresses are one here, which a fixed port
-    # cannot serve twice, and 127.0.0.2 is not this host's.
-    conductor, agent_deck = tmp_path / "conductor", tmp_path / "no-agent-deck"
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.1"\nconductor_dir = "{conductor}"\n'
-                                           f'agent_deck = "{agent_deck}"\n')
+    # `serve` whole, as `agent-inbox --env dev serve` runs it, its conductor this test's own, and its agent-deck the
+    # development fleet's stand-in, which refuses every call while this state has no fleet, so that no call reaches the
+    # live fleet. Its two addresses are one, 127.0.0.1, which it binds once (the coordinator's ruling on Task 39, in
+    # 40d), on a free port in place of 7444.
+    conductor = tmp_path / "conductor"
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.1"\nconductor_dir = "{conductor}"\n')
     cfg = load_config("dev", state_dir=tmp_path)
     runners = []
     listen = server.start_listeners

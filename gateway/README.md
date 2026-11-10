@@ -31,7 +31,7 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | `"hera"` | the gateway's name, which the phone shows |
-| `lan`, `wg` | required | hera's address on the home network and on the WireGuard network, the only two the listeners bind: IPv4, neither `0.0.0.0` nor multicast |
+| `lan`, `wg` | required | hera's address on the home network and on the WireGuard network, the only two the listeners bind: IPv4, neither `0.0.0.0` nor multicast; one address named for both is bound once |
 | `port` | 7443 in production, 7444 in development | the listeners' port |
 | `tz` | `"America/Los_Angeles"` | the zone in which refusal lines compose their times |
 | `positron_hosts` | `[]` | hosts whose sessions are Positron work whatever their group |
@@ -47,6 +47,13 @@ The smallest file:
 ```toml
 lan = "192.168.1.20"
 wg = "10.6.0.1"
+```
+
+The development gateway's, for the Simulator, which reaches it at `127.0.0.1:7444`, names hera's loopback address for both, which its listener binds once:
+
+```toml
+lan = "127.0.0.1"
+wg = "127.0.0.1"
 ```
 
 The production tag key is read from the login keychain, once, at start: `/usr/bin/security find-generic-password -s agent-inbox-tag-key -w` must print 32 bytes in base64. The development gateway keeps its own in `tag.key` in its state directory, made when it is absent.

@@ -55,7 +55,7 @@ def test_argv_and_identity(tmp_path):
 
 # Everything below goes beyond the three tests above: what the brief states for the launcher, launch.py, the transcript
 # reader and fake_runner and does not test there.
-import ast, dataclasses, hashlib, os, sqlite3, textwrap
+import ast, dataclasses, hashlib, logging, os, sqlite3, textwrap
 from contextlib import closing
 import pytest
 from agent_inbox.launch import call_launcher, development_env
@@ -302,6 +302,7 @@ def test_call_launcher_in_development_reaches_the_fixture_fleet(tmp_path, monkey
     (tmp_path / "gateway.toml").write_text(TOML)
     cfg = dataclasses.replace(load_config("dev", state_dir=tmp_path), agent_deck=str(tmp_path / "devbin/agent-deck"),
                               tmux_tmpdir=tmp_path / "tmux")
+    (tmp_path / "tmux").mkdir()  # the fleet's tmux directory, which a call needs (the ruling on Task 39, in 40d)
     copy = tmp_path / "router/abc"; seen, runner = recorder()
     run(call_launcher(cfg, copy, "transcript", {}, 30, run=runner))
     assert seen[0]["env"] == {"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": "",
@@ -309,6 +310,24 @@ def test_call_launcher_in_development_reaches_the_fixture_fleet(tmp_path, monkey
     assert seen[0]["argv"][-2] == str(tmp_path / "fleet" / "director")
     run(call_launcher(dataclasses.replace(cfg, agent_deck="agent-deck"), copy, "transcript", {}, 30, run=runner))
     assert seen[1]["env"] == {"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": "", "PATH": "/usr/bin:/bin"}
+
+
+@pytest.mark.parametrize("tmux", ["a file", "absent", "a link to nothing"])
+def test_call_launcher_in_development_runs_nothing_while_the_fleets_tmux_directory_is_none(tmp_path, caplog, tmux):
+    # The coordinator's ruling on Task 39 (in 40d): tmux takes a TMUX_TMPDIR that resolves to no directory for none,
+    # and dials /tmp's server, hera's live one; so no launcher runs, as `fleet._tmux` and `fake_cli` refuse.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    (tmp_path / "gateway.toml").write_text(TOML)
+    cfg = load_config("dev", state_dir=tmp_path)
+    if tmux == "a file":
+        (tmp_path / "tmux").write_text("")
+    elif tmux == "a link to nothing":
+        (tmp_path / "tmux").symlink_to(tmp_path / "gone", target_is_directory=True)
+    seen, runner = recorder()
+    got = run(call_launcher(cfg, tmp_path / "router/abc", "transcript", {}, 30, run=runner))
+    assert (seen, got) == ([], RunResult(None, None, 0, EMPTY_SHA256, False))  # as a program that could not start
+    logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [(line["event"], line["sub"]) for line in logged] == [("launch.no_tmux_dir", "transcript")]
 
 
 def test_development_env_clears_an_inherited_tmux_and_production_has_none(tmp_path, monkeypatch):
@@ -407,6 +426,7 @@ def test_in_development_the_copy_s_tmux_and_agent_deck_are_the_fixture_fleet_s(t
     (tmp_path / "gateway.toml").write_text(TOML)
     cfg = dataclasses.replace(load_config("dev", state_dir=tmp_path), conductor_python=Path(sys.executable),
                               agent_deck=str(devbin / "agent-deck"), tmux_tmpdir=tmp_path / "tmux")
+    (tmp_path / "tmux").mkdir()  # the fleet's tmux directory, which a call needs (the ruling on Task 39, in 40d)
     got = run(Transcripts(cfg, lambda: copy).question({"session": "s"}, None))
     assert (got["tmux"], got["tmux_socket"], got["agent_deck"]) == (
         str(tmp_path / "tmux"), "", str(devbin / "agent-deck"))

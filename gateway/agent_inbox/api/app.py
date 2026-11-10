@@ -91,13 +91,14 @@ def build_app(ctx: Context) -> web.Application:
 
 async def start_listeners(app: web.Application, cfg: Config, ssl_ctx: ssl.SSLContext) -> web.AppRunner:
     """Serve `app` with `ssl_ctx` on hera's two addresses, the LAN's and WireGuard's, at `cfg.port`, and on no other
-    (§13.1, CC-1), with aiohttp's access log off (§12.9). The runner is returned for its cleanup, which gives a request
-    still at work SHUTDOWN_TIMEOUT_S, cancels it, and gives it as long again to end; when a listener cannot start,
-    what was started is cleaned up and the error raised."""
+    (§13.1, CC-1), with aiohttp's access log off (§12.9); an address named for both, as the development gateway's
+    127.0.0.1 is, is bound once (the coordinator's ruling on Task 39, in 40d). The runner is returned for its cleanup,
+    which gives a request still at work SHUTDOWN_TIMEOUT_S, cancels it, and gives it as long again to end; when a
+    listener cannot start, what was started is cleaned up and the error raised."""
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=SHUTDOWN_TIMEOUT_S)
     await runner.setup()
     try:
-        for address in (cfg.lan, cfg.wg):
+        for address in dict.fromkeys((cfg.lan, cfg.wg)):  # in order, each once
             await web.TCPSite(runner, address, cfg.port, ssl_context=ssl_ctx).start()
     except BaseException:
         await runner.cleanup()

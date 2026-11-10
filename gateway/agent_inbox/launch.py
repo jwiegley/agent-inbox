@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 
 from agent_inbox.config import Config
-from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.logrule import log_event
+from agent_inbox.readers.run import EMPTY_SHA256, RunResult, run_json
 
 LAUNCHER = Path(__file__).resolve().parents[1] / "launcher.py"
 
@@ -53,9 +54,15 @@ async def call_launcher(cfg: Config, copy_dir: Path, sub: str, payload: dict | N
     """Run the launcher's `sub` from the copy at `copy_dir`, with `payload` as JSON on its stdin (an empty stdin when
     None), waiting at most `timeout` seconds. In development (`cfg.tmux_tmpdir` set), the copy's code gets
     `development_env` and the development PATH, so that its tmux and agent-deck calls reach the fixture fleet and never
-    the live one."""
+    the live one; and while `<state>/tmux` is not a directory nothing is run, as `devfleet.fleet._tmux` and the
+    stand-in agent-deck refuse then, since tmux takes a `TMUX_TMPDIR` that resolves to no directory for none and dials
+    /tmp's server, hera's live one (the coordinator's ruling on Task 39, in 40d): the call is logged as
+    `launch.no_tmux_dir` and is a result with no exit code, as a program that could not be started is."""
     env = development_env(cfg)
     if env is not None:
+        if not cfg.tmux_tmpdir.is_dir():
+            log_event("launch.no_tmux_dir", sub=sub)
+            return RunResult(None, None, 0, EMPTY_SHA256, False)
         env["PATH"] = _development_path(cfg)
     return await run(launcher_argv(cfg, copy_dir, sub), stdin=None if payload is None else json.dumps(payload),
                      timeout=timeout, env=env)

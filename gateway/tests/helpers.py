@@ -471,9 +471,9 @@ def approved_copy() -> CopyInfo | None:
 
 def dev_config(tmp_path: Path) -> Config:
     """A development configuration whose state directory is `tmp_path`, for the tests on hera's fixture fleet (Tasks 39
-    and 40): a gateway.toml, `lan = "127.0.0.1"`, whose `conductor_dir` is the real one, production's, whose git objects
-    the router copy is taken from; and in its own store the commit John approved in the production store
-    (`approved_copy`), approved again as the terminal approves one (`routercopy.approve(..., "terminal",
+    and 40): a gateway.toml, `lan` and `wg` both `127.0.0.1`, whose `conductor_dir` is the real one, production's,
+    whose git objects the router copy is taken from; and in its own store the commit John approved in the production
+    store (`approved_copy`), approved again as the terminal approves one (`routercopy.approve(..., "terminal",
     listed_only=False)`), so that `routercopy.current` finds it. A test with no approved copy to take is skipped. The
     fixture fleet's tmux directory is kept short enough for its socket (`short_tmux_dir`)."""
     approved = approved_copy()
@@ -481,8 +481,10 @@ def dev_config(tmp_path: Path) -> Config:
         pytest.skip("no router copy is approved in the production store")
     tmp_path.mkdir(parents=True, exist_ok=True)
     conductor = load_config("prod").conductor_dir
-    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n'
-                                           f"conductor_dir = {json.dumps(str(conductor))}\n")  # a TOML basic string
+    # the Simulator's address for both, bound once (the coordinator's ruling on Task 39, in 40d); a JSON string is a
+    # TOML basic string
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n'
+                                           f"conductor_dir = {json.dumps(str(conductor))}\n")
     cfg = load_config("dev", state_dir=tmp_path)
     short_tmux_dir(cfg)
     with closing(open_store(cfg.store_path)) as db:

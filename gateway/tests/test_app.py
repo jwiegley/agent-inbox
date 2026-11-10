@@ -591,7 +591,9 @@ def test_any_other_fault_is_internal_and_logs_only_its_class(tmp_path, store):
 def test_the_listeners_serve_tls_1_3_on_both_addresses_with_no_access_log(tmp_path, store, caplog, monkeypatch):
     ctx = make_ctx(tmp_path, store)
     paths = ensure_tls(tmp_path / "tls", ("127.0.0.1", "10.6.0.1"), float(NOW))
-    cfg = dataclasses.replace(ctx.cfg, wg="127.0.0.1", port=0)  # two listeners here, each on its own free port
+    # amended for the coordinator's ruling on Task 39 (in 40d): the one address this host has, named for both, is bound
+    # once, on a free port
+    cfg = dataclasses.replace(ctx.cfg, wg="127.0.0.1", port=0)
     monkeypatch.setattr(logging.getLogger("aiohttp.access"), "disabled", False)  # whatever setup_logging did
     caplog.set_level(logging.INFO, logger="aiohttp.access")
     async def go():
@@ -609,15 +611,35 @@ def test_the_listeners_serve_tls_1_3_on_both_addresses_with_no_access_log(tmp_pa
                     writer.close()
                     await writer.wait_closed()
             async with aiohttp.ClientSession() as session:
-                async with session.post(f"https://127.0.0.1:{ports[1]}/v1/breaker/reset", data=b"{}", ssl=trust) as r:
+                async with session.post(f"https://127.0.0.1:{ports[0]}/v1/breaker/reset", data=b"{}", ssl=trust) as r:
                     assert await refused(r) == (401, "signature_missing")
         finally:
             await runner.cleanup()
-        assert len(ports) == 2
+        assert len(ports) == 1
         async with client_for(build_app(ctx)) as c:  # the test server keeps aiohttp's access log, as a control
             await c.post("/v1/breaker/reset", data=b"{}")
     run(go())
     assert [record.name for record in caplog.records if record.name == "aiohttp.access"] == ["aiohttp.access"]
+
+def test_an_address_named_for_both_listeners_is_bound_once_and_served_on_its_port(tmp_path, store):
+    # The coordinator's ruling on Task 39 (in 40d): the development gateway's lan and wg are both 127.0.0.1, where the
+    # Simulator reaches it on 7444, and a second bind of that one address and port would fail.
+    ctx = make_ctx(tmp_path, store)
+    paths = ensure_tls(tmp_path / "tls", ("127.0.0.1", "127.0.0.1"), float(NOW))
+    with socket.socket() as probe:  # a port free a moment ago, fixed for both listeners as gateway.toml's port is
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    cfg = dataclasses.replace(ctx.cfg, lan="127.0.0.1", wg="127.0.0.1", port=port)
+    async def go():
+        runner = await start_listeners(build_app(ctx), cfg, server_context(paths))
+        try:
+            trust = ssl.create_default_context(cafile=paths.ca)
+            async with aiohttp.ClientSession() as session:
+                async with session.post(f"https://127.0.0.1:{port}/v1/breaker/reset", data=b"{}", ssl=trust) as r:
+                    return runner.addresses, await refused(r)
+        finally:
+            await runner.cleanup()
+    assert run(go()) == ([("127.0.0.1", port)], (401, "signature_missing"))
 
 def test_a_listener_that_cannot_start_leaves_none_running(tmp_path, store):
     ctx = make_ctx(tmp_path, store)

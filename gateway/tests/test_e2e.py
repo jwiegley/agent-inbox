@@ -139,7 +139,7 @@ def production_config(state: Path, agent_deck: str) -> Config:
     """A production configuration whose state directory is the test's own `state`, naming `agent_deck` as gateway.toml
     names it, so that nothing of production's state directory is read or made."""
     state.mkdir(parents=True, exist_ok=True)
-    (state / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nagent_deck = {json.dumps(agent_deck)}\n')
+    (state / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.1"\nagent_deck = {json.dumps(agent_deck)}\n')
     return load_config("prod", state_dir=state)
 
 
