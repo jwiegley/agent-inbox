@@ -26,9 +26,10 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    seq and refusing nothing, and the router copy's files and stores are checked against it.
 Each settle of steps 2 and 3 is its owner's own, written as the owner writes its outcome, with the audit record of what
 the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`, made
-only for a call that has no record of its outcome yet (`audit.cut_off_recorded`), `conductor-send` and `steward-answer`
-with the code `cut_off`, and `hold-uncertain` with the code `cut_off`, so that no trail of an answer, a message or a
-hold ends at its `hold-apply`. It returns `{"holds_dropped", "sends_settled", "pending_expired"}`: the holds dropped,
+only for a call in flight at the stop, its `calling` record with no outcome after it (`audit.last_call`; an answer or
+a message with no call in flight is settled exactly and takes no record), `conductor-send` and `steward-answer` with
+the code `cut_off`, and `hold-uncertain` with the code `cut_off`, so that no trail of an answer, a message or a hold
+ends at its `hold-apply`. It returns `{"holds_dropped", "sends_settled", "pending_expired"}`: the holds dropped,
 the items and messages that it took out of `sending`, and the devices and rekeys that `expire_pending` dropped.
 
 `serve` holds the state directory's lock while it serves, so that a second serve of it starts nothing (`serve_lock`),
@@ -172,9 +173,9 @@ async def startup(ctx: Context) -> dict:
     """What a stop left in flight, settled from each owner's record and never by a new call, then the store's
     upkeep and its checks, in the module docstring's order; `{"holds_dropped", "sends_settled", "pending_expired"}`.
     Everything is read and written at the clock's time when the start began, but the discussion executor's settle of a
-    message, which reads the discussion store off the event loop and stamps what it writes at the clock's time once it
-    has read it (`executors.discussion.settle_cut_off`). A failure of the upkeep or the checks is logged, and the start
-    goes on: the paths the copy's checks hold stay paused as the store keeps them."""
+    message, which reads the discussion store off the event loop and stamps what it writes at the clock's time taken
+    before it reads it (`executors.discussion.settle_cut_off`). A failure of the upkeep or the checks is logged, and
+    the start goes on: the paths the copy's checks hold stay paused as the store keeps them."""
     now = ctx.clock.now()
     holds_dropped = ctx.holds.drop_pending_at_start(now)
     in_hold = _settle_in_hold(ctx, now)

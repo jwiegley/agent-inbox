@@ -525,7 +525,9 @@ def test_a_replay_of_the_answer_in_flight_waits_for_its_row(tmp_path):
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     assert (got["state"], get_item(ctx.db, ITEM)["state"], answers_row(ctx), len(calls)) == ("sending", "sending",
                                                                                            SENDING, 1)
-    assert router_calls(ctx)[0]["replayed"] is True
+    # amended for the coordinator's ruling on Task 40c: the call's outcome follows its `calling` record
+    assert [(call["status"], call.get("replayed")) for call in router_calls(ctx)] == [("calling", None),
+                                                                                    ("submitting", True)]
 
 def test_the_router_store_itself_settles_a_timed_out_call(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); answered(ctx)
@@ -548,8 +550,11 @@ def test_each_call_is_recorded_with_its_ids_status_reason_and_replay_and_never_t
     ctx.run = recording([r1("refused", "publishing"), r1("recorded", response=said)], [])
     ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
     run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    # amended for the coordinator's ruling on Task 40c: each call is recorded `calling` before it begins
     assert [{k: v for k, v in body.items() if k != "seq"} for body in router_calls(ctx)] == [
+        {**IDS, "status": "calling", "reason": None},
         {**IDS, "status": "refused", "reason": "publishing", "replayed": False},
+        {**IDS, "status": "calling", "reason": None},
         {**IDS, "status": "recorded", "reason": None, "replayed": False}]
     text = " ".join(row["body"] for row in ctx.db.execute("SELECT body FROM audit"))
     assert "File (2)" not in text and "selected" not in text and SIG["signature"] not in text
@@ -560,8 +565,9 @@ def test_a_call_with_no_reply_of_c8_2s_is_recorded_as_an_error_with_the_gateways
     ctx.run = recording([result], [])
     ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
     run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    # amended for the coordinator's ruling on Task 40c: the call is recorded `calling` before it begins
     assert [{k: v for k, v in body.items() if k != "seq"} for body in router_calls(ctx)] == [
-        {**IDS, "status": "error", "reason": reason, "replayed": False}]
+        {**IDS, "status": "calling", "reason": None}, {**IDS, "status": "error", "reason": reason, "replayed": False}]
 
 # The sessions' locks.
 
@@ -771,3 +777,104 @@ def test_a_claimed_receipt_names_an_enrolled_winners_device(tmp_path):
 def test_outcomes_maps_only_the_replies_it_settles():
     assert set(OUTCOMES) == {("recorded", None), ("awaiting_confirmation", None), ("unconfirmed", None),
                              ("refused", "changed"), ("refused", "session_changed"), ("refused", "label_mismatch")}
+
+
+# The coordinator's ruling on Task 40c, refined by the whole-branch review: each call of R1 writes its `calling` record
+# in a transaction of its own before it begins, under the session's lock, and one that cannot be written stops the
+# call; the startup asks of the newest call alone whether its outcome followed it, so that a stop in the lock wait or
+# in the publishing wait settles the answer Not sent exactly, and a stop during the second call takes its `cut_off`.
+
+from agent_inbox.executors.router import settle_cut_off
+
+async def until(done, timeout=5.0):
+    async with asyncio.timeout(timeout):
+        while not done():
+            await asyncio.sleep(0.01)
+
+async def stopped(task):
+    """`task` cancelled, as the wind-down cancels an applier at a stop, and waited for."""
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+def calls_of(ctx):
+    return [(body["status"], body["reason"]) for body in router_calls(ctx)]
+
+NOT_SENT_AT = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0 + 5)}
+
+def test_a_stop_in_the_sessions_lock_wait_leaves_no_record_and_the_start_settles_the_answer_not_sent(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([r1("recorded")], calls)
+    item = get_item(ctx.db, ITEM)
+    async def go():
+        async with ctx.locks.lock(item["asker"]["session_id"]):  # another answer's call holds the session
+            task = asyncio.create_task(send_router_answer(ctx, item, ANSWER))
+            await asyncio.sleep(0.01)
+            await stopped(task)
+    run(go())
+    assert (calls, router_calls(ctx)) == ([], [])  # no call began: nothing was typed, and nothing is recorded
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    assert run(settle_cut_off(ctx, get_item(ctx.db, ITEM), T0 + 5)) is True
+    settled = get_item(ctx.db, ITEM)
+    assert (settled["state"], settled["stream"], settled["answer"]["receipt"], answers_row(ctx)) == (
+        "refused", "blocking", NOT_SENT_AT, NOT_SENT_AT)  # Not sent exactly: never uncertain, nothing in flight
+    assert router_calls(ctx) == []
+
+def test_a_stop_in_the_publishing_wait_leaves_one_outcome_record_and_the_start_settles_the_answer_not_sent(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([r1("refused", "publishing")], calls)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="publishing"))  # the scanner still posting the card
+    async def go():
+        task = asyncio.create_task(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+        await until(lambda: len(router_calls(ctx)) == 2)  # the first call heard; the 60 s wait begun
+        await stopped(task)
+    run(go())
+    assert (len(calls), calls_of(ctx)) == (1, [("calling", None), ("refused", "publishing")])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))  # posted since: no second call was made
+    assert run(settle_cut_off(ctx, get_item(ctx.db, ITEM), T0 + 5)) is True
+    settled = get_item(ctx.db, ITEM)
+    assert (settled["state"], settled["answer"]["receipt"], answers_row(ctx)) == ("refused", NOT_SENT_AT, NOT_SENT_AT)
+    assert calls_of(ctx) == [("calling", None), ("refused", "publishing")]  # one call, one outcome: no false cut_off
+
+def test_a_stop_during_the_second_call_writes_its_cut_off_and_the_start_settles_the_card_from_the_row(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        calls.append(argv)
+        if len(calls) == 1:
+            return RunResult(0, r1("refused", "publishing"), 1, "0" * 64, False)
+        await asyncio.Event().wait()  # the second call: R1 at work when the stop comes
+    ctx.run = runner
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    async def go():
+        task = asyncio.create_task(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+        await until(lambda: len(calls) == 2)
+        await stopped(task)
+    run(go())
+    assert calls_of(ctx) == [("calling", None), ("refused", "publishing"), ("calling", None)]
+    assert run(settle_cut_off(ctx, get_item(ctx.db, ITEM), T0 + 5)) is True
+    settled = get_item(ctx.db, ITEM)
+    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(T0 + 5)}
+    assert (settled["state"], settled["answer"]["receipt"], answers_row(ctx)) == ("uncertain", uncertain, uncertain)
+    assert calls_of(ctx) == [("calling", None), ("refused", "publishing"), ("calling", None), ("error", "cut_off")]
+
+@pytest.mark.parametrize("first,typed", [(r1("recorded"), 0), (r1("refused", "publishing"), 1)])
+def test_a_call_whose_calling_record_cannot_be_written_is_not_made_and_its_answer_is_not_sent(tmp_path, monkeypatch,
+                                                                                             caplog, first, typed):
+    # The second case: the first call refused `publishing`, the row then `pending`, and the second's record fails.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([first, r1("recorded")], calls)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    real, begun = router_module.append_audit, []
+    def broken(db, body, now):
+        if body.get("status") == "calling" and (typed == 0 or begun):
+            raise sqlite3.OperationalError("database is locked")
+        begun.append(body["status"])
+        return real(db, body, now)
+    monkeypatch.setattr(router_module, "append_audit", broken)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert (got["state"], got["code"], got["text"], len(calls)) == ("refused", "not_sent", "Not sent", typed)
+    assert get_item(ctx.db, ITEM)["state"] == "refused"  # back in its run: John may answer again
+    assert calls_of(ctx) == ([] if typed == 0 else [("calling", None), ("refused", "publishing")])
+    assert [(e["target"], e["error"]) for e in events(caplog) if e["event"] == "router.calling_unrecorded"] == [
+        (ITEM, "operationalerror")]

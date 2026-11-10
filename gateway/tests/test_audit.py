@@ -1,7 +1,7 @@
 # gateway/tests/test_audit.py
 from agent_inbox.store import open_store
 from agent_inbox.audit import (chain_link, append_audit, audit_body, verify_chain, audit_summaries, approvals,
-                               cut_off_recorded)
+                               Call, last_call)
 from agent_inbox.cli import main
 import sqlite3
 import pytest
@@ -538,23 +538,29 @@ def test_a_kept_entry_above_the_base_is_passed_over(tmp_path):
     assert (audit_kept(db), verify_chain(db)) == (named, (True, None, 2))
 
 
-def test_a_cut_off_record_is_found_by_its_op_its_device_and_its_answer_or_message(tmp_path):
-    # A settle at startup records a call that a stop cut off once (`executors.router.settle_cut_off`,
-    # `executors.discussion.settle_cut_off`): it asks whether the call has a record already, never of another call.
-    # Amended for the coordinator's ruling on Task 38 (in 40c): the call's own record of how it ended counts too, so that
-    # a call heard to time out takes no second record.
+def test_the_newest_call_is_found_by_its_op_its_device_and_its_answer_or_message_with_its_outcome(tmp_path):
+    # Amended for the coordinator's ruling on Task 40c (the `calling` record): each call of R1 or R2 writes `calling`
+    # before it begins and its outcome's record once it is heard, so that the settle at startup asks of the newest call
+    # alone, matched by seq, whether its outcome followed it, never whether the answer has any record at all.
     db = open_store(tmp_path / "inbox.sqlite3")
     other = "5d4c3b2a1f0e"
-    append_audit(db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER, status="error", reason="timeout"),
-                 T0)
-    assert cut_off_recorded(db, "router-call", DEVICE, answer_id=ANSWER)  # a call heard to time out has its record
-    append_audit(db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER, status="error", reason="cut_off"),
-                 T0)
-    append_audit(db, audit_body("discussion-call", T0, device_id=DEVICE, message_id=ANSWER, status="error",
-                                reason="cut_off"), T0)
-    assert cut_off_recorded(db, "router-call", DEVICE, answer_id=ANSWER)
-    assert cut_off_recorded(db, "discussion-call", DEVICE, message_id=ANSWER)
-    assert not cut_off_recorded(db, "discussion-call", DEVICE, answer_id=ANSWER)  # by the column that names it
-    assert not cut_off_recorded(db, "router-call", other, answer_id=ANSWER)
-    assert not cut_off_recorded(db, "conductor-send", DEVICE, answer_id=ANSWER)
-    assert not cut_off_recorded(db, "router-call", DEVICE)  # no answer and no message: none named
+    def record(op, status, at, **ids):
+        append_audit(db, audit_body(op, at, device_id=DEVICE, **ids, status=status, reason=None), at)
+    assert last_call(db, "router-call", DEVICE, answer_id=ANSWER) is None  # no call ever begun
+    record("router-call", "error", T0, answer_id=ANSWER)  # an outcome that no `calling` record precedes names no call
+    assert last_call(db, "router-call", DEVICE, answer_id=ANSWER) is None
+    record("router-call", "calling", T0 + 1, answer_id=ANSWER)
+    assert last_call(db, "router-call", DEVICE, answer_id=ANSWER) == Call(T0 + 1, None)  # in flight
+    record("router-call", "refused", T0 + 2, answer_id=ANSWER)  # `publishing`: the first call heard
+    record("router-call", "error", T0 + 3, answer_id=ANSWER)  # what follows its outcome is no part of it
+    first = last_call(db, "router-call", DEVICE, answer_id=ANSWER)
+    assert (first.began_at, first.outcome["status"], first.outcome["seq"]) == (T0 + 1, "refused", 3)
+    record("router-call", "calling", T0 + 60, answer_id=ANSWER)  # the one more call after `publishing`
+    assert last_call(db, "router-call", DEVICE, answer_id=ANSWER) == Call(T0 + 60, None)
+    record("discussion-call", "calling", T0, message_id=ANSWER)
+    record("discussion-call", "saved", T0 + 4, message_id=ANSWER)
+    assert last_call(db, "discussion-call", DEVICE, message_id=ANSWER).outcome["status"] == "saved"
+    assert last_call(db, "discussion-call", DEVICE, answer_id=ANSWER) is None  # by the column that names it
+    assert last_call(db, "router-call", other, answer_id=ANSWER) is None
+    assert last_call(db, "conductor-send", DEVICE, answer_id=ANSWER) is None
+    assert last_call(db, "router-call", DEVICE) is None  # no answer and no message: none named

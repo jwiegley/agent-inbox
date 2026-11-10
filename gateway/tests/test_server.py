@@ -151,11 +151,18 @@ def refusing():
 
 # Cards left `sending`, from their router rows (C8.2, §4.7, P-F3; the coordinator's ruling on Task 30).
 
+def calling(ctx, at=T0, op="router-call", **ids):
+    """The `calling` record that the executor writes in a transaction of its own as a call of R1, or of R2, begins at
+    `at` (the coordinator's ruling on Task 40c): of the card's own answer, unless `ids` name a message."""
+    names = ids or {"answer_id": ANSWER_ID, "target": CARD, "question_id": ROW}
+    append_audit(ctx.db, audit_body(op, at, device_id=DEVICE, **names, status="calling", reason=None), at)
+
 @pytest.mark.parametrize("status", ["pending", "publishing", None])
 def test_a_card_whose_row_is_still_open_or_cannot_be_read_is_uncertain_with_its_answer(tmp_path, status):
     # The stopped gateway's launcher may outlive it and claim an open row yet; a row that cannot be read tells nothing
-    # of what was pressed. Either way the answer is never sent again, and John is asked to check.
-    ctx = make_ctx(tmp_path); card(ctx)
+    # of what was pressed. Either way the answer is never sent again, and John is asked to check. Amended for the
+    # coordinator's ruling on Task 40c: so for a call in flight at the stop, its `calling` record with no outcome.
+    ctx = make_ctx(tmp_path); card(ctx); calling(ctx)
     def read(qid):
         if status is None:
             raise RouterUnavailable("locked")
@@ -187,7 +194,8 @@ def test_a_card_whose_row_recorded_its_own_answer_is_answered_from_the_tap(tmp_p
 def test_an_answer_whose_row_another_reply_holds_was_never_typed_and_is_refused_not_pending(tmp_path, reply, line):
     # R1 claims a row with its answer's reply before it presses any key (C8.2), so this answer was never typed. The item
     # follows the row, as after the executor's own call (`_from_row`): the engine's rule 1 closes it by its winner.
-    ctx = make_ctx(tmp_path); card(ctx)
+    # Amended for the coordinator's ruling on Task 40c: a call in flight at the stop, as R1 would have refused it.
+    ctx = make_ctx(tmp_path); card(ctx); calling(ctx)
     ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=reply, choice=2))
     run(startup(ctx))
     item = get_item(ctx.db, CARD)
@@ -195,16 +203,17 @@ def test_an_answer_whose_row_another_reply_holds_was_never_typed_and_is_refused_
     assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == ("sending", refused, refused)
 
 def test_an_answer_whose_row_went_on_with_no_reply_is_refused_changed_and_the_item_follows_the_row(tmp_path):
-    ctx = make_ctx(tmp_path); card(ctx)
+    ctx = make_ctx(tmp_path); card(ctx); calling(ctx)  # amended for the ruling on Task 40c: a call in flight
     ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="resolved_elsewhere"))
     report = run(startup(ctx))
     assert (get_item(ctx.db, CARD)["state"], report["sends_settled"]) == ("sending", 0)  # rule 1 closes it, gone
     assert (receipt_of(ctx)["state"], receipt_of(ctx)["code"]) == ("refused", "changed")
 
-@pytest.mark.parametrize("after,state", [(89, "sending"), (90, "uncertain")])
-def test_a_submitting_rows_90_s_count_from_the_items_entry_into_sending_never_from_the_rows_created(tmp_path, after,
-                                                                                                    state):
-    ctx = make_ctx(tmp_path); card(ctx)  # it went `sending` at T0, its row created an hour before
+@pytest.mark.parametrize("after,state", [(99, "sending"), (100, "uncertain")])
+def test_a_submitting_rows_90_s_count_from_its_calls_start_never_from_the_rows_created(tmp_path, after, state):
+    # Amended for the coordinator's ruling on Task 40c: the 90 s count from the call's `calling` record, 10 s after
+    # the card went `sending` at T0 (a wait for the session's lock), its row created an hour before.
+    ctx = make_ctx(tmp_path); card(ctx); calling(ctx, at=T0 + 10)
     ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="submitting", reply=OWN, created=T0 - 3600))
     ctx.clock.advance(after)
     run(startup(ctx))
@@ -218,7 +227,8 @@ def records(ctx, op):
 def test_a_cut_off_cards_call_is_recorded_once_whatever_its_row_says_yet(tmp_path):
     # §12.9: the call's result, cut off, so that the answer's trail does not end at its hold-apply. A later start that
     # finds the card still `sending`, its row having said nothing yet, makes no second record of the one call.
-    ctx = make_ctx(tmp_path); card(ctx)
+    # Amended for the coordinator's ruling on Task 40c: the record follows the call's `calling` record.
+    ctx = make_ctx(tmp_path); card(ctx); calling(ctx)
     ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="submitting", reply=OWN, created=T0 - 3600))
     ctx.clock.advance(30)
     run(startup(ctx))
@@ -226,13 +236,15 @@ def test_a_cut_off_cards_call_is_recorded_once_whatever_its_row_says_yet(tmp_pat
     ctx.clock.advance(60)
     run(startup(ctx))
     assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)["state"]) == ("uncertain", "uncertain")
-    (record,) = records(ctx, "router-call")
+    (began, record) = records(ctx, "router-call")
+    assert (began["status"], began["at"]) == ("calling", ts(T0))
     assert record == {"op": "router-call", "at": ts(T0 + 30), "device_id": DEVICE, "answer_id": ANSWER_ID,
                       "target": CARD, "question_id": ROW, "status": "error", "reason": "cut_off", "replayed": False,
                       "seq": record["seq"]}
 
 def test_a_cards_settle_and_the_record_of_its_call_are_written_together_or_not_at_all(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path); card(ctx); setup_logging(tmp_path / "gateway.log")
+    calling(ctx)  # amended for the coordinator's ruling on Task 40c: a call in flight at the stop takes its record
     ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
     def fails(*args, **kwargs):
         raise sqlite3.OperationalError("disk I/O error")
@@ -278,6 +290,8 @@ def test_messages_left_sending_are_settled_from_their_routes_records(tmp_path):
                                    "6e4f1c3a-ad5f-4b8c-9e3a-4f5a6b7c8d9e", "7f5a2d4b-be6a-4c9d-8f4b-5a6b7c8d9e0f")
     unsent_hold = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
     johns_sending(ctx, saved, "discussion"); johns_sending(ctx, unsaved, "discussion")
+    for mid in (saved, unsaved):  # amended for the coordinator's ruling on Task 40c: R2 called for each, cut off
+        calling(ctx, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
     johns_sending(ctx, cut, "conductor"); johns_sending(ctx, unsent, "conductor", hold_id=unsent_hold)
     ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, "
                    "baseline, sent_at, state, reply_message_id, hold_id, device_id) VALUES (?, ?, ?, ?, NULL, "
@@ -300,7 +314,7 @@ def test_messages_left_sending_are_settled_from_their_routes_records(tmp_path):
         "saved", "refused", "held_uncertain", "refused"]
     # §12.9: each route's record of what the stop cut off, so that no message's trail ends at its hold-apply.
     assert sorted((r["message_id"], r["discussion_id"], r["status"], r["reason"])
-                  for r in records(ctx, "discussion-call")) == sorted(
+                  for r in records(ctx, "discussion-call") if r["status"] != "calling") == sorted(
         [(saved, DISC, "error", "cut_off"), (unsaved, DISC, "error", "cut_off")])
     sent = {r["message_id"]: (r["send_id"], r["hold_id"], r["send_op"], r["state"], r["code"])
             for r in records(ctx, "conductor-send")}
@@ -311,6 +325,8 @@ def test_a_discussion_message_whose_store_cannot_be_read_stays_sending(tmp_path)
     ctx = make_ctx(tmp_path); chat(ctx)
     mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
     johns_sending(ctx, mid, "discussion")  # make_ctx's discussion store is not there
+    # amended for the coordinator's ruling on Task 40c: R2 called for it, and cut off
+    calling(ctx, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
     assert run(startup(ctx))["sends_settled"] == 0
     (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
     assert message["delivery"]["state"] == "sending"  # R2 may have saved it: no Not sent is told
@@ -321,7 +337,7 @@ def test_a_discussion_message_whose_store_cannot_be_read_stays_sending(tmp_path)
     run(startup(ctx))  # nor one that can, and settles it
     (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
     assert (message["delivery"]["state"], receipt_of(ctx, mid)["state"]) == ("saved", "saved")
-    (record,) = records(ctx, "discussion-call")
+    (began, record) = records(ctx, "discussion-call")
     assert (record["message_id"], record["status"], record["reason"], record["at"]) == (mid, "error", "cut_off", ts(T0))
 
 def test_a_held_item_that_no_pending_hold_names_is_uncertain_and_one_a_hold_names_is_dropped(tmp_path):
@@ -439,6 +455,7 @@ def test_startup_drops_the_devices_and_rekeys_still_pending_after_ten_minutes(tm
 
 def test_startup_checks_the_copys_files_then_its_stores_once_what_was_in_flight_is_settled(tmp_path):
     ctx = make_ctx(tmp_path); card(ctx); checked = []
+    calling(ctx)  # amended for the coordinator's ruling on Task 40c: a call in flight at the stop
     ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="pending"))
     class Guard:
         def check_files(self, now):
@@ -759,10 +776,12 @@ def test_a_message_in_hold_whose_hold_is_not_held_at_startup_is_not_sent_with_it
 
 def test_a_cut_off_call_that_has_its_own_record_takes_no_second(tmp_path):
     # The executor's own record of a call heard to fail (R1's exit, R2's timeout) left its card and its message
-    # `sending`; the startup that settles them makes no second record of the one call (§4.7, §12.9).
+    # `sending`; the startup that settles them makes no second record of the one call (§4.7, §12.9). Amended for the
+    # coordinator's ruling on Task 40c: each outcome follows its call's `calling` record.
     ctx = make_ctx(tmp_path); card(ctx); chat(ctx); ctx.run = refusing()
     mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
     johns_sending(ctx, mid, "discussion")
+    calling(ctx); calling(ctx, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
     append_audit(ctx.db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER_ID, target=CARD,
                                     question_id=ROW, status="error", reason="exit", replayed=False), T0)
     append_audit(ctx.db, audit_body("discussion-call", T0, device_id=DEVICE, message_id=mid, target=CHAT,
@@ -771,8 +790,9 @@ def test_a_cut_off_call_that_has_its_own_record_takes_no_second(tmp_path):
     ctx.clock.advance(60)  # the message past R2's bound
     run(startup(ctx))
     assert get_item(ctx.db, CARD)["state"] == "answered"
-    assert [(r["status"], r["reason"]) for r in records(ctx, "router-call")] == [("error", "exit")]
-    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("error", "timeout")]
+    assert [(r["status"], r["reason"]) for r in records(ctx, "router-call")] == [("calling", None), ("error", "exit")]
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
+                                                                                    ("error", "timeout")]
 
 
 def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypatch):
@@ -837,6 +857,8 @@ def test_a_discussion_message_younger_than_r2s_bound_stays_sending_until_the_bou
     ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
     young, late = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
     johns_sending(ctx, young, "discussion"); johns_sending(ctx, late, "discussion")  # both went `sending` at T0
+    for mid in (young, late):  # amended for the coordinator's ruling on Task 40c: R2 called for each at T0
+        calling(ctx, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
     turns = {}
     ctx.find_turn = turns.get  # neither turn in the discussion store yet
     ctx.clock.advance(5)
@@ -848,7 +870,8 @@ def test_a_discussion_message_younger_than_r2s_bound_stays_sending_until_the_bou
     ctx.clock.advance(discussion.CUT_OFF_BOUND_S - 5)  # the bound passes
     run(server.settle_young_messages(ctx, started))
     assert deliveries(ctx) == {young: ("refused", "Not sent"), late: ("saved", "Saved")}
-    assert sorted((r["message_id"], r["status"], r["reason"]) for r in records(ctx, "discussion-call")) == sorted(
+    assert sorted((r["message_id"], r["status"], r["reason"]) for r in records(ctx, "discussion-call")
+                  if r["status"] != "calling") == sorted(
         [(young, "error", "cut_off"), (late, "error", "cut_off")])  # one record of each submit cut off
 
 
@@ -857,6 +880,7 @@ def test_the_serving_settles_the_starts_young_messages_once_r2s_bound_has_passed
     chat(ctx)
     young = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
     johns_sending(ctx, young, "discussion")
+    calling(ctx, op="discussion-call", message_id=young, target=CHAT, discussion_id=DISC)
     ctx.find_turn = {}.get
     monkeypatch.setattr(discussion, "CUT_OFF_BOUND_S", 0.2)  # in the loop's own seconds, and the clock's
     paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
@@ -1005,3 +1029,62 @@ def test_a_stop_fits_the_launch_agents_exit_timeout():
     exit_timeout = plistlib.loads(PLIST.read_bytes())["ExitTimeOut"]
     assert (app_module.SHUTDOWN_TIMEOUT_S, exit_timeout) == (5.0, 60)
     assert server.STREAMS_END_S + 2 * app_module.SHUTDOWN_TIMEOUT_S + server.WIND_DOWN_S < exit_timeout
+
+
+# The coordinator's ruling on Task 40c, refined by the whole-branch review: at a start, an answer with no call in flight
+# had no launcher at work, and is settled Not sent exactly, never uncertain, with no record; a discussion message that no
+# `calling` record names is Not sent at once, and R2's bound counts from the call's `calling` record (M42), never from
+# the message's entry into `sending`.
+
+from agent_inbox.audit import append_audit as _append_audit, audit_body as _audit_body
+
+@pytest.mark.parametrize("trail", ["none", "publishing"])  # a stop in the lock wait, or in the 60 s wait after it
+@pytest.mark.parametrize("status,state", [("pending", "refused"), ("publishing", "refused"), (None, "refused"),
+                                          ("recorded", "sending")])
+def test_a_card_with_no_call_in_flight_at_the_stop_is_not_sent_exactly_and_takes_no_record(tmp_path, trail, status,
+                                                                                         state):
+    ctx = make_ctx(tmp_path); card(ctx)
+    if trail == "publishing":
+        calling(ctx)
+        _append_audit(ctx.db, _audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER_ID, target=CARD,
+                                          question_id=ROW, status="refused", reason="publishing", replayed=False), T0)
+    def read(qid):
+        if status is None:
+            raise RouterUnavailable("locked")
+        reply = "1435990000000000000" if status == "recorded" else None  # Discord's, while the gateway was down
+        return RouterRow(**router_row(id=qid, status=status, reply=reply, choice=2 if reply else None))
+    ctx.read_row = read
+    before = records(ctx, "router-call")
+    run(startup(ctx))
+    item = get_item(ctx.db, CARD)
+    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
+    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == (state, not_sent, not_sent)  # or follows
+    assert records(ctx, "router-call") == before  # no call was cut off, so none is recorded as one
+
+
+def test_a_discussion_message_that_no_calling_record_names_is_not_sent_at_once(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
+    young = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    johns_sending(ctx, young, "discussion")  # its applier was stopped before its submit began, 5 s ago
+    looked = []
+    ctx.find_turn = lambda event: looked.append(event)
+    ctx.clock.advance(5)
+    run(startup(ctx))
+    assert (deliveries(ctx)[young], receipt_of(ctx, young)["state"]) == (("refused", "Not sent"), "refused")
+    assert (looked, records(ctx, "discussion-call")) == ([], [])  # R2 was never called: nothing to read or record
+
+
+def test_r2s_bound_counts_from_the_calls_calling_record_not_from_the_messages_entry_into_sending(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
+    mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    johns_sending(ctx, mid, "discussion")  # `sending` at T0, its submit begun 200 s on, after a router call's lock
+    calling(ctx, at=T0 + 200, op="discussion-call", message_id=mid, target=CHAT, discussion_id=DISC)
+    ctx.find_turn = {}.get
+    ctx.clock.advance(210)
+    run(startup(ctx))
+    assert deliveries(ctx)[mid] == ("sending", SENDING_LINE)  # 10 s since R2 was called: it may insert the turn yet
+    ctx.clock.advance(discussion.CUT_OFF_BOUND_S - 10)
+    run(startup(ctx))
+    assert deliveries(ctx)[mid] == ("refused", "Not sent")
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
+                                                                                    ("error", "cut_off")]

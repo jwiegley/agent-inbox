@@ -18,17 +18,23 @@ it: the row settles it (`settle_from_row`, the launcher that ran R1 having exite
 that another answer's reply holds by then is refused as R1 itself refuses it, `not_pending`, the item following the row
 (the carried ruling on Tasks 30 and 31: a reply by another surface settles the answer `refused`, already answered), and
 one gone on with no reply `changed`, as R1 refuses a question that changed (the coordinator's ruling on Task 30). Every
-call is recorded in the audit as `router-call`, with the question id, the status, the reason and `replayed`, never
-text. Only R1's own refusals count toward pausing the session's answers (§13.9), never the gateway's reading of a row.
+call is recorded in the audit as `router-call` twice, never with text (§12.9): before it begins, under the session's
+lock, with the status `calling`, in a transaction of its own, and a call whose `calling` record cannot be written is
+not made, the answer refused `not_sent` with nothing typed; and once it returns, with the question id, R1's status and
+reason, and `replayed` (the coordinator's ruling on Task 40c). Only R1's own refusals count toward pausing the
+session's answers (§13.9), never the gateway's reading of a row.
 
-A call that a stop cut off before it was heard leaves its card `sending`, and the gateway's startup settles it from the
-row as a call that told nothing, never by a new call (`settle_cut_off`, §4.7, UX-16), and never assumes the stopped
-gateway's launcher dead, as the discussion executor's settle at startup never does (the coordinator's rulings on Task
-30 and on Task 38, in 40c): outside launchd, at a terminal, a child may outlive the gateway, and only under launchd
-does the process group die with the job, since the plist leaves `AbandonProcessGroup` false. So a row still open leaves
-the answer uncertain, and the call's record, written once with what the row settles, and only while the call has none
-(`audit.cut_off_recorded`), is `router-call` with the status `error` and the reason `cut_off`, as `_reply` names a call
-that gave no reply.
+A card that a stop left `sending` is settled at the gateway's startup from its row, never by a new call
+(`settle_cut_off`, §4.7, UX-16), by the newest call that the audit records for its answer (`audit.last_call`). A call
+in flight at the stop, its `calling` record with no outcome after it, is settled as a call that told nothing whose
+launcher may outlive the gateway, as the discussion executor's settle at startup reads one (the coordinator's rulings
+on Task 30 and on Task 38, in 40c): outside launchd, at a terminal, a child may outlive the gateway, and only under
+launchd does the process group die with the job, since the plist leaves `AbandonProcessGroup` false. So a row still
+open leaves that answer uncertain, and the call's outcome record, `router-call` with the status `error` and the reason
+`cut_off`, as `_reply` names a call that gave no reply, is written with what the row settles. An answer with no call in
+flight, its newest `calling` record followed by its outcome, or none at all, as a stop in the session's lock wait or
+in the 60 s wait after a `publishing` refusal leaves it, had no launcher at work: it is settled as the executor
+settles it once its own launcher is gone, Not sent exactly while its row is still open, and no record is made for it.
 
 The receipt's text is C11.2's line (`vocab.RECEIPTS`), save a `claimed` or `not_pending` one's, which is C11.1's line
 for the winner (`vocab.already_answered_line`) as the row names it, with the option it keyed, or as R1 named it when the
@@ -45,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_inbox import routercopy
-from agent_inbox.audit import append_audit, audit_body, cut_off_recorded
+from agent_inbox.audit import CALLING, Call, append_audit, audit_body, last_call
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
 from agent_inbox.launch import call_launcher, data_dir
@@ -55,7 +61,7 @@ from agent_inbox.pairing import roster
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_row, winner_of
 from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
-from agent_inbox.store import get_item, put_item, txn, written_at
+from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import RECEIPTS, GatewayError, already_answered_line
 
 R1_TIMEOUT_S = 90.0  # C8.2: R1 is given as long as the bridge gives the router (bridge.py:2552-2558)
@@ -194,7 +200,8 @@ async def send_router_answer(ctx: Context, item: dict, answer: dict) -> dict:
 
 async def _carry(ctx: Context, item: dict, answer: dict) -> _Outcome:
     """The answer to R1 and what came of it: one call, and one more only after a `publishing` refusal once the row
-    reads `pending` (C8.2); none at all when the payload cannot be made or the write is not allowed through the copy."""
+    reads `pending` (C8.2); none at all when the payload cannot be made or the write is not allowed through the copy,
+    and none, or no second, when its `calling` record cannot be written (`_call`): Not sent, nothing typed."""
     try:
         payload = r1_payload(item, answer["choice"], answer["device_id"], answer["path"], answer["answer_id"],
                              answer["signature"])
@@ -204,27 +211,51 @@ async def _carry(ctx: Context, item: dict, answer: dict) -> _Outcome:
     qid, message = payload["question_id"], payload["message"]
     try:
         reply = await _call(ctx, item, answer, payload)
+        if reply is None:
+            return _NOT_SENT
         if (reply.status, reply.reason) == ("refused", "publishing"):
             row = await _await_pending(ctx, qid)
             if row is None or row.status != "pending":  # C8.2: otherwise refused, Not sent, whoever holds the row
                 return _NOT_SENT if row is None else _from_row(ctx, row, message, ctx.clock.now(), reply.called_at,
                                                                waited=True, launcher_dead=True)
             reply = await _call(ctx, item, answer, payload)
+            if reply is None:
+                return _NOT_SENT
     except GatewayError as refusal:  # not allowed through the copy: R1 not called, or not called again after publishing
         return _Outcome("refused", "router_drift" if refusal.code == "router_drift" else "not_sent", "refused")
     return await _outcome(ctx, item, reply, message)
 
 
-async def _call(ctx: Context, item: dict, answer: dict, payload: dict) -> _Reply:
+async def _call(ctx: Context, item: dict, answer: dict, payload: dict) -> _Reply | None:
     """One call of R1 through the approved copy, with C8.2's 90 s timeout, once the write is allowed through it
-    (`writable_copy`, whose refusal is raised), and its `router-call` record."""
+    (`writable_copy`, whose refusal is raised), and its two `router-call` records (§12.9): `calling`, in a transaction
+    of its own before the call begins (`_calling`), and its outcome's once the call returns. None, the call not made,
+    when the `calling` record cannot be written, so that no call of R1 goes unrecorded (the coordinator's ruling on
+    Task 40c)."""
     copy_dir = writable_copy(ctx, ctx.clock.now())
     called_at = ctx.clock.now()
+    if not _calling(ctx, item["id"], answer, payload["question_id"], called_at):
+        return None
     result = await call_launcher(ctx.cfg, copy_dir, "router", payload, R1_TIMEOUT_S, run=ctx.run)
     reply = _reply(result, called_at)
     _record_call(ctx, item["id"], answer, payload["question_id"], reply.status, reply.reason, reply.replayed,
                  ctx.clock.now())
     return reply
+
+
+def _calling(ctx: Context, item_id: str, answer: dict, question_id: str, now: float) -> bool:
+    """The `calling` record of a call of R1 about to begin at `now` for `answer` to the card `item_id`, in a
+    transaction of its own (§12.9): the answer's ids, the question, the status `calling` (`audit.CALLING`) and no
+    reason, never text; and whether it was written. One that cannot be written is logged as
+    `router.calling_unrecorded` by its error's class."""
+    try:
+        append_audit(ctx.db, audit_body("router-call", now, device_id=answer["device_id"],
+                                        answer_id=answer["answer_id"], target=item_id, question_id=question_id,
+                                        status=CALLING, reason=None), now)
+    except Exception as error:  # a store locked past its busy timeout, or full: the call is not made
+        log_event("router.calling_unrecorded", target=item_id, error=type(error).__name__.lower())
+        return False
+    return True
 
 
 def _record_call(ctx: Context, item_id: str, answer: dict, question_id: str, status: str, reason: str | None,
@@ -417,38 +448,71 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str) -> 
 # Calls cut off by a stop (§4.7, UX-16).
 
 async def settle_cut_off(ctx: Context, item: dict, now: float) -> bool:
-    """The card `item`, `sending` when the gateway stopped, its answer's call of R1 cut off before it was heard,
-    settled at the gateway's startup from its router row as the executor settles a call that told nothing
-    (`_from_row`), never by a new call (§4.7, UX-16); and whether the item left `sending`. The row is read off the event
-    loop, since a read waits out the router's lock, and the item read again with it in the settle's one transaction,
-    which writes the answer's receipt and the item's state as the executor writes its outcome (`_write`), with the
-    call's `router-call` record, its status `error` and its reason `cut_off`, as `_reply` names a call that gave no
-    reply (§12.9). The settle differs from the executor's only where the stop does: the stopped gateway's launcher may
-    outlive it, so that a row still open, `pending` or `publishing`, leaves the answer uncertain until the row changes
-    (`launcher_dead` false; the coordinator's ruling on Task 30); and the 90 s of a row still `submitting` under the
-    answer's reply are counted from the item's entry into `sending`, its latest event, never from the row's `created`
-    (§4.7, P-F3). A row that cannot be read leaves the answer uncertain, never sent again, as the executor reads one.
-    While the row says nothing yet of the answer, only the record is written, and the engine's rule 1 settles the item
-    from the row, as it does after the executor's own call. The record is made only while the call has none, so that a
-    call heard to fail, or to be `submitting`, takes no second, and a later start that finds the item `sending` still
-    makes none (`audit.cut_off_recorded`; the coordinator's ruling on Task 38, in 40c). The answer is the one the item
-    holds (`_cut_off_answer`)."""
+    """The card `item`, `sending` when the gateway stopped, settled at the gateway's startup from its router row,
+    never by a new call (§4.7, UX-16), by the newest call of R1 that the audit records for its answer
+    (`audit.last_call`, `_cut_off_outcome`); and whether the item left `sending`. The row is read off the event loop,
+    since a read waits out the router's lock, and the item read again in the settle's one transaction, which writes the
+    answer's receipt and the item's state as the executor writes its outcome (`_write`), and, for a call in flight at
+    the stop, its `calling` record with no outcome after it, the call's outcome record, its status `error` and its
+    reason `cut_off`, as `_reply` names a call that gave no reply (§12.9), so that a later start finds that call heard
+    and makes no second record of it. While the row says nothing yet of the answer, only that record is written, and
+    the engine's rule 1 settles the item from the row, as it does after the executor's own call. The answer is the one
+    the item holds (`_cut_off_answer`)."""
     row = await read_router_row(ctx, item["native"]["router_id"])
+    answer, message = _cut_off_answer(item, row)
+    call = last_call(ctx.db, "router-call", answer["device_id"], answer_id=answer["answer_id"])
+    outcome = await _cut_off_outcome(ctx, item, row, message, call, now)
     db = ctx.db
     with txn(db):
         stored = get_item(db, item["id"])
         if stored is None or stored["state"] != "sending":
             return False
-        answer, message = _cut_off_answer(stored, row)
-        outcome = _UNREAD if row is None else _from_row(ctx, row, message, now, written_at(db, stored), waited=False,
-                                                         launcher_dead=False)
         if outcome.receipt is not None:
             _write(ctx, stored["id"], answer, outcome, now)
-        if not cut_off_recorded(db, "router-call", answer["device_id"], answer_id=answer["answer_id"]):
+        if call is not None and call.outcome is None:
             _record_call(ctx, stored["id"], answer, stored["native"]["router_id"], "error", "cut_off", False, now)
         left = get_item(db, stored["id"])["state"] != "sending"
-    log_event("router.cut_off", target=item["id"], receipt=outcome.receipt, left=left)
+    log_event("router.cut_off", target=item["id"], receipt=outcome.receipt, left=left,
+              in_flight=_unheard(call))
     return left
+
+
+async def _cut_off_outcome(ctx: Context, item: dict, row: RouterRow | None, message: str | None, call: Call | None,
+                           now: float) -> _Outcome:
+    """What a stop made of the answer of the card `item`, by `call`, the newest call of R1 for it (`settle_cut_off`).
+    A call whose outcome was never heard (`_unheard`) is settled as one that told nothing whose launcher may outlive
+    the gateway (`_from_row`, `launcher_dead` false; the coordinator's ruling on Task 30): a row still open, `pending`
+    or `publishing`, leaves the answer uncertain until the row changes, and so does a row that cannot be read; and the
+    90 s of a row still `submitting` under the answer's reply count from the call's start, never from the row's
+    `created` (§4.7, P-F3). Any other answer had no launcher at work at the stop (the coordinator's ruling on Task
+    40c). With no call made, or the last refused `publishing`, no key was pressed for it: it is settled as the executor
+    settles a row after its `publishing` wait, Not sent while the row is still open or cannot be read, and Not sent too,
+    the item following the row, once another answer holds it (`_from_row` with `waited`). With the last call heard, the
+    stop came after its outcome's record and before its write: the outcome is what the executor makes of that reply
+    (`_outcome`, `_heard`)."""
+    if _unheard(call):
+        return _UNREAD if row is None else _from_row(ctx, row, message, now, call.began_at, waited=False,
+                                                     launcher_dead=False)
+    heard = None if call is None else _heard(call)
+    if heard is None or (heard.status, heard.reason) == ("refused", "publishing"):
+        return _NOT_SENT if row is None else _from_row(ctx, row, message, now, None, waited=True, launcher_dead=True)
+    return await _outcome(ctx, item, heard, message)
+
+
+def _unheard(call: Call | None) -> bool:
+    """Whether `call`'s outcome was never heard: no outcome's record follows its `calling` record, as a stop during the
+    call leaves it, or the one that does is the `cut_off` record of a start before this one (`settle_cut_off`)."""
+    return call is not None and (call.outcome is None
+                                 or (call.outcome.get("status"), call.outcome.get("reason")) == ("error", "cut_off"))
+
+
+def _heard(call: Call) -> _Reply:
+    """R1's reply to `call` as its outcome's record keeps it (`_record_call`): the status and the reason that `_reply`
+    read, and `replayed`; the call begun at its `calling` record's time, and a timeout's run for R1's whole timeout.
+    The record keeps no text, so no winner."""
+    body = call.outcome
+    status, reason = body.get("status"), body.get("reason")
+    return _Reply(status, reason, body.get("replayed") is True, call.began_at, (status, reason) == ("error", "timeout"))
 
 
 def _cut_off_answer(item: dict, row: RouterRow | None) -> tuple[dict, str | None]:

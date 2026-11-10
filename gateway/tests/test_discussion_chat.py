@@ -468,8 +468,11 @@ def test_a_saved_message_reads_saved_and_its_call_is_recorded_without_text(tmp_p
                              "saved_at": ts(NOW), "sent_at": None, "replied_at": None, "resend": False}
     assert [m["delivery"]["state"] for m in events(ctx, "message")] == ["in_hold", "sending", "saved"]
     assert answers_row(ctx, d)["state"] == "saved"
-    (record,) = records(ctx, "discussion-call")
+    # amended for the coordinator's ruling on Task 40c: each submit is recorded `calling` before it begins
+    calling, record = records(ctx, "discussion-call")
     named = ("device_id", "message_id", "target", "discussion_id", "status", "reason")
+    assert {name: calling[name] for name in named} == {
+        "device_id": d, "message_id": MID, "target": CHAT, "discussion_id": DISC, "status": "calling", "reason": None}
     assert {name: record[name] for name in named} == {
         "device_id": d, "message_id": MID, "target": CHAT, "discussion_id": DISC, "status": "saved", "reason": None}
     assert TEXT not in json.dumps(records(ctx, "discussion-call") + records(ctx, "message"))
@@ -488,7 +491,9 @@ def test_r2s_refusal_keeps_the_text_for_the_composer_and_reads_not_sent(tmp_path
     assert (stored["delivery"]["state"], stored["delivery"]["line"], stored["text"]) == ("refused", "Not sent", TEXT)
     assert len(launcher_calls(ctx)) == 1
     assert json.loads(answers_row(ctx, d)["receipt"])["code"] == (reason or "not_sent")
-    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("refused", reason)]
+    # amended for the coordinator's ruling on Task 40c: each submit is recorded `calling` before it begins
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
+                                                                                    ("refused", reason)]
 
 def test_a_duplicate_reads_saved(tmp_path):
     ctx, d = setup(tmp_path)
@@ -527,7 +532,9 @@ def test_a_submit_that_tells_nothing_is_settled_by_the_turns_row_and_never_calle
     assert len(launcher_calls(ctx)) == 1 and looked == [f"app:{d}:{MID}"]
     assert delivery(ctx)["state"] == state
     assert delivery(ctx)["line"] == ("Saved" if found else "Not sent")
-    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("error", reason)]
+    # amended for the coordinator's ruling on Task 40c: each submit is recorded `calling` before it begins
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
+                                                                                    ("error", reason)]
 
 def test_the_turns_row_is_read_from_the_discussion_store_beside_the_router_store(tmp_path):
     ctx, d = setup(tmp_path)
@@ -581,7 +588,9 @@ def test_a_store_that_cannot_be_read_after_a_failed_submit_leaves_the_message_se
     assert [(h["hold_id"], h["state"], h["reason"]) for h in events(ctx, "hold")] == [
         (hold["hold_id"], "held", None), (hold["hold_id"], "applied", None)]
     assert records(ctx, "hold-drop") == [] and records(ctx, "hold-uncertain") == []  # no drop, and no failure
-    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("error", "malformed")]
+    # amended for the coordinator's ruling on Task 40c: each submit is recorded `calling` before it begins
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
+                                                                                    ("error", "malformed")]
     assert get_item(ctx.db, CHAT)["state"] == "open"  # a chat is uncertain only for a turn held after its send (§7.6)
     logged = [json.loads(record.getMessage()) for record in caplog.records]
     assert {"event": "discussion.turn_unread", "chat": CHAT, "message": MID, "cause": cause}.items() <= next(
@@ -1043,3 +1052,32 @@ def test_a_turn_that_ends_with_no_reply_to_come_unparks_the_chat_done_for_now(tm
     item = get_item(ctx.db, CHAT)
     assert (item["state"], item["chat"]["parked"], delivery(ctx)["state"]) == (
         "done_for_now", False, "cancelled" if end == "undo" else "refused")
+
+
+# The coordinator's ruling on Task 40c: a submit writes its `calling` record before it begins, and one whose record
+# cannot be written is not made, the message refused Not sent with its text kept for the composer.
+
+import sqlite3
+from agent_inbox.executors import discussion as discussion_module
+
+def test_a_submit_whose_calling_record_cannot_be_written_is_not_made_and_reads_not_sent(tmp_path, monkeypatch,
+                                                                                       caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = setup(tmp_path)
+    real = discussion_module.append_audit
+    def broken(db, body, now):
+        if body.get("status") == "calling":
+            raise sqlite3.OperationalError("database is locked")
+        return real(db, body, now)
+    monkeypatch.setattr(discussion_module, "append_audit", broken)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    (stored,) = johns(ctx)
+    assert (stored["delivery"]["state"], stored["delivery"]["line"], stored["text"]) == ("refused", "Not sent", TEXT)
+    assert (launcher_calls(ctx), records(ctx, "discussion-call")) == ([], [])  # nothing submitted, nothing recorded
+    logged = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+    assert [(e["chat"], e["message"], e["error"]) for e in logged if e["event"] == "discussion.calling_unrecorded"] == [
+        (CHAT, MID, "operationalerror")]

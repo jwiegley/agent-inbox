@@ -14,13 +14,15 @@ that a record written there since, or one of them rewritten or deleted, is a bre
 import json
 import re
 import sqlite3
+from dataclasses import dataclass
 
 from agent_inbox.canonical import canonical_json, sha256_hex
-from agent_inbox.clock import ts
+from agent_inbox.clock import parse_ts, ts
 from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, audit_record_whole, left_by_prune, meta_get, txn
 
 ZERO_HASH = "0" * 64  # C4.5's hash_0, 32 zero bytes, in hex
 APPROVAL_OPS = frozenset({"router-approve", "build-approve"})
+CALLING = "calling"  # the status of the record each call of R1 or R2 writes before it begins (§12.9; `last_call`)
 # What a body keeps of a request from the app (§12.9): the key id that signed it, and its `Signature`,
 # `Signature-Input` and `Content-Digest` headers whole, as received.
 SIG_FIELDS = ("keyid", "signature", "signature_input", "content_digest")
@@ -118,22 +120,38 @@ def audit_summaries(db: sqlite3.Connection, after: int, limit: int = 1000) -> di
             "more": len(rows) > limit, "base": {"seq": base[0], "hash": base[1]}}
 
 
-def cut_off_recorded(db: sqlite3.Connection, op: str, device_id: str | None, *, answer_id: str | None = None,
-                     message_id: str | None = None) -> bool:
-    """Whether the call of `op` for `device_id`'s answer `answer_id`, or its message `message_id`, has a record
-    already, by the record's columns: the executor's own record of how the call ended, or the record with the reason
-    `cut_off` of a call that a stop cut off before it was heard, which a settle at startup makes
-    (`executors.router.settle_cut_off`, `executors.discussion.settle_cut_off`) only while the call has none, so that
-    the audit names one call of R1 or R2 for each answer or message (§4.7), never a second record of a call that was
-    heard, and a later start that finds the answer or the message still in flight makes none again (the coordinator's
-    ruling on Task 38, in 40c). An answer or a message whose outcome is not known is never sent again (§4.7), so that
-    the stop cuts off one call of it at most. False when neither id is given. It reads the audit by its op's index."""
+@dataclass(frozen=True)
+class Call:
+    """The newest call of R1 or R2 that the audit records for an answer or a message (§12.9): when it began, the time
+    of its `calling` record, and its outcome's record, the first record of the call's op for the answer or the message
+    after that one, or None while none follows it: the call in flight, or cut off before it was heard."""
+    began_at: float
+    outcome: dict | None
+
+
+def last_call(db: sqlite3.Connection, op: str, device_id: str | None, *, answer_id: str | None = None,
+              message_id: str | None = None) -> Call | None:
+    """The newest call of `op`, `router-call` or `discussion-call`, for `device_id`'s answer `answer_id`, or its
+    message `message_id`, by the records' columns and their seq: each call writes its `calling` record (CALLING) in a
+    transaction of its own before it begins, and its outcome's record once it is heard, the executor's own or, for a
+    call that a stop cut off before it was heard, the one with the reason `cut_off` that a settle makes
+    (`executors.router.settle_cut_off`, `executors.discussion.settle_cut_off`) while the newest `calling` record has
+    no outcome after it. So a call that never began has no `calling` record, a stop during a wait between calls finds
+    the newest `calling` record's outcome after it, and a stop during a call finds none (the coordinator's ruling on
+    Task 40c). None when no `calling` record names the answer or the message, or neither id is given. It reads the
+    audit by its op's index."""
     column, value = ("answer_id", answer_id) if answer_id is not None else ("message_id", message_id)
     if value is None:
-        return False
-    found = db.execute(f"SELECT 1 FROM audit WHERE op = ? AND {column} = ? AND device_id IS ? LIMIT 1",
-                       (op, value, device_id)).fetchone()
-    return found is not None
+        return None
+    call = None
+    for row in db.execute(f"SELECT at, body FROM audit WHERE op = ? AND {column} = ? AND device_id IS ? ORDER BY seq",
+                          (op, value, device_id)):
+        body = json.loads(row["body"])
+        if body.get("status") == CALLING:
+            call = Call(parse_ts(row["at"]), None)
+        elif call is not None and call.outcome is None:
+            call = Call(call.began_at, body)
+    return call
 
 
 def approvals(db: sqlite3.Connection, op: str) -> list[dict]:
