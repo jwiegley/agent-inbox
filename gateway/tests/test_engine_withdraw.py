@@ -767,6 +767,21 @@ def answers_row(ctx, receipt=None):
     assert row["state"] == stored["state"]
     return stored
 
+import contextlib
+from agent_inbox.executors import steward
+
+@contextlib.contextmanager
+def executor_at_work(answer):
+    """`answer`, `sending`, as its executor holds it while it is still at work in this process (`steward._SENDING`):
+    one that no executor sends, its row of `answers` still `sending`, is cut off, and the engine settles it from its
+    send's row before withdrawal reads it (the review of Task 35)."""
+    key = (answer["device_id"], answer["answer_id"])
+    steward._SENDING.add(key)
+    try:
+        yield
+    finally:
+        steward._SENDING.discard(key)
+
 def test_a_row_with_no_reply_tells_the_listeners_of_no_winner(tmp_path):
     ctx, engine = settle(tmp_path)
     heard = listening(engine)
@@ -818,7 +833,8 @@ def test_a_reused_q_id_refuses_the_answer_being_sent_to_the_old_question(tmp_pat
     sent = sending(ctx, "stq:nix-steward:nix-4", T0 + 1, choice="A")
     answers_row(ctx, sent["answer"]["receipt"])
     engine.sources = snap([], changed=False, now=T0 + 120).with_stewards({"nix-steward": restarted(files, "22:21Z")})
-    run(engine.tick())
+    with executor_at_work(sent["answer"]):
+        run(engine.tick())
     old = [e["data"] for e in events_after(ctx.db, 0, 1000) if e["type"] == "item"
            and e["data"]["id"] == "stq:nix-steward:nix-4"][-2]
     changed = {"state": "refused", "code": "item_changed", "text": "Not sent: item changed", "at": ts(T0 + 120)}
@@ -840,7 +856,8 @@ def test_rule_4_refuses_the_answer_of_a_question_it_closes_in_sending_on_the_ite
     answers_row(ctx, sent["answer"]["receipt"])
     unpaged = {**RAW, "questions": [q for q in RAW["questions"] if q["where"] != "local/conductor-nix-steward"]}
     engine.sources = snap([], raw=unpaged, changed=False, now=T0 + 120).with_stewards({"nix-steward": closing(files)})
-    run(engine.tick())
+    with executor_at_work(sent["answer"]):
+        run(engine.tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == (
         "resolved_elsewhere", {**receipt, "at": ts(T0 + 120)}, {**receipt, "at": ts(T0 + 120)})

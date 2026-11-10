@@ -50,6 +50,19 @@ before withdrawal, so that a closed topic finds an answer that its own evidence 
 comes first, and a q-id asked again, which registration closes before either, give a sent answer withdrawal's receipt,
 `Not sent: item changed` (the coordinator's ruling on Task 26), though its text was typed.
 
+An answer whose executor is cut off (§4.7, UX-16), by a restart, a crash or its task's cancellation, while it reads the
+steward's files or while agent-deck types, would keep its item and its row of `answers` `sending` for good, since only
+the executor's own write ends them. So the executor, while it runs, holds the answer as this process's (`_SENDING`), and
+just before the send it keeps the send's id on the answer's row (`_link`), under which the conductor route writes the
+send's row of `conductor_sends` before anything is awaited. At each tick, before the settle, the engine settles from
+that row each answer whose item and row are still `sending` and that no executor of this process sends
+(`settle_cut_off`), once the conductor route has settled the row itself (`executors.conductor.settle_cut_off`, earlier
+in the same tick): no id kept, or no row under it, since nothing was typed, or a send refused before typing, `Not sent`,
+the item `refused` in its run; a send cut off after its baseline, which may have been typed, `uncertain`, the item
+`uncertain` in its run, never sent again (§4.7); and a send made, its row `sent`, `replied` or `held` though the
+executor was gone before it wrote its receipt, `sent`, with when the send returned, for the settle that follows. Each is
+written as the executor writes its outcome, with the answer's `steward-answer` record, its code `cut_off`.
+
 A narrow cost stands, which the coordinator accepted (Task 26's review): in the minute in which a steward that had none
 first records its topic's `topic_since`, an answer in flight to a question asked in that minute is closed
 `question_gone` by `asked_again` and the question registered afresh, so that when the steward applies the answer, rule 4
@@ -64,6 +77,7 @@ from agent_inbox.context import Context
 # C11.1's line for a write paused on the conductor path, without its closing period, as the conductor route's own
 # messages print it, so that the two have one copy.
 from agent_inbox.executors.conductor import _PAUSED, send
+from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
@@ -77,6 +91,14 @@ from agent_inbox.vocab import RECEIPTS, line, positron_line
 from agent_inbox.withdrawal import _question_row, asked_again, decision_line, decision_outcome
 
 ZONE = "America/Los_Angeles"  # the global constraints' zone of composed times, for a settle given no context's zone
+# The states of a send's row in which the send was made, its text typed and agent-deck's answer `sent`: `replied` once
+# its reply is matched, and `held` once the copy held its poll; as `sent` itself, the answer was sent.
+_MADE = {"replied": "sent", "held": "sent"}
+
+# The answers that an executor of this process is sending (`send_steward_answer`), by device and answer id, from its
+# start to its end, however it ends: the engine's settle of a cut-off answer passes each of them over. None outlives
+# the process, so that after a restart every answer still `sending` is settled from its send's row (`settle_cut_off`).
+_SENDING: set[tuple[str, str]] = set()
 
 
 def answer_text(q_id: str, letter: str, condition: str | None) -> str:
@@ -101,8 +123,20 @@ async def send_steward_answer(ctx: Context, item: dict, answer: dict) -> dict:
     the steward once its files allow it (`_last_look`), and return the receipt that the answer then has: `sent`, the
     item left `sending` for the settle; `uncertain`; or `refused`, `closed`, `item_changed`, `not_sent` or
     `router_drift`. The receipt is written as the module's docstring says, and an answer that the engine settled
-    meanwhile keeps that settle, whose receipt is returned. `item` may be one the store does not hold, which nothing
+    meanwhile keeps that settle, whose receipt is returned. While it runs the answer is this process's (`_SENDING`),
+    which the engine's settle of a cut-off answer passes over. `item` may be one the store does not hold, which nothing
     then writes."""
+    sending = (answer["device_id"], answer["answer_id"])
+    _SENDING.add(sending)
+    try:
+        return await _send_answer(ctx, item, answer)
+    finally:  # however it ends: an answer that it left `sending` is the engine's to settle (`settle_cut_off`)
+        _SENDING.discard(sending)
+
+
+async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
+    """`send_steward_answer`'s work: the last look, and then the send, its id kept on the answer's row before it is
+    made (`_link`), and the outcome written."""
     steward, q_id = item["native"]["steward"], item["native"]["q_id"]
     files = None if ctx.sources is None else (await ctx.sources.stewards()).get(steward)
     now = ctx.clock.now()
@@ -114,12 +148,25 @@ async def send_steward_answer(ctx: Context, item: dict, answer: dict) -> dict:
     if session is None:
         log_event("steward.no_session", target=item["id"])
         return _write(ctx, item["id"], answer, line_receipt("refused", "not_sent", now, ctx.cfg.tz), "refused", now)
+    send_id = _link(ctx.db, answer)  # nothing is awaited from here to the send's own row
     sent = await send(ctx, session, answer_text(q_id, answer["choice"], answer["condition"]),
                       chat_id=f"chat:{session.id}", op="answer", item_id=item["id"], device_id=answer["device_id"],
-                      hold_id=answer.get("hold_id"))
+                      hold_id=answer.get("hold_id"), send_id=send_id)
     now = ctx.clock.now()
     receipt, state = _send_receipt(sent["state"], sent["code"], now, ctx.cfg.tz)
     return _write(ctx, item["id"], answer, receipt, state, now, send_id=sent["send_id"])
+
+
+def _link(db: sqlite3.Connection, answer: dict) -> str:
+    """A new id for the send of `answer`, kept on the answer's row of `answers` (`send_id` in its payload) while the
+    row is `sending`, in a transaction of its own, just before the conductor route writes the send's row under it with
+    nothing awaited between: the row from which an answer whose executor is cut off is settled (`settle_cut_off`).
+    Kept with no row under it, the send was never begun."""
+    send_id = new_uuid()
+    with txn(db):
+        db.execute("UPDATE answers SET payload = json_set(payload, '$.send_id', ?) WHERE device_id = ? AND "
+                   "answer_id = ? AND state = 'sending'", (send_id, answer["device_id"], answer["answer_id"]))
+    return send_id
 
 
 def _seen(item: dict, now: float) -> dict:
@@ -162,12 +209,13 @@ def _send_receipt(state: str, code: str | None, now: float, tz: str) -> tuple[di
 
 
 def _write(ctx: Context, item_id: str, answer: dict, receipt: dict, state: str | None, now: float, *,
-           send_id: str | None = None) -> dict:
+           send_id: str | None = None, sent_at: float | None = None, recorded: str | None = None) -> dict:
     """In one transaction: `receipt` on the answer's row of `answers` and on the item, `state` the item's, while the
-    item still holds the answer in `sending` and the row is unsettled, with when a send returned and its id for one
-    that was sent; the `steward-answer` record of the send, made or refused; and the receipt that the answer's row then
-    holds returned, `receipt` itself for an answer the store has no row of. An item that the engine settled
-    meanwhile keeps its state and its receipt."""
+    item still holds the answer in `sending` and the row is unsettled, with when a send returned, `sent_at`, else
+    `now`, and its id for one that was sent; the `steward-answer` record of the send, made or refused, its code
+    `recorded` when given, else the receipt's; and the receipt that the answer's row then holds returned, `receipt`
+    itself for an answer the store has no row of. An item that the engine settled meanwhile keeps its state and its
+    receipt."""
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
     with txn(db):
         stored = get_item(db, item_id)
@@ -179,11 +227,11 @@ def _write(ctx: Context, item_id: str, answer: dict, receipt: dict, state: str |
         record_receipt(db, device_id, answer_id, receipt, unsettled_only=True)
         if receipt["state"] == "sent":
             db.execute("UPDATE answers SET payload = json_set(payload, '$.sent_at', ?, '$.send_id', ?) "
-                       "WHERE device_id = ? AND answer_id = ? AND state = 'sent'", (ts(now), send_id, device_id,
-                                                                                   answer_id))
+                       "WHERE device_id = ? AND answer_id = ? AND state = 'sent'",
+                       (ts(now if sent_at is None else sent_at), send_id, device_id, answer_id))
         append_audit(db, audit_body("steward-answer", now, request_sig=answer.get("signature"), device_id=device_id,
                                     answer_id=answer_id, target=item_id, send_id=send_id, state=receipt["state"],
-                                    code=receipt["code"]), now)
+                                    code=recorded or receipt["code"]), now)
         kept = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
                           (device_id, answer_id)).fetchone()
     return receipt if kept is None else json.loads(kept["receipt"])
@@ -194,7 +242,8 @@ def sent_answer(db: sqlite3.Connection, item: dict) -> tuple[dict, str | None] |
     `answers` reading `sent`: the item's answer with when the send returned (`sent_at`, Unix seconds) and the send's id
     (`send_id`), as `send_steward_answer` kept them; and the text of the steward's reply to the send, once
     `executors.conductor.match_replies` has matched one into the steward's chat, else None. None for an item that holds
-    no answer, and for an answer still being sent, or whose send ended otherwise."""
+    no answer, and for an answer still being sent, or whose send ended otherwise; one whose executor was cut off is
+    `settle_cut_off`'s."""
     answer = item["answer"]
     if answer is None:
         return None
@@ -208,6 +257,40 @@ def sent_answer(db: sqlite3.Connection, item: dict) -> tuple[dict, str | None] |
                        (payload["send_id"],)).fetchone()
     return ({**answer, "sent_at": parse_ts(payload["sent_at"]), "send_id": payload["send_id"]},
             None if reply is None else json.loads(reply["data"])["text"])
+
+
+def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
+    """Settle at `now` the app's answer that the steward question `item` holds, `sending` with its row of `answers`,
+    when no executor of this process sends it (`_SENDING`), its executor cut off, from its send's row of
+    `conductor_sends`, the one whose id the executor kept on the answer's row (`_link`); and return the state of the
+    receipt that the answer's row then holds. No id kept, or no row under it, or a row `refused`, is `Not sent`, the
+    item `refused` in its run; a row `uncertain` is `uncertain`, the item `uncertain` in its run; and a row whose send
+    was made, `sent`, `replied` or `held`, is `sent`, with the time the row says the send returned, the item left
+    `sending` for the settle (`sent_answer`, `settle`). Each is written as the executor writes its own outcome
+    (`_write`), its `steward-answer` record's code `cut_off`. None, writing nothing: for an item that holds no answer,
+    an answer that an executor of this process still sends, one whose row of `answers` is not `sending`, and one whose
+    send's row is still `sending`, which the conductor route settles first (`executors.conductor.settle_cut_off`)."""
+    answer, db = item["answer"], ctx.db
+    if answer is None or (answer["device_id"], answer["answer_id"]) in _SENDING:
+        return None
+    row = db.execute("SELECT state, payload, signature FROM answers WHERE device_id = ? AND answer_id = ? AND "
+                     "op = 'answer'", (answer["device_id"], answer["answer_id"])).fetchone()
+    if row is None or row["state"] != "sending":
+        return None
+    send_id = json.loads(row["payload"]).get("send_id")
+    send_row = None if send_id is None else db.execute(
+        "SELECT state, sent_at FROM conductor_sends WHERE send_id = ? AND item_id = ? AND op = 'answer'",
+        (send_id, item["id"])).fetchone()
+    if send_row is not None and send_row["state"] == "sending":
+        return None
+    made = "refused" if send_row is None else _MADE.get(send_row["state"], send_row["state"])
+    receipt, state = _send_receipt(made, None, now, ctx.cfg.tz)
+    given = {"device_id": answer["device_id"], "answer_id": answer["answer_id"],
+             "signature": None if row["signature"] is None else json.loads(row["signature"])}
+    log_event("steward.cut_off", target=item["id"], answer=answer["answer_id"], state=receipt["state"])
+    kept = _write(ctx, item["id"], given, receipt, state, now, send_id=None if send_row is None else send_id,
+                  sent_at=None if send_row is None else send_row["sent_at"], recorded="cut_off")
+    return kept["state"]
 
 
 def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now: float, *, tz: str = ZONE,

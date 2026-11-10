@@ -20,7 +20,8 @@ C11.2's `Sending {key}` receipt, before anything is awaited, and the answer hand
 the outcome: R1 through the router copy for a card (`executors.router.send_router_answer`), and for a steward question
 the conductor route into the steward's session, once a last look at its files finds the question still open
 (`executors.steward.send_steward_answer`), the engine settling the answer from the steward's reply and its files after
-(`executors.steward.settle`); the hold manager wakes the event streams once the executor is done.
+(`executors.steward.settle`), or from its send's row when the executor was cut off (`executors.steward.settle_cut_off`);
+the hold manager wakes the event streams once the executor is done.
 
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
 request's signature and names its verdict: `Holds.cancel` writes the accepted one in the cancel's transaction, and a

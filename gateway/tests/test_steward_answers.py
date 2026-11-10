@@ -59,6 +59,7 @@ def test_settlement(tmp_path):
 # order and its clock; and the engine's settle at each tick, beside withdrawal's rule 4, through to the answer call's
 # replay.
 
+import asyncio
 import hashlib
 import json
 import pytest
@@ -66,6 +67,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
+from agent_inbox.executors import conductor
 from agent_inbox.executors.steward import sent_answer
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.model import option
@@ -492,21 +494,190 @@ def test_a_question_whose_row_goes_while_its_answer_is_sent_waits_for_its_clock_
     assert (item["state"], item["reason"]["code"], item["answer"]["receipt"]["state"], answers_row(ctx)[0]) == (
         "resolved_elsewhere", "question_gone", "uncertain", "uncertain")
 
-def test_the_settle_leaves_an_answer_still_being_sent_and_a_steward_the_snapshot_lacks(tmp_path):
-    ctx = fleet(tmp_path)
-    ctx.clock.t = SENT_AT
-    in_flight(ctx)  # its executor still awaits the send: its row of answers reads `sending`
-    assert sent_answer(ctx.db, get_item(ctx.db, STQ)) is None
-    engine, heard = engine_for(ctx)
-    steward_file(ctx, "STATUS", "20261107T235900Z tick=15 open=0 active=0 waiting-john=0 last-post=- doorbell=ok\n")
-    assert (tick(ctx, engine, SENT_AT + 3600)["state"], heard) == ("sending", [])
-    ctx = sent(tmp_path / "unread")
+def test_the_settle_leaves_a_sent_answer_whose_steward_the_snapshot_lacks(tmp_path):
+    ctx = sent(tmp_path)
     engine, heard = engine_for(ctx)
     steward_file(ctx, "STATUS", "20261107T235900Z tick=15 open=0 active=0 waiting-john=0 last-post=- doorbell=ok\n")
     ctx.run = answering(ctx.calls)
     engine.sources = FakeSources(now=SENT_AT + 3600, stewards={}, sessions=SESSIONS)
     run(engine.tick())
     assert (get_item(ctx.db, STQ)["state"], heard) == ("sending", [])
+
+# The review of Task 35: an answer whose executor is cut off, by a restart, a crash or its task's cancellation, is
+# settled from its send's row (§4.7, UX-16), while one that its executor still sends is left to it.
+
+STATUS_LATE = "20261107T235900Z tick=15 open=0 active=0 waiting-john=0 last-post=- doorbell=ok\n"
+HELD_POLL = {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable"}
+
+def blocked_at(ctx, where, started, release):
+    """A runner that waits for `release` at `where`, the launcher's `identity` or agent-deck's `send`, as agent-deck
+    types, `started` set once it is there, and nowhere for any other `where`; every call is answered as `answering`
+    answers it, and recorded so."""
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        if (argv[-1] if str(LAUNCHER) in argv else "send") == where:
+            started.set()
+            await release.wait()
+        if str(LAUNCHER) in argv:
+            return result({"identity": IDENTITY, "transcript": PENDING}[argv[-1]])
+        return result(SENT)
+    return runner
+
+async def cut_off(task):
+    """Cancel `task`, an executor at work, as a shutdown would, and wait for it."""
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+async def ticked(ctx, engine, now):
+    """`tick` inside a running loop: the stewards' files as they stand, the runner as the test left it."""
+    engine.sources = FakeSources(now=now, stewards=StewardReader(ctx.cfg.conductor_dir).scan(), sessions=SESSIONS)
+    await engine.tick()
+    return get_item(ctx.db, STQ)
+
+def send_rows(ctx):
+    return ctx.db.execute("SELECT send_id, state, sent_at, baseline FROM conductor_sends ORDER BY rowid").fetchall()
+
+@pytest.mark.parametrize("by", ["tick", "restart"])
+def test_an_answer_whose_applier_is_cancelled_while_agent_deck_types_is_uncertain_and_back_in_its_run(tmp_path, by):
+    ctx = fleet(tmp_path)
+    d = enrol(ctx)
+    item = stq()
+    item.update(since="2026-11-07T22:10:00.000Z", stream="rest", ask="pin nixpkgs",
+                options=[option("A", "pin"), option("B", "follow unstable")])
+    item["asker"].update(title="nix-steward", conductor="nix-steward")
+    digest = put_item(ctx.db, item, CTX_NOW, ctx.tag_key)["display_digest"]
+    body = json.dumps({"answer_id": ANSWER_ID, "choice": "A", "condition": None, "display_digest": digest,
+                       "given_at": ts(CTX_NOW), "hold_ms": 3000, "outbox": False, "path": "screen"}).encode()
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked_at(ctx, "send", started, release)
+    engine, heard = engine_for(ctx)
+    steward_file(ctx, "STATUS", STATUS_LATE)  # a STATUS stamped after the send, which settles no answer still sending
+    async def answer(c):
+        r = await signed(c, "POST", f"/v1/items/{STQ}/answer", body=body, keyid=d + ".sig", scalar=1,
+                         created=int(CTX_NOW))
+        return r.status, await r.json()
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await answer(c))[0] == 202
+            applying = asyncio.create_task(ctx.holds.tick(CTX_NOW + 4))
+            await started.wait()
+            (row,) = send_rows(ctx)
+            assert answers_row(ctx)[2]["send_id"] == row["send_id"]  # kept on the answer's row before anything is typed
+            item = await ticked(ctx, engine, CTX_NOW + 5)
+            assert (item["state"], answers_row(ctx)[0], heard) == ("sending", "sending", [])  # its executor's still
+            await cut_off(applying)
+            if by == "restart":  # a new process awaits no send, and its startup settles each row left `sending`
+                conductor._FLIGHTS.pop(row["send_id"])
+                assert conductor.settle_cut_off(ctx, CTX_NOW + 10) == 1
+            item = await ticked(ctx, engine, CTX_NOW + 10)
+            again = await ticked(ctx, engine, CTX_NOW + 15)
+            return row["send_id"], item, again, await answer(c)
+    send_id, item, again, (status, replay) = run(go())
+    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(CTX_NOW + 10)}
+    assert (item["state"], item["stream"], item["reason"]["text"], item["answer"]["receipt"]) == (
+        "uncertain", "blocking", "Uncertain: check the session", uncertain)  # back in its run: nix-pin waits on it
+    assert (answers_row(ctx)[:2], heard, [r["state"] for r in send_rows(ctx)]) == (
+        ("uncertain", uncertain), [(STQ, None)], ["uncertain"])
+    (record,) = records(ctx, "steward-answer")
+    assert (record["state"], record["code"], record["send_id"], record["keyid"]) == (
+        "uncertain", "cut_off", send_id, f"{d}.sig")  # the answer call's own signature
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("uncertain", "cut_off")]
+    assert again["rev"] == item["rev"] and len(heard) == 1 and sends(ctx.calls) == ["nix-4 A"]  # settled once
+    assert (status, replay["replayed"], replay["receipt"]) == (202, True, uncertain)
+
+@pytest.mark.parametrize("where", ["files", "link", "identity"])
+def test_an_answer_cut_off_before_anything_was_typed_is_not_sent_and_back_in_its_run(tmp_path, where):
+    # Cut off while the last look reads the steward's files; by a crash just after its send's id was kept on its row,
+    # before the send's row was written; and while the conductor route takes the session's identity, before its
+    # baseline, so that agent-deck was never called.
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    engine, heard = engine_for(ctx)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked_at(ctx, where, started, release)
+    read = ctx.sources.stewards
+    async def reading():
+        if where == "files":
+            started.set()
+            await release.wait()
+        return await read()
+    ctx.sources.stewards = reading
+    async def go():
+        if where == "link":
+            with txn(ctx.db):
+                ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.send_id', ?)",
+                               ("0c4f7d2e-8a1b-4e3c-9f5d-6b7a8c9d0e1f",))
+        else:
+            sending = asyncio.create_task(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+            await started.wait()
+            assert ((await ticked(ctx, engine, SENT_AT + 5))["state"], heard) == ("sending", [])  # its executor's
+            await cut_off(sending)
+        return await ticked(ctx, engine, SENT_AT + 10)
+    item = run(go())
+    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(SENT_AT + 10)}
+    assert (item["state"], item["stream"], item["reason"]["text"], item["answer"]["receipt"]) == (
+        "refused", "blocking", "Changed or answered in the pane; nothing sent", not_sent)
+    assert (answers_row(ctx)[:2], heard, sends(ctx.calls)) == (("refused", not_sent), [(STQ, None)], [])
+    rows = send_rows(ctx)
+    assert [(r["state"], r["baseline"]) for r in rows] == ([("refused", None)] if where == "identity" else [])
+    (record,) = records(ctx, "steward-answer")
+    assert (record["state"], record["code"], record["send_id"]) == (
+        "refused", "cut_off", rows[0]["send_id"] if rows else None)  # a send named only when it has a row
+
+def test_a_cut_off_answer_is_settled_before_rule_4_closes_its_question_and_keeps_that_receipt(tmp_path):
+    # As a sent answer is settled before withdrawal, the send's own row says first what became of the answer; rule 4
+    # then closes the question that the pane decided, and the listeners hear once, as the item left `sending`.
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    in_flight(ctx)  # no executor of this process sends it, and none began its send
+    engine, heard = engine_for(ctx)
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T224200Z nix-4 B pin | by: {JOHN} | post: - | mail: -\n")
+    item = tick(ctx, engine, SENT_AT + 10)
+    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(SENT_AT + 10)}
+    assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2], heard) == (
+        "resolved_elsewhere", "Answered in the pane: B", not_sent, ("refused", not_sent), [(STQ, None)])
+
+@pytest.mark.parametrize("transcript,row_state", [(PENDING, "sent"), (HELD_POLL, "held"),
+                                                  ({"outcome": "completed", "content": "applied nix-4 A at 22:41Z"},
+                                                   "replied")])
+def test_an_answer_sent_before_its_executor_was_cut_off_is_sent_from_its_row_and_settled_by_the_settle(tmp_path,
+                                                                                                      transcript,
+                                                                                                      row_state):
+    # The executor gone between the send's settle and its own write, two transactions with nothing awaited between,
+    # which only a crash parts: its send was made, and its clock runs from when the send returned, its row's `sent_at`.
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    link = "0c4f7d2e-8a1b-4e3c-9f5d-6b7a8c9d0e1f"
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.send_id', ?)", (link,))
+    got = run(conductor.send(ctx, ctx.catalog.session(SID), "nix-4 A", chat_id=f"chat:{SID}", op="answer",
+                             item_id=STQ, device_id=DEVICE, hold_id=answer["hold_id"], send_id=link))
+    assert (got["state"], got["send_id"], answers_row(ctx)[0]) == ("sent", link, "sending")
+    engine, heard = engine_for(ctx)
+    ctx.run = answering(ctx.calls, transcript=transcript)
+    engine.sources = FakeSources(now=SENT_AT + 10, stewards=StewardReader(ctx.cfg.conductor_dir).scan(),
+                                 sessions=SESSIONS)
+    run(engine.tick())
+    item = get_item(ctx.db, STQ)
+    assert [r["state"] for r in send_rows(ctx)] == [row_state]
+    (record,) = records(ctx, "steward-answer")
+    assert (record["state"], record["code"], record["send_id"], record["keyid"]) == (
+        "sent", "cut_off", link, SIG["keyid"])
+    state, receipt, payload = answers_row(ctx)
+    assert (payload["sent_at"], payload["send_id"]) == (ts(SENT_AT), link)
+    if row_state == "replied":  # its receipt in the matched reply: settled in the same tick
+        assert (item["state"], item["answer"]["receipt"]["text"], state, heard) == (
+            "answered", "✓ Applied", "applied", [(STQ, None)])
+        return
+    sent_receipt = {"state": "sent", "code": None, "text": "Sent · the steward applies it at its next turn",
+                    "at": ts(SENT_AT + 10)}
+    assert (item["state"], item["stream"], item["answer"]["receipt"], state, receipt, heard) == (
+        "sending", None, sent_receipt, "sent", sent_receipt, [])
+    assert tick(ctx, engine, SENT_AT + 899)["state"] == "sending"
+    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain"  # one tick of 15 minutes after the send itself
 
 def test_a_context_raises_no_notice_until_task_36_gives_it_one(tmp_path):
     assert make_ctx(tmp_path).raise_notice("not-applied", q_id="nix-4", key="A") is None

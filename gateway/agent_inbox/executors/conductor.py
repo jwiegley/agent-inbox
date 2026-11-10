@@ -120,17 +120,19 @@ def send_argv(cfg: Config, session: Session) -> list[str]:
 
 
 async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None,
-               message_id: str | None = None, device_id: str | None = None, hold_id: str | None = None) -> dict:
+               message_id: str | None = None, device_id: str | None = None, hold_id: str | None = None,
+               send_id: str | None = None) -> dict:
     """Send `text`, as it is to be typed, to `session` once, for the hold `hold_id` of `device_id`'s write `op` (C2.3),
     its reply to come in the chat `chat_id`, and return `{"state", "code", "send_id"}`: `sent`; `uncertain`; or
     `refused`, its code C11.2's `session_changed`, `router_drift` or `not_sent`; and for a send that `settle_cut_off`
     settled meanwhile, the state that it gave the row, with no code. `send_id` names the send's row of
-    `conductor_sends`, which a refused send has too. `session` names the session as the caller knows it; what is read
-    again, and sent to, is the catalog's row of it now (see the module's docstring). `item_id` is the item that the
-    send concerns, a steward question's, and `message_id` John's message that it carries; both go into the send's row
-    and its record."""
+    `conductor_sends`, which a refused send has too: a new id, or the one that the caller gives, which it may keep
+    before the call, as the steward executor keeps it on the answer's row, so that an answer whose send is cut off is
+    settled from that row. `session` names the session as the caller knows it; what is read again, and sent to, is the
+    catalog's row of it now (see the module's docstring). `item_id` is the item that the send concerns, a steward
+    question's, and `message_id` John's message that it carries; both go into the send's row and its record."""
     return await _send(ctx, session.id, text, chat_id=chat_id, op=op, item_id=item_id, message_id=message_id,
-                       device_id=device_id, hold_id=hold_id)
+                       device_id=device_id, hold_id=hold_id, send_id=send_id)
 
 
 @dataclass(frozen=True)
@@ -161,12 +163,12 @@ _FLIGHTS: dict[str, _Flight] = {}
 
 
 async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: str, item_id: str | None,
-                message_id: str | None, device_id: str | None, hold_id: str | None) -> dict:
+                message_id: str | None, device_id: str | None, hold_id: str | None, send_id: str | None = None) -> dict:
     """`send` for the session `session_id`: its row of `conductor_sends`, `sending` with no baseline yet, written
     before anything is awaited, so that the send is settled from it wherever it is cut off (`settle_cut_off`); then
-    the send itself, under the session's lock (`_locked`)."""
+    the send itself, under the session's lock (`_locked`). The row's id is `send_id`, else a new one."""
     attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id)
-    send_id = new_uuid()
+    send_id = send_id or new_uuid()
     with txn(ctx.db):
         _insert(ctx.db, send_id, attempt, text)
     flight = _FLIGHTS[send_id] = _Flight(attempt)
