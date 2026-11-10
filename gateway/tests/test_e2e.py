@@ -13,6 +13,16 @@ from agent_inbox.readers.discussions import find_turn
 from agent_inbox.launch import data_dir
 from agent_inbox.clock import ts
 from tests.helpers import run, client_for, signed, enrol, dev_config
+# The live checks' own, below the brief's three tests
+import os, shutil
+from agent_inbox.clock import Clock
+from agent_inbox.config import Config, load_config
+from agent_inbox.engine import _steward_session  # the lookup the ruling on Task 32 names
+from agent_inbox.executors.conductor import REFUSED_EXIT, SEND_TIMEOUT_S, send_argv
+from agent_inbox.ids import STEWARD
+from agent_inbox.readers.catalog import Catalog, parse_session
+from agent_inbox.readers.run import run_json
+from agent_inbox.readers.stewards import StewardReader
 
 ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
 MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
@@ -104,3 +114,110 @@ def test_chat_turn_through_r2_submit(tmp_path):
         fleet.down(cfg)
         if ctx is not None:
             ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+
+# Beyond the brief's three tests: the live checks that the coordinator's rulings carry to Task 40 (progress.md, the
+# rulings on Tasks 32 and 34 and the entry that carries them here). The first runs the agent-deck that hera has
+# installed, the one a production gateway.toml names by default, in an environment of the test's own, where its profile
+# holds no session and its tmux has no server, so that nothing is there to be typed into and nothing of hera's is read
+# or written. The second reads hera's own listing, as the catalog reads it every 10 s, and the stewards' meta.json, and
+# writes nothing; it runs no `conductor status` (see its docstring).
+CONFIRMED_AGENT_DECK = "1.16.38"  # the agent-deck whose `session send` exits were read for REFUSED_EXIT
+UNKNOWN_SESSION = "00000000-0000000000"  # a session id of C0.5's form that no profile holds: made at the epoch
+SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def installed_agent_deck() -> str:
+    """The agent-deck on hera's PATH, which a production gateway.toml names by default (`agent-deck`)."""
+    found = shutil.which("agent-deck")
+    if found is None:
+        pytest.skip("agent-deck is not installed")
+    return found
+
+
+def production_config(state: Path, agent_deck: str) -> Config:
+    """A production configuration whose state directory is the test's own `state`, naming `agent_deck` as gateway.toml
+    names it, so that nothing of production's state directory is read or made."""
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nagent_deck = {json.dumps(agent_deck)}\n')
+    return load_config("prod", state_dir=state)
+
+
+def isolate(monkeypatch, tmp_path: Path) -> Path:
+    """Make this process's environment, for the test, one that leads agent-deck to nothing of hera's, and return the
+    tmux directory it names: HOME, TMPDIR and TMUX_TMPDIR directories of the test's, TMUX empty, as
+    `launch.development_env` makes it, the system's PATH, and no other variable but pytest's own, so that no XDG_*
+    directory, AGENTDECK_* setting or CLAUDE_CONFIG_DIR of the session running the tests leads it back to hera's profile
+    (agent-deck's own tests isolate it so: a new HOME and no XDG_* variable, internal/agentpaths/paths.go)."""
+    made = {name: tmp_path / name for name in ("home", "tmp", "tmux")}
+    for path in made.values():
+        path.mkdir()
+    for name in [name for name in os.environ if name != "PYTEST_CURRENT_TEST"]:
+        monkeypatch.delenv(name)
+    for name, value in {"HOME": made["home"], "TMPDIR": made["tmp"], "TMUX_TMPDIR": made["tmux"], "TMUX": "",
+                        "PATH": SYSTEM_PATH}.items():
+        monkeypatch.setenv(name, str(value))
+    return made["tmux"]
+
+
+def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types(tmp_path, monkeypatch):
+    """agent-deck 1.16.38 exits 2, the conductor route's REFUSED_EXIT (`refused`, `not_sent`), for the route's own send
+    (`send_argv`) to a session it cannot find and for that send with a flag it does not take, each made through the
+    gateway's runner as `_locked` makes it; it answers the first `NOT_FOUND`, which the runner hides; and it types
+    nothing, its profile holding no session and its tmux no server. For that argv its source exits 2 at those two
+    alone, before anything is typed or queued (cmd/agent-deck/session_send_cmd.go:219-226,
+    telemetry_features.go:185-194); each of its exits 1 comes before it types as well, and the route reads it as
+    `uncertain`; and its exit 0 is a send queued for agent-deck's own worker to type (session_send_cmd.go:260, 299-319),
+    or a muted one, never typed."""
+    agent_deck = installed_agent_deck()
+    cfg = production_config(tmp_path / "state", agent_deck)
+    tmux = isolate(monkeypatch, tmp_path)
+    listed = subprocess.run([agent_deck, "list", "--json"], capture_output=True, encoding="utf-8", timeout=60,
+                            check=True)
+    assert json.loads(listed.stdout) == []  # the profile is the test's own, with no session in it: nothing is sent
+    argv = send_argv(cfg, parse_session({"id": UNKNOWN_SESSION}, cfg.name, None))
+    refused = run(run_json(argv, stdin="pause", timeout=SEND_TIMEOUT_S))
+    assert (refused.code, refused.timed_out, refused.data) == (REFUSED_EXIT, False, None)
+    answer = subprocess.run(argv, input="pause", capture_output=True, encoding="utf-8", timeout=SEND_TIMEOUT_S)
+    said = json.loads(answer.stdout)
+    assert (answer.returncode, said["success"], said["code"]) == (REFUSED_EXIT, False, "NOT_FOUND")
+    flagged = [*argv[:-2], "--not-a-flag", *argv[-2:]]  # ... "--message-file", "-", "--not-a-flag", "--", <id>
+    assert run(run_json(flagged, stdin="pause", timeout=SEND_TIMEOUT_S)).code == REFUSED_EXIT
+    assert list(tmux.iterdir()) == []  # no tmux server came up under the test's TMUX_TMPDIR
+    version = subprocess.run([agent_deck, "version", "--json"], capture_output=True, encoding="utf-8", timeout=60,
+                             check=True)
+    assert json.loads(version.stdout)["version"] == CONFIRMED_AGENT_DECK, (
+        "another agent-deck is installed: read its `session send` exits again before REFUSED_EXIT is trusted")
+
+
+def test_each_stewards_conductor_session_is_found_by_the_stewards_name(tmp_path):
+    """Each steward of hera's conductor, by the name that StewardReader reads and `stq:<steward>:<q-id>` carries, is the
+    conductor that its meta.json names, which is the `name` that `agent-deck conductor status --json` gives it and
+    `conductor.conductor_session` matches; and hera's listing, read as the catalog reads it, lists the steward's
+    conductor session, titled `conductor-<steward>` as the scanner names its pane, as the one session of hera's whose
+    `conductor_name` is the steward's, so that the engine's `_steward_session` finds it. `conductor status` names that
+    same session, the one whose stored conductor name is its meta.json's (agent-deck's FindConductorInstance,
+    internal/session/conductor_identity.go:266-295), and is not run here: it first migrates the conductors' files
+    (cmd/agent-deck/conductor_cmd.go:119-138, 1373), which can write under the conductor. A steward for which agent-deck
+    lists no session has nothing to find."""
+    if not (CONDUCTOR / ".git").exists():
+        pytest.skip("needs hera's conductor")
+    cfg = production_config(tmp_path, installed_agent_deck())
+    names = sorted(StewardReader(CONDUCTOR).scan())
+    for name in names:
+        assert STEWARD.fullmatch(name) and json.loads((CONDUCTOR / name / "meta.json").read_text())["name"] == name
+    catalog = Catalog(cfg, Clock())
+    run(catalog.refresh_local())
+    assert catalog.status_of_source() == "ok"
+    sessions = catalog.sessions()
+    found = []
+    for name in names:
+        titled = [session.id for session in sessions.values() if session.title == f"conductor-{name}"]
+        named = [session.id for session in sessions.values() if session.conductor_name == name]
+        if not (titled or named):
+            continue
+        session = _steward_session(name, sessions)
+        assert session is not None and session.remote is None and titled == named == [session.id], name
+        found.append(name)
+    if not found:
+        pytest.skip("agent-deck lists no steward's conductor session")
