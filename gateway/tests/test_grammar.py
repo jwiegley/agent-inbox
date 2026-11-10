@@ -62,7 +62,8 @@ def test_the_controls_are_the_nine_whose_effects_c11_6_prints():
     ("drop", None), ("drop.", None),  # `drop` needs a name after it
     ("D-3", None), ("D-3 undone", None), ("D-3 is wrong", None), ("undo D-3", None),
     ("pauses", None), ("close-up the PR", None), ("closed it", None), ("Please close it", None), ("", None),
-    ("> pause", None),  # a line's first word is its first characters', as C8.6's answer patterns anchor there
+    # amended for the coordinator's ruling on Task 32 (in 35c): a control's word is read past a quote's mark
+    ("> pause", ("pause", {})),
 ])
 def test_control_of_reads_a_lines_first_word(line, found):
     assert control_of(line) == found
@@ -114,3 +115,26 @@ def test_the_refusals_line_is_c11_1s_with_the_effect():
     status, body = error_body(GatewayError("confirm_control", **refusal("D-3 undo")[1]), TZ)
     assert (status, body["error"]["reason"]) == (422, "Confirm: undo decision D-3.")
     assert error_body(GatewayError(refusal("digest")[0]), TZ)[1]["error"]["reason"] == "Use the answer bar."
+
+
+# The coordinator's rulings on Task 32 (applied in Task 35c): the text is read at LF alone as well as at every line end
+# that Python knows, and a line that either reading finds is checked, so that the check fails closed where they differ;
+# and a control's word is read past a leading list, quote, heading or emphasis mark.
+
+@pytest.mark.parametrize("text", ["nix-4\u2028a", "nix-4\u2029A", "Thanks\nnix-4\u2028b", "rate\u2029nix-4 noise"])
+def test_an_answer_whose_words_a_unicode_line_end_joins_is_refused(text):
+    # One line at LF alone, which a reader may take for `nix-4 a`; two lines by `str.splitlines`, neither an answer.
+    assert refusal(text)[0] == "use_answer_bar"
+
+@pytest.mark.parametrize("line,found", [
+    ("- pause", ("pause", {})), ("> pause", ("pause", {})), ("**pause**", ("pause", {})), ("* resume", ("resume", {})),
+    ("1. close", ("close", {})), ("_pause_", ("pause", {})), ("`pause`", ("pause", {})), ("# channel", ("channel", {})),
+    ("> - **D-4 undo**", ("undo", {"n": "4"})), ("- drop nix-worker-1", ("drop", {"name": "nix-worker-1"})),
+    ("- please pause", None), ("1.5 pause", None)])
+def test_a_controls_word_is_read_past_a_leading_list_quote_or_emphasis_mark(line, found):
+    assert control_of(line) == found
+
+def test_a_control_behind_a_list_mark_needs_its_confirmation():
+    assert refusal("Status first.\n- pause") == ("confirm_control", {
+        "control": "pause", "effect": "pause nix-steward: it stops nudging and offering"})
+    assert passes("Status first.\n- pause", confirm="pause")

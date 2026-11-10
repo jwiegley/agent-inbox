@@ -7,8 +7,11 @@ text is checked, not only the first, and the check fails closed (C8.6). A line i
 outright, `use_answer_bar`, since an answer goes only through the answer path; a line that is a control needs
 John's confirmation of its effect, `confirm_control` with C11.6's line, unless the text's `confirm` names that control.
 The text checked is the text as it would be typed, the sanitizer's output (C0.4: CR made LF, the invisible characters
-gone), split at every line boundary Python knows, U+2028 and U+2029 among them, since whoever reads the text may take
-any of them for one.
+gone), read in two ways, at LF alone and at every line boundary Python knows, U+2028 and U+2029 among them, since
+whoever reads the text may take any of them for one or for none: a line that either reading finds is checked, so that
+the check fails closed where the readings differ, and `nix-4`, U+2028, `a` is an answer as `nix-4 a` is (the
+coordinator's ruling on Task 32, in 35c). A control's word is read past the marks that a line may begin with, a
+list's, a quote's, a heading's or emphasis, since a reader takes `- pause`, `> pause` and `**pause**` for `pause`.
 """
 import re
 
@@ -28,6 +31,9 @@ _FIRST_WORD_ALONE = frozenset(CONTROLS) - {"drop", "undo"}  # a control by its l
 # A line's first word, its letters, digits and inner hyphens, and the rest of the line: punctuation after the word ends
 # it, so `Pause.` is `pause`, and a hyphen inside it does not, so `close-up` is no `close`.
 _WORD = re.compile(r"(\w+(?:-\w+)*)(.*)", re.DOTALL)
+# The marks a line may begin with that a reader takes for no part of its first word: a list's (`-`, `*`, `+`, `1.`,
+# `1)`), a quote's (`>`), a heading's (`#`), and emphasis (`*`, `_`, `~`, a backtick), each with its white space.
+_LEADING_MARKS = re.compile(r"(?:(?:[-+*>#_~`]|[0-9]+[.)](?=\s))\s*)+")
 _DECISION = re.compile(r"d-([0-9]+)", re.IGNORECASE)  # the `D-<n>` that begins `D-<n> undo`
 
 
@@ -42,11 +48,15 @@ def control_of(line: str) -> tuple[str, dict] | None:
     any case, is `channel`, `purpose`, `members`, `add`, `pause`, `resume` or `close` is that control, whatever follows
     it, with no arguments; `drop` followed by a name gives `("drop", {"name": ...})`, the name all that follows the
     word, its white space made single spaces, since that is whom the steward is asked to drop; and `D-<n> undo` gives
-    `("undo", {"n": "<n>"})`. `drop` with no name is no control, and `<q-id> drop` is an answer."""
-    word = _WORD.match(line.strip())
+    `("undo", {"n": "<n>"})`. `drop` with no name is no control, and `<q-id> drop` is an answer. The first word is read
+    past the line's leading marks (`_LEADING_MARKS`), and without the emphasis that closes it, so that `- pause`,
+    `> pause`, `**pause**` and `_pause_` are `pause` (the coordinator's ruling on Task 32, in 35c)."""
+    stripped = line.strip()
+    marks = _LEADING_MARKS.match(stripped)
+    word = _WORD.match(stripped if marks is None else stripped[marks.end():])
     if word is None:
         return None
-    first, rest = word[1], word[2]
+    first, rest = word[1].rstrip("_"), word[2]
     if first.casefold() in _FIRST_WORD_ALONE:
         return first.casefold(), {}
     followed = rest[:1].isspace()  # by another word, which `drop` and `D-<n>` need
@@ -77,8 +87,11 @@ def check_steward_text(text: str, confirm: str | None, *, steward: str, topic: s
 
 
 def _lines(text: str) -> list[str]:
-    """The lines of `text` as it would be typed (C0.4), each stripped of its white space."""
-    return [each.strip() for each in sanitize(text).splitlines()]
+    """The lines of `text` as it would be typed (C0.4), each stripped of its white space, by both readings of a line,
+    at LF alone and at every line boundary that `str.splitlines` knows, those of the first reading first, each line
+    once: a line either reading finds is checked, so that the check fails closed where they differ."""
+    typed = sanitize(text)
+    return list(dict.fromkeys(each.strip() for each in (*typed.split("\n"), *typed.splitlines())))
 
 
 def _answers(lines: list[str]) -> bool:
