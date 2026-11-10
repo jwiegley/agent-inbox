@@ -862,4 +862,65 @@ import AgentInboxFixtures
         // The last item takes the lines after it: nothing separates them.
         #expect(parsed.last == .bullet(line + String(repeating: "\nx", count: 20_000)))
     }
+
+    // MARK: Markdown inline: links (review 1 of Task 33)
+
+    /// The links of `text`'s inline Markdown as the item screen renders it, each with the words it covers.
+    func links(_ text: String) throws -> [(words: String, url: URL)] {
+        let inline = try #require(MarkdownBlocks.inline(text))
+        return inline.runs.compactMap { run in
+            run.link.map { (String(inline[run.range].characters), $0) }
+        }
+    }
+
+    /// An `https` link stays a link, to go to the system, whatever the letter case of its scheme, and a URL in angle brackets
+    /// is one too.
+    @Test func anHttpsLinkInAContextStaysALink() throws {
+        let kept = try links(
+            "See [the PR](https://example.com/newartisans/agent-inbox/pull/7), <https://example.com/a> and "
+                + "[b](HTTPS://Example.com/b).")
+        #expect(kept.map(\.words) == ["the PR", "https://example.com/a", "b"])
+        #expect(kept.map(\.url.absoluteString)
+                == ["https://example.com/newartisans/agent-inbox/pull/7", "https://example.com/a", "HTTPS://Example.com/b"])
+        #expect(kept.allSatisfy { MarkdownBlocks.opens($0.url) })
+    }
+
+    /// Review 1 of Task 33, Q2: a context is an agent's last response, which may repeat anything the agent read. A link in it
+    /// to the app's own scheme would come back to the app, where `agentinbox://pair?…` starts a pairing; one to another app's
+    /// scheme acts in that app; neither is a link, and its words stay as plain text.
+    @Test func noOtherLinkInAContextIsALinkAndItsWordsStay() throws {
+        let refused = [
+            "agentinbox://pair?v=1&lan=192.168.1.20:7443&wg=10.100.0.9:7443&pin=00&code=abc",
+            "agentinbox://item/qna:2b3b5c56de32", "agentinbox://stream", "http://example.com/a",
+            "shortcuts://run-shortcut?name=x", "tel:5551234", "mailto:john@example.com", "sms:5551234",
+            "javascript:alert(1)", "file:///etc/hosts", "data:text/html,x", "relative/path", "https:no-host", "https:///path",
+        ]
+        for url in refused {
+            let text = "Open [the diff](\(url)) now, or <\(url)>."
+            #expect(try links(text).isEmpty, "\(url)")
+            let plain = String(try #require(MarkdownBlocks.inline(text)).characters)
+            #expect(plain.hasPrefix("Open the diff now, or "), "\(url)")
+        }
+    }
+
+    @Test func theLinkRuleIsHttpsWithAHostAndNothingElse() throws {
+        for url in ["https://example.com", "https://example.com/a?b=c#d", "HTTPS://EXAMPLE.COM",
+                    "https://192.168.1.10:7443/x"] {
+            #expect(MarkdownBlocks.opens(try #require(URL(string: url))), "\(url)")
+        }
+        for url in ["agentinbox://pair?x=1", "http://example.com", "https:///path", "https:example.com", "ftp://example.com",
+                    "example.com"] {
+            #expect(!MarkdownBlocks.opens(try #require(URL(string: url))), "\(url)")
+        }
+    }
+
+    /// Emphasis and inline code are read as before, and a text with no link is the same with and without the rule.
+    @Test func theInlineMarkdownKeepsItsEmphasisAndCode() throws {
+        let text = "**Bold**, *it* and `[x](agentinbox://pair)` stay."
+        let inline = try #require(MarkdownBlocks.inline(text))
+        #expect(String(inline.characters) == "Bold, it and [x](agentinbox://pair) stay.")
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        #expect(inline == (try AttributedString(markdown: text, options: options)))
+        #expect(try links(text).isEmpty)
+    }
 }

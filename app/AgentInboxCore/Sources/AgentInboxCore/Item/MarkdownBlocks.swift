@@ -1,8 +1,8 @@
 import Foundation
 
 /// One block of an item's context when its `context_format` is `markdown` (§6.2). A block's text is its inline Markdown,
-/// which the view renders with `AttributedString(markdown:options:)` and `.inlineOnlyPreservingWhitespace`; the mark that
-/// made it the block it is (a heading's `#`, a bullet's `- `, a quote's `>`, the fences) has been taken out of it.
+/// which the view renders as `MarkdownBlocks.inline(_:)` gives it; the mark that made it the block it is (a heading's `#`, a
+/// bullet's `- `, a quote's `>`, the fences) has been taken out of it.
 public enum MarkdownBlock: Equatable, Sendable {
     /// Its lines, joined with LF, as they were written.
     case paragraph(String)
@@ -52,6 +52,29 @@ public enum MarkdownBlocks {
             parser.read(line)
         }
         return parser.finish()
+    }
+
+    /// The inline Markdown of a block's text as the item screen renders it: `AttributedString(markdown:options:)` with
+    /// `.inlineOnlyPreservingWhitespace`, each link kept only when `opens(_:)` lets it go to the system, and the words of every
+    /// other link left as plain text; `nil` when the text cannot be read as Markdown, which then shows as written.
+    ///
+    /// A context is an agent's last response, which may repeat anything the agent read (§6.2). A link in it to the app's own
+    /// scheme, such as `agentinbox://pair?…`, would come back to the app as a link to follow (C7.1) and could start a pairing,
+    /// and a link to another app's scheme would act in that app; so neither is a link here (review 1 of Task 33).
+    public static func inline(_ text: String) -> AttributedString? {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard var attributed = try? AttributedString(markdown: text, options: options) else { return nil }
+        let refused = attributed.runs.compactMap { run in run.link.map(opens) == false ? run.range : nil }
+        for range in refused {
+            attributed[range].link = nil
+        }
+        return attributed
+    }
+
+    /// Whether a link in a context may go to the system to open: an `https` URL, its scheme in either letter case, with a
+    /// host, and nothing else.
+    public static func opens(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && !(url.host() ?? "").isEmpty
     }
 }
 
