@@ -1509,7 +1509,6 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `router_drift` | 503 | `Answers paused on {path} until you approve the refresh.` |
 | `target_paused` | 503 | `Answers to {title} paused after a refusal: check the pane.` |
 | `host_unreachable` | 503 | `{host} unreachable: answer when it is back.` |
-| `store_busy` | 503 | `Not sent: the discussion store was busy.` |
 
 ### 11.2 Receipts and the strip (§6.5, §6.8)
 
