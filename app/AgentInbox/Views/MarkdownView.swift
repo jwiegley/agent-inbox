@@ -60,7 +60,7 @@ struct MarkdownView: View {
         case .quote(let text):
             Self.inline(text)
                 .font(.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
                     Capsule()

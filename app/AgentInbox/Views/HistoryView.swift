@@ -63,7 +63,7 @@ struct HistoryView: View {
                 if !kept.todayLine.isEmpty {
                     Text(verbatim: kept.todayLine)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
                 Toggle(isOn: $recentlyAnswered) {
                     Text(verbatim: Lines.recentlyAnswered)
@@ -72,7 +72,7 @@ struct HistoryView: View {
                 if let reconciliation = HealthLines.reconciliation(app.health?.reconciliation) {
                     Text(verbatim: reconciliation)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
             }
             .listStyle(.plain)
@@ -346,36 +346,45 @@ extension HistoryAction {
 }
 
 /// One item of the history (§5.4): its kind's tag at a fixed width, the asker and ` · host`, and under them the gateway's
-/// reason, up to two lines, such as `Answered in the pane: B`. A kind this build does not know, an item whose text is withheld
-/// and a notice of the gateway's own read as they read in the stream (`RowPresentation`). What `History.actions` gives is the
-/// row's trailing swipe and its long-press menu, and VoiceOver's actions on each of the row's two elements: the kind, the
-/// asker and the host, and the reason.
+/// reason, up to two lines, such as `Answered in the pane: B`. At the accessibility sizes it stacks, as the stream's rows do
+/// (§15): the tag, the asker, the host and the reason each at the row's whole width. A kind this build does not know, an item whose text is
+/// withheld and a notice of the gateway's own read as they read in the stream (`RowPresentation`). What `History.actions`
+/// gives is the row's trailing swipe and its long-press menu, and VoiceOver's actions on each of the row's two elements: the
+/// kind, the asker and the host, and the reason.
 private struct HistoryRow: View {
     let row: RowPresentation
     /// The gateway's `reason.text`, `nil` for an item with none.
     let reason: String?
     let actions: [HistoryAction]
     let perform: (HistoryAction) -> Void
-    /// Wide enough for `YES/NO` in SF Mono at every text size.
+    /// The tag's column, `YES/NO` wide in SF Mono at the default size, in which the tag takes a slightly smaller size rather
+    /// than lose its end; at the accessibility sizes the tag takes the width it needs.
     @ScaledMetric(relativeTo: .caption) private var kindWidth: CGFloat = 52
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// The space between the kind and the asker, which the reason is set in under it.
     private static let gap: CGFloat = 4
 
     var body: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let header = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Self.gap))
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: Self.gap) {
+            header {
                 Text(verbatim: row.kindLabel)
                     .font(Theme.kind)
                     .lineLimit(1)
-                    .frame(width: kindWidth, alignment: .leading)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: stacked ? nil : kindWidth, alignment: .leading)
                 Text(verbatim: row.title)
                     .font(Theme.asker)
-                    .lineLimit(1)
+                    .lineLimit(stacked ? nil : 1)
                     .layoutPriority(1)
-                Text(verbatim: Lines.rowHost(row.host))
+                // Stacked, the host has a line of its own, without the ` · ` that joins it to the asker.
+                Text(verbatim: stacked ? row.host : Lines.rowHost(row.host))
                     .font(Theme.meta)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(stacked ? nil : 1)
                     .accessibilityLabel(Text(verbatim: row.host))
             }
             .accessibilityElement(children: .combine)
@@ -385,7 +394,7 @@ private struct HistoryRow: View {
                     .font(Theme.ask)
                     .lineLimit(2)
                     .truncationMode(.tail)
-                    .padding(.leading, kindWidth + Self.gap)
+                    .padding(.leading, stacked ? 0 : kindWidth + Self.gap)
                     .accessibilityActions { buttons }
             }
         }

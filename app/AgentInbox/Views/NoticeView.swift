@@ -57,11 +57,11 @@ private struct NoticeText: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: screen.header.first)
                     .font(Theme.meta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
                 if !screen.header.status.isEmpty {
                     Text(verbatim: screen.header.status)
                         .font(Theme.meta)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
             }
             if let text = screen.question {

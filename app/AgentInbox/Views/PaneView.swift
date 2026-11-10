@@ -75,7 +75,7 @@ struct PaneView: View {
             if let capturedAt = model?.capturedAt {
                 Text(verbatim: Lines.asOf(Lines.hms(capturedAt.date, app.timeZone)))
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             if let line = model?.line {
                 Text(verbatim: line)

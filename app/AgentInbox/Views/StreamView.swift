@@ -88,6 +88,9 @@ struct StreamView: View {
             .overlay { clearLine }
             .overlay(alignment: .top) { pill(proxy) }
             .safeAreaBar(edge: .top) { header }
+            // The bar above the list holds lines of text, the freshness line among them, several lines tall at AX5: the rows
+            // scrolled under it showed through the system's soft edge, and a hard one hides them.
+            .scrollEdgeEffectStyle(.hard, for: .top)
             .refreshable { await app.syncRequested() }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top > Self.scrolledAwayFrom
@@ -116,7 +119,8 @@ struct StreamView: View {
 
     // MARK: What the screen draws
 
-    /// One run under its sticky header.
+    /// One run under its sticky header, which stands on the screen's background, the list's width across, so that the rows
+    /// scrolled under it do not show through its words.
     private func run(_ header: String, _ rows: [DrawnStream.Row]) -> some View {
         Section {
             ForEach(rows) { row in
@@ -126,7 +130,12 @@ struct StreamView: View {
         } header: {
             Text(verbatim: header)
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(Color(uiColor: .systemBackground))
+                .listRowInsets(EdgeInsets())
         }
     }
 
@@ -191,7 +200,7 @@ struct StreamView: View {
             // In a list, only the disclosure group's chevron opens it, so a tap on its label opens it too.
             Text(verbatim: Lines.unreachableSince(host, since: since.map { Lines.hm($0.date, app.timeZone) }, items: items.count))
                 .font(Theme.asker)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { withAnimation(Theme.fade) { open.wrappedValue.toggle() } }
@@ -291,7 +300,7 @@ struct StreamView: View {
         if isClear, let syncedAt = app.lastHeard {
             Text(verbatim: Lines.streamClear(timeS: Lines.hms(syncedAt, app.timeZone)))
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
                 .padding()
         }
@@ -307,7 +316,7 @@ struct StreamView: View {
                     Button { path.append(.health) } label: {
                         Text(verbatim: app.freshness)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.secondary)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .contentShape(Rectangle())

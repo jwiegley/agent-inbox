@@ -25,10 +25,11 @@ struct AnswerBarActions {
 }
 
 /// The answer bar (§6.2 to §6.4, §6.8, §8.3): each `AnswerBar` case as the design draws it. Options keep the producer's order,
-/// two side by side, more stacked as two-line buttons, and from AX3 up stacked at full width with a Context button; each is
-/// identified `option-<key>`, the recommended one filled with a ★ and read as recommended, a disabled one with the gateway's
-/// reason under it. Past four, `More options` opens the sheet of every option. Then More, Reply and Chat, each disabled with
-/// its reason where the bar disables it. Every word from the gateway shows as it was sent (C0.4).
+/// two side by side, more stacked as two-line buttons, and from AX3 up stacked at full width, in rounded rectangles rather
+/// than capsules, with a Context button; each is identified `option-<key>`, the recommended one filled with a ★ and read as
+/// recommended, a disabled one with the gateway's reason under it. Past four, `More options` opens the sheet of every option.
+/// Then More, Reply and Chat, each disabled with its reason where the bar disables it. Every word from the gateway shows as it
+/// was sent (C0.4).
 ///
 /// Whether the sheet of every option is open is held by the view that sets the bar in its panel, with the sheet itself
 /// (`allOptionsSheet(for:isPresented:answer:)`), above anything that draws the bar more than once, as a panel's
@@ -42,6 +43,7 @@ struct AnswerBarView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
+            .answerButtonShape()
     }
 
     @ViewBuilder
@@ -66,7 +68,7 @@ struct AnswerBarView: View {
                     buttons: buttons, style: style, identifier: "option-", showsReasons: false, answer: actions.answer)
                 Text(verbatim: reason)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
                 HStack(alignment: .top, spacing: 8) {
                     if let more { escape(more, action: actions.more) }
                     paneButton
@@ -81,7 +83,7 @@ struct AnswerBarView: View {
                 if reason != Lines.answerInThePaneHeading && reason != Lines.answerInThePane {
                     Text(verbatim: reason)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
                 HStack(spacing: 8) {
                     paneButton
@@ -104,7 +106,7 @@ struct AnswerBarView: View {
         case .loading:
             Text(verbatim: Lines.positronItem)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
                 .frame(minHeight: 44)
         }
     }
@@ -144,7 +146,7 @@ struct AnswerBarView: View {
             if !escape.enabled, let reason = escape.reason {
                 Text(verbatim: reason)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
                     .multilineTextAlignment(.center)
             }
         }
@@ -174,6 +176,12 @@ struct AnswerBarView: View {
 }
 
 extension View {
+    /// The border of the answer bar's buttons: the system's capsule, and from AX3 up, where a button's words run to several
+    /// lines that a capsule's round ends would cut into, a rounded rectangle (§6.2, §15).
+    func answerButtonShape() -> some View {
+        modifier(AnswerButtonShape())
+    }
+
     /// The sheet of every option `bar` offers past the four it shows (§6.4, UX-17), open while `isPresented`, each option
     /// answering through `answer` as the bar's do, which closes the sheet. Once the bar offers no sheet, as when the item
     /// changed, it closes.
@@ -192,6 +200,15 @@ extension View {
         .onChange(of: bar) {
             if all == nil { isPresented.wrappedValue = false }
         }
+    }
+}
+
+/// `answerButtonShape()`.
+private struct AnswerButtonShape: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        content.buttonBorderShape(TypeSize(typeSize) == .accessibility3OrLarger ? .roundedRectangle(radius: 16) : .automatic)
     }
 }
 
@@ -233,7 +250,7 @@ private struct OptionButtons: View {
 /// One option: its key, its label in bold and, on two lines, the first line of its description; filled with a ★ when it is
 /// the recommended one, which is never moved (§6.2); the gateway's reason under it when it is disabled, unless the bar gives
 /// one line for all of them. VoiceOver reads it as the answer it gives, `Answer 1: File (2) only, recommended`, as the row's
-/// menu does (§15).
+/// menu does, and Voice Control takes it by its label as shown, `File (2) only` (§15).
 private struct OptionButtonView: View {
     let option: OptionButton
     let twoLines: Bool
@@ -251,7 +268,7 @@ private struct OptionButtonView: View {
             if showsReason, !option.enabled, let reason = option.disabledReason {
                 Text(verbatim: reason)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -285,6 +302,9 @@ private struct OptionButtonView: View {
         .disabled(!option.enabled)
         .accessibilityLabel(Text(verbatim: spokenName))
         .accessibilityValue(Text(verbatim: option.detail ?? ""))
+        // Voice Control names a button by the words it shows (§15), its label first, which `Show names` puts on it; its key
+        // and the name VoiceOver reads name it too.
+        .accessibilityInputLabels([Text(verbatim: option.label), Text(verbatim: option.key), Text(verbatim: spokenName)])
         .accessibilityIdentifier(identifier)
     }
 
@@ -312,6 +332,7 @@ private struct AllOptionsSheet: View {
                     }
                 }
                 .padding()
+                .answerButtonShape()
             }
             .navigationTitle(Text(verbatim: Lines.moreOptions))
             .navigationBarTitleDisplayMode(.inline)

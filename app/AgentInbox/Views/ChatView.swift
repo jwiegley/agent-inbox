@@ -144,7 +144,7 @@ struct ChatView: View {
             if let live = model.liveLine {
                 Text(verbatim: live)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             Color.clear
                 .frame(height: 0)
@@ -203,7 +203,7 @@ struct ChatView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .panelGlass(in: .rect(cornerRadius: 20))
         .padding(.horizontal, 8)
     }
 

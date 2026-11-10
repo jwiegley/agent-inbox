@@ -49,7 +49,7 @@ struct ConductorsView: View {
                     .font(.headline)
                 Text(verbatim: Lines.conductor(role: conductor.role, host: conductor.host, running: conductor.running))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())

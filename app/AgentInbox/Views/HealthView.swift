@@ -331,7 +331,7 @@ struct HealthView: View {
                 platform: device.platform, state: device.state.rawValue, keyStorage: device.keyStorage,
                 isThisDevice: isThisDevice))
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
             HStack(spacing: 8) {
                 if device.state == .pending, device.awaiting.contains("device") {
                     Button {
@@ -366,7 +366,7 @@ struct HealthView: View {
                         Text(verbatim: alarm.text)
                         Text(verbatim: Lines.since(hm(alarm.raisedAt)))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.secondary)
                         Button {
                             app.acknowledge(alarm)
                         } label: {

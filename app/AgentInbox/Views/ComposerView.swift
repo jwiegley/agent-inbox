@@ -21,6 +21,9 @@ struct ComposerView: View {
             .padding(.vertical, 11)
             .frame(minHeight: 44)
             .background(.fill.tertiary, in: .rect(cornerRadius: 22))
+            // The field is a line of text tall, its capsule 44 pt: a tap anywhere on the capsule puts John in the field (§15).
+            .contentShape(.rect(cornerRadius: 22))
+            .simultaneousGesture(TapGesture().onEnded { composing.wrappedValue = true })
             .accessibilityIdentifier("composer")
             Button(action: send) {
                 Label {

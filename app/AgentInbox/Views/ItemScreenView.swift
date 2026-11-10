@@ -133,11 +133,11 @@ private struct ItemText: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: screen.header.first)
                     .font(Theme.meta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
                 if !screen.header.status.isEmpty {
                     Text(verbatim: screen.header.status)
                         .font(Theme.meta)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondary)
                 }
                 if let mark = screen.header.contextMark {
                     Text(verbatim: mark)
@@ -181,7 +181,7 @@ private struct OptionsBlock: View {
                     if let detail = option.detail {
                         Text(verbatim: detail)
                             .font(.body)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.secondary)
                     }
                 }
             }
@@ -191,7 +191,7 @@ private struct OptionsBlock: View {
 
 extension TypeSize {
     /// The size an item's screen, or a question pinned in a chat, lays out for at Dynamic Type's `size`: from AX3 up,
-    /// `accessibility3OrLarger` (§6.2).
+    /// `accessibility3OrLarger`, where it stacks (§6.2) and the answer bar's buttons are rounded rectangles.
     init(_ size: DynamicTypeSize) {
         self = size >= .accessibility3 ? .accessibility3OrLarger : .standard
     }

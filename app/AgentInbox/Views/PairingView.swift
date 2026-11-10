@@ -26,7 +26,7 @@ struct PairingView: View {
                 Button {
                     Task { await scan() }
                 } label: {
-                    Text(verbatim: "Scan")
+                    Text(verbatim: Lines.scan)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
@@ -34,7 +34,7 @@ struct PairingView: View {
                 if cameraDenied {
                     Text(verbatim: Lines.cameraDenied)
                         .font(.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.secondary)
                         .multilineTextAlignment(.center)
                 }
             }
@@ -89,7 +89,7 @@ struct PairingView: View {
             if let code = flow.comparisonCode { codeLine(code) }
             Text(verbatim: line)
                 .font(.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
         case .failed(let line):
             Text(verbatim: line)

@@ -75,7 +75,7 @@ struct ReviewView: View {
                 Text(verbatim: Ages.short(since: commit.at, now: app.now()))
                     .font(Theme.meta)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.secondary)
         }
     }
 
@@ -156,7 +156,7 @@ private struct DiffText: View {
             if truncated {
                 Text(verbatim: Lines.diffTruncated)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
         }
     }

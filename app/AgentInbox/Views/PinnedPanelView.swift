@@ -64,7 +64,7 @@ struct PinnedPanelView: View {
             if let step = screen.step {
                 Text(verbatim: step)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             if let question = screen.question {
                 QuestionView(question: question)
@@ -74,7 +74,7 @@ struct PinnedPanelView: View {
             }
             Text(verbatim: screen.defaultLine)
                 .font(.caption)
-                .foregroundStyle(hasDeadline ? Theme.deadline : Color.secondary)
+                .foregroundStyle(hasDeadline ? Theme.deadline : Theme.secondary)
                 .accessibilityIdentifier("default-line")
             if let notice {
                 Text(verbatim: notice)
@@ -90,12 +90,13 @@ private let panelSwipeDistance: CGFloat = 60
 
 extension View {
     /// The frame of a pinned panel (§6.1, mockup B), which the item screen and a notice's screen share: Liquid Glass over the
-    /// content, and a horizontal swipe along it that moves the pass like ∨ and ∧ (§6.10). The swipe is one that runs more across
-    /// than down, so that a scrolling region inside the panel is left alone.
+    /// content, or a solid background under Reduce Transparency (`panelGlass(in:)`), and a horizontal swipe along it that moves
+    /// the pass like ∨ and ∧ (§6.10). The swipe is one that runs more across than down, so that a scrolling region inside the
+    /// panel is left alone.
     func pinnedPanel(swiped: @escaping @MainActor (PanelSwipe) -> Void) -> some View {
         padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect(cornerRadius: 20))
+            .panelGlass(in: .rect(cornerRadius: 20))
             .padding(.horizontal, 8)
             .contentShape(.rect)
             .simultaneousGesture(
@@ -182,7 +183,7 @@ private struct CommandView: View {
             if command.clipped {
                 Text(verbatim: Lines.commandClipped)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             if let warning = command.warning {
                 Text(verbatim: warning)

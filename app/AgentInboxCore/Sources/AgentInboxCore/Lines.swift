@@ -402,6 +402,9 @@ public enum Lines {
     public static let confirmReplacePairing = "Replace this device's pairing?"
     /// The question's button that goes on with the pairing link, a control's word that appendix A does not list.
     public static let replace = "Replace"
+    /// The pairing screen's button that opens the camera's scanner of the pairing code, a control's word that appendix A does
+    /// not list.
+    public static let scan = "Scan"
 
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 

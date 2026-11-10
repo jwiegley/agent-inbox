@@ -50,7 +50,7 @@ struct StripView: View {
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 44)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .panelGlass(in: .rect(cornerRadius: 16))
         .padding(.bottom, 4)
     }
 

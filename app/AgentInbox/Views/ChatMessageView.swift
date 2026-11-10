@@ -38,7 +38,7 @@ struct ChatMessageView: View {
         case .divider(_, let text), .muted(_, let text):
             Text(verbatim: text)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
         }
@@ -63,12 +63,12 @@ private struct AgentMessage: View {
                 Spacer(minLength: 0)
                 Text(verbatim: time)
                     .font(Theme.meta)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             if message.afterOtherInput {
                 Text(verbatim: Lines.afterOtherInput)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             if let text = message.text {
                 if folded {
@@ -145,7 +145,7 @@ private struct JohnsMessage: View {
             if let line = message.delivery?.line {
                 Text(verbatim: line)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
             }
             if undoable {
                 Button(action: undo) {

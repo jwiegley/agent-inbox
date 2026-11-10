@@ -28,7 +28,7 @@ struct NotSentSheet: View {
                         if let key = entry.key {
                             Text(verbatim: Lines.notSentAnswer(key: key, givenAt: Lines.hm(entry.givenAt.date, app.timeZone)))
                                 .font(Theme.meta)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.secondary)
                         }
                         HStack(spacing: 12) {
                             Button { send(entry) } label: { Text(verbatim: Lines.send) }

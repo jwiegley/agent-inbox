@@ -517,7 +517,7 @@ private struct EndOfPass: View {
             if let line {
                 Text(verbatim: line)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.secondary)
                     .multilineTextAlignment(.center)
             }
             if reviewable {
