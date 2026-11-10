@@ -13,6 +13,7 @@ from functools import partial
 from pathlib import Path
 
 from agent_inbox.audit import append_audit, audit_body, verify_chain
+from agent_inbox.builds import app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.factor import factor_for, install_helper
@@ -378,6 +379,66 @@ def _show_review(status: dict, commit: str) -> None:
     print(f"Files changed: {len(changed)}")
     for path in changed:
         print(f"  {path}")
+
+
+@command("approve-build", "approve a commit of the app's repository for hera's refresh to install",
+         (("commit",), {"metavar": "COMMIT", "help": "the commit to approve: its id, or a name such as HEAD"}))
+def approve_build_command(args: argparse.Namespace, cfg: Config) -> int:
+    """Approve COMMIT of the app repository for hera's refresh to install, as the terminal (design §14.3): show the
+    approved build and the commits since it that change the app, up to COMMIT, ask `Approve <commit>? [y/N]`, and on
+    a yes approve it, which writes `builds/approved.json` and asks the refresh script to run (C9). Print `approved
+    <commit>` and return 0, or say why not and return 1. The terminal may approve any commit the repository holds;
+    the phone only HEAD or a commit its review lists."""
+    db = open_store(cfg.store_path)
+    try:
+        return _approve_build(db, cfg, args.commit)
+    finally:
+        db.close()
+
+
+def _approve_build(db: sqlite3.Connection, cfg: Config, rev: str) -> int:
+    try:
+        commit = resolve_commit(cfg.app_repo, rev)
+    except GitFailed as err:
+        print(f"cannot read {cfg.app_repo}: {err}", file=sys.stderr)
+        return 1
+    if commit is None:
+        print(f"no commit {rev} in {cfg.app_repo}", file=sys.stderr)
+        return 1
+    try:
+        _show_builds(app_status(db, cfg, upto=commit), commit)
+    except GitFailed as err:  # the approved commit gone from the repository, say: John may approve all the same
+        print(f"cannot list the changes since the approved build: {err}", file=sys.stderr)
+    try:
+        answer = input(f"Approve {commit}? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in CONFIRMATIONS:
+        print(f"not approved: {commit}", file=sys.stderr)
+        return 1
+    try:
+        approved = approve_build(db, cfg, commit, "terminal", time.time(), listed_only=False)
+    except GatewayError as err:  # approved already, or not a commit the repository holds
+        print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
+        return 1
+    except (GitFailed, OSError) as err:  # nothing is recorded for a file that cannot be written
+        print(f"cannot approve {commit}: {_why(err)}", file=sys.stderr)
+        return 1
+    print(f"approved {approved['commit']}")
+    return 0
+
+
+def _show_builds(status: dict, commit: str) -> None:
+    """What `approve-build` shows before it asks: the approved build, then the commits since it that change the app,
+    up to `commit`, each subject as the sanitizer leaves it."""
+    approved = status["approved"]
+    if approved is None:
+        print("No build is approved yet.")
+        return
+    print(f"Approved: {approved['commit']}, {approved['approved_at']} by {approved['approved_by']}")
+    print(f"Commits since that change the app, up to {commit}: {len(status['commits'])}")
+    for entry in status["commits"]:
+        print(f"  {entry['commit'][:12]} {entry['at']} {entry['subject']}")
 
 
 def _count(text: str) -> int:

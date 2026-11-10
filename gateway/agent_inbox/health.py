@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from agent_inbox.audit import approvals
+from agent_inbox.builds import last_refreshes
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.lifecycle import close, stream_of
@@ -367,9 +368,10 @@ def _executors(db: sqlite3.Connection) -> dict:
 def _builds(db: sqlite3.Connection, env: str) -> list[dict]:
     """C10.1's `builds`: each active device's build as it last reported it (C6.5), and whether its commit is one that a
     `build-approve` record approved, however long ago, since the prune keeps the newest approval of each build an
-    active device runs (`store.KEPT_AUDIT_OPS`), or, on the development gateway, a development build (`dev`). No
-    refresh result is read yet (C9.3; Task 37 reads them), so `last_refresh` is null."""
+    active device runs (`store.KEPT_AUDIT_OPS`), or, on the development gateway, a development build (`dev`); and its
+    last refresh as the refresh script's results told it (`builds.last_refreshes`), null before any."""
     approved = {body.get("commit") for body in approvals(db, "build-approve")}
+    refreshed = last_refreshes(db)
     builds = []
     for device in roster(db):
         if device["state"] != "active":
@@ -379,7 +381,7 @@ def _builds(db: sqlite3.Connection, env: str) -> list[dict]:
         builds.append({"device_id": device["device_id"], "name": device["name"], "commit": commit,
                        "profile_expires_at": build.get("profile_expires_at"),
                        "approved": commit is not None and (commit in approved or (env == "dev" and commit == "dev")),
-                       "last_refresh": None})
+                       "last_refresh": refreshed.get(device["device_id"])})
     return builds
 
 

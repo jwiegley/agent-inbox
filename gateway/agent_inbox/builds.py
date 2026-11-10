@@ -1,0 +1,421 @@
+"""Builds and refresh (design §14.3, §14.4, §12.9, §12.10; contracts C3.2, C3.5, C6.5, C9, C10.1, C11.8): the app's
+commits since the approved build, which John reviews (`app_status`, `GET /v1/builds`); his approval of a commit for
+hera's refresh to install (`approve_build`, from his unlocked phone with `POST /v1/builds/approve` or at a terminal with
+`agent-inbox approve-build`); a device's request for a refresh while it is home (`request_refresh`, `POST /v1/refresh`);
+the refresh script's results (`read_results`); and the check of the build that each device reports (`check_build`).
+
+The gateway and the refresh script, which runs on hera under John's LaunchAgent (the tools stream's), talk through
+files in the state directory (C9, CC-41), each written whole to a temporary name and renamed into place, mode 0600
+(`write_json_atomic`): the gateway writes `builds/approved.json` (C9.1) and `refresh/request.json` (C9.2), whose change
+starts the script, and it reads `refresh/results/<run_id>.json` (C9.3) and moves each into `refresh/results/done/`.
+
+An approval is kept as the router copy's is (`routercopy.approve`): an audit record, `build-approve`, with the commit,
+who approved it and its verdict, and the request's signature when a device made it (§12.9); and `meta.build_approved`,
+`approved.json` but for its `v`, which `app_status` and the next approval read. Both files are written inside the
+transaction that records the approval, `approved.json` before `request.json` (the coordinator's ruling from the tools
+stream), so that the script, which always builds `approved.json`'s commit, finds the new commit once it is asked, and a
+file that cannot be written leaves nothing recorded. An approval's request names no device, which the script reads as
+every device (C9.2), and so has no row of `refresh_requests`, whose rows are the devices' own requests.
+
+A device's request is a device fact, as the build it reports is (the coordinator's rulings on Tasks 27 and 37): it
+writes no audit record, accepted or refused, and no roster event. Its row of `refresh_requests` is `pending` until a
+result names it, `done` then; one that no result names within RUNNING_S is `no_result`, and raises the refresh notice
+as a failure would (the coordinator's ruling from the tools stream).
+
+Each result is read against C9.3, whose `commit`, `xcode.version`, `xcode.build`, `detail` and each device's
+`expires_at` may be null (CC-3; the coordinator's rulings F11 and from the tools stream); one out of that shape is moved
+to `done/` all the same and logged by its file name alone. A result's `detail` is the build's last lines, which only
+the sanitizer's output leaves this module and which is never logged. A result that a device's refresh failed in raises
+`pipe:refresh-failed:<n>` (C9.3, C11.8), naming the failed device whose build expires first; a later result that
+installs and fails nothing clears it, `Running again`; one that skips every device leaves it as it is. Each installed
+device takes an audit record, `install` (§12.9). Each device's last refresh, installed or failed, is kept for C10.1's
+`builds[].last_refresh` (`last_refreshes`), which a skipped one leaves as it was.
+
+A device reports its build at every sync (C9.4), and sync passes it here whenever it differs from the one the device's
+row holds: a build that is not `dev` on the development gateway, nor a commit that a `build-approve` record approved
+(`audit.approvals`, which leaves out a refusal's record), raises `pipe:build-unapproved:<n>`, one notice for each such
+report, which stays until John reads it (`Notices.once`), since the build a device runs can change again to another
+that no one approved while the first notice stands read."""
+import json
+import os
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
+
+from agent_inbox import ids
+from agent_inbox.audit import append_audit, approvals, audit_body
+from agent_inbox.clock import is_timestamp, parse_ts, ts
+from agent_inbox.config import Config, replace_file
+from agent_inbox.logrule import log_event
+from agent_inbox.routercopy import DIFF_CAP, GitFailed, _git_text, resolve_commit
+from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.store import meta_get, meta_set, txn
+from agent_inbox.vocab import GatewayError
+
+if TYPE_CHECKING:  # health imports this module for the last refreshes, so its Notices is imported for the annotations
+    from agent_inbox.health import Notices
+
+APP_PATH = "app"  # the app's code within its repository (§14.3), whose commits and diff John reviews
+APPROVED_KEY = "build_approved"  # meta: the approved build, `approved.json` but for its `v`
+LAST_REFRESH_KEY = "refresh_last"  # meta: each device's last refresh by its id, C10.1's `builds[].last_refresh`
+TOO_SOON_S = 6 * 3600  # C3.5: a device's requests at least this far apart
+RUNNING_S = 2 * 3600  # C3.5's `refresh_running`: a request runs this long at most, and has no result after it
+NO_RESULT = "no_result"  # the cause, and the row's state, of a request that no result named within RUNNING_S
+UNKNOWN_DATE = "unknown"  # the notice's `{date}` when neither the result nor the device's report gives an expiry
+# C9.3's vocabularies.
+TRIGGERS = ("nightly", "device", "approval", "manual")
+RUN_STATUSES = ("ok", "partial", "failed")
+DEVICE_STATUSES = ("installed", "skipped", "failed")
+CAUSES = ("session_expired", "device_unpaired", "tunnel_failed", "keychain_locked", "build_failed", "ppq_unavailable",
+          "profile_too_short", "not_on_wifi", "xcode_mismatch", "install_failed", "other")
+
+
+def write_json_atomic(path: Path, doc: dict) -> None:
+    """Make `doc` the file at `path` as C9 has every file between the gateway and the refresh script: JSON in UTF-8,
+    written whole to a temporary name beside it, flushed, and renamed into place, mode 0600 (`config.replace_file`),
+    so that the script finds the old file or the new one and never a part. Its directory is made when it is missing,
+    mode 0700, within the state directory."""
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    text = json.dumps(doc, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+    replace_file(path, text.encode("utf-8"), 0o600)
+
+
+# The review and the approval (C3.2, C3.5, C9.1).
+
+def app_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = None) -> dict:
+    """C3.2's `GET /v1/builds` body: the approved build, `approved`, with its commit and when and by whom it was
+    approved, null before the first approval; the app repository's HEAD, `head`; the commits since the approved one
+    that change the app's code under `app/`, newest first, each with its subject and C0.3's form of git's committer
+    time, `commits`; and the diff of the app's code from the approved commit, capped at DIFF_CAP bytes, `diff`, and
+    whether it was cut, `diff_truncated`. The subjects and the diff are the sanitizer's output, since a build session
+    writes them (C0.4). Before the first approval nothing can be compared: the list is empty and the diff null. With
+    `upto`, a commit's full id, the list and the diff run to that commit instead of HEAD, as `agent-inbox
+    approve-build` shows them. A repository that git cannot read is GitFailed."""
+    if upto is not None and not ids.COMMIT.fullmatch(upto):
+        raise ValueError(f"upto is a commit's full id, not {upto!r}")
+    approved, head = _approved(db), _head(cfg.app_repo)
+    if approved is None:
+        return {"approved": None, "head": head, "commits": [], "diff": None, "diff_truncated": False}
+    since, target = approved["commit"], head if upto is None else upto
+    diff, cut = _diff(cfg.app_repo, since, target)
+    return {"approved": {key: approved[key] for key in ("commit", "approved_at", "approved_by")}, "head": head,
+            "commits": _commits(cfg.app_repo, since, target), "diff": diff, "diff_truncated": cut}
+
+
+def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *, listed_only: bool,
+                  request_sig: dict | None = None) -> dict:
+    """Approve `commit` of the app repository for hera's refresh to install, as `by`, `terminal` or `device:<id>`
+    (any other is a ValueError), and return C3.5's `{"commit", "approved_at", "audit_seq"}`, as the router copy's
+    approval does (`routercopy.approve`). In one transaction: the audit record `build-approve`, with the commit, `by`
+    and the verdict `accepted`, keeping `request_sig`, the signature of a device's request (`audit_body`);
+    `meta.build_approved`; C9.1's `builds/approved.json`; and then C9.2's `refresh/request.json`, a new request of
+    trigger `approval` that names no device, which starts the script. A refusal writes nothing here.
+
+    Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, a
+    commit that is neither the repository's HEAD nor one of the commits since the approved one that `app_status`
+    lists, `unknown_commit`, and so is any commit before the first approval, which is the terminal's, since the phone
+    has been shown nothing to approve then; the approved commit while `approved.json` still says so,
+    `already_approved` (a file that was lost or changed is written again); then a commit that the repository does not
+    hold, `unknown_commit`."""
+    if by != "terminal" and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(by.removeprefix("device:"))):
+        raise ValueError(f"a build is approved by the terminal or by device:<id>, not {by!r}")
+    if not ids.COMMIT.fullmatch(commit):
+        raise GatewayError("unknown_commit")
+    approved = _approved(db)
+    if listed_only:
+        if approved is None:
+            raise GatewayError("unknown_commit")
+        head = _head(cfg.app_repo)
+        if commit != head and commit not in {c["commit"] for c in _commits(cfg.app_repo, approved["commit"], head)}:
+            raise GatewayError("unknown_commit")
+    if approved is not None and approved["commit"] == commit and _file_doc(_approved_path(cfg)) == {"v": 1, **approved}:
+        raise GatewayError("already_approved")
+    if resolve_commit(cfg.app_repo, commit) != commit:
+        raise GatewayError("unknown_commit")
+    with txn(db):
+        seq, _ = append_audit(db, audit_body("build-approve", now, request_sig=request_sig, commit=commit, by=by,
+                                             verdict="accepted"), now)
+        record = {"commit": commit, "approved_at": ts(now), "approved_by": by, "audit_seq": seq}
+        meta_set(db, APPROVED_KEY, json.dumps(record, separators=(",", ":")))
+        write_json_atomic(_approved_path(cfg), {"v": 1, **record})
+        write_json_atomic(_request_path(cfg), _request(ids.new_uuid(), now, "approval", None, None))
+    return {"commit": commit, "approved_at": ts(now), "audit_seq": seq}
+
+
+# A device's request (C3.5, C9.2).
+
+def request_refresh(db: sqlite3.Connection, cfg: Config, device: dict, listener: str, now: float) -> dict:
+    """A refresh of `device`'s build, C6.5's Device, asked for at `now` through `listener` (`api.app.listener_of`),
+    and C3.5's 202 body, `{"request_id", "requested_at"}`. In one transaction: a row of `refresh_requests`, `pending`
+    and requested at `now`, and C9.2's `refresh/request.json`, of trigger `device`, naming the device and its name,
+    which starts the script. Refused, in this order: a request that did not come through the LAN listener,
+    `not_home`, since a refresh needs the home Wi-Fi; one within TOO_SOON_S of the device's newest request,
+    `refresh_too_soon`; and one while a request is `pending` and under RUNNING_S old, `refresh_running`, a request
+    that a result has named, or that none named in time, running no longer (the coordinator's ruling self3140-15)."""
+    if listener != "lan":
+        raise GatewayError("not_home")
+    device_id = device["device_id"]
+    with txn(db):
+        (newest,) = db.execute("SELECT MAX(requested_at) FROM refresh_requests WHERE device_id = ?",
+                               (device_id,)).fetchone()
+        if newest is not None and now - newest < TOO_SOON_S:
+            raise GatewayError("refresh_too_soon")
+        if db.execute("SELECT 1 FROM refresh_requests WHERE state = 'pending' AND requested_at > ? LIMIT 1",
+                      (now - RUNNING_S,)).fetchone() is not None:
+            raise GatewayError("refresh_running")
+        request_id = ids.new_uuid()
+        db.execute("INSERT INTO refresh_requests (request_id, device_id, requested_at, state) "
+                   "VALUES (?, ?, ?, 'pending')", (request_id, device_id, now))
+        write_json_atomic(_request_path(cfg), _request(request_id, now, "device", device_id, device["name"]))
+    return {"request_id": request_id, "requested_at": ts(now)}
+
+
+# The results (C9.3).
+
+def read_results(db: sqlite3.Connection, cfg: Config, notices: Notices, now: float) -> list[dict]:
+    """Take each result the script has written, `refresh/results/*.json`, and return those of C9.3's shape, oldest
+    `finished_at` first, each device's `detail` the sanitizer's output. A file that cannot be read, or is out of that
+    shape, is logged as `refresh.result_invalid` by its name alone and moved into `refresh/results/done/` all the
+    same; the name is logged without its `.json`, so that the script's own, its run id, is kept as an id (`logrule`).
+    Each result is taken in a transaction of its own (`_take`), the file moved into `done/` as its last step, so that
+    a result is taken once and whole: one that cannot be moved is logged as `refresh.result_unmoved`, leaves nothing
+    recorded, and is read again the next time. Then each request still `pending` RUNNING_S after it was made
+    has no result (`_unanswered`). `notices` writes through `db`, the context's store."""
+    results = cfg.refresh_dir / "results"
+    done = results / "done"
+    found = [(path, _result(path)) for path in sorted(results.glob("*.json")) if path.is_file()]
+    for path, doc in found:
+        if doc is None:
+            log_event("refresh.result_invalid", file=path.stem)
+            try:
+                _move(path, done)
+            except OSError as error:
+                log_event("refresh.result_unmoved", file=path.stem, error=type(error).__name__.lower())
+    taken = []
+    for path, doc in sorted(((path, doc) for path, doc in found if doc is not None),
+                            key=lambda pair: (pair[1]["finished_at"], pair[0].name)):
+        try:
+            with txn(db):
+                _take(db, cfg, notices, doc, now)
+                _move(path, done)
+        except OSError as error:
+            log_event("refresh.result_unmoved", file=path.stem, error=type(error).__name__.lower())
+            continue
+        taken.append({**doc, "devices": [{**entry, "detail": _detail(entry["detail"])} for entry in doc["devices"]]})
+    _unanswered(db, cfg, notices, now)
+    return taken
+
+
+def last_refreshes(db: sqlite3.Connection) -> dict[str, dict]:
+    """Each device's last refresh by its id, as C10.1's `builds[].last_refresh` gives it: `at`, the result's
+    `finished_at`, or when its request was found to have no result; `status`, `ok` when it was installed and `failed`
+    when it was not; and `cause`, C9.3's, or `no_result`, or null. A device whose refresh was never tried has none."""
+    value = meta_get(db, LAST_REFRESH_KEY)
+    return {} if value is None else json.loads(value)
+
+
+# The build a device reports (C9.4).
+
+def check_build(db: sqlite3.Connection, notices: Notices, device: dict, commit: str, now: float) -> bool:
+    """Whether `commit`, the build that `device` reports (C9.4), is one John approved: `dev` on the development
+    gateway, whose builds are the Simulator's and Xcode's own, or a commit that a `build-approve` record approved,
+    however long ago, since the prune keeps the newest approval of each build an active device runs. Any other raises
+    `build-unapproved` at `now`, a notice of its own for each report (`Notices.once`), logged with the device and the
+    commit. It writes no audit record and no roster event: the report is a device fact (the coordinator's ruling on
+    Task 27). `notices` writes through `db`, the context's store."""
+    if commit == "dev" and notices.ctx.cfg.env == "dev":
+        return True
+    if commit in {body.get("commit") for body in approvals(db, "build-approve")}:
+        return True
+    notices.once("build-unapproved", now)
+    log_event("build.unapproved", device=device["device_id"], commit=commit)
+    return False
+
+
+def _take(db: sqlite3.Connection, cfg: Config, notices: Notices, doc: dict, now: float) -> None:
+    """In the caller's transaction, one result of C9.3's shape: the request it names `done`; an `install` record for
+    each device installed; each device's last refresh, unless it was skipped; and the refresh notice, raised for the
+    failed device whose build expires first, or cleared when the result installed a device and failed none."""
+    if doc["request_id"] is not None:
+        db.execute("UPDATE refresh_requests SET state = 'done' WHERE request_id = ?", (doc["request_id"],))
+    last = last_refreshes(db)
+    for entry in doc["devices"]:
+        if entry["status"] == "installed":
+            append_audit(db, audit_body("install", now, device_id=entry["device_id"], commit=doc["commit"],
+                                        run_id=doc["run_id"], request_id=doc["request_id"], trigger=doc["trigger"],
+                                        expires_at=entry["expires_at"]), now)
+        if entry["status"] != "skipped":
+            last[entry["device_id"]] = {"at": doc["finished_at"],
+                                        "status": "ok" if entry["status"] == "installed" else "failed",
+                                        "cause": entry["cause"]}
+    meta_set(db, LAST_REFRESH_KEY, json.dumps(last, separators=(",", ":")))
+    failed = [entry for entry in doc["devices"] if entry["status"] == "failed"]
+    if failed:
+        dated = [(entry, entry["expires_at"] or _reported_expiry(db, entry["device_id"])) for entry in failed]
+        entry, expires = min(dated, key=lambda pair: (pair[1] is None, pair[1] or ""))  # the first to expire
+        notices.open("refresh-failed", now, cause=entry["cause"] or "other", name=entry["name"],
+                     date=_local_date(expires, cfg.tz))
+    elif any(entry["status"] == "installed" for entry in doc["devices"]):
+        notices.clear("refresh-failed", now)
+
+
+def _unanswered(db: sqlite3.Connection, cfg: Config, notices: Notices, now: float) -> None:
+    """Each request still `pending` RUNNING_S after it was made, which no result has named: in one transaction, its
+    row `no_result`, the device's last refresh failed with the cause `no_result`, and the refresh notice raised for
+    it, with the device's name and the expiry it last reported (C6.5)."""
+    rows = db.execute("SELECT request_id, device_id FROM refresh_requests "
+                      "WHERE state = 'pending' AND requested_at <= ? ORDER BY requested_at",
+                      (now - RUNNING_S,)).fetchall()
+    if not rows:
+        return
+    with txn(db):
+        last = last_refreshes(db)
+        for row in rows:
+            db.execute("UPDATE refresh_requests SET state = ? WHERE request_id = ?", (NO_RESULT, row["request_id"]))
+            last[row["device_id"]] = {"at": ts(now), "status": "failed", "cause": NO_RESULT}
+            named = db.execute("SELECT name FROM devices WHERE device_id = ?", (row["device_id"],)).fetchone()
+            notices.open("refresh-failed", now, cause=NO_RESULT,
+                         name=row["device_id"] if named is None else named["name"],
+                         date=_local_date(_reported_expiry(db, row["device_id"]), cfg.tz))
+        meta_set(db, LAST_REFRESH_KEY, json.dumps(last, separators=(",", ":")))
+
+
+def _result(path: Path) -> dict | None:
+    """The result in `path` when it is a JSON object of C9.3's shape, each key that it leaves out filled in as null
+    (CC-3), else None."""
+    doc = _file_doc(path)
+    if not _result_shaped(doc):
+        return None
+    for key in ("request_id", "commit"):
+        doc.setdefault(key, None)
+    for key in ("version", "build"):
+        doc["xcode"].setdefault(key, None)
+    for entry in doc["devices"]:
+        for key in ("expires_at", "cause", "detail"):
+            entry.setdefault(key, None)
+    return doc
+
+
+def _result_shaped(doc: object) -> bool:
+    """Whether `doc` has C9.3's shape: `v` 1; `run_id` a UUID and `request_id` one or null; `trigger` and `status`
+    from their lists; both times C0.3's; `commit` 40 hex or null; `xcode` with its `developer_dir`, and its `version`
+    and `build` text or null; and `devices` a list of entries of that shape (`_entry_shaped`). Keys it does not name
+    are ignored, and a missing one reads as null (CC-3)."""
+    if not (isinstance(doc, dict) and type(doc.get("v")) is int and doc["v"] == 1):
+        return False
+    xcode, devices = doc.get("xcode"), doc.get("devices")
+    return (_matches(doc.get("run_id"), ids.UUID4)
+            and (doc.get("request_id") is None or _matches(doc.get("request_id"), ids.UUID4))
+            and doc.get("trigger") in TRIGGERS and doc.get("status") in RUN_STATUSES
+            and is_timestamp(doc.get("started_at")) and is_timestamp(doc.get("finished_at"))
+            and (doc.get("commit") is None or _matches(doc.get("commit"), ids.COMMIT))
+            and isinstance(xcode, dict) and isinstance(xcode.get("developer_dir"), str)
+            and all(_text_or_null(xcode.get(key)) for key in ("version", "build"))
+            and isinstance(devices, list) and all(_entry_shaped(entry) for entry in devices))
+
+
+def _entry_shaped(entry: object) -> bool:
+    """Whether `entry` is a device of C9.3's result: the gateway's device id; a name and a UDID that are text, the
+    name not empty; `status` from its list; `expires_at` C0.3's or null; `cause` from its list or null; and `detail`
+    text or null."""
+    return (isinstance(entry, dict) and _matches(entry.get("device_id"), ids.DEVICE_ID)
+            and isinstance(entry.get("name"), str) and entry["name"] != "" and isinstance(entry.get("udid"), str)
+            and entry.get("status") in DEVICE_STATUSES
+            and (entry.get("expires_at") is None or is_timestamp(entry.get("expires_at")))
+            and (entry.get("cause") is None or entry.get("cause") in CAUSES) and _text_or_null(entry.get("detail")))
+
+
+def _matches(value: object, pattern) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _text_or_null(value: object) -> bool:
+    return value is None or isinstance(value, str)
+
+
+def _detail(detail: str | None) -> str | None:
+    """A result's `detail`, the build's last lines, as it may leave this module: its escape sequences stripped, then
+    C0.4's sanitizing."""
+    return None if detail is None else sanitize(strip_ansi(detail))
+
+
+def _reported_expiry(db: sqlite3.Connection, device_id: str) -> str | None:
+    """The expiry of the profile that the device last reported (C6.5's `build.profile_expires_at`), or None."""
+    row = db.execute("SELECT build FROM devices WHERE device_id = ?", (device_id,)).fetchone()
+    build = None if row is None or row["build"] is None else json.loads(row["build"])
+    return None if build is None else build.get("profile_expires_at")
+
+
+def _local_date(expires: str | None, tz: str) -> str:
+    """The notice's `{date}`: the C0.3 time `expires` as a date in the zone `tz`, `YYYY-MM-DD`, or UNKNOWN_DATE."""
+    if expires is None:
+        return UNKNOWN_DATE
+    return datetime.fromtimestamp(parse_ts(expires), ZoneInfo(tz)).date().isoformat()
+
+
+def _move(path: Path, done: Path) -> None:
+    """Move a result into `done`, made when it is missing, mode 0700."""
+    done.mkdir(mode=0o700, exist_ok=True)
+    os.replace(path, done / path.name)
+
+
+def _approved(db: sqlite3.Connection) -> dict | None:
+    value = meta_get(db, APPROVED_KEY)
+    return None if value is None else json.loads(value)
+
+
+def _approved_path(cfg: Config) -> Path:
+    return cfg.builds_dir / "approved.json"
+
+
+def _request_path(cfg: Config) -> Path:
+    return cfg.refresh_dir / "request.json"
+
+
+def _request(request_id: str, now: float, trigger: str, device_id: str | None, device_name: str | None) -> dict:
+    """C9.2's request, every key present: a device's names it, and an approval's names none, every device (CC-3)."""
+    return {"v": 1, "request_id": request_id, "requested_at": ts(now), "trigger": trigger, "device_id": device_id,
+            "device_name": device_name}
+
+
+def _file_doc(path: Path) -> object:
+    """The JSON in `path`, or None when it cannot be read or is not JSON in UTF-8."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        return None
+
+
+def _head(repo: Path) -> str:
+    """The commit at the app repository's HEAD; GitFailed when there is none."""
+    head = resolve_commit(repo, "HEAD")
+    if head is None:
+        raise GitFailed("the app repository's HEAD names no commit")
+    return head
+
+
+def _commits(repo: Path, since: str, upto: str) -> list[dict]:
+    """C3.2's `commits` for the app: those reachable from `upto` and not from `since` that change `app/`, newest
+    first, each `at` C0.3's form of git's committer time, read in Unix seconds (the coordinator's ruling s1120-7), as
+    `routercopy` lists the director's."""
+    text = _git_text(repo, "log", "--no-show-signature", "--format=%H%x09%ct%x09%s", f"{since}..{upto}", "--",
+                     APP_PATH)
+    commits = []
+    for line in text.split("\n"):  # never splitlines(): a subject may hold U+2028 and its kin
+        if line:
+            commit, seconds, subject = line.split("\t", 2)
+            commits.append({"commit": commit, "subject": sanitize(subject), "at": ts(float(seconds))})
+    return commits
+
+
+def _diff(repo: Path, since: str, upto: str) -> tuple[str, bool]:
+    """The unified diff of `app/` from `since` to `upto`, with no colour, external diff or text conversion, sanitized
+    whole and then cut to DIFF_CAP bytes at a character's boundary; and whether it was cut."""
+    text = sanitize(_git_text(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", since, upto, "--",
+                              APP_PATH))
+    data = text.encode("utf-8")
+    if len(data) <= DIFF_CAP:
+        return text, False
+    return data[:DIFF_CAP].decode("utf-8", "ignore"), True

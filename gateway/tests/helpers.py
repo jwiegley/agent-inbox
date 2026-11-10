@@ -349,7 +349,8 @@ def _test_director(cfg: Config, tmp_path: Path) -> Path:
     return director if director.is_relative_to(tmp_path) else tmp_path / "conductor" / "director"
 
 
-def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False) -> Context:
+def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False,
+             app_repo: Path | None = None) -> Context:
     """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
     with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
     attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
@@ -366,7 +367,10 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     `tmp_path / "conductor"`, which `gateway.toml` makes `conductor_dir`, where a production context reads its stewards
     (`sources.stewards_dir`), so that a test may write into the stewards' files and none writes into the fixtures; a
     Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors; and, from Task 30c, the sources
-    that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files."""
+    that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files.
+
+    `app_repo` (Task 37) is written into `gateway.toml` as the app's repository, whose commits the builds' review and
+    approval read; without it a context keeps the default, John's own checkout on hera, which no test reads."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
     settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
@@ -374,6 +378,8 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
         conductor = tmp_path / "conductor"
         shutil.copytree(FIXTURES / "conductor", conductor)
         settings += f"conductor_dir = {json.dumps(str(conductor))}\n"  # a JSON string is a TOML basic string
+    if app_repo is not None:
+        settings += f"app_repo = {json.dumps(str(app_repo))}\n"
     (tmp_path / "gateway.toml").write_text(settings)
     cfg = load_config(env, state_dir=tmp_path)
     db = open_store(cfg.store_path)

@@ -89,7 +89,7 @@ from aiohttp import web
 from yarl import URL
 from agent_inbox.api import reads
 from agent_inbox.api.reads import current_counts, sse_event, sse_frame, sync_body
-from agent_inbox.audit import audit_summaries
+from agent_inbox.audit import append_audit, audit_body, audit_summaries
 from agent_inbox.bus import Bus
 from agent_inbox.canonical import sha256_hex
 from agent_inbox.engine import Engine
@@ -180,6 +180,9 @@ def test_a_sync_whose_query_is_out_of_c24s_shape_is_malformed_and_keeps_nothing(
 def test_a_sync_keeps_the_build_its_device_reports_and_appends_no_event(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     second = enrol(ctx, 4, 5)                                     # approved by the first (Task 31)
+    # B is approved, so that the build reported raises no build-unapproved notice (Task 37's check, which
+    # tests/test_builds.py tests): the report itself appends no event.
+    append_audit(ctx.db, audit_body("build-approve", NOW, commit=B, by="terminal", verdict="accepted"), NOW)
     expires = "2026-11-14T22:20:00.000Z"
     async def go():
         async with client_for(build_app(ctx)) as c:

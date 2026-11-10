@@ -44,8 +44,10 @@ from aiohttp import web
 
 from agent_inbox.api.app import DEVICE, KEYID, json_body, json_response
 from agent_inbox.audit import audit_summaries
+from agent_inbox.builds import check_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.context import Context
+from agent_inbox.health import Notices
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import counts
 from agent_inbox.limits import ReadPacer
@@ -80,7 +82,8 @@ class _Overtaken(Exception):
 
 def routes(ctx: Context) -> list[web.RouteDef]:
     async def sync(request: web.Request) -> web.Response:
-        """C2.4: a page of the log after the device's cursor (`sync_body`), the build it reports kept on its row."""
+        """C2.4: a page of the log after the device's cursor (`sync_body`), the build it reports kept on its row and
+        checked when it changes (C9.4)."""
         after = _count(request, "after")
         limit = _count(request, "limit", default=PAGE, low=1, high=PAGE)
         audit_after = _count(request, "audit_after")
@@ -221,13 +224,17 @@ def sync_body(ctx: Context, device: dict, after: int, limit: int, audit_after: i
     """C2.4's body for `device`, C6.5's Device as it reports itself, from the cursor `after`: at most `limit` events,
     the audit's summaries after `audit_after`, the roster, the counts and the health. The device's `build` is kept on
     its row, as the device last reported it (C6.5), so the roster shows it; a report is no change that C2.1 announces
-    (pairing, approval, revocation), and no event is appended. What the store holds is read in one transaction, so that
-    `head` is the head of the events served and the audit's base, records and head are read together (the
+    (pairing, approval, revocation), so no roster event is appended and no audit record (the coordinator's ruling on
+    Task 27). A build that differs from the one the row held is checked (`builds.check_build`, Task 37), and one that
+    no one approved raises its notice, whose event this sync serves. What the store holds is read in one transaction,
+    so that `head` is the head of the events served and the audit's base, records and head are read together (the
     coordinator's ruling on Task 6). A cursor that cannot be served is 410 `resync` (`_check_cursor`), and then nothing
-    is kept. `server_time` is the gateway's clock at the response."""
+    is kept or checked. `server_time` is the gateway's clock at the response."""
     with txn(ctx.db):
         head = _check_cursor(ctx.db, after)
-        _keep_build(ctx.db, device)
+        if _keep_build(ctx.db, device) and device["build"] is not None:
+            check_build(ctx.db, Notices(ctx), device, device["build"]["commit"], ctx.clock.now())
+            head = head_seq(ctx.db)
         events = _served(ctx.db, events_after(ctx.db, after, limit))
         audit = audit_summaries(ctx.db, audit_after)
         devices = _roster(ctx.db)
@@ -362,11 +369,12 @@ def _roster(db: sqlite3.Connection) -> list[dict]:
     return [{**device, "rekey_pending": rekey_pending(db, device["device_id"])} for device in roster(db)]
 
 
-def _keep_build(db: sqlite3.Connection, device: dict) -> None:
-    """Keep `device`'s `build` on its row, as `begin_pairing` writes it there, unless the row has it already."""
+def _keep_build(db: sqlite3.Connection, device: dict) -> bool:
+    """Keep `device`'s `build` on its row, as `begin_pairing` writes it there, unless the row has it already; and
+    whether the row changed."""
     build = None if device["build"] is None else json.dumps(device["build"])
-    db.execute("UPDATE devices SET build = :build WHERE device_id = :id AND build IS NOT :build",
-               {"build": build, "id": device["device_id"]})
+    return db.execute("UPDATE devices SET build = :build WHERE device_id = :id AND build IS NOT :build",
+                      {"build": build, "id": device["device_id"]}).rowcount > 0
 
 
 def _one_line(doc: dict) -> str:
