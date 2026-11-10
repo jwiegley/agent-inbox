@@ -519,6 +519,27 @@ def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
     return cfg
 
 
+# The receipts of a write still on its way: an answer's `held` and `sending`, a chat message's `in_hold` and `sending`.
+ON_ITS_WAY = ("held", "in_hold", "sending")
+SETTLED_POLL_S = 0.05
+
+
+async def settled(ctx: Context, device_id: str, write_id: str, *, timeout_s: float = 30) -> dict:
+    """The receipt of `device_id`'s write `write_id`, an answer or a chat message, as its row of `answers` keeps it,
+    once it has left its hold and `sending` (ON_ITS_WAY), read from the store every SETTLED_POLL_S (the coordinator's
+    ruling on Task 40, in 40d): a hold of 0 applies on its own tick, and its applier's call of R1, R2 or agent-deck on
+    a task of the hold manager's, which a test's `holds.tick` does not await. A TimeoutError once `timeout_s` seconds
+    have passed without it."""
+    async with asyncio.timeout(timeout_s):
+        while True:
+            row = ctx.db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
+                                 (device_id, write_id)).fetchone()
+            receipt = None if row is None else json.loads(row["receipt"])
+            if receipt is not None and receipt["state"] not in ON_ITS_WAY:
+                return receipt
+            await asyncio.sleep(SETTLED_POLL_S)
+
+
 # The bytes of a unix socket's path that macOS takes: its sockaddr_un holds 104, the NUL among them (Linux's 108).
 SOCKET_PATH_MAX = 103
 

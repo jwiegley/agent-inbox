@@ -1888,3 +1888,41 @@ def test_a_steward_call_whose_line_cannot_be_made_types_nothing_and_its_hold_is_
     row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (hold_id,)).fetchone()
     assert (row["state"], json.loads(row["reason"])["code"], sends(ctx), rows(ctx)) == ("dropped", "not_sent", [], [])
     assert any(json.loads(r.getMessage())["event"] == "conductor.not_typed" for r in caplog.records)
+
+
+# The coordinator's ruling on Task 40 (applied in Task 40d): a hold of 0 applies on its own tick, which a test's
+# `holds.tick` does not await, so that the e2e tests wait for the write's receipt to leave `sending` (`settled`), which
+# this test exercises off hera with the suite's fake runner slowed.
+
+from tests.helpers import settled
+
+
+def slowed(calls, delay):
+    """`answering`, whose agent-deck send answers only `delay` seconds after it is called, as a real one types."""
+    answer = answering(calls)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        if str(LAUNCHER) not in argv:
+            await asyncio.sleep(delay)
+        return await answer(argv, stdin=stdin, timeout=timeout, env=env)
+    return runner
+
+
+def test_settled_waits_for_a_slowed_send_to_land_and_times_out_on_one_that_never_does(tmp_path):
+    ctx, d = setup(tmp_path)
+    never = asyncio.Event()
+    async def go():
+        ctx.run = slowed(ctx.calls, 0.5)
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.")).status == 202
+            assert await ctx.holds.tick(NOW) == []  # the hold of 0 took a tick of its own: this awaits nothing
+            assert messages(ctx)[0]["delivery"]["state"] in ("in_hold", "sending")
+            landed = await settled(ctx, d, MID, timeout_s=5)
+            ctx.run = blocked(ctx, asyncio.Event(), never)  # an agent-deck that never answers
+            assert (await chat_message(c, d, "And the backlog?", mid=OTHER_MID)).status == 202
+            with pytest.raises(TimeoutError):
+                await settled(ctx, d, OTHER_MID, timeout_s=0.3)
+            return landed
+    landed = run(go())
+    assert (landed["state"], messages(ctx)[0]["delivery"]["state"], sends(ctx)[0][1]) == (
+        "sent", "sent", "Status, please.")
