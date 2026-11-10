@@ -111,6 +111,12 @@ public actor GatewayClient {
         policy.isHome
     }
 
+    /// The listener that gave the last answer, `nil` until one has and again after `networkChanged()` (§13.1): what the health
+    /// view names, `Listener: LAN` or `Listener: WireGuard` (Task 36).
+    public var listener: Listener? {
+        policy.preferred
+    }
+
     /// Forgets which listener answered last, so that the next request tries the LAN first (§13.1), and a write made while a
     /// read relearns the order waits for that read (`call`). A call that began before it records no listener when it is
     /// answered after it, since it says nothing of where hera is now.

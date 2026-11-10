@@ -660,6 +660,25 @@ import Testing
         #expect(await !c.isHome)
     }
 
+    /// The listener that answered last, which the health view names, `Listener: LAN` or `Listener: WireGuard` (§13.1, Task
+    /// 36): none before any answer and again after a network change, else the latest answer's, a refusal's among them, and
+    /// unchanged by a call that no listener answered.
+    @Test func theListenerThatAnsweredLastIsKnownUntilTheNetworkChanges() async throws {
+        let t = ScriptedTransport(), c = client(t)
+        #expect(await c.listener == nil)
+        _ = try? await c.call(.fleet())
+        #expect(await c.listener == .lan)
+        await c.networkChanged()
+        #expect(await c.listener == nil)
+        t.fail(.lan, with: .notConnected)
+        _ = try? await c.call(.fleet())
+        #expect(await c.listener == .wg && t.sent.map(\.listener).suffix(2) == [.lan, .wg])
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        _ = try? await c.call(.fleet())
+        #expect(await c.listener == .wg)
+    }
+
     // MARK: The pairing's end (ruling on Task 30's revocation, Task 30b)
 
     /// Once its pairing has ended (`PairingToken.close()`), the client refuses every call with `notPaired` before anything is

@@ -665,6 +665,45 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(!relaunched.fullSwipeEnabled && relaunched.settings.fullSwipeTrippedAt == nil)
     }
 
+    /// The settings' line while a trip stands (ruling on Task 27's verdict, Task 30b; Task 36): `Full swipe turned off: {n} of
+    /// {m} corrected`, of the full-swipe answers in the log's records of the last 30 days, the verdict's window, so that an
+    /// answer given another way counts in neither number and one older than the window in neither; none before the trip, and
+    /// none once John changes the setting, until a verdict trips it again.
+    @Test func theSettingsSayWhyTheFullSwipeTurnedOff() async throws {
+        let clock = TestClock()
+        let a = try await launched(platform(fake { clock.now }, now: { clock.now }))
+        /// `n` swipe answers, to the items numbered from `first`, full swipes or not; their ids.
+        func answered(_ n: Int, from first: Int, full: Bool) throws -> [String] {
+            try (first..<first + n).map { number in
+                var answer = item(0)
+                answer.id = "qna:" + String(format: "%012x", number)
+                try a.timing.swipeAnswered(answer, key: "1", full: full)
+                return answer.id
+            }
+        }
+        let early = try answered(1, from: 1, full: true)
+        try a.timing.corrected(itemId: early[0])
+        clock.advance(31 * 86_400)
+        let ids = try answered(60, from: 100, full: true)
+        _ = try answered(3, from: 200, full: false)
+        #expect(a.fullSwipeTripLine() == nil)
+        try a.timing.corrected(itemId: ids[0])
+        try a.timing.corrected(itemId: ids[1])
+        await a.networkChanged()
+        #expect(!a.fullSwipeEnabled && a.settings.fullSwipeTrippedAt != nil)
+        #expect(a.fullSwipeTripLine() == "Full swipe turned off: 2 of 60 corrected")
+        a.settings.fullSwipe = .on
+        #expect(a.fullSwipeEnabled && a.fullSwipeTripLine() == nil)
+        // A trip kept beside On, as settings assigned whole keep it when the setting stays On, turns nothing off.
+        a.settings = Settings(holdSeconds: 3, fullSwipe: .on, fullSwipeTrippedAt: clock.now)
+        #expect(a.settings.fullSwipeTrippedAt != nil && a.fullSwipeEnabled && a.fullSwipeTripLine() == nil)
+        a.settings.fullSwipe = .off
+        #expect(a.fullSwipeTripLine() == nil)
+        // The records still hold more than 2% corrected, so Automatic trips again at once, and the line says so.
+        a.settings.fullSwipe = .automatic
+        #expect(!a.fullSwipeEnabled && a.fullSwipeTripLine() == "Full swipe turned off: 2 of 60 corrected")
+    }
+
     // MARK: The stream (§5.7)
 
     @Test func johnsOwnAnswerLeavesTheStreamAsHis() async throws {
@@ -1009,6 +1048,23 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try a.store.acknowledge(alarmId: "chain:7", at: WireTime(date: t0))
         await a.networkChanged()
         #expect(a.alarms.isEmpty)
+    }
+
+    /// Acknowledge, in the health view (Task 36): the store notes when, and the alarm leaves `alarms` at once, with no sync
+    /// between and nothing sent; the other alarms stand.
+    @Test func anAlarmAcknowledgedLeavesTheAlarmsAtOnce() async throws {
+        let f = fake()
+        let a = try await launched(platform(f)) { app in
+            try app.store.raise(.chainBroken(seq: 7, at: WireTime(date: t0)))
+            try app.store.raise(.faceIDChanged(at: WireTime(date: t0)))
+        }
+        let sent = f.requests.count
+        let chain = try #require(a.alarms.first)
+        #expect(a.alarms.map(\.id) == ["chain:7", "faceid"] && chain.id == "chain:7")
+        a.acknowledge(chain)
+        #expect(a.alarms.map(\.id) == ["faceid"])
+        #expect(try a.store.alarms().map(\.acknowledgedAt) == [WireTime(date: t0), nil])
+        #expect(f.requests.count == sent)
     }
 
     // MARK: This device, items and chats

@@ -25,11 +25,18 @@ public enum FullSwipeRule {
         case .off:
             return false
         case .automatic:
-            let answers = records.filter(\.fullSwipe)
-            guard answers.count >= judgedFrom else { return true }
+            let tally = tally(records)
+            guard tally.answers >= judgedFrom else { return true }
             // More than 2% corrected, in whole numbers: corrected / answers > 2 / 100.
-            return answers.filter(\.corrected).count * 100 <= answers.count * 2
+            return tally.corrected * 100 <= tally.answers * 2
         }
+    }
+
+    /// The full-swipe answers among `records` and how many of them John corrected: what `.automatic` judges, and what the
+    /// settings say once it has turned the full swipe off (`InboxApp.fullSwipeTripLine()`).
+    static func tally(_ records: [TimingRecord]) -> (corrected: Int, answers: Int) {
+        let answers = records.filter(\.fullSwipe)
+        return (answers.filter(\.corrected).count, answers.count)
     }
 
     /// Whether the full swipe is offered under `settings`: `enabled(_:records:)` for `settings.fullSwipe`, except that

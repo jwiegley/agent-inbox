@@ -536,6 +536,22 @@ public final class InboxApp {
             rosterFingerprint: Self.fingerprint(held.roster))
     }
 
+    /// The settings' line while `.automatic` has turned the full swipe off and the trip stands (ruling on Task 27's verdict,
+    /// Task 30b): `Full swipe turned off: {n} of {m} corrected`, of the full-swipe answers in the time log's last 30 days, the
+    /// records the verdict reads, `0 of 0` for a log the store cannot read; `nil` while no trip stands. It reads the store.
+    public func fullSwipeTripLine() -> String? {
+        guard settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt != nil else { return nil }
+        let tally = FullSwipeRule.tally((try? timing.records(since: fullSwipeWindowStart)) ?? [])
+        return Lines.fullSwipeTripped(n: tally.corrected, m: tally.answers)
+    }
+
+    /// John acknowledged `alarm` (§12.9, §13.3): the store notes when, and it leaves `alarms` at once, rather than at the next
+    /// change from hera. A store that cannot be written leaves it standing.
+    public func acknowledge(_ alarm: DeviceAlarm) {
+        guard (try? store.acknowledge(alarmId: alarm.id, at: WireTime(date: now()))) != nil else { return }
+        alarms.removeAll { $0.id == alarm.id }
+    }
+
     // MARK: Pairing and revocation
 
     /// Builds the client, the sync engine and the flow of `pairing`, with its token, and applies what the engine reports from
@@ -1090,14 +1106,18 @@ public final class InboxApp {
     private func judgeFullSwipe() {
         var records: [TimingRecord] = []
         if settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt == nil {
-            let since = WireTime(millis: WireTime(date: now()).millis - Retention.metadata)
-            records = (try? timing.records(since: since)) ?? []
+            records = (try? timing.records(since: fullSwipeWindowStart)) ?? []
         }
         let enabled = FullSwipeRule.enabled(records: records, settings: settings)
         if !enabled, settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt == nil {
             settings.fullSwipeTrippedAt = now()
         }
         if fullSwipeEnabled != enabled { fullSwipeEnabled = enabled }
+    }
+
+    /// Where the records the full-swipe rule judges begin: 30 days before now, as long as the store keeps them (§5.6, §13.7).
+    private var fullSwipeWindowStart: WireTime {
+        WireTime(millis: WireTime(date: now()).millis - Retention.metadata)
     }
 
     /// The `hold_ms` a write made now carries (§6.6).
