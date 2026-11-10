@@ -14,8 +14,10 @@ def add(ctx, n, positron=False):
     return put_item(ctx.db, item, float(NOW), ctx.tag_key)
 
 def test_sync_pages_to_head_and_withholds_positron(tmp_path):
-    # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
-    # raises a notice of its own; on production the first sync would (tests/test_builds.py).
+    # The development gateway, whose device's `dev` build passes the build check, so that no sync here raises a notice
+    # of its own: the coordinator's ruling on Task 37 (in 40c), that a sync judges the build its device reports
+    # whenever it differs from the one judged last (`devices.judged_build`, null after pairing), so that the build a
+    # device paired with is judged at its first sync, which on production raises the notice (tests/test_builds.py).
     ctx = make_ctx(tmp_path, "dev")
     add(ctx, 1); add(ctx, 2); add(ctx, 3, positron=True)
     d = enrol(ctx)                                   # two roster events, seq 4 and 5

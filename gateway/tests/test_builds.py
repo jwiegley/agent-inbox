@@ -974,3 +974,16 @@ def test_approved_json_never_replaced_is_left_as_it_was_and_put_back_by_no_one(t
         approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
     assert approved.read_text() == '{"v": 1, "commit": "old"}\n' and approvals(ctx.db, "build-approve") == []
     assert [e["event"] for e in logged(caplog) if e["event"].startswith("build.")] == []
+
+
+def test_the_build_judged_last_is_kept_on_the_devices_row_null_after_pairing(tmp_path):
+    # The coordinator's ruling on Task 37 (in 40c): `devices.judged_build`, schema version 5, in place of a map in meta.
+    ctx = make_ctx(tmp_path)
+    d = enrol(ctx)                                                   # paired with dev, which production never approves
+    judged = lambda: ctx.db.execute("SELECT judged_build FROM devices WHERE device_id = ?", (d,)).fetchone()[0]
+    assert judged() is None
+    device = roster(ctx.db)[0]
+    sync_body(ctx, device, 0, 500, 0)
+    assert json.loads(judged()) == {"commit": "dev", "profile_expires_at": None} and len(notices(ctx)) == 1
+    sync_body(ctx, device, 0, 500, 0)                                # the same build again: judged once
+    assert len(notices(ctx)) == 1 and meta_get(ctx.db, "build_checked") is None

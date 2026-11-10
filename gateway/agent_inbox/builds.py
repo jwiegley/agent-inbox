@@ -43,10 +43,11 @@ device's install leaves another's failure standing. A revoked device's failure n
 a device (`pairing.revoke_device`), and from the gateway's next read of the results after one at the terminal, which
 reaches no context (`recount_refreshes`; the coordinator's rulings on Task 37, in 40c).
 
-A device reports its build at every sync (C9.4), and sync passes it here (`check_report`), which checks it unless it
-is the last one checked for the device, kept in `meta.build_checked`: so the build a device paired with, which pairing
-keeps on its row (C6.5) and checks nothing of, is checked at the device's first sync, though that sync's report changes
-nothing on the row, and each install a device reports, a new profile of the same commit included, is checked once, at
+A device reports its build at every sync (C9.4), and sync passes it here (`check_report`), which judges it unless it
+is the build judged last for the device, which the device's row keeps as `judged_build` (schema version 5; the
+coordinator's ruling on Task 37, in 40c): so the build a device paired with, which pairing keeps on its row (C6.5) and
+judges nothing of, leaving `judged_build` null, is judged at the device's first sync, though that sync's report changes
+nothing on the row, and each install a device reports, a new profile of the same commit included, is judged once, at
 the first sync that reports it (§14.4). A build that is not `dev` on the development gateway, nor a commit that a
 `build-approve` record approved (`audit.approvals`, which leaves out a refusal's record), raises
 `pipe:build-unapproved:<n>`, one notice for each such report, which stays until John reads it (`Notices.once`), since
@@ -75,7 +76,6 @@ if TYPE_CHECKING:  # health imports this module for the last refreshes, so its N
 APP_PATHSPECS = ("app",)  # the app's code within its repository (§14.3), whose commits and diff John reviews
 APPROVED_KEY = "build_approved"  # meta: the approved build, `approved.json` but for its `v`
 LAST_REFRESH_KEY = "refresh_last"  # meta: each device's last refresh by its id (`_refreshes`)
-CHECKED_KEY = "build_checked"  # meta: the last build checked for each device, by its id (`check_report`)
 TOO_SOON_S = 6 * 3600  # C3.5: a device's requests at least this far apart
 RUNNING_S = 2 * 3600  # C3.5's `refresh_running`: a request runs this long at most, and has no result after it
 NO_RESULT = "no_result"  # the cause, and the row's state, of a request that no result named within RUNNING_S
@@ -293,21 +293,21 @@ def check_build(db: sqlite3.Connection, notices: Notices, device: dict, commit: 
 
 
 def check_report(db: sqlite3.Connection, notices: Notices, device: dict, now: float) -> None:
-    """At a sync, in the caller's transaction: check the build that `device`, C6.5's Device, reports (`check_build`)
-    unless it is the last one checked for the device, and keep it as that one (`meta.build_checked`). The build a
-    device paired with was never checked, so the device's first sync checks it, whatever its row holds; and a build
-    reported again is not checked again, so that a device that reports the same build at every sync raises one notice
-    for it, not one a sync. A report of no build, C6.5's null, which no sync's query makes (C2.4), checks nothing and
-    keeps nothing. `notices` writes through `db`, the context's store."""
+    """At a sync, in the caller's transaction: judge the build that `device`, C6.5's Device, reports (`check_build`)
+    whenever it differs from the build judged last, which the device's row keeps as `judged_build`, its commit and its
+    profile's expiry, and keep it as that one (the coordinator's ruling on Task 37, in 40c). Pairing leaves
+    `judged_build` null, so the device's first sync judges the build it paired with, whatever its row holds; a new
+    profile of the same commit, a new install, is judged again; and a build reported again is not, so that a device
+    that reports the same build at every sync raises one notice for it, not one a sync. A report of no build, C6.5's
+    null, which no sync's query makes (C2.4), judges nothing and keeps nothing. `notices` writes through `db`, the
+    context's store."""
     build = device["build"]
     if build is None:
         return
-    value = meta_get(db, CHECKED_KEY)
-    checked = {} if value is None else json.loads(value)
-    if checked.get(device["device_id"]) == build:
+    row = db.execute("SELECT judged_build FROM devices WHERE device_id = ?", (device["device_id"],)).fetchone()
+    if row is not None and row["judged_build"] is not None and json.loads(row["judged_build"]) == build:
         return
-    checked[device["device_id"]] = build
-    meta_set(db, CHECKED_KEY, json.dumps(checked, separators=(",", ":")))
+    db.execute("UPDATE devices SET judged_build = ? WHERE device_id = ?", (json.dumps(build), device["device_id"]))
     check_build(db, notices, device, build["commit"], now)
 
 

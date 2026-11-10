@@ -256,12 +256,18 @@ def _migrate_from_3(db: sqlite3.Connection) -> None:
 def _migrate_from_4(db: sqlite3.Connection, now: float) -> None:
     """Bring a version 4 store to version 5, inside the caller's transaction: add each column of `_ADDED_IN_5` that its
     table lacks (`_add_columns`) and make the audit's index, as SCHEMA declares them, then record version 5. A device
-    keeps its row, its `judged_build` null, so that its next sync judges the build it reports; and each send takes its
-    own stamp, `created_at`: its `sent_at`, else its hold's `created_at`, else `now`, the migration's time, so that
-    prune can age it once its hold is gone (the coordinator's ruling on Task 36, in 40c)."""
+    keeps its row, its `judged_build` the build that version 4 kept as checked last for it, by its id, in
+    `meta.build_checked`, which goes, and else null, so that its next sync judges the build it reports (the
+    coordinator's ruling on Task 37, in 40c); and each send takes its own stamp, `created_at`: its `sent_at`, else its
+    hold's `created_at`, else `now`, the migration's time, so that prune can age it once its hold is gone (the
+    coordinator's ruling on Task 36, in 40c)."""
     _add_columns(db, _ADDED_IN_5)
     for statement in _INDEXED_IN_5:
         db.execute(statement)
+    db.execute("UPDATE devices SET judged_build = (SELECT checked.value FROM meta, json_each(CASE WHEN "
+               "json_valid(meta.value) AND json_type(meta.value) = 'object' THEN meta.value ELSE '{}' END) AS checked "
+               "WHERE meta.key = 'build_checked' AND checked.key = devices.device_id AND checked.type = 'object')")
+    db.execute("DELETE FROM meta WHERE key = 'build_checked'")
     db.execute("UPDATE conductor_sends SET created_at = COALESCE(sent_at, (SELECT created_at FROM holds "
                "WHERE holds.hold_id = conductor_sends.hold_id), ?) WHERE created_at IS NULL", (now,))
     meta_set(db, "schema_version", "5")

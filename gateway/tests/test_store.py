@@ -840,3 +840,20 @@ def test_a_kept_kind_rewritten_in_the_run_to_be_cut_stops_the_audits_prune_and_n
     assert verify_chain(store) == (False, 2, 4)                                     # for the verify to report
     assert [(json.loads(r.getMessage())["event"], json.loads(r.getMessage())["seq"]) for r in caplog.records
             if r.name == "agent_inbox"] == [("audit.chain_broken", 2)]
+
+
+def test_a_version_4_stores_builds_checked_become_its_devices_judged_builds(tmp_path):
+    path = tmp_path / "inbox.sqlite3"
+    build = {"commit": "a" * 40, "profile_expires_at": None}
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(SCHEMA_V4)
+        db.execute("INSERT INTO meta VALUES ('schema_version', '4')")
+        db.execute("INSERT INTO meta VALUES ('build_checked', ?)", (json.dumps({DEVICE: build, "ffffffffffff": build}),))
+        for device_id in (DEVICE, "eeeeeeeeeeee"):
+            db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, "
+                       "roster_key, created_at, build) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', "
+                       "?, ?, ?, ?)", (device_id, device_id.encode(), device_id.encode(), T0, json.dumps(build)))
+    with closing(open_store(path)) as db:
+        judged = dict(db.execute("SELECT device_id, judged_build FROM devices ORDER BY device_id").fetchall())
+        assert (json.loads(judged[DEVICE]), judged["eeeeeeeeeeee"]) == (build, None)  # checked, and never checked
+        assert meta_get(db, "build_checked") is None
