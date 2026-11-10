@@ -880,3 +880,23 @@ def test_a_call_whose_calling_record_cannot_be_written_is_not_made_and_its_answe
     assert calls_of(ctx) == ([] if typed == 0 else [("calling", None), ("refused", "publishing")])
     assert [(e["target"], e["error"]) for e in events(caplog) if e["event"] == "router.calling_unrecorded"] == [
         (ITEM, "operationalerror")]
+
+
+# M20 of the whole-branch review (the coordinator's ruling): a receipt goes only forward in C8.2's order, so that
+# R1's late `awaiting_confirmation` never turns back a receipt that rule 1 settled from the row while R1 was at work.
+
+@pytest.mark.parametrize("status,state,receipt,text", [("recorded", "answered", "recorded", "✓ Recorded"),
+                                                       ("unconfirmed", "uncertain", "unconfirmed",
+                                                        "⚠ Unconfirmed: check the pane")])
+def test_rule_1_settling_the_answer_during_the_call_is_never_turned_back_by_its_awaiting_reply(tmp_path, status, state,
+                                                                                              receipt, text):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        # R1's main() still in sync_statuses(): the row reads settled, and the engine's tick settles the card from it
+        await engine_over(ctx, [router_row(status=status, reply=APP, choice=1)], T0 + 3).tick()
+        return RunResult(0, r1("awaiting_confirmation"), 1, "0" * 64, False)
+    ctx.run = runner
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    settled = {"state": receipt, "code": None, "text": text, "at": ts(T0 + 3)}
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx), got) == (state, settled, settled, settled)

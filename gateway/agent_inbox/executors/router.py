@@ -40,12 +40,15 @@ The receipt's text is C11.2's line (`vocab.RECEIPTS`), save a `claimed` or `not_
 for the winner (`vocab.already_answered_line`) as the row names it, with the option it keyed, or as R1 named it when the
 row cannot be read, and C11.2's own line when neither names one (the coordinator's ruling on Task 30). The answer's row
 of `answers` takes the receipt, as the item's `answer.receipt` does while the item still holds this answer (`receipts`,
-which the holds and the engine's rule 1 share). The item's state moves only while the item is `sending`, as the answer's
+which the holds and the engine's rule 1 share), and each only forward in C8.2's order (`_behind`): what rule 1 settled
+from the row while R1 was still at work, `recorded`, `unconfirmed` or `uncertain`, is never turned back to
+`awaiting_confirmation` by R1's later reply. The item's state moves only while the item is `sending`, as the answer's
 applier left it: an item that the engine settled meanwhile, on the row's own evidence, keeps the state it was given.
 Where C8.2 says that the item follows the row, another answer having claimed it, the executor leaves the state to the
 engine's rule 1, which reads the row every 5 s."""
 import asyncio
 import functools
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,6 +92,9 @@ _STATUSES = ("recorded", "awaiting_confirmation", "unconfirmed", "refused", "sub
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,39}")  # a reason as R1 names one: a code, never text
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]  # `marks.needs_pane` after R1's `label_mismatch` (C8.2)
 _NO_SESSION = ""  # the lock that answers to cards whose session cannot be named share
+# C8.2's order of the receipts of an answer on its way, each the rank of its step: a receipt goes only forward in it
+# (`_behind`; M20 of the whole-branch review), its last step's three alike.
+_ORDER = {"held": 0, "sending": 0, "awaiting_confirmation": 1, "recorded": 2, "unconfirmed": 2, "uncertain": 2}
 
 
 @dataclass(frozen=True)
@@ -408,8 +414,10 @@ async def read_router_row(ctx: Context, qid: str) -> RouterRow | None:
 
 
 def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: float) -> dict:
-    """The receipt of `outcome` written, in one transaction, and returned: on the answer's row of `answers`; on the item
-    while its answer is this one; and the item in the outcome's state while it is still `sending`."""
+    """The receipt of `outcome` written, in one transaction: on the answer's row of `answers`; on the item while its
+    answer is this one; and the item in the outcome's state while it is still `sending`; each receipt only forward in
+    C8.2's order (`_behind`), so that one that rule 1 settled while R1 was at work stands. The receipt that the
+    answer's row then holds is returned, this one, or the one that it stood behind."""
     receipt = (line_receipt(outcome.receipt, outcome.code, now, ctx.cfg.tz) if outcome.text is None
                else new_receipt(outcome.receipt, outcome.code, outcome.text, now))
     device_id, answer_id = answer["device_id"], answer["answer_id"]
@@ -420,11 +428,25 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: flo
             out = stored
             if outcome.state is not None and stored["state"] == "sending":
                 out = _moved(stored, outcome, answer, now, ctx.cfg.tz)
-            out = with_receipt(out, device_id, answer_id, receipt)
+            if not (holds_answer(out, device_id, answer_id) and _behind(out["answer"].get("receipt"), receipt)):
+                out = with_receipt(out, device_id, answer_id, receipt)
             if out is not stored:
                 put_item(db, out, now, ctx.tag_key)
+        row = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
+                         (device_id, answer_id)).fetchone()
+        kept = None if row is None else json.loads(row["receipt"])
+        if _behind(kept, receipt):
+            return kept
         record_receipt(db, device_id, answer_id, receipt)
     return receipt
+
+
+def _behind(kept: dict | None, receipt: dict) -> bool:
+    """Whether `receipt` would put an answer back in C8.2's order (`_ORDER`) behind `kept`, the receipt it holds:
+    `awaiting_confirmation` over `recorded`, `unconfirmed` or `uncertain`, and `sending` over either. A receipt outside
+    the order, a refusal's among them, is behind none, and none is behind it."""
+    return (kept is not None and receipt["state"] in _ORDER and kept.get("state") in _ORDER
+            and _ORDER[receipt["state"]] < _ORDER[kept["state"]])
 
 
 def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str) -> dict:
