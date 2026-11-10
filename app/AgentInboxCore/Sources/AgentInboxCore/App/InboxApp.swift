@@ -394,17 +394,36 @@ public final class InboxApp {
     /// ruling on Task 26's replies after the purge, Task 30b). A copy that comes back once its pairing has ended is dropped,
     /// and nothing of it is kept (ruling on Task 30's revocation, Task 30b).
     public func whole(_ id: String) async -> Item? {
-        var fetched: Item?
+        await wholeOrLine(id).item
+    }
+
+    /// `whole(_:)`, and when it gives no copy, the line that says why, for a screen that has nothing else to show, as a chat
+    /// the store holds no snapshot of (ruling on Task 34's chat that cannot be loaded, Task 35b): hera's `error.reason` as it
+    /// stands, or the offline line when no listener answered. `line` is `nil` beside a copy, with no pairing or once it has
+    /// ended, and for an answer that could not be read.
+    public func wholeOrLine(_ id: String) async -> (item: Item?, line: String?) {
+        var fetched: Item?, line: String?
         let epoch = await positron.epoch
-        if let client, let item = try? await client.call(.item(id: id)).item, item.id == id, self.client === client {
-            fetched = item
-            if !item.positron {
-                keepWhole(item)
-            } else if inFront {
-                await positron.store([item], epoch: epoch)
-            }
+        if let client {
+            do {
+                let item = try await client.call(.item(id: id)).item
+                if item.id == id, self.client === client {
+                    fetched = item
+                    if !item.positron {
+                        keepWhole(item)
+                    } else if inFront {
+                        await positron.store([item], epoch: epoch)
+                    }
+                }
+            } catch GatewayError.refused(_, let refusal) {
+                line = refusal.error.reason
+            } catch GatewayError.transport {
+                line = AnswerFlow.offlineLine(connection, timeZone: timeZone)
+            } catch {}
+            if self.client !== client { line = nil }
         }
-        return await shown(id, fetched: fetched)
+        let shown = await shown(id, fetched: fetched)
+        return (shown, shown == nil ? line : nil)
     }
 
     /// The model of `chat`'s screen, one per chat id, kept until the screen closes and no hold of its is pending

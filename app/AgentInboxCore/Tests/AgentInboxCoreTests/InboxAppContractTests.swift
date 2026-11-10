@@ -915,6 +915,27 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try a.store.draft(chatId: opened.chatId) == "Status?")
     }
 
+    /// Ruling on Task 34's chat that cannot be loaded (Task 35b): a chat the store holds no snapshot of, which hera does not
+    /// give, comes with the line its screen shows: hera's refusal as it stands, or the offline line when no listener answered.
+    @Test func aChatHeraDoesNotGiveComesWithTheLineToShow() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        let unknown = "chat:0f0e0d0c-1793000000"
+        let refused = await a.wholeOrLine(unknown)
+        #expect(refused.item == nil && refused.line == "Item not found.")
+        f.fail(.lan, with: .notConnected, times: 1)
+        f.fail(.wg, with: .notConnected, times: 1)
+        let offline = await a.wholeOrLine(unknown)
+        #expect(offline.item == nil && offline.line == "Offline · last synced 22:20")
+
+        let client = try #require(a.client)
+        let opened = try await client.call(.openChat(session: "0d1e2c3f-1793990000"))
+        let found = await a.wholeOrLine(opened.chatId)
+        #expect(found.item?.id == opened.chatId && found.line == nil)
+        #expect(await a.whole(unknown) == nil)
+    }
+
     @Test func eachForegroundPrunesTheStore() async throws {
         let a = try await launched(platform(fake()))
         var old = item(11)

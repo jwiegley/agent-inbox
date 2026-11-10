@@ -48,11 +48,14 @@ public struct ItemCopies: Equatable, Sendable {
         }
     }
 
-    /// Lets go of the copy of each item but those of `ids`, the items drawn.
+    /// Lets go of the copy of each item but those of `ids`, the items drawn, and of the version of each shown, so that an
+    /// item drawn again later, as a question pinned again, opens on the version it has then, never frozen on one John read
+    /// before (ruling on Task 34's copies, Task 35b).
     public mutating func keep(only ids: [String]) {
         let kept = Set(ids)
         copies = copies.filter { kept.contains($0.key) }
         stale.formIntersection(kept)
+        versions = versions.filter { kept.contains($0.key) }
     }
 
     /// The version of `id` the screen shows, `nil` before it has shown one.

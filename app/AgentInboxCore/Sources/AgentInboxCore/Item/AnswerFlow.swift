@@ -286,7 +286,9 @@ public final class AnswerFlow {
         write.dueAt = accepted.dueAt.date
         ownHolds.insert(accepted.holdId)
         writes.append(write)
-        let strip = Strip(text: text, undoable: true, tone: .neutral, target: accepted.target, until: accepted.dueAt.date)
+        let strip = Strip(
+            text: text, undoable: true, tone: .neutral, target: accepted.target, until: accepted.dueAt.date,
+            holdId: accepted.holdId)
         show(strip, owner: write)
     }
 
@@ -848,7 +850,9 @@ public final class AnswerFlow {
         if stripOwner === write, let shown = strip {
             let text = accepted.receipt?.text ?? shown.text
             show(
-                Strip(text: text, undoable: true, tone: .neutral, target: accepted.target, until: accepted.dueAt.date),
+                Strip(
+                    text: text, undoable: true, tone: .neutral, target: accepted.target, until: accepted.dueAt.date,
+                    holdId: accepted.holdId),
                 owner: write)
         }
         let early = earlyEnds.removeValue(forKey: accepted.holdId)

@@ -228,7 +228,8 @@ import AgentInboxFixtures
         #expect(f.sending == [poll])
         posted.open()
         #expect(await answering.value == .held(holdId: id))
-        #expect(f.strip == Strip(text: "Answered 1 · Undo", undoable: true, tone: .neutral, target: poll, until: due.date))
+        // The held strip names its hold (ruling on Task 34's Undo, Task 35b).
+        #expect(f.strip == Strip(text: "Answered 1 · Undo", undoable: true, tone: .neutral, target: poll, until: due.date, holdId: id))
         f.tick(now: WireTime(millis: due.millis - 1).date); #expect(f.strip != nil)
         f.tick(now: due.date); #expect(f.strip == nil && f.sending == [poll])
     }
@@ -333,10 +334,13 @@ import AgentInboxFixtures
         ]
         for (op, target, path, sent, line, heldTarget, marks) in cases {
             let f0 = fake(); let (f, _, _) = try make(f0)
-            #expect(heldId(await f.write(op, item: target)) != nil, "\(op)")
+            let held = heldId(await f.write(op, item: target))
+            #expect(held != nil, "\(op)")
             let request = try #require(f0.requests.last)
             #expect(request.method == "POST" && request.path == path && String(decoding: request.body, as: UTF8.self) == sent, "\(op)")
-            #expect(f.strip == Strip(text: line, undoable: true, tone: .neutral, target: heldTarget, until: clock.now + 3), "\(op)")
+            // The held strip names its hold (ruling on Task 34's Undo, Task 35b).
+            #expect(f.strip == Strip(text: line, undoable: true, tone: .neutral, target: heldTarget, until: clock.now + 3, holdId: held),
+                    "\(op)")
             #expect(f.sending == marks, "\(op)")
         }
     }
@@ -391,6 +395,29 @@ import AgentInboxFixtures
 
     @MainActor final class Calls { var count = 0 }
 
+    /// Ruling on Task 34's Undo (Task 35b): the strip carries its hold's id once hera has given it, so that Undo under a held
+    /// chat message is found by that id, not by a time two holds can share.
+    @Test func theStripsUndoIsFoundByItsHoldsId() async throws {
+        let id = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", other = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e"
+        let due = WireTime(string: "2026-11-07T22:20:08.000Z")!
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(id, due: due.string))
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        let (f, _, _) = try make(t)
+        let answering = Task { await f.answer(item(poll), key: "1", condition: nil, path: .screen) }
+        try await posted.arrived()
+        // Before the 202 the strip names no hold, and offers the Undo of none.
+        #expect(f.strip?.holdId == nil && f.strip?.offersUndo(ofHold: id) == false)
+        posted.open()
+        #expect(await answering.value == .held(holdId: id))
+        let strip = try #require(f.strip)
+        #expect(strip.holdId == id && strip.until == due.date)
+        #expect(strip.offersUndo(ofHold: id) && !strip.offersUndo(ofHold: other) && !strip.offersUndo(ofHold: nil))
+        // A strip without Undo offers none, whatever hold it names.
+        #expect(!Strip(text: "Answered 1", undoable: false, tone: .neutral, target: poll, until: due.date, holdId: id)
+            .offersUndo(ofHold: id))
+    }
+
     @Test func aTrackedWriteIsUndoneAndItsCancelRuns() async throws {
         let id = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", calls = Calls()
         let held = HoldAccepted(holdId: id, dueAt: WireTime(string: "2026-11-07T22:20:08.000Z")!, op: .message, target: chat, answerId: nil,
@@ -399,7 +426,9 @@ import AgentInboxFixtures
         t.on("DELETE", "/v1/holds/\(id)", status: 200, json: #"{"hold_id": "\#(id)", "state": "cancelled", "op": "message", "target": "\#(chat)"}"#)
         let (f, _, _) = try make(t)
         f.track(held, text: "Message to ingest-worker-3 · Undo") { calls.count += 1 }
-        #expect(f.strip == Strip(text: "Message to ingest-worker-3 · Undo", undoable: true, tone: .neutral, target: chat, until: held.dueAt.date))
+        // The tracked write's strip names its hold (ruling on Task 34's Undo, Task 35b).
+        #expect(f.strip == Strip(text: "Message to ingest-worker-3 · Undo", undoable: true, tone: .neutral, target: chat, until: held.dueAt.date,
+                                 holdId: id))
         await f.undo()
         #expect(calls.count == 1 && f.strip == nil && t.sent.map(\.request.path) == ["/v1/holds/\(id)"])
 
@@ -1345,8 +1374,9 @@ import AgentInboxFixtures
         #expect(String(decoding: sent.body, as: UTF8.self)
             == #"{"as_command":false,"confirm":null,"hold_ms":6000,"message_id":"\#(id)","text":"Keep it greppable."}"#)
         #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending.isEmpty)
+        // The strip names the message's hold (ruling on Task 34's Undo, Task 35b).
         #expect(f.strip == Strip(text: "Message to ingest-worker-3 · Undo", undoable: true, tone: .neutral, target: chat,
-                                 until: WireTime(string: "2026-11-07T22:20:08.000Z")!.date))
+                                 until: WireTime(string: "2026-11-07T22:20:08.000Z")!.date, holdId: hold))
         await f.undo()
         #expect(deletes(t) == ["/v1/holds/\(hold)"] && f.strip == nil)
         #expect(putBacks.calls == [PutBack(chatId: chat, text: "Keep it greppable.", line: nil)])

@@ -464,6 +464,23 @@ import AgentInboxFixtures
         #expect(!copies.needsWhole(yesno, stored: try item(yesno)))
     }
 
+    /// Ruling on Task 34's copies (Task 35b): the versions shown go with the copies, so that an item drawn again, as a question
+    /// pinned again, opens on the version it has then, never frozen on one John read before.
+    @Test func theVersionsOfTheItemsNoLongerDrawnGoWithTheirCopies() throws {
+        var copies = ItemCopies()
+        let first = try item(poll), other = try item(yesno)
+        copies.show(first)
+        copies.show(other)
+        copies.keep(only: [yesno])
+        #expect(copies.version(of: poll) == nil && copies.version(of: yesno) == other)
+        let changed = try item(poll) {
+            $0.rev = 3
+            $0.displayDigest = String(repeating: "0", count: 64)
+        }
+        copies.show(changed)
+        #expect(copies.version(of: poll) == changed)
+    }
+
     /// §6.8, CC-12: a version whose display digest differs freezes the screen on what John read, and the bar reads `Changed ·
     /// Show new version` until he takes the new one.
     @Test func theScreenKeepsTheVersionJohnReadUntilHeTakesTheNewOne() throws {

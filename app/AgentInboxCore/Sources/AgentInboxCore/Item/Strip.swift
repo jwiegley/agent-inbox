@@ -20,13 +20,25 @@ public struct Strip: Equatable, Sendable {
     /// When the strip goes: a held write's `due_at`, or 2 s after an outcome or a refusal. `nil` while the gateway has not yet
     /// said when a hold ends.
     public let until: Date?
+    /// The hold the strip's Undo undoes, the 202's `hold_id` (C3.1), so that a screen finds what the Undo stands for by it,
+    /// as a chat finds the message in that hold (`offersUndo(ofHold:)`); `nil` until hera has said, and for a queued answer
+    /// and an outcome (ruling on Task 34's Undo, Task 35b).
+    public let holdId: String?
 
-    public init(text: String, undoable: Bool, tone: StripTone, target: String, until: Date?) {
+    public init(text: String, undoable: Bool, tone: StripTone, target: String, until: Date?, holdId: String? = nil) {
         self.text = text
         self.undoable = undoable
         self.tone = tone
         self.target = target
         self.until = until
+        self.holdId = holdId
+    }
+
+    /// Whether the strip's Undo undoes the hold `holdId`, as a chat's message in its hold names it (`Delivery.holdId`): only
+    /// while the strip offers Undo, and once hera has said which hold its write is.
+    public func offersUndo(ofHold holdId: String?) -> Bool {
+        guard undoable, let holdId else { return false }
+        return self.holdId == holdId
     }
 
     /// The line the strip draws: `text`, but while the strip offers Undo, whose button follows the line, without the

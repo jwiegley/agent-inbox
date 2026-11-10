@@ -914,6 +914,19 @@ import AgentInboxFixtures
         }
     }
 
+    // MARK: Markdown folded (ruling on Task 34's folded messages, Task 35b)
+
+    /// A folded message's Markdown runs as one text, each block on a line of its own, so that one `Text` bounds the lines of
+    /// the whole: inline Markdown rendered, a bullet after its dot, a fence as written, a rule left out.
+    @Test func aFoldedMarkdownTextRunsItsBlocksTogetherOneLineEach() throws {
+        let folded = MarkdownBlocks.folded("# Plan\n\nRun **both** steps:\n- one\n- `two`\n\n---\n```sh\nmake *all*\n```\n> done")
+        #expect(String(folded.characters) == "Plan\nRun both steps:\n• one\n• two\nmake *all*\ndone")
+        let bold = folded.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        #expect(bold.map { String(folded[$0.range].characters) } == ["both"])
+        #expect(String(MarkdownBlocks.folded("one line").characters) == "one line")
+        #expect(MarkdownBlocks.folded("").characters.isEmpty)
+    }
+
     /// Emphasis and inline code are read as before, and a text with no link is the same with and without the rule.
     @Test func theInlineMarkdownKeepsItsEmphasisAndCode() throws {
         let text = "**Bold**, *it* and `[x](agentinbox://pair)` stay."

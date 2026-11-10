@@ -7,7 +7,8 @@ import SwiftUI
 ///   them when it follows other input in the session (§7.5). Its text shows by its `format`, as sent (C0.4), as the item
 ///   screen's context does (`FormattedText`): through `MarkdownView` only for `markdown`, in `Theme.mono` for `pane`, and in
 ///   body type for `plain` or a format this build does not know. The question it ends with on a line of its own, its `ask`,
-///   shows bold (C2.2). A folded message shows its first three lines, and Show more opens it whole.
+///   shows bold (C2.2). A folded message draws at most its first three lines, a Markdown one's blocks run together for the
+///   bound to hold (`FormattedText`), and Show more opens it whole.
 /// - A message from a sender this build does not know runs the same way, under its time alone.
 /// - John's sits right-aligned on a faint tint, with `delivery.line` beneath as hera gave it (C11.0, C11.4), Undo while the
 ///   strip's Undo is its hold's (§6.6), and Send again where hera offers it (§7.7).
@@ -71,8 +72,7 @@ private struct AgentMessage: View {
             }
             if let text = message.text {
                 if folded {
-                    FormattedText(text: Self.firstLines(text), format: message.format)
-                        .lineLimit(3)
+                    FormattedText(text: Self.firstLines(text), format: message.format, lines: 3)
                     Button(action: showMore) {
                         Text(verbatim: Lines.showMore)
                             .frame(minHeight: 44)

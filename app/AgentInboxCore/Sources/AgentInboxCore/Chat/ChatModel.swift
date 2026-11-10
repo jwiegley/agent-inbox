@@ -655,6 +655,21 @@ public final class ChatModel {
         }
     }
 
+    /// The questions pinned above the composer while the chat's screen stays open (§6.8, §7.1), from `open`, the questions
+    /// `pinnedItems(for:in:)` pins now, and `drawn`, those the screen drew until now. Each question drawn keeps its place: as
+    /// `open` has it, or, once it has left the stream, as `stored` holds it then, so that a question that resolves while John
+    /// reads the chat shows `.resolved` with Next until the screen closes, rather than vanishing; one neither pinned nor
+    /// stored out of the stream goes. Then come the questions `open` pins that were not drawn, in its order. `stored` is the
+    /// store's snapshots of the questions drawn that `open` leaves out (ruling on Task 34's pinned questions, Task 35b).
+    nonisolated public static func pinned(open: [Item], drawn: [Item], stored: [Item]) -> [Item] {
+        let pinnedNow = Dictionary(open.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let resolved = Dictionary(
+            stored.filter { $0.stream == nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let kept = drawn.compactMap { pinnedNow[$0.id] ?? resolved[$0.id] }
+        let keptIds = Set(kept.map(\.id))
+        return kept + open.filter { !keptIds.contains($0.id) }
+    }
+
     /// `messages` oldest first: by `at`, then by `seq`, then by id, as the store lists them.
     nonisolated private static func ordered(_ messages: [ChatMessage]) -> [ChatMessage] {
         messages.sorted { ($0.at.millis, $0.seq, $0.messageId) < ($1.at.millis, $1.seq, $1.messageId) }

@@ -46,8 +46,12 @@ struct RootView: View {
                                 HistoryView(app: app, path: $path, searching: false)
                             case .search:
                                 HistoryView(app: app, path: $path, searching: true)
-                            default:
-                                DestinationPlaceholder(app: app, destination: destination)
+                            case .health:
+                                DestinationPlaceholder(title: Lines.health)
+                            case .conductors:
+                                DestinationPlaceholder(title: Lines.conductors)
+                            case .settings:
+                                DestinationPlaceholder(title: Lines.settings)
                             }
                         }
                 }
@@ -154,29 +158,14 @@ extension InboxApp {
     }
 }
 
-/// What a destination shows until its screen lands (Task 36): its title, the destination's name. An item, a chat and the
-/// history have their screens and never come here; for an item or a chat it would show the row's title.
+/// What a destination with no screen yet shows until its screen lands (Task 36): its `title`, the destination's name. Only
+/// the health view, the conductors and the settings come here (ruling on Task 34's placeholder, Task 35b).
 private struct DestinationPlaceholder: View {
-    let app: InboxApp
-    let destination: Destination
+    let title: String
 
     var body: some View {
         Color.clear
             .navigationTitle(Text(verbatim: title))
             .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var title: String {
-        switch destination {
-        case .item(let id), .chat(let id):
-            app.items(ids: [id]).first.map {
-                RowPresentation.make(item: $0, local: app.local, now: app.now(), timeZone: app.timeZone).title
-            } ?? id
-        case .history: Lines.history
-        case .search: Lines.search
-        case .health: Lines.health
-        case .conductors: Lines.conductors
-        case .settings: Lines.settings
-        }
     }
 }

@@ -93,17 +93,34 @@ struct MarkdownView: View {
 /// A text from the gateway by its format (C2.2; C0.4: text is bytes): only `markdown` is read as Markdown, through
 /// `MarkdownView`; any other shows as sent, `pane` in SF Mono, and `plain` or a format this build does not know in body type.
 /// The item screen's context and an agent's chat message show this way.
+///
+/// With `lines`, as a folded chat message is, it draws at most that many lines: a Markdown text then runs its blocks
+/// together in one text (`MarkdownBlocks.folded(_:)`), since the bound of a view of blocks would hold for each block alone
+/// (ruling on Task 34's folded messages, Task 35b).
 struct FormattedText: View {
     let text: String
     let format: ContextFormat?
+    /// The most lines drawn, `nil` for every line.
+    var lines: Int?
 
     var body: some View {
         switch format {
         case .some(.markdown):
-            MarkdownView(text)
+            if let lines {
+                Text(MarkdownBlocks.folded(text))
+                    .font(.body)
+                    .lineLimit(lines)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .environment(\.openURL, OpenURLAction { url in
+                        MarkdownBlocks.opens(url) ? .systemAction : .discarded
+                    })
+            } else {
+                MarkdownView(text)
+            }
         default:
             Text(verbatim: text)
                 .font(Self.font(for: format))
+                .lineLimit(lines)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

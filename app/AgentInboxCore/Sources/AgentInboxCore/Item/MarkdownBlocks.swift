@@ -71,6 +71,32 @@ public enum MarkdownBlocks {
         return attributed
     }
 
+    /// A folded chat message's Markdown (§7.2) as one run of text, for one `Text` to draw, so that the bound on the lines it
+    /// draws holds for the whole of it, where a view of its blocks, a `Text` for each, would bound each block alone (ruling on
+    /// Task 34's folded messages, Task 35b): the blocks of `text` in order, each on a line of its own; a paragraph's, a
+    /// heading's and a quote's inline Markdown as `inline(_:)` renders it, else as written; a bullet's after `• `; a fenced
+    /// block's as written, never read as Markdown; a rule left out.
+    public static func folded(_ text: String) -> AttributedString {
+        var folded = AttributedString(), first = true
+        for block in parse(text) {
+            let line: AttributedString
+            switch block {
+            case .paragraph(let text), .heading(_, let text), .quote(let text):
+                line = inline(text) ?? AttributedString(text)
+            case .bullet(let text):
+                line = AttributedString("• ") + (inline(text) ?? AttributedString(text))
+            case .code(let text):
+                line = AttributedString(text)
+            case .rule:
+                continue
+            }
+            if !first { folded += AttributedString("\n") }
+            folded += line
+            first = false
+        }
+        return folded
+    }
+
     /// Whether a link in a context may go to the system to open: an `https` URL, its scheme in either letter case, with a
     /// host, and nothing else.
     public static func opens(_ url: URL) -> Bool {

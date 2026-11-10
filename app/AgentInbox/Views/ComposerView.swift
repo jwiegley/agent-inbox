@@ -3,9 +3,11 @@ import SwiftUI
 
 /// The chat's composer (§7.2): one field that grows to six lines as John writes, and Send beside it, the primary control once
 /// the field holds text. Dictation is the keyboard's own microphone, one tap away. The field keeps John's text as he wrote
-/// it; what hera would refuse, the chat's model refuses before anything goes (`ChatModel.send()`).
+/// it; what hera would refuse, the chat's model refuses before anything goes (`ChatModel.send()`). Whether the field is
+/// focused, John writing, is the chat screen's (`composing`), which collapses its pinned questions meanwhile.
 struct ComposerView: View {
     @Binding var draft: String
+    let composing: FocusState<Bool>.Binding
     let send: @MainActor () -> Void
 
     var body: some View {
@@ -14,6 +16,7 @@ struct ComposerView: View {
                 Text(verbatim: Lines.message)
             }
             .lineLimit(1...6)
+            .focused(composing)
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .frame(minHeight: 44)

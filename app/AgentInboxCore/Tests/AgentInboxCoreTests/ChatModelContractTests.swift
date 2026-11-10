@@ -1179,6 +1179,37 @@ import AgentInboxFixtures
     /// The chat screen keeps of a Positron chat only its withheld form, so that no text of it outlives the app's leaving the
     /// front in the screen's own state (C1.6, §13.13; review 1 of Task 34, I2). The form keeps the chat's session and its
     /// steward, so it pins the same questions as the whole copy.
+    ///
+    /// Ruling on Task 34's pinned questions (Task 35b): a question pinned while John reads the chat keeps its place once it
+    /// leaves the stream, as the store holds it, its bar `.resolved` with Next (§6.8), until the screen closes; questions
+    /// pinned later come after the ones drawn.
+    @Test func aPinnedQuestionThatResolvesKeepsItsPlaceWithNext() throws {
+        let items = Fixtures.streamBasicItems()
+        let chat = item(chatId) { $0.asker.sessionId = "c3d4e5f6-1794010000" }
+        let open = ChatModel.pinnedItems(for: chat, in: items)
+        #expect(open.map(\.id) == ["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"])
+        #expect(ChatModel.pinned(open: open, drawn: [], stored: []) == open)
+
+        // The first resolves elsewhere: it leaves the stream, and the store holds it answered.
+        var answered = try #require(open.first)
+        answered.stream = nil
+        answered.state = .answered
+        answered.reason = Reason(code: "answered_in_pane", text: "Answered in the pane: B", at: WireTime(date: clock.now))
+        let rest = ChatModel.pinnedItems(for: chat, in: items.map { $0.id == answered.id ? answered : $0 })
+        #expect(rest.map(\.id) == ["qna:9f3c0d1e2a4b"])
+        let kept = ChatModel.pinned(open: rest, drawn: open, stored: [answered])
+        #expect(kept == [answered, open[1]])
+        let screen = ItemScreen.make(
+            item: answered, displayedDigest: answered.displayDigest, now: clock.now, timeZone: zone, size: .standard)
+        #expect(screen.bar == .resolved(line: "Answered in the pane: B"))
+
+        // A question pinned later comes after them; one the store no longer holds out of the stream goes.
+        let later = item("qna:4a5b6c7d8e9f") { $0.id = "qna:0a0b0c0d0e0f" }
+        #expect(ChatModel.pinned(open: [later] + rest, drawn: kept, stored: [answered]) == [answered, open[1], later])
+        #expect(ChatModel.pinned(open: rest, drawn: kept, stored: []) == [open[1]])
+        #expect(ChatModel.pinned(open: rest, drawn: kept, stored: [open[0]]) == [open[1]])
+    }
+
     @Test func aPositronChatsWithheldFormPinsWhatItsWholeCopyPins() {
         let items = Fixtures.streamBasicItems()
         func pinned(_ chat: Item) -> [String] { ChatModel.pinnedItems(for: chat, in: items).map(\.id) }

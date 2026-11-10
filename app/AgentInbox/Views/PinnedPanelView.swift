@@ -13,6 +13,9 @@ enum PanelSwipe {
 /// default line, in orange when the item has a deadline; a line shown for 2 s; then the answer bar. The item screen sets it in
 /// `.safeAreaBar(edge: .bottom)` on Liquid Glass, so that the scroll edge effect separates it from the context (r2). A
 /// horizontal swipe along it moves like ∨ and ∧. Every string from the gateway shows as it was sent (C0.4).
+///
+/// `collapsed`, as a chat's pinned question is while John writes, it shows only its question's line and the answer bar, so
+/// that the bar stays in reach and the chat's messages keep their room (ruling on Task 34's composing, Task 35b).
 struct PinnedPanelView: View {
     let screen: ItemScreen
     /// The answer bar, which is the screen's own unless the screen shows a version the item has changed from (§6.8).
@@ -22,6 +25,8 @@ struct PinnedPanelView: View {
     let notice: String?
     let actions: AnswerBarActions
     let swiped: @MainActor (PanelSwipe) -> Void
+    /// Whether only the question's line and the bar show.
+    var collapsed = false
     /// Whether the sheet of every option is open, held here above `WholeOrScrolling`, which draws the bar twice to see which
     /// drawing fits, so that a change between them leaves the sheet open (ruling on Task 33's sheet, Task 35b).
     @State private var showingAllOptions = false
@@ -35,7 +40,26 @@ struct PinnedPanelView: View {
         .allOptionsSheet(for: bar, isPresented: $showingAllOptions, answer: actions.answer)
     }
 
+    @ViewBuilder
     private var content: some View {
+        if collapsed {
+            VStack(alignment: .leading, spacing: 8) {
+                if let question = screen.question {
+                    Text(verbatim: question)
+                        .font(Theme.question)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("item-question")
+                }
+                AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions)
+            }
+        } else {
+            whole
+        }
+    }
+
+    private var whole: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let step = screen.step {
                 Text(verbatim: step)
@@ -51,6 +75,7 @@ struct PinnedPanelView: View {
             Text(verbatim: screen.defaultLine)
                 .font(.caption)
                 .foregroundStyle(hasDeadline ? Theme.deadline : Color.secondary)
+                .accessibilityIdentifier("default-line")
             if let notice {
                 Text(verbatim: notice)
                     .font(.footnote)

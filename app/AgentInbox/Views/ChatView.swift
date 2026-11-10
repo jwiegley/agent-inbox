@@ -1,21 +1,24 @@
 import AgentInboxCore
 import SwiftUI
+import os
 
 /// A chat's screen (§7.2 to §7.7), opened by a chat's row or by Chat on an item.
 ///
 /// Under the strip (§6.5, §6.6) run the chat's entries as its model lists them (`ChatModel.entries`): oldest first, by the
 /// time each was made, then by `seq`; then the agent's live line while it works. Pinned at the bottom are the open questions
 /// of the chat's session, or of its steward, each on the item screen's pinned panel, answered with path `screen`, and kept
-/// at the version John read when it changes, under `Changed · Show new version`, until he takes the new one (§6.8); then the
-/// chips, the composer, the line about the last send, and Done for now, or Next straight after a send. A chat that takes no
-/// text from the device, such as a page's, has the item screen's needs-the-pane bar in their place, Pane and Not a question
-/// (`AnswerBarView`), then Mark read, or Done for now for a `chat:` id. A confirmation hera asks for shows as a dialog, `Send
-/// as a command?` or `Confirm: {effect}.` (C3.4).
+/// at the version John read when it changes, under `Changed · Show new version`, until he takes the new one (§6.8), and kept
+/// in place once it resolves, with Next, until the screen closes; while John writes, each collapses to its question's line
+/// and its bar, so that the messages keep their room. Then come the chips, the composer, the line about the last send, and
+/// Done for now, or Next straight after a send. A chat that takes no text from the device, such as a page's, has the item
+/// screen's needs-the-pane bar in their place, Pane and Not a question (`AnswerBarView`), then Mark read, or Done for now for
+/// a `chat:` id. A confirmation hera asks for shows as a dialog, `Send as a command?` or `Confirm: {effect}.` (C3.4).
 ///
 /// The model is `InboxApp`'s (`chatModel(for:)`), so that text the flow puts back reaches the chat on screen (§9.5). The
 /// screen reports its closing (`chatClosed(_:)`), and the model goes once no hold of its is pending. The chat opens at the
 /// first agent message John has not seen, else at its end. It then notes that he has seen them, and its row loses its
-/// unopened dot (§5.2, UX-9).
+/// unopened dot (§5.2, UX-9). A chat the store holds no snapshot of, which hera does not give, shows why, hera's refusal or
+/// the offline line, and is tried again as the screen appears and as the app comes back to the front.
 ///
 /// When the app leaves the front, a Positron chat's text goes from its model, and the pinned Positron questions' text from
 /// memory (C1.6, §13.13). The model loads again once the app is back, and the questions are fetched again. The screen keeps
@@ -51,18 +54,32 @@ struct ChatView: View {
     @State private var replying: PinnedReply?
     /// Counts the answers given on the pinned bars, each a light haptic (§6.5).
     @State private var answers = 0
+    /// The questions pinned above the composer, as the store held them at the stream's last update (`refreshPinned()`), never
+    /// read again at each drawing, as each keystroke makes (ruling on Task 34's pinned questions, Task 35b).
+    @State private var pinned: [Item] = []
+    /// Whether John is writing, the composer focused: the pinned questions then collapse to their lines and bars.
+    @FocusState private var composing: Bool
+    /// Why the chat could not be opened, while it cannot: hera's refusal, or the offline line.
+    @State private var unloaded: String?
+
+    /// Where the screen notes what failed, which names no text of the chat.
+    private static let log = Logger(subsystem: "com.newartisans.agentinbox", category: "chat")
 
     /// The id of the end of the entries, where a chat whose messages John has all seen opens.
     private static let end = "end"
 
     var body: some View {
-        let pinned = pinnedItems
         let positron = pinned.filter(\.positron)
         let shown = pinned.map { copies.shown($0.id, stored: $0) ?? $0 }
         return ScrollViewReader { proxy in
             ScrollView {
                 if let model {
                     entries(model)
+                } else if let unloaded {
+                    Text(verbatim: unloaded)
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
                 }
             }
             // The composer's Return starts a new line, so a drag down the messages is what puts the keyboard away.
@@ -99,12 +116,16 @@ struct ChatView: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: answers)
         .task { await open() }
-        .task(id: WholeLoad(positron, inFront: inFront, live: isLive)) { await loadWhole(positron) }
+        .task(id: WholeLoad(positron, inFront: inFront, live: isLive)) { await loadWhole(positron, drawn: pinned) }
+        // The pinned questions follow the stream's updates, each of which follows every change to the items.
+        .onChange(of: PinnedSource(chat: chat?.id, generation: app.stream.generation), initial: true) { refreshPinned() }
         // Each pinned question as drawn is the version shown, unless its display digest differs from the one John read.
         .onChange(of: shown, initial: true) { _, items in
             for item in items { copies.show(item) }
         }
-        .onChange(of: model?.prompt) { _, prompt in asked = prompt }
+        // A model InboxApp kept while a hold was pending comes back holding the prompt it asked (ruling on Task 34's dialog,
+        // Task 35b).
+        .onChange(of: model?.prompt, initial: true) { _, prompt in asked = prompt }
         .onChange(of: scenePhase) { _, phase in phaseChanged(phase) }
         .onDisappear { app.chatClosed(chatId) }
     }
@@ -154,7 +175,7 @@ struct ChatView: View {
             size: TypeSize(typeSize), local: app.local)
         return PinnedPanelView(
             screen: shown.content, bar: Self.pinned(shown.bar), hasDeadline: shown.item.deadline != nil, notice: nil,
-            actions: pinnedActions(item), swiped: { _ in })
+            actions: pinnedActions(item), swiped: { _ in }, collapsed: composing)
     }
 
     /// The chat's own panel. A chat that takes text has the chips while the composer is empty, the composer, the line about
@@ -172,7 +193,7 @@ struct ChatView: View {
                 leaveButton
             case let bottom:
                 chips(model)
-                ComposerView(draft: Binding(get: { model.draft }, set: { model.draft = $0 })) {
+                ComposerView(draft: Binding(get: { model.draft }, set: { model.draft = $0 }), composing: $composing) {
                     Task { await model.send() }
                 }
                 composerLine(model.line)
@@ -258,21 +279,22 @@ struct ChatView: View {
     }
 
     /// Whether Undo under `entry`, a message of John's, undoes its hold. The message must be in its hold, and the strip must
-    /// offer Undo for a write to this chat whose hold ends when the message's does. `InboxApp.undo()` undoes John's newest
-    /// write, so only then does it undo this message (§6.6).
+    /// offer the Undo of that hold, found by its id (ruling on Task 34's Undo, Task 35b). `InboxApp.undo()` undoes John's
+    /// newest write, so only then does it undo this message (§6.6).
     private func undoable(_ entry: ChatEntry) -> Bool {
         guard case .message(let message, _) = entry, message.from == .john, let delivery = message.delivery,
-              delivery.state == .inHold, let due = delivery.dueAt, let strip = app.flow?.strip, strip.undoable
+              delivery.state == .inHold, let strip = app.flow?.strip
         else { return false }
-        return strip.target == chatId && strip.until == due.date
+        return strip.target == chatId && strip.offersUndo(ofHold: delivery.holdId)
     }
 
     // MARK: The chat's life
 
-    /// Opens the chat. It takes the stored snapshot, else the copy hera gives (`InboxApp.whole`), as for a chat hera has just
-    /// opened for an item, whose snapshot the store then keeps. It loads the chat's model, scrolls to where reading resumes,
-    /// and notes that John opened the chat and has seen its messages. A screen that closed meanwhile opens nothing, so that
-    /// no model is kept for a screen that has gone.
+    /// Opens the chat. It takes the stored snapshot, else the copy hera gives (`InboxApp.wholeOrLine`), as for a chat hera has
+    /// just opened for an item, whose snapshot the store then keeps; when hera gives none, the screen shows why until a later
+    /// try opens it (ruling on Task 34's chat that cannot be loaded, Task 35b). It loads the chat's model, scrolls to where
+    /// reading resumes, and notes that John opened the chat and has seen its messages; a failure to note it is logged. A
+    /// screen that closed meanwhile opens nothing, so that no model is kept for a screen that has gone.
     ///
     /// The model takes the chat as found. Of a Positron chat, whose copy from hera holds its text, the screen keeps the
     /// withheld form, which pins the same questions: the text stays with the model, which drops it when the app leaves the
@@ -282,16 +304,24 @@ struct ChatView: View {
         if let stored = app.items(ids: [chatId]).first {
             found = stored
         } else {
-            found = await app.whole(chatId)
+            let whole = await app.wholeOrLine(chatId)
+            guard !Task.isCancelled else { return }
+            if whole.item == nil { unloaded = whole.line }
+            found = whole.item
         }
         guard let found, !Task.isCancelled, let model = app.chatModel(for: found) else { return }
+        unloaded = nil
         chat = found.positron ? found.withheldForm() : found
         self.model = model
         app.markOpened(chatId)
         await model.load()
         guard !Task.isCancelled else { return }
         openings += 1
-        try? model.markSeen()
+        do {
+            try model.markSeen()
+        } catch {
+            Self.log.error("The chat's messages could not be noted as seen: \(String(describing: error))")
+        }
     }
 
     /// Scrolls to where reading resumes (§7.2, UX-9): the first agent message John has not seen, at the top, else the end.
@@ -316,7 +346,11 @@ struct ChatView: View {
         case .active:
             guard !inFront else { return }
             inFront = true
-            if let model { Task { await model.load() } }
+            if let model {
+                Task { await model.load() }
+            } else {
+                Task { await open() }
+            }
         default:
             break
         }
@@ -339,15 +373,16 @@ struct ChatView: View {
     }
 
     /// Loads whole each pinned Positron question whose text the screen lacks, through `InboxApp.whole`, while the app is in
-    /// front, since only that copy can be answered (C1.6). Then it lets go of the copies of the questions no longer pinned.
-    private func loadWhole(_ items: [Item]) async {
+    /// front, since only that copy can be answered (C1.6). Then it lets go of the copies, and the versions, of the questions
+    /// no longer `drawn`.
+    private func loadWhole(_ items: [Item], drawn: [Item]) async {
         guard inFront else { return }
         for item in items where copies.needsWhole(item.id, stored: item) {
             let copy = await app.whole(item.id)
             guard !Task.isCancelled, inFront else { return }
             copies.took(copy, for: item.id, live: isLive)
         }
-        copies.keep(only: items.map(\.id))
+        copies.keep(only: drawn.map(\.id))
     }
 
     private var isLive: Bool {
@@ -433,13 +468,21 @@ struct ChatView: View {
 
     // MARK: Values
 
-    /// The open questions pinned above the composer (§7.1, §7.8): `ChatModel.pinnedItems` among the unread stream's items, as
-    /// the store holds them. The stream's order is read with them, so that each update of the stream, which follows every
-    /// change to those items, draws them again.
-    private var pinnedItems: [Item] {
-        guard let chat else { return [] }
-        _ = app.stream.orderedIDs
-        return ChatModel.pinnedItems(for: chat, in: (try? app.store.unreadItems()) ?? [])
+    /// Reads the questions pinned above the composer again (§6.8, §7.1, §7.8), at each update of the stream: those
+    /// `ChatModel.pinnedItems` pins among the unread stream's items, as the store holds them, with each one drawn that has
+    /// resolved since, which keeps its place with Next until the screen closes (`ChatModel.pinned(open:drawn:stored:)`).
+    private func refreshPinned() {
+        guard let chat else { return }
+        let open = ChatModel.pinnedItems(for: chat, in: (try? app.store.unreadItems()) ?? [])
+        let openIds = Set(open.map(\.id))
+        let left = pinned.map(\.id).filter { !openIds.contains($0) }
+        pinned = ChatModel.pinned(open: open, drawn: pinned, stored: app.items(ids: left))
+    }
+
+    /// What the pinned questions are read again on: the chat, once opened, and the stream's update.
+    private struct PinnedSource: Equatable {
+        let chat: String?
+        let generation: Int
     }
 
     /// A pinned question's bar: the item screen's, without the Chat that would open this same chat, and stacked from AX3 up
