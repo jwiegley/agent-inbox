@@ -32,15 +32,19 @@ import UIKit
 /// with what John did (§6.12): an answer or a Mark read once the flow has given its outcome, its clock stopped at the tap. A
 /// screen opened over the pager, the pane or a chat, keeps the item shown open, its clock stopped until its screen shows
 /// again; going back to the list closes it as `left`. Views call `Lines` members and compose no text (C11.0).
+///
+/// On the iPad the pager is the detail column's screen beside the stream (§11): it tells the window each item it shows, whose
+/// row the list then selects, so that an answer moves the list's selection to the next item with the screen.
 struct ItemPagerView: View {
     let app: InboxApp
     /// The item the pager opened on, which a link to it shows again (C7.1).
     let first: String
     @Binding var path: [Destination]
+    /// Told each item the pager shows, as it comes, `nil` once the pass has ended: on the iPad, the list selects its row.
+    let showing: @MainActor (_ id: String?) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dismiss) private var dismiss
 
     /// The pass and the item shown (§5.7).
     @State private var pager: ItemPager
@@ -56,10 +60,13 @@ struct ItemPagerView: View {
     /// Whether the app is in front, as the scene last said.
     @State private var inFront = true
 
-    init(app: InboxApp, first: String, path: Binding<[Destination]>) {
+    init(
+        app: InboxApp, first: String, path: Binding<[Destination]>, showing: @escaping @MainActor (String?) -> Void = { _ in }
+    ) {
         self.app = app
         self.first = first
         _path = path
+        self.showing = showing
         _pager = State(initialValue: ItemPager(first: first))
     }
 
@@ -75,6 +82,7 @@ struct ItemPagerView: View {
             .onChange(of: shown, initial: true) { _, item in
                 if let item { copies.show(item) }
             }
+            .onChange(of: pager.current, initial: true) { _, current in showing(current) }
             .onChange(of: due, initial: true) { _, move in take(move) }
             .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
@@ -108,9 +116,10 @@ struct ItemPagerView: View {
         }
     }
 
-    /// Review, under the line a pass ends on: back to the stream, where what is left waits (§5.7).
+    /// Review, under the line a pass ends on: back to the stream, where what is left waits (§5.7). The pager is the first
+    /// screen of `path`, over the phone's stream and the iPad's detail column alike, which it leaves empty beside the stream.
     private func review() {
-        dismiss()
+        path.removeAll()
     }
 
     /// The navigation bar, the reply sheet and Drop's confirmation around `content`.

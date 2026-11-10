@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 extension XCUIApplication {
@@ -6,6 +7,39 @@ extension XCUIApplication {
     @MainActor
     func row(_ id: String) -> XCUIElement {
         descendants(matching: .any).matching(identifier: "row-\(id)").firstMatch
+    }
+
+    /// Whether the app shows the iPad's columns, where the stream stays beside what it opens, in the detail column, and what
+    /// an iPhone's stack pushes over the stream (§11).
+    @MainActor
+    var showsColumns: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    /// Back from the screen shown on an iPhone's stack, with the first button of its navigation bar; on an iPad, nothing,
+    /// since the stream stays beside the screen it opened, and the screen beside it, in the detail column.
+    @MainActor
+    func backOnTheStack() {
+        guard !showsColumns else { return }
+        navigationBars.buttons.element(boundBy: 0).tap()
+    }
+
+    /// Swipes up, or down, the screen a notice, the health view or a review is on: the whole screen on an iPhone, and on an
+    /// iPad the detail column, at the right of its screen, where a swipe at the screen's centre scrolls the stream.
+    @MainActor
+    func swipeTheDetail(up: Bool) {
+        guard showsColumns else { return up ? swipeUp() : swipeDown() }
+        let low = coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.75))
+        let high = coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
+        let (from, to) = up ? (low, high) : (high, low)
+        from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    /// The navigation bar of the item the pager shows, the one with the Pane button, which spans the item's screen: the
+    /// window on an iPhone, and on an iPad the detail column.
+    @MainActor
+    var itemScreenBar: XCUIElement {
+        navigationBars.containing(.button, identifier: "pane-button").firstMatch
     }
 
     /// The cover that hides the app while its scene is not active (`RootView`).

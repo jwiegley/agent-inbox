@@ -1,7 +1,8 @@
 import XCTest
 
 /// Links (C7.1): each one opens what it names, though the app's route already names it (review 1 of Task 32): an item's link
-/// again after John went back from the item, and the stream's while he is in an item he opened from its row.
+/// again after John went back from the item, or on an iPad went from it to another row, and the stream's while he is in an
+/// item he opened from its row.
 @MainActor
 final class LinkUITests: XCTestCase {
     func testAnItemsLinkOpensItAgainAfterBack() {
@@ -10,7 +11,12 @@ final class LinkUITests: XCTestCase {
         XCUIDevice.shared.system.open(link)
         let item = app.navigationBars["ares-pipeline"]
         XCTAssertTrue(item.waitForExistence(timeout: 10))
-        item.buttons.firstMatch.tap()
+        if app.showsColumns {
+            // The iPad's stream stays beside the item: John goes from it by opening another row.
+            app.row("qna:4a5b6c7d8e9f").tap()
+        } else {
+            item.buttons.firstMatch.tap()
+        }
         XCTAssertTrue(item.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
         XCUIDevice.shared.system.open(link)

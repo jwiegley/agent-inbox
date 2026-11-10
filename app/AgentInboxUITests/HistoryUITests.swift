@@ -43,7 +43,8 @@ final class HistoryUITests: XCTestCase {
     // MARK: Beyond the brief
 
     /// A notice's screen (§8.3): its text scrolls with the header and the context, and only Next is pinned, with no default
-    /// to report, since a notice asks nothing; and having it open marks it read no more than scrolling it does.
+    /// to report, since a notice asks nothing; and having it open marks it read no more than scrolling it does. On an iPad the
+    /// notice stays open beside the stream, its row selected and not picked.
     func testNoticeScreenHoldsItsTextAndOnlyNextIsPinned() {
         app.row("page:0123456789abcdef0123456789abcdef").tap()
         XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 5))
@@ -52,10 +53,10 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Next"].exists)
         XCTAssertFalse(app.staticTexts["No deadline. The session waits."].exists)
         XCTAssertFalse(app.staticTexts["item-question"].exists)
-        app.swipeUp()
+        app.swipeTheDetail(up: true)
         sleep(2)
         XCTAssertFalse(app.staticTexts["Marked read · director"].exists)
-        app.navigationBars.buttons.firstMatch.tap()
+        app.backOnTheStack()
         XCTAssertTrue(app.row("page:0123456789abcdef0123456789abcdef").waitForExistence(timeout: 5))
         // Opening a notice picks nothing, nor does it leave Select on; it takes the notice's unopened dot off its row, as the item
         // screen does, though it marks it no more read: another row still has its dot.
@@ -102,39 +103,51 @@ final class HistoryUITests: XCTestCase {
     /// A tap on a row opens its item once, in or out of Select's reach: Back, once, is the stream, with nothing picked and
     /// Select as it was. The list's selection is bound outside Select, for the iPad's gestures; with it bound, a poll's row, which
     /// cannot be picked, took a tap as two pushes when it was a `NavigationLink` the list could not select, so that Back showed
-    /// the item again.
+    /// the item again. On an iPad, whose stream stays beside the item, the item opens once in the detail column, in place of
+    /// what it showed, and its row is the list's selection, not a pick.
     func testATapOnARowOpensItOnceWithTheSelectionBound() {
         app.row(Self.directorNotice).tap()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Next"].exists)
+        if app.showsColumns {
+            XCTAssertTrue(app.row(Self.directorNotice).isSelected)
+        } else {
+            app.backOnTheStack()
+            XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Next"].exists)
+        }
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
         app.swipeDown()
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["1 of 11"].exists)
+        if app.showsColumns {
+            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == '1 of 11'")).count, 1)
+            XCTAssertFalse(app.buttons["Next"].exists)
+            XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected)
+            XCTAssertFalse(app.buttons["Mark read"].exists)
+        } else {
+            app.backOnTheStack()
+            XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.staticTexts["1 of 11"].exists)
+        }
     }
 
     /// A pointer's click on a row is the list's primary action as a tap is, for a notice's row, which can be picked, and for a
-    /// poll's, which cannot: the item opens once, and Back is the stream with nothing picked. The iPad has the pointer.
+    /// poll's, which cannot: the item opens once, beside the stream, in place of the one before, its row the list's
+    /// selection and nothing picked. The iPad has the pointer.
     func testAClickOnARowOpensItOnce() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         app.row(Self.directorNotice).click()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Next"].exists)
+        XCTAssertTrue(app.row(Self.directorNotice).isSelected)
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
         app.row("qna:2b3b5c56de32").click()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["1 of 11"].exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == '1 of 11'")).count, 1)
+        XCTAssertFalse(app.buttons["Next"].exists)
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected)
+        XCTAssertFalse(app.row(Self.directorNotice).isSelected)
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
     }
@@ -146,7 +159,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.row(Self.clioNotice).waitForExistence(timeout: 5))
         app.row(Self.clioNotice).tap()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
+        app.backOnTheStack()
         XCTAssertTrue(app.buttons["unreachable-rest-clio"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Select"].exists)
     }
@@ -192,14 +205,15 @@ final class HistoryUITests: XCTestCase {
     }
 
     /// A tap on a row that is not in the pick opens it, and the pick goes with the stream's leaving the front: Back is the
-    /// stream with nothing picked.
+    /// stream with nothing picked. On an iPad, whose stream stays, the tap opens the row alone, and the pick goes with it
+    /// (ruling S1, Task 38).
     func testATapWhileAPickStandsOpensTheRowAndTheStreamComesBackWithNoPick() {
         launchWithPicked([Self.directorNotice])
         XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 5))
         app.swipeDown()
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
+        app.backOnTheStack()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
@@ -340,6 +354,8 @@ final class HistoryUITests: XCTestCase {
         let flip = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -35, dy: 0))
         flip.tap()
         XCTAssertTrue(app.staticTexts["Marked read"].waitForNonExistence(timeout: 5))
+        // In the iPad's content column the history opens with its search field folded into the bar, which a pull brings out.
+        for _ in 0..<2 where !app.searchFields.firstMatch.exists { app.swipeDown() }
         app.searchFields.firstMatch.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         // Only the notice John marked read has this word.

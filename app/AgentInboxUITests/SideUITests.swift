@@ -21,14 +21,14 @@ final class SideUITests: XCTestCase {
         app.buttons["freshness"].tap()
         // The health view is the whole snapshot, about five screens on an iPhone, and a list has no cell below its fold: the
         // reconciliation, then "This device" past it, are reached by swiping the view up, and the router copy's Review back
-        // down (the swipe-to-reach rule of Tasks 34 and 35). The iPad shows more of it at once.
+        // down (the swipe-to-reach rule of Tasks 34 and 35). The iPad shows it in its detail column, beside the stream.
         let reconciliation = app.staticTexts["Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1"]
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
-        for _ in 0..<6 where !reconciliation.exists { app.swipeUp() }
+        for _ in 0..<6 where !reconciliation.exists { app.swipeTheDetail(up: true) }
         XCTAssertTrue(reconciliation.waitForExistence(timeout: 5))
-        for _ in 0..<3 where !app.staticTexts["software"].exists { app.swipeUp() }
+        for _ in 0..<3 where !app.staticTexts["software"].exists { app.swipeTheDetail(up: true) }
         XCTAssertTrue(app.staticTexts["software"].exists)
-        for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeDown() }
+        for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeTheDetail(up: false) }
         app.buttons["Review router"].tap()
         XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].waitForExistence(timeout: 5) && app.buttons["Approve"].exists)
     }
@@ -36,7 +36,12 @@ final class SideUITests: XCTestCase {
         app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
         app.staticTexts["director"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap(); app.navigationBars.buttons.element(boundBy: 0).tap()
+        if app.showsColumns {
+            // The iPad shows the conductors in the stream's place, and the sidebar's Inbox brings the stream back.
+            app.staticTexts.matching(identifier: "sidebar-inbox").firstMatch.tap()
+        } else {
+            app.backOnTheStack(); app.backOnTheStack()
+        }
         app.buttons["more-menu"].tap(); app.buttons["Settings"].tap()
         XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 5))
         app.steppers.buttons["Increment"].tap(); XCTAssertTrue(app.staticTexts["Hold 4 s"].exists)
@@ -81,19 +86,20 @@ final class SideUITests: XCTestCase {
     /// The pane opened over an item, then closed, leaves the pager on that item, which takes its answer, and Back then leaves
     /// the pager for the stream: the pager keeps the item open under the pane, and closes the item it shows only once it has
     /// gone (review 1 of Task 36). The time log's records cannot be read from here, and the fixtures' clock stands still;
-    /// `aLookAtThePaneBeforeAnAnswerLeavesOneRecord` holds the calls the pager makes.
+    /// `aLookAtThePaneBeforeAnAnswerLeavesOneRecord` holds the calls the pager makes. On an iPad the pane opens over the item
+    /// in the detail column, and the stream stays beside them.
     func testThePaneOverAnItemGoesBackToItForItsAnswer() {
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         app.buttons["pane-button"].tap()
         XCTAssertTrue(paneText.waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars["Pane"].buttons["BackButton"].tap()
         XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["1 of 11"].exists)
         app.buttons["option-1"].tap()
         XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.backOnTheStack()
         XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 5))
     }
 
@@ -121,7 +127,7 @@ final class SideUITests: XCTestCase {
     func testTheBuildsReviewShowsItsCommitAndItsDiff() {
         app.buttons["freshness"].tap()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
-        for _ in 0..<6 where !app.buttons["Review builds"].exists { app.swipeUp() }
+        for _ in 0..<6 where !app.buttons["Review builds"].exists { app.swipeTheDetail(up: true) }
         app.buttons["Review builds"].tap()
         XCTAssertTrue(app.staticTexts["app: note how to regenerate the project after editing project.yml"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'diff --git a/app/README.md b/app/README.md'")).firstMatch.exists)
@@ -134,7 +140,7 @@ final class SideUITests: XCTestCase {
     func testApproveAsksAboutTheCommitFirst() {
         app.buttons["freshness"].tap()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
-        for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeUp() }
+        for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeTheDetail(up: true) }
         app.buttons["Review router"].tap()
         XCTAssertTrue(app.buttons["Approve"].waitForExistence(timeout: 5))
         app.buttons["Approve"].tap()

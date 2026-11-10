@@ -21,6 +21,12 @@ import UIKit
 /// are not notices cannot be picked while Select is on, as they are not choices there, and are selectable the rest of the
 /// time, since the primary action is performed for a selectable row only.
 ///
+/// On the iPad the stream is the content column, and the item or chat it opens shows beside it, in the detail column (§11).
+/// There is one selection: the row of the item the detail shows (`shown`), which moves with it, as when an answer moves the
+/// detail to the next item, and the notices picked beside it, which are the pick, so that a pick is what is selected besides
+/// the row shown. Outside Select the row shown stays selected whatever its kind, and Select picks only notices, as on the
+/// iPhone, and gives the row shown its selection back when it ends.
+///
 /// The gateway decides every row and every number (C1.1, C2.5): the rows are `StreamModel`'s, with the device's own marks as
 /// `InboxApp.local` holds them. While a finger is down, or the list is scrolled more than 8 pt from its top, the model holds
 /// its arrivals back (§5.7), and nothing moves under the finger: a row whose item leaves then stays where it was for 2 s,
@@ -30,14 +36,18 @@ import UIKit
 struct StreamView: View {
     let app: InboxApp
     @Binding var path: [Destination]
+    /// The item or chat the iPad's detail column shows beside the stream, whose row is the list's selection; `nil` on the
+    /// iPhone, whose stream is alone on its screen, and on the iPad while the detail shows none.
+    let shown: String?
     @Environment(Touches.self) private var touches
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var sheet: StreamSheet?
     /// Whether John is choosing notices (Select, §8.3), which the list draws as a choice beside each row.
     @State private var editMode: EditMode = .inactive
-    /// The ids of the items picked in the list: by a tap on each row while Select is on, and on the iPad by the two-finger pan
-    /// and ⇧- and ⌘-click at any time. Only notices can be picked, and only those in the rows shown (`prunePick`).
+    /// The list's selection: the ids of the items picked, by a tap on each row while Select is on, and on the iPad by the
+    /// two-finger pan and ⇧- and ⌘-click at any time; and on the iPad, the row of the item the detail shows (`shown`). Only
+    /// notices can be picked, and only those in the rows shown (`prunePick`).
     @State private var selection: Set<String> = []
     /// The unreachable hosts' rows John has opened; each is closed at first.
     @State private var expanded: Set<String> = []
@@ -109,6 +119,7 @@ struct StreamView: View {
         }
         .onChange(of: StreamUpdate(app.stream), initial: true) { streamChanged() }
         .onChange(of: selection) { prunePick() }
+        .onChange(of: shown, initial: true) { old, new in selectRowShown(new, inPlaceOf: old) }
         // A pick, and Select, end with the screen.
         .onChange(of: path) { endPicking() }
         .onChange(of: scenePhase) { _, phase in
@@ -217,15 +228,22 @@ struct StreamView: View {
 
     // MARK: Choosing notices to mark read together (§8.3)
 
-    /// Whether notices are being picked: John chose Select, or the iPad's gestures have picked some, and the list is the screen
-    /// shown.
+    /// Whether notices are being picked: John chose Select, or the iPad's gestures have picked some besides the row shown, and
+    /// the list is the screen shown.
     private var picking: Bool {
-        path.isEmpty && (editMode.isEditing || !selection.isEmpty)
+        path.isEmpty && (editMode.isEditing || !selection.subtracting(rowShown).isEmpty)
     }
 
-    /// The items picked, in the order the rows show them (`StreamModel.rows`).
+    /// The row of the item the iPad's detail shows, which the selection holds as the row shown, not as a pick; none on the
+    /// iPhone.
+    private var rowShown: Set<String> {
+        shown.map { [$0] } ?? []
+    }
+
+    /// The notices picked, in the order the rows show them (`StreamModel.rows`): those selected, the row shown among them
+    /// when it is a notice.
     private var picked: [Item] {
-        app.stream.rows.filter { selection.contains($0.id) }
+        app.stream.rows.filter { selection.contains($0.id) && $0.kind == .notice }
     }
 
     #if DEBUG
@@ -242,11 +260,19 @@ struct StreamView: View {
     #endif
 
     /// Lets go of what cannot be in a pick: the list selects whatever a gesture reaches, a poll's row among it, but only
-    /// notices can be marked read together (`NoticeActions.canBatch`).
+    /// notices can be marked read together (`NoticeActions.canBatch`). Outside Select the row shown keeps its selection.
     private func prunePick() {
         let notices = Set(app.stream.rows.filter { $0.kind == .notice }.map(\.id))
-        let kept = selection.intersection(notices)
+        let kept = selection.intersection(editMode.isEditing ? notices : notices.union(rowShown))
         if kept != selection { selection = kept }
+    }
+
+    /// The iPad's detail column shows `new` in place of `old`: its row is selected in place of the last one's, as when an
+    /// answer moves the detail to the next item, and a pick beside it stays. Select's choices are left as they are.
+    private func selectRowShown(_ new: String?, inPlaceOf old: String?) {
+        guard !editMode.isEditing else { return }
+        if let old, old != new { selection.remove(old) }
+        if let new { selection.insert(new) }
     }
 
     /// The list's primary action: a tap or a click on a row opens its item. A pick that took more than one row is not a tap.
@@ -279,8 +305,9 @@ struct StreamView: View {
         }
     }
 
+    /// Ends Select and the pick; on the iPad the row shown is selected again.
     private func endPicking() {
-        selection = []
+        selection = rowShown
         editMode = .inactive
     }
 

@@ -7,22 +7,26 @@ import SwiftUI
 /// (§5.6). While the button shows, the line's own ` · Undo` is left off, since the button is that Undo (`Strip.line`; ruling
 /// on Task 33's strip, Task 35b). A success taps and a warning buzzes as they come (§15); green stays beside a confirmed
 /// receipt alone. Its caller gives it its margins from the screen's edges.
+///
+/// On the iPad a screen of the content column draws none while the detail column's screen draws its own beside it
+/// (`stripShownBeside`), so that the line and its Undo show once, and the Undo is the one the pager takes back to the item.
 struct StripView: View {
     let app: InboxApp
     /// Told the strip's target once its Undo has been asked for, as the item screen's pager is, which goes back to an item
     /// whose write John undid (§6.6).
     var undone: (@MainActor (_ target: String) -> Void)?
+    @Environment(\.stripShownBeside) private var shownBeside
 
     var body: some View {
         ZStack {
-            if let strip = app.flow?.strip {
+            if !shownBeside, let strip = app.flow?.strip {
                 line(strip)
                     .transition(.opacity)
             }
         }
         .animation(Theme.fade, value: app.flow?.strip)
         .sensoryFeedback(trigger: app.flow?.strip) { old, new in
-            guard let new, old?.text != new.text || old?.tone != new.tone else { return nil }
+            guard !shownBeside, let new, old?.text != new.text || old?.tone != new.tone else { return nil }
             switch new.tone {
             case .success: return .success
             case .warning: return .warning
@@ -61,4 +65,10 @@ struct StripView: View {
             undone?(target)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Whether a strip beside this screen shows John's latest write (§6.5, §11): on the iPad, the strip of the screen the
+    /// detail column shows, an item's or a chat's, which leaves the content column's screen without its own.
+    @Entry var stripShownBeside = false
 }

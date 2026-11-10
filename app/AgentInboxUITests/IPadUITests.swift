@@ -1,0 +1,154 @@
+import UIKit
+import XCTest
+
+/// The iPad's three columns (§11): the sidebar, the stream and the detail side by side, the list's selection following the
+/// item the detail shows, the inspector beside them, and a chat's window of its own. The iPhone keeps its stack, and skips
+/// these.
+@MainActor
+final class IPadUITests: XCTestCase {
+    // XCTest's `setUpWithError()` is nonisolated, so the class's `@MainActor` does not reach its override, which sets `app`.
+    // XCTest calls it and each test on the main thread, which `MainActor.assumeIsolated` checks.
+    nonisolated(unsafe) var app: XCUIApplication!
+    override func setUpWithError() throws {
+        app = try MainActor.assumeIsolated {
+            try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            return app
+        }
+    }
+    /// The brief's test, its rows queried by their own elements (ruling on Task 32's row queries, Task 35b): a tap opens the
+    /// row beside the stream, and an answer moves the list's selection to the next item, which the detail shows.
+    func testStreamAndItemSideBySide() {
+        XCTAssertTrue(app.staticTexts["Inbox 11"].waitForExistence(timeout: 10))
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 5) && app.row("qna:2b3b5c56de32").exists)
+        app.buttons["option-1"].tap()
+        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.row("qna:7d0e4b1c9a2f").isSelected)
+    }
+
+    // MARK: Beyond the brief
+
+    /// The sidebar's entry `section`, `inbox`, `read` or `conductors`: its words, which a tap picks it by.
+    private func sidebar(_ section: String) -> XCUIElement {
+        app.staticTexts.matching(identifier: "sidebar-\(section)").firstMatch
+    }
+
+    /// Waits until the question the detail column shows is `question`. A row's words are its own elements too, so the
+    /// question is read from the pinned panel's element, not looked for anywhere on screen, where the stream beside it shows
+    /// the same words.
+    private func detailShows(_ question: String, file: StaticString = #filePath, line: UInt = #line) {
+        let shown = NSPredicate(format: "label == %@", question)
+        let result = XCTWaiter.wait(for: [expectation(for: shown, evaluatedWith: app.staticTexts["item-question"])], timeout: 5)
+        XCTAssertEqual(result, .completed, question, file: file, line: line)
+    }
+
+    /// The detail column shows one item at a time, the one whose row is selected, and the strip shows John's write once,
+    /// in the detail, whose Undo brings the pager back to the item, its row selected again.
+    func testTheSelectionIsTheRowTheDetailShows() {
+        let poll = app.row("qna:2b3b5c56de32"), steward = app.row("stq:ingest-steward:ingest-2")
+        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        poll.tap()
+        detailShows("Write the migration for file (2) only, or both?")
+        XCTAssertTrue(poll.isSelected)
+        steward.tap()
+        detailShows("no backlog, 2 workers idle: seed a backlog or wait?")
+        XCTAssertTrue(steward.isSelected)
+        XCTAssertFalse(poll.isSelected)
+        app.buttons["option-A"].tap()
+        XCTAssertTrue(app.staticTexts["Answered A · ingest-steward"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Undo'")).count, 1)
+        app.buttons["Undo"].tap()
+        detailShows("no backlog, 2 workers idle: seed a backlog or wait?")
+        XCTAssertTrue(steward.waitForExistence(timeout: 5) && steward.isSelected)
+    }
+
+    /// A tap opens the row alone (ruling S1, Task 38): the notices picked beside the row shown go with it, as XCUITest cannot
+    /// pick them by the iPad's own gestures and the Debug build's `-AIPicked` does.
+    func testATapOpensTheRowAndLetsAPickGo() {
+        let notice = "page:0123456789abcdef0123456789abcdef"
+        app.terminate()
+        app.launchArguments = [
+            "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIPicked", notice,
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 10))
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Mark read"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected)
+        XCTAssertFalse(app.row(notice).isSelected)
+        XCTAssertTrue(app.buttons["Select"].exists)
+    }
+
+    /// The sidebar shows the history and the conductors in the content column, beside what the detail shows, and a
+    /// conductor's chat opens in the detail, the conductors staying where they were.
+    func testTheSidebarsEntriesShowBesideTheDetail() {
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        sidebar("read").tap()
+        XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["1 of 11"].exists)
+        sidebar("conductors").tap()
+        XCTAssertTrue(app.staticTexts["director"].waitForExistence(timeout: 5))
+        app.staticTexts["director"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["nix-steward"].exists)
+        sidebar("inbox").tap()
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["composer"].exists)
+    }
+
+    /// The health view opens in the detail column, beside the stream, which stays as it was.
+    func testHealthOpensBesideTheStream() {
+        XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 10))
+        app.buttons["freshness"].tap()
+        XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").exists && app.staticTexts["BLOCKING 7"].exists)
+    }
+
+    /// A right-click on a row opens the menu the long press opens, the swipes' actions (§11).
+    func testARightClickOpensTheRowsMenu() {
+        let poll = app.row("qna:2b3b5c56de32")
+        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        poll.rightClick()
+        XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Open pane"].exists && app.buttons["Copy id"].exists)
+    }
+
+    /// The inspector shows the status line and the pane of the session of the item selected, and follows the selection.
+    func testTheInspectorShowsTheSelectedItemsSession() {
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.buttons["inspector-button"].waitForExistence(timeout: 5))
+        app.buttons["inspector-button"].tap()
+        let status = app.staticTexts["inspector-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "Waiting at a menu for 11 min · Claude · my-sessions")
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["pane-text"].label, "$ make test\nok  42 tests")
+        app.row("chat:48d63b54-1793914207").tap()
+        let chatsStatus = NSPredicate(format: "label == 'Waiting for you for 48 min'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: chatsStatus, evaluatedWith: status)], timeout: 5), .completed)
+        app.buttons["inspector-button"].tap()
+        XCTAssertTrue(status.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["pane-text"].exists)
+    }
+
+    /// A chat's ⋯ opens it in a window of its own beside the stream's, and going on from it there closes that window.
+    func testAChatOpensInAWindowOfItsOwn() {
+        let chat = app.row("chat:48d63b54-1793914207")
+        XCTAssertTrue(chat.waitForExistence(timeout: 10))
+        chat.tap()
+        let composers = app.textFields.matching(identifier: "composer")
+        XCTAssertTrue(composers.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["chat-menu"].tap()
+        app.buttons["Open in New Window"].tap()
+        let two = NSPredicate(format: "count == 2"), one = NSPredicate(format: "count == 1")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: composers)], timeout: 10), .completed)
+        // The new window is the front one, the first of the app's.
+        app.windows.element(boundBy: 0).buttons["done-for-now"].tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: composers)], timeout: 10), .completed)
+    }
+}

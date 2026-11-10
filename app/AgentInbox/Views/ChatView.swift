@@ -15,7 +15,8 @@ import os
 /// a `chat:` id. A confirmation hera asks for shows as a dialog, `Send as a command?` or `Confirm: {effect}.` (C3.4).
 ///
 /// The model is `InboxApp`'s (`chatModel(for:)`), so that text the flow puts back reaches the chat on screen (§9.5). The
-/// screen reports its closing (`chatClosed(_:)`), and the model goes once no hold of its is pending. The chat opens at the
+/// screen reports its closing (`chatClosed(_:)`) once for each time it took the model, and the model goes once no screen that
+/// took it is open and no hold of its is pending: two windows of an iPad can show one chat (§11). The chat opens at the
 /// first agent message John has not seen, else at its end. It then notes that he has seen them, and its row loses its
 /// unopened dot (§5.2, UX-9). A chat the store holds no snapshot of, which hera does not give, shows why, hera's refusal or
 /// the offline line, and is tried again as the screen appears and as the app comes back to the front.
@@ -27,6 +28,9 @@ import os
 /// Next, Done for now, Mark read and Not a question go on (§5.7). From a chat opened over another screen, as the item screen
 /// Chat was tapped on, they go back to it. From the stream they go to the item screen of the first item a pass would come
 /// to, the chat passed over, or back to the stream when none is left. Views call `Lines` members and compose no text (C11.0).
+///
+/// Where the device opens windows, an iPad's, the ⋯ menu offers `Open in New Window`, which shows the chat in a window of its
+/// own, its value the chat's id (§11).
 struct ChatView: View {
     let app: InboxApp
     let chatId: String
@@ -34,11 +38,16 @@ struct ChatView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+    @Environment(\.openWindow) private var openWindow
 
     /// The chat as the screen opened it: its stored snapshot, or hera's copy while the store has none; of a Positron chat, the
     /// withheld form, whose text set only the model holds (C1.6). Its id, session and steward are what the screen reads.
     @State private var chat: Item?
     @State private var model: ChatModel?
+    /// Whether the screen holds the model it took from `InboxApp.chatModel(for:)` since it last appeared, which its
+    /// disappearance gives back with `chatClosed(_:)`.
+    @State private var holdsModel = false
     /// The folded messages John has opened whole.
     @State private var unfolded: Set<String> = []
     /// Counts the screen's openings, after each of which it scrolls to where reading resumes.
@@ -97,6 +106,7 @@ struct ChatView: View {
         }
         .navigationTitle(Text(verbatim: title))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { menu }
         .confirmationDialog(
             Text(verbatim: asked.map(Self.question) ?? ""), isPresented: confirming, titleVisibility: .visible
         ) {
@@ -127,7 +137,26 @@ struct ChatView: View {
         // Task 35b).
         .onChange(of: model?.prompt, initial: true) { _, prompt in asked = prompt }
         .onChange(of: scenePhase) { _, phase in phaseChanged(phase) }
-        .onDisappear { app.chatClosed(chatId) }
+        .onDisappear(perform: disappeared)
+    }
+
+    /// The ⋯ menu, where the device opens windows: `Open in New Window`, the chat in a window of its own (§11).
+    @ToolbarContentBuilder
+    private var menu: some ToolbarContent {
+        if supportsMultipleWindows {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        openWindow(value: chatId)
+                    } label: {
+                        Text(verbatim: Lines.openInNewWindow)
+                    }
+                } label: {
+                    Label { Text(verbatim: Lines.more) } icon: { Image(systemName: "ellipsis") }
+                }
+                .accessibilityIdentifier("chat-menu")
+            }
+        }
     }
 
     // MARK: What the screen draws
@@ -299,7 +328,8 @@ struct ChatView: View {
     ///
     /// The model takes the chat as found. Of a Positron chat, whose copy from hera holds its text, the screen keeps the
     /// withheld form, which pins the same questions: the text stays with the model, which drops it when the app leaves the
-    /// front, as `InboxApp` does every model's (C1.6, §13.13).
+    /// front, as `InboxApp` does every model's (C1.6, §13.13). The screen takes the model once for each time it appears, as
+    /// `InboxApp` counts the screens that show a chat (`holdsModel`).
     private func open() async {
         let found: Item?
         if let stored = app.items(ids: [chatId]).first {
@@ -310,7 +340,8 @@ struct ChatView: View {
             if whole.item == nil { unloaded = whole.line }
             found = whole.item
         }
-        guard let found, !Task.isCancelled, let model = app.chatModel(for: found) else { return }
+        guard let found, !Task.isCancelled, let model = holdsModel ? self.model : app.chatModel(for: found) else { return }
+        holdsModel = true
         unloaded = nil
         chat = found.positron ? found.withheldForm() : found
         self.model = model
@@ -323,6 +354,15 @@ struct ChatView: View {
         } catch {
             Self.log.error("The chat's messages could not be noted as seen: \(String(describing: error))")
         }
+    }
+
+    /// The screen is no longer shown, closed or under a screen opened over it: it gives back the model it took, which goes once
+    /// no screen that took it is open and no hold of its is pending (`InboxApp.chatClosed(_:)`), and takes it again when it
+    /// shows again.
+    private func disappeared() {
+        guard holdsModel else { return }
+        holdsModel = false
+        app.chatClosed(chatId)
     }
 
     /// Scrolls to where reading resumes (§7.2, UX-9): the first agent message John has not seen, at the top, else the end.

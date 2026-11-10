@@ -881,6 +881,21 @@ public enum Lines {
     /// A steward's Digest, the control on its row, whose write the strip shows as `digest(steward:)` (C3.4).
     public static let stewardDigest = "Digest"
 
+    // MARK: The iPad's columns and windows (§11)
+
+    // The words of the iPad's sidebar, inspector and windows, which appendix A does not list since they are no lines. The
+    // sidebar's first entry is `inboxTitle(unread:unreachable:)` without the unreachable hosts, `Inbox 44`, and its Fleet
+    // group holds `conductors`.
+
+    /// The sidebar's entry for the read history (§5.4), which `history` heads.
+    public static let read = "Read"
+    /// The sidebar's group of the sessions and their hosts; slice 1's holds the conductors.
+    public static let fleet = "Fleet"
+    /// The detail column's control that shows and hides the inspector: the selected item's status line and its pane.
+    public static let inspector = "Inspector"
+    /// A chat's ⋯ menu item that opens the chat in a window of its own.
+    public static let openInNewWindow = "Open in New Window"
+
     // MARK: The settings (§5.6, §6.6; appendix A)
 
     /// The settings screen's line once `.automatic` has turned the full swipe off (`Settings.fullSwipeTrippedAt`): `Full swipe

@@ -4,9 +4,11 @@ import SwiftUI
 import UIKit
 import os
 
-/// The app (§3.3): one window over `InboxApp`. It launches the app's model before anything else reaches it, then tells it of
-/// each move to and from the front, each link that opens the app, each change of network path, each touch and each shake.
-/// The window is blurred whenever its scene is not active, so that the app switcher's snapshot shows nothing (§9.4).
+/// The app (§3.3): its windows over one `InboxApp`, the stream's (`RootView`) and, on the iPad, a chat's of its own, which a
+/// chat's ⋯ opens with the chat's id (`ChatWindowView`, §11). It launches the app's model before anything else reaches it,
+/// then tells it of each move to and from the front, each link that opens the app, each change of network path, each touch
+/// and each shake. Every window takes the model's one `Touches`, and is blurred whenever its scene is not active, so that
+/// the app switcher's snapshot shows nothing (§9.4).
 @main
 struct AgentInboxApp: App {
     @State private var running = Running()
@@ -15,24 +17,47 @@ struct AgentInboxApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                // Without the model, a view in the window all the same, so that a link still reaches `Running`.
-                if let app = running.app {
-                    RootView(app: app)
-                        .environment(touches)
-                        .observingTouches(touches) { app.touched() }
-                } else if running.failed {
-                    Text(verbatim: Lines.storeCouldNotOpen)
-                        .multilineTextAlignment(.center)
-                        .padding()
-                } else {
-                    Color.clear
-                }
+            AppWindow(running: running, touches: touches) { app in
+                RootView(app: app)
             }
-            .modifier(BlurredUnlessActive())
-            .onOpenURL { running.open($0) }
         }
         .onChange(of: phase, initial: true) { _, phase in running.phaseChanged(to: phase) }
+        // A chat's window: no link opens one, since the stream's window shows what a link names.
+        WindowGroup(for: String.self) { $chatId in
+            AppWindow(running: running, touches: touches) { app in
+                if let chatId {
+                    ChatWindowView(app: app, chatId: chatId)
+                }
+            }
+        }
+        .handlesExternalEvents(matching: [])
+    }
+}
+
+/// A window over the app's model: what `content` draws of it once it is made, with the window's touches, and meanwhile the
+/// line of a store that cannot open. It is blurred whenever its scene is not active, and hands each link it gets to the model.
+private struct AppWindow<Content: View>: View {
+    let running: Running
+    let touches: Touches
+    @ViewBuilder let content: (InboxApp) -> Content
+
+    var body: some View {
+        Group {
+            // Without the model, a view in the window all the same, so that a link still reaches `Running`.
+            if let app = running.app {
+                content(app)
+                    .environment(touches)
+                    .observingTouches(touches) { app.touched() }
+            } else if running.failed {
+                Text(verbatim: Lines.storeCouldNotOpen)
+                    .multilineTextAlignment(.center)
+                    .padding()
+            } else {
+                Color.clear
+            }
+        }
+        .modifier(BlurredUnlessActive())
+        .onOpenURL { running.open($0) }
     }
 }
 

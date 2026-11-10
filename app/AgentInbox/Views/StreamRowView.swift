@@ -11,6 +11,9 @@ import SwiftUI
 /// finger's tap does: opens the row, or in Select picks it. The row is no `NavigationLink`, so that the list's primary
 /// action is the only way it opens: the list performs it for a tap or a plain click and leaves a pick, which the iPad's own
 /// gestures make in a list whose selection is bound (§8.3), to the selection.
+///
+/// On the iPad the pointer highlights the row it is over, and a right-click opens the long-press menu, the swipes' actions
+/// (§11).
 struct StreamRowView: View {
     /// The item as the row shows it: the stored snapshot, or a Positron item's copy in memory (`PositronMerge.display`).
     let item: Item
@@ -25,6 +28,7 @@ struct StreamRowView: View {
         TimelineView(.everyMinute) { _ in
             let row = RowPresentation.make(item: item, local: local, now: now(), timeZone: timeZone)
             RowContent(row: row)
+                .hoverEffect()
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
@@ -96,6 +100,11 @@ struct DepartingRowView: View {
 /// deadline's in orange beside a clock, and why the row is dimmed. At the accessibility sizes it stacks (§15), as the item
 /// screen does from AX3 (§6.2): the dot, the tag and the age on the first line, then the title, the host, the line and each
 /// mark at the row's whole width, where the columns cut the tag to `YES/…` from AX1 and the title to a letter at AX5.
+///
+/// On the fill of a selected row, as the iPad's selection of the item shown beside the stream is (§11), every word and mark
+/// takes the selection's own colour, which keeps it legible there, in place of the secondary colour, the orange, the red and
+/// the accent, which keep 4.5:1 on the system's backgrounds and not on that fill; the clock and the `!` still mark what
+/// those colours mark.
 private struct RowContent: View {
     let row: RowPresentation
     let line: String?
@@ -103,6 +112,8 @@ private struct RowContent: View {
     /// width it needs.
     @ScaledMetric(relativeTo: .caption) private var kindWidth: CGFloat = 52
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// `.increased` on a selected row's fill.
+    @Environment(\.backgroundProminence) private var prominence
 
     /// Tightened from the list's own, so that a row with a one-line ask is about 56 pt tall (§15).
     static let insets = EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 16)
@@ -137,7 +148,7 @@ private struct RowContent: View {
                         .layoutPriority(1)
                     Text(verbatim: Lines.rowHost(row.host))
                         .font(Theme.meta)
-                        .foregroundStyle(Theme.secondary)
+                        .foregroundStyle(style(Theme.secondary))
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     age
@@ -162,17 +173,22 @@ private struct RowContent: View {
                 .font(Theme.asker)
             Text(verbatim: row.host)
                 .font(Theme.meta)
-                .foregroundStyle(Theme.secondary)
+                .foregroundStyle(style(Theme.secondary))
             ask
             marks(stacked: true)
         }
+    }
+
+    /// `color`, or on a selected row's fill the selection's own colour.
+    private func style(_ color: Color) -> AnyShapeStyle {
+        prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(color)
     }
 
     private var dot: some View {
         Image(systemName: "circle.fill")
             .font(.caption2)
             .imageScale(.small)
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(style(Color.accentColor))
             .opacity(row.unopened ? 1 : 0)
             .accessibilityHidden(true)
     }
@@ -188,7 +204,7 @@ private struct RowContent: View {
             if row.bang {
                 Image(systemName: "exclamationmark")
                     .font(Theme.kind)
-                    .foregroundStyle(Theme.risk)
+                    .foregroundStyle(style(Theme.risk))
                     .accessibilityHidden(true)
             }
         }
@@ -197,7 +213,7 @@ private struct RowContent: View {
     private var age: some View {
         Text(verbatim: row.age)
             .font(Theme.meta)
-            .foregroundStyle(Theme.secondary)
+            .foregroundStyle(style(Theme.secondary))
             .layoutPriority(2)
     }
 
@@ -226,15 +242,15 @@ private struct RowContent: View {
                             Image(systemName: "clock")
                             Text(verbatim: when)
                         }
-                        .foregroundStyle(Theme.deadline)
+                        .foregroundStyle(style(Theme.deadline))
                     } else {
                         Text(verbatim: mark.text)
-                            .foregroundStyle(Theme.secondary)
+                            .foregroundStyle(style(Theme.secondary))
                     }
                 }
                 if let dimmed = row.dimmed {
                     Text(verbatim: dimmed)
-                        .foregroundStyle(Theme.secondary)
+                        .foregroundStyle(style(Theme.secondary))
                 }
             }
             .font(Theme.meta)

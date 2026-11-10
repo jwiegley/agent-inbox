@@ -40,6 +40,9 @@ final class ItemUITests: XCTestCase {
     func testStewardReplyCarriesACondition() {
         app.row("stq:ingest-steward:ingest-2").tap()
         app.buttons["Reply (letter, condition)"].tap()
+        // The condition's field takes the keyboard as the sheet opens, and an iPad's sheet rises above it: the letter is
+        // chosen once the keyboard is up, where the sheet rests.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.buttons["A"].tap(); app.textFields["condition"].tap(); app.textFields["condition"].typeText("only after 18:00")
         app.buttons["Send"].tap()
         XCTAssertTrue(app.staticTexts["Answered A · ingest-steward"].waitForExistence(timeout: 5))

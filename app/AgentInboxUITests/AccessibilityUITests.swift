@@ -17,7 +17,9 @@ final class AccessibilityUITests: XCTestCase {
         app.launch()
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 10))
-        XCTAssertGreaterThan(app.buttons["option-1"].frame.width, app.windows.firstMatch.frame.width * 0.8)
+        // The item's screen: the window on an iPhone, the detail column on an iPad.
+        XCTAssertTrue(app.itemScreenBar.exists)
+        XCTAssertGreaterThan(app.buttons["option-1"].frame.width, app.itemScreenBar.frame.width * 0.8)
     }
     func testRowsSpeakKindRiskAndAsk() {
         app.launch()
@@ -39,7 +41,8 @@ final class AccessibilityUITests: XCTestCase {
         positron.tap()
         XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 10))
         let first = app.buttons["option-1"].frame, second = app.buttons["option-2"].frame
-        let width = app.windows.firstMatch.frame.width
+        XCTAssertTrue(app.itemScreenBar.exists)
+        let width = app.itemScreenBar.frame.width
         XCTAssertGreaterThan(first.width, width * 0.8)
         XCTAssertGreaterThan(second.width, width * 0.8)
         XCTAssertLessThanOrEqual(first.maxY, second.minY)
@@ -53,7 +56,7 @@ final class AccessibilityUITests: XCTestCase {
         XCTAssertEqual(row.value as? String, "unopened")
         row.tap()
         XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.backOnTheStack()
         let opened = expectation(for: NSPredicate(format: "value == ''"), evaluatedWith: row)
         XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 5), .completed)
     }
@@ -69,7 +72,7 @@ final class AccessibilityUITests: XCTestCase {
             app.row(id).tap()
             XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 5))
             assertButtonsAreAtLeast44PointsSquare(on: id)
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.backOnTheStack()
             XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 5))
         }
         let notice = app.row("page:0123456789abcdef0123456789abcdef"), chat = app.row("chat:48d63b54-1793914207")
@@ -77,7 +80,7 @@ final class AccessibilityUITests: XCTestCase {
         notice.tap()
         XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 5))
         assertButtonsAreAtLeast44PointsSquare(on: "the notice")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.backOnTheStack()
         XCTAssertTrue(chat.waitForExistence(timeout: 5))
         chat.tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
@@ -160,13 +163,13 @@ final class AccessibilityUITests: XCTestCase {
         measured.append(reading("option B, bordered", app.buttons["option-B"], file: file, line: line))
         measured.append(reading("Reply, on the panel's glass", app.buttons["Reply (letter, condition)"], file: file, line: line))
         measured.append(reading("Chat, on the panel's glass", app.buttons["Chat"], file: file, line: line))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.backOnTheStack()
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 5), file: file, line: line)
         for _ in 0..<3 where !chat.exists { app.swipeUp() }
         chat.tap()
         measured.append(reading("Done for now, bordered", app.buttons["done-for-now"], file: file, line: line))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.backOnTheStack()
         app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
         measured.append(reading("Digest, bordered in a list", app.buttons["Digest"], file: file, line: line))
         app.buttons["Digest"].tap()
