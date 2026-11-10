@@ -530,3 +530,66 @@ def test_a_version_3_store_opens_as_version_4_with_the_new_columns_and_its_rows(
                 ("h1", "held", None, None)]
             assert [tuple(row) for row in db.execute("SELECT send_id, state, hold_id, device_id FROM "
                                                      "conductor_sends")] == [("s1", "sending", None, None)]
+
+
+# Task 36: what prune keeps besides the items, the audit and the nonces (the coordinator's rulings on Tasks 29 and 34,
+# carried to Task 36): 30 days of settled holds, of the conductor route's sends, of the Not a question reports, and of
+# the chat messages whose chat the store still holds.
+
+def hold_row(db, hold_id, state, created_at):
+    db.execute("INSERT INTO holds (hold_id, device_id, op, target, targets, state, due_at, answer_id, reason, "
+               "created_at, note, prior_state) VALUES (?, ?, 'read', 'qna:2b3b5c56de32', NULL, ?, ?, NULL, NULL, ?, "
+               "NULL, NULL)",
+               (hold_id, DEVICE, state, created_at + 3, created_at))
+
+
+def send_row(db, send_id, state, sent_at, hold_id):
+    db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, baseline, "
+               "sent_at, state, reply_message_id, hold_id, device_id) VALUES (?, '48d63b54-1793914207', ?, NULL, NULL, "
+               "'message', 'John''s words', NULL, ?, ?, NULL, ?, ?)", (send_id, CHAT, sent_at, state, hold_id, DEVICE))
+
+
+def test_prune_drops_settled_holds_thirty_days_old_and_keeps_pending_ones(store):
+    for hold_id, state, at in (("h1", "held", T0), ("h2", "applied", T0), ("h3", "cancelled", T0 + 2 * DAY),
+                               ("h4", "dropped", T0)):
+        hold_row(store, hold_id, state, at)
+    prune(store, T0 + 31 * DAY)
+    assert [row[0] for row in store.execute("SELECT hold_id FROM holds ORDER BY hold_id")] == ["h1", "h3"]
+
+
+def test_prune_drops_the_conductor_routes_settled_sends_thirty_days_old(store):
+    hold_row(store, "old", "applied", T0)
+    hold_row(store, "young", "applied", T0 + 2 * DAY)
+    for send_id, state, sent_at, hold_id in (
+            ("replied", "replied", T0, "old"),          # sent 31 days ago
+            ("refused", "refused", None, "old"),         # never sent: its hold tells its age
+            ("refused-young", "refused", None, "young"),
+            ("held-young", "held", T0 + 2 * DAY, "old"),  # sent 29 days ago, though its hold is older
+            ("sent", "sent", T0, "old"),                  # in flight, whatever its age
+            ("sending", "sending", None, "old"),
+            ("ageless", "uncertain", None, None)):        # nothing tells its age
+        send_row(store, send_id, state, sent_at, hold_id)
+    prune(store, T0 + 31 * DAY)
+    assert [row[0] for row in store.execute("SELECT send_id FROM conductor_sends ORDER BY send_id")] == [
+        "ageless", "held-young", "refused-young", "sending", "sent"]
+    assert [row[0] for row in store.execute("SELECT hold_id FROM holds")] == ["young"]
+
+
+def test_prune_drops_the_messages_of_a_chat_the_store_no_longer_holds(store):
+    chat = put_item(store, {**blank_item(CHAT, "chat", "discussion"), "since": "2026-11-07T22:08:10.000Z",
+                            "stream": "rest"}, T0, KEY)
+    other = "chat:9a8b7c6d-1793914207"
+    put_message(store, said("agent", None, "kept"), T0, "turn:1", False)
+    put_message(store, {**said("agent", None, "orphan"), "chat_id": other}, T0, "reply:send:s1", False)
+    prune(store, T0)
+    assert [row[0] for row in store.execute("SELECT chat_id FROM messages")] == [CHAT]
+    put_item(store, {**chat, "state": "answered", "stream": None}, T0, KEY)
+    prune(store, T0 + 31 * DAY)                                          # the chat goes, and its messages with it
+    assert get_item(store, CHAT) is None and store.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+
+
+def test_prune_drops_the_not_a_question_reports_thirty_days_old(store):
+    for item_id, at in (("page:" + "a" * 32, T0), ("page:" + "b" * 32, T0 + 2 * DAY)):
+        store.execute("INSERT INTO noise VALUES (?, NULL, 'local/x', ?, ?)", (item_id, DEVICE, at))
+    prune(store, T0 + 31 * DAY)
+    assert [row[0] for row in store.execute("SELECT item_id FROM noise")] == ["page:" + "b" * 32]

@@ -27,7 +27,7 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
 # engine's listener looks up for each item it closes: the two indexes that version 3 adds (the coordinator's ruling on
-# Task 29), so that neither look reads a table that keeps every hold placed. Version 3's items also carry
+# Task 29), so that neither look reads the whole table, 30 days of holds (`prune`). Version 3's items also carry
 # `native.kind`, a page's kind as the scanner paged it (the coordinator's ruling on Task 26), which `_migrate_from_2`
 # gives the items of a version 2 store. Version 4 gives each hold its `note`, what the write itself carries that no
 # other column holds, the reason of a Mark read or the decision of a D-n undo, and its `prior_state`, the state and
@@ -505,13 +505,24 @@ def compacted_through(db: sqlite3.Connection) -> int:
 
 def prune(db: sqlite3.Connection, now: float) -> int:
     """Delete what has outlived its keeping, and return the number of items deleted. An item goes 30 days after it
-    left the stream, unless it is in flight (design §12.9). Audit records go after a year, the oldest first, once
-    the last of them is kept as C2.4's `audit.base` in `meta.audit_base_seq` and `meta.audit_base_hash`. Nonces
-    go 600 s after they were seen."""
+    left the stream, unless it is in flight (design §12.9), and with it the chat messages of a chat the store no
+    longer holds. What else holds John's words or a session's goes after 30 days as well, as item content does (the
+    coordinator's rulings on Tasks 29 and 34): a hold no longer pending, by when it was placed; a send of the conductor
+    route no longer in flight, its prompt John's text, by when it was sent, or, sent never, by when its hold was
+    placed, a send that neither tells being kept; and a Not a question report. Audit records go after a year, the
+    oldest first, once the last of them is kept as C2.4's `audit.base` in `meta.audit_base_seq` and
+    `meta.audit_base_hash`. Nonces go 600 s after they were seen."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
                              (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES))).rowcount
+        db.execute("DELETE FROM messages WHERE chat_id NOT IN (SELECT id FROM items)")
+        # The sends first, while the holds that tell the age of a send never sent are still there.
+        db.execute("DELETE FROM conductor_sends WHERE state NOT IN ('sending', 'sent') AND COALESCE(sent_at, "
+                   "(SELECT created_at FROM holds WHERE holds.hold_id = conductor_sends.hold_id)) < ?",
+                   (now - CLOSED_ITEMS_KEPT_S,))
+        db.execute("DELETE FROM holds WHERE state != 'held' AND created_at < ?", (now - CLOSED_ITEMS_KEPT_S,))
+        db.execute("DELETE FROM noise WHERE at < ?", (now - CLOSED_ITEMS_KEPT_S,))
         # Only a run from the first record goes, so the chain still links from its base to the head where a clock
         # ran behind and a record younger than a year precedes an older one.
         (young,) = db.execute("SELECT MIN(seq) FROM audit WHERE at >= ?", (ts(now - AUDIT_KEPT_S),)).fetchone()
