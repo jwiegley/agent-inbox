@@ -350,3 +350,10 @@ def test_the_wrapper_imports_no_module_from_the_callers_directory(tmp_path):
                           text=True, timeout=60)
     assert (done.returncode, done.stderr) == (0, "") and plain(done.stdout).startswith("usage: agent-inbox")
     assert "-P -m agent_inbox" in (GATEWAY / "bin" / "agent-inbox").read_text()
+
+# M62 of the whole-branch review (the coordinator's ruling): a warning fails a test by the project's own settings, not
+# only under the -W error that the reviews pass by hand, so the README's plain `pytest` holds the suite to the same rule.
+def test_the_projects_pytest_settings_make_a_warning_an_error():
+    import tomllib
+    settings = tomllib.loads((GATEWAY / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
+    assert settings["filterwarnings"] == ["error"]
