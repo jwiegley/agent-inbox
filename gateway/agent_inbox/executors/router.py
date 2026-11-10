@@ -266,7 +266,7 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str) -> _Ou
         return _Outcome(receipt, reason, state, counted=reason in _COUNTED)
     if status == "refused":
         if reason in _FOLLOWED:
-            row = await _read(ctx, item["native"]["router_id"])
+            row = await read_router_row(ctx, item["native"]["router_id"])
             held = row is not None and row.reply not in (None, message)
             winner = (row_winner(row.reply, row.choice, ctx.clock.now()) if held
                       else row_winner(reply.winner, None, ctx.clock.now()))
@@ -276,7 +276,7 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str) -> _Ou
         return _NOT_SENT
     if status == "submitting":
         return _ROW_SETTLES
-    row = await _read(ctx, item["native"]["router_id"])
+    row = await read_router_row(ctx, item["native"]["router_id"])
     if row is None:  # the row cannot be read: whether a key was pressed is unknown, and it is never sent again
         return _Outcome("uncertain", None, "uncertain")
     return _from_row(ctx, row, message, ctx.clock.now(), None if reply.timed_out else reply.called_at, waited=False)
@@ -326,7 +326,7 @@ async def _await_pending(ctx: Context, qid: str) -> RouterRow | None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + PUBLISHING_WAIT_S
     while True:
-        row = await _read(ctx, qid)
+        row = await read_router_row(ctx, qid)
         if row is not None and row.status != "publishing":
             return row
         left = deadline - loop.time()
@@ -335,7 +335,7 @@ async def _await_pending(ctx: Context, qid: str) -> RouterRow | None:
         await asyncio.sleep(min(PUBLISHING_POLL_S, left))
 
 
-async def _read(ctx: Context, qid: str) -> RouterRow | None:
+async def read_router_row(ctx: Context, qid: str) -> RouterRow | None:
     """The router's row `qid`, read off the event loop, since a read waits out a lock; None for a store that cannot be
     read, and for a row it does not hold."""
     reader = ctx.read_row or functools.partial(read_row, data_dir(ctx.cfg) / routercopy.STORES["router"])

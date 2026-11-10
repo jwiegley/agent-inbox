@@ -924,7 +924,7 @@ def test_an_answer_the_last_look_refused_as_changed_leaves_by_rule_4_as_gone(tmp
 # `applied`, with the decision, by John's line for its letter, whatever the item's state, crediting the app; and a
 # default stamped after the send raises the not-applied notice from `uncertain` as the settle raises it from `sending`.
 
-from agent_inbox.withdrawal import _steward_outcome
+from agent_inbox.withdrawal import steward_outcome
 
 def uncertain_by_its_clock(tmp_path):
     """The answer typed at SENT_AT and settled `uncertain` by one STATUS tick after its send, its item back in its
@@ -940,7 +940,7 @@ def test_johns_line_for_the_letter_typed_settles_an_uncertain_answer_applied_cre
     steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T225700Z nix-4 A pin | by: {label} | post: - | mail: -\n")
     item = get_item(ctx.db, STQ)
     files = StewardReader(ctx.cfg.conductor_dir).scan()["nix-steward"]
-    assert _steward_outcome(item, files, SENT_AT + 960)[:3] == ("answered", "answered", {
+    assert steward_outcome(item, files, SENT_AT + 960)[:3] == ("answered", "answered", {
         "by": "app", "device_id": DEVICE, "via": None, "choice": "A", "at": "2026-11-07T22:57:00.000Z",
         "answer_id": ANSWER_ID})
     item = tick(ctx, engine, SENT_AT + 960)

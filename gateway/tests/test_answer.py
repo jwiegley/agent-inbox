@@ -287,7 +287,8 @@ def test_each_answer_and_each_refusal_is_recorded_with_the_requests_signature(tm
     got = records(ctx)
     assert [(r["verdict"], r.get("code"), r.get("replayed"), r["answer_id"], r["target"], r["path"]) for r in got] == [
         ("refused", "item_changed", None, ANSWER_ID, ITEM, "screen"),
-        ("accepted", None, None, ANSWER_ID, ITEM, "screen"),
+        # the first accepted says it is no replay (amended for the coordinator's ruling on Tasks 30c and 31, in 35c)
+        ("accepted", None, False, ANSWER_ID, ITEM, "screen"),
         ("accepted", None, True, ANSWER_ID, ITEM, "screen"),
         ("refused", "idempotency_mismatch", None, ANSWER_ID, ITEM, "keyboard"),
         ("refused", "malformed", None, None, ITEM, None),
@@ -641,3 +642,113 @@ def test_a_condition_too_long_is_refused_naming_its_limit_of_300(tmp_path):
     status, error = run(go())
     assert (status, error["code"], error["reason"], error["args"]) == (
         422, "text_too_long", "Too long: at most 300 characters.", {"n": 300})
+
+# The coordinator's rulings on Tasks 30c, 31 and 32 (applied in Task 35c): the answer's applier re-checks a paused target
+# when its hold falls due; the first accepted answer's record says it is no replay; and a condition that U+2028 or
+# U+2029 splits is on more than one line.
+
+def test_an_answer_whose_target_is_paused_when_its_hold_falls_due_is_sent_nothing_with_the_paused_line(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            for _ in range(3):  # the router refuses three other answers to the session meanwhile (§13.9)
+                ctx.switches.note_refusal("0a1b2c3d-1794000000", NOW)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    line = "Answers to ares-pipeline paused after a refusal: check the pane"
+    not_sent = {"state": "dropped", "code": "not_sent", "text": line, "at": ts(NOW)}
+    item = stored(ctx)
+    assert routed(ctx) == [] and (item["state"], item["stream"], item["answer"]["receipt"]) == (
+        "open", "blocking", not_sent)
+    assert json.loads(answers(ctx)[0]["receipt"]) == not_sent
+    assert ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "dropped"
+
+def test_the_first_accepted_answers_record_says_it_is_no_replay(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            assert (await post(c, d)).status == 202
+    run(go())
+    assert [(record["verdict"], record["replayed"]) for record in records(ctx)] == [
+        ("accepted", False), ("accepted", True)]
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\n"])
+def test_a_condition_on_more_than_one_line_is_malformed_whatever_splits_it(tmp_path, separator):
+    ctx, d, _ = setup(tmp_path)
+    digest = steward_question(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", condition=f"only if CI{separator}passes",
+                              display_digest=digest)
+            return await refusal(r)
+    assert run(go()) == (400, "malformed")
+    assert answers(ctx) == []
+
+# The tests the coordinator's rulings on Tasks 30c and 31 ask for (in 35c): an undo and a restart replayed through the
+# call, an applier that fails once its item is `sending`, a risky answer spending its token, and a 409 on an item
+# being sent.
+
+@pytest.mark.parametrize("end,receipt", [
+    ("undo", {"state": "cancelled", "code": None, "text": None}),
+    ("restart", {"state": "dropped", "code": "restart", "text": "Not sent: gateway restarted"})])
+def test_an_answer_undone_or_dropped_at_a_restart_replays_through_the_call_with_that_receipt(tmp_path, end, receipt):
+    ctx, d, _ = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            placed = await (await post(c, d)).json()
+            if end == "undo":
+                r = await signed(c, "DELETE", f"/v1/holds/{placed['hold_id']}", keyid=d + ".sig", scalar=1,
+                                 created=NOW)
+                assert r.status == 200
+            else:
+                assert ctx.holds.drop_pending_at_start(NOW + 1) == 1
+            r = await post(c, d)
+            return r.status, await r.json()
+    status, replay = run(go())
+    assert (status, replay["replayed"]) == (202, True)
+    assert {key: replay["receipt"][key] for key in ("state", "code", "text")} == receipt
+    assert routed(ctx) == []
+
+def test_an_answer_whose_executor_fails_once_it_is_sending_is_uncertain(tmp_path, monkeypatch):
+    ctx, d, _ = setup(tmp_path)
+    async def failing(c, item, answer):
+        assert get_item(c.db, item["id"])["state"] == "sending"
+        raise ConnectionError("lost")
+    monkeypatch.setitem(writes._EXECUTORS, "qna", failing)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    item = stored(ctx)
+    assert (item["state"], item["stream"], item["answer"]["receipt"]["state"]) == ("uncertain", "blocking", "uncertain")
+    assert json.loads(answers(ctx)[0]["receipt"])["state"] == "uncertain"
+    assert [record["code"] for record in records(ctx, "hold-uncertain")] == ["connectionerror"]
+
+def test_a_risky_answer_spends_a_risky_token(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    risky = {"level": "risky", "rule": "vocab:delete", "context_word": None}
+    digests = [card(ctx, n, risk=risky) for n in (1, 2, 3)]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            statuses = []
+            for n, digest in enumerate(digests, 1):
+                r = await post_to(c, d, f"qna:{n:012x}", answer_id=f"{n:08x}-0000-4000-8000-000000000000",
+                                  display_digest=digest)
+                statuses.append(r.status if r.status == 202 else await refusal(r))
+            return statuses
+    assert run(go()) == [202, 202, (429, "device_rate")]  # 2 risky answers a minute (§13.9)
+
+def test_an_item_being_sent_refuses_a_second_answer_naming_the_first(tmp_path):
+    ctx, d, ipad = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            rewrite(ctx, state="sending")  # as its applier leaves it while R1 is called
+            r = await post(c, ipad, scalar=4, answer_id="1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", choice="2")
+            return r.status, await r.json()
+    status, got = run(go())
+    assert (status, got["error"]["code"], got["winner"]["by"], got["winner"]["device_id"]) == (
+        409, "already_answered", "app", d)

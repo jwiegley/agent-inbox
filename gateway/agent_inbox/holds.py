@@ -44,6 +44,7 @@ hold in the same transaction. A write that appends an event wakes the event stre
 """
 import asyncio
 import contextlib
+import copy
 import json
 import sqlite3
 from typing import TYPE_CHECKING
@@ -53,7 +54,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.ids import new_uuid
-from agent_inbox.lifecycle import close, reopen
+from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
@@ -368,19 +369,27 @@ class Holds:
 
     def _release(self, row: sqlite3.Row, receipt: dict, now: float, *, restart: bool = False) -> None:
         """After a cancel or a drop, in the caller's transaction: each item that the hold in `row` names back in its run
-        of the stream while the hold holds it, still `held` (`_holds`), after a restart with the reason
-        `not_sent_restart`, which `reopen` leaves to its caller (the ruling S2130-11), and with its `marks.returned` as
-        the hold found it, since a write that took no effect puts back the item it held, one that came back once after
-        Mark read included, which comes back no more (the coordinator's ruling on Task 24; the review of Task 32); the
-        hold's answer given `receipt`, on its item and on its row of `answers`; and the op's `on_drop` hook told of the
-        hold as it now is, with the `answer_id` it was placed under (`appliers.on_drop`)."""
+        of the stream while the hold holds it, still `held` (`_holds`), in the state and with the reason it had when the
+        write took it, as the hold records them (`prior_state`), so that a Mark read of an uncertain, a not applied or a
+        refused item gives it back as it was, never `open` (the coordinator's ruling on Task 32, in 35c); an item that
+        was open, or that the hold records nothing of, back `open`, after a restart with the reason `not_sent_restart`,
+        which `reopen` leaves to its caller (the ruling S2130-11); each with its `marks.returned` as the hold found it,
+        since a write that took no effect puts back the item it held, one that came back once after Mark read
+        included, which comes back no more (the coordinator's ruling on Task 24; the review of Task 32); the hold's
+        answer given `receipt`, on its item and on its row of `answers`; and the op's `on_drop` hook told of the hold as
+        it now is, with the `answer_id` it was placed under (`appliers.on_drop`)."""
         db = self.ctx.db
+        prior = {} if row["prior_state"] is None else json.loads(row["prior_state"])
         for item in items_by_ids(db, [row["target"], *(_targets(row) or ())]):
             out = item
             if item["state"] == "held" and self._holds(row, item):
-                out = reopen(item, returned=item["marks"]["returned"])
-                if restart:
-                    out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz)
+                had = prior.get(item["id"])
+                if had is not None and had["state"] != "open":
+                    out = _as_it_was(item, had)
+                else:
+                    out = reopen(item, returned=item["marks"]["returned"])
+                    if restart:
+                        out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz)
             out = with_receipt(out, row["device_id"], row["answer_id"], receipt)
             if out is not item:
                 put_item(db, out, now, self.ctx.tag_key)
@@ -468,6 +477,15 @@ def _as_given(row: sqlite3.Row) -> dict:
     placed under, its `note` and its items' `prior_state` (`Holds.place`)."""
     return {**_hold_json(row), "answer_id": row["answer_id"], "note": row["note"],
             "prior_state": None if row["prior_state"] is None else json.loads(row["prior_state"])}
+
+
+def _as_it_was(item: dict, had: dict) -> dict:
+    """`item`, held by a write that took no effect, as a copy in the state and with the reason it `had` when the write
+    took it (`prior_state`), in its run of the stream again, its answer and its marks as they are."""
+    out = copy.deepcopy(item)
+    out.update(state=had["state"], reason=had["reason"])
+    out["stream"] = stream_of(out)
+    return out
 
 
 def _targets(row: sqlite3.Row) -> list[str] | None:

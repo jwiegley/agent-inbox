@@ -273,7 +273,7 @@ class Withdrawal:
     # Rule 4 (§4.8, §12.4 B; C1.5, C8.5, C11.2).
 
     def _steward_evidence(self, snap: Snapshot) -> list[dict]:
-        """Each open steward question that its steward's files close (`_steward_outcome`); a question already put back
+        """Each open steward question that its steward's files close (`steward_outcome`); a question already put back
         in its run as `not_applied` is the settle's to show (Task 35). A steward the snapshot lacks says nothing (the
         ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused, on the item and on the
         answer's row of `answers` (`_close`): `closed`, `Already decided: D-<n>`, by John's line for another letter,
@@ -289,7 +289,7 @@ class Withdrawal:
             if files is None or item["state"] == "not_applied":
                 continue
             try:
-                outcome = _steward_outcome(item, files, snap.now)
+                outcome = steward_outcome(item, files, snap.now)
                 if outcome is None:
                     continue
                 state, code, winner, variant, args, (refused, refusal) = outcome
@@ -481,7 +481,7 @@ class Withdrawal:
             files = snap.stewards.get(item["native"]["steward"])
             if files is None:
                 return None
-            if _steward_outcome(item, files, snap.now) is not None:
+            if steward_outcome(item, files, snap.now) is not None:
                 return False
             return None if files.ledger is None else True
         if kind == "page":
@@ -676,7 +676,7 @@ def _decision_winner(line: Decision) -> dict:
 
 def question_evidence(item: dict, files: StewardFiles, now: float) -> tuple[str, Decision | None] | None:
     """What a steward's `files` say of its question `item` at `now`, the first of these in the one order that rule 4
-    (`_steward_outcome`), the steward executor's last look and its settles read them in (the coordinator's ruling on
+    (`steward_outcome`), the steward executor's last look and its settles read them in (the coordinator's ruling on
     Task 35, in 35c): `("asked_again", None)`, its q-id used again by a new topic (`asked_again`); `("decided", line)`,
     the newest DECISIONS.md line that names the q-id (`decision_line`); `("closed", None)`, its topic closed, its
     ledger read or not; `("gone", None)`, a ledger that was read and lacks its row; or None for none of these, a
@@ -696,7 +696,7 @@ def question_evidence(item: dict, files: StewardFiles, now: float) -> tuple[str,
 
 
 def _credited(answer: dict, line: Decision, now: float) -> tuple[str, str, dict, int, dict, tuple[str, dict]]:
-    """Rule 4's outcome, as `_steward_outcome` gives it, of the app's own answer `answer`, typed, that John's `line`
+    """Rule 4's outcome, as `steward_outcome` gives it, of the app's own answer `answer`, typed, that John's `line`
     for its letter records: the item `answered`, credited to the answer itself, its winner the app's, by its device
     and its answer id, at the line's stamp; its reason the letter and the seconds from the tap to `now`, or for a
     notification's answer the iPhone or the Watch, as rule 1 credits a recorded answer (`_answered`); and the line's
@@ -712,7 +712,7 @@ def _credited(answer: dict, line: Decision, now: float) -> tuple[str, str, dict,
     return "answered", "answered", winner, variant, args, ("closed", {"decision": f"D-{line.n}"})
 
 
-def _steward_outcome(item: dict, files: StewardFiles, now: float
+def steward_outcome(item: dict, files: StewardFiles, now: float
                      ) -> tuple[str, str, dict | None, int, dict, tuple[str, dict]] | None:
     """What a steward's files make of its open question at `now`: (state, C1.5 code, winner, variant, the reason's
     arguments, and the C11.2 code and arguments of the receipt that refuses the question's answer if it is still
