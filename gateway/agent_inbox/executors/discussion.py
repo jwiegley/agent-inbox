@@ -29,7 +29,10 @@ message refused `Not sent` with nothing submitted; and once it returns, with R2'
 ruling on Task 40c).
 
 The gateway's startup settles a message left `sending` from its turn's row in the same way (`settle_cut_off`), by the
-newest call that the audit records for it (`audit.last_call`), save that it never assumes the stopped gateway's
+newest call that the audit records for it (`audit.last_call`), and so does the engine's tick for each one that no
+executor of this process holds (`settle_left`), so that a message whose submit told nothing on a store that could not
+be read waits for no later start (the coordinator's ruling on M21, M28 and M43 of the whole-branch review); save that
+the settle never assumes the stopped gateway's
 launcher dead, as the router executor's settle at startup never does for a call in flight (the coordinator's ruling on
 Task 38, in 40c): outside launchd, at a terminal, a child may outlive the gateway, and only under launchd does the
 process group die with the job, since the plist leaves `AbandonProcessGroup` false. So a message that no `calling`
@@ -97,6 +100,12 @@ class _Outcome:
 _SAVED = _Outcome("saved", _SAVED_LINE, None)
 _REFUSED = _Outcome("refused", NOT_SENT_LINE, "not_sent")
 
+# The messages of John's that an executor of this process carries to R2 (`submit_turn`), by device and message id, from
+# its start to its end, however it ends: the engine's settle of the messages left `sending` passes each over
+# (`settle_left`). None outlives the process, so that after a restart every message still `sending` is settled from
+# its records.
+_SUBMITTING: set[tuple[str, str]] = set()
+
 
 def app_event(device_id: str, message_id: str) -> str:
     """The event of John's turn from the app's device `device_id` (C8.4): `app:<device>:<message_id>`."""
@@ -147,14 +156,20 @@ async def submit_turn(ctx: Context, chat: dict, message: dict) -> dict:
     none. R2 is called once at most. A store that cannot be read then says neither: nothing is written, the message
     stays `sending` and its hold applied, and its delivery as its applier left it is returned (the coordinator's ruling
     on Task 33, in 35c). A message that the engine settled meanwhile keeps what it was given, and that delivery is
-    returned."""
+    returned. While it runs, the message is this process's (`_SUBMITTING`), which the engine's settle of the messages
+    left `sending` passes over (`settle_left`)."""
     event = app_event(message["device_id"], message["message_id"])
     payload = submit_payload(message["binding"], message["text"], event)
-    async with ctx.locks.lock(chat["chat"]["session_id"]):
-        outcome = await _carry(ctx, chat, message, payload)
-        if outcome is None:
-            return message["delivery"]
-        return _write(ctx, chat["id"], message, outcome, ctx.clock.now())
+    carried = (message["device_id"], message["message_id"])
+    _SUBMITTING.add(carried)
+    try:
+        async with ctx.locks.lock(chat["chat"]["session_id"]):
+            outcome = await _carry(ctx, chat, message, payload)
+            if outcome is None:
+                return message["delivery"]
+            return _write(ctx, chat["id"], message, outcome, ctx.clock.now())
+    finally:  # however it ends: a message that it left `sending` is the engine's to settle
+        _SUBMITTING.discard(carried)
 
 
 async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Outcome | None:
@@ -235,6 +250,43 @@ async def settle_cut_off(ctx: Context, chat_id: str, message: dict) -> dict | No
     return _write(ctx, chat_id, message, outcome, now, cut_off=True)
 
 
+async def settle_left(ctx: Context) -> int:
+    """Each message of John's that the discussion route carries, still `sending`, that no executor of this process
+    holds (`_SUBMITTING`), settled as the start settles one (`settle_cut_off`): at once when no `calling` record names
+    it, R2 never called for it, and else once R2's bound, CUT_OFF_BOUND_S, has passed since that record, so that a
+    message whose submit told nothing on a store that could not be read, or that a start left `sending`, waits for no
+    later start (the coordinator's ruling on M21, M28 and M43 of the whole-branch review). The engine's tick runs it;
+    how many it settled. One that cannot be settled is logged as `discussion.settle_failed`, and keeps no other from its
+    settle."""
+    settled = 0
+    for chat_id, message in _left_sending(ctx.db):
+        if (message["device_id"], message["message_id"]) in _SUBMITTING:
+            continue
+        try:
+            call = last_call(ctx.db, "discussion-call", message["device_id"], message_id=message["message_id"])
+            if call is not None and ctx.clock.now() - call.began_at < CUT_OFF_BOUND_S:
+                continue
+            settled += await settle_cut_off(ctx, chat_id, message) is not None
+        except Exception as error:  # one message that cannot be settled is not the others'
+            log_event("discussion.settle_failed", chat=chat_id, message=message["message_id"],
+                      error=type(error).__name__.lower())
+    return settled
+
+
+def _left_sending(db: sqlite3.Connection) -> list[tuple[str, dict]]:
+    """Each message of John's still `sending` that the discussion route carries, as its row of `answers` names the
+    route, in the order of their last change: its chat and the message. A row that is no JSON names nothing, and is
+    passed over."""
+    rows = db.execute(
+        "SELECT m.chat_id, m.data FROM messages AS m JOIN answers AS a ON a.op = 'message' "
+        "AND a.answer_id = m.message_id "
+        "AND a.device_id = CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.device_id') END "
+        "WHERE CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.delivery.state') END = 'sending' "
+        "AND CASE WHEN json_valid(a.payload) THEN json_extract(a.payload, '$.route') END = 'discussion' "
+        "ORDER BY m.seq").fetchall()
+    return [(row["chat_id"], json.loads(row["data"])) for row in rows]
+
+
 def _record_cut_off(ctx: Context, chat_id: str, message: dict, now: float) -> None:
     """In the caller's transaction: the outcome record of the submit of John's `message` that was cut off before it
     was heard, status `error`, reason `cut_off`, while the newest `calling` record of the message has no outcome after
@@ -287,7 +339,7 @@ def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: fl
     """The delivery of `outcome` written, in one transaction, and returned: on the message's row of `answers`, and on
     the message while it is still as its applier left it, its `seq` unchanged, announced withheld for a Positron chat,
     and for a chat no longer stored, which the gateway can no longer tell (C1.6), and the chat's `parked` as the turn's
-    end leaves it (`repark`); with `cut_off`, at the startup's settle, the record of the submit that the stop cut off
+    end leaves it (`repark`); with `cut_off`, at a settle of a message left `sending`, the record of the submit cut off
     (`_record_cut_off`). A message that changed meanwhile, which only the engine's reading of the turn's row does,
     keeps what it was given, and that delivery is returned: R2 saved that turn, so its hold took effect."""
     given = delivery(outcome.state, outcome.line, saved_at=ts(now) if outcome.state == "saved" else None)

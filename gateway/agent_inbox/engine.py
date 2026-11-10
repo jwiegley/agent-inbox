@@ -27,6 +27,9 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   and before withdrawal, so that a closed topic's rule 4 finds an answer that its own evidence settled already; and
   first, one whose executor was cut off, from its steward's lines and then its send's row
   (`executors.steward.settle_cut_off`, §4.7). A settle's notice is raised once its write has landed.
+- A message of John's that the discussion route carries, left `sending` with no executor of this process at work on
+  it, is settled from its turn's row once R2's bound has passed since its call began, and at once when no call began
+  (`executors.discussion.settle_left`), so that none waits for the next start.
 - The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
   tick's snapshot, so that the reconciliation finds the items that the tick registered.
 Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
@@ -55,6 +58,7 @@ from dataclasses import dataclass
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import conductor_name_of, match_replies
+from agent_inbox.executors.discussion import settle_left
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import close, reopen, stream_of
@@ -213,9 +217,10 @@ class Engine(Withdrawal):
         """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
-        (`_settle_steward_answers`); then the rules of withdrawal and the timers, in their order
-        (`Withdrawal._withdraw`); and last the gateway's health checks (`_check_health`). Every write of the tick, a
-        matched reply's, a settle's and a notice's included, moves the head, so `tick` wakes the streams for it."""
+        (`_settle_steward_answers`); then John's discussion messages left `sending` (`_settle_messages`); then the
+        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); and last the gateway's health
+        checks (`_check_health`). Every write of the tick, a matched reply's, a settle's and a notice's included, moves
+        the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
@@ -232,6 +237,7 @@ class Engine(Withdrawal):
             self._first_start(snap)
         await self._match_replies(snap.now)
         await self._settle_steward_answers(snap.now)
+        await self._settle_messages()
         await self._withdraw(snap)
         await self._check_health(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
@@ -295,6 +301,16 @@ class Engine(Withdrawal):
             await match_replies(self.ctx, now)
         except Exception as error:
             log_event("engine.replies_failed", error=type(error).__name__.lower())
+
+    async def _settle_messages(self) -> None:
+        """John's messages that the discussion route carries, left `sending` with no executor of this process at work
+        on them, settled from their turns' rows once R2's bound has passed since their calls began
+        (`executors.discussion.settle_left`, which keeps one message's failure to that message); a failure of the
+        whole is logged as `engine.messages_failed`, and the tick goes on to its withdrawal."""
+        try:
+            await settle_left(self.ctx)
+        except Exception as error:
+            log_event("engine.messages_failed", error=type(error).__name__.lower())
 
     def _named_rows(self) -> list[str]:
         """The router rows that open `qna:` items name, read whatever their age: each item's own and its current step's

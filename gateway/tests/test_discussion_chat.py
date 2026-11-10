@@ -1081,3 +1081,69 @@ def test_a_submit_whose_calling_record_cannot_be_written_is_not_made_and_reads_n
     logged = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
     assert [(e["chat"], e["message"], e["error"]) for e in logged if e["event"] == "discussion.calling_unrecorded"] == [
         (CHAT, MID, "operationalerror")]
+
+
+# M21, M28 and M43 of the whole-branch review (the coordinator's ruling): a message whose submit told nothing while the
+# discussion store could not be read is no longer left `sending` until the next start. The engine's tick settles each
+# discussion message `sending` that no executor of this process holds, once R2's bound has passed since its call's
+# `calling` record, as the start settles one; a message that its executor still carries is left to it.
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_submit_that_told_nothing_on_a_busy_store_is_settled_by_the_engines_tick_once_the_store_reads(tmp_path,
+                                                                                                      saved):
+    ctx, d = setup(tmp_path)
+    ctx.run = fake_runner({"discussion-submit": {}}, ctx.calls)  # no object of C8.4's shape: it told nothing
+    store, looked = {"busy": True}, []
+    def find(event):
+        looked.append(event)
+        if store["busy"]:
+            raise RouterUnavailable("locked")
+        return turn(d) if saved else None
+    ctx.find_turn = find
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert (delivery(ctx)["state"], len(looked)) == ("sending", 1)  # the executor's own look, at a busy store
+    engine = Engine(ctx, FakeSources(now=float(NOW), router_rows=[], stewards={}, discussions=([], [])))
+    ctx.clock.advance(10)
+    run(engine.tick())
+    assert (delivery(ctx)["state"], len(looked)) == ("sending", 1)  # within R2's bound: no look
+    ctx.clock.advance(discussion_module.CUT_OFF_BOUND_S)
+    run(engine.tick())
+    assert (delivery(ctx)["state"], len(looked)) == ("sending", 2)  # the store still busy: it says neither
+    store["busy"] = False
+    run(engine.tick())
+    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == (("saved", "Saved") if saved else ("refused", "Not sent"))
+    assert json.loads(answers_row(ctx, d)["receipt"])["state"] == ("saved" if saved else "refused")
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
+                                                                                    ("error", "malformed")]
+    assert len(launcher_calls(ctx)) == 1 and ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "applied"
+    run(engine.tick())
+    assert len(looked) == 3  # settled: never looked for again
+
+def test_the_engines_tick_leaves_a_message_its_executor_still_carries_and_settles_one_no_call_began(tmp_path):
+    ctx, d = setup(tmp_path)
+    looked = []
+    ctx.find_turn = lambda event: looked.append(event)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await message(c, d, "Keep it greppable.", mid=OTHER_MID)
+        stored = {m["message_id"]: m for m in johns(ctx)}
+        sending = put_message(ctx.db, {**stored[MID], "delivery": {**stored[MID]["delivery"], "state": "sending"}},
+                              float(NOW), f"turn:app:{d}:{MID}", False)
+        put_message(ctx.db, {**stored[OTHER_MID], "delivery": {**stored[OTHER_MID]["delivery"], "state": "sending"}},
+                    float(NOW), f"turn:app:{d}:{OTHER_MID}", False)  # its applier was cut off: no executor, no call
+        engine = Engine(ctx, FakeSources(now=float(NOW), router_rows=[], stewards={}, discussions=([], [])))
+        async with ctx.locks.lock(SID):  # another write holds the session: MID's executor waits for its lock
+            carried = asyncio.ensure_future(submit_turn(ctx, get_item(ctx.db, CHAT), sending))
+            await asyncio.sleep(0.01)
+            ctx.clock.advance(3600)
+            await engine.tick()
+            states = {m["message_id"]: m["delivery"]["state"] for m in johns(ctx)}
+            assert states == {MID: "sending", OTHER_MID: "refused"}  # the one carried left to its executor
+        return await carried
+    got = run(go())
+    assert (got["state"], len(launcher_calls(ctx)), looked) == ("saved", 1, [])

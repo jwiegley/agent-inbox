@@ -35,7 +35,8 @@ the items and messages that it took out of `sending`, and the devices and rekeys
 `serve` holds the state directory's lock while it serves, so that a second serve of it starts nothing (`serve_lock`),
 and then serves one app, so one set of reads with one read budget for each device, on hera's two addresses
 (`api.app.start_listeners`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches
-the conductor route's replies and settles the steward answers, the one scheduler of each (ruling F-10); the catalog's
+the conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
+scheduler of each (ruling F-10); the catalog's
 three cadences; the holds; the refresh results and the pending devices every minute; and compaction and pruning every
 hour. It stops on SIGTERM, or SIGINT at a terminal: it stops listening first, ending the event streams at once
 (`end_streams_at_shutdown`), and gives a request still at work `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled;
@@ -77,7 +78,7 @@ from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import STORES, CopyGuard, current
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import compact, get_item, open_store, prune, put_message, txn, written_at
+from agent_inbox.store import compact, get_item, open_store, prune, put_message, txn
 from agent_inbox.tlsid import TlsPaths, ensure_tls, leaf_pin, server_context
 from agent_inbox.vocab import RECEIPTS
 
@@ -293,9 +294,10 @@ async def _settle_messages(ctx: Context, now: float) -> None:
     record: a discussion's from its turn's row in the discussion store (`executors.discussion.settle_cut_off`, C8.4),
     and a conductor's that no send of the conductor route names, which agent-deck was therefore never called for, as
     the route settles a send cut off before its baseline (`executors.conductor.settle_cut_off_message`); the conductor
-    route's settle gave each message that a send carried its delivery already. A discussion's message younger than
-    R2's bound, whose turn the stopped gateway's R2 may insert yet, stays `sending` until the bound passes
-    (`settle_young_messages`). One that cannot be settled is logged, and keeps no other from its settle."""
+    route's settle gave each message that a send carried its delivery already. A discussion's message whose call began
+    less than R2's bound ago, whose turn the stopped gateway's R2 may insert yet, stays `sending` until the engine's
+    tick settles it once the bound has passed (`executors.discussion.settle_left`). One that cannot be settled is
+    logged, and keeps no other from its settle."""
     for chat_id, message, route in _sending_messages(ctx):
         try:
             if route == "discussion":
@@ -304,24 +306,6 @@ async def _settle_messages(ctx: Context, now: float) -> None:
                 conductor.settle_cut_off_message(ctx, chat_id, message, now)
             else:
                 log_event("startup.message_unrouted", chat=chat_id, message=message["message_id"])
-        except Exception as error:
-            log_event("startup.settle_failed", chat=chat_id, message=message["message_id"],
-                      error=type(error).__name__.lower())
-
-
-async def settle_young_messages(ctx: Context, started: float) -> None:
-    """The discussion messages of John's that the start at `started` left `sending`, those that went `sending` at or
-    before it (`store.written_at`), so that a message an executor of this serving carries is left to it, settled again
-    once R2's bound has passed since then (`executors.discussion.settle_cut_off`, CUT_OFF_BOUND_S; the coordinator's
-    ruling on Task 38, in 40c): `saved` when the discussion store holds the turn, which the engine's read of the store
-    may have settled first, and else Not sent. One that cannot be settled is logged, and keeps no other from its
-    settle."""
-    for chat_id, message, route in _sending_messages(ctx):
-        entered = written_at(ctx.db, message)
-        if route != "discussion" or (entered is not None and entered > started):
-            continue
-        try:
-            await discussion.settle_cut_off(ctx, chat_id, message)
         except Exception as error:
             log_event("startup.settle_failed", chat=chat_id, message=message["message_id"],
                       error=type(error).__name__.lower())
@@ -438,13 +422,12 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
     try:
         app = build_app(ctx)
         end_streams_at_shutdown(app, ctx)
-        started = ctx.clock.now()
         report = await startup(ctx)
         if stop.is_set():
             return
         runner = await start_listeners(app, ctx.cfg, ssl_ctx)
         log_event("server.started", **report)
-        loops = {name: asyncio.create_task(work) for name, work in _loops(ctx, stop, started).items()}
+        loops = {name: asyncio.create_task(work) for name, work in _loops(ctx, stop).items()}
         try:
             await _until_stop(stop, loops)
         finally:
@@ -459,12 +442,13 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
             loop.remove_signal_handler(signum)
 
 
-def _loops(ctx: Context, stop: asyncio.Event, started: float) -> dict[str, Coroutine]:
-    """The loops, by name, each running until `stop` is set: the engine's tick every 5 s; the catalog's three
-    cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s (§10.7); the holds,
-    each applied at its due time; every minute the refresh script's results (C9.3) and the pending devices and rekeys
-    past their 10 minutes (C6.3); every hour the log's compaction (C2.5) and the store's pruning (§12.9); and, once,
-    R2's bound after the start at `started`, the discussion messages that it left `sending` (`_young_messages`)."""
+def _loops(ctx: Context, stop: asyncio.Event) -> dict[str, Coroutine]:
+    """The loops, by name, each running until `stop` is set: the engine's tick every 5 s, which settles the discussion
+    messages that a start left `sending` once R2's bound has passed (`executors.discussion.settle_left`); the
+    catalog's three cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s
+    (§10.7); the holds, each applied at its due time; every minute the refresh script's results (C9.3) and the pending
+    devices and rekeys past their 10 minutes (C6.3); and every hour the log's compaction (C2.5) and the store's pruning
+    (§12.9)."""
     def results(now: float) -> None:
         read_results(ctx.db, ctx.cfg, ctx.health_checks.notices, now)
 
@@ -479,23 +463,7 @@ def _loops(ctx: Context, stop: asyncio.Event, started: float) -> dict[str, Corou
 
     return {"engine": ctx.engine.run(stop), "catalog": ctx.catalog.run(stop), "holds": ctx.holds.run(stop),
             "minute": _every(stop, RESULTS_S, ctx.clock, {"read_results": results, "expire_pending": expire}),
-            "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned}),
-            "young_messages": _young_messages(ctx, stop, started)}
-
-
-async def _young_messages(ctx: Context, stop: asyncio.Event, started: float) -> None:
-    """The discussion messages that the start at `started` left `sending`, R2's bound not passed then, settled once it
-    has, CUT_OFF_BOUND_S after the serving began (`settle_young_messages`), the deferred settle of the coordinator's
-    ruling on Task 38, in 40c; then the stop waited for, as every loop does. A settle that fails is logged as
-    `server.work_failed`, and a stop before the bound settles nothing, which the next start settles."""
-    with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(stop.wait(), discussion.CUT_OFF_BOUND_S)
-    if not stop.is_set():
-        try:
-            await settle_young_messages(ctx, started)
-        except Exception as error:
-            log_event("server.work_failed", work="young_messages", error=type(error).__name__.lower())
-    await stop.wait()
+            "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned})}
 
 
 async def _every(stop: asyncio.Event, period: float, clock: Clock, works: dict[str, Callable[[float], None]]) -> None:
