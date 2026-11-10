@@ -138,10 +138,12 @@ Discord goes on as before. R1 and R2 change Discord's own paths too, so they rol
 
 At each start, before any hold is applied and before anything is served, it settles what the last stop left in flight, each thing from its owner's record and never by a new call (the design's §4.7, UX-16):
 
-- every hold still pending is dropped, `Not sent: gateway restarted`, and its item comes back to the stream;
+- every hold still pending is dropped, `Not sent: gateway restarted`, and its item comes back to the stream; a chat message still in its hold, whose hold is no longer pending, was never sent, and is `Not sent: gateway restarted` too, its text back in the composer;
 - a card that was being sent is settled from its router row: recorded, awaiting confirmation or unconfirmed as the row says, and `uncertain` while the row is still open or cannot be read, since the stopped gateway's launcher may still have pressed a key, or press one yet; a `submitting` row is `uncertain` 90 s after the card was sent;
-- a steward answer from DECISIONS.md and then its send's row, and a chat message from its discussion turn or its send's row;
-- an item left `held` with no hold pending is `uncertain`.
+- a steward answer from DECISIONS.md and then its send's row, and a chat message from its discussion turn or its send's row; a discussion message whose turn is not in the store is `Not sent` only once R2's bound, 35 s, has passed since it was sent, since at a terminal the stopped gateway's R2 may outlive it and save the turn yet, and the gateway settles the younger ones itself once the bound has passed;
+- an item left `held` is `uncertain`, through its hold when that was applied, and alone when no hold is left to name it.
+
+Each cut-off call of R1 or R2 is recorded once, and only when its own record is missing. One gateway serves a state directory at a time: `serve` holds `serve.lock` there while it serves, and a second `serve` of the same directory says so in one line on stderr and exits 1.
 
 It then drops the devices and rekeys still pending 10 minutes after their request, compacts the event log, prunes the store, verifies the audit chain, and checks the router copy. A break in the chain is logged as `audit.broken` with its seq, and the gateway serves all the same; `agent-inbox audit verify` says where it is.
 

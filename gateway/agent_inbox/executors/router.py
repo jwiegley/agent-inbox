@@ -22,10 +22,13 @@ call is recorded in the audit as `router-call`, with the question id, the status
 text. Only R1's own refusals count toward pausing the session's answers (§13.9), never the gateway's reading of a row.
 
 A call that a stop cut off before it was heard leaves its card `sending`, and the gateway's startup settles it from the
-row as a call that told nothing, never by a new call (`settle_cut_off`, §4.7, UX-16): the stopped gateway's launcher
-may outlive it, so that a row still open leaves the answer uncertain (the coordinator's ruling on Task 30), and the
-call's record, written once with what the row settles, is `router-call` with the status `error` and the reason
-`cut_off`, as `_reply` names a call that gave no reply.
+row as a call that told nothing, never by a new call (`settle_cut_off`, §4.7, UX-16), and never assumes the stopped
+gateway's launcher dead, as the discussion executor's settle at startup never does (the coordinator's rulings on Task
+30 and on Task 38, in 40c): outside launchd, at a terminal, a child may outlive the gateway, and only under launchd
+does the process group die with the job, since the plist leaves `AbandonProcessGroup` false. So a row still open leaves
+the answer uncertain, and the call's record, written once with what the row settles, and only while the call has none
+(`audit.cut_off_recorded`), is `router-call` with the status `error` and the reason `cut_off`, as `_reply` names a call
+that gave no reply.
 
 The receipt's text is C11.2's line (`vocab.RECEIPTS`), save a `claimed` or `not_pending` one's, which is C11.1's line
 for the winner (`vocab.already_answered_line`) as the row names it, with the option it keyed, or as R1 named it when the

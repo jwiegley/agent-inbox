@@ -17,15 +17,20 @@ the copy approved, its directory the launcher's `--code` (S2130-05), its files i
 R2 answers with C8.4's object on its stdout: `saved` and `duplicate` are `saved`, and `refused` is `refused`, `Not
 sent`, the message keeping its text for the composer. A call that tells nothing, an exit other than 0, a stdout that is
 not C8.4's object for this message's event, or the 25 s timeout, is never made again: the turn's event is looked up
-read-only in the discussion store (`find_turn`), which is safe since a submit inserts and never types and its launcher
-has exited, or been killed and reaped, by then (C8.4). A row is `saved`, none is `refused`. A store that cannot be read
-then says neither, and its cause is logged: the message stays `sending`, as its applier left it, and its hold applied,
-since R2 may have saved the turn, so that no `Not sent` is told of a turn that may have been sent (the coordinator's
-ruling on Task 33, in 35c, which takes back the drop of the ruling on Task 14); a row that R2 did insert takes the
-message over at the engine's next read of the store, and the gateway's startup settles a message left `sending` from its
-turn's row in the same way (`settle_cut_off`). Every call is recorded in the audit as `discussion-call`, with the
-discussion, the status and the reason, never text; a call that a stop cut off before it was heard, once, at the startup
-that settles it, with the status `error` and the reason `cut_off`, as `_reply` names a call that gave no reply.
+read-only in the discussion store (`find_turn`), which is safe since a submit inserts and never types and the
+executor's own launcher has exited, or been killed and reaped, by then (C8.4). A row is `saved`, none is `refused`. A
+store that cannot be read then says neither, and its cause is logged: the message stays `sending`, as its applier left
+it, and its hold applied, since R2 may have saved the turn, so that no `Not sent` is told of a turn that may have been
+sent (the coordinator's ruling on Task 33, in 35c, which takes back the drop of the ruling on Task 14); a row that R2
+did insert takes the message over at the engine's next read of the store. The gateway's startup settles a message left
+`sending` from its turn's row in the same way (`settle_cut_off`), save that it never assumes the stopped gateway's
+launcher dead, as the router executor's settle at startup never does (the coordinator's ruling on Task 38, in 40c):
+outside launchd, at a terminal, a child may outlive the gateway, and only under launchd does the process group die with
+the job, since the plist leaves `AbandonProcessGroup` false. So a turn not found at startup is `Not sent` only once R2's
+bound has passed since the message went `sending` (CUT_OFF_BOUND_S), a younger message waiting it out. Every call is
+recorded in the audit as `discussion-call`, with the discussion, the status and the reason, never text; a call that a
+stop cut off before it was heard, once, at the startup that settles it, with the status `error` and the reason
+`cut_off`, as `_reply` names a call that gave no reply.
 
 The delivery written goes on the message only while the message is still as its applier left it, by its `seq`: one
 that the engine settled meanwhile from the turn's own row keeps what the engine gave it, and its hold, which took
@@ -50,10 +55,15 @@ from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import new_receipt, record_receipt
-from agent_inbox.store import get_item, put_item, put_message, txn
+from agent_inbox.store import get_item, put_item, put_message, txn, written_at
 from agent_inbox.vocab import DELIVERY, RECEIPTS, REFUSALS, GatewayError
 
 R2_TIMEOUT_S = 25.0  # C8.4: R2's timeout; a submit inserts its row and types nothing
+CUT_OFF_GRACE_S = 10.0  # past R2_TIMEOUT_S, ample for an orphaned R2's insert, which waits 3 s on a lock, to land
+# R2's bound: a message that went `sending` this long ago has no submit still at work, its launcher killed at its
+# timeout or, orphaned, done by then, so that a turn the discussion store does not hold then it never will
+# (`settle_cut_off`; the coordinator's ruling on Task 38, in 40c).
+CUT_OFF_BOUND_S = R2_TIMEOUT_S + CUT_OFF_GRACE_S
 
 _STATUSES = ("saved", "duplicate", "refused")  # R2's (C8.4)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,39}")  # a reason as R2 names one: a code, never text
@@ -171,21 +181,34 @@ def _record_call(ctx: Context, chat_id: str, message: dict, status: str, reason:
 async def settle_cut_off(ctx: Context, chat_id: str, message: dict) -> dict | None:
     """John's `message` in the chat `chat_id`, left `sending` when the gateway stopped, its submit's outcome never
     heard, settled at the gateway's startup from its turn's row as a submit that told nothing is (`_by_row`), never by a
-    new call (§4.7, UX-16): the message's new delivery, `saved` when the discussion store holds the turn and `refused`,
-    `Not sent`, when it holds none, which a row that R2 inserts after all takes over at the engine's next read of the
-    store, as its source key is the turn's. It is written with the submit's `discussion-call` record, its status
-    `error` and its reason `cut_off`, in one transaction (`_write`). None while the store cannot be read: the message
-    stays `sending`, and only the record is written. The record is made only while the submit has none, so that a
-    submit heard to fail takes no second, and a later start that finds the message `sending` still makes none
-    (`audit.cut_off_recorded`)."""
+    new call (§4.7, UX-16): the message's new delivery, `saved` when the discussion store holds the turn, and `refused`,
+    `Not sent`, when it holds none once R2's bound, CUT_OFF_BOUND_S, has passed since the message went `sending`, the
+    time of its latest event, which its seq names (`store.written_at`), at the clock's time once the store is read. A
+    younger one stays `sending`, since the stopped gateway's R2 may outlive it and insert the turn yet (the
+    coordinator's ruling on Task 38, in 40c): a row that R2 inserts meantime takes it over at the engine's next read of
+    the store, as its source key is the turn's, and the serving settles the rest once the bound has passed
+    (`server.settle_young_messages`). It is written with the submit's `discussion-call` record, its status `error` and
+    its reason `cut_off`, in one transaction (`_write`). None while the store cannot be read or the message is younger
+    than the bound: the message stays `sending`, and only the record is written. The record is made only while the
+    submit has none, so that a submit heard to fail takes no second, and a later settle that finds the message
+    `sending` still makes none (`audit.cut_off_recorded`)."""
     event = app_event(message["device_id"], message["message_id"])
     outcome = await _by_row(ctx, chat_id, message["message_id"], event)
     now = ctx.clock.now()
+    if outcome is _REFUSED and not _past_bound(ctx.db, message, now):
+        outcome = None  # R2 may insert the turn yet: the message waits out its bound
     if outcome is None:
         with txn(ctx.db):
             _record_cut_off(ctx, chat_id, message, now)
         return None
     return _write(ctx, chat_id, message, outcome, now, cut_off=True)
+
+
+def _past_bound(db: sqlite3.Connection, message: dict, now: float) -> bool:
+    """Whether R2's bound, CUT_OFF_BOUND_S, has passed at `now` since `message` went `sending`: the time of its latest
+    event, which its seq names (`store.written_at`); a message whose event the log no longer holds has waited longer."""
+    entered = written_at(db, message)
+    return entered is None or now - entered >= CUT_OFF_BOUND_S
 
 
 def _record_cut_off(ctx: Context, chat_id: str, message: dict, now: float) -> None:

@@ -275,6 +275,9 @@ def test_messages_left_sending_are_settled_from_their_routes_records(tmp_path):
     turns = {app_event(DEVICE, saved): Turn(app_event(DEVICE, saved), "9a8b7c6d5e4f3a2b1c0d9e8f", "Append speed most.",
                                             "received", T0, None, None, None, None, None, None)}
     ctx.find_turn = turns.get  # R2 saved one turn of the two; the other it never inserted
+    # Amended for the coordinator's ruling on Task 38 (in 40c): the start comes once R2's bound has passed since the
+    # messages went `sending`, so that a turn not inserted by then never will be.
+    ctx.clock.advance(discussion.CUT_OFF_BOUND_S)
     assert run(startup(ctx))["sends_settled"] == 4
     states = {m["message_id"]: (m["delivery"]["state"], m["delivery"]["line"])
               for m in get_messages(ctx.db, CHAT, None, 10)[0]}
@@ -666,6 +669,7 @@ def test_the_plist_has_task_38s_values_and_nothing_else():
 
 import fcntl, functools
 from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.executors import discussion
 from agent_inbox.store import txn
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
 from agent_inbox.routercopy import COPY_KEY
@@ -779,7 +783,8 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
         with pytest.raises(RuntimeError):
             await serving
     run(go())
-    assert wound == [dict.fromkeys(("engine", "catalog", "holds", "minute", "hour"), False)]  # each ended by the stop
+    assert wound == [dict.fromkeys(("engine", "catalog", "holds", "minute", "hour", "young_messages"),
+                                   False)]  # each ended by the stop
 
 
 def test_before_the_first_approval_a_transcript_read_is_held_and_runs_no_launcher(tmp_path):
@@ -805,3 +810,50 @@ def test_a_start_makes_its_state_directory_and_its_tls_identity_once(tmp_path, m
     monkeypatch.setattr(server, "serve_context", serving)
     run(server.serve(cfg))
     assert made == ["ensure_state_dir", "tls_identity", "served"]
+
+
+# Task 40c, the discussion settle's bound (the coordinator's ruling on Task 38, option B): outside launchd a stopped
+# gateway's R2 may outlive it, so a message whose turn is absent at the start is Not sent only once R2's bound has
+# passed since it went `sending`; a younger one stays `sending` until then, and a turn R2 inserts meantime saves it.
+
+def deliveries(ctx):
+    return {m["message_id"]: (m["delivery"]["state"], m["delivery"]["line"]) for m in get_messages(ctx.db, CHAT, None, 10)[0]}
+
+
+def test_a_discussion_message_younger_than_r2s_bound_stays_sending_until_the_bound_passes(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
+    young, late = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
+    johns_sending(ctx, young, "discussion"); johns_sending(ctx, late, "discussion")  # both went `sending` at T0
+    turns = {}
+    ctx.find_turn = turns.get  # neither turn in the discussion store yet
+    ctx.clock.advance(5)
+    started = ctx.clock.now()
+    run(startup(ctx))
+    assert deliveries(ctx) == {young: ("sending", SENDING_LINE), late: ("sending", SENDING_LINE)}  # 5 s old
+    event = app_event(DEVICE, late)
+    turns[event] = Turn(event, DISC, "Append speed most.", "received", T0 + 6, None, None, None, None, None, None)
+    ctx.clock.advance(discussion.CUT_OFF_BOUND_S - 5)  # the bound passes
+    run(server.settle_young_messages(ctx, started))
+    assert deliveries(ctx) == {young: ("refused", "Not sent"), late: ("saved", "Saved")}
+    assert sorted((r["message_id"], r["status"], r["reason"]) for r in records(ctx, "discussion-call")) == sorted(
+        [(young, "error", "cut_off"), (late, "error", "cut_off")])  # one record of each submit cut off
+
+
+def test_the_serving_settles_the_starts_young_messages_once_r2s_bound_has_passed(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    chat(ctx)
+    young = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    johns_sending(ctx, young, "discussion")
+    ctx.find_turn = {}.get
+    monkeypatch.setattr(discussion, "CUT_OFF_BOUND_S", 0.2)  # in the loop's own seconds, and the clock's
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners)
+        assert deliveries(ctx)[young][0] == "sending"  # the start left it, 0 s old
+        ctx.clock.advance(60)
+        await until(lambda: deliveries(ctx)[young][0] != "sending")
+        os.kill(os.getpid(), signal.SIGTERM)
+        await serving
+    run(go())
+    assert deliveries(ctx)[young] == ("refused", "Not sent")
