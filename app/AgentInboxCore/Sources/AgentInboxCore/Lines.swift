@@ -789,6 +789,9 @@ public enum Lines {
     /// Shares the time log's records (§6.12, `TimingLog.export()`).
     public static let exportTimeLog = "Export time log"
 
+    // The health view's values that the device composes around the snapshot's words, from `hostHealth` to `rosterDevice`
+    // below, are lines appendix A does not list yet.
+
     /// A host the scanner watches (C10.1 `hosts[]`): `reachable · 0 open · 0 blocking`, or `unreachable since 13:02 · 2 open · 1
     /// blocking`. `since` is the `{time}` of C11.0, from `hm`, of the host's `since`, or `nil` when the snapshot gives none,
     /// which leaves `since …` out.
@@ -884,7 +887,7 @@ public enum Lines {
         "Full swipe turned off: \(n) of \(m) corrected"
     }
 
-    /// The hold's stepper, from 0 to 5 s (§6.6): `Hold 3 s`.
+    /// The hold's stepper, from 0 to 5 s (§6.6): `Hold 3 s` (a line appendix A does not list yet).
     public static func hold(seconds: Int) -> String {
         "Hold \(seconds) s"
     }
