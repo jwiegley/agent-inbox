@@ -89,3 +89,27 @@ struct MarkdownView: View {
         }
     }
 }
+
+/// A text from the gateway by its format (C2.2; C0.4: text is bytes): only `markdown` is read as Markdown, through
+/// `MarkdownView`; any other shows as sent, `pane` in SF Mono, and `plain` or a format this build does not know in body type.
+/// The item screen's context and an agent's chat message show this way.
+struct FormattedText: View {
+    let text: String
+    let format: ContextFormat?
+
+    var body: some View {
+        switch format {
+        case .some(.markdown):
+            MarkdownView(text)
+        default:
+            Text(verbatim: text)
+                .font(Self.font(for: format))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// The type a text of `format` shows in as sent: SF Mono for `pane`, body type for any other.
+    static func font(for format: ContextFormat?) -> Font {
+        format == .pane ? Theme.mono : .body
+    }
+}

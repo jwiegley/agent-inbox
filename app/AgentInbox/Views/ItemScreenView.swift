@@ -106,9 +106,9 @@ struct ItemScreenView: View {
 }
 
 /// What scrolls (§6.2): the header line; the status line, unless the item's source has none; the context mark, when the
-/// item's action word was found only in its context (§4.6); the context, through `MarkdownView` only for `markdown`, in SF
-/// Mono for `pane`, and as body text for `plain` or a format this build does not know (C0.4, C1.1, C2.2); and the Options
-/// block.
+/// item's action word was found only in its context (§4.6); the context by its `context_format` (`FormattedText`: through
+/// `MarkdownView` only for `markdown`, in SF Mono for `pane`, and as body text for `plain` or a format this build does not
+/// know; C0.4, C1.1, C2.2); and the Options block.
 private struct ItemText: View {
     let screen: ItemScreen
 
@@ -129,7 +129,7 @@ private struct ItemText: View {
                 }
             }
             if let context = screen.context {
-                ContextView(context: context, format: screen.contextFormat)
+                FormattedText(text: context, format: screen.contextFormat)
             }
             if !screen.optionsBlock.isEmpty {
                 OptionsBlock(options: screen.optionsBlock)
@@ -137,28 +137,6 @@ private struct ItemText: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-    }
-}
-
-/// The context by its format: only `markdown` is read as Markdown; `pane` text shows as sent in SF Mono, and `plain` or a
-/// format this build does not know shows as sent in body type (C0.4: text is bytes).
-private struct ContextView: View {
-    let context: String
-    let format: ContextFormat?
-
-    var body: some View {
-        switch format {
-        case .some(.markdown):
-            MarkdownView(context)
-        case .some(.pane):
-            Text(verbatim: context)
-                .font(Theme.mono)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        default:
-            Text(verbatim: context)
-                .font(.body)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 }
 

@@ -4,10 +4,10 @@ import SwiftUI
 /// One entry of a chat (§7.2, §7.5 to §7.7; C2.2, C11.4), a plain block with no bubble's tail and no avatar.
 ///
 /// - The agent's message runs full width under the session's name and the time it was made, with `after other input` under
-///   them when it follows other input in the session (§7.5). Its text shows by its `format`, as sent (C0.4): through
-///   `MarkdownView` only for `markdown`, in `Theme.mono` for `pane`, and in body type for `plain` or a format this build does
-///   not know. The question it ends with on a line of its own, its `ask`, shows bold (C2.2). A folded message shows its first
-///   three lines, and Show more opens it whole.
+///   them when it follows other input in the session (§7.5). Its text shows by its `format`, as sent (C0.4), as the item
+///   screen's context does (`FormattedText`): through `MarkdownView` only for `markdown`, in `Theme.mono` for `pane`, and in
+///   body type for `plain` or a format this build does not know. The question it ends with on a line of its own, its `ask`,
+///   shows bold (C2.2). A folded message shows its first three lines, and Show more opens it whole.
 /// - A message from a sender this build does not know runs the same way, under its time alone.
 /// - John's sits right-aligned on a faint tint, with `delivery.line` beneath as hera gave it (C11.0, C11.4), Undo while the
 ///   strip's Undo is its hold's (§6.6), and Send again where hera offers it (§7.7).
@@ -71,7 +71,7 @@ private struct AgentMessage: View {
             }
             if let text = message.text {
                 if folded {
-                    MessageText(text: Self.firstLines(text), format: message.format)
+                    FormattedText(text: Self.firstLines(text), format: message.format)
                         .lineLimit(3)
                     Button(action: showMore) {
                         Text(verbatim: Lines.showMore)
@@ -80,13 +80,14 @@ private struct AgentMessage: View {
                     .buttonStyle(.borderless)
                 } else if let split = Self.split(text, ask: message.ask) {
                     if !split.before.isEmpty {
-                        MessageText(text: split.before, format: message.format)
+                        FormattedText(text: split.before, format: message.format)
                     }
+                    // The ask is never read as Markdown: it shows as sent, bold, in the type of its message's format.
                     Text(verbatim: split.ask)
-                        .font(message.format == .pane ? Theme.mono.bold() : .body.bold())
+                        .font(FormattedText.font(for: message.format).bold())
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    MessageText(text: text, format: message.format)
+                    FormattedText(text: text, format: message.format)
                 }
             }
         }
@@ -122,31 +123,9 @@ private struct AgentMessage: View {
     }
 }
 
-/// A message's text by its `format`, as sent (C2.2; C0.4: text is bytes): only `markdown` is read as Markdown, and
-/// `MarkdownView` lets only an `https` link be a link; `pane` shows in SF Mono; `plain` and a format this build does not know
-/// show in body type.
-private struct MessageText: View {
-    let text: String
-    let format: ContextFormat
-
-    var body: some View {
-        switch format {
-        case .markdown:
-            MarkdownView(text)
-        case .pane:
-            Text(verbatim: text)
-                .font(Theme.mono)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        default:
-            Text(verbatim: text)
-                .font(.body)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
 /// John's own message: right-aligned on a faint tint, with the line hera gives about where it stands beneath, then Undo while
-/// it is the hold the strip offers to undo, and Send again where hera offers that.
+/// it is the hold the strip offers to undo, and Send again where hera offers that. Its text is never read as Markdown: it
+/// shows as he wrote it, in the type of its format (C0.4).
 private struct JohnsMessage: View {
     let message: ChatMessage
     let undoable: Bool
@@ -157,7 +136,7 @@ private struct JohnsMessage: View {
         VStack(alignment: .trailing, spacing: 4) {
             if let text = message.text {
                 Text(verbatim: text)
-                    .font(message.format == .pane ? Theme.mono : .body)
+                    .font(FormattedText.font(for: message.format))
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
