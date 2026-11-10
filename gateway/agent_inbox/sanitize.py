@@ -35,15 +35,15 @@ _LETTER = r"[^\W\d_]"  # a letter, of any script
 _BEARER_SHAPED = (rf"(?={_IN_VALUE}*(?:\d|[._]{_IN_VALUE}|-(?!{_LETTER}){_IN_VALUE}|(?<!{_LETTER})-{_IN_VALUE})"
                   rf"|{_IN_VALUE}{{20}})")
 
-# The credential rules, applied in this order: a private-key block (`_KEY_BLOCK`), the lines of a key shown only in
-# part (`_mask_key_lines`), the rules of `_CREDENTIALS` and last the URL rule (`_URL_PASSWORD`). Each pattern has one
-# group, the value that is masked; what the pattern matches around the group stays. No value class admits "⟨", which
-# opens every mask, so a second pass finds no value in a mask: a mask's four-character head is under the eight that
-# `_VALUE` needs, and the URL rule, which has no minimum, refuses the head itself. A mask's four-character tail is
+# The credential rules, applied in this order: a private-key block (`_mask_key_blocks`), the lines of a key shown only
+# in part (`_mask_key_lines`), the rules of `_CREDENTIALS` and last the URL rule (`_URL_PASSWORD`). Each pattern has
+# one group, the value that is masked; what the pattern matches around the group stays. No value class admits "⟨",
+# which opens every mask, so a second pass finds no value in a mask: a mask's four-character head is under the eight
+# that `_VALUE` needs, and the URL rule, which has no minimum, refuses the head itself. A mask's four-character tail is
 # another matter, since it can make a value of its own with the text that follows it.
 _KEY_LABEL = r"[A-Z ]*PRIVATE KEY(?: BLOCK)?"  # PRIVATE KEY, RSA PRIVATE KEY, ..., PGP PRIVATE KEY BLOCK
-_KEY_BLOCK = re.compile(r"(-----BEGIN " + _KEY_LABEL + r"-----(?s:.*?)"
-                        r"-----END " + _KEY_LABEL + r"-----)")  # from its BEGIN line to its END line
+_KEY_BEGIN = re.compile(r"-----BEGIN " + _KEY_LABEL + r"-----")  # a block's first marker, wherever it stands
+_KEY_END = re.compile(r"-----END " + _KEY_LABEL + r"-----")  # and its last
 _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     # Anthropic and OpenAI keys, which begin a word, GitHub tokens, Slack tokens, AWS access key ids and Google API keys
     r"(?<![A-Za-z0-9-])(sk-ant-[A-Za-z0-9_-]{20,})",
@@ -143,19 +143,40 @@ def _mask_url_password(match: re.Match[str]) -> str:
     return _replace_group(match, _label(run))
 
 
+def _mask_key_blocks(text: str) -> str:
+    """`text` with each private-key block masked whole, from its BEGIN marker to the first END marker after it,
+    whatever lies between, as a value with its ends (`_mask`). The pairs are found in one pass, in linear time: a block
+    ends at the first END after its BEGIN, the next block's BEGIN is looked for after that END, and the first BEGIN with
+    no END after it ends the pass, since no BEGIN after it has one either (an END after a later BEGIN is after this one
+    too). This is how a lazy body from BEGIN to END pairs the markers, whose second pass leaves its first as it was,
+    without its cost, which grew with the square of a text of BEGIN markers with no END (the whole-branch review's
+    finding on sanitize.py:45, ruled with its verifier's amended fix)."""
+    kept, at = [], 0
+    while (begin := _KEY_BEGIN.search(text, at)) is not None:
+        end = _KEY_END.search(text, begin.end())
+        if end is None:
+            break
+        kept += [text[at:begin.start()], _mask(text[begin.start():end.end()])]
+        at = end.end()
+    return "".join(kept) + text[at:] if kept else text
+
+
 def _mask_key_lines(text: str) -> str:
     """`text` with the lines of a private key that it shows only in part masked, line by line and with no ends, since
     every character of them is the key's own. A pane is one screen: it can show a key's BEGIN line and its first lines,
     or its last lines and its END line. The lines masked are those of 40 or more base64 characters next to a BEGIN
-    line with no END line after it, or an END line with no BEGIN line before it (`_KEY_BLOCK` has masked every whole
-    block by then). An armor puts its header lines and then one blank line below a BEGIN line, and those are passed
-    over to reach the key's lines. Above an END line come a PGP key's checksum line, when it has one, and above that
-    the key's last line, however short, since it holds only what is left of the key: both are masked with the lines
-    above them when a line of 40 or more is above them."""
+    line with no END line after it, or an END line with no BEGIN line before it (`_mask_key_blocks` has masked every
+    whole block by then). An armor puts its header lines and then one blank line below a BEGIN line, and those are
+    passed over to reach the key's lines; the walk over them stops at a header line that is a BEGIN line too, which
+    walks on from there itself, so that a text of such lines is read in linear time and masks what it did. Above an END
+    line come a PGP key's checksum line, when it has one, and above that the key's last line, however short, since it
+    holds only what is left of the key: both are masked with the lines above them when a line of 40 or more is above
+    them."""
     if not _KEY_MARKER.search(text):
         return text
     lines = text.split("\n")
     bodies = [_KEY_LINE.fullmatch(line) for line in lines]
+    markers = [_KEY_MARKER.search(line) for line in lines]  # `hide` rewrites only a key's lines, which hold none
 
     def base64_of(index: int) -> str:
         """The base64 that line `index` holds: "" for a line of anything else, and past either end."""
@@ -165,14 +186,16 @@ def _mask_key_lines(text: str) -> str:
     def hide(index: int) -> None:
         lines[index] = _replace_group(bodies[index], _label(bodies[index].group(1)))
 
+    def begins(index: int) -> bool:
+        return markers[index] is not None and markers[index].group(1) == "BEGIN"
+
     # `hide` rewrites lines this loop has still to read, below a BEGIN line; a hidden line holds no marker.
-    for at, line in enumerate(lines):
-        marker = _KEY_MARKER.search(line)
+    for at, marker in enumerate(markers):
         if marker is None:
             continue
         if marker.group(1) == "BEGIN":
             step, index = 1, at + 1
-            while index < len(lines) and _ARMOR_HEADER.fullmatch(lines[index]):
+            while index < len(lines) and _ARMOR_HEADER.fullmatch(lines[index]) and not begins(index):
                 index += 1
             if index < len(lines) and not lines[index].strip(" \t"):
                 index += 1
@@ -200,7 +223,7 @@ def mask_credentials(text: str) -> str:
     cleans the text first, so that no invisible character can break a credential in two, and ends every line with an
     LF. The lines of a key shown in part are read between LFs only, so a direct call that passes CRLF lines leaves
     them as they are."""
-    text = _mask_key_lines(_KEY_BLOCK.sub(_mask_group, text))
+    text = _mask_key_lines(_mask_key_blocks(text))
     for rule in _CREDENTIALS:
         text = rule.sub(_mask_group, text)
     return _URL_PASSWORD.sub(_mask_url_password, text)

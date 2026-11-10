@@ -973,3 +973,41 @@ def test_an_age_secret_key_cut_off_is_masked_however_little_of_it_shows_and_up_t
     once = mask_credentials(text)
     assert once == masked
     assert mask_credentials(once) == once
+
+
+# The whole-branch review's finding on sanitize.py:45, ruled with its verifier's amended fix: the private-key block's
+# rule pairs each BEGIN with the first END after it, as before, but finds the pairs in linear time, and the walk over an
+# armor's header lines below a lone BEGIN line stops at the next BEGIN line, which walks the rest itself. So a
+# session's text of BEGIN lines with no END costs no more than its length: 256 KiB of them took 9 s before.
+
+KIB_256 = 256 * 1024
+
+
+@pytest.mark.parametrize("unit", [BEGIN_KEY + "\n", "X: " + BEGIN_KEY + "\n", BEGIN_KEY],
+                         ids=["begin-lines", "header-and-begin-lines", "begin-markers-with-no-newline"])
+def test_a_text_of_begin_markers_with_no_end_is_sanitized_in_linear_time(unit):
+    text = unit * (KIB_256 // len(unit))
+    start = time.perf_counter()
+    once = sanitize(text)
+    elapsed = time.perf_counter() - start
+    assert once == text  # no END and no key's line: nothing to mask
+    assert elapsed < 0.5, elapsed
+
+
+def test_a_begin_marker_pairs_with_the_first_end_after_it_and_a_second_pass_stays_as_the_first():
+    # the verifier's minimal case, which a body that stops at the next BEGIN would mask in two passes
+    text = "\n".join([BEGIN_KEY, "KEY " + BEGIN_KEY, "abcdefghijklmnop", END_KEY + " KEY", END_KEY])
+    whole = "\n".join([BEGIN_KEY, "KEY " + BEGIN_KEY, "abcdefghijklmnop", END_KEY])
+    once = sanitize(text)
+    assert once == f"----⟨masked {len(whole)}⟩---- KEY\n{END_KEY}"
+    assert sanitize(once) == once
+    # a BEGIN with no END after it masks nothing whole, and neither does any BEGIN after it
+    assert mask_credentials(f"{BEGIN_KEY}\nAAAA\n{BEGIN_KEY}\nBBBB") == f"{BEGIN_KEY}\nAAAA\n{BEGIN_KEY}\nBBBB"
+    # markers that share their dashes: the second BEGIN begins inside the first, and the block is the first's
+    joined = "-----BEGIN PRIVATE KEY-----BEGIN PRIVATE KEY-----\nAAAA\n" + END_KEY
+    assert mask_credentials(joined) == f"----⟨masked {len(joined)}⟩----"
+
+
+def test_a_header_line_that_is_a_begin_line_too_lets_the_key_lines_below_it_be_masked():
+    text = "\n".join([BEGIN_KEY, "X: " + BEGIN_KEY, "Version: 1", "", *KEY_LINES])
+    assert sanitize(text) == "\n".join([BEGIN_KEY, "X: " + BEGIN_KEY, "Version: 1", "", *[LINE_MASK] * 3])
