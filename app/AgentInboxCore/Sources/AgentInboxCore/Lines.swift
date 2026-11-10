@@ -470,7 +470,11 @@ public enum Lines {
         "Message to \(title) · Undo"
     }
 
-    // MARK: The chat (§7.4, §7.5, §7.7; C2.2, C11.1, C11.6; appendix A)
+    // MARK: The chat (§7.4, §7.5, §7.7; C2.2, C11.1, C11.4, C11.6; appendix A)
+
+    /// C11.4's mark on an agent message that follows other input in the session, a message whose `after_other_input` is true
+    /// (§7.5): the device words it, since the gateway sends only the flag (appendix A).
+    public static let afterOtherInput = "after other input"
 
     /// The divider of a message that marks a restart, C2.2's `restarted` and `binding-lost`: `Session restarted 14:40: new
     /// conversation`. `time` is the `{time}` of C11.0, from `hm`, of the message's `at`.
@@ -503,6 +507,17 @@ public enum Lines {
     public static func confirmControl(_ effect: String) -> String {
         "Confirm: \(effect)."
     }
+
+    // The words of the chat screen's controls (§7.2, §7.7), which appendix A does not list since they are no lines. Done for
+    // now, Mark read and Not a question are `RowAction`'s names, as on the row's menu; Send, Next, Pane, Undo and Cancel are the
+    // stream's and the item screen's.
+
+    /// The composer's field (§7.2).
+    public static let message = "Message"
+    /// Under an older agent message folded to its first three lines, which opens it whole (§7.2).
+    public static let showMore = "Show more"
+    /// Under a message of John's that hera held before its send and offers to send again (§7.7, C2.2's `delivery.resend`).
+    public static let sendAgain = "Send again"
 
     // MARK: The row (§5.2, §13.13; appendix A)
 

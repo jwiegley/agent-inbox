@@ -5,8 +5,8 @@ import AgentInboxCore
 import AgentInboxFixtures
 
 /// What `ChatModelTests` leaves open about a chat (§7.2 to §7.8, §9.5, §13.13, C1.6, C2.2, C3.1, C3.4, C11.1, C11.7): every
-/// divider and muted line, the order and the folding, an undone message, where reading resumes, the bottom and the chips, a
-/// chat that takes no text, a newer snapshot, the message body, the hold and the strip's title, the device's refusals,
+/// divider and muted line, the order and the folding, an undone message, where reading resumes, the bottom, the chips and the
+/// title, a chat that takes no text, a newer snapshot, the message body, the hold and the strip's title, the device's refusals,
 /// confirmations and a new send over one, hera's refusals, Undo, also once the chat has closed, hera's copy of John's message,
 /// one message per tap, offline and lost sends, how long the line under the composer lasts, a Positron chat's text held in
 /// memory only and fetched again while a personal chat keeps its own, Send again, Done for now and Mark read, the pinned
@@ -311,6 +311,26 @@ import AgentInboxFixtures
         c.model.forgetPositronText()
         #expect(c.model.entries.map(\.id) == ["m-1000"] && c.model.liveLine == "Working · running tests · 6m")
         #expect(c.model.quickReplies == ["Yes", "No"])
+    }
+
+    /// The chat's title, as the strip's lines name it (§7.2, C1.6): the asker's title as hera gave it; a Positron chat's only
+    /// while its text is in memory, `Positron item` before it is fetched and once it is forgotten; and the chat's id when hera
+    /// gives none.
+    @Test func theTitleIsTheAskersWhileItsTextIsHeld() async throws {
+        let personal = try await open(item(chatId), ScriptedTransport())
+        #expect(personal.model.title == "ingest-worker-3")
+        let t = ScriptedTransport()
+        let whole = item(chatId) { $0.positron = true }
+        t.on("GET", "/v1/items/\(chatId)", status: 200, json: json(ItemResponse(item: whole)))
+        t.on("GET", messagesPath, status: 200, json: page([]))
+        let positron = try await open(whole.withheldForm(), t, load: false)
+        #expect(positron.model.title == "Positron item")
+        await positron.model.load()
+        #expect(positron.model.title == "ingest-worker-3")
+        positron.model.forgetPositronText()
+        #expect(positron.model.title == "Positron item")
+        let unnamed = try await open(item(chatId) { $0.asker.title = nil }, ScriptedTransport())
+        #expect(unnamed.model.title == chatId)
     }
 
     @Test func aPersonalChatFollowsItsNewerStoredSnapshot() async throws {
@@ -1177,7 +1197,15 @@ import AgentInboxFixtures
         #expect(third.model.draft == "typed")
     }
 
-    // MARK: The lines (C11.1, C11.6, appendix A)
+    // MARK: The lines (C11.1, C11.4, C11.6, appendix A)
+
+    /// The chat screen's own words: C11.4's mark on a reply that follows other input, and its controls' words.
+    @Test func theChatScreensOwnWordsReadAsWritten() {
+        #expect(Lines.afterOtherInput == "after other input")
+        #expect(Lines.message == "Message")
+        #expect(Lines.showMore == "Show more")
+        #expect(Lines.sendAgain == "Send again")
+    }
 
     @Test func theChatsLinesReadAsWritten() {
         #expect(Lines.sessionRestarted("14:40") == "Session restarted 14:40: new conversation")

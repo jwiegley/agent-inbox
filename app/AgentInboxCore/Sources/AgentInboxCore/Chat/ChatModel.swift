@@ -163,6 +163,13 @@ public final class ChatModel {
         return chat.chat?.liveLine
     }
 
+    /// The chat's title, as the strip's lines name it (`AnswerFlow.title(of:)`): the asker's title as hera gave it, which the
+    /// screen shows in its bar and over each agent message; `Positron item` while a Positron chat's text is not in memory,
+    /// before its fetch and once it is forgotten (C1.6); and the chat's id when hera gives no title.
+    public var title: String {
+        AnswerFlow.title(of: chat)
+    }
+
     /// Why the chat takes no text from the device, or `nil` when it takes text. A value this build does not know reads C11.1's
     /// `Answer in the pane.`, checked first, so that nothing unknown is guessed at (C0.2). A chat whose route is `pane`, a
     /// `page:` chat's (C3.4), one without a chat part, which names no route, and one hera marks `needs_pane` read the mark's
@@ -541,11 +548,6 @@ public final class ChatModel {
                 state: .inHold, wait: nil, line: nil, holdId: hold.holdId, dueAt: hold.dueAt, savedAt: nil, sentAt: nil,
                 repliedAt: nil, resend: false),
             withheld: false)
-    }
-
-    /// The `{title}` of the strip's line, by the flow's rule (`AnswerFlow.title(of:)`).
-    private var title: String {
-        AnswerFlow.title(of: chat)
     }
 
     /// The line for a call that failed: hera's `error.reason` as it stands, or the offline line when no answer came that
