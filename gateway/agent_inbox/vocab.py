@@ -189,6 +189,11 @@ DELIVERY: dict[tuple[str, str | None], str] = {
     ("session_stopped", "sent"): "Session stopped {time}; sent; no reply",
 }
 
+# C1.5's words for the source of an answer from a notification, by the `via` of its `app:ha:<via>:<answer_id>` reply
+# (C8.2): the history's `Answered {key} from the {via}`, and the device that the gateway's `answer-unsigned` notice
+# names for such a reply.
+VIA_WORDS: dict[str, str] = {"iphone": "iPhone", "watch": "Watch"}
+
 # C11.8, the `ask` of each gateway notice, keyed by its check, with `host-<host>` as `host`. The four `ha-` checks are
 # slice 2's.
 NOTICE_ASKS: dict[str, str] = {

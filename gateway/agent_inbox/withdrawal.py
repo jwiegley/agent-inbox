@@ -41,6 +41,7 @@ from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, events_after, get_item, items_by_ids, open_items,
                                set_return_at, txn)
+from agent_inbox.vocab import VIA_WORDS
 
 OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
 AWAITING_CONFIRMATION_S = 120.0  # C1.4: `awaiting_confirmation` unsettled this long is uncertain
@@ -53,7 +54,6 @@ _TIMED = ("awaiting_confirmation", "submitting")  # the rows of the app's answer
 _UNSETTLED = ("open", "held", "sending", "refused")  # no outcome yet: `awaiting_confirmation` may begin from these
 _CONTINUED = ("superseded", "question_gone")  # the ways the router lets a question go when it is asked again
 _BROUGHT_BACK = ("done_for_now", "resolved_elsewhere")  # the chats that an agent's new message brings back (§7.3)
-_VIA = {"iphone": "iPhone", "watch": "Watch"}  # C1.5's words for a notification answer's source
 _DECIDER = {"john": "pane", "default": "steward-default", "worker": "worker", "other": "unknown"}  # by, from a label
 _STEWARD_CHECK = "steward_status"  # the `where` of a pass whose check of the stewards' STATUS failed whole
 _HHMMZ = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])Z")  # a Questions row's `since` (steward/CLAUDE.md section 11)
@@ -506,7 +506,7 @@ def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[int
     answer = item["answer"] or {}
     key = _choice(row) or answer.get("choice")
     if winner["by"] == "ha":
-        return 1, {"key": key, "via": _VIA.get(winner["via"], winner["via"])}
+        return 1, {"key": key, "via": VIA_WORDS.get(winner["via"], winner["via"])}
     ours = holds_answer(item, winner.get("device_id"), winner.get("answer_id")) and answer.get("given_at")
     given = parse_ts(answer["given_at"]) if ours else row.created
     return 0, {"key": key, "secs": max(0, round(now - given))}
@@ -704,7 +704,7 @@ def _credited(answer: dict, line: Decision, now: float) -> tuple[str, str, dict,
     winner = {"by": answer.get("by") or "app", "device_id": answer.get("device_id"), "via": answer.get("via"),
               "choice": line.letter, "at": ts(line.at), "answer_id": answer.get("answer_id")}
     if winner["by"] == "ha":
-        variant, args = 1, {"key": line.letter, "via": _VIA.get(answer.get("via"), answer.get("via"))}
+        variant, args = 1, {"key": line.letter, "via": VIA_WORDS.get(answer.get("via"), answer.get("via"))}
     else:
         given = answer.get("given_at")
         begun = line.at if given is None else parse_ts(given)

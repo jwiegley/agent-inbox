@@ -99,8 +99,9 @@ def assess(*, ask: str | None, options: list[dict], command: str | None, context
             "context_word": next((entry for entry in _entries(context) if entry not in held), None)}
 
 
-def _percent(part: int, whole: int) -> str:
-    """`part` of `whole` as a whole percent, a half rounded up, written `33%`; `0%` of nothing."""
+def percent(part: int, whole: int) -> str:
+    """`part` of `whole` as a whole percent, a half rounded up, written `33%`; `0%` of nothing: the protected share as
+    this report and `agent-inbox report` (`health.measurements`) write it."""
     return f"{(200 * part + whole) // (2 * whole) if whole else 0}%"
 
 
@@ -137,6 +138,6 @@ def risk_report(router_db: Path, limit: int | None = None) -> dict:
         if risk["rule"] is not None:
             rules[risk["rule"]] += 1
     return {"cards": len(snapshots), "protected": levels["protected"], "risky": levels["risky"],
-            "share_protected": _percent(levels["protected"], len(snapshots)),
+            "share_protected": percent(levels["protected"], len(snapshots)),
             "by_rule": dict(sorted(rules.items(), key=lambda item: (-item[1], item[0]))),
             "skipped": len(rows) - len(snapshots)}

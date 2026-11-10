@@ -1,0 +1,679 @@
+# gateway/tests/test_health.py
+import json
+from datetime import date
+from agent_inbox.health import Notices, Health, reconcile_day
+from agent_inbox.readers.scanstate import Receipt
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.store import get_item
+from agent_inbox.cli import main
+from tests.fakes import FakeSources
+from tests.helpers import run, make_ctx, router_row, open_ids
+
+T0 = 1794090010.0
+
+def test_episodes_open_update_and_clear(tmp_path):
+    ctx = make_ctx(tmp_path)
+    n = Notices(ctx)
+    first = n.open("scanner-silent", T0)
+    assert (first["id"], first["ask"], first["time_sensitive"]["value"]) == (
+        "pipe:scanner-silent:1", "Scanner has not completed a pass for 5 min", True)
+    assert n.open("scanner-silent", T0 + 60)["id"] == "pipe:scanner-silent:1"
+    n.clear("scanner-silent", T0 + 120)
+    assert get_item(ctx.db, "pipe:scanner-silent:1")["state"] == "cleared"
+    assert n.open("scanner-silent", T0 + 600)["id"] == "pipe:scanner-silent:2"
+    host = n.open("host-clio", T0, host="clio", n=11)
+    assert (host["id"], host["ask"]) == ("pipe:host-clio:1", "clio unreachable 15 min with 11 open items")
+
+def test_reconciliation_counts_and_notice(tmp_path):
+    receipts = {"k1": Receipt("k1", "question", "local/ares-pipeline", "2b3b5c56de32", None, T0),
+                "43d7c292c192d038f8dc63e7bc0d86d97d9ae5b7017f7b3c03ab4b9a0a7143ae":
+                    Receipt("43d7c292c192d038f8dc63e7bc0d86d97d9ae5b7017f7b3c03ab4b9a0a7143ae", "stall", "local/ares-pipeline", None, None, T0),
+                "e" * 64: Receipt("e" * 64, "error", "local/x", None, None, T0)}
+    got = reconcile_day(receipts, {"qna:2b3b5c56de32", "page:43d7c292c192d038f8dc63e7bc0d86d9"}, {"2b3b5c56de32": "qna:2b3b5c56de32"},
+                        {}, {"f" * 64}, 1, date(2026, 11, 7), "America/Los_Angeles")
+    assert got == {"date": "2026-11-07", "discord_pages": 3, "app_items": 2, "missing": 1, "app_only": 1, "missed_menus": 1}
+
+def test_unsigned_app_answer_raises_a_notice(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ghost = router_row(id="eeeeeeeeeeee", status="recorded", reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10")
+    h = Health(ctx)
+    run(h.evaluate(FakeSources(now=T0, router_rows=[RouterRow(**ghost)], stewards={}).snapshot_now(), T0))
+    (item,) = [i for i in open_ids(ctx) if i.startswith("pipe:answer-unsigned:")]
+    assert get_item(ctx.db, item)["ask"].startswith("An answer was recorded in your")
+
+def test_snapshot_shape(tmp_path):
+    ctx = make_ctx(tmp_path)
+    snap = Health(ctx).snapshot(T0)
+    assert set(snap) == {"at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier", "executors",
+                         "builds", "reconciliation"}
+    assert snap["notifier"]["state"] == "off" and snap["writes"]["kill_switch"] is False
+
+def test_report_command(tmp_path, capsys):
+    ctx = make_ctx(tmp_path)
+    assert main(["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "report", "--json"]) == 0
+    assert {"resolve_times", "prose_waits", "noise", "missed_menus", "risk", "reconciliation"} <= set(json.loads(capsys.readouterr().out))
+
+
+# The brief's five tests end here. The ones below cover the rest of the notices, the checks, the snapshot, the
+# reconciliation and the report.
+
+import dataclasses
+import hashlib
+import logging
+import sqlite3
+from datetime import datetime
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.bus import Bus
+from agent_inbox.clock import ts
+from agent_inbox.engine import Engine
+from agent_inbox.health import DAY_KEY, NOTIFIER_OFF, RECONCILE_FROM, gateway_commit, measurements
+from agent_inbox.lifecycle import close, mark_read, stream_of
+from agent_inbox.limits import UNTRIPPED, make_kill_switch
+from agent_inbox.model import blank_item, blank_message
+from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.scanstate import StateView, parse_pass
+from agent_inbox.routercopy import COPY_KEY, NO_COPY, CopyGuard
+from agent_inbox.store import meta_get, meta_set, put_item, put_message, txn
+from tests.fakes import FIXTURES
+from tests.helpers import ApprovedCopy, enrol, fake_runner
+
+TZ = "America/Los_Angeles"
+DAY = 86400.0
+MIDNIGHT = T0 + 34790  # 2026-11-08 00:00 in hera's zone, the first local midnight after T0 (14:20:10)
+PASS = parse_pass(json.loads((FIXTURES / "state_pass.json").read_text())["last_full_monitor_pass"], TZ)  # T0 - 5
+UUID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+CHAT = "chat:48d63b54-1793914207"
+
+
+class CountingBus(Bus):
+    def __init__(self):
+        super().__init__()
+        self.words = 0
+
+    def notify(self):
+        self.words += 1
+        super().notify()
+
+
+class Copy:
+    """A router copy's guard whose C10.1 status the test sets."""
+
+    def __init__(self, **status):
+        self.state = {**NO_COPY, "commit": "0" * 40, "approved_at": ts(T0), **status}
+
+    def status(self):
+        return dict(self.state)
+
+
+def stored(ctx, item_id, *, kind="poll", source="menu", host="hera", since=T0, state="open", **fields):
+    made = blank_item(item_id, kind, source, host)
+    made.update(since=ts(since), ask="Ship it?", state=state, **fields)
+    made["stream"] = stream_of(made)
+    return put_item(ctx.db, made, since, ctx.tag_key)
+
+
+def closed(ctx, item_id, since, left, **fields):
+    return put_item(ctx.db, close(stored(ctx, item_id, since=since, **fields), "answered", "answered_on_discord", left,
+                                  TZ), left, ctx.tag_key)
+
+
+def check(health, now, **fields):
+    """One run of every check over a snapshot of `fields` taken at `now`: no steward, and a pass that has just
+    completed, so that the scanner is not silent, unless the test gives others."""
+    fresh = StateView(1, dataclasses.replace(PASS, completed_at=now), {}, {})
+    run(health.evaluate(FakeSources(now=now, **{"stewards": {}, "state": fresh, **fields}).snapshot_now(), now))
+
+
+def notices(ctx):
+    return {item_id: get_item(ctx.db, item_id)["ask"] for item_id in open_ids(ctx) if item_id.startswith("pipe:")}
+
+
+def events(caplog):
+    return [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+
+
+def floats(value):
+    if isinstance(value, float):
+        return [value]
+    parts = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return [found for part in parts for found in floats(part)]
+
+
+# The notices.
+
+def test_a_notice_is_in_the_stream_and_each_write_but_no_other_wakes_the_streams(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ctx.bus = CountingBus()
+    n = Notices(ctx)
+    first = n.open("host-clio", T0, host="clio", n=11)
+    assert (first["state"], first["stream"], first["since"], ctx.bus.words) == ("open", "rest", ts(T0), 1)
+    assert n.open("host-clio", T0 + 5, host="clio", n=11) == first and ctx.bus.words == 1  # nothing changed
+    moved = Notices(ctx).open("host-clio", T0 + 10, host="clio", n=12)  # another instance sees the same episode
+    assert (moved["id"], moved["ask"], moved["since"], moved["rev"]) == (
+        "pipe:host-clio:1", "clio unreachable 15 min with 12 open items", ts(T0), first["rev"] + 1)
+    assert ctx.bus.words == 2
+    n.clear("host-clio", T0 + 130)
+    cleared = get_item(ctx.db, "pipe:host-clio:1")
+    assert (cleared["state"], cleared["stream"], cleared["reason"]) == (
+        "cleared", None, {"code": "cleared", "text": "Running again 14:22", "at": ts(T0 + 130)})
+    n.clear("host-clio", T0 + 135)
+    assert ctx.bus.words == 3 and n.open_checks() == set()
+
+
+def test_a_notice_marked_read_keeps_its_reason_when_its_condition_clears(tmp_path):
+    ctx = make_ctx(tmp_path)
+    n = Notices(ctx)
+    item = n.open("breaker", T0, cause="digest")
+    put_item(ctx.db, mark_read(item, T0 + 5, TZ, noise=False)[0], T0 + 5, ctx.tag_key)
+    assert n.open("breaker", T0 + 10, cause="rate-minute")["state"] == "marked_read"  # its ask kept up to date
+    n.clear("breaker", T0 + 20)
+    item = get_item(ctx.db, "pipe:breaker:1")
+    assert (item["state"], item["reason"]["text"], item["ask"]) == (
+        "marked_read", "Marked read", "Answers paused: the breaker tripped (rate-minute)")
+    assert n.open("breaker", T0 + 30, cause="digest")["id"] == "pipe:breaker:2"
+
+
+def test_each_event_is_a_notice_of_its_own_that_stays_until_john_reads_it(tmp_path):
+    ctx = make_ctx(tmp_path)
+    n = Notices(ctx)
+    n.once("not-applied", T0, q_id="nix-4", key="A")
+    n.once("not-applied", T0 + 5, q_id="nix-5", key="B")
+    n.clear("not-applied", T0 + 10)
+    assert notices(ctx) == {"pipe:not-applied:1": "Default applied after your answer: nix-4, your A was not applied",
+                            "pipe:not-applied:2": "Default applied after your answer: nix-5, your B was not applied"}
+    assert get_item(ctx.db, "pipe:not-applied:2")["time_sensitive"] == {"value": True, "how": "health"}
+
+
+def test_a_check_outside_c11_8_or_whose_id_is_not_c0_5s_writes_nothing(tmp_path):
+    ctx = make_ctx(tmp_path)
+    n = Notices(ctx)
+    with pytest.raises(KeyError):
+        n.open("no-such-check", T0)
+    with pytest.raises(ValueError):
+        n.open("host-Clio.lan", T0, host="Clio.lan", n=1)
+    with pytest.raises(KeyError):
+        n.once("not-applied", T0, q_id="nix-4")  # its key missing
+    assert (open_ids(ctx), ctx.db.execute("SELECT COUNT(*) FROM checks").fetchone()[0]) == ([], 0)
+
+
+def test_what_a_notice_quotes_is_sanitized_when_it_is_raised_and_when_it_is_kept_up_to_date(tmp_path):
+    ctx = make_ctx(tmp_path)
+    n = Notices(ctx)
+    assert n.open("breaker", T0, cause="\x1b[31mdigest\x1b[0m\u200b")["ask"] == (
+        "Answers paused: the breaker tripped (digest)")
+    assert n.open("breaker", T0, cause="roster\u202e")["ask"] == "Answers paused: the breaker tripped (roster)"
+
+
+# The checks.
+
+def test_the_scanner_is_silent_five_minutes_after_its_last_pass_or_the_gateways_start_with_none(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)  # started at T0, the context's clock
+    check(h, T0 + 299, state=None)
+    assert notices(ctx) == {}
+    check(h, T0 + 300, state=None)
+    assert notices(ctx) == {"pipe:scanner-silent:1": "Scanner has not completed a pass for 5 min"}
+    fresh = StateView(2, dataclasses.replace(PASS, completed_at=T0 + 400), {}, {})
+    check(h, T0 + 401, state=fresh)
+    assert notices(ctx) == {} and get_item(ctx.db, "pipe:scanner-silent:1")["reason"]["text"] == "Running again 14:26"
+    check(h, T0 + 699, state=fresh)
+    assert notices(ctx) == {}
+    check(h, T0 + 700, state=fresh)
+    assert list(notices(ctx)) == ["pipe:scanner-silent:2"]
+
+
+def test_a_host_unreachable_fifteen_minutes_with_rows_in_the_stream_has_a_notice_until_it_is_listed_again(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    stored(ctx, "qna:" + "c" * 12, host="clio")
+    down = {"hera": HostState(True, T0, T0), "clio": HostState(False, T0, None),
+            "andoria-08": HostState(False, T0, None)}
+    check(h, T0 + 899, hosts=down)
+    assert notices(ctx) == {}
+    check(h, T0 + 900, hosts=down)  # andoria-08 has no rows in the stream
+    assert notices(ctx) == {"pipe:host-clio:1": "clio unreachable 15 min with 1 open items"}
+    stored(ctx, "qna:" + "d" * 12, host="clio")
+    check(h, T0 + 905, hosts=down)
+    assert notices(ctx) == {"pipe:host-clio:1": "clio unreachable 15 min with 2 open items"}
+    check(h, T0 + 910, hosts={"hera": HostState(True, T0, T0)})  # a catalog that has not listed clio says nothing
+    assert list(notices(ctx)) == ["pipe:host-clio:1"]
+    restarted = Health(ctx)  # whose catalog first tried clio at its start: the notice raised stands, kept up to date
+    stored(ctx, "qna:" + "e" * 12, host="clio")
+    check(restarted, T0 + 1001, hosts={"clio": HostState(False, T0 + 1000, None)})
+    assert notices(ctx) == {"pipe:host-clio:1": "clio unreachable 15 min with 3 open items"}
+    check(restarted, T0 + 1005, hosts={"clio": HostState(True, T0 + 1005, T0 + 1005)})
+    assert notices(ctx) == {} and get_item(ctx.db, "pipe:host-clio:1")["state"] == "cleared"
+
+
+def test_a_host_whose_check_makes_no_c0_5_id_is_logged_and_has_no_notice(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    stored(ctx, "qna:" + "c" * 12, host="Clio.lan")
+    check(Health(ctx), T0 + 900, hosts={"Clio.lan": HostState(False, T0, None)})
+    assert notices(ctx) == {} and [{key: e[key] for key in ("event", "host")} for e in events(caplog)] == [
+        {"event": "health.host_unnamed", "host": {"len": 8, "sha256": hashlib.sha256(b"Clio.lan").hexdigest()}}]
+
+
+def test_router_drift_while_the_guard_reports_drift_or_a_path_is_paused_and_router_changed_while_commits_since(
+        tmp_path):
+    ctx = make_ctx(tmp_path)
+    ctx.copy = Copy(commits_since=3, files_changed=2)
+    h = Health(ctx)
+    check(h, T0)
+    assert notices(ctx) == {"pipe:router-changed:1": "Router changed: 2 files, 3 commits · Review"}
+    changed = get_item(ctx.db, "pipe:router-changed:1")
+    assert (changed["notice_action"], changed["time_sensitive"]) == ("review-router", {"value": False, "how": None})
+    for path in ("discussion", "router"):
+        ctx.switches.pause_path(path, "router_drift", T0)
+    check(h, T0 + 5)
+    assert notices(ctx)["pipe:router-drift:1"] == (
+        "Router store changed: answers paused on router, discussion until you approve the refresh")
+    ctx.switches.resume_path("router")
+    ctx.switches.resume_path("discussion")
+    ctx.copy.state.update(drift=True)  # a reading of drift whose pause the guard has not settled yet
+    check(h, T0 + 10)
+    assert notices(ctx)["pipe:router-drift:1"] == (
+        "Router store changed: answers paused on router until you approve the refresh")
+    ctx.copy.state.update(drift=False, commits_since=0, files_changed=0)
+    check(h, T0 + 15)
+    assert notices(ctx) == {}
+    assert [get_item(ctx.db, i)["state"] for i in ("pipe:router-changed:1", "pipe:router-drift:1")] == ["cleared"] * 2
+
+
+def test_before_the_first_approval_the_drift_notice_names_every_path_paused_though_drift_is_false(tmp_path):
+    ctx = make_ctx(tmp_path)
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+    ctx.copy = CopyGuard(ctx.db, ctx.cfg, ctx.switches, run=fake_runner({}, []))
+    assert ctx.copy.check_files(T0) is False
+    assert (ctx.copy.status()["commit"], ctx.copy.status()["drift"]) == (None, False)
+    check(Health(ctx), T0)
+    assert notices(ctx) == {"pipe:router-drift:1": "Router store changed: answers paused on router, discussion, "
+                                                   "conductor until you approve the refresh"}
+
+
+def test_the_breaker_notice_is_raised_at_the_trip_and_cleared_once_the_breaker_is_reset(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    ctx.attach_health(h)
+    for _ in range(3):
+        ctx.switches.note_digest_mismatch(T0)
+    assert notices(ctx) == {"pipe:breaker:1": "Answers paused: the breaker tripped (digest)"}  # before any check
+    check(h, T0 + 5)
+    assert list(notices(ctx)) == ["pipe:breaker:1"]
+    ctx.switches.reset_breaker(T0 + 10, by="terminal")
+    check(h, T0 + 15)
+    assert notices(ctx) == {} and get_item(ctx.db, "pipe:breaker:1")["state"] == "cleared"
+
+
+def test_a_trip_rolled_back_with_its_request_leaves_no_notice_and_one_that_cannot_be_written_fails_no_trip(
+        tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    ctx.attach_health(h)
+    with pytest.raises(RuntimeError), txn(ctx.db):
+        for _ in range(3):
+            ctx.switches.note_digest_mismatch(T0)
+        raise RuntimeError("the request failed after the trip")
+    assert (ctx.switches.breaker()["tripped"], open_ids(ctx), Notices(ctx).open_checks()) == (False, [], set())
+
+    def refused(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(h.notices, "open", refused)
+    for _ in range(3):
+        ctx.switches.note_digest_mismatch(T0 + 1)
+    assert ctx.switches.breaker()["tripped"] and open_ids(ctx) == []
+    assert [{key: e[key] for key in ("event", "check", "error")} for e in events(caplog)] == [
+        {"event": "health.notice_failed", "check": "breaker", "error": "operationalerror"}]
+
+
+def test_an_app_answer_that_the_audit_accepted_is_signed_and_every_other_app_row_raises_a_notice_once(tmp_path):
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)  # the iPhone
+    accepted, refused = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", UUID
+    for answer_id, verdict, extra in ((accepted, "accepted", {"replayed": False}), (refused, "refused", {})):
+        append_audit(ctx.db, audit_body("answer", T0, device_id=device, answer_id=answer_id,
+                                        target="qna:2b3b5c56de32", path="screen", verdict=verdict, **extra), T0)
+    rows = [RouterRow(**router_row(id=row_id, status="recorded", reply=reply)) for row_id, reply in (
+        ("aaaaaaaaaaaa", f"app:{device}:screen:{accepted}"), ("bbbbbbbbbbbb", f"app:{device}:swipe:{refused}"),
+        ("cccccccccccc", f"app:ha:watch:{UUID}"), ("dddddddddddd", "app:not-c8-2"),
+        ("eeeeeeeeeeee", "1435990000000000000"), ("ffffffffffff", None))]
+    h = Health(ctx)
+    check(h, T0, router_rows=rows)
+    assert notices(ctx) == {
+        "pipe:answer-unsigned:1": "An answer was recorded in your iPhone's name that it did not send",
+        "pipe:answer-unsigned:2": "An answer was recorded in your Watch's name that it did not send",
+        "pipe:answer-unsigned:3": "An answer was recorded in your app's name that it did not send"}
+    check(h, T0 + 5, router_rows=rows)  # each row once
+    check(h, T0 + 10, router_rows=None)  # a store that could not be read
+    later = RouterRow(**router_row(id="999999999999", status="recorded", reply=f"app:7c1e2b9a40d3:screen:{UUID}"))
+    check(h, T0 + 15, router_rows=[*rows, later])
+    assert len(notices(ctx)) == 4 and notices(ctx)["pipe:answer-unsigned:4"] == (
+        "An answer was recorded in your device 7c1e2b9a40d3's name that it did not send")
+
+
+def test_an_active_device_with_no_pair_confirm_record_is_unseen_until_it_is_revoked(tmp_path):
+    ctx = make_ctx(tmp_path)
+    enrol(ctx)
+    for device_id, name, created in (("bbbbbbbbbbbb", "Rogue", T0), ("cccccccccccc", "Old", T0 - 366 * DAY)):
+        ctx.db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, "
+                       "roster_key, comparison_code, created_at, paired_at, approved_by) "
+                       "VALUES (?, ?, 'ios', 'secure-enclave', 'active', '[]', ?, ?, NULL, ?, ?, 'terminal')",
+                       (device_id, name, device_id.encode(), name.encode(), created, created))
+    h = Health(ctx)
+    check(h, T0)
+    assert notices(ctx) == {"pipe:roster-unseen:1": "A device you did not approve is enrolled: Rogue"}
+    ctx.db.execute("UPDATE devices SET state = 'revoked' WHERE device_id = 'bbbbbbbbbbbb'")
+    check(h, T0 + 5)
+    assert notices(ctx) == {} and get_item(ctx.db, "pipe:roster-unseen:1")["state"] == "cleared"
+
+
+def test_a_check_that_fails_is_logged_and_keeps_no_other_from_its_turn(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    ctx.copy = Copy(commits_since=1, files_changed=1)
+    h = Health(ctx)
+
+    def broken(snap, now):
+        raise RuntimeError("no")
+    monkeypatch.setattr(h, "_scanner_silent", broken)
+    check(h, T0 + 600)
+    assert list(notices(ctx)) == ["pipe:router-changed:1"]
+    assert [{key: e[key] for key in ("event", "check", "error")} for e in events(caplog)] == [
+        {"event": "health.check_failed", "check": "scanner-silent", "error": "runtimeerror"}]
+
+
+def test_the_context_takes_its_snapshot_and_its_notices_from_attach_health(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    ctx.attach_health(h)
+    assert ctx.health_checks is h and ctx.switches.on_trip == h.breaker_tripped
+    ctx.clock.advance(30)
+    assert ctx.health() == h.snapshot(T0 + 30)
+    ctx.raise_notice("not-applied", q_id="nix-4", key="A")
+    assert notices(ctx) == {"pipe:not-applied:1": "Default applied after your answer: nix-4, your A was not applied"}
+    assert get_item(ctx.db, "pipe:not-applied:1")["since"] == ts(T0 + 30)
+
+
+def test_the_engine_runs_the_checks_at_each_tick_once_the_context_has_them(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    ghost = router_row(id="eeeeeeeeeeee", status="recorded", reply=f"app:7c1e2b9a40d3:screen:{UUID}")
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**ghost)], stewards={}))
+    run(engine.tick())
+    assert open_ids(ctx) == []
+    h = Health(ctx)
+    ctx.attach_health(h)
+    ctx.bus = CountingBus()
+    run(engine.tick())
+    assert open_ids(ctx) == ["pipe:answer-unsigned:1"] and ctx.bus.words >= 1
+
+    async def broken(snap, now):
+        raise RuntimeError("no")
+    monkeypatch.setattr(h, "evaluate", broken)
+    assert run(engine.tick()).created == 0
+    assert [e["error"] for e in events(caplog) if e["event"] == "engine.health_failed"] == ["runtimeerror"]
+
+
+# The snapshot.
+
+def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_yet(tmp_path):
+    ctx = make_ctx(tmp_path)
+    snap = Health(ctx).snapshot(T0)
+    assert list(snap) == ["at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier",
+                          "executors", "builds", "reconciliation"]
+    assert (snap["at"], snap["gateway"]) == (ts(T0), {"env": "prod", "commit": None, "started_at": ts(T0)})
+    assert snap["scanner"] == {"last_pass_at": None, "last_pass_ok": None, "silent_s": None, "hosts_ok": [],
+                               "hosts_failed": []}
+    assert snap["hosts"] == [] and snap["sources"] == {
+        "router_store": "unreadable", "discussion_store": "unreadable", "state_json": "unreadable",
+        "catalog": "unreadable", "stewards": "unreadable"}
+    assert snap["writes"] == {"enabled": True, "kill_switch": False, "breaker": UNTRIPPED, "paused": []}
+    assert snap["router_copy"] == ApprovedCopy().status() and snap["notifier"] == NOTIFIER_OFF
+    assert snap["executors"] == {"router": 0, "discussion": 0, "conductor": 0}
+    assert (snap["builds"], snap["reconciliation"]) == ([], None) and floats(snap) == []
+
+
+def test_the_snapshot_reads_the_scanner_the_sources_and_the_hosts(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    ctx.catalog.set_hosts({"hera": HostState(True, T0, T0), "clio": HostState(False, T0 - 60, None)})
+    stored(ctx, "qna:" + "c" * 12, host="clio")
+    stored(ctx, "qna:" + "d" * 12, host="clio", blocking={"value": True, "how": "modal", "blocks": None})
+    h = Health(ctx)
+    nix = FakeSources(now=T0).steward_files["nix-steward"]
+    check(h, T0 + 130, state=StateView(1, PASS, {}, {}), router_source="locked", state_source="stale",
+          stewards={"nix-steward": dataclasses.replace(nix, ledger=None)})
+    got = h.snapshot(T0 + 130)
+    assert got["gateway"]["commit"] == gateway_commit()
+    assert got["scanner"] == {"last_pass_at": "2026-11-07T22:20:05.000Z", "last_pass_ok": False, "silent_s": 120,
+                              "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"]}
+    assert got["sources"] == {"router_store": "locked", "discussion_store": "ok", "state_json": "stale",
+                              "catalog": "ok", "stewards": "unreadable"}
+    assert got["hosts"] == [
+        {"host": "hera", "reachable": True, "since": ts(T0), "open_items": 0, "blocking_items": 0},
+        {"host": "clio", "reachable": False, "since": ts(T0 - 60), "open_items": 2, "blocking_items": 1}]
+    check(h, T0 + 135, stewards={"nix-steward": nix})
+    assert h.snapshot(T0 + 135)["sources"]["stewards"] == "ok" and floats(h.snapshot(T0 + 135)) == []
+
+
+def test_the_snapshot_reports_the_switches_the_executors_and_the_builds(tmp_path):
+    ctx = make_ctx(tmp_path)
+    iphone, ipad = enrol(ctx), enrol(ctx, 3, 4)
+    ctx.db.execute("UPDATE devices SET build = ? WHERE device_id = ?",
+                   (json.dumps({"commit": "a" * 40, "profile_expires_at": ts(T0 + 7 * DAY)}), ipad))
+    append_audit(ctx.db, audit_body("build-approve", T0, commit="a" * 40, by="terminal", verdict="accepted"), T0)
+    make_kill_switch(ctx.cfg)
+    ctx.switches.pause_path("conductor", "router_drift", T0)
+    stored(ctx, "qna:" + "a" * 12, state="sending")
+    for text in ("by the discussion", "by the conductor route"):
+        message = {**blank_message(CHAT, None, "john", ts(T0)), "text": text, "delivery": {"state": "sending"}}
+        kept = put_message(ctx.db, message, T0, f"turn:{text}", False)
+    ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, op, prompt, state) "
+                   "VALUES ('s1', '48d63b54-1793914207', ?, ?, 'message', 'x', 'sending')", (CHAT, kept["message_id"]))
+    got = Health(ctx).snapshot(T0)
+    assert got["writes"] == {"enabled": False, "kill_switch": True, "breaker": UNTRIPPED,
+                             "paused": [{"path": "conductor", "cause": "router_drift", "since": ts(T0)}]}
+    assert got["executors"] == {"router": 1, "discussion": 1, "conductor": 1}
+    assert got["builds"] == [
+        {"device_id": iphone, "name": "iPhone", "commit": "dev", "profile_expires_at": None, "approved": False,
+         "last_refresh": None},
+        {"device_id": ipad, "name": "iPad", "commit": "a" * 40, "profile_expires_at": ts(T0 + 7 * DAY),
+         "approved": True, "last_refresh": None}]
+    dev = make_ctx(tmp_path / "dev", "dev")
+    enrol(dev)
+    assert Health(dev).snapshot(T0)["builds"][0]["approved"] is True  # a development build, on the development gateway
+
+
+def test_the_snapshot_changes_with_what_it_reports_and_not_with_the_clock_alone(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0, state=StateView(1, PASS, {}, {}))  # the pass completed at T0 - 5
+
+    def without_at(now):
+        return {key: value for key, value in h.snapshot(now).items() if key != "at"}
+    assert without_at(T0 + 10) == without_at(T0 + 54)
+    assert without_at(T0 + 55)["scanner"]["silent_s"] == 60
+
+
+# The reconciliation.
+
+def receipt(key, kind="error", question_id=None, discussion_id=None, sent_at=T0 + 30):
+    return Receipt(key, kind, "local/x", question_id, discussion_id, sent_at)
+
+
+def test_a_day_is_reconciled_by_the_local_date_its_receipts_were_sent(tmp_path):
+    midnight = datetime(2026, 11, 8, tzinfo=ZoneInfo(TZ)).timestamp()
+    receipts = {"a" * 64: receipt("a" * 64, sent_at=midnight - 1), "b" * 64: receipt("b" * 64, sent_at=midnight),
+                "c" * 64: receipt("c" * 64, discussion_id="d-1", sent_at=midnight + 5),
+                "d" * 64: receipt("d" * 64, kind="question", sent_at=midnight + 6)}
+    items = {"page:" + "b" * 32, CHAT, "stq:nix-steward:nix-4"}
+    assert reconcile_day(receipts, items, {}, {"d-1": CHAT}, {"a" * 64, "e" * 64}, 2, date(2026, 11, 8), TZ,
+                         page_items={"d" * 64: "stq:nix-steward:nix-4"}) == {
+        "date": "2026-11-08", "discord_pages": 3, "app_items": 3, "missing": 0, "app_only": 1, "missed_menus": 2}
+    assert reconcile_day(receipts, items, {}, {}, set(), 0, date(2026, 11, 7), TZ)["discord_pages"] == 1
+
+
+def test_the_reconciliation_runs_on_a_new_state_and_raises_its_notice_while_pages_are_missing(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0)  # the first check: receipts count from here
+    assert meta_get(ctx.db, RECONCILE_FROM) == repr(T0)
+    key = "a" * 64
+    view = StateView(1, PASS, {key: receipt(key)}, {})
+    check(h, T0 + 60, state=view, state_changed=True)
+    day = {"date": "2026-11-07", "discord_pages": 1, "app_items": 0, "missing": 1, "app_only": 0, "missed_menus": 0}
+    assert notices(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
+    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-07")) == day == h.snapshot(T0 + 60)["reconciliation"]
+    native = {**blank_item("page:x", "notice", "page")["native"], "dedupe_key": key}
+    stored(ctx, "page:" + key[:32], kind="notice", source="page", since=T0 + 62, native=native)
+    check(h, T0 + 65, state=view)  # no new state.json: nothing is reconciled
+    assert "pipe:reconcile:1" in notices(ctx)
+    check(h, T0 + 70, state=view, state_changed=True)
+    assert notices(ctx) == {} and h.snapshot(T0 + 70)["reconciliation"] == {**day, "app_items": 1, "missing": 0}
+
+
+def test_receipts_sent_before_the_first_check_are_never_the_apps_to_hold(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0 + 100)
+    early, late = "a" * 64, "b" * 64
+    native = {**blank_item("page:x", "notice", "page")["native"], "dedupe_key": early}
+    stored(ctx, "page:" + early[:32], kind="notice", source="page", since=T0 + 100, native=native)
+    view = StateView(1, PASS, {early: receipt(early, sent_at=T0 + 30), late: receipt(late, sent_at=T0 + 130)}, {})
+    check(h, T0 + 140, state=view, state_changed=True)
+    assert h.snapshot(T0 + 140)["reconciliation"] == {
+        "date": "2026-11-07", "discord_pages": 1, "app_items": 0, "missing": 1, "app_only": 0, "missed_menus": 0}
+
+
+def test_the_day_that_ended_is_reconciled_once_more_at_the_first_check_after_midnight(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0)
+    key = "a" * 64
+    view = StateView(1, PASS, {key: receipt(key)}, {})
+    check(h, T0 + 60, state=view, state_changed=True)
+    native = {**blank_item("page:x", "notice", "page")["native"], "dedupe_key": key}
+    stored(ctx, "page:" + key[:32], kind="notice", source="page", since=T0 + 3600, native=native)
+    stored(ctx, "menu:48d63b54-1793914207", since=T0 + 3700)
+    check(h, MIDNIGHT + 5, state=view)
+    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-07")) == {
+        "date": "2026-11-07", "discord_pages": 1, "app_items": 1, "missing": 0, "app_only": 0, "missed_menus": 1}
+    today = {"date": "2026-11-08", "discord_pages": 0, "app_items": 0, "missing": 0, "app_only": 0, "missed_menus": 0}
+    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-08")) == today == h.snapshot(MIDNIGHT + 5)["reconciliation"]
+    assert [item_id for item_id in open_ids(ctx) if item_id.startswith("pipe:reconcile:")] == []
+
+
+def test_a_forms_middle_tab_a_stewards_q_line_and_a_discussion_count_as_their_items(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0)
+    form = stored(ctx, "qna:" + "a" * 12, native={**blank_item("qna:x", "poll", "menu")["native"],
+                                                  "router_id": "a" * 12})
+    for step in ("b" * 12, "c" * 12):  # the form moves on, its item naming only its current step
+        form = put_item(ctx.db, {**form, "native": {**form["native"], "router_id": step}}, T0, ctx.tag_key)
+    steward = stored(ctx, "stq:nix-steward:nix-4", native={**form["native"], "router_id": None, "dedupe_key": "k" * 64})
+    put_item(ctx.db, {**steward, "native": {**steward["native"], "dedupe_key": "m" * 64}}, T0, ctx.tag_key)
+    stored(ctx, CHAT, kind="chat", source="discussion", native={**form["native"], "router_id": None,
+                                                              "discussion_ids": ["d-1"]})
+    receipts = {**{c * 64: receipt(c * 64, kind="question", question_id=c * 12) for c in "abc"},
+                **{c * 64: receipt(c * 64, kind="question") for c in "km"},
+                "d" * 64: receipt("d" * 64, kind="question", discussion_id="d-1"),
+                "f" * 64: receipt("f" * 64, kind="question", question_id="f" * 12)}
+    check(h, T0 + 60, state=StateView(1, PASS, receipts, {}), state_changed=True)
+    assert h.snapshot(T0 + 60)["reconciliation"] == {
+        "date": "2026-11-07", "discord_pages": 7, "app_items": 6, "missing": 1, "app_only": 0, "missed_menus": 0}
+
+
+# The report.
+
+def test_the_resolve_times_by_source_of_the_items_closed_in_the_window(tmp_path):
+    ctx = make_ctx(tmp_path)
+    now = T0 + DAY
+    for n, wait in enumerate((600, 60, 900, 120), 1):
+        closed(ctx, f"qna:{n:012x}", T0, T0 + wait)
+    closed(ctx, f"qna:{9:012x}", T0, T0 + 30, source="review")
+    closed(ctx, f"qna:{10:012x}", T0 - 20 * DAY, T0 - 20 * DAY + 5)  # left before the window
+    stored(ctx, f"qna:{11:012x}")  # still open
+    assert measurements(ctx.db, TZ, now, 14)["resolve_times"] == {
+        "menu": {"count": 4, "median_s": 120, "p90_s": 900}, "review": {"count": 1, "median_s": 30, "p90_s": 30}}
+
+
+def test_the_waits_at_idle_prose_questions_the_noise_and_the_missed_menus(tmp_path):
+    ctx = make_ctx(tmp_path)
+    now = T0 + DAY
+    closed(ctx, "page:" + "a" * 32, T0, T0 + 900, kind="chat", source="page")
+    stored(ctx, "page:" + "b" * 32, kind="chat", source="page")
+    stored(ctx, "page:" + "c" * 32, kind="notice", source="page")
+    for at in (now - 3600, now - 20 * DAY):
+        ctx.db.execute("INSERT INTO noise VALUES (?, NULL, 'local/x', '7c1e2b9a40d3', ?)", ("page:" + "a" * 32, at))
+    stored(ctx, "menu:48d63b54-1793914207", since=T0)
+    stored(ctx, "menu:98b49bcc-1792520694", since=now - 20 * DAY)
+    got = measurements(ctx.db, TZ, now, 14)
+    assert got["prose_waits"] == {"count": 1, "median_s": 900, "p90_s": 900, "waiting": 1}
+    assert (got["noise"], got["missed_menus"]) == ({"count": 1}, 1)
+
+
+def test_the_risk_rules_that_fired_and_the_protected_share_of_the_items_that_ask(tmp_path):
+    ctx = make_ctx(tmp_path)
+    for n, (level, rule) in enumerate((("protected", "vocab:git push"), ("protected", "vocab:git push"),
+                                       ("protected", "vocab:rm -rf"), ("risky", "permission-dialog"),
+                                       ("routine", None), ("routine", None)), 1):
+        stored(ctx, f"qna:{n:012x}", risk={"level": level, "rule": rule, "context_word": None})
+    stored(ctx, "pipe:breaker:1", kind="notice", source="pipeline")
+    assert measurements(ctx.db, TZ, T0 + DAY, 14)["risk"] == {
+        "items": 6, "protected": 3, "risky": 1, "share_protected": "50%",
+        "by_rule": {"vocab:git push": 2, "permission-dialog": 1, "vocab:rm -rf": 1}}
+
+
+def test_the_reconciliation_of_each_kept_day_in_the_window(tmp_path):
+    ctx = make_ctx(tmp_path)
+    with txn(ctx.db):
+        for day in ("2026-10-01", "2026-11-07", "2026-11-08"):
+            meta_set(ctx.db, DAY_KEY + day, json.dumps({"date": day, "discord_pages": 1}))
+    assert [d["date"] for d in measurements(ctx.db, TZ, MIDNIGHT + DAY, 14)["reconciliation"]] == [
+        "2026-11-07", "2026-11-08"]
+
+
+def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    secret = {**blank_item("qna:x", "poll", "menu")["asker"], "title": "Secret Positron work"}
+    closed(ctx, "qna:" + "a" * 12, T0, T0 + 60, positron=True, asker=secret,
+           risk={"level": "protected", "rule": "vocab:git push", "context_word": None})
+    with txn(ctx.db):
+        meta_set(ctx.db, DAY_KEY + "2026-11-07", json.dumps({"date": "2026-11-07", "discord_pages": 142,
+                                                             "app_items": 141, "missing": 1, "app_only": 0,
+                                                             "missed_menus": 1}))
+    monkeypatch.setattr("agent_inbox.cli.time", SimpleNamespace(time=lambda: T0 + DAY))
+    argv = ["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "report"]
+    assert main(argv) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines() == [
+        "Resolve times of the items closed in the last 14 days, by source:",
+        "      1 menu: median 60 s, p90 60 s",
+        "Waits at idle prose questions: 0 left the stream (median -, p90 -), 0 still waiting",
+        "Not a question reports: 0",
+        "Menus the scanner missed: 0",
+        "Risk: 100% protected, 1 of 1 items, 0 risky",
+        "      1 vocab:git push",
+        "Reconciliation, by day:",
+        ("  2026-11-07: Discord pages 142 · in the app 141 · missing 1 · in the app only 0 · "
+         "menus not read by the scanner 1")]
+    assert main([*argv, "--json", "--days", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "Secret" not in out and json.loads(out)["resolve_times"]["menu"]["count"] == 1
+
+
+def test_the_report_says_when_the_store_cannot_be_read_and_makes_none(tmp_path, capsys):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    assert main(["--env", "prod", "--state-dir", str(tmp_path), "report"]) == 1
+    assert capsys.readouterr().err.startswith(f"cannot read {tmp_path / 'inbox.sqlite3'}: ")
+    assert not (tmp_path / "inbox.sqlite3").exists()
+    with pytest.raises(SystemExit) as exit_:
+        main(["--env", "prod", "--state-dir", str(tmp_path), "report", "--days", "-1"])
+    assert exit_.value.code == 2

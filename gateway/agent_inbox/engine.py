@@ -27,6 +27,8 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   and before withdrawal, so that a closed topic's rule 4 finds an answer that its own evidence settled already; and
   first, one whose executor was cut off, from its steward's lines and then its send's row
   (`executors.steward.settle_cut_off`, §4.7). A settle's notice is raised once its write has landed.
+- The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
+  tick's snapshot, so that the reconciliation finds the items that the tick registered.
 Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
 an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first. The notes
 are kept until withdrawal's rule 5 has used them, so a tick that fails before then leaves them to the next.
@@ -211,9 +213,9 @@ class Engine(Withdrawal):
         """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
-        (`_settle_steward_answers`); and last the rules of withdrawal and the timers, in their order
-        (`Withdrawal._withdraw`). Every write of the tick, a matched reply's and a settle's included, moves the head,
-        so `tick` wakes the streams for it."""
+        (`_settle_steward_answers`); then the rules of withdrawal and the timers, in their order
+        (`Withdrawal._withdraw`); and last the gateway's health checks (`_check_health`). Every write of the tick, a
+        matched reply's, a settle's and a notice's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
@@ -231,7 +233,20 @@ class Engine(Withdrawal):
         await self._match_replies(snap.now)
         await self._settle_steward_answers(snap.now)
         await self._withdraw(snap)
+        await self._check_health(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
+
+    async def _check_health(self, snap: Snapshot) -> None:
+        """The gateway's health checks over the tick's snapshot (`health.Health.evaluate`, Task 36), when the context
+        has them (`Context.attach_health`), once registration and withdrawal are written, so that the reconciliation
+        finds the items that the tick registered. A failure, which the checks keep to one check where they can, is
+        logged, and the tick ends as it would."""
+        if self.ctx.health_checks is None:
+            return
+        try:
+            await self.ctx.health_checks.evaluate(snap, snap.now)
+        except Exception as error:
+            log_event("engine.health_failed", error=type(error).__name__.lower())
 
     def _first_start(self, snap: Snapshot) -> None:
         """The first start's end (§12.11; the coordinator's ruling on Task 25): once each of the router's store, the

@@ -59,6 +59,11 @@ class FakeSources:
 
     async def snapshot(self, now: float, router_ids: Iterable[str] = ()) -> Snapshot:
         self.calls.append(("snapshot", now, tuple(router_ids)))
+        return self.snapshot_now()
+
+    def snapshot_now(self) -> Snapshot:
+        """The snapshot of the fields as they stand, made without awaiting and recording no call (Task 36), for a test
+        that hands one to a check itself."""
         return Snapshot(self.now, self.router_rows, self.router_source, self.discussions, self.state,
                         self.state_changed, self.steward_files, self.sessions, self.hosts, self.discussion_source,
                         self.state_source)

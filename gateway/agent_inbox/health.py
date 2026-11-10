@@ -1,0 +1,636 @@
+"""The gateway's health (design §8.1, §12.9, §12.10, §16.1; contracts C0.5, C10.1, C11.8): its own notices, the checks
+that raise and clear them at each engine tick, the daily reconciliation of the scanner's delivery receipts with the
+items, C10.1's health snapshot, which sync, the event streams and the freshness line take (C10.2), and the measurements
+that `agent-inbox report` prints.
+
+A notice is an item, `pipe:<check>:<episode>` (C0.5), shaped by `shape.pages.shape_pipe`, whose ask is C11.8's line
+for its check (`vocab.NOTICE_ASKS`), and which leaves the stream through `lifecycle.close` as every item does.
+`Notices` keeps each check's episodes in the store's `checks` table, never in the process, so that every instance of it
+agrees and a restart keeps them. Most checks watch a condition: its notice is raised once when the condition arises, its
+ask kept up to date while it lasts, and it is cleared, `Running again`, once the condition has gone (§8.3); the next
+time it arises is the next episode. Two watch events, `not-applied` and `answer-unsigned`: each event is an episode
+of its own, which ends as it begins, so that a second event never rewrites the first one's notice (`Notices.once`).
+Every health notice is time-sensitive but `router-changed` (§8.1, `shape_pipe`).
+
+`Health` runs the checks over each tick's snapshot (`evaluate`), raises the events that others report through the
+context (`raise_notice`, `breaker_tripped`), and serves C10.1's snapshot (`snapshot`), every key of it present and
+null where nothing is known yet (CC-3). The snapshot is read again for every sync and every round of each stream,
+which send a health frame only when it differs from the last one but for its `at` (the coordinator's ruling on Task
+27), so it changes only when something it reports does: the scanner's silence is given in whole minutes, as the
+freshness line shows it.
+
+The reconciliation (§12.10) compares the receipts of the pages that Discord confirmed on a local day with the items
+the gateway holds, after each new `state.json` and once more at local midnight for the day that ended; each day's
+result is kept in `meta`, where the report reads it, and a day with pages that reached Discord but not the app raises
+the `reconcile` notice. The scanner never prunes its receipts, so each day counts only the receipts sent that day, and
+only those sent since the gateway first checked its health: the first start imports only what is still open (§12.11),
+and a page that Discord took before it was never the app's to hold.
+
+Nothing here serves a session's words but through `shape_pipe`, which sanitizes each ask, and the measurements report
+counts and times, never an item's text or a session's title (C1.6)."""
+import asyncio
+import functools
+import json
+import math
+import sqlite3
+from collections import Counter
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
+
+from agent_inbox.audit import approvals
+from agent_inbox.clock import parse_ts, ts
+from agent_inbox.ids import ITEM_ID
+from agent_inbox.lifecycle import close, stream_of
+from agent_inbox.limits import PAUSE_CAUSE
+from agent_inbox.logrule import log_event
+from agent_inbox.model import CLOSED_STATES
+from agent_inbox.pairing import roster
+from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.routerstore import winner_of
+from agent_inbox.readers.scanstate import Receipt, StateView, host_of
+from agent_inbox.readers.stewards import StewardFiles
+from agent_inbox.routercopy import NO_COPY, GitFailed, resolve_commit
+from agent_inbox.shape.pages import shape_pipe
+from agent_inbox.shape.risk import percent
+from agent_inbox.sources import Snapshot
+from agent_inbox.store import AUDIT_KEPT_S, DAY, get_item, meta_get, meta_set, put_item, txn
+from agent_inbox.vocab import NOTICE_ASKS, VIA_WORDS, line
+
+if TYPE_CHECKING:  # the context names this module's Health, so it is imported only for the annotations
+    from agent_inbox.context import Context
+
+SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
+UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
+NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}  # C10.1 in slice 1
+RECONCILE_FROM = "reconcile_from"  # meta: when the gateway first checked its health, from which receipts count
+DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its local date, `YYYY-MM-DD`
+_NOT_READ = "unreadable"  # C10.1's state of a source that no snapshot has read yet
+_GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose commit the snapshot names
+
+
+@functools.cache
+def gateway_commit() -> str | None:
+    """The commit that the gateway's code is checked out at, read once a process (C10.1's `gateway.commit`); None when
+    git cannot tell."""
+    try:
+        return resolve_commit(_GATEWAY_DIR, "HEAD")
+    except GitFailed:
+        return None
+
+
+# The notices (§8.1, C11.8).
+
+def _ask(check: str, tz: str, **args: object) -> str:
+    """C11.8's ask for `check`, `host-<host>`'s line for any host, filled from `args` (`vocab.line`). A check outside
+    C11.8 is a KeyError, and so is a placeholder with no value."""
+    return line(NOTICE_ASKS["host" if check.startswith("host-") else check], tz, **args)
+
+
+def _item_id(check: str, episode: int) -> str:
+    return f"pipe:{check}:{episode}"
+
+
+class Notices:
+    """The gateway's notices, each check's episodes kept in the store's `checks` table: `open` raises a condition's
+    notice, or keeps the one raised up to date; `clear` ends it; `once` raises an event's. Each write announces itself
+    on the bus, so that the event streams send it at once, whoever raised it (a request's breaker trip, a refresh
+    result). A call that changes nothing writes nothing and takes no write lock: the checks run every 5 s."""
+
+    def __init__(self, ctx: Context) -> None:
+        self.ctx = ctx
+
+    def open(self, check: str, now: float, *, notice_action: str | None = None, **args: object) -> dict:
+        """The notice of `check`'s open episode, as stored: a new episode, `pipe:<check>:<n>`, `n` one past the last,
+        when none is open (or its item is gone, as after a month marked read), raised at `now`, and else the open one
+        with its ask, C11.8's line filled from `args`, updated in place, its `since` and its state kept, so that a
+        notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed`. A check
+        outside C11.8, or whose id is not C0.5's, is a KeyError or a ValueError (`shape_pipe`), and nothing is
+        written."""
+        ask = _ask(check, self.ctx.cfg.tz, **args)
+        row = self._row(check)
+        shown = self._shown(check, row)
+        if shown is not None:
+            fresh = shape_pipe(check, row["episode"], ask, now, self.ctx.cfg.name, notice_action)
+            if (fresh["ask"], fresh["notice_action"]) == (shown["ask"], shown["notice_action"]):
+                return shown
+            with txn(self.ctx.db):
+                written = put_item(self.ctx.db, {**shown, "ask": fresh["ask"], "notice_action": fresh["notice_action"]},
+                                   now, self.ctx.tag_key)
+        else:
+            with txn(self.ctx.db):
+                written = self._begin(check, row, ask, now, notice_action)
+        self.ctx.bus.notify()
+        return written
+
+    def once(self, check: str, now: float, **args: object) -> dict:
+        """The notice of one event of `check` (`not-applied`, `answer-unsigned`), as stored: a new episode, raised at
+        `now`, which ends as it begins, so that the next event of the check is a notice of its own and never rewrites
+        this one, which stays in the stream until John reads it. Refused as `open` refuses."""
+        ask = _ask(check, self.ctx.cfg.tz, **args)
+        with txn(self.ctx.db):
+            written = self._begin(check, self._row(check), ask, now, None)
+            self.ctx.db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
+        self.ctx.bus.notify()
+        return written
+
+    def clear(self, check: str, now: float) -> None:
+        """End `check`'s open episode at `now`: its notice, while it is still in the stream, closed `cleared` with
+        C1.5's `Running again {time}` (`lifecycle.close`, variant 1), and its episode marked ended either way, so that
+        the next time the condition arises it is a new one. A notice John marked read keeps its reason. Nothing is
+        written while no episode is open."""
+        row = self._row(check)
+        if row is None or not row["open"]:
+            return
+        with txn(self.ctx.db):
+            self.ctx.db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
+            item = get_item(self.ctx.db, _item_id(check, row["episode"]))
+            if item is not None and item["stream"] is not None:
+                put_item(self.ctx.db, close(item, "cleared", "cleared", now, self.ctx.cfg.tz, variant=1), now,
+                         self.ctx.tag_key)
+        self.ctx.bus.notify()
+
+    def open_checks(self) -> set[str]:
+        """The checks whose episode is open."""
+        return {row["name"] for row in self.ctx.db.execute("SELECT name FROM checks WHERE open = 1")}
+
+    def _row(self, check: str) -> sqlite3.Row | None:
+        return self.ctx.db.execute("SELECT episode, open FROM checks WHERE name = ?", (check,)).fetchone()
+
+    def _shown(self, check: str, row: sqlite3.Row | None) -> dict | None:
+        """The stored notice of `check`'s open episode; None while none is open, or its item is gone."""
+        return None if row is None or not row["open"] else get_item(self.ctx.db, _item_id(check, row["episode"]))
+
+    def _begin(self, check: str, row: sqlite3.Row | None, ask: str, now: float, notice_action: str | None) -> dict:
+        """In the caller's transaction: `check`'s next episode, its notice shaped and stored in the stream, and the
+        episode recorded open."""
+        episode = 1 if row is None else row["episode"] + 1
+        item = shape_pipe(check, episode, ask, now, self.ctx.cfg.name, notice_action)
+        item["stream"] = stream_of(item)
+        written = put_item(self.ctx.db, item, now, self.ctx.tag_key)
+        self.ctx.db.execute("INSERT INTO checks (name, episode, open, opened_at, cleared_at) VALUES (?, ?, 1, ?, NULL) "
+                            "ON CONFLICT (name) DO UPDATE SET episode = excluded.episode, open = 1, "
+                            "opened_at = excluded.opened_at, cleared_at = NULL", (check, episode, now))
+        return written
+
+
+# The daily reconciliation (§12.10).
+
+def reconcile_day(receipts: dict[str, Receipt], item_ids: set[str], qna_ids: dict[str, str], chat_ids: dict[str, str],
+                  page_keys_today: set[str], menu_items_today: int, day: date, tz: str, *,
+                  page_items: dict[str, str] | None = None) -> dict:
+    """C10.1's `reconciliation` of the local `day` in `tz`: `discord_pages`, the receipts sent that day; `app_items`,
+    those whose page has an item among `item_ids`: a page with a `question_id` the item that `qna_ids` names for it
+    (a router card's own, or its form's, the form's first id included), one with a `discussion_id` the chat that
+    `chat_ids` names, and any other the item that `page_items` names for its key, a steward's question whose Q line it
+    paged, else its own, `page:` and the key's first 32 hex; `missing`, the rest; `app_only`, the keys of
+    `page_keys_today`, the day's pages that the app holds, that no receipt names; and `missed_menus`, as given."""
+    zone = ZoneInfo(tz)
+    held = page_items or {}
+    sent = [receipt for receipt in receipts.values() if datetime.fromtimestamp(receipt.sent_at, zone).date() == day]
+
+    def item_of(receipt: Receipt) -> str | None:
+        if receipt.question_id:
+            return qna_ids.get(receipt.question_id)
+        if receipt.discussion_id:
+            return chat_ids.get(receipt.discussion_id)
+        return held.get(receipt.key, "page:" + receipt.key[:32])
+
+    reached = sum(1 for receipt in sent if item_of(receipt) in item_ids)
+    return {"date": day.isoformat(), "discord_pages": len(sent), "app_items": reached, "missing": len(sent) - reached,
+            "app_only": len(page_keys_today - receipts.keys()), "missed_menus": menu_items_today}
+
+
+def _day_bounds(day: date, tz: str) -> tuple[float, float]:
+    """The first instant of the local `day` and of the next, in Unix seconds."""
+    zone = ZoneInfo(tz)
+    return (datetime.combine(day, time(), zone).timestamp(),
+            datetime.combine(day + timedelta(days=1), time(), zone).timestamp())
+
+
+def _local_day(t: float, tz: str) -> date:
+    return datetime.fromtimestamp(t, ZoneInfo(tz)).date()
+
+
+def _in_range(db: sqlite3.Connection, query: str, prefix: str, *params: object) -> list[sqlite3.Row]:
+    """`query`'s rows for the items whose id has `prefix`, `qna:` say, its `{ids}` the id's range, which reads the
+    primary key's index rather than every item."""
+    return db.execute(query.format(ids=f"id >= '{prefix}' AND id < '{prefix[:-1]};'"), params).fetchall()
+
+
+def _qna_ids(db: sqlite3.Connection, since: float) -> dict[str, str]:
+    """The router rows the `qna:` items stand for, by row id: each card's own, its form's current step, and every step
+    that an event of the item since `since` showed as current, so that a form's middle tab, which the item names no
+    more, still counts as the form's (§4.3 row 12)."""
+    ids: dict[str, str] = {}
+    for row in _in_range(db, "SELECT id, json_extract(data, '$.native.router_id') AS step FROM items WHERE {ids}",
+                         "qna:"):
+        ids[row["id"].removeprefix("qna:")] = row["id"]
+        if row["step"]:
+            ids.setdefault(row["step"], row["id"])
+    for row in db.execute("SELECT DISTINCT target, json_extract(data, '$.native.router_id') AS step FROM events "
+                          "WHERE type = 'item' AND target >= 'qna:' AND target < 'qna;' AND at >= ?", (ts(since),)):
+        if row["step"]:
+            ids.setdefault(row["step"], row["target"])
+    return ids
+
+
+def _chat_ids(db: sqlite3.Connection) -> dict[str, str]:
+    """The chats, by each discussion that one binds (C1.2's `native.discussion_ids`)."""
+    rows = db.execute("SELECT items.id AS chat, bound.value AS discussion FROM items, "
+                      "json_each(items.data, '$.native.discussion_ids') AS bound "
+                      "WHERE items.id >= 'chat:' AND items.id < 'chat;'")
+    return {row["discussion"]: row["chat"] for row in rows}
+
+
+def _held_pages(db: sqlite3.Connection, since: float) -> dict[str, str]:
+    """The pages that a steward's question holds, by the page's key: the one each `stq:` item shows now, and each that
+    an event of the item since `since` showed, since a newer page of the question takes the place of the last."""
+    held: dict[str, str] = {}
+    for row in _in_range(db, "SELECT id, json_extract(data, '$.native.dedupe_key') AS key FROM items WHERE {ids}",
+                         "stq:"):
+        if row["key"]:
+            held[row["key"]] = row["id"]
+    for row in db.execute("SELECT DISTINCT target, json_extract(data, '$.native.dedupe_key') AS key FROM events "
+                          "WHERE type = 'item' AND target >= 'stq:' AND target < 'stq;' AND at >= ?", (ts(since),)):
+        if row["key"]:
+            held.setdefault(row["key"], row["target"])
+    return held
+
+
+def _since_in(db: sqlite3.Connection, prefix: str, start: float, end: float, what: str) -> list[sqlite3.Row]:
+    """`what` of each item with `prefix` whose `since` falls between `start` and `end`."""
+    return _in_range(db, f"SELECT {what} FROM items WHERE {{ids}} AND since >= ? AND since < ?", prefix, ts(start),
+                     ts(end))
+
+
+def _reconciled(db: sqlite3.Connection, state: StateView, day: date, tz: str) -> dict:
+    """The reconciliation of the local `day` (`reconcile_day`), from `state`'s receipts and what the store holds, kept
+    in `meta` as that day's, in its own transaction, and returned. Only the receipts sent since `meta.reconcile_from`
+    count, and a page key that an earlier receipt names is no page of the app's alone."""
+    start, end = _day_bounds(day, tz)
+    since = meta_get(db, RECONCILE_FROM)
+    counted = {key: receipt for key, receipt in state.receipts.items()
+               if since is None or receipt.sent_at >= float(since)}
+    earlier = state.receipts.keys() - counted.keys()
+    pages = {row["key"] for row in _since_in(db, "page:", start, end,
+                                             "json_extract(data, '$.native.dedupe_key') AS key") if row["key"]}
+    (menus,) = _since_in(db, "menu:", start, end, "COUNT(*)")[0]
+    got = reconcile_day(counted, {row["id"] for row in db.execute("SELECT id FROM items")}, _qna_ids(db, start - DAY),
+                        _chat_ids(db), pages - earlier, menus, day, tz, page_items=_held_pages(db, start - DAY))
+    with txn(db):
+        meta_set(db, DAY_KEY + got["date"], json.dumps(got, separators=(",", ":")))
+    return got
+
+
+# The snapshot (C10.1).
+
+def _whole_minutes(seconds: float) -> int:
+    """`seconds`, never below 0, in whole minutes, as seconds."""
+    return 60 * int(max(0.0, seconds) // 60)
+
+
+def _scanner(state: StateView | None, now: float) -> dict:
+    """C10.1's `scanner`, from the latest good view of `state.json`: its last pass's completion, whether that pass
+    listed every host it tried, its silence at `now` in whole minutes, and the hosts it listed and failed; null and
+    empty before any pass is known (CC-3)."""
+    p = None if state is None else state.pass_result
+    if p is None:
+        return {"last_pass_at": None, "last_pass_ok": None, "silent_s": None, "hosts_ok": [], "hosts_failed": []}
+    covered = {host_of(where) for where in p.session_ids} | p.failed_hosts
+    return {"last_pass_at": ts(p.completed_at), "last_pass_ok": not p.failed_hosts,
+            "silent_s": _whole_minutes(now - p.completed_at), "hosts_ok": sorted(covered - p.failed_hosts),
+            "hosts_failed": sorted(p.failed_hosts)}
+
+
+def _open_by_host(db: sqlite3.Connection) -> dict[str, tuple[int, int]]:
+    """For each host with any, the rows of the unread stream and those of its blocking run (C2.6's run counts)."""
+    rows = db.execute("SELECT host, COUNT(*) AS rows, SUM(stream = 'blocking') AS blocking FROM items "
+                      "WHERE stream IS NOT NULL GROUP BY host")
+    return {row["host"]: (row["rows"], row["blocking"]) for row in rows}
+
+
+def _hosts(hosts: dict[str, HostState], counts: dict[str, tuple[int, int]]) -> list[dict]:
+    """C10.1's `hosts`: each host the catalog has tried, in its order, whether its last listing was got and since when,
+    and its rows of the unread stream (`_open_by_host`)."""
+    return [{"host": host, "reachable": state.reachable, "since": ts(state.since),
+             "open_items": counts.get(host, (0, 0))[0], "blocking_items": counts.get(host, (0, 0))[1]}
+            for host, state in hosts.items()]
+
+
+def _stewards_source(stewards: dict[str, StewardFiles]) -> str:
+    """C10.1's `sources.stewards`: `unreadable` while any steward's LEDGER.md cannot be read, where its questions are
+    kept (C8.5), else `ok`."""
+    return "unreadable" if any(files.ledger is None for files in stewards.values()) else "ok"
+
+
+def _executors(db: sqlite3.Connection) -> dict:
+    """C10.1's `executors`, the writes each executor carries now: the router's, cards `sending`; the discussion's,
+    John's messages `sending` that no conductor send carries; the conductor route's, its sends still `sending`."""
+    (router,) = _in_range(db, "SELECT COUNT(*) FROM items WHERE {ids} AND state = 'sending'", "qna:")[0]
+    (discussion,) = db.execute(
+        "SELECT COUNT(*) FROM messages WHERE json_extract(data, '$.delivery.state') = 'sending' "
+        "AND message_id NOT IN (SELECT message_id FROM conductor_sends WHERE message_id IS NOT NULL)").fetchone()
+    (conductor,) = db.execute("SELECT COUNT(*) FROM conductor_sends WHERE state = 'sending'").fetchone()
+    return {"router": router, "discussion": discussion, "conductor": conductor}
+
+
+def _builds(db: sqlite3.Connection, env: str) -> list[dict]:
+    """C10.1's `builds`: each active device's build as it last reported it (C6.5), and whether its commit is one that a
+    `build-approve` record approved, or, on the development gateway, a development build (`dev`). No refresh result is
+    read yet (C9.3; Task 37 reads them), so `last_refresh` is null."""
+    approved = {body.get("commit") for body in approvals(db, "build-approve")}
+    builds = []
+    for device in roster(db):
+        if device["state"] != "active":
+            continue
+        build = device["build"] or {}
+        commit = build.get("commit")
+        builds.append({"device_id": device["device_id"], "name": device["name"], "commit": commit,
+                       "profile_expires_at": build.get("profile_expires_at"),
+                       "approved": commit is not None and (commit in approved or (env == "dev" and commit == "dev")),
+                       "last_refresh": None})
+    return builds
+
+
+# The checks (§8.1).
+
+class Health:
+    """The gateway's health checks, its notices (`notices`) and C10.1's snapshot. `Context.attach_health` makes one the
+    context's: the engine then runs `evaluate` at each tick, sync and the streams serve `snapshot`, and the steward
+    executor's settle and the switches raise their notices through it."""
+
+    def __init__(self, ctx: Context) -> None:
+        self.ctx = ctx
+        self.notices = Notices(ctx)
+        self._started = ctx.clock.now()  # the gateway's start, `gateway.started_at`
+        self._commit: str | None = None
+        self._commit_read = False
+        self._state: StateView | None = None  # the latest good view of state.json, as the last check read it
+        self._sources: dict | None = None  # C10.1's sources but the catalog, as the last check read them
+        self._hosts: dict[str, HostState] = {}  # the hosts as the last check read them, while there is no catalog
+        self._checked_rows: set[tuple[str, str]] = set()  # the router rows' `app:` replies checked, by (row, reply)
+        self._confirmed: set[str] = set()  # the devices whose `pair-confirm` record has been found
+        self._day: date | None = None  # the local day of the last reconciliation
+        self._reconciliation: dict | None = None  # C10.1's `reconciliation`, as it last ran
+
+    async def evaluate(self, snapshot: Snapshot, now: float) -> None:
+        """Run every check over `snapshot`, read at `now`, each in a guard of its own, so that one that fails is logged
+        as `health.check_failed` and keeps no other from its turn. The first run reads the gateway's commit, off the
+        event loop, and records in `meta` when the reconciliation's receipts begin (`RECONCILE_FROM`)."""
+        if not self._commit_read:
+            self._commit, self._commit_read = await asyncio.to_thread(gateway_commit), True
+        if meta_get(self.ctx.db, RECONCILE_FROM) is None:
+            with txn(self.ctx.db):
+                meta_set(self.ctx.db, RECONCILE_FROM, repr(now))
+        self._state, self._hosts = snapshot.state, dict(snapshot.hosts)
+        self._sources = {"router_store": snapshot.router_source, "discussion_store": snapshot.discussion_source,
+                         "state_json": snapshot.state_source, "stewards": _stewards_source(snapshot.stewards)}
+        for name, check in (("scanner-silent", self._scanner_silent), ("host", self._unreachable_hosts),
+                            ("router", self._router_copy), ("breaker", self._breaker), ("reconcile", self._reconcile),
+                            ("answer-unsigned", self._unsigned_answers), ("roster-unseen", self._unseen_devices)):
+            try:
+                check(snapshot, now)
+            except Exception as error:
+                log_event("health.check_failed", check=name, error=type(error).__name__.lower())
+
+    def raise_notice(self, check: str, **args: object) -> None:
+        """The notice of an event that a part of the gateway reports, at the clock's time: `not-applied` with `q_id` and
+        `key`, from the settle of a steward's answer (Task 35, UX-4); each event is a notice of its own
+        (`Notices.once`)."""
+        self.notices.once(check, self.ctx.clock.now(), **args)
+
+    def breaker_tripped(self, cause: str, now: float) -> None:
+        """`Switches.on_trip`: the breaker tripped for `cause` at `now`, its `breaker` notice raised. The trip is told
+        from the request that tripped it, maybe inside its transaction, so a notice that cannot be written is logged
+        and never fails the request; the next check raises it."""
+        try:
+            self.notices.open("breaker", now, cause=cause)
+        except Exception as error:
+            log_event("health.notice_failed", check="breaker", error=type(error).__name__.lower())
+
+    def snapshot(self, now: float) -> dict:
+        """C10.1's health snapshot at `now`, every key present: the scanner and the sources as the last check read them,
+        `unreadable` before any; each host's state, the catalog's as it stands, and its rows of the stream; the write
+        switches; the router copy as its guard reports it (`CopyGuard.status`); the notifier, off in slice 1; the
+        executors' writes in hand; each active device's build; and the latest reconciliation, null before the first."""
+        db, switches = self.ctx.db, self.ctx.switches
+        catalog = self.ctx.catalog
+        read = self._sources or {}
+        kill, breaker = switches.kill_switch_on(), switches.breaker()
+        return {
+            "at": ts(now),
+            "gateway": {"env": self.ctx.cfg.env, "commit": self._commit, "started_at": ts(self._started)},
+            "scanner": _scanner(self._state, now),
+            "hosts": _hosts(self._hosts if catalog is None else catalog.hosts(), _open_by_host(db)),
+            "sources": {"router_store": read.get("router_store", _NOT_READ),
+                        "discussion_store": read.get("discussion_store", _NOT_READ),
+                        "state_json": read.get("state_json", _NOT_READ),
+                        "catalog": _NOT_READ if catalog is None else catalog.status_of_source(),
+                        "stewards": read.get("stewards", _NOT_READ)},
+            "writes": {"enabled": not kill and not breaker["tripped"], "kill_switch": kill, "breaker": breaker,
+                       "paused": switches.paused()},
+            "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
+            "notifier": dict(NOTIFIER_OFF),
+            "executors": _executors(db),
+            "builds": _builds(db, self.ctx.cfg.env),
+            "reconciliation": self._reconciliation,
+        }
+
+    def _scanner_silent(self, snap: Snapshot, now: float) -> None:
+        """`scanner-silent` while the scanner's last pass completed 300 s or more ago, or, with no pass known, while the
+        gateway has run that long without one."""
+        p = None if snap.state is None else snap.state.pass_result
+        since = self._started if p is None else p.completed_at
+        if now - since >= SILENT_AFTER_S:
+            self.notices.open("scanner-silent", now)
+        else:
+            self.notices.clear("scanner-silent", now)
+
+    def _unreachable_hosts(self, snap: Snapshot, now: float) -> None:
+        """`host-<host>` once a host has been unreachable for 900 s with rows in the stream, its count kept up to date
+        while the host stays unreachable, and cleared once a listing of it is got again. A host the snapshot does not
+        name says nothing, since a catalog that has not listed it since a restart knows nothing of it, and a host whose
+        check would make no id of C0.5 is logged and has no notice."""
+        counts, raised = _open_by_host(self.ctx.db), self.notices.open_checks()
+        for host, state in snap.hosts.items():
+            check = f"host-{host}"
+            if state.reachable:
+                self.notices.clear(check, now)
+                continue
+            n = counts.get(host, (0, 0))[0]
+            if check not in raised and (n == 0 or now - state.since < UNREACHABLE_AFTER_S):
+                continue
+            if not ITEM_ID.fullmatch(_item_id(check, 1)):
+                log_event("health.host_unnamed", host=host)
+                continue
+            self.notices.open(check, now, host=host, n=n)
+
+    def _router_copy(self, snap: Snapshot, now: float) -> None:
+        """`router-drift` while the router copy's guard reports drift or a write path is paused for it, which holds
+        every path before the first approval, the paths named in C10.1's order; and `router-changed`, which is not
+        time-sensitive, while the director has committed changes to the copy's files since the approved commit, with
+        its `review-router` action (§12.1)."""
+        status = dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status()
+        paths = [entry["path"] for entry in self.ctx.switches.paused() if entry["cause"] == PAUSE_CAUSE]
+        if status["drift"] or paths:
+            self.notices.open("router-drift", now, path=", ".join(paths) or "router")
+        else:
+            self.notices.clear("router-drift", now)
+        if status["commits_since"] > 0:
+            self.notices.open("router-changed", now, notice_action="review-router", n=status["files_changed"],
+                              m=status["commits_since"])
+        else:
+            self.notices.clear("router-changed", now)
+
+    def _breaker(self, snap: Snapshot, now: float) -> None:
+        """`breaker` while the breaker is tripped, with its cause, cleared once it is reset (C3.6)."""
+        breaker = self.ctx.switches.breaker()
+        if breaker["tripped"]:
+            self.notices.open("breaker", now, cause=breaker["cause"])
+        else:
+            self.notices.clear("breaker", now)
+
+    def _reconcile(self, snap: Snapshot, now: float) -> None:
+        """The reconciliation of the local day, after each new `state.json`, and at the first check of a new day, once
+        more for the day that ended; `reconcile` while today's has pages missing from the app, with their number.
+        Nothing is reconciled before `state.json` has been read once."""
+        if snap.state is None:
+            return
+        tz = self.ctx.cfg.tz
+        today = _local_day(now, tz)
+        if self._day is not None and self._day != today:
+            _reconciled(self.ctx.db, snap.state, self._day, tz)
+        if snap.state_changed or self._day != today or self._reconciliation is None:
+            self._reconciliation = _reconciled(self.ctx.db, snap.state, today, tz)
+            self._day = today
+            if self._reconciliation["missing"] > 0:
+                self.notices.open("reconcile", now, n=self._reconciliation["missing"])
+            else:
+                self.notices.clear("reconcile", now)
+
+    def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
+        """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer
+        of the app's accounts for: `app:<device>:<path>:<answer_id>` with no `answer` record of that device and id
+        whose verdict is `accepted`; any `app:ha:` reply, since slice 1 consumes no nonce of Home Assistant's; and an
+        `app:` reply of neither form. Each row is checked once for each reply, the rows the engine has read at this
+        tick; a store that could not be read is checked at the next."""
+        if snap.router_rows is None:
+            return
+        present = {(row.id, row.reply) for row in snap.router_rows if row.reply and row.reply.startswith("app:")}
+        self._checked_rows &= present
+        fresh = sorted(present - self._checked_rows)
+        if not fresh:
+            return
+        named = [(key, winner_of(key[1])) for key in fresh]
+        accepted = _accepted_answers(self.ctx.db, [who["answer_id"] for _, who in named if who["by"] == "app"])
+        for key, who in named:
+            if who["by"] != "app" or (who["device_id"], who["answer_id"]) not in accepted:
+                self.notices.once("answer-unsigned", now, name=self._named(who))
+            self._checked_rows.add(key)
+
+    def _named(self, who: dict) -> str:
+        """The device an unsigned answer was recorded in the name of: an app device by its name in the roster, else by
+        its id; a notification's by the iPhone or the Watch it names; and the app itself for a reply out of C8.2's
+        form."""
+        if who["by"] == "app":
+            row = self.ctx.db.execute("SELECT name FROM devices WHERE device_id = ?", (who["device_id"],)).fetchone()
+            return f"device {who['device_id']}" if row is None else row["name"]
+        if who["by"] == "ha":
+            return VIA_WORDS.get(who["via"], who["via"])
+        return "app"
+
+    def _unseen_devices(self, snap: Snapshot, now: float) -> None:
+        """`roster-unseen` while an active device has no `pair-confirm` record, the terminal's confirmation that every
+        pairing passes (C6.3), naming each such device, in the roster's order. A device enrolled more than a year ago
+        is passed over, since the audit keeps a year and its record may have gone; one whose record was found once is
+        not looked for again."""
+        unseen = []
+        for row in self.ctx.db.execute("SELECT device_id, name FROM devices WHERE state = 'active' AND created_at >= ? "
+                                       "ORDER BY rowid", (now - AUDIT_KEPT_S,)).fetchall():
+            if row["device_id"] in self._confirmed:
+                continue
+            if self.ctx.db.execute("SELECT 1 FROM audit WHERE op = 'pair-confirm' AND device_id = ? LIMIT 1",
+                                   (row["device_id"],)).fetchone() is not None:
+                self._confirmed.add(row["device_id"])
+                continue
+            unseen.append(row["name"])
+        if unseen:
+            self.notices.open("roster-unseen", now, name=", ".join(unseen))
+        else:
+            self.notices.clear("roster-unseen", now)
+
+
+def _accepted_answers(db: sqlite3.Connection, answer_ids: list[str]) -> set[tuple[str, str]]:
+    """The (device, answer id) of each `answer` record among `answer_ids` whose verdict is `accepted`, a replay's
+    included, read in one pass of the audit."""
+    if not answer_ids:
+        return set()
+    rows = db.execute("SELECT device_id, answer_id, body FROM audit WHERE op = 'answer' "
+                      "AND answer_id IN (SELECT value FROM json_each(?))", (json.dumps(answer_ids),))
+    return {(row["device_id"], row["answer_id"]) for row in rows
+            if json.loads(row["body"]).get("verdict") == "accepted"}
+
+
+# The measurements (§16.1, "Measurement from the first day").
+
+def _nearest_rank(ordered: list[int], share: int) -> int | None:
+    """The `share` percentile of `ordered` by the nearest rank; None of nothing."""
+    return ordered[math.ceil(share * len(ordered) / 100) - 1] if ordered else None
+
+
+def _spread(waits: list[int]) -> dict:
+    ordered = sorted(waits)
+    return {"count": len(ordered), "median_s": _nearest_rank(ordered, 50), "p90_s": _nearest_rank(ordered, 90)}
+
+
+def _wait(since: str, until: str) -> int:
+    """The whole seconds from one C0.3 time to another, never below 0."""
+    return max(0, round(parse_ts(until) - parse_ts(since)))
+
+
+def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict:
+    """What `agent-inbox report` prints (§16.1), over the last `days` days before `now`: `resolve_times`, for each
+    source the closed items (C1.4) that left the stream in that time, their number and the median and p90 of the
+    seconds from `since` to `reason.at`; `prose_waits`, the same for the idle prose questions that began waiting in it
+    (`page:` chats) and left the stream, with how many still wait; `noise`, the Not a question reports made in it;
+    `missed_menus`, the menus the scanner missed that began in it; `risk`, the items that began in it and ask something
+    (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first;
+    and `reconciliation`, each kept day's reconciliation from the local day the time began, oldest first. Counts and
+    times only: no item's text and no session's title."""
+    start = now - days * DAY
+    closed = db.execute("SELECT source, since, json_extract(data, '$.reason.at') AS left_at FROM items "
+                        "WHERE stream IS NULL AND state IN (SELECT value FROM json_each(?)) "
+                        "AND json_extract(data, '$.reason.at') >= ?", (json.dumps(sorted(CLOSED_STATES)), ts(start)))
+    by_source: dict[str, list[int]] = {}
+    for row in closed:
+        by_source.setdefault(row["source"], []).append(_wait(row["since"], row["left_at"]))
+    prose = _in_range(db, "SELECT stream, since, json_extract(data, '$.reason.at') AS left_at FROM items "
+                          "WHERE {ids} AND kind = 'chat' AND since >= ?", "page:", ts(start))
+    waiting = [row for row in prose if row["stream"] is not None]
+    (noise,) = db.execute("SELECT COUNT(*) FROM noise WHERE at >= ?", (start,)).fetchone()
+    (menus,) = _in_range(db, "SELECT COUNT(*) FROM items WHERE {ids} AND since >= ?", "menu:", ts(start))[0]
+    levels: Counter[str] = Counter()
+    rules: Counter[str] = Counter()
+    for row in db.execute("SELECT json_extract(data, '$.risk.level') AS level, "
+                          "json_extract(data, '$.risk.rule') AS rule FROM items WHERE kind != 'notice' AND since >= ?",
+                          (ts(start),)):
+        levels[row["level"]] += 1
+        if row["rule"] is not None:
+            rules[row["rule"]] += 1
+    asking = sum(levels.values())
+    kept = db.execute("SELECT value FROM meta WHERE key >= ? AND key <= ? ORDER BY key",
+                      (DAY_KEY + _local_day(start, tz).isoformat(), DAY_KEY + _local_day(now, tz).isoformat()))
+    return {
+        "resolve_times": {source: _spread(waits) for source, waits in sorted(by_source.items())},
+        "prose_waits": {**_spread([_wait(row["since"], row["left_at"]) for row in prose
+                                   if row["stream"] is None and row["left_at"] is not None]),
+                        "waiting": len(waiting)},
+        "noise": {"count": noise},
+        "missed_menus": menus,
+        "risk": {"items": asking, "protected": levels["protected"], "risky": levels["risky"],
+                 "share_protected": percent(levels["protected"], asking),
+                 "by_rule": dict(sorted(rules.items(), key=lambda item: (-item[1], item[0])))},
+        "reconciliation": [json.loads(row["value"]) for row in kept],
+    }

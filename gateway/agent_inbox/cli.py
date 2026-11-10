@@ -16,13 +16,14 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.factor import factor_for, install_helper
+from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import GitFailed, approve, resolve_commit, router_status
 from agent_inbox.shape.risk import risk_report
-from agent_inbox.store import open_store
+from agent_inbox.store import open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
 from agent_inbox.vocab import GatewayError, error_body
 
@@ -454,6 +455,59 @@ def _noise_reports(path: Path, since: float | None) -> list[dict]:
                           "ORDER BY at, rowid", (since, since)).fetchall()
     return [{"item_id": item_id, "dedupe_key": dedupe_key, "location": location, "at": ts(at)}
             for item_id, dedupe_key, location, at in rows]
+
+
+@command("report", "the measurements of the last days, from the store, read-only (§16.1)",
+         (("--days",), {"type": _count, "default": 14, "metavar": "N",
+                        "help": "the days the measurements cover, back from now (default: 14)"}),
+         (("--json",), {"action": "store_true", "help": "print the report as one line of JSON"}))
+def report(args: argparse.Namespace, cfg: Config) -> int:
+    """The measurements of design §16.1 over the last --days days (`health.measurements`), read from the store in one
+    read transaction on a connection that cannot write: the resolve times by source, the waits at idle prose questions,
+    the Not a question reports, the menus the scanner missed, the risk rules that fired with the protected share, and
+    each day's reconciliation. Counts and times only, so that no item's text and no session's title is printed. Print
+    them as one line of JSON with --json, otherwise a few lines for each, and return 0; when the store cannot be read,
+    say why on stderr and return 1."""
+    try:
+        with closing(open_ro(cfg.store_path)) as db:
+            db.execute("BEGIN")
+            got = measurements(db, cfg.tz, time.time(), args.days)
+    except sqlite3.Error as err:  # no store yet, or one that cannot be opened or read
+        print(f"cannot read {cfg.store_path}: {_why(err)}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(got, ensure_ascii=False))
+    else:
+        _show_report(got, args.days)
+    return 0
+
+
+def _spread_line(spread: dict) -> str:
+    """`median <m> s, p90 <p> s` of a measured spread, `-` for a value that nothing was measured for."""
+    median, p90 = ("-" if spread[key] is None else f"{spread[key]} s" for key in ("median_s", "p90_s"))
+    return f"median {median}, p90 {p90}"
+
+
+def _show_report(got: dict, days: int) -> None:
+    """The report as lines, a section at a time, in the order of `measurements`."""
+    print(f"Resolve times of the items closed in the last {days} days, by source:")
+    for source, spread in got["resolve_times"].items():
+        print(f"{spread['count']:>7} {source}: {_spread_line(spread)}")
+    prose = got["prose_waits"]
+    print(f"Waits at idle prose questions: {prose['count']} left the stream ({_spread_line(prose)}), "
+          f"{prose['waiting']} still waiting")
+    print(f"Not a question reports: {got['noise']['count']}")
+    print(f"Menus the scanner missed: {got['missed_menus']}")
+    risk = got["risk"]
+    print(f"Risk: {risk['share_protected']} protected, {risk['protected']} of {risk['items']} items, "
+          f"{risk['risky']} risky")
+    for rule, count in risk["by_rule"].items():
+        print(f"{count:>7} {rule}")
+    print("Reconciliation, by day:")
+    for day in got["reconciliation"]:
+        print(f"  {day['date']}: Discord pages {day['discord_pages']} · in the app {day['app_items']} · "
+              f"missing {day['missing']} · in the app only {day['app_only']} · "
+              f"menus not read by the scanner {day['missed_menus']}")
 
 
 def _why(err: Exception) -> str:

@@ -39,7 +39,7 @@ from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import SCHEMA, meta_set, open_store, put_item, txn
+from agent_inbox.store import SCHEMA, meta_set, open_items, open_store, put_item, txn
 from tests.fakes import FIXTURES
 
 
@@ -437,3 +437,9 @@ def enrol(ctx: Context, sig: int = 1, roster: int = 2) -> str:
     if approver is not None:
         approve_device(ctx.db, device, approver, now)
     return device
+
+
+def open_ids(ctx: Context) -> list[str]:
+    """The ids of the items open in `ctx`'s store (`store.open_items`): in the stream, or out of it while their answer
+    is on its way, in the order of their last change (Task 36)."""
+    return [item["id"] for item in open_items(ctx.db)]
