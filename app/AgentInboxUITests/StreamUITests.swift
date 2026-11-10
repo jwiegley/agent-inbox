@@ -7,6 +7,21 @@ extension XCUIApplication {
     func row(_ id: String) -> XCUIElement {
         descendants(matching: .any).matching(identifier: "row-\(id)").firstMatch
     }
+
+    /// The cover that hides the app while its scene is not active (`RootView`).
+    @MainActor
+    var inactiveCover: XCUIElement {
+        descendants(matching: .any).matching(identifier: "inactive-cover").firstMatch
+    }
+
+    /// Brings Control Center down over the app, which makes its scene inactive. It comes down from the top right on an iPhone
+    /// and an iPad alike, where a drag from the iPad's top centre, or left of it, left its scene active in the iOS 26.4.1
+    /// Simulator.
+    @MainActor
+    func bringControlCenterDown() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.001))
+            .press(forDuration: 0.1, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.7)))
+    }
 }
 
 @MainActor
@@ -46,21 +61,69 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
     }
     /// While the scene is not active, as when Control Center comes down over it, a cover hides the window, the Positron row's
-    /// text drawn under it, which the screen drops only at `.background` (C1.6; ruling on Task 32's cover, Task 35b). Control
-    /// Center comes down from the top right on an iPhone and an iPad alike, where a drag from the iPad's top centre, or left
-    /// of it, left its scene active in the iOS 26.4.1 Simulator.
+    /// text drawn under it, which the screen drops only at `.background` (C1.6; ruling on Task 32's cover, Task 35b).
     func testTheWindowIsCoveredWhileItsSceneIsNotActive() {
         let positron = app.row("qna:7d0e4b1c9a2f")
         let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
-        let cover = app.descendants(matching: .any).matching(identifier: "inactive-cover").firstMatch
+        let cover = app.inactiveCover
         XCTAssertFalse(cover.exists)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.001))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.7)))
+        app.bringControlCenterDown()
         XCTAssertTrue(cover.waitForExistence(timeout: 5))
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(cover.waitForNonExistence(timeout: 10))
+    }
+    /// The cover lies over a sheet open on a Positron item too, not only over the window's own screens: here the item
+    /// screen's context sheet, which from AX3 up holds the context (§6.2), the fixture's Positron context and options, and
+    /// whose Done the cover keeps out of reach while the scene is not active (C1.6, §13.13; review 1 of Task 35b). The
+    /// fixture's Positron item has two options and no steward, so of the sheets that can show Positron text only this one
+    /// opens on it.
+    func testASheetOnAPositronItemIsCoveredWhileItsSceneIsNotActive() {
+        app.terminate()
+        app.launchArguments = [
+            "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL",
+        ]
+        app.launch()
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        XCTAssertTrue(positron.waitForExistence(timeout: 10))
+        for _ in 0..<3 where !positron.isHittable { app.swipeUp() }
+        positron.tap()
+        // The bar has its options, and the Context button with them, once the item's whole copy, its text, has come.
+        XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 10))
+        app.buttons["Context"].tap()
+        let done = app.navigationBars["Context"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shard 12 failed twice.'")).count > 0)
+        let cover = app.inactiveCover
+        XCTAssertFalse(cover.exists)
+        XCTAssertTrue(done.isHittable)
+        app.bringControlCenterDown()
+        XCTAssertTrue(cover.waitForExistence(timeout: 5))
+        XCTAssertEqual(cover.frame, app.frame)
+        XCTAssertFalse(done.isHittable, "The sheet's Done is in reach above the cover")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(cover.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(done.isHittable)
+    }
+    /// The cover lies over a row's menu too, which stays open while the scene is not active: here the Positron row's, whose
+    /// lifted row shows its text (C1.6, §13.13; review 1 of Task 35b).
+    func testAPositronRowsMenuIsCoveredWhileItsSceneIsNotActive() {
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+        positron.press(forDuration: 1.2)
+        let open = app.buttons["Open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        app.bringControlCenterDown()
+        XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 5))
+        XCTAssertTrue(open.exists)
+        XCTAssertFalse(open.isHittable, "The menu is in reach above the cover")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.inactiveCover.waitForNonExistence(timeout: 10))
     }
     func testFilterBarNamesWhatItHides() {
         app.buttons["more-menu"].tap(); app.buttons["Filter"].tap()

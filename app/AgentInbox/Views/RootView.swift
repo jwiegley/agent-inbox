@@ -1,5 +1,6 @@
 import AgentInboxCore
 import SwiftUI
+import UIKit
 
 /// Where the stream leads (§5, §5.3, §5.4): an item's screen, a chat's, the read history, the health view, the conductors and
 /// the settings. An item opens the item screen's pager and a chat its screen; the history is its screen, which `search` opens
@@ -21,9 +22,11 @@ enum Destination: Hashable {
 /// pairing link that comes while the device keeps a pairing asks `Lines.confirmReplacePairing` over whatever is shown, and
 /// only Replace goes on with it (`InboxApp.pairingLinkToConfirm`; ruling on Task 31's links, Task 35b).
 ///
-/// While the scene is not active, as when the app switcher takes its snapshot, the window is covered whole, so that no
+/// While the scene is not active, as when the app switcher takes its snapshot, the scene is covered whole, so that no
 /// Positron text shows there: the screens drop the text they hold only at `.background`, after the snapshot (C1.6,
-/// §13.13; ruling on Task 32's cover, Task 35b).
+/// §13.13; ruling on Task 32's cover, Task 35b). The cover is a window of its own (`SceneCover`), above the window and every
+/// sheet, dialog and menu presented in it, such as the sheet of every option, a steward's reply and the context from AX3
+/// up, which a cover drawn in the window would lie under (review 1 of Task 35b).
 struct RootView: View {
     let app: InboxApp
     @State private var path: [Destination] = []
@@ -58,15 +61,7 @@ struct RootView: View {
             }
         }
         .onChange(of: app.routeRequests) { follow(app.route) }
-        .overlay {
-            if scenePhase != .active {
-                Rectangle()
-                    .fill(.background)
-                    .ignoresSafeArea()
-                    .accessibilityElement()
-                    .accessibilityIdentifier("inactive-cover")
-            }
-        }
+        .background(SceneCover(covered: scenePhase != .active))
         .confirmationDialog(
             Text(verbatim: Lines.confirmReplacePairing), isPresented: replacingPairing, titleVisibility: .visible,
             presenting: app.pairingLinkToConfirm
@@ -105,6 +100,57 @@ struct RootView: View {
             path = [.chat(id)]
         case .pairing:
             break
+        }
+    }
+}
+
+/// While `covered`, a window of the system's background over the whole scene of the view it is set on, identified
+/// `inactive-cover`. Its level is above an alert's, so that it lies over the scene's window and over every sheet, dialog
+/// and menu presented in that window, which a view drawn in the window, as an overlay, lies under (review 1 of Task 35b).
+/// It is shown only while `covered`, never made the key window, and let go once the view is not covered or leaves its
+/// window. Each scene of an iPad has its own `RootView`, and so its own cover.
+private struct SceneCover: UIViewRepresentable {
+    let covered: Bool
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        anchor.covered = covered
+    }
+
+    /// An empty view in the scene's window, which shows the cover on the window's scene while `covered`, from when it joins
+    /// the window.
+    final class Anchor: UIView {
+        var covered = false {
+            didSet { apply() }
+        }
+        private var cover: UIWindow?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        private func apply() {
+            guard covered, let scene = window?.windowScene else {
+                cover?.isHidden = true
+                cover = nil
+                return
+            }
+            guard cover == nil else { return }
+            let controller = UIViewController()
+            controller.view.backgroundColor = .systemBackground
+            controller.view.isAccessibilityElement = true
+            controller.view.accessibilityIdentifier = "inactive-cover"
+            let cover = UIWindow(windowScene: scene)
+            cover.windowLevel = .alert + 1
+            cover.rootViewController = controller
+            cover.isHidden = false
+            self.cover = cover
         }
     }
 }
