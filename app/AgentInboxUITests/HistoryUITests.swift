@@ -1,0 +1,185 @@
+import XCTest
+
+@MainActor
+final class HistoryUITests: XCTestCase {
+    // XCTest's `setUp()` is nonisolated, so the class's `@MainActor` does not reach its override, which sets `app`. XCTest
+    // calls `setUp()` and each test on the main thread, which `MainActor.assumeIsolated` checks.
+    nonisolated(unsafe) var app: XCUIApplication!
+    override func setUp() {
+        app = MainActor.assumeIsolated {
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            XCTAssertTrue(app.cells["row-page:0123456789abcdef0123456789abcdef"].waitForExistence(timeout: 10))
+            // The notices are the rest run's, which an iPhone's stream shows at its fold: the first one's row is mostly under
+            // the screen's edge, where a tap does nothing, and the rest's unreachable group has no cell yet. Once the stream
+            // shows, it is swiped up until the group is drawn. The iPad shows it at launch.
+            for _ in 0..<3 where !app.buttons["unreachable-rest-clio"].exists { app.swipeUp() }
+            XCTAssertTrue(app.buttons["unreachable-rest-clio"].waitForExistence(timeout: 10))
+            return app
+        }
+    }
+    func testNoticeNextMarksItRead() {
+        app.cells["row-page:0123456789abcdef0123456789abcdef"].tap()
+        app.buttons["Next"].tap()
+        XCTAssertTrue(app.staticTexts["Marked read · director · Undo"].waitForExistence(timeout: 5))
+    }
+    func testHistoryShowsTodayAndTheFooter() {
+        app.buttons["history"].tap()
+        XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].exists)
+        XCTAssertTrue(app.staticTexts["Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1"].exists)
+    }
+    func testNoticesBatch() {
+        app.buttons["Select"].tap()
+        app.buttons["unreachable-rest-clio"].tap()
+        // The group's notice is drawn below the fold of an iPhone's stream once the group opens.
+        app.swipeUp()
+        app.cells["row-page:0123456789abcdef0123456789abcdef"].tap(); app.cells["row-page:00112233445566778899aabbccddeeff"].tap()
+        app.buttons["Mark read"].tap()
+        XCTAssertTrue(app.staticTexts["Marked read: 2 notices · Undo"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: Beyond the brief
+
+    /// A notice's screen (§8.3): its text scrolls with the header and the context, and only Next is pinned, with no default
+    /// to report, since a notice asks nothing; and having it open marks it read no more than scrolling it does.
+    func testNoticeScreenHoldsItsTextAndOnlyNextIsPinned() {
+        app.cells["row-page:0123456789abcdef0123456789abcdef"].tap()
+        XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["notice-text"].label, "ledger-semantics: no meaningful pane progress for 30 min")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'running 214 tests'")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["Next"].exists)
+        XCTAssertFalse(app.staticTexts["No deadline. The session waits."].exists)
+        XCTAssertFalse(app.staticTexts["item-question"].exists)
+        app.swipeUp()
+        sleep(2)
+        XCTAssertFalse(app.staticTexts["Marked read · director · Undo"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.cells["row-page:0123456789abcdef0123456789abcdef"].waitForExistence(timeout: 5))
+        // Opening a notice picks nothing, nor does it leave Select on; it takes the notice's unopened dot off its row, as the item
+        // screen does, though it marks it no more read: another row still has its dot.
+        XCTAssertTrue(app.buttons["Select"].exists)
+        XCTAssertFalse(app.buttons["Mark read"].exists)
+        XCTAssertEqual(app.buttons["row-page:0123456789abcdef0123456789abcdef"].value as? String ?? "", "")
+        XCTAssertEqual(app.buttons["row-chat:48d63b54-1793914207"].value as? String, "unopened")
+    }
+
+    /// Select picks notices and nothing else: a poll's row takes no pick, so Mark read, which waits for a batch of notices
+    /// (`NoticeActions.canBatch`), stays off until a notice is picked; and a batch has one Undo, which brings both back.
+    func testOnlyNoticesArePickedAndOneUndoBringsTheBatchBack() {
+        app.buttons["Select"].tap()
+        XCTAssertFalse(app.buttons["Mark read"].isEnabled)
+        app.cells["row-stq:nix-steward:nix-4"].tap()
+        XCTAssertFalse(app.buttons["Mark read"].isEnabled)
+        app.cells["row-page:0123456789abcdef0123456789abcdef"].tap()
+        XCTAssertTrue(app.buttons["Mark read"].isEnabled)
+        app.buttons["Mark read"].tap()
+        XCTAssertTrue(app.staticTexts["Marked read: 1 notice · Undo"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.cells["row-page:0123456789abcdef0123456789abcdef"].exists)
+        XCTAssertTrue(app.buttons["Select"].exists)
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.cells["row-page:0123456789abcdef0123456789abcdef"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: The history's rows, on `history-actions`
+
+    /// Launches the app again on `history-actions`: the answered poll of `stream-basic`, a steward's question answered with its
+    /// decision `D-3`, a notice marked read and a notice reported as noise the day before, and no item in the stream.
+    private func openHistoryOfEachKind() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.buttons["history"].waitForExistence(timeout: 10))
+        app.buttons["history"].tap()
+        XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 5))
+    }
+
+    /// The history's row that shows `reason`, which each has once.
+    private func row(_ reason: String) -> XCUIElement {
+        app.cells.containing(NSPredicate(format: "label == %@", reason)).firstMatch
+    }
+
+    /// The days, each row's reason as the gateway composed it, and the day's line, which counts the day's items whatever the
+    /// list shows: Recently Answered keeps only what John answered.
+    func testHistoryGroupsByDayAndRecentlyAnsweredKeepsWhatJohnAnswered() {
+        openHistoryOfEachKind()
+        let line = "Today: 3 handled · 2 answered · 0 elsewhere · 1 read"
+        XCTAssertTrue(app.staticTexts[line].exists)
+        XCTAssertTrue(app.staticTexts["Yesterday"].exists)
+        for reason in ["Answered 2 · 9 s", "Answered A · D-3", "Marked read", "Noise"] {
+            XCTAssertTrue(app.staticTexts[reason].exists, reason)
+        }
+        // A switch in a row spans the row, which a tap at its centre misses: the tap is where the control is.
+        let toggle = app.switches["Recently Answered"]
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -35, dy: 0)).tap()
+        XCTAssertTrue(app.staticTexts["Marked read"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].exists && app.staticTexts["Answered A · D-3"].exists)
+        XCTAssertFalse(app.staticTexts["Noise"].exists || app.staticTexts["Yesterday"].exists)
+        XCTAssertTrue(app.staticTexts[line].exists)
+    }
+
+    /// Mark unread is offered for an item John marked read and for nothing John answered, and goes through the flow: the strip
+    /// reads as every held write does, with its Undo. The long press and the swipe offer the same.
+    func testMarkUnreadIsForWhatJohnMarkedReadAndGoesThroughTheFlow() {
+        openHistoryOfEachKind()
+        row("Answered 2 · 9 s").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Mark unread"].exists || app.buttons["Undo D-3"].exists)
+        app.tap()
+        row("Marked read").swipeLeft()
+        XCTAssertTrue(app.buttons["Mark unread"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Chat"].exists)
+        app.buttons["Mark unread"].tap()
+        XCTAssertTrue(app.staticTexts["Marked unread · director · Undo"].waitForExistence(timeout: 5))
+    }
+
+    /// `D-n undo` of a steward's decision waits for John's confirmation, `Confirm: undo decision D-3.`, and goes only once he
+    /// has given it.
+    func testUndoDecisionGoesOnlyAfterTheConfirmation() {
+        openHistoryOfEachKind()
+        row("Answered A · D-3").swipeLeft()
+        app.buttons["Undo D-3"].tap()
+        XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForExistence(timeout: 5))
+        // A sheet on the iPhone, a popover on the iPad, which has no Cancel: a tap outside closes it.
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() } else { app.otherElements["PopoverDismissRegion"].tap() }
+        XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["D-3 undo · nix-steward · Undo"].exists)
+        row("Answered A · D-3").swipeLeft()
+        app.buttons["Undo D-3"].tap()
+        XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForExistence(timeout: 5))
+        app.buttons["Undo D-3"].tap()
+        XCTAssertTrue(app.staticTexts["D-3 undo · nix-steward · Undo"].waitForExistence(timeout: 5))
+    }
+
+    /// Chat from the history is hera's: a steward's question opens the steward's chat, and a poll whose session has none stays
+    /// on the history, hera's refusal, which shows for 2 s, being too brief a line for a test to wait for.
+    func testChatFromTheHistoryOpensTheStewardsChat() {
+        openHistoryOfEachKind()
+        row("Answered 2 · 9 s").swipeLeft()
+        app.buttons["Chat"].tap()
+        XCTAssertFalse(app.textFields["composer"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Today"].exists)
+        row("Answered A · D-3").swipeLeft()
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
+    }
+
+    /// ⌕ opens the history with its search field in use, and a search asks hera: what it finds shows, and what it does not
+    /// leaves nothing, though the store's history holds the item.
+    func testSearchAsksHeraAndHasItsFieldInUseAtOnce() {
+        app.buttons["search"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("zebra")
+        XCTAssertTrue(app.staticTexts["No Results for “zebra”"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Answered 2 · 9 s"].exists)
+        app.buttons["Clear text"].tap()
+        XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].waitForExistence(timeout: 5))
+        // Only the item's ask, which a row does not show, holds the word: hera found it. The iPad's field gives up its keyboard
+        // with the text.
+        app.searchFields.firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("suite")
+        XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].exists)
+        XCTAssertFalse(app.staticTexts["No Results for “suite”"].exists)
+    }
+}

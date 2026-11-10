@@ -2,10 +2,18 @@ import AgentInboxCore
 import SwiftUI
 import UIKit
 
-/// The stream (§5): the title, with ⌕, ⏲ and ⋯ beside it; under it the freshness line, which opens the health view, and the
-/// filter bar while a filter is on; then the two runs under sticky headers, each headed by `Not sent ({n}) · Review` while
-/// answers wait for review and ending with its unreachable hosts' rows; the pill over the arrivals held back; and `Stream
-/// clear · synced {HH:mm:ss}` once nothing is left. A pull syncs.
+/// The stream (§5): the title, with ⌕ (the history with its search field), ⏲ (the history) and ⋯ beside it; under it the
+/// freshness line, which opens the health view, with Select at its end, and the filter bar while a filter is on; then the two
+/// runs under sticky headers, each headed by `Not sent ({n}) · Review` while answers wait for review and ending with its
+/// unreachable hosts' rows; the pill over the arrivals held back; and `Stream clear · synced {HH:mm:ss}` once nothing is left.
+/// A pull syncs.
+///
+/// Select (§8.3) lets John pick notices, each by a tap on its row, and mark them read together: Mark read, over the list, goes
+/// to hera as one write, one hold and one Undo, `Marked read: {n} notices · Undo`, and is enabled only for a pick that can go
+/// in one batch (`NoticeActions.canBatch`). No other row can be picked. While Select is on, the iPad's own gestures pick rows
+/// too: the two-finger pan, ⇧- and ⌘-click. The list has a selection only then: a list with one outside Select opens the first
+/// row again when John goes back from the item screen's pass. A pick lasts only while the stream is the screen shown, and only
+/// for the rows shown.
 ///
 /// The gateway decides every row and every number (C1.1, C2.5): the rows are `StreamModel`'s, with the device's own marks as
 /// `InboxApp.local` holds them. While a finger is down, or the list is scrolled more than 8 pt from its top, the model holds
@@ -20,6 +28,11 @@ struct StreamView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var sheet: StreamSheet?
+    /// Whether John is choosing notices (Select, §8.3), which the list draws as a choice beside each row.
+    @State private var editMode: EditMode = .inactive
+    /// The ids of the items picked in the list, by a tap on each row, and on the iPad by the two-finger pan and ⇧- and ⌘-click.
+    /// Only notices can be picked, and only those in the rows shown.
+    @State private var selection: Set<String> = []
     /// The unreachable hosts' rows John has opened; each is closed at first.
     @State private var expanded: Set<String> = []
     @State private var scrolledAway = false
@@ -41,7 +54,7 @@ struct StreamView: View {
         let blocking = drawn.rows(.blocking, app.stream.blocking)
         let rest = drawn.rows(.rest, app.stream.rest)
         ScrollViewReader { proxy in
-            List {
+            List(selection: editMode.isEditing ? $selection : nil) {
                 Color.clear
                     .frame(height: 0)
                     .listRowInsets(EdgeInsets())
@@ -55,6 +68,7 @@ struct StreamView: View {
                 }
             }
             .listStyle(.plain)
+            .environment(\.editMode, $editMode)
             .environment(\.defaultMinListRowHeight, 0)
             .animation(Theme.fade, value: (blocking + rest).map(\.id))
             .overlay { clearLine }
@@ -69,6 +83,7 @@ struct StreamView: View {
         }
         .background { HoldWhileTouched(stream: app.stream, scrolledAway: scrolledAway) }
         .toolbar { toolbar }
+        .safeAreaBar(edge: .bottom) { pickBar }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .filter: FilterSheet(stream: app.stream, items: (try? app.store.unreadItems()) ?? [])
@@ -76,6 +91,8 @@ struct StreamView: View {
             }
         }
         .onChange(of: StreamUpdate(app.stream), initial: true) { streamChanged() }
+        // Select ends with the screen.
+        .onChange(of: path) { endPicking() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { forgetPositronText() }
         }
@@ -112,10 +129,12 @@ struct StreamView: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
             .accessibilityIdentifier(row.id)
+            .selectionDisabled()
         case .departing(let item):
             DepartingRowView(
                 row: RowPresentation.make(item: item, local: app.local, now: app.now(), timeZone: app.timeZone),
                 reason: item.reason?.text)
+            .selectionDisabled()
         }
     }
 
@@ -129,6 +148,8 @@ struct StreamView: View {
             actions: RowActions.make(item: item, local: app.local, fullSwipeEnabled: app.fullSwipeEnabled), now: app.now,
             timeZone: app.timeZone, perform: { action, full in perform(action, on: item, full: full) }
         )
+        .tag(stored.id)
+        .selectionDisabled(stored.kind != .notice)
         .onAppear { fetching.rows.appeared(stored.id) }
         .onDisappear { fetching.rows.disappeared(stored.id) }
     }
@@ -139,7 +160,12 @@ struct StreamView: View {
         let open = Binding(
             get: { expanded.contains(id) },
             set: { open in
-                if open { expanded.insert(id) } else { expanded.remove(id) }
+                if open {
+                    expanded.insert(id)
+                } else {
+                    expanded.remove(id)
+                    selection.subtract(items.map(\.id))
+                }
             })
         return DisclosureGroup(isExpanded: open) {
             ForEach(items.map { (key: drawn.key(of: $0.id), item: $0) }, id: \.key) { row in
@@ -156,12 +182,56 @@ struct StreamView: View {
                 .onTapGesture { withAnimation(Theme.fade) { open.wrappedValue.toggle() } }
                 .accessibilityIdentifier(id)
         }
+        .selectionDisabled()
     }
 
     /// Whether nothing is left to show: no row, none held back behind the pill, no filter, and nothing fading.
     private var isClear: Bool {
         app.stream.blocking.isEmpty && app.stream.rest.isEmpty && app.stream.pill == nil && app.stream.filter == nil
             && !drawn.isKeeping
+    }
+
+    // MARK: Choosing notices to mark read together (§8.3)
+
+    /// Whether notices can be picked now: John chose Select, and the list is the screen shown.
+    private var picking: Bool {
+        path.isEmpty && editMode.isEditing
+    }
+
+    /// The items picked, in the order the rows show them.
+    private var picked: [Item] {
+        let rows = app.stream.blocking + app.stream.rest
+        return rows.flatMap { row -> [Item] in
+            switch row {
+            case .item(let item): [item]
+            case .unreachable(_, _, let items): items
+            case .notSent: []
+            }
+        }.filter { selection.contains($0.id) }
+    }
+
+    /// Select begins the choice of notices; Done, which Select becomes, ends it and lets the pick go.
+    private func togglePicking() {
+        if picking {
+            endPicking()
+        } else {
+            selection = []
+            editMode = .active
+        }
+    }
+
+    private func endPicking() {
+        selection = []
+        editMode = .inactive
+    }
+
+    /// Marks the notices picked read: one write, one hold and one Undo, `Marked read: {n} notices · Undo` (C3.3, UX-11). The
+    /// pick goes with it, and so does Select.
+    private func markPickedRead() {
+        let notices = picked
+        guard NoticeActions.canBatch(notices), let flow = app.flow else { return }
+        togglePicking()
+        Task { _ = await flow.write(.readBatch(notices.map(\.id))) }
     }
 
     /// `Stream clear · synced {HH:mm:ss}` once nothing is left, from when the device last heard hera; nothing before it ever
@@ -177,21 +247,30 @@ struct StreamView: View {
         }
     }
 
-    /// The freshness line, which follows the clock a second at a time; the filter bar, whose tap clears the filter; a line
-    /// shown for 2 s; and the strip about John's latest write, with its Undo (§6.5, §6.6).
+    /// The freshness line, which follows the clock a second at a time, and Select beside it; the filter bar, whose tap clears
+    /// the filter; a line shown for 2 s; and the strip about John's latest write, with its Undo (§6.5, §6.6). Select is not in
+    /// the toolbar, where a fourth button beside the title pushes History and the menu into the toolbar's overflow.
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                Button { path.append(.health) } label: {
-                    Text(verbatim: app.freshness)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+            HStack(spacing: 8) {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Button { path.append(.health) } label: {
+                        Text(verbatim: app.freshness)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("freshness")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("freshness")
+                Button(action: togglePicking) {
+                    Text(verbatim: picking ? Lines.done : Lines.select)
+                        .font(.footnote.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityIdentifier("select")
             }
             if let bar = app.stream.filterBar {
                 Button { app.stream.filter = nil } label: {
@@ -244,7 +323,7 @@ struct StreamView: View {
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button { path.append(.history) } label: {
+            Button { path.append(.search) } label: {
                 Label { Text(verbatim: Lines.search) } icon: { Image(systemName: "magnifyingglass") }
             }
             .accessibilityIdentifier("search")
@@ -261,6 +340,22 @@ struct StreamView: View {
                 Label { Text(verbatim: Lines.more) } icon: { Image(systemName: "ellipsis") }
             }
             .accessibilityIdentifier("more-menu")
+        }
+    }
+
+    /// Mark read, over the list while notices can be picked, enabled only for a pick of notices that can go in one batch
+    /// (`NoticeActions.canBatch`).
+    @ViewBuilder
+    private var pickBar: some View {
+        if picking {
+            Button { markPickedRead() } label: {
+                Text(verbatim: RowAction.read.accessibilityName)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.glassProminent)
+            .disabled(!NoticeActions.canBatch(picked))
+            .frame(maxWidth: 420)
+            .padding(.horizontal)
         }
     }
 
@@ -319,6 +414,7 @@ struct StreamView: View {
     /// whose item changed, or moved while a finger is down, drawn anew. A change that changes nothing of what is drawn redraws
     /// nothing.
     private func streamChanged() {
+        selection.formIntersection(app.stream.displayedIDs)
         var next = drawn
         let kept = next.update(from: app.stream, fingerDown: touches.isDown) { app.items(ids: [$0]).first }
         if next != drawn { drawn = next }

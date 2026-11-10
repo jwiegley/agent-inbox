@@ -23,6 +23,8 @@ import UIKit
 /// question's Drop once John has confirmed `Confirm: drop {q-id}.`. The strip sits at the top (`StripView`); its Undo goes
 /// back to the item once the stream has it again (§6.6).
 ///
+/// A notice is drawn by `NoticeView` (§8.3), whose Next marks it read and goes on, and every other item by `ItemScreenView`.
+///
 /// Each item it draws is loaded whole through `InboxApp.whole`, again after its `rev` changes, since only that fetch brings
 /// the context and a Positron item's text, and the copies stay in memory only. When the app leaves the front they go, with
 /// every Positron text the pager holds, and they load again when it comes back (C1.6, §13.13). The time log closes each item
@@ -172,9 +174,17 @@ struct ItemPagerView: View {
         let isCurrent = id == pager.current
         return ZStack {
             if let item = shownItem(id, in: walk) {
-                ItemScreenView(
-                    app: app, item: item, version: isCurrent ? copies.version(of: id) : nil, active: isCurrent,
-                    notice: isCurrent ? notice : nil, actions: actions(for: item), swiped: swiped)
+                let version = isCurrent ? copies.version(of: id) : nil, line = isCurrent ? notice : nil
+                // A notice has its own layout (§8.3): its text scrolls with the header, and only Next and Chat are pinned.
+                if item.kind == .notice {
+                    NoticeView(
+                        app: app, item: item, version: version, active: isCurrent, notice: line, actions: actions(for: item),
+                        swiped: swiped)
+                } else {
+                    ItemScreenView(
+                        app: app, item: item, version: version, active: isCurrent, notice: line, actions: actions(for: item),
+                        swiped: swiped)
+                }
             }
         }
         .ahead(!isCurrent)

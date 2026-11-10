@@ -2,10 +2,10 @@ import AgentInboxCore
 import SwiftUI
 
 /// Where the stream leads (§5, §5.3, §5.4): an item's screen, a chat's, the read history, the health view, the conductors and
-/// the settings. An item opens the item screen's pager (Task 33) and a chat its screen (Task 34); each other shows a
-/// placeholder until its screen lands (Tasks 35 and 36).
+/// the settings. An item opens the item screen's pager and a chat its screen; the history is its screen, which `search` opens
+/// with its search field in use (⌕); each other shows a placeholder until its screen lands (Task 36).
 enum Destination: Hashable {
-    case item(String), chat(String), history, health, conductors, settings
+    case item(String), chat(String), history, search, health, conductors, settings
 
     /// Where `item` opens: a chat's screen for a chat, a `page:` chat among them (§7.1), else the item screen, which shows an
     /// item of a kind this build does not know as needing the pane.
@@ -35,6 +35,10 @@ struct RootView: View {
                                 ItemPagerView(app: app, first: id, path: $path)
                             case .chat(let id):
                                 ChatView(app: app, chatId: id, path: $path)
+                            case .history:
+                                HistoryView(app: app, path: $path, searching: false)
+                            case .search:
+                                HistoryView(app: app, path: $path, searching: true)
                             default:
                                 DestinationPlaceholder(app: app, destination: destination)
                             }
@@ -98,8 +102,8 @@ extension InboxApp {
     }
 }
 
-/// What a destination shows until its screen lands (Tasks 35 and 36): its title, the destination's name. An item and a chat
-/// have their screens and never come here; for them it would show the row's title.
+/// What a destination shows until its screen lands (Task 36): its title, the destination's name. An item, a chat and the
+/// history have their screens and never come here; for an item or a chat it would show the row's title.
 private struct DestinationPlaceholder: View {
     let app: InboxApp
     let destination: Destination
@@ -117,6 +121,7 @@ private struct DestinationPlaceholder: View {
                 RowPresentation.make(item: $0, local: app.local, now: app.now(), timeZone: app.timeZone).title
             } ?? id
         case .history: Lines.history
+        case .search: Lines.search
         case .health: Lines.health
         case .conductors: Lines.conductors
         case .settings: Lines.settings

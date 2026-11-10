@@ -23,20 +23,12 @@ struct PinnedPanelView: View {
     let actions: AnswerBarActions
     let swiped: @MainActor (PanelSwipe) -> Void
 
-    /// How far a swipe along the panel goes before it moves the pass.
-    private static let swipeDistance: CGFloat = 60
-
     var body: some View {
         // From AX3 up the panel may fill the screen (§6.2), and what does not fit then scrolls.
         WholeOrScrolling(maxHeight: nil) {
             content
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
-        .padding(.horizontal, 8)
-        .contentShape(.rect)
-        .simultaneousGesture(swipe)
+        .pinnedPanel(swiped: swiped)
     }
 
     private var content: some View {
@@ -62,14 +54,27 @@ struct PinnedPanelView: View {
             AnswerBarView(bar: bar, actions: actions)
         }
     }
+}
 
-    /// A swipe that runs more across than down, so that the question's own scrolling is left alone.
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 24).onEnded { drag in
-            let across = drag.translation.width, down = drag.translation.height
-            guard abs(across) > Self.swipeDistance, abs(across) > 2 * abs(down) else { return }
-            swiped(across < 0 ? .next : .previous)
-        }
+/// How far a swipe along the panel goes before it moves the pass.
+private let panelSwipeDistance: CGFloat = 60
+
+extension View {
+    /// The frame of a pinned panel (§6.1, mockup B), which the item screen and a notice's screen share: Liquid Glass over the
+    /// content, and a horizontal swipe along it that moves the pass like ∨ and ∧ (§6.10). The swipe is one that runs more across
+    /// than down, so that a scrolling region inside the panel is left alone.
+    func pinnedPanel(swiped: @escaping @MainActor (PanelSwipe) -> Void) -> some View {
+        padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassEffect(.regular, in: .rect(cornerRadius: 20))
+            .padding(.horizontal, 8)
+            .contentShape(.rect)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24).onEnded { drag in
+                    let across = drag.translation.width, down = drag.translation.height
+                    guard abs(across) > panelSwipeDistance, abs(across) > 2 * abs(down) else { return }
+                    swiped(across < 0 ? .next : .previous)
+                })
     }
 }
 

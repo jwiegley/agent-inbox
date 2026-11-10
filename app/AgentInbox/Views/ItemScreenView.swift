@@ -8,9 +8,9 @@ import SwiftUI
 /// context, and its Context button opens it in a sheet (§6.2).
 ///
 /// While the screen is the one John sees, it marks the item opened, which takes the row's unopened dot (§5.2), times it in
-/// the time log from each appearance, and reports how far down its text he has seen (§6.12). The pager, which closes the
-/// item's timing with what John did, also draws the next item's screen ahead of time, hidden: that screen does none of this,
-/// and has no panel until it comes in.
+/// the time log from each appearance, and reports how far down its text he has seen (§6.12): `reportsReading`, which a
+/// notice's screen uses too. The pager, which closes the item's timing with what John did, also draws the next item's screen
+/// ahead of time, hidden: that screen does none of this, and has no panel until it comes in.
 struct ItemScreenView: View {
     let app: InboxApp
     /// The item as the pager shows it, its whole copy where it has one, which the answers act on.
@@ -26,9 +26,6 @@ struct ItemScreenView: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingContext = false
-    /// How many times the screen has come to be John's, which the scroll's geometry is read again at: SwiftUI gives it only
-    /// when it changes, and not for the first layout.
-    @State private var openings = 0
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
@@ -36,12 +33,7 @@ struct ItemScreenView: View {
             ScrollView {
                 ItemText(screen: shown.content)
             }
-            .onScrollGeometryChange(for: Depth.self) { geometry in
-                Depth(percent: Self.depth(geometry), opening: openings)
-            } action: { _, depth in
-                guard active else { return }
-                try? app.timing.scrolled(item.id, percent: depth.percent)
-            }
+            .reportsReading(of: item, in: app, active: active)
             .safeAreaBar(edge: .bottom) {
                 // Only John's screen has its panel: a bar's views do not take the hiding of the screen they are set on, so
                 // the next item's panel, drawn unseen, would reach VoiceOver. It comes with the update that brings its
@@ -56,8 +48,6 @@ struct ItemScreenView: View {
                 ContextSheet(screen: shown.content)
             }
         }
-        .onAppear(perform: open)
-        .onChange(of: active) { open() }
     }
 
     /// The version shown, what shows of it, and the bar of the item as it now stands (`ShownScreen`): one and the same unless
@@ -71,6 +61,38 @@ struct ItemScreenView: View {
         var actions = actions
         actions.context = { showingContext = true }
         return actions
+    }
+}
+
+extension View {
+    /// What a screen of an item reports while it is the one John sees (§5.2, §6.12), which the item screen and a notice's share:
+    /// the item marked opened, which takes the unopened dot off its row, and its timing started, each time the screen comes to
+    /// be John's; and how far down its text he has seen, in the time log. It goes on the screen's scroll view. A screen drawn
+    /// ahead of time, with `active` false, reports nothing.
+    func reportsReading(of item: Item, in app: InboxApp, active: Bool) -> some View {
+        modifier(ReadingReport(app: app, item: item, active: active))
+    }
+}
+
+/// `reportsReading`: the opening of the item and the depth of its text that has been seen.
+private struct ReadingReport: ViewModifier {
+    let app: InboxApp
+    let item: Item
+    let active: Bool
+    /// How many times the screen has come to be John's, which the scroll's geometry is read again at: SwiftUI gives it only
+    /// when it changes, and not for the first layout.
+    @State private var openings = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Depth.self) { geometry in
+                Depth(percent: Self.depth(geometry), opening: openings)
+            } action: { _, depth in
+                guard active else { return }
+                try? app.timing.scrolled(item.id, percent: depth.percent)
+            }
+            .onAppear(perform: open)
+            .onChange(of: active) { open() }
     }
 
     /// Marks the item opened and starts its timing, each time the screen comes to be John's; the time log then gets how much
