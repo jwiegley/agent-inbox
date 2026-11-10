@@ -46,6 +46,9 @@ T = TypeVar("T")
 HEADERS_MAX = 8 * 1024  # the request line and the headers (C3.1)
 BODY_MAX = 64 * 1024  # a body from the app (C3.1)
 PAIR_BODY_MAX = 4 * 1024  # a pairing's body (C3.1)
+# At a stop, how long the runner waits for a request still at work, and then again for it to end once cancelled
+# (aiohttp's own is a minute), so that a stop fits the LaunchAgent's ExitTimeOut (Task 38's ruling, in 40c).
+SHUTDOWN_TIMEOUT_S = 5.0
 
 # CC-26: the key each call takes, by its method and its route's canonical path. `pair` is `POST /v1/pair`'s: the new
 # sig key under a `pair:` key id, or for a rekey the device's own sig key (C4.4, C6.4). Every other call takes `sig`.
@@ -88,9 +91,10 @@ def build_app(ctx: Context) -> web.Application:
 
 async def start_listeners(app: web.Application, cfg: Config, ssl_ctx: ssl.SSLContext) -> web.AppRunner:
     """Serve `app` with `ssl_ctx` on hera's two addresses, the LAN's and WireGuard's, at `cfg.port`, and on no other
-    (§13.1, CC-1), with aiohttp's access log off (§12.9). The runner is returned for its cleanup; when a listener
-    cannot start, what was started is cleaned up and the error raised."""
-    runner = web.AppRunner(app, access_log=None)
+    (§13.1, CC-1), with aiohttp's access log off (§12.9). The runner is returned for its cleanup, which gives a request
+    still at work SHUTDOWN_TIMEOUT_S, cancels it, and gives it as long again to end; when a listener cannot start,
+    what was started is cleaned up and the error raised."""
+    runner = web.AppRunner(app, access_log=None, shutdown_timeout=SHUTDOWN_TIMEOUT_S)
     await runner.setup()
     try:
         for address in (cfg.lan, cfg.wg):

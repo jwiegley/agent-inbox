@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -23,7 +23,7 @@ from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
-from agent_inbox.logrule import log_event
+from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import approve, router_status
@@ -445,15 +445,19 @@ def serve_command(args: argparse.Namespace, cfg: Config) -> int:
     records, then the app on hera's two addresses from gateway.toml and the loops, until SIGTERM, or SIGINT at a
     terminal; with `--env dev`, the development gateway, in its own state directory. Return 0 once it has stopped.
     A gateway that cannot start, or that stops on a fault, is logged as `server.failed` by the fault's class alone,
-    says what the fault was on stderr, and returns 1; under launchd, KeepAlive starts it again. One whose state
-    directory another serve holds (`server.AlreadyServing`) says so on stderr, naming the lock, and returns 1, its
-    log the other serve's (the coordinator's ruling on Task 38, in 40c)."""
+    through the one handler, which is set up on the state directory's log here when the fault came before `serve` set
+    it up, and only then says what the fault was on stderr, and returns 1; under launchd, KeepAlive starts it again. A
+    log that cannot be opened leaves the line on stderr alone. One whose state directory another serve holds
+    (`server.AlreadyServing`) says so on stderr, naming the lock, and returns 1, its log the other serve's (the
+    coordinator's ruling on Task 38, in 40c)."""
     try:
         asyncio.run(serve(cfg))
     except AlreadyServing as err:
         print(f"agent-inbox serve: {err}", file=sys.stderr)
         return 1
     except Exception as err:
+        with suppress(OSError):  # no log to write to: the line on stderr alone says what went wrong
+            setup_logging(cfg.log_path)
         log_event("server.failed", error=type(err).__name__.lower())
         print(f"agent-inbox serve: {type(err).__name__}: {_why(err)}", file=sys.stderr)
         return 1

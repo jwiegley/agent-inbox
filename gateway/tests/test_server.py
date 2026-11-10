@@ -91,15 +91,27 @@ GATEWAY = Path(__file__).parents[1]
 
 @pytest.fixture(autouse=True)
 def pristine_logging():
-    """The logging that setup_logging, which a test or `serve` calls, leaves, put back as test_foundation does."""
+    """The logging that setup_logging, which a test or `serve` calls, leaves, put back as test_foundation does: its
+    handler taken off the gateway's logger and the root logger, which has it too since the coordinator's ruling on
+    Task 38 (in 40c), and the root logger's level as it was. It is put back before the test as well, since a module
+    that runs earlier, test_app's or test_sync's, leaves the gateway's log set up."""
+    root = logging.getLogger()
+    level = root.level
+
+    def put_back():
+        logger = logging.getLogger("agent_inbox")
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            root.removeHandler(handler)
+            handler.close()
+        logger.setLevel(logging.NOTSET)
+        logger.propagate = True
+        root.setLevel(level)
+        logging.getLogger("aiohttp.access").disabled = False
+
+    put_back()
     yield
-    logger = logging.getLogger("agent_inbox")
-    for handler in list(logger.handlers):
-        logger.removeHandler(handler)
-        handler.close()
-    logger.setLevel(logging.NOTSET)
-    logger.propagate = True
-    logging.getLogger("aiohttp.access").disabled = False
+    put_back()
 
 
 def logged(tmp_path, event=None):
@@ -656,6 +668,7 @@ def test_the_plist_has_task_38s_values_and_nothing_else():
                                          "/usr/bin:/bin:/usr/sbin:/sbin",
                                  "PYTHONNOUSERSITE": "1", "PYTHONUNBUFFERED": "1"},
         "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Interactive", "ThrottleInterval": 10,
+        "ExitTimeOut": 60,  # the coordinator's ruling on Task 38, in 40c: a stop fits launchd's bound
         "WorkingDirectory": "/Users/johnw",
         "StandardOutPath": "/Users/johnw/.local/share/agent-inbox/launchd.log",
         "StandardErrorPath": "/Users/johnw/.local/share/agent-inbox/launchd.log",
@@ -857,3 +870,138 @@ def test_the_serving_settles_the_starts_young_messages_once_r2s_bound_has_passed
         await serving
     run(go())
     assert deliveries(ctx)[young] == ("refused", "Not sent")
+
+
+# Task 40c: the coordinator's ruling on Task 38's log and stop. Every logger's warnings, aiohttp's and asyncio's among
+# them, reach the gateway's one handler through the root logger, and never stderr, which under launchd is launchd.log;
+# a fault that escapes `serve` is logged through the handler before its line on stderr, even one that comes before
+# `serve` set its log up; and a stop fits the LaunchAgent's ExitTimeOut, the handlers' wait 5 s and not a minute.
+
+import contextlib, hashlib, io
+from logging.handlers import RotatingFileHandler
+from agent_inbox.api import app as app_module
+from agent_inbox.clock import is_timestamp
+
+FOREIGN_LINES = """\
+import logging, sys
+from pathlib import Path
+from agent_inbox.logrule import log_event, setup_logging
+setup_logging(Path(sys.argv[1]))
+logging.getLogger("aiohttp.server").warning("Error handling request from %s", "10.6.0.2")
+try:
+    raise ConnectionResetError("Push the fix to ares-pipeline?")
+except ConnectionResetError:
+    logging.getLogger("asyncio").exception("Task exception was never retrieved")
+logging.getLogger("aiohttp.web").info("below the root logger's level")
+logging.getLogger("elsewhere").warning("%d sessions", "many")
+log_event("check.done")
+"""
+
+
+def said(text):
+    """The length and SHA-256 that the log gives in the place of `text` (logrule's `_clean`)."""
+    return {"len": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+
+
+def test_a_warning_on_aiohttps_server_logger_reaches_the_gateways_handler_and_not_stderr(tmp_path):
+    # A fresh interpreter, whose root logger has no handler but the one setup_logging gives it, as the gateway's own
+    # process has under launchd; before the ruling, the warning went to stderr by logging's last resort.
+    out = subprocess.run([sys.executable, "-B", "-W", "error", "-c", FOREIGN_LINES, str(tmp_path / "gateway.log")],
+                         cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(GATEWAY)}, capture_output=True, text=True,
+                         timeout=60)  # the package found as bin/agent-inbox finds it
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+    raw = (tmp_path / "gateway.log").read_text()
+    lines = [json.loads(line) for line in raw.splitlines()]
+    assert [{name: value for name, value in line.items() if name != "at"} for line in lines] == [
+        {"event": "log.warning", "logger": "aiohttp.server", "message": said("Error handling request from 10.6.0.2")},
+        {"event": "log.error", "logger": "asyncio", "message": said("Task exception was never retrieved"),
+         "error": "connectionreseterror"},
+        {"event": "log.warning", "logger": "elsewhere", "message": said("%d sessions")},  # its arguments do not fit
+        {"event": "check.done"}]  # the gateway's own logger keeps its level, INFO
+    assert all(is_timestamp(line["at"]) for line in lines)
+    assert "Push" not in raw and "10.6.0.2" not in raw and "Traceback" not in raw
+
+
+def test_setup_logging_gives_the_root_logger_its_one_handler_at_warning_and_moves_it_on_both(tmp_path):
+    root, gateway = logging.getLogger(), logging.getLogger("agent_inbox")
+    setup_logging(tmp_path / "a.log"); setup_logging(tmp_path / "gateway.log")
+    ours = [handler for handler in root.handlers if isinstance(handler, RotatingFileHandler)]
+    assert ours == gateway.handlers and len(ours) == 1 and ours[0].baseFilename == str(tmp_path / "gateway.log")
+    assert (gateway.level, gateway.propagate, root.level) == (logging.INFO, False, logging.WARNING)
+    logging.getLogger("aiohttp.web").info("below the root logger's level")
+    logging.getLogger("aiohttp.server").warning("Error handling request")
+    assert (tmp_path / "a.log").read_text() == ""
+    assert [(line["event"], line["logger"], line["message"]) for line in logged(tmp_path)] == [
+        ("log.warning", "aiohttp.server", said("Error handling request"))]
+
+
+def test_a_fault_before_serve_sets_its_log_up_is_logged_there_before_its_line_on_stderr(tmp_path, monkeypatch):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    async def fails(cfg):  # as ensure_state_dir's or the lock's own fault, before `serve` reaches setup_logging
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(cli, "serve", fails)
+    lines, logged_first = io.StringIO(), []
+    class Stderr(io.StringIO):
+        def write(self, text):
+            logged_first.append([line["error"] for line in logged(tmp_path, "server.failed")])
+            return lines.write(text)
+    monkeypatch.setattr(sys, "stderr", Stderr())
+    assert cli.main(["--state-dir", str(tmp_path), "serve"]) == 1
+    assert lines.getvalue() == "agent-inbox serve: PermissionError: Permission denied\n"
+    assert logged_first and all(seen == ["permissionerror"] for seen in logged_first)
+    assert [set(line) for line in logged(tmp_path)] == [{"at", "event", "error"}]  # the fault's class alone
+
+
+def test_a_fault_that_leaves_no_log_to_write_is_its_line_on_stderr_alone(tmp_path, monkeypatch, capsys):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    (tmp_path / "gateway.log").mkdir()  # a log that cannot be opened
+    async def fails(cfg):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(cli, "serve", fails)
+    assert cli.main(["--state-dir", str(tmp_path), "serve"]) == 1
+    assert capsys.readouterr() == ("", "agent-inbox serve: PermissionError: Permission denied\n")
+    assert logging.getLogger("agent_inbox").handlers == []
+
+
+def test_the_runner_gives_a_request_still_at_work_its_shutdown_timeout_and_then_cancels_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(app_module, "SHUTDOWN_TIMEOUT_S", 0.5)  # 5 s in the gateway; aiohttp's own is a minute
+    cfg = dataclasses.replace(make_ctx(tmp_path).cfg, wg="127.0.0.1", port=0)
+    paths = ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), T0)
+    ended = []
+    async def go():
+        began = asyncio.Event()
+        async def at_work(request):
+            began.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                ended.append("cancelled")
+                raise
+        app = web.Application()
+        app.router.add_get("/v1/at-work", at_work)
+        runner = await app_module.start_listeners(app, cfg, server_context(paths))
+        port = runner.addresses[0][1]
+        trust = ssl.create_default_context(cafile=paths.ca)
+        async with aiohttp.ClientSession() as session:
+            async def ask():
+                with contextlib.suppress(aiohttp.ClientError):  # the connection closes under it
+                    async with session.get(f"https://127.0.0.1:{port}/v1/at-work", ssl=trust) as r:
+                        await r.read()
+            asking = asyncio.create_task(ask())
+            await began.wait()
+            begun = time.monotonic()
+            async with asyncio.timeout(10):
+                await runner.cleanup()
+            took = time.monotonic() - begun
+            await asking
+        return took
+    took = run(go())
+    assert ended == ["cancelled"] and 0.5 <= took < 2.5
+
+
+def test_a_stop_fits_the_launch_agents_exit_timeout():
+    # aiohttp waits SHUTDOWN_TIMEOUT_S for a request still at work, then as long again for it to end once cancelled;
+    # the streams are ended before, within STREAMS_END_S, and the loops wound down after, within WIND_DOWN_S.
+    exit_timeout = plistlib.loads(PLIST.read_bytes())["ExitTimeOut"]
+    assert (app_module.SHUTDOWN_TIMEOUT_S, exit_timeout) == (5.0, 60)
+    assert server.STREAMS_END_S + 2 * app_module.SHUTDOWN_TIMEOUT_S + server.WIND_DOWN_S < exit_timeout

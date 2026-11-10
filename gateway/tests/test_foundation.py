@@ -19,13 +19,17 @@ def plain(text):
 
 @pytest.fixture(autouse=True)
 def pristine_logging():
+    root = logging.getLogger()
+    level = root.level
     yield
     logger = logging.getLogger("agent_inbox")
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
+        root.removeHandler(handler)  # setup_logging gives the root logger its handler too (Task 38's ruling, in 40c)
         handler.close()
     logger.setLevel(logging.NOTSET)
     logger.propagate = True
+    root.setLevel(level)
     logging.getLogger("aiohttp.access").disabled = False
 
 def test_config_values_and_paths(tmp_path):

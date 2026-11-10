@@ -37,8 +37,10 @@ and then serves one app, so one set of reads with one read budget for each devic
 the conductor route's replies and settles the steward answers, the one scheduler of each (ruling F-10); the catalog's
 three cadences; the holds; the refresh results and the pending devices every minute; and compaction and pruning every
 hour. It stops on SIGTERM, or SIGINT at a terminal: it stops listening first, ending the event streams at once
-(`end_streams_at_shutdown`), then gives the loops WIND_DOWN_S to end, the holds' appliers at work among them, and cuts
-off what is left, which the next start settles."""
+(`end_streams_at_shutdown`), and gives a request still at work `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled;
+then it gives the loops WIND_DOWN_S to end, the holds' appliers at work among them, and cuts off what is left, which
+the next start settles. All of it fits the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills
+the gateway (the coordinator's ruling on Task 38, in 40c)."""
 import asyncio
 import contextlib
 import fcntl
@@ -542,12 +544,12 @@ async def _wind_down(loops: dict[str, asyncio.Task]) -> None:
 
 
 def end_streams_at_shutdown(app: web.Application, ctx: Context) -> None:
-    """End `app`'s open event streams (C2.4) when it shuts down, before aiohttp's own wait for its handlers, which is a
-    minute (the review of Task 27): each stream is noted as it begins, the one response of `text/event-stream`; at
-    shutdown every device's streams are closed on the bus (`Bus.close_device`), which ends each stream before its next
-    frame as a revocation does, its response finished; and a stream that has not ended within STREAMS_END_S, as one
-    whose write waits on a reader that stopped reading, is cancelled. The app's devices reconnect to the gateway once
-    it is back, and sync from their cursors."""
+    """End `app`'s open event streams (C2.4) when it shuts down, before aiohttp's own wait for its handlers,
+    `api.app.SHUTDOWN_TIMEOUT_S`, which was a minute (the review of Task 27): each stream is noted as it begins, the
+    one response of `text/event-stream`; at shutdown every device's streams are closed on the bus (`Bus.close_device`),
+    which ends each stream before its next frame as a revocation does, its response finished; and a stream that has
+    not ended within STREAMS_END_S, as one whose write waits on a reader that stopped reading, is cancelled. The app's
+    devices reconnect to the gateway once it is back, and sync from their cursors."""
     streams: set[asyncio.Task] = set()
 
     async def begun(request: web.Request, response: web.StreamResponse) -> None:
