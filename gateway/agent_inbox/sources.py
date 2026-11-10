@@ -63,6 +63,10 @@ class Sources(Protocol):
     async def stewards(self) -> dict[str, StewardFiles]:
         """The stewards' files as they stand, by the reader that the snapshots read them with."""
 
+    async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
+        """The discussions and their turns as they stand, read together, as a snapshot reads them; None for a store
+        that could not be read."""
+
 
 def stewards_dir(cfg: Config) -> Path:
     """Where the stewards' directories are: the conductor's own in production, and in development the fixture fleet's
@@ -147,6 +151,16 @@ class LiveSources:
         """`StewardReader.scan` in a thread, off the event loop. The snapshots and the fleet each call it, and their
         scans may overlap, as the reader allows."""
         return await asyncio.to_thread(self._stewards.scan)
+
+    async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
+        """The discussion store's discussions and turns, read in one transaction in a thread, off the event loop
+        (`readers.discussions.read_discussions`), as `snapshot` reads them, for withdrawal's rule 5 to read again once
+        its `question` read is back (the whole-branch review's F12); None for a store that could not be read, never an
+        empty one (§4.8)."""
+        try:
+            return await asyncio.to_thread(read_discussions, self._discussion_path)
+        except RouterUnavailable:
+            return None
 
 
 async def capture_pane(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session) -> str | None:

@@ -22,10 +22,12 @@ class FakeSources:
     asked for are recorded but read nothing. The router's store and the discussion store hold nothing unless they are
     given, and None for either is a store that could not be read. Its stewards' files, `steward_files`, are the fixture
     conductor's, as Task 16's reader reads them, unless `stewards=` is given, and `stewards()` reads them as they stand
-    (the Sources protocol's, which the engine's settle reads after the replies; Task 35c); `question` is what every
-    transcript read gives, the launcher's failure when it is not given; `last_responses` and `panes` map a session id
-    to its text, a session not named having none. Every call but `stewards()` is appended to `calls`, as its name and
-    arguments."""
+    (the Sources protocol's, which the engine's settle reads after the replies; Task 35c); its discussions and turns,
+    `discussion_rows`, are `discussions=` as given, and `discussions()` reads them as they stand (the Sources
+    protocol's, which rule 5 reads again after its `question` read; the whole-branch review's F12); `question` is what
+    every transcript read gives, the launcher's failure when it is not given; `last_responses` and `panes` map a session
+    id to its text, a session not named having none. Every call but `stewards()` is appended to `calls`, as its name
+    and arguments."""
 
     def __init__(self, *, now: float, router_rows: list[RouterRow] | None = _EMPTY, router_source: str = "ok",
                  discussions: tuple[list[Discussion], list[Turn]] | None = _EMPTY, state: StateView | None = None,
@@ -36,7 +38,7 @@ class FakeSources:
         self.now = now
         self.router_rows = [] if router_rows is _EMPTY else router_rows
         self.router_source = router_source
-        self.discussions = ([], []) if discussions is _EMPTY else discussions
+        self.discussion_rows = ([], []) if discussions is _EMPTY else discussions
         self.state = state
         self.state_changed = state_changed
         self.steward_files = StewardReader(FIXTURES / "conductor").scan() if stewards is None else stewards
@@ -64,7 +66,7 @@ class FakeSources:
     def snapshot_now(self) -> Snapshot:
         """The snapshot of the fields as they stand, made without awaiting and recording no call (Task 36), for a test
         that hands one to a check itself."""
-        return Snapshot(self.now, self.router_rows, self.router_source, self.discussions, self.state,
+        return Snapshot(self.now, self.router_rows, self.router_source, self.discussion_rows, self.state,
                         self.state_changed, self.steward_files, self.sessions, self.hosts, self.discussion_source,
                         self.state_source)
 
@@ -82,3 +84,7 @@ class FakeSources:
 
     async def stewards(self) -> dict[str, StewardFiles]:
         return self.steward_files
+
+    async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
+        self.calls.append(("discussions",))
+        return self.discussion_rows

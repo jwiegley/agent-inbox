@@ -777,7 +777,7 @@ def test_the_engine_takes_the_message_over_by_its_turn_and_makes_no_second_copy(
     (john,) = johns(ctx)
     assert (john["message_id"], john["text"], john["delivery"]["state"], john["delivery"]["line"]) == (
         MID, TEXT, "sent", "Sent 14:20:15 · outcome may be unconfirmed")  # remote_delivery_proven is false
-    fake.discussions = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done: day segments in JSONL.")])
+    fake.discussion_rows = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done: day segments in JSONL.")])
     run(engine.tick())
     page, _ = get_messages(ctx.db, CHAT, None, 10)
     assert [(m["from"], m["text"]) for m in page] == [
@@ -916,10 +916,10 @@ def test_a_parked_chat_comes_back_unread_with_its_turns_reply(tmp_path):
             await ctx.holds.tick(NOW + 4)
     run(go())
     assert get_item(ctx.db, CHAT)["chat"]["parked"] is True
-    fake.now, fake.discussions = float(NOW + 6), ([discussion()], [turn(d, "waiting", sent_at=NOW + 5.0)])
+    fake.now, fake.discussion_rows = float(NOW + 6), ([discussion()], [turn(d, "waiting", sent_at=NOW + 5.0)])
     run(engine.tick())  # John's turn sent: no agent message yet, so the chat stays parked
     assert (get_item(ctx.db, CHAT)["state"], get_item(ctx.db, CHAT)["chat"]["parked"]) == ("done_for_now", True)
-    fake.discussions = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done.")])
+    fake.discussion_rows = ([discussion()], [turn(d, "done", sent_at=NOW + 5.0, result="Done.")])
     run(engine.tick())
     item = get_item(ctx.db, CHAT)
     assert (item["state"], item["stream"], item["chat"]["parked"]) == ("open", "rest", False)

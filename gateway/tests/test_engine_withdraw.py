@@ -1025,3 +1025,51 @@ def test_an_open_item_whose_kind_cannot_be_read_holds_no_place_for_its_sessions_
     menu = get_item(ctx.db, f"menu:{ARES}")
     assert (menu["state"], menu["stream"], get_item(ctx.db, STALL)["state"]) == ("open", "blocking", "open")
     assert failures_of(caplog, STALL) == {("shape.failed", "keyerror"), ("withdraw.failed", "keyerror")}
+
+
+# F12 of the whole-branch review (the coordinator's ruling, with the verifier's refinements): rule 5 reads the
+# discussions and their turns again, in one read, once the `question` read is back, and judges the chat by that read
+# alone, so that a turn of John's that the bridge's worker sent meanwhile is never taken for a request the gateway did
+# not send; a re-read that fails closes nothing.
+
+JOHNS = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"  # John's turn from the app, its request not yet kept
+
+class Racing(FakeSources):
+    """Sources whose discussion store moves on while the `question` read runs: `after`, the store as the re-read finds
+    it, or None for one that cannot be read then."""
+    def __init__(self, *, after, **fields):
+        super().__init__(**fields)
+        self.after = after
+    async def question(self, identity, tool):
+        result = await super().question(identity, tool)
+        self.discussion_rows = self.after
+        return result
+
+def johns_turn(state):
+    return dataclasses.replace(turn(JOHNS, T0, None), state=state, result=None, sent_at=None if state == "received"
+                               else T0)
+
+def raced(tmp_path, before, after, observed):
+    """The chat at its read's second, its snapshot's turns `before`, the store's at the re-read `after` (turns, or None),
+    and the read's newest request `observed`: the chat's state and the calls made."""
+    ctx = make_ctx(tmp_path)
+    old = turn("1435990000000000000", T0 - 3000, "native:r2")
+    engine = Engine(ctx, chat_sources(T0, [old]))
+    run(engine.tick())
+    at = slot_after(CHAT, T0)
+    read = {"outcome": "pending", "state": {"observed_request_id": observed}, "pending_questions": []}
+    engine.sources = Racing(now=at, router_rows=[], stewards={}, discussions=([DISCUSSION], [old, *before]),
+                            question=read, after=None if after is None else ([DISCUSSION], [old, *after]))
+    run(engine.tick())
+    return get_item(ctx.db, CHAT)["state"], [call[0] for call in engine.sources.calls if call[0] != "snapshot"]
+
+@pytest.mark.parametrize("before", [[johns_turn("received")], []])  # received at the snapshot, or saved after it
+def test_a_turn_of_johns_sent_during_the_read_is_no_request_the_gateway_did_not_send(tmp_path, before):
+    assert raced(tmp_path, before, [johns_turn("waiting")], "native:r5") == ("open", ["question", "discussions"])
+
+def test_a_request_from_the_pane_while_johns_turn_still_waits_unsent_closes_the_chat(tmp_path):
+    assert raced(tmp_path, [johns_turn("received")], [johns_turn("received")], "native:r9") == (
+        "resolved_elsewhere", ["question", "discussions"])
+
+def test_a_re_read_of_the_discussion_store_that_fails_closes_nothing(tmp_path):
+    assert raced(tmp_path, [], None, "native:r9") == ("open", ["question", "discussions"])

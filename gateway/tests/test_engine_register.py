@@ -574,7 +574,7 @@ def test_a_chat_is_shaped_again_only_when_what_it_reads_moves(tmp_path, monkeypa
     fake.sessions = {session.id: dataclasses.replace(session, last_activity_at=T0, viewer_activity=(T0,))}
     run(engine.tick())
     assert len(shaped) == 1
-    fake.discussions = chat_parts(turns=[turn("1435990000000000000", T0 - 3000), turn("app:x", T0, state="received")])
+    fake.discussion_rows = chat_parts(turns=[turn("1435990000000000000", T0 - 3000), turn("app:x", T0, state="received")])
     run(engine.tick())
     fake.now = T0 + 130
     run(engine.tick())  # a received turn's line counts its age
@@ -803,10 +803,11 @@ def test_live_sources_read_the_stores_state_json_and_the_stewards(tmp_path):
         first = await src.snapshot(T0, ["000000000002"])
         second = await src.snapshot(T0 + 5, ["000000000002"])
         transcript = await src.question({"session": ARES}, "claude")
-        return first, second, transcript
-    first, second, transcript = run(go())
+        return first, second, transcript, await src.discussions()
+    first, second, transcript, again = run(go())
     assert [r.id for r in first.router_rows] == ["000000000002", "000000000003"] and first.router_source == "ok"
     assert [d.id for d in first.discussions[0]] == ["9a8b7c6d5e4f3a2b1c0d9e8f"] and first.discussion_source == "ok"
+    assert again == first.discussions  # rule 5's read of the store again, as the snapshot reads it (F12)
     assert (first.state_changed, first.state.pass_result.completed_at, first.state_source) == (
         True, PASS.completed_at, "ok")
     assert (second.state_changed, second.state, second.now) == (False, first.state, T0 + 5)
@@ -820,6 +821,7 @@ def test_live_sources_say_which_store_they_could_not_read(tmp_path, monkeypatch)
     assert (nothing.router_rows, nothing.router_source, nothing.discussions, nothing.discussion_source,
             nothing.state, nothing.state_changed, nothing.state_source) == (None, "unreadable", None, "unreadable",
                                                                             None, False, "unreadable")
+    assert run(src.discussions()) is None  # rule 5's read again of a store that cannot be read (F12)
     shutil.copy(FIX / "state_pass.json", director / "state.json")
     good = run(src.snapshot(T0)).state
     (director / "state.json").write_text('{"last_full_monitor_pass": {')
@@ -1054,7 +1056,7 @@ def test_a_chat_keeps_its_state_and_parked_whatever_its_shaper_says(tmp_path):
     put_item(ctx.db, {**chat, "state": "held", "stream": None, "chat": {**chat["chat"], "parked": True}}, T0 + 1,
              ctx.tag_key)
     fake.now = T0 + 5
-    fake.discussions = chat_parts(turns=[turn("1435990000000000000", T0 - 3000), turn("1435990000000000001", T0)])
+    fake.discussion_rows = chat_parts(turns=[turn("1435990000000000000", T0 - 3000), turn("1435990000000000001", T0)])
     run(engine.tick())
     chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
     assert (chat["state"], chat["chat"]["parked"], chat["since"]) == ("held", True, ts(T0 + 10))

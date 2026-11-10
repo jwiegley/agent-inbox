@@ -374,23 +374,28 @@ class Withdrawal:
         discussions' requests nor one of their turns', else None. The read is of the newest discussion that is open,
         bound to its identity, and is made once in each minute of the chat's own (`_read_due`, from its last read in
         `reads`). It is not made for a chat whose newest discussion's request, or a sent turn's, is not on record, since
-        any request would read as new; a read that held, or that found no request, says nothing. The chat is read again
-        from the store once the read is back."""
+        any request would read as new (`_unjudged`); a read that held, or that found no request, says nothing. Once the
+        read is back, the discussions and their turns are read again, in one read (`Sources.discussions`), and the chat
+        is judged by that read alone, its guard and its known requests made again from it, so that a turn of John's
+        that the bridge's worker sent while the read ran, `submitting` or `waiting` with its request not yet kept, or
+        saved since the snapshot, is never taken for a request the gateway did not send (the whole-branch review's F12);
+        a re-read that fails closes nothing. The chat is read again from the store too."""
         session_id = item["chat"]["session_id"]
-        mine = [discussion for discussion in discussions if discussion.identity.get("session") == session_id]
-        bound = max((discussion for discussion in mine if discussion.state in ACTIVE),
-                    key=lambda discussion: (discussion.created, discussion.id), default=None)
-        theirs = [turn for turn in turns if turn.discussion in {discussion.id for discussion in mine}]
-        if (bound is None or bound.request is None
-                or any(turn.request is None and turn.state != "received" for turn in theirs)
-                or not _read_due(item["id"], reads[item["id"]], snap.now)):
+        mine, bound, theirs = _chat_of(session_id, discussions, turns)
+        if _unjudged(bound, theirs) or not _read_due(item["id"], reads[item["id"]], snap.now):
             return None
         reads[item["id"]] = snap.now
         session = snap.sessions.get(session_id)
         observed = _observed_request(await self.sources.question(bound.identity, None if session is None
                                                                   else session.tool))
+        if observed is None:
+            return None
+        fresh = await self.sources.discussions()
+        if fresh is None:
+            return None
+        mine, bound, theirs = _chat_of(session_id, *fresh)
         known = {discussion.request for discussion in mine} | {turn.request for turn in theirs}
-        if observed is None or observed in known:
+        if _unjudged(bound, theirs) or observed in known:
             return None
         current = get_item(self.ctx.db, item["id"])
         if current is None or current["state"] != "open":
@@ -499,6 +504,24 @@ class Withdrawal:
             host = snap.hosts.get(item["asker"]["host"])
             return None if host is None or not host.reachable else item["asker"]["session_id"] in self._first_menu_at
         return False
+
+
+def _chat_of(session_id: str, discussions: list[Discussion], turns: list[Turn]
+             ) -> tuple[list[Discussion], Discussion | None, list[Turn]]:
+    """What rule 5 reads of the chat of `session_id` in one read of the discussion store: the session's discussions;
+    the newest of them that is open, the one bound to its identity, or None; and their turns."""
+    mine = [discussion for discussion in discussions if discussion.identity.get("session") == session_id]
+    bound = max((discussion for discussion in mine if discussion.state in ACTIVE),
+                key=lambda discussion: (discussion.created, discussion.id), default=None)
+    ids = {discussion.id for discussion in mine}
+    return mine, bound, [turn for turn in turns if turn.discussion in ids]
+
+
+def _unjudged(bound: Discussion | None, theirs: list[Turn]) -> bool:
+    """Whether a chat cannot be judged by a read of its session (`_chat_of`): no open discussion, its request not on
+    record, or a turn past `received` whose request is not, since any request would then read as new."""
+    return (bound is None or bound.request is None
+            or any(turn.request is None and turn.state != "received" for turn in theirs))
 
 
 def _choice(row: RouterRow) -> str | None:
