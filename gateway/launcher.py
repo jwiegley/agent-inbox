@@ -28,7 +28,7 @@ Subcommands, each with at most one JSON object on stdin and one on stdout:
   not made.
 
 The development fleet's three (Task 39), each refused, exit 3 and nothing imported, for a `--data` inside the live
-conductor, `Path.home()`'s `.local/share/agent-deck/conductor`:
+conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, by whatever name (`in_live_conductor`):
 - `init-stores`: both stores made, empty, by the copy's own `connect()`.
 - `dev-register`: stdin `{"where", "session", "text", "question"}`; the copy's `discord_qna.register`, called as the
   scanner calls it, `session` the agent-deck row; `{"question_id"}`, null when it registered none.
@@ -36,6 +36,7 @@ conductor, `Path.home()`'s `.local/share/agent-deck/conductor`:
   discussion marked `active`, as a thread's opening would leave it; `{"discussion_id"}`."""
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import tempfile
@@ -158,8 +159,26 @@ DEV_ONLY = ("init-stores", "dev-register", "dev-bind")  # the development fleet'
 
 def in_live_conductor(data: Path) -> bool:
     """Whether `data` is the live conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, or lies inside it,
-    both resolved first, so that no link or `..` leads a development subcommand into it."""
-    return data.resolve().is_relative_to(Path.home().joinpath(*LIVE_CONDUCTOR).resolve())
+    by any name. Both are resolved first, so that no link or `..` leads a development subcommand into it; and while the
+    live conductor exists, `data` and each existing directory above it are compared with it as files, since hera's
+    volume folds case and its firmlinks name every directory of the data volume twice (`/System/Volumes/Data/Users`
+    is `/Users`): spellings that resolve to themselves, and that no comparison of strings takes for the conductor's. A
+    path that cannot be read for any reason but its absence raises, ending the launcher before the copy is imported."""
+    live = Path.home().joinpath(*LIVE_CONDUCTOR)
+    resolved = data.resolve()
+    if resolved.is_relative_to(live.resolve()):  # the one comparison there is while the live conductor is not there
+        return True
+    conductor = existing_stat(live)
+    return conductor is not None and any(found is not None and os.path.samestat(found, conductor)
+                                         for found in map(existing_stat, (resolved, *resolved.parents)))
+
+
+def existing_stat(path: Path) -> os.stat_result | None:
+    """`path`'s stat, following links, or None when nothing is there."""
+    try:
+        return path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
 
 
 def main(argv: list[str] | None = None) -> int:

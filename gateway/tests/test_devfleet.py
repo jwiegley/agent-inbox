@@ -249,22 +249,56 @@ def test_probe_runs_on_live_data_and_makes_no_store_that_is_not_there(tmp_path):
     assert out.returncode == 0 and json.loads(out.stdout)["question_ids"] == [] and list(live.iterdir()) == []
 
 
-@pytest.mark.parametrize("via", ["the conductor itself", "a link", "a dotted path"])
+def dev_runs(tmp_path, home, data):
+    """Each development subcommand run on `data` under `home`, from a copy whose every module ends the launcher on its
+    import, as (exit, stderr stripped, stdout)."""
+    code = make_copy(tmp_path / "copy", {name: "raise SystemExit('imported')\n" for name in DEV_STUBS}) / "director"
+    runs = [subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(data), sub],
+                           input="{}", capture_output=True, text=True, env={**os.environ, "HOME": str(home)},
+                           timeout=30) for sub in ("init-stores", "dev-register", "dev-bind")]
+    return [(out.returncode, out.stderr.strip(), out.stdout) for out in runs]
+
+
+def assert_refused_before_the_copy_is_imported(tmp_path, home, data):
+    assert dev_runs(tmp_path, home, data) == [(3, "refused: live conductor data", "")] * 3
+
+
+@pytest.mark.parametrize("via", ["the conductor itself", "a link", "a dotted path", "another case",
+                                 "another case, not made yet", "a firmlink"])
 def test_live_data_is_refused_however_it_is_named_and_before_the_copy_is_imported(tmp_path, via):
     home = tmp_path / "home"
     conductor = home / ".local/share/agent-deck/conductor"; (conductor / "director").mkdir(parents=True)
+    # Hera's volume folds case, and its firmlinks give every directory of the data volume a second name: names of the
+    # conductor that resolve to themselves, and that no comparison of strings takes for its own.
+    other_case = home / ".local/share/agent-deck/Conductor"
+    firmlinked = Path("/System/Volumes/Data", *conductor.resolve().parts[1:])
     data = {"the conductor itself": conductor, "a link": tmp_path / "link",
-            "a dotted path": tmp_path / "elsewhere/../home/.local/share/agent-deck/conductor/director"}[via]
+            "a dotted path": tmp_path / "elsewhere/../home/.local/share/agent-deck/conductor/director",
+            "another case": other_case / "director", "another case, not made yet": other_case / "new/director",
+            "a firmlink": firmlinked / "director"}[via]
+    second_name = {"another case": other_case, "another case, not made yet": other_case, "a firmlink": firmlinked}
+    if via in second_name and not (second_name[via].exists() and second_name[via].samefile(conductor)):
+        pytest.skip(f"{via}: this volume gives the conductor no second name")  # a case-sensitive volume, or no macOS
     if via == "a link":
         data.symlink_to(conductor / "director", target_is_directory=True)
     (tmp_path / "elsewhere").mkdir()
-    code = make_copy(tmp_path / "copy", {name: "raise SystemExit('imported')\n" for name in DEV_STUBS}) / "director"
-    for sub in ("init-stores", "dev-register", "dev-bind"):
-        out = subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(data), sub],
-                             input="{}", capture_output=True, text=True, env={**os.environ, "HOME": str(home)},
-                             timeout=30)
-        assert (out.returncode, out.stderr.strip(), out.stdout) == (3, "refused: live conductor data", "")
+    assert_refused_before_the_copy_is_imported(tmp_path, home, data)
+    assert [path.name for path in conductor.iterdir()] == ["director"]
     assert list((conductor / "director").iterdir()) == []
+
+
+def test_live_data_is_refused_by_its_name_alone_while_the_live_conductor_is_not_there(tmp_path):
+    home = tmp_path / "home"; home.mkdir()
+    assert_refused_before_the_copy_is_imported(tmp_path, home, home / ".local/share/agent-deck/conductor/director")
+    assert list(home.iterdir()) == []
+
+
+def test_a_name_that_cannot_be_read_ends_the_launcher_before_the_copy_is_imported(tmp_path):
+    home = tmp_path / "home"; (home / ".local/share/agent-deck/conductor/director").mkdir(parents=True)
+    (tmp_path / "loop1").symlink_to("loop2"); (tmp_path / "loop2").symlink_to("loop1")
+    # the launcher's own error, where an import would have left the copy's 'imported'
+    assert [(code, err.splitlines()[-1].split(":")[0], out) for code, err, out in
+            dev_runs(tmp_path, home, tmp_path / "loop1/director")] == [(1, "OSError", "")] * 3
 
 
 # The stand-in for agent-deck.
