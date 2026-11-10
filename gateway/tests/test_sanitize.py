@@ -631,15 +631,16 @@ def test_outbound_returns_the_sanitized_text_unstripped():
     assert outbound("password=hunter2hunter2") == "password=⟨masked 14⟩"
 
 
-@pytest.mark.parametrize("text,code,reason", [
-    (" ", "empty_text", "Nothing to send."),
-    ("x" * 4001, "text_too_long", "Too long: at most 4000 characters."),
+@pytest.mark.parametrize("text,code,reason,args", [
+    (" ", "empty_text", "Nothing to send.", {}),
+    # amended for the coordinator's ruling on Task 31 (in 35c): the refusal names the limit that refused it
+    ("x" * 4001, "text_too_long", "Too long: at most 4000 characters.", {"n": 4000}),
 ])
-def test_outbound_refusals_render_through_the_error_body(text, code, reason):
+def test_outbound_refusals_render_through_the_error_body(text, code, reason, args):
     with pytest.raises(GatewayError) as e:
         outbound(text)
     assert error_body(e.value, TZ) == (
-        422, {"error": {"code": code, "reason": reason, "args": {}, "retry_after_s": None}})
+        422, {"error": {"code": code, "reason": reason, "args": args, "retry_after_s": None}})
 
 
 def test_looks_like_command_judges_the_first_non_blank_character():

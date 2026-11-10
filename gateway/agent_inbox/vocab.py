@@ -54,7 +54,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "confirm_control": (422, "Confirm: {effect}."),
     "confirm_command": (422, "Send as a command?"),
     "needs_confirmation": (422, "Confirm first."),
-    "text_too_long": (422, "Too long: at most 4000 characters."),
+    "text_too_long": (422, "Too long: at most {n} characters."),  # `n` the limit that refused it (sanitize.outbound)
     "empty_text": (422, "Nothing to send."),
     "use_done": (422, "A chat leaves with Done for now."),
     "notices_only": (422, "Only notices can be marked read together."),
@@ -125,6 +125,9 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("dropped", "resolved"): "Not sent: already answered in the pane ({key})",
     ("dropped", "restart"): "Not sent: gateway restarted",
 }
+# C11.2's `held` line without its title: an answer's strip for a Positron item, whose title no stored or pushed form
+# carries (C1.6; the ruling self3140-5), and for an item whose asker has none to show.
+HELD_UNTITLED = "Answered {key} · Undo"
 
 # C1.5, each code's texts in the table's order, chosen by the index a caller passes. `answered` 1 is a
 # notification's line; `answered_in_pane` 0 is a chat's and 1 carries the key; `cleared` 0 is a stall page's,

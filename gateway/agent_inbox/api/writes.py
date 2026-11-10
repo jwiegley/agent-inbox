@@ -90,7 +90,7 @@ from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record
 from agent_inbox.sanitize import outbound
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import get_item, items_by_ids, put_item, return_at, set_return_at, txn
-from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, GatewayError, line
+from agent_inbox.vocab import ANSWER_IN_PANE, HELD_UNTITLED, RECEIPTS, GatewayError, line
 from agent_inbox.withdrawal import OPEN_ROWS, _steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
@@ -111,9 +111,6 @@ _DECIDED_ELSEWHERE = ("not_applied", "resolved_elsewhere", "answered_on_discord"
 # carried to Task 31). Any other reason refuses it as needing the pane.
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
 _DISABLED = {_LABELS_DIFFER: "labels_differ", ANSWER_IN_PANE: "needs_pane", GATE_LINE: "steward_not_ready"}
-# C11.2's `held` line without the title, for a Positron item, whose title no stored or pushed form carries (C1.6; the
-# ruling self3140-5), and for an item whose asker has none to show.
-_HELD_UNTITLED = RECEIPTS[("held", None)].replace(" · {title}", "")
 _NOT_SENT = ("refused", "not_sent")  # C11.2's plain "Not sent"
 
 
@@ -479,7 +476,7 @@ def _held_receipt(item: dict, key: str, now: float, tz: str) -> dict:
     every event that pushes the item, names no Positron title. The app's strip keeps the title in memory alone."""
     title = item["asker"]["title"]
     if item["positron"] or title is None:
-        return new_receipt("held", None, line(_HELD_UNTITLED, tz, key=key), now)
+        return new_receipt("held", None, line(HELD_UNTITLED, tz, key=key), now)
     return line_receipt("held", None, now, tz, key=key, title=title)
 
 

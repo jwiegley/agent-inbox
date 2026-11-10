@@ -91,7 +91,10 @@ def placeholders(template):
 def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
     assert len(rows) == 66
-    assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
+    # Amended for the coordinator's ruling on Task 31 (in 35c): `text_too_long` takes its limit as `{n}`, which the
+    # contracts' row prints filled with a message's 4000 until it is amended (docs list: C11.1's row).
+    printed = {**REFUSALS, "text_too_long": (422, REFUSALS["text_too_long"][1].format(n=4000))}
+    assert printed == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
     assert {status for status, _ in REFUSALS.values()} == {400, 401, 403, 404, 409, 410, 413, 422, 429, 500, 503}
 
@@ -409,3 +412,23 @@ def test_a_positron_items_steward_default_wins_with_the_fixed_text():
     winner = {"by": "steward-default", "choice": "B", "at": "2026-11-07T22:19:58.000Z"}
     assert already_answered_line(winner, {}, TZ, default="hold", positron=True) == "Default applied 22:19Z."
     assert already_answered_line(winner, {}, TZ, default="hold", positron=False) == "Default applied 22:19Z: hold."
+
+
+# The coordinator's rulings on Tasks 30c and 31 (applied in Task 35c): C11.1's `text_too_long` line takes the limit
+# that refused the text as `{n}`, and C11.2's `held` line without the title is an entry of its own.
+
+from agent_inbox.vocab import HELD_UNTITLED
+
+
+def test_text_too_long_names_the_limit_that_refused_the_text():
+    assert REFUSALS["text_too_long"] == (422, "Too long: at most {n} characters.")
+    assert error_body(GatewayError("text_too_long", n=300), TZ)[1]["error"]["reason"] == (
+        "Too long: at most 300 characters.")
+    # the contracts' row prints a message's limit, which C11.1's `{n}` takes (docs list: C11.1's row)
+    assert quoted(contract_row("11.1", "`text_too_long`")[2]) == [REFUSALS["text_too_long"][1].format(n=4000)]
+
+
+def test_the_held_line_without_its_title_is_an_entry_of_its_own():
+    assert HELD_UNTITLED == "Answered {key} · Undo"
+    assert line(HELD_UNTITLED, TZ, key="A") == "Answered A · Undo"
+    assert line(RECEIPTS[("held", None)], TZ, key="A", title="nix-steward") == "Answered A · nix-steward · Undo"

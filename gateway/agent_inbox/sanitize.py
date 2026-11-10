@@ -223,14 +223,15 @@ def outbound(text: str, limit: int = 4000) -> str:
     """The sanitized text that John typed, ready to send to a session, kept as it is otherwise: whitespace included.
     Nothing but whitespace left is `empty_text`, and more than `limit` code points `text_too_long` (CC-24); the
     count is of the sanitized text. A text of more than `_RAW_LIMIT` code points as typed is `text_too_long` before
-    it is sanitized, whatever sanitizing would have left of it, so that a long text costs nothing to refuse."""
+    it is sanitized, whatever sanitizing would have left of it, so that a long text costs nothing to refuse. Either
+    refusal names `limit` as its `n`, the limit John is held to (the coordinator's ruling on Task 31)."""
     if len(text) > _RAW_LIMIT:
-        raise GatewayError("text_too_long")
+        raise GatewayError("text_too_long", n=limit)
     clean = sanitize(text)
     if not clean.strip():
         raise GatewayError("empty_text")
     if len(clean) > limit:
-        raise GatewayError("text_too_long")
+        raise GatewayError("text_too_long", n=limit)
     return clean
 
 

@@ -624,3 +624,17 @@ def test_the_devices_rate_is_taken_last_and_a_protected_answer_spends_no_risky_t
             # three protected answers in a row pass the 2 risky a minute: they count only in the first limit (§13.9)
             assert statuses == [202] * 5 + [(429, "device_rate")]
     run(go())
+
+
+# The coordinator's ruling on Task 31 (applied in Task 35c): a condition's refusal for its length names its own limit.
+
+def test_a_condition_too_long_is_refused_naming_its_limit_of_300(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    digest = steward_question(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", condition="x" * 301, display_digest=digest)
+            return r.status, (await r.json())["error"]
+    status, error = run(go())
+    assert (status, error["code"], error["reason"], error["args"]) == (
+        422, "text_too_long", "Too long: at most 300 characters.", {"n": 300})

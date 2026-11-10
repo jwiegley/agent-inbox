@@ -1001,3 +1001,16 @@ def test_an_uncertain_chat_is_done_and_an_undo_leaves_it_uncertain(tmp_path):
             await ctx.holds.tick(NOW + 4)
     run(go())
     assert get_item(ctx.db, CHAT)["state"] == "done_for_now"
+
+
+# The coordinator's ruling on Task 31 (applied in Task 35c): a message's refusal for its length names its own limit.
+
+def test_a_message_too_long_is_refused_naming_its_limit_of_4000(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await message(c, d, text="é" * 4001)
+            return r.status, (await r.json())["error"]
+    status, error = run(go())
+    assert (status, error["code"], error["reason"], error["args"]) == (
+        422, "text_too_long", "Too long: at most 4000 characters.", {"n": 4000})
