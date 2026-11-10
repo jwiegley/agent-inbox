@@ -13,7 +13,10 @@ be read stays `sending`, since R2 may have saved the turn, and no drop follows (
 `hold-drop`), written in the transaction that makes it (§12.9). A record holds ids and codes, never text, and the record
 of a move that a request made keeps the request's signature.
 
-- `tick` applies each hold due, in due order: the hold is marked `applied` before its op's applier
+- `tick` applies each hold due, in due order, by its deadline on the monotonic clock, which `place` keeps in memory, so
+  that a step of the wall clock neither delays a hold nor brings it forward; its persisted due time stays for C2.3's
+  display and the restart's drop, and decides for a hold this manager did not place. The hold is marked `applied`
+  before its op's applier
   (`appliers.HOLD_APPLIERS`) is awaited, so that it is never applied twice. An applier that raises is logged by its
   class name alone and recorded as `hold-uncertain` with that class as its code, and the items it left `held` or
   `sending` become `uncertain`, with that receipt: whether the write took effect is unknown, so it is never tried again
@@ -85,6 +88,9 @@ class Holds:
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
         self._running: set[asyncio.Task] = set()  # the loop's looks, and the appliers of holds of 0, still at work
+        # Each pending hold that this manager placed, by its id: when it falls due on the context's monotonic clock
+        # (M39 of the whole-branch review). None outlives the process: a restart drops every pending hold.
+        self._deadlines: dict[str, float] = {}
 
     def attach(self, engine: Engine) -> None:
         """Hear `engine`: each item that it takes out of `open`, `held` or `sending` on outside evidence drops the holds
@@ -103,7 +109,9 @@ class Holds:
         placed it, which its record keeps. `note` is what the write carries that no other column holds, which its
         applier reads from the hold, never from the process (the Mark read's reason, the D-n undo's decision), and
         `prior_state` the state and the reason of each item that the write takes `held`, by its id, which an undo, a
-        drop or a restart gives back (`_release`). A hold of 0 is due at once and takes effect at once (C3.1): placed
+        drop or a restart gives back (`_release`). Its deadline is kept on the monotonic clock, `hold_ms` after `now`
+        read on it (`_monotonic_at`), which decides when it falls due (`tick`); the due time persisted is the wall
+        clock's, for C2.3. A hold of 0 is due at once and takes effect at once (C3.1): placed
         from the event loop, as every call places one, it has a tick of its own as soon as the placing call next yields,
         its transaction committed by then, so that it waits for no look of the loop's (the coordinator's ruling on Task
         29); placed off the loop, as a test may, it waits for the next tick, due already. A `hold_ms` that is not an
@@ -122,6 +130,7 @@ class Holds:
             row = self._row(hold_id)
             hold = self._announce(row, now)
             self._record("hold-place", row, now, request_sig=request_sig, verdict="accepted")
+        self._deadlines[hold_id] = self._monotonic_at(now) + hold_ms / 1000
         self.ctx.bus.notify()
         if hold_ms == 0:
             with contextlib.suppress(RuntimeError):  # no loop runs: the next tick applies it
@@ -207,9 +216,9 @@ class Holds:
         """Apply every hold due at `now`, in due order, each marked `applied` before its applier is awaited (`_begin`,
         `_apply`), and return them as their appliers got them: C2.3's Hold with the `answer_id` it was placed under, its
         `note` and its `prior_state` (`_as_given`). A hold that another tick, a cancel or a drop has moved meanwhile is
-        passed over."""
+        passed over. Due-ness is the monotonic clock's (`_due`)."""
         applied = []
-        for hold_id in self._pending("AND due_at <= ?", (now,)):
+        for hold_id in self._due(now):
             hold = self._begin(hold_id, now)
             if hold is not None:
                 applied.append(hold)
@@ -229,6 +238,28 @@ class Holds:
                 await asyncio.wait_for(stop.wait(), POLL_S)
         if self._running:
             await asyncio.wait(set(self._running))
+
+    def _due(self, now: float) -> list[str]:
+        """The ids of the holds still pending that are due at `now`, in due order, ties in the order they were placed:
+        by the deadline that `place` kept on the monotonic clock, or, for a hold this manager did not place, by its
+        persisted due time, both read against `now` on the monotonic clock (`_monotonic_at`). The deadlines of holds
+        no longer pending are forgotten."""
+        at = self._monotonic_at(now)
+        due, pending = [], set()
+        for row in self.ctx.db.execute("SELECT hold_id, due_at, rowid FROM holds WHERE state = 'held'"):
+            pending.add(row["hold_id"])
+            deadline = self._deadlines.get(row["hold_id"])
+            if (deadline if deadline is not None else self._monotonic_at(row["due_at"])) <= at:
+                due.append((deadline if deadline is not None else self._monotonic_at(row["due_at"]), row["rowid"],
+                            row["hold_id"]))
+        self._deadlines = {hold_id: deadline for hold_id, deadline in self._deadlines.items() if hold_id in pending}
+        return [hold_id for _, _, hold_id in sorted(due)]
+
+    def _monotonic_at(self, now: float) -> float:
+        """The context's monotonic reading at `now`, a time of the wall clock: its own reading when `now` is the wall
+        clock's reading, as every call of the gateway's makes it, and else the one as far from it as `now` is from the
+        wall clock's, as a test's look at another time reads it."""
+        return self.ctx.clock.monotonic() + (now - self.ctx.clock.now())
 
     def _spawn(self, work) -> None:
         """Run `work` as a task of the hold manager's own, which `run` waits for before it ends."""

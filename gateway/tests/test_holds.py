@@ -878,7 +878,7 @@ def test_an_applier_that_sent_nothing_has_its_hold_dropped_not_sent_through_its_
         return NOT_SENT
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(sent_nothing, on_drop=told_by(told)))
     hold = answer_held(ctx)
-    ctx.clock.t = T0 + 3
+    ctx.clock.advance(3)  # amended for M39 of the whole-branch review: a hold falls due on the monotonic clock
     assert [applied["hold_id"] for applied in run(ctx.holds.tick(T0 + 3))] == [hold["hold_id"]]
     reason = {"code": "not_sent", "text": "Not sent", "at": ts(T0 + 3)}
     assert [(event["state"], event["reason"]) for event in hold_events(ctx)] == [
@@ -901,7 +901,7 @@ def test_an_applier_that_sent_nothing_names_why_in_its_drops_line(tmp_path, monk
         return NotSent(paused)
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(sent_nothing))
     answer_held(ctx)
-    ctx.clock.t = T0 + 3
+    ctx.clock.advance(3)  # amended for M39 of the whole-branch review: a hold falls due on the monotonic clock
     run(ctx.holds.tick(T0 + 3))
     assert hold_events(ctx)[-1]["reason"] == {"code": "not_sent", "text": paused, "at": ts(T0 + 3)}
     assert receipt_of(ctx) == {"state": "dropped", "code": "not_sent", "text": paused, "at": ts(T0 + 3)}
@@ -1001,3 +1001,52 @@ def test_a_failed_message_applier_leaves_the_item_another_write_holds(tmp_path, 
     assert (get_item(ctx.db, ITEM)["state"], holds_of(ctx)) == ("held", {done["hold_id"]: "held",
                                                                           message["hold_id"]: "applied"})
     assert [record["hold_id"] for record in records(ctx, "hold-uncertain")] == [message["hold_id"]]
+
+
+# M39 of the whole-branch review (the coordinator's ruling): each pending hold's deadline is kept on the monotonic clock
+# in memory and decides when it falls due; its persisted `due_at` stays for C2.3's display and the restart's drop. A
+# step of the wall clock alone, the FakeClock's `t`, neither delays a hold nor brings it forward.
+
+@pytest.mark.parametrize("step", [-600, 600])
+def test_a_step_of_the_wall_clock_alone_neither_delays_a_hold_nor_brings_it_forward(tmp_path, monkeypatch, step):
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    calls = []
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
+    hold = answer_held(ctx, hold_ms=3000, now=ctx.clock.now())
+    ctx.clock.t += step  # sleep and wake, or NTP: the monotonic clock does not move
+    assert run(ctx.holds.tick(ctx.clock.now())) == [] and calls == []  # due 3 s on, whatever the wall says
+    ctx.clock.advance(2.9)
+    assert run(ctx.holds.tick(ctx.clock.now())) == []
+    ctx.clock.advance(0.1)
+    assert [applied["hold_id"] for applied in run(ctx.holds.tick(ctx.clock.now()))] == [hold["hold_id"]]
+    assert calls == [hold["hold_id"]]
+    assert hold_events(ctx)[0]["due_at"] == ts(T0 + 3)  # C2.3's due time as it was placed, on the wall clock
+
+def test_the_loop_applies_a_hold_by_its_monotonic_deadline_after_the_wall_clock_steps_forward(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    calls = []
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
+    async def go():
+        stop = asyncio.Event()
+        hold = answer_held(ctx, hold_ms=3000, now=ctx.clock.now())
+        loop = asyncio.create_task(ctx.holds.run(stop))
+        ctx.clock.t += 60
+        await asyncio.sleep(3 * holds_module.POLL_S)  # three looks of the loop's
+        assert calls == [] and holds_of(ctx)[hold["hold_id"]] == "held"
+        ctx.clock.advance(3)
+        await until(lambda: calls == [hold["hold_id"]])
+        stop.set()
+        await asyncio.wait_for(loop, 5)
+    run(go())
+
+def test_a_hold_this_manager_did_not_place_falls_due_by_its_persisted_due_time(tmp_path, monkeypatch):
+    # placed by another manager of the store, as a test may, or before a restart's drop: no deadline in memory
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    calls = []
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording(calls)))
+    hold = Holds(ctx).place(DEVICE, "answer", ITEM, 3000, T0)
+    assert run(ctx.holds.tick(T0 + 2.9)) == []
+    assert [applied["hold_id"] for applied in run(ctx.holds.tick(T0 + 3))] == [hold["hold_id"]]
