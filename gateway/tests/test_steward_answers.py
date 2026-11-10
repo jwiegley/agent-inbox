@@ -1137,3 +1137,30 @@ def test_a_q_id_asked_again_while_agent_deck_types_the_answer_waits_until_its_se
     uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(SENT_AT + 10)}
     assert (after["state"], after["answer"], answers_row(ctx)[:2], heard) == (
         "open", None, ("uncertain", uncertain), [(STQ, None)])  # then the new question, in the old one's place
+
+
+def test_an_answer_refused_while_its_send_takes_the_sessions_identity_is_typed_by_no_one(tmp_path):
+    # The coordinator's ruling on Task 35c (in 40d), its test of the wait after `_link`: past it, the send's row
+    # written and the session's lock taken, the send awaits the copy's identity of the session, and a closed topic's
+    # rule 4 refuses the answer then, agent-deck not yet called for it; the send types nothing.
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    engine, heard = engine_for(ctx)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked_at(ctx, "identity", started, release)
+    async def go():
+        sending = asyncio.create_task(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+        await started.wait()
+        (row,) = send_rows(ctx)
+        assert (row["state"], answers_row(ctx)[2]["send_id"]) == ("sending", row["send_id"])  # past `_link`
+        steward_file(ctx, "steward-state.json", '{"text_version": 1, "closed": "20261107T224400Z"}')
+        ctx.clock.advance(5)
+        refused = await ticked(ctx, engine, ctx.clock.now())
+        release.set()
+        return refused, await sending
+    refused, got = run(go())
+    not_sent = {"state": "refused", "code": "item_changed", "text": "Not sent: item changed", "at": ts(SENT_AT + 5)}
+    assert (refused["state"], refused["reason"]["code"], refused["answer"]["receipt"], got, heard) == (
+        "resolved_elsewhere", "question_gone", not_sent, not_sent, [(STQ, None)])
+    assert (sends(ctx.calls), [(r["state"], r["baseline"]) for r in send_rows(ctx)]) == ([], [("refused", None)])

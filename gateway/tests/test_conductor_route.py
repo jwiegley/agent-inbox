@@ -1819,13 +1819,16 @@ def test_a_conductor_route_write_meets_the_copys_files_at_the_call(tmp_path):
                                                                        "as_command": False, "confirm": None,
                                                                        "hold_ms": 0}),
                                   (f"/v1/items/{STQ}/more", {"hold_ms": 0}),
+                                  # Drop too (the coordinator's ruling on Task 35c, in 40d)
+                                  (f"/v1/items/{STQ}/drop", {"display_digest": get_item(ctx.db, STQ)["display_digest"],
+                                                             "confirmed": True, "hold_ms": 0}),
                                   ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}),
                                   ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0})):
                 r = await post(c, d, path, payload)
                 body = await r.json()
                 got.append((r.status, body["error"]["code"], body["error"]["args"]))
             return got
-    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 4
+    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 5
     assert ctx.calls == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
 
 
@@ -1926,3 +1929,50 @@ def test_settled_waits_for_a_slowed_send_to_land_and_times_out_on_one_that_never
     landed = run(go())
     assert (landed["state"], messages(ctx)[0]["delivery"]["state"], sends(ctx)[0][1]) == (
         "sent", "sent", "Status, please.")
+
+
+# The coordinator's ruling on Task 35c (applied in Task 40d): the conductor route unparks a chat done for now once
+# John's turn there ends with no reply to come: held with no reply, uncertain, or refused (`_turn_follows`).
+
+async def done_for_now(c, d, ctx):
+    """Done for now on the steward chat, its hold of 0 applied on its own tick: the chat as Done left it."""
+    assert (await post(c, d, f"/v1/chats/{STEWARD_CHAT}/done", {"hold_ms": 0})).status == 202
+    async with asyncio.timeout(5):
+        while get_item(ctx.db, STEWARD_CHAT)["state"] != "done_for_now":
+            await asyncio.sleep(0.01)
+    return get_item(ctx.db, STEWARD_CHAT)
+
+
+def test_a_chat_done_for_now_on_a_sent_message_is_unparked_once_its_reply_is_held(tmp_path):
+    ctx, d = sent_message(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await done_for_now(c, d, ctx)
+    chat = run(go())
+    assert (chat["state"], chat["chat"]["parked"]) == ("done_for_now", True)  # parked on John's turn
+    ctx.run = answering(ctx.calls)  # every poll pending, until the hour has passed
+    assert run(match_replies(ctx, NOW + 3601)) == 0 and rows(ctx)[0]["state"] == "held"
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, False)
+    assert messages(ctx)[0]["delivery"]["state"] == "held_no_reply"
+
+
+@pytest.mark.parametrize("reply,ends", [({**SENT, "tagged": True}, "held_uncertain"),
+                                        (failed(2, NOT_FOUND), "refused")])
+def test_a_chat_done_for_now_while_johns_send_is_made_is_unparked_when_the_send_ends_with_no_reply_to_come(tmp_path,
+                                                                                                         reply, ends):
+    ctx, d = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            ctx.run = blocked(ctx, started, release, reply=reply)
+            assert (await chat_message(c, d, "Status, please.")).status == 202
+            await started.wait()  # agent-deck called for John's message
+            parked = await done_for_now(c, d, ctx)
+            release.set()
+            return parked, await settled(ctx, d, MID, timeout_s=5)
+    parked, receipt = run(go())
+    assert (parked["chat"]["parked"], receipt["state"]) == (True, ends)
+    chat = get_item(ctx.db, STEWARD_CHAT)
+    assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, False)
