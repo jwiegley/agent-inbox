@@ -6,7 +6,8 @@ import sqlite3
 import pytest
 from agent_inbox import cli
 from agent_inbox.canonical import canonical_json, sha256_hex
-from agent_inbox.store import meta_get, meta_set, prune, txn
+from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, meta_get, meta_set, prune, txn
+import json
 
 
 @pytest.fixture(autouse=True)
@@ -357,7 +358,12 @@ def test_cli_audit_verify_leaves_no_store_open(tmp_path, monkeypatch, capsys):
 
 
 # Task 36, its review: the records that prune keeps whatever their age (the coordinator's ruling on Task 10) stay below
-# the base, out of the links, and the verify checks each whole.
+# the base, out of the links. Its re-review (N1): prune names each by its seq and digest in `meta.audit_kept`, and the
+# verify requires the records below the base to be exactly those, each whole, so that one written there since, or one
+# of them rewritten or deleted, is a break.
+
+ROGUE = "bbbbbbbbbbbb"
+
 
 def kept_below_the_base(db):
     """An active device's pairing confirmed and an answer of its, both over a year old, and a young pairing, then a
@@ -373,19 +379,159 @@ def kept_below_the_base(db):
     prune(db, T0)
 
 
-def test_a_record_kept_below_the_base_is_checked_whole_but_unlinked(tmp_path):
+def written_whole(db, seq: int, op: str, **fields) -> str:
+    """Write a record straight into the store as `seq`, as only a writer outside the gateway would: whole, its body
+    hashing to its digest and its columns saying what its body says, and linked from nothing. Its digest."""
+    text = canonical_json({**audit_body(op, T0, **fields), "seq": seq})
+    digest, ids = sha256_hex(text), [fields.get(name) for name in AUDIT_ID_COLUMNS]
+    db.execute("INSERT INTO audit (seq, at, op, device_id, answer_id, message_id, body, body_sha256, hash) "
+               "VALUES (?, '', ?, ?, ?, ?, ?, ?, ?)",
+               (seq, op, *ids, text.decode("utf-8"), digest, chain_link(ZERO, digest)))
+    return digest
+
+
+def active_device(db, device_id: str, build: str | None = None) -> None:
+    """A device row written straight into the store, active, running `build` when one is given."""
+    db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
+               "created_at, build) VALUES (?, 'Rogue', 'ios', 'secure-enclave', 'active', '[]', ?, ?, ?, ?)",
+               (device_id, device_id.encode(), device_id.encode(), T0,
+                None if build is None else json.dumps({"commit": build, "profile_expires_at": None})))
+
+
+def seqs(db) -> list[int]:
+    return [row[0] for row in db.execute("SELECT seq FROM audit ORDER BY seq")]
+
+
+def test_a_record_kept_below_the_base_is_named_by_the_prune_and_checked_whole_but_unlinked(tmp_path):
     db = open_store(tmp_path / "inbox.sqlite3")
     kept_below_the_base(db)
-    assert [r[0] for r in db.execute("SELECT seq FROM audit ORDER BY seq")] == [1, 3]
+    assert seqs(db) == [1, 3]
+    (digest,) = db.execute("SELECT body_sha256 FROM audit WHERE seq = 1").fetchone()
+    assert audit_kept(db) == {1: digest} and meta_get(db, "audit_kept") == f'[[1,"{digest}"]]'
     assert meta_get(db, "audit_base_seq") == "2" and verify_chain(db) == (True, None, 2)
-    db.execute("UPDATE audit SET body = replace(body, 'terminal', 'device') WHERE seq = 1")
-    assert verify_chain(db) == (False, 1, 2)
 
 
-def test_a_record_below_the_base_of_a_kind_prune_never_keeps_is_a_break(tmp_path):
+def a_pairing_where_prune_left_none(db):
+    """The re-review's probe: a device row written straight into the store, and a whole confirmation of its pairing
+    at the base's seq, which the prune left free."""
+    active_device(db, ROGUE)
+    written_whole(db, 2, "pair-confirm", device_id=ROGUE, by="terminal", state="active")
+
+
+def the_kept_record_rewritten_whole(db):
+    """The kept confirmation rewritten whole, digest and all, to name another device."""
+    db.execute("DELETE FROM audit WHERE seq = 1")
+    written_whole(db, 1, "pair-confirm", device_id=ROGUE, by="terminal", state="active")
+
+
+def deleted_and_another_written_after_it(db):
+    db.execute("DELETE FROM audit WHERE seq = 1")
+    a_pairing_where_prune_left_none(db)
+
+
+def an_answer_named_beside_it(db):
+    """An answer written whole at the base's seq and named in `meta.audit_kept` beside the kept record: a kind that
+    prune never keeps."""
+    digest = written_whole(db, 2, "answer", device_id=DEVICE, answer_id=ANSWER, verdict="accepted")
+    meta_set(db, "audit_kept", json.dumps([[seq, kept] for seq, kept in {**audit_kept(db), 2: digest}.items()]))
+
+
+FORGERIES = {
+    "the kept record's body rewritten, its digest left": (
+        ["UPDATE audit SET body = replace(body, 'terminal', 'device') WHERE seq = 1"], 1, 2),
+    "a whole record of a kept kind where prune left none": (a_pairing_where_prune_left_none, 2, 3),
+    "the kept record rewritten whole": (the_kept_record_rewritten_whole, 1, 2),
+    "the kept record deleted": (["DELETE FROM audit WHERE seq = 1"], 1, 1),
+    "the kept record named with another digest": (lambda db: meta_set(db, "audit_kept", f'[[1,"{"1" * 64}"]]'), 1, 2),
+    "the kept record no longer named": (lambda db: meta_set(db, "audit_kept", "[]"), 1, 2),
+    "a record of a kind prune never keeps named beside it": (an_answer_named_beside_it, 2, 3),
+    "the kept record deleted and another written after it": (deleted_and_another_written_after_it, 1, 2),
+}
+
+
+@pytest.mark.parametrize("forgery", FORGERIES)
+def test_a_record_below_the_base_that_the_prune_did_not_leave_there_is_a_break(tmp_path, forgery):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    kept_below_the_base(db)
+    assert verify_chain(db) == (True, None, 2)
+    change, broken, count = FORGERIES[forgery]
+    if callable(change):
+        change(db)
+    else:
+        for statement in change:
+            db.execute(statement)
+    assert verify_chain(db) == (False, broken, count)
+    assert [r["seq"] for r in audit_summaries(db, after=0)["records"]] == [3]  # and none is ever served
+    found, named = seqs(db), audit_kept(db)
+    prune(db, T0)  # and the next prune leaves it all as it found it
+    assert (seqs(db), audit_kept(db), verify_chain(db)) == (found, named, (False, broken, count))
+
+
+def test_a_base_raised_by_hand_leaves_each_record_below_it_a_break_whatever_its_kind(tmp_path):
     db = open_store(tmp_path / "inbox.sqlite3")
     three_records(db)
     (second,) = db.execute("SELECT hash FROM audit WHERE seq = 2").fetchone()
-    meta_set(db, "audit_base_seq", "2"); meta_set(db, "audit_base_hash", second)  # the base raised by hand
-    assert verify_chain(db) == (False, 2, 3)  # the pairing's confirmation is of a kind kept, whole; the answer is not
+    meta_set(db, "audit_base_seq", "2"); meta_set(db, "audit_base_hash", second)
+    assert verify_chain(db) == (False, 1, 3)  # the pairing's confirmation, a kind kept and whole: no prune left it
     assert [r["seq"] for r in audit_summaries(db, after=0)["records"]] == [3]
+
+
+def test_the_next_prune_leaves_a_record_written_below_the_base_as_it_found_it(tmp_path):
+    # The re-review's probe whole: an active iPhone's pairing confirmed over a year ago, and a young record; then a
+    # device row written straight into the store, with a confirmation of its pairing and an approval of the build it
+    # runs written below the base. The next prune neither deletes them nor names them, so the verify, which
+    # `agent-inbox audit verify` runs, goes on reporting the first, and no device is ever served them.
+    db = open_store(tmp_path / "inbox.sqlite3")
+    active_device(db, DEVICE)
+    old = T0 - 400 * DAY
+    append_audit(db, audit_body("pair-begin", old, device_id=DEVICE), old)                                 # 1, goes
+    append_audit(db, audit_body("pair-confirm", old, device_id=DEVICE, by="terminal", state="active"), old)  # 2, kept
+    append_audit(db, audit_body("answer", old, device_id=DEVICE, answer_id=ANSWER, verdict="accepted"), old)  # 3
+    append_audit(db, {"op": "pair"}, T0)                                                                    # 4, young
+    prune(db, T0)
+    kept = audit_kept(db)
+    assert (seqs(db), list(kept), meta_get(db, "audit_base_seq"), verify_chain(db)) == ([2, 4], [2], "3",
+                                                                                          (True, None, 2))
+    active_device(db, ROGUE, "f" * 40)
+    written_whole(db, 1, "pair-confirm", device_id=ROGUE, by="terminal", state="active")
+    written_whole(db, 3, "build-approve", commit="f" * 40, by="terminal", verdict="accepted")
+    assert verify_chain(db) == (False, 1, 4)
+    prune(db, T0 + DAY)
+    assert (seqs(db), audit_kept(db), verify_chain(db)) == ([1, 2, 3, 4], kept, (False, 1, 4))
+    assert [r["seq"] for r in audit_summaries(db, after=0)["records"]] == [4]
+
+
+def test_a_record_written_below_the_base_never_displaces_the_one_the_prune_keeps(tmp_path):
+    # A confirmation of the same device's pairing, newer than the one kept: the prune weighs only its own records, so
+    # it keeps the one it left there and leaves the other as it found it.
+    db = open_store(tmp_path / "inbox.sqlite3")
+    kept_below_the_base(db)
+    kept = audit_kept(db)
+    written_whole(db, 2, "pair-confirm", device_id=DEVICE, by="terminal", state="active")
+    prune(db, T0)
+    assert (seqs(db), audit_kept(db), verify_chain(db)) == ([1, 2, 3], kept, (False, 2, 3))
+
+
+@pytest.mark.parametrize("value", ["not json", "null", "5", "{}", '{"1": "{d}"}', "[[1]]", '[["1", "{d}"]]',
+                                   '[[true, "{d}"]]', '[[1.0, "{d}"]]', '[[1, "{d}", 2]]', "[[1, 7]]", "[1]"])
+def test_a_kept_list_that_is_not_one_names_no_record(tmp_path, value):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    kept_below_the_base(db)
+    (digest,) = db.execute("SELECT body_sha256 FROM audit WHERE seq = 1").fetchone()
+    meta_set(db, "audit_kept", value.replace("{d}", digest))
+    assert audit_kept(db) == {} and verify_chain(db) == (False, 1, 2)
+    prune(db, T0)  # and the prune, finding no word that it left the record there, leaves it as it found it
+    assert (seqs(db), meta_get(db, "audit_kept"), verify_chain(db)) == ([1, 3], "[]", (False, 1, 2))
+
+
+def test_a_kept_entry_above_the_base_is_passed_over(tmp_path):
+    # Prune names only records at or below the base it sets; one named above it is no record prune left below it,
+    # and the record there is the chain's, which its link checks.
+    db = open_store(tmp_path / "inbox.sqlite3")
+    kept_below_the_base(db)
+    named = audit_kept(db)
+    (young,) = db.execute("SELECT body_sha256 FROM audit WHERE seq = 3").fetchone()
+    meta_set(db, "audit_kept", json.dumps([*([seq, digest] for seq, digest in named.items()), [3, young], [4, young]]))
+    assert verify_chain(db) == (True, None, 2)
+    prune(db, T0)
+    assert (audit_kept(db), verify_chain(db)) == (named, (True, None, 2))

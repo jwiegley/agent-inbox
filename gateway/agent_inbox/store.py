@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
+from agent_inbox.canonical import sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
@@ -105,19 +106,26 @@ CLOSED_ITEMS_KEPT_S = 30 * DAY  # design §12.9: 30 days for item content
 AUDIT_KEPT_S = 365 * DAY  # design §12.9: one year for the audit
 NONCES_KEPT_S = 600.0  # C4.3: the nonce cache keeps entries 10 minutes
 
+AUDIT_ID_COLUMNS = ("device_id", "answer_id", "message_id")  # the ids a body may name, its record's columns too
+
 # The audit records that prune keeps whatever their age (the coordinator's ruling on Task 10, carried to Tasks 36 and
 # 38): each active device's newest `pair-confirm`, the terminal's confirmation that its pairing passed, which the
 # health's `roster-unseen` looks for, and the newest `build-approve` of each commit that an active device runs, not
 # refused, so that a build approved over a year ago stays approved while it is installed. They stay below the chain's
-# base, out of its links (`audit.verify_chain`), until no active device needs them. A field of a body or of a build
-# is read only from one that is JSON, which json_extract would otherwise refuse, failing the whole prune.
+# base, out of its links, until no active device needs them, each named by its seq and digest in `meta.audit_kept`
+# (`audit_kept`), from which `audit.verify_chain` vouches for them. A field of a body or of a build is read only from
+# one that is JSON, which json_extract would otherwise refuse, failing the whole prune.
 KEPT_AUDIT_OPS = ("pair-confirm", "build-approve")
+# The records prune deals with, its own: those above the base it starts from (`:old`), the chain's, and those below it
+# that it left there itself (`:left`, their seqs: `left_by_prune`). The rule weighs only these, so that a record written
+# below the base since can never displace one that prune keeps.
+_PRUNES = "(seq > :old OR seq IN (SELECT value FROM json_each(:left)))"
 _BODY_COMMIT = "(CASE WHEN json_valid(body) THEN json_extract(body, '$.commit') END)"
 _KEPT_AUDIT = f"""
-SELECT MAX(seq) FROM audit WHERE op = 'pair-confirm'
+SELECT MAX(seq) FROM audit WHERE {_PRUNES} AND op = 'pair-confirm'
   AND device_id IN (SELECT device_id FROM devices WHERE state = 'active') GROUP BY device_id
 UNION ALL
-SELECT MAX(seq) FROM audit WHERE op = 'build-approve'
+SELECT MAX(seq) FROM audit WHERE {_PRUNES} AND op = 'build-approve'
   AND (CASE WHEN json_valid(body) THEN json_extract(body, '$.verdict') END) IS NOT 'refused'
   AND {_BODY_COMMIT} IN (SELECT CASE WHEN json_valid(build) THEN json_extract(build, '$.commit') END FROM devices
                         WHERE state = 'active')
@@ -285,6 +293,44 @@ def meta_get(db: sqlite3.Connection, key: str) -> str | None:
 def meta_set(db: sqlite3.Connection, key: str, value: str) -> None:
     db.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                (key, value))
+
+
+def audit_kept(db: sqlite3.Connection) -> dict[int, str]:
+    """The audit records that prune left below the chain's base, by seq, each with its `body_sha256`, as prune names
+    them in `meta.audit_kept` (`_prune_audit`): those that `audit.verify_chain` requires the records below the base to
+    be, and none before a prune leaves one. A value that is not a JSON list of [seq, digest] pairs names none, and an
+    entry that is not such a pair is passed over, so that what it would have named is no record prune left there."""
+    value = meta_get(db, "audit_kept")
+    try:
+        pairs = [] if value is None else json.loads(value)
+    except ValueError:
+        return {}
+    if not isinstance(pairs, list):
+        return {}
+    return {pair[0]: pair[1] for pair in pairs
+            if isinstance(pair, list) and len(pair) == 2 and type(pair[0]) is int and isinstance(pair[1], str)}
+
+
+def audit_record_whole(row: sqlite3.Row) -> bool:
+    """Whether an audit record's body hashes to its `body_sha256` and is an object whose seq, op and ids its columns
+    repeat. The query hands over the body as the bytes stored (`CAST(body AS BLOB)`), so that whatever was written
+    there is hashed as it stands rather than raising."""
+    if sha256_hex(row["body"]) != row["body_sha256"]:
+        return False
+    try:
+        body = json.loads(row["body"])
+    except ValueError:  # rewritten whole, digest and link included, as something that is not JSON
+        return False
+    return isinstance(body, dict) and all(row[name] == body.get(name) for name in ("seq", "op", *AUDIT_ID_COLUMNS))
+
+
+def left_by_prune(row: sqlite3.Row, named: dict[int, str]) -> bool:
+    """Whether `row`, an audit record at or below the chain's base, is one that prune left there: `named`
+    (`audit_kept`) names its seq with its `body_sha256`, it is of a kind that prune keeps whatever its age
+    (`KEPT_AUDIT_OPS`), and it is whole (`audit_record_whole`). The verify passes such a record below the base, and
+    no other (`audit.verify_chain`); prune deals with such a record as its own, and leaves any other as it found it."""
+    return (named.get(row["seq"]) == row["body_sha256"] and row["op"] in KEPT_AUDIT_OPS
+            and audit_record_whole(row))
 
 
 def append_event(db: sqlite3.Connection, type: str, target: str | None, data: dict, now: float) -> int:
@@ -536,8 +582,10 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     drops 10 minutes after its POST. Audit records go after a year, the oldest first: the run of records older than a
     year that follows the chain's base goes, and the last of them is kept as C2.4's `audit.base` in
     `meta.audit_base_seq` and `meta.audit_base_hash`; but the records that prune keeps whatever their age
-    (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's links, while an active device needs them. Nonces go
-    600 s after they were seen."""
+    (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's links, while an active device needs them, each named
+    by its seq and digest in `meta.audit_kept` beside the base. A record below the base that prune did not leave
+    there as it is now is left as it was found, for the verify to report (`_prune_audit`). Nonces go 600 s after they
+    were seen."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
@@ -564,18 +612,35 @@ def _prune_audit(db: sqlite3.Connection, now: float) -> None:
     """In the caller's transaction, the audit's part of `prune`. Only a run that follows the base goes, so the chain
     still links from its base to the head where a clock ran behind and a record younger than a year precedes an older
     one; the records kept below the base, all older than a year when the run that held them went, are no part of it.
-    A record kept below the base goes once no active device needs it, at the next prune."""
+    Prune deals only with its own records (`_PRUNES`): the chain's, above the base it starts from, and those it left
+    below that base (`left_by_prune`). Of these, each at or below the new base goes unless the rule keeps it
+    (`_KEPT_AUDIT`), so a record kept below the base goes once no active device needs it, at the next prune, and those
+    that stay are named afresh in `meta.audit_kept`. Any other record below the base, one prune never left there or
+    not as it left it, it leaves as it found it; and what `meta.audit_kept` named there that prune no longer finds as
+    it left it, it goes on naming as it was. So the verify goes on reporting each break below the base that it
+    reported before the prune."""
     value = meta_get(db, "audit_base_seq")
-    base = 0 if value is None else int(value)
+    old = 0 if value is None else int(value)
+    named = audit_kept(db)
+    left = [row["seq"] for row in db.execute("SELECT seq, op, device_id, answer_id, message_id, CAST(body AS BLOB) "
+                                             "AS body, body_sha256 FROM audit WHERE seq <= ?", (old,))
+            if left_by_prune(row, named)]
+    lost = {seq: digest for seq, digest in named.items() if seq <= old and seq not in left}
     (young,) = db.execute("SELECT MIN(seq) FROM audit WHERE seq > ? AND at >= ?",
-                          (base, ts(now - AUDIT_KEPT_S))).fetchone()
+                          (old, ts(now - AUDIT_KEPT_S))).fetchone()
     last = db.execute("SELECT seq, hash FROM audit WHERE seq > :base AND (:young IS NULL OR seq < :young) "
-                      "ORDER BY seq DESC LIMIT 1", {"base": base, "young": young}).fetchone()
+                      "ORDER BY seq DESC LIMIT 1", {"base": old, "young": young}).fetchone()
+    base = old
     if last is not None:
         meta_set(db, "audit_base_seq", str(last["seq"]))
         meta_set(db, "audit_base_hash", last["hash"])
         base = last["seq"]
-    db.execute(f"DELETE FROM audit WHERE seq <= ? AND seq NOT IN ({_KEPT_AUDIT})", (base,))
+    own = {"old": old, "left": json.dumps(left), "base": base}
+    db.execute(f"DELETE FROM audit WHERE seq <= :base AND {_PRUNES} AND seq NOT IN ({_KEPT_AUDIT})", own)
+    kept = {row["seq"]: row["body_sha256"]
+            for row in db.execute(f"SELECT seq, body_sha256 FROM audit WHERE seq <= :base AND {_PRUNES}", own)}
+    meta_set(db, "audit_kept", json.dumps(sorted([seq, digest] for seq, digest in {**lost, **kept}.items()),
+                                          separators=(",", ":")))
 
 
 def _json(doc: dict) -> str:

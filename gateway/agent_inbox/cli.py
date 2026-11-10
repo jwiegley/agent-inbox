@@ -86,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     return args.fn(args, load_config(args.env, args.state_dir))
 
 
-@command("audit verify", "check the audit chain from its base to its head")
+@command("audit verify", "check the audit chain from its base to its head, and the records prune kept below its base")
 def audit_verify(args: argparse.Namespace, cfg: Config) -> int:
     """Print `ok <n> records` and return 0, or `broken at <seq>`, naming the first record that does not hold, and
     return 1."""

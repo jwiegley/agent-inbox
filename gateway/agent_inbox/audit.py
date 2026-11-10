@@ -7,7 +7,9 @@ after a year and keeps the last one of the run it cut as the chain's base (C2.4'
 the links go on from the base, so a prune that empties the audit never starts the chain again. The records that prune
 keeps whatever their age (`store.KEPT_AUDIT_OPS`: each active device's newest `pair-confirm` and the newest approval
 of each build an active device runs) stay below the base, out of the links: the record each links from is gone, so a
-device never verifies them again, and the verify checks each whole but unlinked.
+device never verifies them again. Prune names each it leaves there, by its seq and its digest, in `meta.audit_kept`
+beside the base, and the verify requires the records below the base to be exactly those, each whole but unlinked, so
+that a record written there since, or one of them rewritten or deleted, is a break, as it would be in the chain.
 """
 import json
 import re
@@ -15,11 +17,10 @@ import sqlite3
 
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import ts
-from agent_inbox.store import KEPT_AUDIT_OPS, meta_get, txn
+from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, audit_record_whole, left_by_prune, meta_get, txn
 
 ZERO_HASH = "0" * 64  # C4.5's hash_0, 32 zero bytes, in hex
 APPROVAL_OPS = frozenset({"router-approve", "build-approve"})
-ID_COLUMNS = ("device_id", "answer_id", "message_id")  # ids a body may name, which its record keeps as columns too
 # What a body keeps of a request from the app (§12.9): the key id that signed it, and its `Signature`,
 # `Signature-Input` and `Content-Digest` headers whole, as received.
 SIG_FIELDS = ("keyid", "signature", "signature_input", "content_digest")
@@ -53,7 +54,7 @@ def append_audit(db: sqlite3.Connection, body: dict, now: float) -> tuple[int, s
     record: the caller's, when it has one open, so that the change the record tells of commits with it or not at
     all (§12.9), and else one of its own. An op that is not text, an id that is neither text nor absent, or a
     float anywhere in the body (C0.3) is a TypeError, and nothing is appended."""
-    op, ids = body.get("op"), [body.get(name) for name in ID_COLUMNS]
+    op, ids = body.get("op"), [body.get(name) for name in AUDIT_ID_COLUMNS]
     if not isinstance(op, str) or not all(value is None or isinstance(value, str) for value in ids):
         raise TypeError("an audit body's op is text, and its device_id, answer_id and message_id text or absent")
     with txn(db):
@@ -72,23 +73,30 @@ def verify_chain(db: sqlite3.Connection) -> tuple[bool, int | None, int]:
     there are. A record above the base holds when its seq follows the one before it, its body hashes to its
     `body_sha256`, its columns say what its body says, and its `hash` is C4.5's link from the hash before it. The first
     of them follows the base: `meta.audit_base_seq` and `meta.audit_base_hash`, or 0 and 64 zeros before any prune. A
-    record at or below the base holds when it is of a kind that prune keeps whatever its age (`KEPT_AUDIT_OPS`) and is
-    whole, its body hashing to its digest and its columns saying what its body says; its link is not checked, since
-    the record it links from is gone."""
+    record at or below the base holds when prune left it there (`store.left_by_prune`): `meta.audit_kept` names it
+    by its seq and its `body_sha256` (`store.audit_kept`), it is of a kind that prune keeps whatever its age
+    (`store.KEPT_AUDIT_OPS`), and it is whole, its body hashing to its digest and its columns saying what its body
+    says; its link is not checked, since the record it links from is gone. A record that `meta.audit_kept` names at or
+    below the base and the audit no longer holds is a break too, at its seq, though it is not counted."""
     broken, count = None, 0
     with txn(db):  # one snapshot: a prune between the reads of the base and of the records would look like a break
         base_seq, prev = _base(db)
+        named = {seq: digest for seq, digest in audit_kept(db).items() if seq <= base_seq}
         prev_seq = base_seq
         for row in db.execute("SELECT seq, op, device_id, answer_id, message_id, CAST(body AS BLOB) AS body, "
                               "body_sha256, hash FROM audit ORDER BY seq"):
             count += 1
             if row["seq"] <= base_seq:
-                holds = row["op"] in KEPT_AUDIT_OPS and _whole(row)
+                holds = left_by_prune(row, named)
+                named.pop(row["seq"], None)
             else:
                 holds = _holds(row, prev_seq + 1, prev)
                 prev_seq, prev = row["seq"], row["hash"]
             if broken is None and not holds:
                 broken = row["seq"]
+    gone = min(named, default=None)  # the first record that prune left below the base and that is gone since
+    if gone is not None and (broken is None or gone < broken):
+        broken = gone
     return broken is None, broken, count
 
 
@@ -117,8 +125,9 @@ def approvals(db: sqlite3.Connection, op: str) -> list[dict]:
 
 
 def _base(db: sqlite3.Connection) -> tuple[int, str]:
-    """The seq and hash the chain goes on from (C2.4's `audit.base`): the last record prune deleted, or 0 and C4.5's
-    hash_0 before any prune."""
+    """The seq and hash the chain goes on from (C2.4's `audit.base`): the last record of the run that prune cut from
+    the chain, deleted, or left below the base when it is of a kind prune keeps (`store.KEPT_AUDIT_OPS`), or 0 and
+    C4.5's hash_0 before any prune."""
     seq, value = meta_get(db, "audit_base_seq"), meta_get(db, "audit_base_hash")
     return 0 if seq is None else int(seq), ZERO_HASH if value is None else value
 
@@ -130,21 +139,8 @@ def _newest(db: sqlite3.Connection, base: tuple[int, str]) -> tuple[int, str]:
 
 
 def _holds(row: sqlite3.Row, seq: int, prev: str) -> bool:
-    """Whether `row` is the record appended as `seq` after the one whose hash is `prev`: whole (`_whole`), and
-    linked from `prev`."""
-    if row["seq"] != seq or not _SHA256_HEX.fullmatch(prev) or not _whole(row):
+    """Whether `row` is the record appended as `seq` after the one whose hash is `prev`: whole
+    (`store.audit_record_whole`), and linked from `prev`."""
+    if row["seq"] != seq or not _SHA256_HEX.fullmatch(prev) or not audit_record_whole(row):
         return False
     return chain_link(prev, row["body_sha256"]) == row["hash"]
-
-
-def _whole(row: sqlite3.Row) -> bool:
-    """Whether `row`'s body hashes to its `body_sha256` and is an object whose seq, op and ids its columns repeat. The
-    query hands over the body as the bytes stored, so that whatever was written there is hashed as it stands rather
-    than raising."""
-    if sha256_hex(row["body"]) != row["body_sha256"]:
-        return False
-    try:
-        body = json.loads(row["body"])
-    except ValueError:  # rewritten whole, digest and link included, as something that is not JSON
-        return False
-    return isinstance(body, dict) and all(row[name] == body.get(name) for name in ("seq", "op", *ID_COLUMNS))

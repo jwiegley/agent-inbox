@@ -599,6 +599,7 @@ def test_prune_drops_the_not_a_question_reports_thirty_days_old(store):
 # pairing codes), and the audit records that prune keeps whatever their age (the ruling on Task 10).
 
 from agent_inbox.audit import append_audit, approvals, audit_body, audit_summaries, verify_chain
+from agent_inbox.store import audit_kept
 
 PHONE, PAD, GONE = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"
 
@@ -678,10 +679,12 @@ def test_prune_keeps_each_active_devices_newest_pair_confirm_and_newest_approval
     record("build-approve", commit="1" * 40, by="terminal", verdict="refused")                      # 7, no approval
     record("build-approve", commit="2" * 40, by="terminal", verdict="accepted")                     # 8, run by none
     _, base = record("answer", device_id=PHONE, answer_id=JOHN, verdict="accepted")                 # 9
-    _, head = append_audit(store, audit_body("answer", T0, device_id=PHONE, answer_id=JOHN), T0)    # 10, young
+    append_audit(store, audit_body("answer", T0, device_id=PHONE, answer_id=JOHN), T0)              # 10, young
+    digests = dict(store.execute("SELECT seq, body_sha256 FROM audit").fetchall())
     prune(store, T0)
     assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 3, 6, 10]
     assert (meta_get(store, "audit_base_seq"), meta_get(store, "audit_base_hash")) == ("9", base)
+    assert audit_kept(store) == {seq: digests[seq] for seq in (2, 3, 6)}  # each it leaves below the base, named
     assert verify_chain(store) == (True, None, 4)
     served = audit_summaries(store, after=0)  # a device verifies from the base and is never served one kept below it
     assert ([r["seq"] for r in served["records"]], served["base"], served["head"]) == ([10], {"seq": 9, "hash": base},
@@ -690,12 +693,14 @@ def test_prune_keeps_each_active_devices_newest_pair_confirm_and_newest_approval
     assert append_audit(store, {"op": "pair"}, T0)[0] == 11 and verify_chain(store) == (True, None, 5)
     prune(store, T0)  # the chain's run of old records is gone already: nothing changes
     assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 3, 6, 10, 11]
-    assert meta_get(store, "audit_base_seq") == "9"
+    assert meta_get(store, "audit_base_seq") == "9" and audit_kept(store) == {seq: digests[seq] for seq in (2, 3, 6)}
+    assert verify_chain(store) == (True, None, 5)
     store.execute("UPDATE devices SET build = ? WHERE device_id = ?",
                   (json.dumps({"commit": "3" * 40, "profile_expires_at": None}), PHONE))
     store.execute("UPDATE devices SET state = 'revoked' WHERE device_id = ?", (PAD,))
     prune(store, T0)  # once no active device needs them, the next prune lets them go
     assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 10, 11]
+    assert audit_kept(store) == {2: digests[2]}
     assert verify_chain(store) == (True, None, 3) and approvals(store, "build-approve") == []
     assert append_audit(store, {"op": "pair"}, T0 + 1)[0] == 12 and verify_chain(store) == (True, None, 4)
 
@@ -709,3 +714,4 @@ def test_a_record_of_a_kept_kind_or_a_build_that_is_no_json_fails_no_prune(store
     put_item(store, {**poll(1), "state": "answered", "stream": None}, T0 - 40 * DAY, KEY)
     assert prune(store, T0) == 1
     assert store.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 0 and meta_get(store, "audit_base_seq") == "1"
+    assert audit_kept(store) == {} and verify_chain(store) == (True, None, 0)
