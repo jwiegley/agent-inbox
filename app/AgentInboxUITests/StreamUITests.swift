@@ -25,6 +25,14 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Answer'")).firstMatch.exists)
     }
+    /// Chat is in the menu of a steward's question, where hera has a chat to open for it, and opens that chat.
+    func testChatOnAStewardsRowOpensTheStewardsChat() {
+        XCTAssertTrue(app.cells["row-stq:ingest-steward:ingest-2"].waitForExistence(timeout: 10))
+        app.cells["row-stq:ingest-steward:ingest-2"].press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 5))
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
+    }
     func testFilterBarNamesWhatItHides() {
         app.buttons["more-menu"].tap(); app.buttons["Filter"].tap()
         app.buttons["host-andoria-08"].tap(); app.buttons["Done"].tap()

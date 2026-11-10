@@ -74,8 +74,19 @@ enum ChatOpening {
     case refused(String)
     case nothing
 
+    /// Chat on `item` for the screen that asked: its chat's screen goes on `path`, and hera's refusal, or the offline line,
+    /// shows on `line` for 2 s. Every screen that offers Chat opens it through here, so that they open it alike.
     @MainActor
-    static func open(_ item: Item, app: InboxApp) async -> ChatOpening {
+    static func chat(from item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async {
+        switch await open(item, app: app) {
+        case .opened(let destination): path.wrappedValue.append(destination)
+        case .refused(let text): line.show(text, sleep: app.sleep)
+        case .nothing: break
+        }
+    }
+
+    @MainActor
+    private static func open(_ item: Item, app: InboxApp) async -> ChatOpening {
         if item.kind == .chat { return .opened(.chat(item.id)) }
         guard let client = app.client else { return .nothing }
         do {

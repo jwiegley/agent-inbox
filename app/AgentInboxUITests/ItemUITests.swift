@@ -27,6 +27,13 @@ final class ItemUITests: XCTestCase {
         XCTAssertTrue(app.buttons["option-2"].waitForExistence(timeout: 5))
         XCTAssertLessThan(app.buttons["option-2"].frame.minX, app.buttons["option-1"].frame.minX)
     }
+    /// The item screen's Chat opens the steward's chat, as the row's does.
+    func testChatOnAStewardsItemOpensTheStewardsChat() {
+        app.cells["row-stq:ingest-steward:ingest-2"].tap()
+        XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 5))
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
+    }
     func testStewardReplyCarriesACondition() {
         app.cells["row-stq:ingest-steward:ingest-2"].tap()
         app.buttons["Reply (letter, condition)"].tap()

@@ -11,9 +11,9 @@ import UIKit
 /// Select (§8.3) lets John pick notices, each by a tap on its row, and mark them read together: Mark read, over the list, goes
 /// to hera as one write, one hold and one Undo, `Marked read: {n} notices · Undo`, and is enabled only for a pick that can go
 /// in one batch (`NoticeActions.canBatch`). No other row can be picked. While Select is on, the iPad's own gestures pick rows
-/// too: the two-finger pan, ⇧- and ⌘-click. The list has a selection only then: a list with one outside Select opens the first
-/// row again when John goes back from the item screen's pass. A pick lasts only while the stream is the screen shown, and only
-/// for the rows shown.
+/// too: the two-finger pan, ⇧- and ⌘-click. The list has a selection only then: with one outside Select, a tap on a row pushes
+/// the row's link twice (the navigation path grows by two), so that going back from the item screen's pass shows the item
+/// again. A pick lasts only while the stream is the screen shown, and only for the rows shown.
 ///
 /// The gateway decides every row and every number (C1.1, C2.5): the rows are `StreamModel`'s, with the device's own marks as
 /// `InboxApp.local` holds them. While a finger is down, or the list is scrolled more than 8 pt from its top, the model holds
@@ -43,7 +43,7 @@ struct StreamView: View {
     @State private var copies: [String: Item] = [:]
     @State private var fetching = PositronFetching()
     /// A line shown for 2 s under the freshness line: hera's refusal of a chat a row asked for, or the offline line.
-    @State private var notice: String?
+    @State private var notice = TransientLine()
 
     /// The id of the empty row at the very top, which the pill scrolls to.
     private static let top = "top"
@@ -283,8 +283,8 @@ struct StreamView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.accentColor)
             }
-            if let notice {
-                Text(verbatim: notice)
+            if let line = notice.text {
+                Text(verbatim: line)
                     .font(.footnote)
                     .padding(.bottom, 8)
             }
@@ -362,8 +362,9 @@ struct StreamView: View {
     // MARK: What the rows do (§5.6)
 
     /// Takes a row's action on `item` as the row shows it. An answer goes through `InboxApp.swipeAnswer`, so that the time log
-    /// sees it; Mark read, Done for now and Not a question through the flow; Open, More and, until the pane's screen lands
-    /// (Task 36), Open pane open the item.
+    /// sees it; Mark read, Done for now and Not a question through the flow; Chat through `ChatOpening`, which opens the chat's
+    /// screen or shows hera's refusal for 2 s under the freshness line; Open, More and, until the pane's screen lands (Task
+    /// 36), Open pane open the item.
     private func perform(_ action: RowAction, on item: Item, full: Bool) {
         switch action {
         case .answer(let key, _, _, _):
@@ -377,7 +378,7 @@ struct StreamView: View {
         case .notAQuestion:
             write(.noise, on: item)
         case .chat:
-            Task { await openChat(from: item) }
+            Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
         case .copyId:
             UIPasteboard.general.string = item.id
         }
@@ -386,25 +387,6 @@ struct StreamView: View {
     private func write(_ op: WriteOp, on item: Item) {
         guard let flow = app.flow else { return }
         Task { _ = await flow.write(op, item: item) }
-    }
-
-    /// Opens `item`'s chat (`ChatOpening`): its own screen for a chat, else the chat hera opens for it, or hera's refusal, or
-    /// the offline line, for 2 s.
-    private func openChat(from item: Item) async {
-        switch await ChatOpening.open(item, app: app) {
-        case .opened(let destination): path.append(destination)
-        case .refused(let line): show(line)
-        case .nothing: break
-        }
-    }
-
-    /// Shows `line` under the freshness line for 2 s.
-    private func show(_ line: String) {
-        notice = line
-        Task {
-            try? await app.sleep(.seconds(2))
-            if notice == line { notice = nil }
-        }
     }
 
     // MARK: The rows that leave (§5.7)

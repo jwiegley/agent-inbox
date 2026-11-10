@@ -15,7 +15,8 @@ import SwiftUI
 /// What a row offers is `History.actions`: Mark unread of an item John marked read; Chat, to send a correction, on an answered
 /// one, since an answered question cannot be unanswered; and Undo D-n on one that led to a steward's decision, which goes once
 /// John has confirmed it. They are the row's trailing swipe and long-press menu, and VoiceOver's actions on it, as the stream's
-/// rows offer theirs (§5.6), and go through the flow or `ChatOpening`, as every write does. Every word from the gateway shows
+/// rows offer theirs (§5.6), and go through the flow or `ChatOpening`, which counts a Chat as a correction of a full-swipe
+/// answer to the item and shows hera's refusal for 2 s under the strip, as every write does. Every word from the gateway shows
 /// as it was sent (C0.4).
 struct HistoryView: View {
     let app: InboxApp
@@ -38,7 +39,7 @@ struct HistoryView: View {
     /// hera's refusal of the last search, as it stands, or the offline line when no listener answered.
     @State private var searchLine: String?
     /// A line shown for 2 s: hera's refusal of a chat, or the offline line.
-    @State private var notice: String?
+    @State private var notice = TransientLine()
     /// The `D-n undo` John has asked for and not yet confirmed.
     @State private var undoing: UndoRequest?
 
@@ -100,8 +101,8 @@ struct HistoryView: View {
     /// The line shown for 2 s, and the strip about John's latest write, with its Undo (§6.6).
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let notice {
-                Text(verbatim: notice)
+            if let line = notice.text {
+                Text(verbatim: line)
                     .font(.footnote)
                     .padding(.bottom, 8)
             }
@@ -251,7 +252,7 @@ struct HistoryView: View {
             guard let flow = app.flow else { return }
             Task { _ = await flow.write(.unread, item: item) }
         case .chat:
-            Task { await openChat(from: item) }
+            Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
         case .undoDecision(let steward, let decision):
             undoing = UndoRequest(item: item, steward: steward, decision: decision)
         }
@@ -269,24 +270,6 @@ struct HistoryView: View {
         Task {
             let result = await flow.write(.undoDecision(steward: request.steward, decision: request.decision), item: request.item)
             if case .held = result { app.decisionUndone(itemId: request.item.id) }
-        }
-    }
-
-    /// Chat on `item` (`ChatOpening`, which counts it as a correction of a full-swipe answer to it): its chat's screen, or
-    /// hera's refusal, or the offline line, for 2 s.
-    private func openChat(from item: Item) async {
-        switch await ChatOpening.open(item, app: app) {
-        case .opened(let destination): path.append(destination)
-        case .refused(let line): show(line)
-        case .nothing: break
-        }
-    }
-
-    private func show(_ line: String) {
-        notice = line
-        Task {
-            try? await app.sleep(.seconds(2))
-            if notice == line { notice = nil }
         }
     }
 }

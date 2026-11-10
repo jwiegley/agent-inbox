@@ -52,7 +52,7 @@ struct ItemPagerView: View {
     @State private var replying: ReplyRequest?
     @State private var dropping: Item?
     /// A line shown for 2 s in the panel: hera's refusal of a chat, or the offline line.
-    @State private var notice: String?
+    @State private var notice = TransientLine()
     /// Counts the answers given here, each a light haptic (§6.5).
     @State private var answers = 0
     /// Whether the app is in front, as the scene last said.
@@ -71,7 +71,7 @@ struct ItemPagerView: View {
         let shown = pager.current.flatMap { shownItem($0, in: walk) }
         let due = pager.due(in: walk)
         let load = LoadKey(ids: slots, revs: slots.map { stored($0, in: walk)?.rev }, inFront: inFront, live: isLive)
-        return chrome(stage(slots, in: walk), shown: shown, in: walk)
+        return chrome(stage(slots, in: walk, line: notice.text), shown: shown, in: walk)
             .sensoryFeedback(.impact(weight: .light), trigger: answers)
             .task(id: load) { await self.load(slots) }
             .onChange(of: shown, initial: true) { _, item in
@@ -84,11 +84,12 @@ struct ItemPagerView: View {
             .onDisappear { close(pager.current, Outcome.left) }
     }
 
-    /// The screens drawn, or the line the pass ends on, under the strip.
-    private func stage(_ slots: [String], in walk: ItemPager.Walk) -> some View {
+    /// The screens drawn, or the line the pass ends on, under the strip. `line` is the line shown for 2 s, which goes in the
+    /// panel of the screen John sees.
+    private func stage(_ slots: [String], in walk: ItemPager.Walk, line: String?) -> some View {
         ZStack {
             ForEach(slots, id: \.self) { id in
-                page(id, in: walk)
+                page(id, in: walk, line: line)
             }
             if pager.hasEnded(in: walk) {
                 EndOfPass(
@@ -170,19 +171,19 @@ struct ItemPagerView: View {
 
     /// The screen of `id`: John's when it is the item shown; otherwise the next one, drawn ahead of time past the trailing
     /// edge, or under John's at Reduce Motion, hidden and out of reach of taps and of VoiceOver, from where it comes in.
-    private func page(_ id: String, in walk: ItemPager.Walk) -> some View {
+    private func page(_ id: String, in walk: ItemPager.Walk, line: String?) -> some View {
         let isCurrent = id == pager.current
         return ZStack {
             if let item = shownItem(id, in: walk) {
-                let version = isCurrent ? copies.version(of: id) : nil, line = isCurrent ? notice : nil
+                let version = isCurrent ? copies.version(of: id) : nil, panelLine = isCurrent ? line : nil
                 // A notice has its own layout (§8.3): its text scrolls with the header, and only Next and Chat are pinned.
                 if item.kind == .notice {
                     NoticeView(
-                        app: app, item: item, version: version, active: isCurrent, notice: line, actions: actions(for: item),
+                        app: app, item: item, version: version, active: isCurrent, notice: panelLine, actions: actions(for: item),
                         swiped: swiped)
                 } else {
                     ItemScreenView(
-                        app: app, item: item, version: version, active: isCurrent, notice: line, actions: actions(for: item),
+                        app: app, item: item, version: version, active: isCurrent, notice: panelLine, actions: actions(for: item),
                         swiped: swiped)
                 }
             }
@@ -365,23 +366,9 @@ struct ItemPagerView: View {
         go(to: pager.next(in: walk()), forward: true)
     }
 
-    /// Chat on `item` (§6.9, C3.4): its chat's screen, or hera's refusal for 2 s.
+    /// Chat on `item` (§6.9, C3.4): its chat's screen, or hera's refusal for 2 s (`ChatOpening`).
     private func openChat(from item: Item) {
-        Task {
-            switch await ChatOpening.open(item, app: app) {
-            case .opened(let destination): path.append(destination)
-            case .refused(let line): show(line)
-            case .nothing: break
-            }
-        }
-    }
-
-    private func show(_ line: String) {
-        notice = line
-        Task {
-            try? await app.sleep(.seconds(2))
-            if notice == line { notice = nil }
-        }
+        Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
     }
 
     // MARK: Moving
