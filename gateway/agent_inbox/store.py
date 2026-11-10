@@ -180,7 +180,8 @@ def open_ro(path: Path) -> sqlite3.Connection:
 def open_store(path: Path) -> sqlite3.Connection:
     """Open the store at `path`, making it if need be. Its directory is made mode 0700 and the file 0600, whatever
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
-    connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions. A new store
+    connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions, and syncs its
+    commits and checkpoints with F_FULLFSYNC. A new store
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`) and a version
     4 store to version 5 (`_migrate_from_4`), one step after another, in the transaction that reads its version; a
@@ -195,6 +196,11 @@ def open_store(path: Path) -> sqlite3.Connection:
     db.execute(f"PRAGMA busy_timeout={round(BUSY_TIMEOUT_S * 1000)}")
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA foreign_keys=ON")
+    # On macOS, fsync leaves a commit in the drive's cache, and an act that follows it (a hold, an outcome, a call
+    # record) would outlive it at a power cut; F_FULLFSYNC flushes it, at a commit and at a checkpoint (M45 of the
+    # whole-branch review). The store commits a few times a second at most.
+    db.execute("PRAGMA fullfsync=ON")
+    db.execute("PRAGMA checkpoint_fullfsync=ON")
     with txn(db):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone() is None:
             for statement in SCHEMA.split(";"):
