@@ -27,7 +27,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import approve, router_status
-from agent_inbox.server import serve
+from agent_inbox.server import AlreadyServing, serve
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
@@ -445,9 +445,14 @@ def serve_command(args: argparse.Namespace, cfg: Config) -> int:
     records, then the app on hera's two addresses from gateway.toml and the loops, until SIGTERM, or SIGINT at a
     terminal; with `--env dev`, the development gateway, in its own state directory. Return 0 once it has stopped.
     A gateway that cannot start, or that stops on a fault, is logged as `server.failed` by the fault's class alone,
-    says what the fault was on stderr, and returns 1; under launchd, KeepAlive starts it again."""
+    says what the fault was on stderr, and returns 1; under launchd, KeepAlive starts it again. One whose state
+    directory another serve holds (`server.AlreadyServing`) says so on stderr, naming the lock, and returns 1, its
+    log the other serve's (the coordinator's ruling on Task 38, in 40c)."""
     try:
         asyncio.run(serve(cfg))
+    except AlreadyServing as err:
+        print(f"agent-inbox serve: {err}", file=sys.stderr)
+        return 1
     except Exception as err:
         log_event("server.failed", error=type(err).__name__.lower())
         print(f"agent-inbox serve: {type(err).__name__}: {_why(err)}", file=sys.stderr)

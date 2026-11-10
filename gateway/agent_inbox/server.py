@@ -10,25 +10,29 @@ the engine as its listener, and the health with its notices.
 from its owner's record and never by a new call (§4.7, UX-16), in this order:
 1. Every hold still pending is dropped, `Not sent: gateway restarted` (`Holds.drop_pending_at_start`), each op's
    `on_drop` told of it: the modules that register the ops' appliers are imported here, so `appliers.HOLD_APPLIERS`
-   is whole by then. A drop that cannot be made is raised, and the start goes no further.
+   is whole by then. A drop that cannot be made is raised, and the start goes no further. Then each message of
+   John's still `in_hold`, its hold no longer `held`, was never sent, and is refused `Not sent: gateway restarted`,
+   its text back in the composer, its hold dropped if its applier was cut off (`_settle_in_hold`).
 2. Each send of the conductor route cut off is settled from its row (`executors.conductor.settle_cut_off`), John's
    message that it carried with it; then each card left `sending` from its router row
    (`executors.router.settle_cut_off`); each steward answer whose executor was cut off from DECISIONS.md and then its
    send's row (`executors.steward.settle_cut_off`); and each message of John's still `sending` from its route's record
    (`_settle_messages`). A thing that cannot be settled is logged and keeps no other from its settle; one whose record
    says nothing yet is left to the engine, whose ticks read the same records.
-3. Each item still `held` is `uncertain`, through the hold that holds it (`Holds.settle_cut_off`).
+3. Each item still `held` is `uncertain`, through the applied hold that holds it, or alone when no hold held or applied
+   names it (`Holds.settle_cut_off`).
 4. Then the pending devices and rekeys past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
    the store pruned, the audit chain is verified, outside any transaction, a break logged as `audit.broken` with its
    seq and refusing nothing, and the router copy's files and stores are checked against it.
 Each settle of steps 2 and 3 is its owner's own, written as the owner writes its outcome, with the audit record of what
-the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`,
-`conductor-send` and `steward-answer` with the code `cut_off`, and `hold-uncertain` with the code `cut_off`, so that no
-trail of an answer, a message or a hold ends at its `hold-apply`. It returns `{"holds_dropped", "sends_settled",
-"pending_expired"}`: the holds dropped, the items and messages that it took out of `sending`, and the devices and rekeys
-that `expire_pending` dropped.
+the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`, made
+only for a call that has no record of its outcome yet (`audit.cut_off_recorded`), `conductor-send` and `steward-answer`
+with the code `cut_off`, and `hold-uncertain` with the code `cut_off`, so that no trail of an answer, a message or a
+hold ends at its `hold-apply`. It returns `{"holds_dropped", "sends_settled", "pending_expired"}`: the holds dropped,
+the items and messages that it took out of `sending`, and the devices and rekeys that `expire_pending` dropped.
 
-`serve` then serves one app, so one set of reads with one read budget for each device, on hera's two addresses
+`serve` holds the state directory's lock while it serves, so that a second serve of it starts nothing (`serve_lock`),
+and then serves one app, so one set of reads with one read budget for each device, on hera's two addresses
 (`api.app.start_listeners`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches
 the conductor route's replies and settles the steward answers, the one scheduler of each (ruling F-10); the catalog's
 three cadences; the holds; the refresh results and the pending devices every minute; and compaction and pruning every
@@ -37,11 +41,13 @@ hour. It stops on SIGTERM, or SIGINT at a terminal: it stops listening first, en
 off what is left, which the next start settles."""
 import asyncio
 import contextlib
+import fcntl
 import functools
 import json
+import os
 import signal
 import ssl
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 
 from aiohttp import web
@@ -55,6 +61,7 @@ from agent_inbox.config import Config, ensure_state_dir, load_tag_key
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion, router, steward
+from agent_inbox.executors.discussion import delivery, record_delivery, repark
 from agent_inbox.health import Health
 from agent_inbox.holds import Holds
 from agent_inbox.launch import data_dir
@@ -67,8 +74,9 @@ from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import STORES, CopyGuard, current
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import compact, open_store, prune
+from agent_inbox.store import compact, get_item, open_store, prune, put_message, txn
 from agent_inbox.tlsid import TlsPaths, ensure_tls, leaf_pin, server_context
+from agent_inbox.vocab import RECEIPTS
 
 # The modules whose import registers the held ops' appliers (`appliers.HOLD_APPLIERS`, Tasks 31 to 35): imported here,
 # so that the startup's drop tells each op's `on_drop` of its holds, and no due hold is dropped as having no applier,
@@ -80,6 +88,31 @@ MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
 STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end within this is cancelled
 WIND_DOWN_S = 10.0  # at a stop, the loops are given this long to end before what is left is cut off
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)  # launchd's stop, and Ctrl-C at a terminal
+SERVE_LOCK = "serve.lock"  # in the state directory: held by the one `serve` of that directory while it serves
+_RESTARTED = RECEIPTS[("dropped", "restart")]  # "Not sent: gateway restarted", C1.5's `not_sent_restart`
+
+
+class AlreadyServing(RuntimeError):
+    """Another `agent-inbox serve` holds the state directory's lock (`serve_lock`): this one serves nothing."""
+
+
+@contextlib.contextmanager
+def serve_lock(cfg: Config) -> Iterator[None]:
+    """Hold an exclusive lock on the state directory's `serve.lock` (`fcntl.flock`), made mode 0600 when it is
+    missing, for as long as the block runs, so that one `serve` alone recovers a stop and serves from one state
+    directory (the coordinator's ruling on Task 38, in 40c); the development gateway, whose state directory is its own,
+    has its own lock. The lock is the open file's, so it goes with the process however it ends. A lock that another
+    process holds is AlreadyServing, its text naming the file; one that cannot be taken otherwise is that OSError."""
+    path = cfg.state_dir / SERVE_LOCK
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise AlreadyServing(f"another agent-inbox serve holds {path}") from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def tls_identity(cfg: Config, now: float) -> TlsPaths:
@@ -89,7 +122,7 @@ def tls_identity(cfg: Config, now: float) -> TlsPaths:
     return ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now)
 
 
-def build_context(cfg: Config, clock: Clock | None = None) -> Context:
+def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | None = None) -> Context:
     """The gateway's one context over `cfg` (design §12.2): the state directory made mode 0700; the store; the tag key,
     read once, from the login keychain in production (`config.load_tag_key`); the TLS identity and the pin of its leaf
     (`tls_identity`); the switches and the address limiter; the router copy's guard; the catalog; the router's row and
@@ -97,11 +130,15 @@ def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     through the approved copy (`_approved_copy_dir`); the engine's sources, which the context takes as its own too
     (CC-22: the fleet reads the stewards' files through them); the engine; the holds, the engine's listener; and the
     health, with its notices (`Context.attach_health`). Nothing is run: the context's subprocesses begin with the loops
-    (`serve`). `clock` is the wall clock unless given."""
+    (`serve`). `clock` is the wall clock unless given. `tls` is the TLS identity of a caller that has made the state
+    directory and the identity itself, as `serve` does, once each a start (the coordinator's ruling on Task 38, in
+    40c): neither is made again here."""
     clock = clock or Clock()
-    ensure_state_dir(cfg)
+    if tls is None:
+        ensure_state_dir(cfg)
+        tls = tls_identity(cfg, clock.now())
     tag_key = load_tag_key(cfg)
-    pin = leaf_pin(tls_identity(cfg, clock.now()))
+    pin = leaf_pin(tls)
     db = open_store(cfg.store_path)
     switches = Switches(db, cfg)
     ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, pin=pin, switches=switches,
@@ -119,12 +156,12 @@ def build_context(cfg: Config, clock: Clock | None = None) -> Context:
     return ctx
 
 
-def _approved_copy_dir(ctx: Context) -> Path:
+def _approved_copy_dir(ctx: Context) -> Path | None:
     """The approved copy's directory, which the transcript reads run from (C8.7), as the approval stands when a read is
-    made; before the first approval, the copies' own directory, which holds no `director/` of its own, so that the
-    launcher can import nothing and the read comes back held, as a failed read does."""
+    made; None before the first approval, so that each read is held at once, with no launcher spawned
+    (`readers.transcripts.Transcripts`; the coordinator's ruling on Task 38, in 40c)."""
     info = current(ctx.db, ctx.cfg)
-    return ctx.cfg.router_copy_dir if info is None else info.dir
+    return None if info is None else info.dir
 
 
 # The startup (§4.7, UX-16).
@@ -132,10 +169,13 @@ def _approved_copy_dir(ctx: Context) -> Path:
 async def startup(ctx: Context) -> dict:
     """What a stop left in flight, settled from each owner's record and never by a new call, then the store's
     upkeep and its checks, in the module docstring's order; `{"holds_dropped", "sends_settled", "pending_expired"}`.
-    Everything is read and written at the clock's time when the start began. A failure of the upkeep or the checks is
-    logged, and the start goes on: the paths the copy's checks hold stay paused as the store keeps them."""
+    Everything is read and written at the clock's time when the start began, but the discussion executor's settle of a
+    message, which reads the discussion store off the event loop and stamps what it writes at the clock's time once it
+    has read it (`executors.discussion.settle_cut_off`). A failure of the upkeep or the checks is logged, and the start
+    goes on: the paths the copy's checks hold stay paused as the store keeps them."""
     now = ctx.clock.now()
     holds_dropped = ctx.holds.drop_pending_at_start(now)
+    in_hold = _settle_in_hold(ctx, now)
     in_flight = _in_flight(ctx)
     cut_off = conductor.settle_cut_off(ctx, now)
     await _settle_cards(ctx, now)
@@ -146,9 +186,48 @@ async def startup(ctx: Context) -> dict:
     pending_expired = _upkeep(ctx, now)
     _verify_audit(ctx)
     await _check_copy(ctx, now)
-    log_event("server.recovered", holds_dropped=holds_dropped, sends_settled=sends_settled, sends_cut_off=cut_off,
-              held_uncertain=held, pending_expired=pending_expired)
+    log_event("server.recovered", holds_dropped=holds_dropped, in_hold_not_sent=in_hold, sends_settled=sends_settled,
+              sends_cut_off=cut_off, held_uncertain=held, pending_expired=pending_expired)
     return {"holds_dropped": holds_dropped, "sends_settled": sends_settled, "pending_expired": pending_expired}
+
+
+def _settle_in_hold(ctx: Context, now: float) -> int:
+    """Each message of John's still `in_hold` once every pending hold is dropped (`Holds.drop_pending_at_start`), its
+    hold therefore not `held`: applied, its applier cut off before it moved the message `sending`, which it does before
+    its first await, so that nothing was sent; dropped, its `on_drop` having failed; or gone. Each is refused `Not
+    sent: gateway restarted`, its text back in the composer, with the code `not_sent_restart`, as an item whose hold
+    a restart dropped comes back (C1.5, UX-16; the coordinator's ruling on Task 38, in 40c): on the message, announced
+    withheld for a Positron chat or one no longer stored, and on its row of `answers`, the chat's `parked` as the
+    turn's end leaves it (`discussion.repark`); and an applied hold is dropped with it, after `applied`
+    (`Holds.drop_cut_off`), so that the hold's trail ends at its `hold-drop`. Each in a transaction of its own: one that
+    cannot be settled is logged as `startup.settle_failed` and keeps no other from its settle. How many were."""
+    rows = ctx.db.execute("SELECT chat_id, source_key, data FROM messages "
+                          "WHERE json_extract(data, '$.delivery.state') = 'in_hold' ORDER BY seq").fetchall()
+    settled = 0
+    for row in rows:
+        message = json.loads(row["data"])
+        hold_id = message["delivery"]["hold_id"]
+        try:
+            with txn(ctx.db):
+                hold = None if hold_id is None else ctx.db.execute("SELECT state FROM holds WHERE hold_id = ?",
+                                                                   (hold_id,)).fetchone()
+                if hold is not None and hold["state"] == "held":  # the loop's to apply: none is, after the drop
+                    continue
+                chat = get_item(ctx.db, row["chat_id"])
+                given = delivery("refused", _RESTARTED)
+                put_message(ctx.db, {**message, "delivery": given}, now, row["source_key"],
+                            True if chat is None else chat["positron"])
+                record_delivery(ctx.db, message["device_id"], message["message_id"], given, "not_sent_restart", now)
+                repark(ctx, row["chat_id"], now)
+                if hold is not None and hold["state"] == "applied":
+                    ctx.holds.drop_cut_off(hold_id, now)
+            settled += 1
+        except Exception as error:
+            log_event("startup.settle_failed", chat=row["chat_id"], message=message["message_id"],
+                      error=type(error).__name__.lower())
+    if settled:
+        ctx.bus.notify()
+    return settled
 
 
 def _in_flight(ctx: Context) -> set[str]:
@@ -233,9 +312,11 @@ async def _settle_messages(ctx: Context, now: float) -> None:
 
 
 def _settle_held(ctx: Context, now: float) -> int:
-    """Each item still `held`, `uncertain`, through the hold that holds it, as a failed applier leaves its items, its
-    record `hold-uncertain` with the code `cut_off` (`Holds.settle_cut_off`); and how many. A settle that fails whole
-    is logged, and the start goes on."""
+    """Each item still `held`, `uncertain` (`Holds.settle_cut_off`): through the applied hold that holds it, whose
+    applier the stop cut off before it moved the item, as a failed applier leaves its items, its record
+    `hold-uncertain` with the code `cut_off`; and alone, logged as `holds.unheld`, when no hold held or applied names
+    it (the coordinator's ruling on Task 38, in 40c); and how many. A settle that fails whole is logged, and the start
+    goes on."""
     try:
         return ctx.holds.settle_cut_off(now)
     except Exception as error:
@@ -292,21 +373,26 @@ async def _check_copy(ctx: Context, now: float) -> None:
 # Serving (§12.1, §12.2).
 
 async def serve(cfg: Config) -> None:
-    """The gateway, as `agent-inbox serve` and its LaunchAgent run it: the state directory and its log
-    (`logrule.setup_logging`), the context (`build_context`), and then `serve_context` with the TLS identity's leaf,
-    until SIGTERM. Once it returns, what is still at work in the event loop, an applier the wind-down cut off among it,
-    is cancelled and waited for, so that nothing touches the store once it is closed."""
+    """The gateway, as `agent-inbox serve` and its LaunchAgent run it: the state directory, made once; its lock, held
+    while it serves (`serve_lock`), before anything of a stop is recovered or the store opened, so that a second serve
+    of the same directory is AlreadyServing and touches nothing, not even the log of the one that serves; its log
+    (`logrule.setup_logging`); the TLS identity, made once; the context (`build_context`); and then `serve_context`
+    with the identity's leaf, until SIGTERM. Once it returns, what is still at work in the event loop, an applier the
+    wind-down cut off among it, is cancelled and waited for, so that nothing touches the store once it is closed."""
     ensure_state_dir(cfg)
-    setup_logging(cfg.log_path)
-    ctx = build_context(cfg)
-    try:
-        await serve_context(ctx, server_context(tls_identity(cfg, ctx.clock.now())))
-    finally:
-        rest = asyncio.all_tasks() - {asyncio.current_task()}
-        for task in rest:
-            task.cancel()
-        await asyncio.gather(*rest, return_exceptions=True)
-        ctx.db.close()
+    with serve_lock(cfg):
+        setup_logging(cfg.log_path)
+        clock = Clock()
+        tls = tls_identity(cfg, clock.now())
+        ctx = build_context(cfg, clock, tls=tls)
+        try:
+            await serve_context(ctx, server_context(tls))
+        finally:
+            rest = asyncio.all_tasks() - {asyncio.current_task()}
+            for task in rest:
+                task.cancel()
+            await asyncio.gather(*rest, return_exceptions=True)
+            ctx.db.close()
 
 
 async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
@@ -334,9 +420,11 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
         try:
             await _until_stop(stop, loops)
         finally:
-            await runner.cleanup()
-            stop.set()
-            await _wind_down(loops)
+            try:
+                await runner.cleanup()
+            finally:  # a cleanup that fails, an `on_shutdown` hook's among them, still winds the loops down
+                stop.set()
+                await _wind_down(loops)
         log_event("server.stopped")
     finally:
         for signum in STOP_SIGNALS:

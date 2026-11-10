@@ -175,8 +175,9 @@ async def settle_cut_off(ctx: Context, chat_id: str, message: dict) -> dict | No
     `Not sent`, when it holds none, which a row that R2 inserts after all takes over at the engine's next read of the
     store, as its source key is the turn's. It is written with the submit's `discussion-call` record, its status
     `error` and its reason `cut_off`, in one transaction (`_write`). None while the store cannot be read: the message
-    stays `sending`, and only the record is written. A later start that finds the message `sending` still makes no
-    second record of the one submit (`audit.cut_off_recorded`)."""
+    stays `sending`, and only the record is written. The record is made only while the submit has none, so that a
+    submit heard to fail takes no second, and a later start that finds the message `sending` still makes none
+    (`audit.cut_off_recorded`)."""
     event = app_event(message["device_id"], message["message_id"])
     outcome = await _by_row(ctx, chat_id, message["message_id"], event)
     now = ctx.clock.now()
@@ -189,7 +190,8 @@ async def settle_cut_off(ctx: Context, chat_id: str, message: dict) -> dict | No
 
 def _record_cut_off(ctx: Context, chat_id: str, message: dict, now: float) -> None:
     """In the caller's transaction: the `discussion-call` record of the submit of John's `message` that a stop cut
-    off, status `error`, reason `cut_off`, unless a start before this one made it (`audit.cut_off_recorded`)."""
+    off, status `error`, reason `cut_off`, unless the submit has a record already, the executor's own of how it ended
+    or one a start before this one made (`audit.cut_off_recorded`; the coordinator's ruling on Task 38, in 40c)."""
     if not cut_off_recorded(ctx.db, "discussion-call", message["device_id"], message_id=message["message_id"]):
         _record_call(ctx, chat_id, message, "error", "cut_off", now)
 

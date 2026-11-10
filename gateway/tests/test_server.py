@@ -353,7 +353,9 @@ def test_a_cut_off_mark_read_settles_its_item_through_its_hold_and_leaves_the_it
 
 def test_a_cut_off_batch_hold_settles_each_item_it_holds_once_and_a_held_item_no_hold_names_is_left(tmp_path):
     # A batch of notices read names its items in `targets`, its target the first: one settle and one record for the
-    # hold. An item `held` that no hold names, which no write leaves, says nothing of a write: it is logged and left.
+    # hold. An item `held` that no hold names, which no write leaves, is logged, and, amended for the coordinator's
+    # ruling on Task 38 (in 40c), settled `uncertain` with no hold to record, so that it is no longer out of the stream
+    # for good.
     ctx = make_ctx(tmp_path); setup_logging(tmp_path / "gateway.log")
     first, second, stray = "qna:000000000005", "qna:000000000006", "qna:000000000007"
     for item_id in (first, second, stray):
@@ -362,7 +364,7 @@ def test_a_cut_off_batch_hold_settles_each_item_it_holds_once_and_a_held_item_no
     ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (batch["hold_id"],))
     run(startup(ctx))
     assert [get_item(ctx.db, item_id)["state"] for item_id in (first, second, stray)] == ["uncertain", "uncertain",
-                                                                                        "held"]
+                                                                                        "uncertain"]
     (record,) = records(ctx, "hold-uncertain")
     assert (record["hold_id"], record["targets"], record["code"]) == (batch["hold_id"], [first, second], "cut_off")
     assert [line["item"] for line in logged(tmp_path, "holds.unheld")] == [stray]
@@ -655,3 +657,151 @@ def test_the_plist_has_task_38s_values_and_nothing_else():
         "StandardOutPath": "/Users/johnw/.local/share/agent-inbox/launchd.log",
         "StandardErrorPath": "/Users/johnw/.local/share/agent-inbox/launchd.log",
     }
+
+
+# Task 40c: the coordinator's rulings on Task 38. One `serve` a state directory; an item `held` that no hold held or
+# applied names is `uncertain`, and a message `in_hold` whose hold is not held is Not sent; a cut-off call that has its
+# own record takes no second; the wind-down outlives a cleanup that fails; no launcher runs before the first approval;
+# and a start makes its state directory and its TLS identity once.
+
+import fcntl, functools
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.store import txn
+from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
+from agent_inbox.routercopy import COPY_KEY
+
+
+def test_a_second_serve_on_a_locked_state_directory_exits_1_with_one_line_naming_the_lock(tmp_path, monkeypatch,
+                                                                                         capsys):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    async def serving(ctx, ssl_ctx):
+        raise AssertionError("a second serve reached its serving")  # and never binds a port
+    monkeypatch.setattr(server, "serve_context", serving)
+    lock = tmp_path / "serve.lock"
+    held = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the gateway that serves already
+        assert cli.main(["--env", "dev", "--state-dir", str(tmp_path), "serve"]) == 1
+    finally:
+        os.close(held)
+    assert capsys.readouterr() == ("", f"agent-inbox serve: another agent-inbox serve holds {lock}\n")
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["gateway.toml", "serve.lock"]  # it went no further
+
+
+@pytest.mark.parametrize("state", ["dropped", "cancelled"])
+def test_a_held_item_whose_only_hold_has_ended_is_uncertain_after_startup(tmp_path, state):
+    # A restart's drop that could not give its item back (`release` false), or a hold ended otherwise, leaves no hold
+    # held or applied to name the item: it is settled alone, no receipt written, since no hold names an answer.
+    ctx = make_ctx(tmp_path); setup_logging(tmp_path / "gateway.log")
+    d1(ctx, "qna:000000000005", "000000000005", "held")
+    hold = ctx.holds.place(DEVICE, "read", "qna:000000000005", 3000, T0, note="read")
+    ctx.db.execute("UPDATE holds SET state = ? WHERE hold_id = ?", (state, hold["hold_id"]))
+    run(startup(ctx))
+    item = get_item(ctx.db, "qna:000000000005")
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("uncertain", "blocking", "uncertain")
+    assert [line["item"] for line in logged(tmp_path, "holds.unheld")] == ["qna:000000000005"]
+    assert records(ctx, "hold-uncertain") == []
+
+
+def johns_in_hold(ctx, message_id, hold_id):
+    """John's message `message_id` in CHAT, `in_hold` under `hold_id`, and its row of `answers`, as the message call
+    leaves them (`api.chats._accept`)."""
+    message = blank_message(CHAT, message_id, "john", ts(T0))
+    message.update(via="app", device_id=DEVICE, text="Append speed most.", binding=DISC,
+                   delivery=delivery("in_hold", None, hold_id=hold_id, due_at=ts(T0 + 3)))
+    put_message(ctx.db, message, T0, turn_key(app_event(DEVICE, message_id)), False)
+    ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'message', ?, ?, ?, 'in_hold', ?, ?, NULL, ?)",
+                   (DEVICE, message_id, CHAT, "0" * 64, hold_id,
+                    json.dumps({"state": "in_hold", "code": None, "text": None, "at": ts(T0)}),
+                    json.dumps({"route": "discussion"}), T0))
+
+
+@pytest.mark.parametrize("state", ["applied", "dropped", "gone"])
+def test_a_message_in_hold_whose_hold_is_not_held_at_startup_is_not_sent_with_its_text_back(tmp_path, state):
+    # Its applier moves it `sending` before its first await, so a message still `in_hold` was never sent: its applier
+    # was cut off first, or its hold's `on_drop` failed, or its hold is gone.
+    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
+    mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    hold = ctx.holds.place(DEVICE, "message", CHAT, 3000, T0)
+    if state == "gone":
+        ctx.db.execute("DELETE FROM holds WHERE hold_id = ?", (hold["hold_id"],))
+    else:
+        ctx.db.execute("UPDATE holds SET state = ? WHERE hold_id = ?", (state, hold["hold_id"]))
+    johns_in_hold(ctx, mid, hold["hold_id"])
+    run(startup(ctx))
+    (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
+    assert (message["delivery"]["state"], message["delivery"]["line"], message["text"]) == (
+        "refused", "Not sent: gateway restarted", "Append speed most.")
+    assert (receipt_of(ctx, mid)["code"], receipt_of(ctx, mid)["text"]) == ("not_sent_restart",
+                                                                            "Not sent: gateway restarted")
+    row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (hold["hold_id"],)).fetchone()
+    if state == "applied":  # its trail ends at a drop, never at its hold-apply
+        assert (row["state"], json.loads(row["reason"])["code"]) == ("dropped", "restart")
+        assert [r["hold_id"] for r in records(ctx, "hold-drop")] == [hold["hold_id"]]
+
+
+def test_a_cut_off_call_that_has_its_own_record_takes_no_second(tmp_path):
+    # The executor's own record of a call heard to fail (R1's exit, R2's timeout) left its card and its message
+    # `sending`; the startup that settles them makes no second record of the one call (§4.7, §12.9).
+    ctx = make_ctx(tmp_path); card(ctx); chat(ctx); ctx.run = refusing()
+    mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    johns_sending(ctx, mid, "discussion")
+    append_audit(ctx.db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER_ID, target=CARD,
+                                    question_id=ROW, status="error", reason="exit", replayed=False), T0)
+    append_audit(ctx.db, audit_body("discussion-call", T0, device_id=DEVICE, message_id=mid, target=CHAT,
+                                    discussion_id=DISC, status="error", reason="timeout"), T0)
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
+    ctx.clock.advance(60)  # the message past R2's bound
+    run(startup(ctx))
+    assert get_item(ctx.db, CARD)["state"] == "answered"
+    assert [(r["status"], r["reason"]) for r in records(ctx, "router-call")] == [("error", "exit")]
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("error", "timeout")]
+
+
+def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    wound = []
+    wind_down = server._wind_down
+    async def watched(loops):
+        await wind_down(loops)
+        wound.append({name: task.cancelled() for name, task in loops.items()})
+    monkeypatch.setattr(server, "_wind_down", watched)
+    cleanup = web.AppRunner.cleanup
+    async def fails(runner):
+        await cleanup(runner)
+        raise RuntimeError("an on_shutdown hook failed")
+    monkeypatch.setattr(web.AppRunner, "cleanup", fails)
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners)
+        os.kill(os.getpid(), signal.SIGTERM)
+        with pytest.raises(RuntimeError):
+            await serving
+    run(go())
+    assert wound == [dict.fromkeys(("engine", "catalog", "holds", "minute", "hour"), False)]  # each ended by the stop
+
+
+def test_before_the_first_approval_a_transcript_read_is_held_and_runs_no_launcher(tmp_path):
+    ctx = make_ctx(tmp_path)
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+    assert server._approved_copy_dir(ctx) is None
+    calls = []
+    transcripts = Transcripts(ctx.cfg, functools.partial(server._approved_copy_dir, ctx), run=fake_runner({}, calls))
+    assert run(transcripts.question({"tmux_session": "s", "tool": "claude"}, "claude")) == LAUNCHER_FAILED
+    assert calls == []
+
+
+def test_a_start_makes_its_state_directory_and_its_tls_identity_once(tmp_path, monkeypatch):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    made = []
+    for name in ("ensure_state_dir", "tls_identity"):
+        real = getattr(server, name)
+        monkeypatch.setattr(server, name, lambda *args, real=real, name=name: made.append(name) or real(*args))
+    async def serving(ctx, ssl_ctx):
+        made.append("served")
+    monkeypatch.setattr(server, "serve_context", serving)
+    run(server.serve(cfg))
+    assert made == ["ensure_state_dir", "tls_identity", "served"]

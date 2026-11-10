@@ -120,18 +120,19 @@ def audit_summaries(db: sqlite3.Connection, after: int, limit: int = 1000) -> di
 
 def cut_off_recorded(db: sqlite3.Connection, op: str, device_id: str | None, *, answer_id: str | None = None,
                      message_id: str | None = None) -> bool:
-    """Whether a record of `op` with the reason `cut_off` names `device_id`'s answer `answer_id`, or its message
-    `message_id`, by the record's columns: the record of a call that a stop cut off before it was heard, which a settle
-    at startup makes once for each call (`executors.router.settle_cut_off`, `executors.discussion.settle_cut_off`), so
-    that a later start that finds the call's answer or message still in flight, its owner's record having said nothing
-    yet, makes none again. An answer or a message whose outcome is not known is never sent again (§4.7), so that the
-    stop cuts off one call of it at most. False when neither id is given. It reads the audit by columns that no index
-    covers, so it serves the startup's settles alone."""
+    """Whether the call of `op` for `device_id`'s answer `answer_id`, or its message `message_id`, has a record
+    already, by the record's columns: the executor's own record of how the call ended, or the record with the reason
+    `cut_off` of a call that a stop cut off before it was heard, which a settle at startup makes
+    (`executors.router.settle_cut_off`, `executors.discussion.settle_cut_off`) only while the call has none, so that
+    the audit names one call of R1 or R2 for each answer or message (§4.7), never a second record of a call that was
+    heard, and a later start that finds the answer or the message still in flight makes none again (the coordinator's
+    ruling on Task 38, in 40c). An answer or a message whose outcome is not known is never sent again (§4.7), so that
+    the stop cuts off one call of it at most. False when neither id is given. It reads the audit by its op's index."""
     column, value = ("answer_id", answer_id) if answer_id is not None else ("message_id", message_id)
     if value is None:
         return False
-    found = db.execute(f"SELECT 1 FROM audit WHERE op = ? AND {column} = ? AND device_id IS ? "
-                       "AND json_extract(body, '$.reason') = 'cut_off' LIMIT 1", (op, value, device_id)).fetchone()
+    found = db.execute(f"SELECT 1 FROM audit WHERE op = ? AND {column} = ? AND device_id IS ? LIMIT 1",
+                       (op, value, device_id)).fetchone()
     return found is not None
 
 

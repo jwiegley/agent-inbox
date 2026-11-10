@@ -540,12 +540,14 @@ def test_a_kept_entry_above_the_base_is_passed_over(tmp_path):
 
 def test_a_cut_off_record_is_found_by_its_op_its_device_and_its_answer_or_message(tmp_path):
     # A settle at startup records a call that a stop cut off once (`executors.router.settle_cut_off`,
-    # `executors.discussion.settle_cut_off`): it asks whether that record is made already, never of another call.
+    # `executors.discussion.settle_cut_off`): it asks whether the call has a record already, never of another call.
+    # Amended for the coordinator's ruling on Task 38 (in 40c): the call's own record of how it ended counts too, so that
+    # a call heard to time out takes no second record.
     db = open_store(tmp_path / "inbox.sqlite3")
     other = "5d4c3b2a1f0e"
     append_audit(db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER, status="error", reason="timeout"),
                  T0)
-    assert not cut_off_recorded(db, "router-call", DEVICE, answer_id=ANSWER)  # a call heard to time out is no cut-off
+    assert cut_off_recorded(db, "router-call", DEVICE, answer_id=ANSWER)  # a call heard to time out has its record
     append_audit(db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER, status="error", reason="cut_off"),
                  T0)
     append_audit(db, audit_body("discussion-call", T0, device_id=DEVICE, message_id=ANSWER, status="error",

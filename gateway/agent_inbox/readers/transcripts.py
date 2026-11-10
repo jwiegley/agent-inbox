@@ -23,9 +23,10 @@ class Transcripts:
     """The three reads, each through the launcher's `transcript` subcommand from the copy that `copy_dir()` names when
     the read is made. Each returns `thread_transcript.py`'s result, or `{"outcome": "held", "reason":
     "launcher_failed"}` when the launcher fails, prints something other than a JSON object, or runs past
-    TIMEOUT_S."""
+    TIMEOUT_S, and at once, with no launcher run, while `copy_dir()` names none, before the first approval (the
+    coordinator's ruling on Task 38, in 40c)."""
 
-    def __init__(self, cfg: Config, copy_dir: Callable[[], Path], run=run_json):
+    def __init__(self, cfg: Config, copy_dir: Callable[[], Path | None], run=run_json):
         self._cfg = cfg
         self._copy_dir = copy_dir
         self._run = run
@@ -46,7 +47,10 @@ class Transcripts:
         return await self._read(identity, tool, request)
 
     async def _read(self, identity: dict, tool: str | None, request: dict) -> dict:
-        result = await call_launcher(self._cfg, self._copy_dir(), "transcript",
+        copy_dir = self._copy_dir()
+        if copy_dir is None:
+            return dict(LAUNCHER_FAILED)
+        result = await call_launcher(self._cfg, copy_dir, "transcript",
                                      {"identity": expected_identity(identity, tool), "request": request},
                                      TIMEOUT_S, run=self._run)
         if result.code != 0 or not isinstance(result.data, dict):

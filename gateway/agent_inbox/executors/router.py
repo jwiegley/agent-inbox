@@ -426,9 +426,10 @@ async def settle_cut_off(ctx: Context, item: dict, now: float) -> bool:
     answer's reply are counted from the item's entry into `sending`, its latest event, never from the row's `created`
     (§4.7, P-F3). A row that cannot be read leaves the answer uncertain, never sent again, as the executor reads one.
     While the row says nothing yet of the answer, only the record is written, and the engine's rule 1 settles the item
-    from the row, as it does after the executor's own call; a later start that finds the item `sending` still makes no
-    second record of the one call (`audit.cut_off_recorded`). The answer is the one the item holds
-    (`_cut_off_answer`)."""
+    from the row, as it does after the executor's own call. The record is made only while the call has none, so that a
+    call heard to fail, or to be `submitting`, takes no second, and a later start that finds the item `sending` still
+    makes none (`audit.cut_off_recorded`; the coordinator's ruling on Task 38, in 40c). The answer is the one the item
+    holds (`_cut_off_answer`)."""
     row = await read_router_row(ctx, item["native"]["router_id"])
     db = ctx.db
     with txn(db):
