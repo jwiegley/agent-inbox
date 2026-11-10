@@ -207,7 +207,7 @@ async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: s
     attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id)
     send_id = send_id or new_uuid()
     with txn(ctx.db):
-        _insert(ctx.db, send_id, attempt, text)
+        _insert(ctx.db, send_id, attempt, text, ctx.clock.now())
     flight = _FLIGHTS[send_id] = _Flight(attempt)
     try:
         settled = await _locked(ctx, send_id, attempt, text, flight, wanted)
@@ -307,16 +307,17 @@ def _outcome(result: RunResult, send_id: str) -> tuple[str, str | None]:
     return "sent", None
 
 
-def _insert(db: sqlite3.Connection, send_id: str, attempt: _Send, text: str) -> None:
+def _insert(db: sqlite3.Connection, send_id: str, attempt: _Send, text: str, now: float) -> None:
     """The send's row of `conductor_sends`, in the caller's transaction, `sending`: its prompt the text typed, which a
     poll must match, and the hold and the device of the write that it carries, which its record names after a restart
-    too; its baseline, the identity and the snapshot's state (§7.5), is kept in it later (`_baselined`), and with it the
-    request that a poll gives (`_learned`)."""
+    too, and its own stamp, `now`, by which prune ages it once its hold is gone (the coordinator's ruling on Task 36, in
+    40c); its baseline, the identity and the snapshot's state (§7.5), is kept in it later (`_baselined`), and with it
+    the request that a poll gives (`_learned`)."""
     db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, baseline, "
-               "sent_at, state, reply_message_id, hold_id, device_id) "
-               "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'sending', NULL, ?, ?)",
+               "sent_at, state, reply_message_id, hold_id, device_id, created_at) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'sending', NULL, ?, ?, ?)",
                (send_id, attempt.session_id, attempt.chat_id, attempt.message_id, attempt.item_id, attempt.op, text,
-                attempt.hold_id, attempt.device_id))
+                attempt.hold_id, attempt.device_id, now))
 
 
 def _record(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: str | None, now: float) -> None:

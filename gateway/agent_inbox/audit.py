@@ -68,7 +68,7 @@ def append_audit(db: sqlite3.Connection, body: dict, now: float) -> tuple[int, s
     return seq, link
 
 
-def verify_chain(db: sqlite3.Connection) -> tuple[bool, int | None, int]:
+def verify_chain(db: sqlite3.Connection, *, through: int | None = None) -> tuple[bool, int | None, int]:
     """Check every record, and return whether all hold, the seq of the first that does not, and how many records
     there are. A record above the base holds when its seq follows the one before it, its body hashes to its
     `body_sha256`, its columns say what its body says, and its `hash` is C4.5's link from the hash before it. The first
@@ -77,14 +77,19 @@ def verify_chain(db: sqlite3.Connection) -> tuple[bool, int | None, int]:
     by its seq and its `body_sha256` (`store.audit_kept`), it is of a kind that prune keeps whatever its age
     (`store.KEPT_AUDIT_OPS`), and it is whole, its body hashing to its digest and its columns saying what its body
     says; its link is not checked, since the record it links from is gone. A record that `meta.audit_kept` names at or
-    below the base and the audit no longer holds is a break too, at its seq, though it is not counted."""
+    below the base and the audit no longer holds is a break too, at its seq, though it is not counted. With `through`,
+    a seq, only the chain's run from the base up to it is checked and counted, as a prune checks the run it is about
+    to cut (`store._prune_audit`), the records below the base being prune's to deal with by their names."""
     broken, count = None, 0
     with txn(db):  # one snapshot: a prune between the reads of the base and of the records would look like a break
         base_seq, prev = _base(db)
-        named = {seq: digest for seq, digest in audit_kept(db).items() if seq <= base_seq}
+        named = {} if through is not None else {seq: digest for seq, digest in audit_kept(db).items()
+                                                if seq <= base_seq}
         prev_seq = base_seq
+        run = "" if through is None else "WHERE seq > :base AND seq <= :through "
         for row in db.execute("SELECT seq, op, device_id, answer_id, message_id, CAST(body AS BLOB) AS body, "
-                              "body_sha256, hash FROM audit ORDER BY seq"):
+                              f"body_sha256, hash FROM audit {run}ORDER BY seq",
+                              {"base": base_seq, "through": through}):
             count += 1
             if row["seq"] <= base_seq:
                 holds = left_by_prune(row, named)

@@ -426,6 +426,19 @@ def _count(text: str) -> int:
     return value
 
 
+REPORT_DAYS_MOST = 3650  # `report --days`: ten years back at most, well within the times that C0.3 can write
+
+
+def _days(text: str) -> int:
+    """argparse's type for `report --days`: a whole number from 1 to REPORT_DAYS_MOST, else a usage error, before
+    anything is read, so that no count reaches back past what a time can be (the coordinator's ruling on Task 36, in
+    40c)."""
+    value = _count(text)
+    if not 1 <= value <= REPORT_DAYS_MOST:
+        raise argparse.ArgumentTypeError(f"must be 1 to {REPORT_DAYS_MOST}, not {value}")
+    return value
+
+
 @command("serve", "run the gateway: settle what a stop left in flight, then serve the app until SIGTERM")
 def serve_command(args: argparse.Namespace, cfg: Config) -> int:
     """Run the gateway (`server.serve`), as its LaunchAgent does: what a stop left in flight settled from its owners'
@@ -509,8 +522,8 @@ def _noise_reports(path: Path, since: float | None) -> list[dict]:
 
 
 @command("report", "the measurements of the last days, from the store, read-only (§16.1)",
-         (("--days",), {"type": _count, "default": 14, "metavar": "N",
-                        "help": "the days the measurements cover, back from now (default: 14)"}),
+         (("--days",), {"type": _days, "default": 14, "metavar": "N",
+                        "help": "the days the measurements cover, back from now, 1 to 3650 (default: 14)"}),
          (("--json",), {"action": "store_true", "help": "print the report as one line of JSON"}))
 def report(args: argparse.Namespace, cfg: Config) -> int:
     """The measurements of design §16.1 over the last --days days (`health.measurements`), read from the store in one

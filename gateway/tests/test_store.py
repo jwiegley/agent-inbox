@@ -334,19 +334,21 @@ def test_compaction_never_lowers_its_mark(store):
 
 
 def test_prune_keeps_a_year_of_audit_from_an_unbroken_base_and_ten_minutes_of_nonces(store):
+    # Amended for the coordinator's ruling on Task 36 (in 40c): the records are a chain that links, since prune
+    # verifies the run it is about to cut and cuts none that does not.
+    hashes = {}
     for seq, at in ((1, T0), (2, T0 + 100 * DAY), (3, T0 + DAY)):  # 3 was written by a clock running behind
-        store.execute("INSERT INTO audit (seq, at, op, body, body_sha256, hash) VALUES (?, ?, 'answer', '{}', ?, ?)",
-                   (seq, ts(at), "0" * 64, f"{seq:064x}"))
+        hashes[seq] = append_audit(store, audit_body("answer", at), at)[1]
     now = T0 + 367 * DAY
     for nonce, age in (("A" * 22, 700), ("B" * 22, 500)):
         store.execute("INSERT INTO seen_nonces VALUES (?, ?, ?)", (f"{DEVICE}.sig", nonce, now - age))
     assert prune(store, now) == 0  # it counts items; 1 and 3 are older than a year, but 3 follows 2, which is not
     assert [r[0] for r in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 3]
-    assert (meta_get(store, "audit_base_seq"), meta_get(store, "audit_base_hash")) == ("1", f"{1:064x}")
+    assert (meta_get(store, "audit_base_seq"), meta_get(store, "audit_base_hash")) == ("1", hashes[1])
     assert [r[0] for r in store.execute("SELECT nonce FROM seen_nonces")] == ["B" * 22]
     prune(store, T0 + 466 * DAY)
     assert store.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 0
-    assert (meta_get(store, "audit_base_seq"), meta_get(store, "audit_base_hash")) == ("3", f"{3:064x}")
+    assert (meta_get(store, "audit_base_seq"), meta_get(store, "audit_base_hash")) == ("3", hashes[3])
 
 
 def test_due_returns_follow_return_at_across_writes(store):
@@ -717,8 +719,10 @@ def test_a_record_of_a_kept_kind_or_a_build_that_is_no_json_fails_no_prune(store
                   "VALUES (1, ?, 'build-approve', NULL, 'not json', ?, ?)", (ts(T0 - 400 * DAY), "0" * 64, "1" * 64))
     put_item(store, {**poll(1), "state": "answered", "stream": None}, T0 - 40 * DAY, KEY)
     assert prune(store, T0) == 1
-    assert store.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 0 and meta_get(store, "audit_base_seq") == "1"
-    assert audit_kept(store) == {} and verify_chain(store) == (True, None, 0)
+    # Amended for the coordinator's ruling on Task 36 (in 40c): the run that prune would cut does not link, so it
+    # cuts nothing of the audit, for the verify to report, and the rest of the prune proceeds.
+    assert store.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 1 and meta_get(store, "audit_base_seq") is None
+    assert audit_kept(store) == {} and verify_chain(store) == (False, 1, 1)
 
 
 # Task 40c: schema version 5 (the coordinator's rulings on Tasks 36 and 37): each device keeps the build last judged,
@@ -778,3 +782,61 @@ def test_a_version_4_store_opens_as_version_5_with_the_index_and_each_sends_own_
     with closing(open_store(path)) as db:  # opened again, at version 5 now, it is left as it is
         assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
         assert dict(db.execute("SELECT send_id, created_at FROM conductor_sends").fetchall()) == stamps
+
+
+# Task 40c, the prune (the coordinator's rulings on Task 36): a conductor send whose hold is gone is aged by its own
+# stamp; a kept list nested past the parser is a corrupt value; and the run that the audit's prune cuts must link, or
+# it cuts nothing of the audit and logs `audit.chain_broken`, the rest of the prune proceeding.
+
+import logging
+from agent_inbox.audit import chain_link
+from agent_inbox.canonical import canonical_json, sha256_hex
+from agent_inbox.executors import conductor
+
+
+def test_a_send_whose_hold_is_gone_is_pruned_thirty_days_after_its_own_stamp(store):
+    for send_id, created_at in (("old", T0), ("young", T0 + 2 * DAY)):
+        store.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, hold_id, "
+                      "created_at) VALUES (?, 'sid', ?, 'message', 'John''s words', 'refused', 'gone', ?)",
+                      (send_id, CHAT, created_at))
+    attempt = conductor._Send("sid", CHAT, "message", None, JOHN, DEVICE, "gone")
+    with txn(store):
+        conductor._insert(store, "fresh", attempt, "John's words", T0 + 3 * DAY)
+    assert store.execute("SELECT created_at FROM conductor_sends WHERE send_id = 'fresh'").fetchone()[0] == T0 + 3 * DAY
+    store.execute("UPDATE conductor_sends SET state = 'refused' WHERE send_id = 'fresh'")
+    prune(store, T0 + 31 * DAY)
+    assert [row[0] for row in store.execute("SELECT send_id FROM conductor_sends ORDER BY send_id")] == [
+        "fresh", "young"]
+
+
+def test_a_kept_list_nested_past_the_parser_names_no_record_and_fails_no_verify_and_no_prune(store):
+    meta_set(store, "audit_kept", "[" * 1_000_000 + "]" * 1_000_000)
+    put_item(store, {**poll(1), "state": "answered", "stream": None}, T0 - 40 * DAY, KEY)
+    assert audit_kept(store) == {} and verify_chain(store) == (True, None, 0)
+    assert prune(store, T0) == 1
+
+
+def test_a_kept_kind_rewritten_in_the_run_to_be_cut_stops_the_audits_prune_and_nothing_else(store, caplog):
+    # The reviewer's O2: rewritten whole, digest and all, while still in the chain, the forged approval breaks its
+    # link; a prune that cut the run would name it below the base by its forged digest, and the verify would pass.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    device_row(store, PHONE, "active", "f" * 40)
+    old = T0 - 400 * DAY
+    append_audit(store, audit_body("pair-confirm", old, device_id=PHONE, by="terminal", state="active"), old)  # 1
+    append_audit(store, audit_body("build-approve", old, commit="a" * 40, by="terminal", verdict="accepted"), old)
+    append_audit(store, audit_body("answer", old, device_id=PHONE, answer_id=JOHN, verdict="accepted"), old)  # 3
+    append_audit(store, {"op": "pair"}, T0)                                                                  # 4
+    forged = canonical_json({**audit_body("build-approve", old, commit="f" * 40, by="terminal",
+                                          verdict="accepted"), "seq": 2})
+    store.execute("UPDATE audit SET body = ?, body_sha256 = ?, hash = ? WHERE seq = 2",
+                  (forged.decode("utf-8"), sha256_hex(forged), chain_link("0" * 64, sha256_hex(forged))))
+    assert verify_chain(store) == (False, 2, 4)
+    put_item(store, {**poll(1), "state": "answered", "stream": None}, T0 - 40 * DAY, KEY)
+    store.execute("INSERT INTO noise VALUES ('page:x', NULL, 'local/x', ?, ?)", (DEVICE, T0 - 40 * DAY))
+    assert prune(store, T0) == 1                                                      # the item went
+    assert store.execute("SELECT COUNT(*) FROM noise").fetchone()[0] == 0           # and the old report
+    assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [1, 2, 3, 4]  # the audit stays
+    assert (meta_get(store, "audit_base_seq"), meta_get(store, "audit_kept")) == (None, None)
+    assert verify_chain(store) == (False, 2, 4)                                     # for the verify to report
+    assert [(json.loads(r.getMessage())["event"], json.loads(r.getMessage())["seq"]) for r in caplog.records
+            if r.name == "agent_inbox"] == [("audit.chain_broken", 2)]

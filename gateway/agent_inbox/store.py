@@ -19,6 +19,7 @@ from urllib.parse import quote
 
 from agent_inbox.canonical import sha256_hex
 from agent_inbox.clock import is_timestamp, parse_ts, ts
+from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
 SCHEMA_VERSION = "5"
@@ -324,12 +325,13 @@ def meta_set(db: sqlite3.Connection, key: str, value: str) -> None:
 def audit_kept(db: sqlite3.Connection) -> dict[int, str]:
     """The audit records that prune left below the chain's base, by seq, each with its `body_sha256`, as prune names
     them in `meta.audit_kept` (`_prune_audit`): those that `audit.verify_chain` requires the records below the base to
-    be, and none before a prune leaves one. A value that is not a JSON list of [seq, digest] pairs names none, and an
-    entry that is not such a pair is passed over, so that what it would have named is no record prune left there."""
+    be, and none before a prune leaves one. A value that is not a JSON list of [seq, digest] pairs names none, one
+    nested past the parser's depth included (the coordinator's ruling on Task 36, in 40c), and an entry that is not
+    such a pair is passed over, so that what it would have named is no record prune left there."""
     value = meta_get(db, "audit_kept")
     try:
         pairs = [] if value is None else json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     if not isinstance(pairs, list):
         return {}
@@ -610,16 +612,17 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     among what it keeps, by when it was given, unless the item or the chat it went to is still open (`open_items`), as
     that item is kept then, the same words in its answer; a hold no longer pending, by when it was placed; a send of the
     conductor route no longer in flight, its prompt John's text, by when it was sent, or, sent never, by when its hold
-    was placed, a send that neither tells being kept; a Not a question report; and a refresh request, by when it was
-    made. A pairing code goes once it has expired, unless the device that it paired is still pending, as while
+    was placed, or, its hold gone, by its own stamp, `created_at` (the coordinator's ruling on Task 36, in 40c), a send
+    that none of these tells being kept; a Not a question report; and a refresh request, by when it was made. A
+    pairing code goes once it has expired, unless the device that it paired is still pending, as while
     `agent-inbox pair` still looks for it, or its rekey still waits for the terminal, which `pairing.expire_pending`
     drops 10 minutes after its POST. Audit records go after a year, the oldest first: the run of records older than a
     year that follows the chain's base goes, and the last of them is kept as C2.4's `audit.base` in
     `meta.audit_base_seq` and `meta.audit_base_hash`; but the records that prune keeps whatever their age
     (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's links, while an active device needs them, each named
     by its seq and digest in `meta.audit_kept` beside the base. A record below the base that prune did not leave
-    there as it is now is left as it was found, for the verify to report (`_prune_audit`). Nonces go 600 s after they
-    were seen."""
+    there as it is now is left as it was found, for the verify to report, and a run to be cut that does not link is not
+    cut (`_prune_audit`). Nonces go 600 s after they were seen."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
@@ -630,7 +633,7 @@ def prune(db: sqlite3.Connection, now: float) -> int:
                    (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES)))
         # The sends first, while the holds that tell the age of a send never sent are still there.
         db.execute("DELETE FROM conductor_sends WHERE state NOT IN ('sending', 'sent') AND COALESCE(sent_at, "
-                   "(SELECT created_at FROM holds WHERE holds.hold_id = conductor_sends.hold_id)) < ?",
+                   "(SELECT created_at FROM holds WHERE holds.hold_id = conductor_sends.hold_id), created_at) < ?",
                    (now - CLOSED_ITEMS_KEPT_S,))
         db.execute("DELETE FROM holds WHERE state != 'held' AND created_at < ?", (now - CLOSED_ITEMS_KEPT_S,))
         db.execute("DELETE FROM noise WHERE at < ?", (now - CLOSED_ITEMS_KEPT_S,))
@@ -652,7 +655,12 @@ def _prune_audit(db: sqlite3.Connection, now: float) -> None:
     that stay are named afresh in `meta.audit_kept`. Any other record below the base, one prune never left there or
     not as it left it, it leaves as it found it; and what `meta.audit_kept` named there that prune no longer finds as
     it left it, it goes on naming as it was. So the verify goes on reporting each break below the base that it
-    reported before the prune."""
+    reported before the prune. And the run it is about to cut is verified first (`audit.verify_chain` through the new
+    base): a run that does not link, such as one whose record of a kept kind was rewritten whole while still in the
+    chain, which the cut would name below the base by its forged digest, is not cut, and nothing of the audit changes;
+    the break is logged as `audit.chain_broken` with its seq, for the verify to go on reporting, and the rest of the
+    prune proceeds (the coordinator's ruling on Task 36, in 40c; the reviewer's O2)."""
+    from agent_inbox.audit import verify_chain  # the audit's module reads the store's, so it comes in here
     value = meta_get(db, "audit_base_seq")
     old = 0 if value is None else int(value)
     named = audit_kept(db)
@@ -666,6 +674,10 @@ def _prune_audit(db: sqlite3.Connection, now: float) -> None:
                       "ORDER BY seq DESC LIMIT 1", {"base": old, "young": young}).fetchone()
     base = old
     if last is not None:
+        ok, broken, _ = verify_chain(db, through=last["seq"])
+        if not ok:
+            log_event("audit.chain_broken", seq=broken)
+            return
         meta_set(db, "audit_base_seq", str(last["seq"]))
         meta_set(db, "audit_base_hash", last["hash"])
         base = last["seq"]

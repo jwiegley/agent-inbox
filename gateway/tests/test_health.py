@@ -971,3 +971,19 @@ def test_the_snapshot_serves_the_executors_and_the_hosts_rows_from_the_last_tick
     after = h.snapshot(T0 + 5)
     assert after["executors"] == {"router": 2, "discussion": 1, "conductor": 0}
     assert after["hosts"][0]["open_items"] == 1
+
+
+def test_the_reports_days_are_one_to_3650_and_any_other_is_a_usage_error(tmp_path, capsys):
+    # The coordinator's ruling on Task 36 (in 40c): a count that reaches back past year 1 is refused before anything
+    # is read, as a usage error, never a traceback.
+    ctx = make_ctx(tmp_path)
+    argv = ["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "report", "--json"]
+    for days in ("1", "3650"):
+        assert main([*argv, "--days", days]) == 0 and json.loads(capsys.readouterr().out)["noise"] == {"count": 0}
+    for days in ("100000", "0", "3651"):
+        with pytest.raises(SystemExit) as exit_:
+            main([*argv, "--days", days])
+        err = capsys.readouterr().err
+        assert exit_.value.code == 2 and "Traceback" not in err
+        assert [line for line in err.splitlines() if "error:" in line] == [
+            f"agent-inbox report: error: argument --days: must be 1 to 3650, not {days}"]
