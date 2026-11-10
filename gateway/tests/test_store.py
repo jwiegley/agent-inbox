@@ -725,6 +725,24 @@ def test_a_record_of_a_kept_kind_or_a_build_that_is_no_json_fails_no_prune(store
     assert audit_kept(store) == {} and verify_chain(store) == (False, 1, 1)
 
 
+def test_a_build_that_is_no_json_fails_no_prune_on_a_chain_that_links(store):
+    # The coordinator's ruling on Task 40c (its test gap at the test above): the build half on a chain that links, so
+    # that prune cuts its run and reads each active device's build through _KEPT_AUDIT's json_valid guard, which keeps
+    # the newest approval of the build that a device runs and lets the rest go.
+    device_row(store, PHONE, "active", "1" * 40)
+    device_row(store, PAD, "active")
+    store.execute("UPDATE devices SET build = 'not json' WHERE device_id = ?", (PAD,))
+    old = T0 - 400 * DAY
+    for commit in ("1" * 40, "2" * 40):
+        append_audit(store, audit_body("build-approve", old, commit=commit, by="terminal", verdict="accepted"), old)
+    _, base = append_audit(store, audit_body("answer", old, device_id=PHONE, answer_id=JOHN, verdict="accepted"), old)
+    digests = dict(store.execute("SELECT seq, body_sha256 FROM audit").fetchall())
+    prune(store, T0)
+    assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [1]
+    assert (meta_get(store, "audit_base_seq"), meta_get(store, "audit_base_hash")) == ("3", base)
+    assert audit_kept(store) == {1: digests[1]} and verify_chain(store) == (True, None, 1)
+
+
 # Task 40c: schema version 5 (the coordinator's rulings on Tasks 36 and 37): each device keeps the build last judged,
 # `judged_build`, null after pairing; the audit is indexed by its op, so that the health's and the checks' reads of one
 # kind of record read the index; and each conductor send keeps its own stamp, `created_at`, which a send of version 4
