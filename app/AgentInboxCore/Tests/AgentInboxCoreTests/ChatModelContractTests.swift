@@ -1044,7 +1044,12 @@ import AgentInboxFixtures
         try store.upsert(items: [working])
         t.on("GET", "/v1/items/\(chatId)", status: 200, json: json(ItemResponse(item: working)))
         t.on("GET", messagesPath, status: 200, json: page([]))
+        // Ruling on Task 35's timing (Task 35b): the gate holds the fetch's page of messages until the test has seen it asked
+        // for, where waiting on the live line alone raced that request.
+        let fetching = t.gate("GET", messagesPath)
         c.model.messagesChanged([])
+        try await fetching.arrived()
+        fetching.open()
         try await eventually { c.model.liveLine != nil }
         #expect(c.model.liveLine == "Working · 6m")
         // The store's copy is withheld, and it never stands in for the text.

@@ -936,6 +936,26 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(await a.whole(unknown) == nil)
     }
 
+    /// Ruling on Task 35's history (Task 35b): InboxApp counts each time it brings the screens into step with the store, at a
+    /// sync of its own and after a change from hera, which the history reads the store again on, rather than watching its
+    /// cursor: once the update has come, the item that left the stream is in the store's history.
+    @Test func eachChangeTheStoreTakesIsAnUpdateTheHistoryReadsAgainOn() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        let launched = a.updates
+        await a.networkChanged()
+        #expect(a.updates > launched)
+        let before = a.updates
+        let elsewhere = item(4).id
+        #expect(try !a.store.historyItems(since: WireTime(millis: 0)).contains { $0.id == elsewhere })
+        let client = try #require(a.client)
+        _ = try await client.call(.read(itemId: elsewhere, body: ReadBody(read: true, reason: "read", holdMs: 0)))
+        f.advance(to: t0 + 4)
+        await a.networkChanged()
+        try await until { a.updates > before && !a.stream.displayedIDs.contains(elsewhere) }
+        #expect(try a.store.historyItems(since: WireTime(millis: 0)).contains { $0.id == elsewhere })
+    }
+
     @Test func eachForegroundPrunesTheStore() async throws {
         let a = try await launched(platform(fake()))
         var old = item(11)

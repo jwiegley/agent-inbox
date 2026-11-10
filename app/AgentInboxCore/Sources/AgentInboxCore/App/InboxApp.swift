@@ -107,6 +107,10 @@ public final class InboxApp {
     /// a link to the stream while John is in an item he opened from its row, or a second link to an item he went back from
     /// (C7.1; review 1 of Task 32).
     public private(set) var routeRequests = 0
+    /// How many times the screens have been brought into step with the store: at launch, at a pairing hera took, and after
+    /// each change from hera and each sync of the app's own. A screen that reads the store for itself, as the history does,
+    /// reads it again at each, rather than watching the store's cursor (ruling on Task 35's history, Task 35b).
+    public private(set) var updates = 0
     public let stream: StreamModel
     /// John's answers and other writes; set with `client`, once a pairing is stored.
     public private(set) var flow: AnswerFlow?
@@ -787,8 +791,8 @@ public final class InboxApp {
     /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), with `serverTime`, the `server_time` of
     /// the sync page the change applied when that page reached hera's head, `nil` for any other (`SyncChange.serverTime`;
     /// ruling on Task 25b's I-2, Task 30b), and `holds`; then the models of the chats closed whose holds have all settled go,
-    /// and the stream. When the store cannot be read, as while the device locks (§13.7; ruling on Task 11), what the screens
-    /// show stays as it is.
+    /// and the stream; then `updates` moves on. When the store cannot be read, as while the device locks (§13.7; ruling on
+    /// Task 11), what the screens show stays as it is.
     private func refresh(holds: [Hold] = [], serverTime: WireTime? = nil) {
         do {
             let counts = try store.meta(.counts, as: Counts.self)
@@ -807,6 +811,7 @@ public final class InboxApp {
         flow?.holdsChanged(holds)
         releaseClosedChats()
         updateStream()
+        updates += 1
     }
 
     /// Lets go of the model of each chat whose screen has closed and that no pending hold names.

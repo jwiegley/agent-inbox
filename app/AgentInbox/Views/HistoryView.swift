@@ -102,7 +102,7 @@ struct HistoryView: View {
                 searchPresented = true
             }
         }
-        .task(id: scenePhase == .active) { await followStore() }
+        .task(id: StoreRead(active: scenePhase == .active, updates: app.updates)) { await readStore() }
         .task(id: trimmed) { await search(trimmed) }
     }
 
@@ -209,29 +209,22 @@ struct HistoryView: View {
 
     // MARK: The store's history
 
-    /// While the app is in front, reads the history again whenever the store has taken another change from hera, about a
-    /// second after it: an item that left the stream, or was marked unread, or whose hold has been applied.
-    private func followStore() async {
-        guard scenePhase == .active else { return }
-        var read = false
-        var cursor: Int?
-        while !Task.isCancelled {
-            let latest = try? app.store.cursor()
-            if !read || latest != cursor {
-                read = true
-                cursor = latest
-                if let history = await HistoryReader.read(
-                    store: app.store, timing: app.timing, now: app.now(), timeZone: app.timeZone)
-                {
-                    kept = history
-                }
-            }
-            do {
-                try await app.sleep(.seconds(1))
-            } catch {
-                return
-            }
-        }
+    /// While the app is in front, reads the history as the screen opens and the app comes back to the front, and again at
+    /// each of InboxApp's updates (`InboxApp.updates`), each of which follows what the store has taken: an item that left the
+    /// stream, or was marked unread, or whose hold has been applied (ruling on Task 35's history, Task 35b). A read that a
+    /// later update overtakes is dropped for that update's own.
+    private func readStore() async {
+        guard scenePhase == .active,
+              let history = await HistoryReader.read(store: app.store, timing: app.timing, now: app.now(), timeZone: app.timeZone),
+              !Task.isCancelled
+        else { return }
+        kept = history
+    }
+
+    /// What the history is read again on: the app in front, and InboxApp's updates.
+    private struct StoreRead: Equatable {
+        let active: Bool
+        let updates: Int
     }
 
     // MARK: The search (C3.2)
