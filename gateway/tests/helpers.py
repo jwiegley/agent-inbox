@@ -6,14 +6,18 @@ import copy
 import functools
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
+import tempfile
 import threading
+import time
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from pathlib import Path
 
+import pytest
 from aiohttp import ClientResponse, web
 from aiohttp.test_utils import TestClient, TestServer
 from cryptography.hazmat.primitives import hashes
@@ -36,10 +40,10 @@ from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.transcripts import Transcripts
-from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES
+from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import SCHEMA, meta_set, open_items, open_store, put_item, txn
+from agent_inbox.store import SCHEMA, meta_set, open_items, open_ro, open_store, put_item, txn
 from tests.fakes import FIXTURES
 
 
@@ -450,3 +454,53 @@ def open_ids(ctx: Context) -> list[str]:
     """The ids of the items open in `ctx`'s store (`store.open_items`): in the stream, or out of it while their answer
     is on its way, in the order of their last change (Task 36)."""
     return [item["id"] for item in open_items(ctx.db)]
+
+
+def approved_copy() -> CopyInfo | None:
+    """The router copy approved in the production store (Task 39), `routercopy.current` read through a connection that
+    cannot write (`store.open_ro`, `mode=ro`), so that nothing of production's is made or changed; None when there is no
+    production configuration or store to read, or no copy approved in it."""
+    try:
+        cfg = load_config("prod")
+        with closing(open_ro(cfg.store_path)) as db:
+            return current(db, cfg)
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+
+
+def dev_config(tmp_path: Path) -> Config:
+    """A development configuration whose state directory is `tmp_path`, for the tests on hera's fixture fleet (Tasks 39
+    and 40): a gateway.toml, `lan = "127.0.0.1"`, whose `conductor_dir` is the real one, production's, whose git objects
+    the router copy is taken from; and in its own store the commit John approved in the production store
+    (`approved_copy`), approved again as the terminal approves one (`routercopy.approve(..., "terminal",
+    listed_only=False)`), so that `routercopy.current` finds it. A test with no approved copy to take is skipped. The
+    fixture fleet's tmux directory is kept short enough for its socket (`short_tmux_dir`)."""
+    approved = approved_copy()
+    if approved is None:
+        pytest.skip("no router copy is approved in the production store")
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    conductor = load_config("prod").conductor_dir
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n'
+                                           f"conductor_dir = {json.dumps(str(conductor))}\n")  # a TOML basic string
+    cfg = load_config("dev", state_dir=tmp_path)
+    short_tmux_dir(cfg)
+    with closing(open_store(cfg.store_path)) as db:
+        approve(db, cfg, approved.commit, "terminal", time.time(), listed_only=False)
+    return cfg
+
+
+# The bytes of a unix socket's path that macOS takes: its sockaddr_un holds 104, the NUL among them (Linux's 108).
+SOCKET_PATH_MAX = 103
+
+
+def short_tmux_dir(cfg: Config) -> None:
+    """Make the fixture fleet's tmux directory, `<state>/tmux`, a link to a new private directory with a short path,
+    when the server's socket under it would be longer than a socket's path may be: tmux takes the real path of its
+    TMUX_TMPDIR, then `tmux-<uid>/default`, and pytest's tmp_path on hera makes that 129 bytes, which tmux refuses as
+    too long. The calls still name `<state>/tmux`, which tmux follows. The directory goes when the interpreter exits."""
+    socket = os.path.join(os.path.realpath(cfg.tmux_tmpdir), f"tmux-{os.getuid()}", "default")
+    if len(os.fsencode(socket)) <= SOCKET_PATH_MAX:
+        return
+    short = tempfile.mkdtemp(prefix="aif-")  # mode 0700
+    atexit.register(shutil.rmtree, short, ignore_errors=True)
+    cfg.tmux_tmpdir.symlink_to(short, target_is_directory=True)

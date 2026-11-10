@@ -1,0 +1,422 @@
+"""The development gateway's fixture fleet (Task 39; contracts C4.6; design §18): three fixture sessions on a tmux
+server of their own, under `<state>/tmux`, and a director directory of their own, `<state>/fleet/director`
+(`launch.data_dir`), whose stores the approved router copy makes, so that the development gateway reads and answers
+what the live scanner and router would make of the sessions, and nothing of hera's live fleet is read, typed into or
+written.
+
+`write_fleet` writes what agent-deck's stand-in (`devbin/agent-deck`, `fake_cli`) answers from, `<state>/fleet/
+fleet.json`: each session's row, its last response, and the steward's conductor; each session's transcript, which the
+copy's transcript reader finds by the row's `transcript_path`; and the steward's files under `<state>/fleet/conductor/
+dev-steward/`, where the development gateway reads its stewards (`sources.stewards_dir`). `up` writes it, starts the
+fleet's tmux server with a session for each fixture, running its pane program (`panes`), waits until each pane has
+drawn, then makes the director's two stores with the approved copy's own `connect()` (the launcher's `init-stores`) and
+writes an empty `state.json`. It runs that copy, so it is refused until John has approved one into the development
+gateway's own store at the terminal (`agent-inbox --env dev approve-router`), and while the copy's files do not match
+their hashes. `register` registers the menu as the scanner does, through the copy's own `discord_qna.register` (the
+launcher's `dev-register`), and writes a pass result that pages it, under the router row's `question_id`;
+`bind_discussion` binds a session a discussion through the copy's own `direct_threads.save` (`dev-bind`), active, as
+the opening of its thread would leave it; and `down` kills the fleet's tmux server, and nothing else.
+
+Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
+Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
+resolves to none as unset and dials /tmp's server, hera's live one. Every function refuses a production configuration,
+whose director directory is the live conductor's."""
+import asyncio
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from agent_inbox.clock import ts
+from agent_inbox.config import Config, ensure_state_dir, replace_file
+from agent_inbox.devfleet import fake_cli, panes
+from agent_inbox.ids import ITEM_ID
+from agent_inbox.launch import call_launcher, data_dir, development_env
+from agent_inbox.routercopy import CopyInfo, current, verify
+from agent_inbox.sources import STATE_FILE, stewards_dir
+from agent_inbox.store import open_store
+
+PANES = Path(panes.__file__).resolve()
+STEWARD = "dev-steward"  # the steward's name, its directory's and its conductor's
+MENU_TITLE = "dev-menu"
+PANE_SIZE = ("-x", "120", "-y", "40")  # as the director's own tests size a fixture pane
+TMUX_TIMEOUT_S = 10
+LAUNCHER_TIMEOUT_S = 30
+DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up` starting it
+DRAWN_POLL_S = 0.1
+
+
+class FleetError(Exception):
+    """What the fixture fleet cannot do, said for the terminal."""
+
+
+@dataclass(frozen=True)
+class Fixture:
+    title: str
+    id: str  # agent-deck's, C0.5's form
+    pane: str  # the program its pane runs (`panes.PROGRAMS`)
+    substate: str  # agent-deck's
+    group: str  # agent-deck's: none of them Positron's (§13.13)
+    conductor: str | None  # the conductor's name, for a steward's own session
+    request: str  # what was asked, the human request its transcript holds
+    response: str  # its last response, as `session output` gives it and its transcript ends with
+    ask: dict | None  # the AskUserQuestion call's input that follows the response, for a menu
+
+    @property
+    def drawn(self) -> str:
+        """What its pane shows once its program has drawn: a menu's footer, or the last line of its response."""
+        return "Enter to select" if self.pane == "menu" else self.response.split("\n")[-1]
+
+
+# The menu's AskUserQuestion call: MENU's question and its two real options, without Claude's own two.
+_MENU_ASK = {"questions": [{"question": panes.MENU_QUESTION, "header": "Policy", "multiSelect": False, "options": [
+    {"label": "Strict (Recommended)", "description": "Reject skipped lanes."},
+    {"label": "Permissive", "description": "Report skipped lanes."}]}]}
+
+FLEET = (
+    Fixture(MENU_TITLE, "de0e0001-1794100000", "menu", "interactive-menu", "dev-fleet", None,
+            "Evaluate the fixture lanes.", panes.MENU_PREAMBLE, _MENU_ASK),
+    Fixture("dev-prose", "de0e0002-1794100000", "prose", "idle-at-empty-prompt", "dev-fleet", None,
+            "Compare the fixture store's two append paths.", panes.PROSE, None),
+    Fixture(f"conductor-{STEWARD}", "de0e0003-1794100000", "steward", "idle-at-empty-prompt", "conductor", STEWARD,
+            "Heartbeat: read your files and say what waits on John.", panes.STEWARD, None),
+)
+
+
+def write_fleet(cfg: Config) -> None:
+    """The fleet's files, each written whole, and no tmux: first `<state>/tmux`, the directory of the fleet's tmux
+    server, so that fleet.json is never there without it, and the director directory the stores go in; then each
+    session's transcript, the steward's files, and fleet.json."""
+    _development(cfg)
+    ensure_state_dir(cfg)
+    now = time.time()
+    # each made in turn, parents first, so that every one is mode 0700: `mkdir(parents=True)` gives a parent it makes
+    # the default mode
+    for directory in (cfg.tmux_tmpdir, cfg.state_dir / "fleet", data_dir(cfg), _transcripts(cfg), stewards_dir(cfg),
+                      _steward_dir(cfg)):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        directory.chmod(0o700)
+    for fixture in FLEET:
+        _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
+    for name, text in _steward_files(now).items():
+        _write(_steward_dir(cfg) / name, text)
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    _write(cfg.state_dir / fake_cli.FLEET_FILE, json.dumps({
+        "sessions": [_row(cfg, fixture, at) for fixture in FLEET],
+        "outputs": {fixture.id: fixture.response for fixture in FLEET},
+        "conductors": [_conductor(fixture, at) for fixture in FLEET if fixture.conductor is not None]}, indent=1))
+
+
+def up(cfg: Config) -> dict:
+    """The fleet started, as the module's docstring says, and its `status`. A fixture session already running is left
+    as it is, so that `up` on a fleet that is up starts only what it lacks."""
+    copy = _approved(cfg)
+    write_fleet(cfg)
+    running = _running(cfg)
+    for fixture in FLEET:
+        if fixture.title not in running:
+            started = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, sys.executable, "-u",
+                            str(PANES), fixture.pane)
+            if started.returncode:
+                raise FleetError(f"tmux could not start {fixture.title}: "
+                                 f"{started.stderr.strip() or f'exit {started.returncode}'}")
+    _wait_drawn(cfg)
+    _launch(cfg, copy, "init-stores", None)
+    _write(data_dir(cfg) / STATE_FILE, "{}\n")
+    return status(cfg)
+
+
+def down(cfg: Config) -> None:
+    """The fleet's tmux server killed, and each fixture session with it; nothing else: the fleet's files and stores
+    stay as they are. A server that is not running is as good as killed."""
+    _development(cfg)
+    if cfg.tmux_tmpdir.is_dir():
+        _tmux(cfg, "kill-server")
+
+
+def register(cfg: Config) -> list[str]:
+    """The menu registered as the scanner registers a question it reads on a pane: the copy's own
+    `discord_qna.register`, given the session's row as the fleet lists it, the pane as it stands and the menu's
+    question; then a pass result that pages it, in `state.json`, as the scanner's pass would, under the router row's
+    `question_id` when the copy gave one. The router rows that the copy gave: none when it registered nothing, and the
+    pass then pages the question alone, as the scanner's does."""
+    copy = _approved(cfg)
+    menu = _fixture(MENU_TITLE)
+    if menu.title not in _running(cfg):
+        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
+    started = time.time()
+    got = _launch(cfg, copy, "dev-register", {"where": _where(menu), "session": _listed(cfg, menu),
+                                              "text": capture(cfg, menu.title), "question": panes.MENU_QUESTION})
+    question_id = got.get("question_id")
+    if question_id is not None and not (isinstance(question_id, str) and ITEM_ID.fullmatch(f"qna:{question_id}")):
+        raise FleetError("the approved copy's dev-register named no router row")
+    page = {"where": _where(menu), "question": panes.MENU_QUESTION, "status": "waiting"}
+    if question_id is not None:
+        page["question_id"] = question_id
+    _write_pass(cfg, page, started, time.time())
+    return [] if question_id is None else [question_id]
+
+
+def bind_discussion(cfg: Config, title: str) -> str:
+    """An active discussion bound to the fixture session `title`, made by the copy's own `direct_threads.save` (the
+    launcher's `dev-bind`): its identity the copy's own, from the launcher's `identity` (C8.3), its context the
+    session's last response, and its request the human request of its transcript, named as the transcript reader names
+    a request, `<conversation>:<record>`. The discussion's id."""
+    copy = _approved(cfg)
+    fixture = _fixture(title)
+    if title not in _running(cfg):
+        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
+    where = _where(fixture)
+    identity = _launch(cfg, copy, "identity", {"where": where, "session": {"id": fixture.id}})
+    if identity.get("session") != fixture.id:
+        raise FleetError(f"the approved copy gave no identity of {title}")
+    got = _launch(cfg, copy, "dev-bind", {"where": where, "identity": identity, "context": fixture.response,
+                                         "request": f"{_uuid(fixture, 'thread')}:{_uuid(fixture, 'request')}"})
+    discussion = got.get("discussion_id")
+    if not isinstance(discussion, str) or not discussion:
+        raise FleetError("the approved copy's dev-bind named no discussion")
+    return discussion
+
+
+def session_id(cfg: Config, title: str) -> str:
+    """The agent-deck id of the fixture session `title`, as the fleet's listing gives it."""
+    return _listed(cfg, _fixture(title))["id"]
+
+
+def capture(cfg: Config, title: str) -> str:
+    """The pane of the fixture session `title` as tmux shows it, without escape sequences; a FleetError when it cannot
+    be read, as while the fleet is down."""
+    _development(cfg)
+    done = _tmux(cfg, "capture-pane", "-p", "-t", _target(_fixture(title)))
+    if done.returncode:
+        raise FleetError(f"the pane of {title} cannot be read: is the fixture fleet up?")
+    return done.stdout
+
+
+def status(cfg: Config) -> dict:
+    """`{"sessions", "titles", "tmux_tmpdir"}`: how many of the fixture sessions run on the fleet's tmux server, which
+    they are, in FLEET's order, and the server's directory."""
+    _development(cfg)
+    running = _running(cfg)
+    titles = [fixture.title for fixture in FLEET if fixture.title in running]
+    return {"sessions": len(titles), "titles": titles, "tmux_tmpdir": str(cfg.tmux_tmpdir)}
+
+
+def _development(cfg: Config) -> None:
+    """Refuse a production configuration: its director directory is the live conductor's (`launch.data_dir`)."""
+    if cfg.env != "dev" or cfg.tmux_tmpdir is None:
+        raise FleetError("the fixture fleet is the development gateway's: run it with --env dev")
+
+
+def _approved(cfg: Config) -> CopyInfo:
+    """The router copy approved in the development gateway's own store, whose files match their hashes."""
+    _development(cfg)
+    with closing(open_store(cfg.store_path)) as db:
+        copy = current(db, cfg)
+    if copy is None:
+        raise FleetError("no router copy is approved for the development gateway: approve one at the terminal with "
+                         "agent-inbox --env dev approve-router")
+    if not verify(copy):
+        raise FleetError(f"the approved router copy at {copy.dir} does not match its hashes: approve it again")
+    return copy
+
+
+def _launch(cfg: Config, copy: CopyInfo, sub: str, payload: dict | None) -> dict:
+    """The launcher's `sub` from the copy, with `payload` on its stdin, in development's environment
+    (`launch.call_launcher`): the JSON object it printed."""
+    result = asyncio.run(call_launcher(cfg, copy.dir, sub, payload, LAUNCHER_TIMEOUT_S))
+    if result.code != 0 or not isinstance(result.data, dict):
+        why = "timed out" if result.timed_out else f"exit {result.code}"
+        raise FleetError(f"the approved copy's {sub} failed ({why})")
+    return result.data
+
+
+def _tmux(cfg: Config, *args: str) -> subprocess.CompletedProcess:
+    """tmux with `args` on the fleet's own server, its output as text (see the module's docstring); a FleetError while
+    `<state>/tmux` is not a directory, or when tmux cannot be run."""
+    if not cfg.tmux_tmpdir.is_dir():
+        raise FleetError(f"{cfg.tmux_tmpdir} is not a directory, and tmux would reach the live server")
+    try:
+        return subprocess.run(["tmux", *args], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8",
+                              errors="replace", env={**os.environ, **development_env(cfg)}, timeout=TMUX_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise FleetError(f"tmux could not be run: {type(error).__name__}") from None
+
+
+def _running(cfg: Config) -> set[str]:
+    """The titles of the fixture sessions running on the fleet's tmux server; none while it is not running."""
+    if not cfg.tmux_tmpdir.is_dir():
+        return set()
+    done = _tmux(cfg, "list-sessions", "-F", "#{session_name}")
+    names = set(done.stdout.split("\n")) if done.returncode == 0 else set()
+    return {fixture.title for fixture in FLEET if _target(fixture) in names}
+
+
+def _wait_drawn(cfg: Config) -> None:
+    """Until each fixture's pane shows what its program draws, for at most DRAWN_WITHIN_S."""
+    deadline = time.monotonic() + DRAWN_WITHIN_S
+    waiting = list(FLEET)
+    while True:
+        waiting = [fixture for fixture in waiting if fixture.drawn not in _pane_text(cfg, fixture)]
+        if not waiting:
+            return
+        if time.monotonic() >= deadline:
+            raise FleetError(f"the pane of {waiting[0].title} did not draw within {DRAWN_WITHIN_S:g} s")
+        time.sleep(DRAWN_POLL_S)
+
+
+def _pane_text(cfg: Config, fixture: Fixture) -> str:
+    done = _tmux(cfg, "capture-pane", "-p", "-t", _target(fixture))
+    return done.stdout if done.returncode == 0 else ""
+
+
+def _fixture(title: str) -> Fixture:
+    fixture = next((fixture for fixture in FLEET if fixture.title == title), None)
+    if fixture is None:
+        raise FleetError(f"no fixture session {title}: the fleet's are {', '.join(f.title for f in FLEET)}")
+    return fixture
+
+
+def _listed(cfg: Config, fixture: Fixture) -> dict:
+    """The fixture's row as the fleet's listing gives it, from fleet.json."""
+    _development(cfg)
+    try:
+        sessions = json.loads((cfg.state_dir / fake_cli.FLEET_FILE).read_text(encoding="utf-8"))["sessions"]
+    except (OSError, ValueError, KeyError):
+        raise FleetError("the fixture fleet is not written: run dev-fleet up first") from None
+    row = next((row for row in sessions if row.get("title") == fixture.title), None)
+    if row is None:
+        raise FleetError(f"the fixture fleet lists no {fixture.title}")
+    return row
+
+
+def _write_pass(cfg: Config, page: dict, started: float, completed: float) -> None:
+    """`state.json` with a pass result of `page` alone, its other keys kept: the times naive and in the gateway's zone,
+    and the ids of every fixture session, as the scanner writes them."""
+    zone = ZoneInfo(cfg.tz)
+
+    def local(at: float) -> str:
+        return datetime.fromtimestamp(at, zone).replace(tzinfo=None).isoformat(timespec="seconds")
+
+    path = data_dir(cfg) / STATE_FILE
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    state = state if isinstance(state, dict) else {}
+    state["last_full_monitor_pass"] = {
+        "timestamp": local(started), "completed_at": local(completed), "questions": [page], "stalled_sessions": [],
+        "steward_alerts": [], "actions": [], "errors": [],
+        "session_ids": {_where(fixture): fixture.id for fixture in FLEET}}
+    _write(path, json.dumps(state))
+
+
+def _write(path: Path, text: str) -> None:
+    replace_file(path, text.encode("utf-8"), 0o600)
+
+
+def _where(fixture: Fixture) -> str:
+    return f"local/{fixture.title}"
+
+
+def _target(fixture: Fixture) -> str:
+    """The fixture's tmux session, named as agent-deck names its own: `agentdeck_<title>_<id's first part>`."""
+    return f"agentdeck_{fixture.title}_{fixture.id.split('-')[0]}"
+
+
+def _transcripts(cfg: Config) -> Path:
+    return cfg.state_dir / "fleet" / "transcripts"
+
+
+def _transcript(cfg: Config, fixture: Fixture) -> Path:
+    return _transcripts(cfg) / f"{_uuid(fixture, 'thread')}.jsonl"
+
+
+def _steward_dir(cfg: Config) -> Path:
+    return stewards_dir(cfg) / STEWARD
+
+
+def _uuid(fixture: Fixture, part: str) -> str:
+    """A fixed id of the fixture's, in a version 4 UUID's form: its conversation's (`thread`), or one of its
+    transcript's records'."""
+    digest = hashlib.sha256(f"agent-inbox-dev:{fixture.title}:{part}".encode()).digest()
+    return str(uuid.UUID(bytes=digest[:16], version=4))
+
+
+def _row(cfg: Config, fixture: Fixture, at: str) -> dict:
+    """The fixture's row as agent-deck lists it: the fields the gateway's catalog keeps (Task 13) and the copy's
+    `Live.validate` and transcript reader compare, a steward's with its conductor's name."""
+    row = {"id": fixture.id, "title": fixture.title, "path": str(cfg.state_dir / "fleet"), "group": fixture.group,
+           "tool": "claude", "status": "waiting", "substate": fixture.substate,
+           "claude_session_id": _uuid(fixture, "thread"), "tmux_session": _target(fixture),
+           "transcript_path": str(_transcript(cfg, fixture)), "last_activity_at": at, "viewers": [],
+           "profile": "default"}
+    if fixture.conductor is not None:
+        row["conductor_name"] = fixture.conductor
+    return row
+
+
+def _conductor(fixture: Fixture, at: str) -> dict:
+    """A steward's conductor as `agent-deck conductor status --json` gives it."""
+    return {"name": fixture.conductor, "agent": "claude", "description": "Steward of the fixture fleet's topic",
+            "heartbeat": False, "running": True, "session_id": fixture.id, "session_title": fixture.title,
+            "last_activity_at": at, "profile": "default", "dir_exists": True, "session_registered": True}
+
+
+def _records(fixture: Fixture, now: float) -> list[dict]:
+    """The fixture's transcript, as Claude writes one: the human request, then the response that answers it, which for
+    a menu ends with its AskUserQuestion call, still unanswered, and otherwise ends the turn."""
+    thread, request, response = (_uuid(fixture, part) for part in ("thread", "request", "response"))
+    content = [{"type": "text", "text": fixture.response}]
+    if fixture.ask is not None:
+        content.append({"type": "tool_use", "id": "toolu_" + _uuid(fixture, "ask").replace("-", ""),
+                        "name": "AskUserQuestion", "input": fixture.ask})
+    common = {"sessionId": thread, "isSidechain": False, "timestamp": ts(now)}
+    return [
+        {"type": "user", "uuid": request, "parentUuid": None, **common,
+         "message": {"role": "user", "content": fixture.request}},
+        {"type": "assistant", "uuid": response, "parentUuid": request, **common,
+         "message": {"role": "assistant", "id": "msg_" + _uuid(fixture, "message").replace("-", ""),
+                     "type": "message", "content": content,
+                     "stop_reason": "tool_use" if fixture.ask is not None else "end_turn"}}]
+
+
+def _steward_files(now: float) -> dict[str, str]:
+    """The steward's files, in steward/CLAUDE.md's forms: its text, which carries its version line; its topic; a STATUS
+    of now; steward-state.json at text_version 1; a ledger whose one question, the one its last response ends with,
+    is John's to answer, with the Workers table after the Questions table that the gateway's reader requires; and no
+    decision yet."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    hhmm = time.strftime("%H:%MZ", time.gmtime(now))
+    purpose = "Keep the fixture fleet's pins agreed"
+    return {
+        "CLAUDE.md": "# The development fleet's steward\n\nText version: 1\n",
+        "TOPIC.md": (f"# +dev-fleet\nSteward: conductor-{STEWARD} on hera. Question prefix: dev. Discord prefix: "
+                     f"{STEWARD}:\n\n## Purpose\n{purpose} (John, in this pane, {stamp})\n\n## Purpose history\n\n"
+                     "## Members\n| name | host | harness |\n|---|---|---|\n| dev-worker | hera | claude |\n"),
+        "STATUS": f"{stamp} tick=15 open=1 active=0 waiting-john=1 last-post={stamp} doorbell=ok\n",
+        "steward-state.json": json.dumps({"next_q": 2, "text_version": 1}) + "\n",
+        "LEDGER.md": (
+            f"# +dev-fleet ledger (conductor-{STEWARD} on hera)\nPurpose: {purpose}\n"
+            f'Goal: "{purpose}" (John, in this pane, {stamp})\n\n'
+            "## Items\n| slug | owner | what | writes | holds | state | first-seen | updated | waiting on | refs |\n"
+            "|---|---|---|---|---|---|---|---|---|---|\n"
+            f"| dev-pin | dev-worker | pin the fixture fleet's nixpkgs | hera:fixture/flake.lock | - | waiting-john | "
+            f"{hhmm} | {hhmm} | John, dev-1 | - |\n"
+            "## Questions\n| q | from | protected | since | rung | default by | summary | refs |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"| dev-1 | dev-worker | no | {hhmm} | john | - | pin the fixture fleet's nixpkgs | - |\n"
+            "## Workers\n| name | host | harness | joined | last heard | class | items | nudges today |\n"
+            "|---|---|---|---|---|---|---|---|\n"
+            f"| dev-worker | hera | claude | {hhmm} | {hhmm} | waiting on John | dev-pin | 0 |\n"
+            f"## Watch\n- {stamp}: dev-pin waits on John's answer to dev-1\n"),
+        "DECISIONS.md": "",
+    }

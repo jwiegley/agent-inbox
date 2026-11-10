@@ -17,6 +17,7 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
+from agent_inbox.devfleet import fleet
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.health import measurements
@@ -558,6 +559,68 @@ def _show_report(got: dict, days: int) -> None:
         print(f"  {day['date']}: Discord pages {day['discord_pages']} · in the app {day['app_items']} · "
               f"missing {day['missing']} · in the app only {day['app_only']} · "
               f"menus not read by the scanner {day['missed_menus']}")
+
+
+@command("dev-fleet up", "start the development gateway's fixture fleet on its own tmux server, through the approved "
+         "router copy")
+def dev_fleet_up(args: argparse.Namespace, cfg: Config) -> int:
+    """Start the fixture fleet (`devfleet.fleet.up`) of the development gateway (`--env dev`): its sessions on a tmux
+    server under the state directory's tmux/, its director stores made by the router copy approved at the terminal.
+    Print the fleet's status as one line of JSON and return 0, or say why not on stderr and return 1."""
+    return _dev_fleet(lambda: _print_json(fleet.up(cfg)))
+
+
+@command("dev-fleet down", "kill the fixture fleet's tmux server, and nothing else")
+def dev_fleet_down(args: argparse.Namespace, cfg: Config) -> int:
+    """Kill the fixture fleet's own tmux server (`devfleet.fleet.down`), leaving its files and stores. Print `fixture
+    fleet down` and return 0, or say why not on stderr and return 1."""
+    def down() -> int:
+        fleet.down(cfg)
+        print("fixture fleet down")
+        return 0
+    return _dev_fleet(down)
+
+
+@command("dev-fleet register", "register the fixture menu through the approved router copy, as the scanner would, and "
+         "page it")
+def dev_fleet_register(args: argparse.Namespace, cfg: Config) -> int:
+    """Register the fixture menu through the router copy's own `discord_qna.register` and write the pass result that
+    pages it (`devfleet.fleet.register`). Print the router rows the copy gave as one line of JSON, a list, and return
+    0; when it gave none, which leaves the page standing alone, say so on stderr and return 1, as when the fleet
+    refuses."""
+    def register() -> int:
+        rows = fleet.register(cfg)
+        print(json.dumps(rows))
+        if not rows:
+            print("the router copy registered no row for dev-menu: its page stands alone", file=sys.stderr)
+            return 1
+        return 0
+    return _dev_fleet(register)
+
+
+@command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")
+def dev_fleet_status(args: argparse.Namespace, cfg: Config) -> int:
+    """Print the fixture fleet's status (`devfleet.fleet.status`) as one line of JSON and return 0, or say why not on
+    stderr and return 1."""
+    return _dev_fleet(lambda: _print_json(fleet.status(cfg)))
+
+
+def _print_json(value: object) -> int:
+    print(json.dumps(value))
+    return 0
+
+
+def _dev_fleet(act: Callable[[], int]) -> int:
+    """A dev-fleet command's act, and the exit it gives; 1 when the fleet refuses the act, production's configuration
+    among the refusals, or a file or the store cannot be written, each said on stderr."""
+    try:
+        return act()
+    except fleet.FleetError as err:
+        print(err, file=sys.stderr)
+        return 1
+    except (OSError, sqlite3.Error) as err:
+        print(f"the fixture fleet: {_why(err)}", file=sys.stderr)
+        return 1
 
 
 def _why(err: Exception) -> str:

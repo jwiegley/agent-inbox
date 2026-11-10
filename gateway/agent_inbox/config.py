@@ -14,6 +14,8 @@ from pathlib import Path
 PORTS = {"prod": 7443, "dev": 7444}  # CC-1: defaults, which `gateway.toml` may override
 STATE_DIRS = {"prod": "agent-inbox", "dev": "agent-inbox-dev"}  # under ~/.local/share
 FACTORS = ("localauth", "yubikey")  # what production accepts; development has none (C4.6)
+# The development gateway's agent-deck: the fixture fleet's stand-in (Task 39), in the gateway's own `devbin/`.
+DEV_AGENT_DECK = Path(__file__).resolve().parents[1] / "devbin" / "agent-deck"
 KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agent-inbox-tag-key", "-w")
 KEYCHAIN_TIMEOUT_S = 30  # an access prompt on hera's screen would wait for no one under launchd
 HELPER_SHA256_KEY = "factor_helper_sha256"
@@ -37,8 +39,8 @@ class Config:
     positron_hosts: tuple[str, ...]
     factor: str  # "localauth", "yubikey" or "none"
     factor_helper_sha256: str | None  # bin/hera-factor's SHA-256 as `agent-inbox factor install` recorded it
-    agent_deck: str
-    tmux_tmpdir: Path | None
+    agent_deck: str  # gateway.toml's in production; in development always the fixture fleet's stand-in
+    tmux_tmpdir: Path | None  # in development `<state>/tmux`, the fixture fleet's tmux server's; None in production
     remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
 
     @property
@@ -111,10 +113,13 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         raise ValueError("gateway.toml: positron_hosts must be a list of strings")
     if env == "dev":
         factor = "none"  # C4.6, whatever gateway.toml says
+        # Every agent-deck and tmux call reaches the fixture fleet, the router copy's too, whatever gateway.toml says
+        agent_deck, tmux_tmpdir = str(DEV_AGENT_DECK), state_dir / "tmux"
     else:
         factor = _setting(raw, "factor", str, "localauth")
         if factor not in FACTORS:
             raise ValueError(f"gateway.toml: factor must be one of {', '.join(FACTORS)} in production, not {factor!r}")
+        agent_deck, tmux_tmpdir = _setting(raw, "agent_deck", str, "agent-deck"), None
     helper_sha256 = raw.get(HELPER_SHA256_KEY)
     if helper_sha256 is not None and not (isinstance(helper_sha256, str) and _SHA256_HEX.fullmatch(helper_sha256)):
         raise ValueError(f"gateway.toml: {HELPER_SHA256_KEY} must be a SHA-256 in lowercase hex")
@@ -133,8 +138,8 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         positron_hosts=tuple(hosts),
         factor=factor,
         factor_helper_sha256=helper_sha256,
-        agent_deck=_setting(raw, "agent_deck", str, "agent-deck"),
-        tmux_tmpdir=None,
+        agent_deck=agent_deck,
+        tmux_tmpdir=tmux_tmpdir,
         remote_delivery_proven=_setting(raw, "remote_delivery_proven", bool, False),
     )
 
