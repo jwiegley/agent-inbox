@@ -7,8 +7,9 @@ import SwiftUI
 /// time each was made, then by `seq`; then the agent's live line while it works. Pinned at the bottom are the open questions
 /// of the chat's session, or of its steward, each on the item screen's pinned panel, answered with path `screen`; then the
 /// chips, the composer, the line about the last send, and Done for now, or Next straight after a send. A chat that takes no
-/// text from the device, such as a page's, has the needs-the-pane bar in their place: Pane, Mark read and Not a question. A
-/// confirmation hera asks for shows as a dialog, `Send as a command?` or `Confirm: {effect}.` (C3.4).
+/// text from the device, such as a page's, has the item screen's needs-the-pane bar in their place, Pane and Not a question
+/// (`AnswerBarView`), then Mark read, or Done for now for a `chat:` id. A confirmation hera asks for shows as a dialog, `Send
+/// as a command?` or `Confirm: {effect}.` (C3.4).
 ///
 /// The model is `InboxApp`'s (`chatModel(for:)`), so that text the flow puts back reaches the chat on screen (§9.5). The
 /// screen reports its closing (`chatClosed(_:)`), and the model goes once no hold of its is pending. The chat opens at the
@@ -147,14 +148,16 @@ struct ChatView: View {
     }
 
     /// The chat's own panel. A chat that takes text has the chips while the composer is empty, the composer, the line about
-    /// the last send or the connection, then Done for now or Next. One that takes none has that line and the needs-the-pane
-    /// bar.
+    /// the last send or the connection, then Done for now or Next. One that takes none has that line, the item screen's
+    /// needs-the-pane bar for the reason the model gives, and the leaving of the chat under it.
     private func chatPanel(_ model: ChatModel) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             switch model.bottom {
             case .needsPane(let reason):
                 composerLine(model.line)
-                NeedsPaneBar(reason: reason, leaveTitle: leaveTitle, leave: leave, notAQuestion: notAQuestion)
+                AnswerBarView(
+                    bar: .needsPane(reason: reason), actions: AnswerBarActions(pane: openPane, notAQuestion: notAQuestion))
+                leaveButton
             case let bottom:
                 chips(model)
                 ComposerView(draft: Binding(get: { model.draft }, set: { model.draft = $0 })) {
@@ -200,17 +203,12 @@ struct ChatView: View {
     }
 
     /// Done for now while the composer is empty, and Next straight after a send (§7.2). While the composer holds text, Send
-    /// is the primary control and nothing sits under it. Done for now is named by what leaving does (`leaveTitle`).
+    /// is the primary control and nothing sits under it.
     @ViewBuilder
     private func control(_ bottom: ChatBottom) -> some View {
         switch bottom {
         case .doneForNow:
-            Button(action: leave) {
-                Text(verbatim: leaveTitle)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("done-for-now")
+            leaveButton
         case .next:
             Button(action: goOn) {
                 Text(verbatim: Lines.next)
@@ -221,6 +219,17 @@ struct ChatView: View {
         case .send, .needsPane:
             EmptyView()
         }
+    }
+
+    /// The leaving of the chat (§7.2, §7.3), named by what it does (`leaveTitle`): under the composer while it is empty, and
+    /// under the needs-the-pane bar of a chat that takes no text.
+    private var leaveButton: some View {
+        Button(action: leave) {
+            Text(verbatim: leaveTitle)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("done-for-now")
     }
 
     /// The bar's title: the model's (`ChatModel.title`); until the model is made, the chat's row's; else the chat's id.
@@ -364,8 +373,15 @@ struct ChatView: View {
             answer: { option in answer(item, key: option.key, condition: nil) },
             reply: { replying = PinnedReply(item: item) },
             more: { write(.more, on: item) },
+            pane: openPane,
             notAQuestion: { write(.noise, on: item) },
             next: { goOn() })
+    }
+
+    /// What Pane does on the chat's bars, the needs-the-pane bar and the pinned questions': nothing until the pane's screen
+    /// comes with the pane's view (Task 36), so that they show Pane disabled, as the item screen's bar does meanwhile.
+    private var openPane: (@MainActor () -> Void)? {
+        nil
     }
 
     /// Answers a pinned question with `key`, and `condition` for a steward's, through the flow (path `screen`), with a light
@@ -424,56 +440,6 @@ struct ChatView: View {
         case .command: Lines.sendAsCommand
         case .control(_, let effect): Lines.confirmControl(effect)
         }
-    }
-}
-
-/// The bar of a chat that takes no text from the device (§6.4, §7.2; C3.4's `needs_pane`): `Answer in the pane`, then the
-/// reason when it says more, then Pane, the leaving of the chat and Not a question. Pane opens nothing until the pane's
-/// screen lands (Task 36).
-private struct NeedsPaneBar: View {
-    let reason: String
-    /// Mark read for a page's chat, Done for now for a `chat:` id.
-    let leaveTitle: String
-    let leave: @MainActor () -> Void
-    let notAQuestion: @MainActor () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: Lines.answerInThePaneHeading)
-                .font(.headline)
-            // A reason in the heading's own words, the device's `Answer in the pane.` or a mark that says just that, is not
-            // shown twice.
-            if reason != Lines.answerInThePaneHeading && reason != Lines.answerInThePane {
-                Text(verbatim: reason)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    buttons
-                }
-                VStack(spacing: 8) {
-                    buttons
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var buttons: some View {
-        button(Lines.pane) {}
-            .disabled(true)
-        button(leaveTitle, action: leave)
-        button(RowAction.notAQuestion.accessibilityName, action: notAQuestion)
-    }
-
-    private func button(_ title: String, action: @escaping @MainActor () -> Void) -> some View {
-        Button(action: action) {
-            Text(verbatim: title)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 44)
-        }
-        .buttonStyle(.bordered)
     }
 }
 
