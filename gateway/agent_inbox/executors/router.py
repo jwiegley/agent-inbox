@@ -3,7 +3,8 @@ card, carried to its session by R1, `discord_qna.answer` with `principal: "app"`
 subcommand runs from the approved router copy (C8.7), under the session's lock, so that one session takes one answer at
 a time.
 
-Before each call the write must be allowed through the copy: a copy approved with its files intact
+Before each call the write must be allowed through the copy (`writable_copy`, the one check of the three routes, which
+the answer call makes too): the kill switch and the breaker, a copy approved with its files intact
 (`CopyGuard.check_files`), then the switches open on the `router` path (`Switches.check_writes`), which also holds the
 path while a store has drifted from the copy or has not been read against it, as the files check cannot tell (the
 coordinator's ruling on Tasks 18 and 20c). A write they refuse calls nothing: its receipt is `router_drift`, or
@@ -198,8 +199,8 @@ async def _carry(ctx: Context, item: dict, answer: dict) -> _Outcome:
 
 async def _call(ctx: Context, item: dict, answer: dict, payload: dict) -> _Reply:
     """One call of R1 through the approved copy, with C8.2's 90 s timeout, once the write is allowed through it
-    (`_writable_copy`, whose refusal is raised), and its `router-call` record."""
-    copy_dir = _writable_copy(ctx, ctx.clock.now())
+    (`writable_copy`, whose refusal is raised), and its `router-call` record."""
+    copy_dir = writable_copy(ctx, ctx.clock.now())
     called_at = ctx.clock.now()
     result = await call_launcher(ctx.cfg, copy_dir, "router", payload, R1_TIMEOUT_S, run=ctx.run)
     reply = _reply(result, called_at)
@@ -210,12 +211,15 @@ async def _call(ctx: Context, item: dict, answer: dict, payload: dict) -> _Reply
     return reply
 
 
-def _writable_copy(ctx: Context, now: float, path: str = "router") -> Path:
-    """The approved copy's directory, for a write through it on `path`, one of C10.1's write paths, R1's `router` or
-    R2's `discussion` (the discussion executor's too, so that the check has one copy); else `router_drift` is raised
-    for `path`, while no copy is approved or its files do not match, or a check of them cannot be made, so that it
-    fails closed. Then the switches, read after the files' check, since that check settles the paths: `check_writes`
-    raises `writes_disabled`, `breaker_tripped`, or `router_drift` while `path` is paused."""
+def writable_copy(ctx: Context, now: float, path: str = "router") -> Path:
+    """The approved copy's directory, for a write through it on `path`, one of C10.1's write paths, R1's `router`, R2's
+    `discussion` or the conductor route's `conductor`: the one check of the three routes, made when a write is accepted
+    and again when it is carried, so that the two never part (the coordinator's rulings on Tasks 30, 33 and 34). First
+    the kill switch and the breaker (`Switches.check_writes`: `writes_disabled`, `breaker_tripped`), which refuse every
+    write; then `router_drift` for `path` while no copy is approved or its files do not match, or a check of them cannot
+    be made, so that it fails closed; and then the path's own pause, read after the files' check, since that check
+    settles the paths (`router_drift` while `path` is paused)."""
+    ctx.switches.check_writes(now)
     try:
         info = routercopy.current(ctx.db, ctx.cfg)
         intact = info is not None and ctx.copy is not None and ctx.copy.check_files(now)

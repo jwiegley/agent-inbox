@@ -8,7 +8,7 @@ and the bridge's worker delivers it. From then on the engine maps the turn's row
 since the message is stored under the source key that the chat shaper gives the turn, `turn:<event>` (Task 22), and the
 shaper's message takes it over by that key: one source key for each message, so that no second copy is made.
 
-Before the call the write must be allowed through the copy, as the router executor checks it (`router._writable_copy`):
+Before the call the write must be allowed through the copy, as the router executor checks it (`router.writable_copy`):
 the copy approved, its directory the launcher's `--code` (S2130-05), its files intact, and the switches open on the
 `discussion` path, which also hold the path while a store has drifted from the copy (the coordinator's rulings on Tasks
 18, 20c, 30 and 33). A write they refuse calls nothing: its delivery is `refused`, with C11.1's paused line for the
@@ -40,7 +40,7 @@ from agent_inbox import routercopy
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.router import _writable_copy  # the router executor's own, so that the check has one copy
+from agent_inbox.executors.router import writable_copy  # the three routes' one check of the copy and the path
 from agent_inbox.launch import call_launcher, data_dir
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import find_turn
@@ -136,7 +136,7 @@ async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Out
     """The message to R2 and what came of it: one call, and its `discussion-call` record; none at all when the write is
     not allowed through the copy (`_refused`)."""
     try:
-        copy_dir = _writable_copy(ctx, ctx.clock.now(), path="discussion")
+        copy_dir = writable_copy(ctx, ctx.clock.now(), path="discussion")
     except GatewayError as refusal:
         return _refused(refusal)
     result = await call_launcher(ctx.cfg, copy_dir, "discussion-submit", payload, R2_TIMEOUT_S, run=ctx.run)

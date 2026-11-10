@@ -73,12 +73,12 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import apply_typed, forget_typed, new_chat, queue_typed
+from agent_inbox.executors.conductor import apply_typed, conductor_session, new_chat, open_chat
 # Two private helpers are taken from their own modules, so that each has one copy: the router executor's read of a row
 # off the event loop (`_read`), and withdrawal's reading of a steward's files (`_steward_outcome`), which says whether
 # a question is still open and who decided it.
-from agent_inbox.executors.router import _read, row_winner, send_router_answer
-from agent_inbox.executors.steward import send_steward_answer, steward_session
+from agent_inbox.executors.router import _read, row_winner, send_router_answer, writable_copy
+from agent_inbox.executors.steward import send_steward_answer
 from agent_inbox.grammar import in_answer_grammar
 from agent_inbox.holds import HOLD_MS_MOST
 from agent_inbox.lifecycle import mark_read, reopen, stream_of
@@ -304,15 +304,14 @@ async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, Stewa
 
 def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -> None:
     """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`);
-    for a card, `router_drift` while no approved copy's files match their hashes, which the check itself settles into
-    the paused paths, or while the router path is paused; and for an item the store holds, `target_paused` while answers
-    to its session are paused after the router refused them (§13.9), and `host_unreachable` while the catalog's last
-    listing of its host failed (C10.1's `reachable` false), a host it has not tried being no host known to be down."""
+    for a card, the three routes' one check of the copy and the path (`router.writable_copy`), `router_drift` while no
+    copy is approved or its files do not match their hashes, which the check itself settles into the paused paths, or
+    while the router path is paused; and for an item the store holds, `target_paused` while answers to its session are
+    paused after the router refused them (§13.9), and `host_unreachable` while the catalog's last listing of its host
+    failed (C10.1's `reachable` false), a host it has not tried being no host known to be down."""
     ctx.switches.check_writes(now)
     if item_id.startswith("qna:"):
-        if ctx.copy is None or not ctx.copy.check_files(now):
-            raise GatewayError("router_drift", path="router")
-        ctx.switches.check_writes(now, path="router")
+        writable_copy(ctx, now, "router")
     if item is None:
         return
     session_id, host = item["asker"]["session_id"], item["asker"]["host"]
@@ -818,15 +817,16 @@ async def _open_chat(ctx: Context, request: web.Request, device_id: str, item_id
     question its steward's conductor chat, `chat:<session>` of the conductor the catalog names after the steward its
     id names, made by `shape_conductor_chat` when the store holds none, with the steward's files read off the event
     loop for its topic, `since` now and its stream the one `open` puts it in (C1.1, C1.4); for any other item the
-    chat of its session when that session has a discussion chat; else `chat_unavailable`. It is recorded as `chat`,
-    with the chat and whether it was made, in the transaction that makes it (`executors.conductor.new_chat`)."""
+    chat of its session when that session has a discussion chat; else `chat_unavailable`. It is made and recorded as
+    `chat`, with the chat and whether it was made, by the conductor route's one block for it
+    (`executors.conductor.open_chat`)."""
     item = get_item(ctx.db, item_id)
     if item is None:
         raise GatewayError("not_found")
     steward = session = files = None
     if item_id.startswith("stq:"):
         steward = item_id.split(":")[1]  # stq:<steward>:<q-id>, C0.5
-        session = steward_session(ctx, steward)
+        session = conductor_session(ctx, steward)
         if session is None:
             raise GatewayError("chat_unavailable")
         chat_id = f"chat:{session.id}"
@@ -836,16 +836,9 @@ async def _open_chat(ctx: Context, request: web.Request, device_id: str, item_id
         chat_id = _discussion_chat(ctx, item)
         if chat_id is None:
             raise GatewayError("chat_unavailable")
-    now, sig = ctx.clock.now(), request_sig(request)
-    with txn(ctx.db):
-        created = session is not None and get_item(ctx.db, chat_id) is None  # another call may have made it meanwhile
-        if created:
-            put_item(ctx.db, new_chat(steward, session, files, now), now, ctx.tag_key)
-        append_audit(ctx.db, audit_body("chat", now, request_sig=sig, device_id=device_id, target=item_id,
-                                        chat_id=chat_id, created=created, verdict="accepted"), now)
-    if created:
-        ctx.bus.notify()
-    return {"chat_id": chat_id, "created": created}
+    now = ctx.clock.now()
+    made = None if session is None else new_chat(steward, session, files, now)
+    return open_chat(ctx, chat_id, made, device_id=device_id, target=item_id, sig=request_sig(request), now=now)
 
 
 async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
@@ -866,37 +859,36 @@ def _discussion_chat(ctx: Context, item: dict) -> str | None:
 
 async def _more(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of More on `item_id`, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the steward's
-    files, read off the event loop (`_evidence`); the kill switch, the breaker and the `conductor` path's pause; the
-    question (`_steward_question`), whatever its steward's state, since `more` answers nothing (C3.3); the steward's
-    conductor session, `chat_unavailable` when the catalog names none; and last the device's rate, a typed operation.
-    Accepted, the hold that types `<q-id> more` (`place_typed`). C3.1's 202 body."""
+    files, read off the event loop (`_evidence`); the kill switch, the breaker, the copy and the `conductor` path's
+    pause (`router.writable_copy`, the coordinator's ruling on Task 34); the question (`_steward_question`), whatever
+    its steward's state, since `more` answers nothing (C3.3); the steward's conductor session, `chat_unavailable` when
+    the catalog names none; and last the device's rate, a typed operation. Accepted, the hold that types `<q-id> more`
+    once it falls due (`place_typed`). C3.1's 202 body."""
     hold_ms = _hold_ms(body)
     _, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
-    ctx.switches.check_writes(now, path="conductor")
+    writable_copy(ctx, now, "conductor")
     _steward_question(ctx, item_id, files, now)
-    _, steward, q_id = item_id.split(":")  # stq:<steward>:<q-id>, C0.5
-    session = steward_route(ctx, steward)
+    steward_route(ctx, item_id.split(":")[1])  # stq:<steward>:<q-id>, C0.5
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "more", item_id, session, f"{q_id} more", hold_ms, now,
-                       item_id=item_id)
+    return place_typed(ctx, request, device_id, "more", item_id, hold_ms, now)
 
 
 async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
     """The checks of Drop on `item_id`, in their order, and its acceptance: the body's shape, `display_digest` text,
-    else `malformed`, and `hold_ms`; the steward's files, read off the event loop; the kill switch, the breaker and the
-    `conductor` path's pause; then the question (`_steward_question`), `confirmed: true`, else `needs_confirmation`,
-    a steward that has read S2 and S3, else `steward_not_ready` (C3.3), and the display digest, else
-    `item_changed`, which counts toward the breaker (§13.9); the steward's conductor session,
-    `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold that types
-    `<q-id> drop` (`place_typed`). C3.1's 202 body."""
+    else `malformed`, and `hold_ms`; the steward's files, read off the event loop; the kill switch, the breaker, the
+    copy and the `conductor` path's pause (`router.writable_copy`); then the question (`_steward_question`),
+    `confirmed: true`, else `needs_confirmation`, a steward that has read S2 and S3, else `steward_not_ready` (C3.3),
+    and the display digest, else `item_changed`, which counts toward the breaker (§13.9); the steward's conductor
+    session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold that types
+    `<q-id> drop` once it falls due (`place_typed`). C3.1's 202 body."""
     digest = body.get("display_digest")
     if not isinstance(digest, str):
         raise GatewayError("malformed")
     hold_ms = _hold_ms(body)
     _, files = await _evidence(ctx, item_id)
     now = ctx.clock.now()
-    ctx.switches.check_writes(now, path="conductor")
+    writable_copy(ctx, now, "conductor")
     item = _steward_question(ctx, item_id, files, now)
     if body.get("confirmed") is not True:
         raise GatewayError("needs_confirmation")
@@ -905,11 +897,9 @@ async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str
     if digest != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
-    _, steward, q_id = item_id.split(":")  # stq:<steward>:<q-id>, C0.5
-    session = steward_route(ctx, steward)
+    steward_route(ctx, item_id.split(":")[1])  # stq:<steward>:<q-id>, C0.5
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "drop", item_id, session, f"{q_id} drop", hold_ms, now,
-                       item_id=item_id)
+    return place_typed(ctx, request, device_id, "drop", item_id, hold_ms, now)
 
 
 def _steward_question(ctx: Context, item_id: str, files: StewardFiles | None, now: float) -> dict:
@@ -928,26 +918,26 @@ def _steward_question(ctx: Context, item_id: str, files: StewardFiles | None, no
 
 def steward_route(ctx: Context, steward: str) -> Session:
     """The conductor session that a steward call to `steward` types into, where its answers go too
-    (`executors.steward.steward_session`); `chat_unavailable` while the catalog names none, since the conductor route
-    has nowhere to send it."""
-    session = steward_session(ctx, steward)
+    (`executors.conductor.conductor_session`); `chat_unavailable` while the catalog names none, since the conductor
+    route has nowhere to send it."""
+    session = conductor_session(ctx, steward)
     if session is None:
         raise GatewayError("chat_unavailable")
     return session
 
 
-def place_typed(ctx: Context, request: web.Request, device_id: str, op: str, target: str, session: Session, text: str,
-                hold_ms: int, now: float, *, item_id: str | None = None, **recorded: object) -> dict:
+def place_typed(ctx: Context, request: web.Request, device_id: str, op: str, target: str, hold_ms: int, now: float, *,
+                note: str | None = None, **recorded: object) -> dict:
     """A steward call accepted: in one transaction, its hold, op `op` on `target`, the steward question or the
-    steward's chat, due `hold_ms` from now, and its record, with the request's signature, the hold's id and `recorded`;
-    then `text`, which the hold types into `session` once it falls due, kept for its applier
-    (`executors.conductor.queue_typed`) before the call yields, so that a hold of 0 finds it. C3.1's 202 body."""
+    steward's chat, due `hold_ms` from now, with `note`, the decision of a D-n undo, and its record, with the request's
+    signature, the hold's id and `recorded`. What the hold types is made from its op and its target when it falls due
+    (`executors.conductor.apply_typed`), so that nothing of the call waits in the process (the coordinator's ruling on
+    Task 34). C3.1's 202 body."""
     sig = request_sig(request)
     with txn(ctx.db):
-        hold = ctx.holds.place(device_id, op, target, hold_ms, now, request_sig=sig)
+        hold = ctx.holds.place(device_id, op, target, hold_ms, now, request_sig=sig, note=note)
         append_audit(ctx.db, audit_body(op, now, request_sig=sig, device_id=device_id, target=target,
                                         hold_id=hold["hold_id"], verdict="accepted", **recorded), now)
-    queue_typed(hold["hold_id"], session, text, item_id=item_id)
     ctx.bus.notify()
     return _hold_body(hold["hold_id"], hold["due_at"], op, target)
 
@@ -963,5 +953,5 @@ HOLD_APPLIERS["read-batch"] = Applier(_apply_read_batch, on_drop=_forget_read, d
 # An unread leaves its item marked read while held, and More and Drop change no item: none of their holds holds an item
 # out of the stream, so that an undo or a drop of one leaves an item that an answer holds meanwhile to that answer.
 HOLD_APPLIERS["unread"] = Applier(_apply_unread, holds_target=False)
-HOLD_APPLIERS["more"] = Applier(apply_typed, on_drop=forget_typed, holds_target=False)
-HOLD_APPLIERS["drop"] = Applier(apply_typed, on_drop=forget_typed, holds_target=False)
+HOLD_APPLIERS["more"] = Applier(apply_typed, holds_target=False)
+HOLD_APPLIERS["drop"] = Applier(apply_typed, holds_target=False)

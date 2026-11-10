@@ -349,8 +349,9 @@ def test_tick_applies_every_hold_now_due_in_due_order_and_no_other(tmp_path, mon
     early = ctx.holds.place(DEVICE, "read", "qna:000000000002", 1000, T0)
     later = ctx.holds.place(DEVICE, "read", "qna:000000000003", 10000, T0)
     applied = run(ctx.holds.tick(T0 + 5))
-    assert applied == [{**early, "state": "applied", "answer_id": None},
-                       {**late, "state": "applied", "answer_id": ANSWER_ID}]
+    # amended for the coordinator's rulings on Tasks 32 and 34 (in 35c): the applier gets the hold's note and prior state
+    assert applied == [{**early, "state": "applied", "answer_id": None, "note": None, "prior_state": None},
+                       {**late, "state": "applied", "answer_id": ANSWER_ID, "note": None, "prior_state": None}]
     assert calls == [early["hold_id"], late["hold_id"]]
     assert hold_events(ctx)[-2:] == [{**early, "state": "applied"}, {**late, "state": "applied"}]
     assert run(ctx.holds.tick(T0 + 5)) == []

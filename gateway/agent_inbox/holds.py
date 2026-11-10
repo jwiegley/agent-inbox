@@ -85,11 +85,15 @@ class Holds:
         engine.listeners.append(heard)
 
     def place(self, device_id: str, op: str, target: str, hold_ms: int, now: float, *, answer_id: str | None = None,
-              targets: list[str] | None = None, request_sig: dict | None = None) -> dict:
+              targets: list[str] | None = None, request_sig: dict | None = None, note: str | None = None,
+              prior_state: dict | None = None) -> dict:
         """A new hold on `device_id`'s write `op` to `target`, an item or a chat id, and to `targets` for a batch, due
         `hold_ms` after `now`: C2.3's Hold, persisted with its due time and announced. `answer_id` is the id the write
         was accepted under, whose receipt a cancel or a drop sets; `request_sig` is the signature of the request that
-        placed it, which its record keeps. A hold of 0 is due at once and takes effect at once (C3.1): placed from the
+        placed it, which its record keeps. `note` is what the write carries that no other column holds, which its
+        applier reads from the hold, never from the process (the Mark read's reason, the D-n undo's decision), and
+        `prior_state` the state and the reason of each item that the write takes `held`, by its id, which an undo, a
+        drop or a restart gives back (`_release`). A hold of 0 is due at once and takes effect at once (C3.1): placed from the
         event loop, as every call places one, it has a tick of its own as soon as the placing call next yields, its
         transaction committed by then, so that it waits for no look of the loop's (the coordinator's ruling on Task 29);
         placed off the loop, as a test may, it waits for the next tick, due already. A `hold_ms` that is not an integer
@@ -101,9 +105,10 @@ class Holds:
         hold_id, db = new_uuid(), self.ctx.db
         with txn(db):
             db.execute("INSERT INTO holds (hold_id, device_id, op, target, targets, state, due_at, answer_id, reason, "
-                       "created_at) VALUES (?, ?, ?, ?, ?, 'held', ?, ?, NULL, ?)",
+                       "created_at, note, prior_state) VALUES (?, ?, ?, ?, ?, 'held', ?, ?, NULL, ?, ?, ?)",
                        (hold_id, device_id, op, target, None if targets is None else json.dumps(list(targets)),
-                        now + hold_ms / 1000, answer_id, now))
+                        now + hold_ms / 1000, answer_id, now, note,
+                        None if prior_state is None else json.dumps(prior_state, ensure_ascii=False)))
             row = self._row(hold_id)
             hold = self._announce(row, now)
             self._record("hold-place", row, now, request_sig=request_sig, verdict="accepted")
@@ -207,8 +212,9 @@ class Holds:
 
     async def tick(self, now: float) -> list[dict]:
         """Apply every hold due at `now`, in due order, each marked `applied` before its applier is awaited (`_begin`,
-        `_apply`), and return them as their appliers got them: C2.3's Hold with the `answer_id` it was placed under. A
-        hold that another tick, a cancel or a drop has moved meanwhile is passed over."""
+        `_apply`), and return them as their appliers got them: C2.3's Hold with the `answer_id` it was placed under, its
+        `note` and its `prior_state` (`_as_given`). A hold that another tick, a cancel or a drop has moved meanwhile is
+        passed over."""
         applied = []
         for hold_id in self._pending("AND due_at <= ?", (now,)):
             hold = self._begin(hold_id, now)
@@ -271,7 +277,8 @@ class Holds:
                 return None
             else:
                 row = self._row(hold_id)
-                hold = {**self._announce(row, now), "answer_id": row["answer_id"]}
+                self._announce(row, now)
+                hold = _as_given(row)
                 self._record("hold-apply", row, now)
         self.ctx.bus.notify()
         return hold
@@ -364,7 +371,7 @@ class Holds:
             if out is not item:
                 put_item(db, out, now, self.ctx.tag_key)
         record_receipt(db, row["device_id"], row["answer_id"], receipt)
-        on_drop(self.ctx, {**_hold_json(row), "answer_id": row["answer_id"]})
+        on_drop(self.ctx, _as_given(row))
 
     def _holds(self, hold: sqlite3.Row | dict, item: dict) -> bool:
         """Whether `item`, `held`, is held by `hold`, a row of `holds` or the Hold its applier got: not when the hold's
@@ -440,6 +447,13 @@ def _hold_json(row: sqlite3.Row) -> dict:
     return {"hold_id": row["hold_id"], "device_id": row["device_id"], "op": row["op"], "target": row["target"],
             "targets": _targets(row), "state": row["state"], "due_at": ts(row["due_at"]),
             "reason": None if row["reason"] is None else json.loads(row["reason"])}
+
+
+def _as_given(row: sqlite3.Row) -> dict:
+    """The hold in `row` as its op's applier and its `on_drop` hook get it: C2.3's Hold, with the `answer_id` it was
+    placed under, its `note` and its items' `prior_state` (`Holds.place`)."""
+    return {**_hold_json(row), "answer_id": row["answer_id"], "note": row["note"],
+            "prior_state": None if row["prior_state"] is None else json.loads(row["prior_state"])}
 
 
 def _targets(row: sqlite3.Row) -> list[str] | None:

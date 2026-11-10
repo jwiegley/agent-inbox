@@ -4,10 +4,11 @@ writes register them, each task its own ops (Tasks 31 to 35), so that the hold m
 part of the web layer (the coordinator's ruling on Task 29).
 
 `HOLD_APPLIERS` gives an op its `Applier`: `apply`, a coroutine function that takes the context and the hold as the
-hold manager applies it, C2.3's Hold with the `answer_id` it was placed under; `on_drop`, None or a function that the
-hold manager calls with the context and the hold, in its new state, whenever the hold ends without taking effect,
-cancelled, dropped on outside evidence or dropped at a restart, within the transaction that ends it, so that what the
-op left waiting on the hold is settled with it (Task 34's message, whose delivery is `in_hold`);
+hold manager applies it, C2.3's Hold with the `answer_id` it was placed under, its `note` and its `prior_state`, which
+the write's call put on the hold (`Holds.place`), so that nothing of a write waits in the process; `on_drop`, None or a
+function that the hold manager calls with the context and the hold, in its new state, whenever the hold ends without
+taking effect, cancelled, dropped on outside evidence or dropped at a restart, within the transaction that ends it, so
+that what the op left waiting on the hold is settled with it (Task 34's message, whose delivery is `in_hold`);
 `drop_when_resolved`, true unless the op's applier passes over each item of its hold that left it, as a batch of
 notices read does: `Holds.drop_for_target` then leaves its hold when its target resolves on outside evidence, so that
 one item's end drops nothing of the others' (the review of Task 32); and `holds_target`, true unless the op's hold

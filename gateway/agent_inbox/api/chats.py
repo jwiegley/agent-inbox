@@ -3,14 +3,16 @@
 the chat calls, each write held like every write John makes in the app.
 
 `POST /v1/chats` (C3.4, §7.8) opens the chat of a conductor's or a steward's session, by the conductor route, made when
-the store holds none (`executors.conductor.new_chat`): a session that is no conductor's the catalog names is
-`chat_unavailable` until slice 4. It types nothing, so it is not held, and it is recorded as `chat`, as Chat on an item
-is.
+the store holds none (`executors.conductor.new_chat`): a session that is no conductor's the catalog names
+(`executors.conductor.conductor_of`, the one rule for it) is `chat_unavailable` until slice 4. It types nothing, so it
+is not held, and it is made and recorded as `chat` by the one block that Chat on an item uses too
+(`executors.conductor.open_chat`).
 
 `POST /v1/chats/{chat_id}/messages` (C3.4) takes John's text for a chat through its checks, the first failure its
 refusal, in this order: the body's shape; the switches, the kill switch and the breaker, and for a chat whose route is
-`discussion` the router copy's files and the `discussion` path (§12.7 check 3; the coordinator's rulings on Tasks 30 and
-33); idempotency, by the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
+`discussion` or `conductor` the router copy's files and that route's path, by the three routes' one check
+(`executors.router.writable_copy`; §12.7 check 3; the coordinator's rulings on Tasks 30, 33 and 34); idempotency, by
+the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
 body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write (the
 coordinator's ruling on Task 29), and one with no text path in this build, `needs_pane`: a `pane` route and a discussion
 route that binds no discussion; the text, as it would be typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
@@ -18,8 +20,7 @@ one that starts with `!` or `/` for a Claude session without `as_command`, `conf
 tool is unknown counting as Claude's, so that it fails closed; for a steward's chat, the steward's grammar
 (`grammar.check_steward_text`, C8.6, SEC-1): a line in its answer grammar, `use_answer_bar`, and a control that
 `confirm` does not name, `confirm_control` with its effect; and last the device's rate, so that a refused request spends
-no token. A chat on the conductor route takes the `conductor` path's pause, as a discussion chat takes the `discussion`
-path's. Accepted, in one transaction: its hold, op `message`, on the chat; John's message, stored at once under the
+no token. Accepted, in one transaction: its hold, op `message`, on the chat; John's message, stored at once under the
 source key that the chat shaper gives its turn, `turn:app:<device>:<message_id>`, so that the engine's reading of the
 turn takes it over and no second copy is made, its delivery `in_hold`, its event withheld for a Positron chat (C1.6);
 its row of `answers`, keyed by the device and the message id and bound to its tuple; and the `message` record, with the
@@ -50,8 +51,10 @@ run, `uncertain`, is left as it is, so that an undo leaves it so. When the hold 
 unfinished, which that turn's reply brings back once (UX-9; withdrawal's rule 5).
 
 `POST /v1/stewards/{name}/digest` and `POST /v1/decisions/{steward}/{decision}/undo` (C3.4) are held writes that type
-`digest` and `D-<n> undo` into the steward's conductor session once their holds fall due, typed operations on the
-`conductor` path that change no item, their replies landing in the steward's chat. A name that no steward's directory
+`digest` and `D-<n> undo` into the steward's conductor session once their holds fall due, the line made then from the
+hold's op and target and, for D-n undo, the decision kept in its `note`, typed operations on the `conductor` path, its
+copy checked as the call is accepted, that change no item, their replies landing in the steward's chat. A name that no
+steward's directory
 has is `not_a_steward`, and a decision that the steward's DECISIONS.md does not hold `unknown_decision` (404s); D-n undo
 needs `confirmed: true`, and its text goes through the steward's own grammar, as a chat message to it would, the
 confirmation naming its control (C8.6, C11.6).
@@ -75,13 +78,13 @@ from agent_inbox.appliers import HOLD_APPLIERS, Applier
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import apply_typed, forget_typed, new_chat, send_message
+from agent_inbox.executors.conductor import apply_typed, conductor_of, new_chat, open_chat, send_message
 from agent_inbox.executors.discussion import app_event, delivery, record_delivery, stored_message, submit_turn, turn_key
+from agent_inbox.executors.router import writable_copy
 from agent_inbox.grammar import check_steward_text
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
-from agent_inbox.readers.catalog import Session
 from agent_inbox.receipts import new_receipt
 from agent_inbox.sanitize import looks_like_command, outbound, sanitize
 from agent_inbox.store import get_item, put_item, put_message, txn
@@ -198,39 +201,22 @@ def _chat(ctx: Context, chat_id: str) -> dict | None:
 async def _open(ctx: Context, request: web.Request, device_id: str, session_id: object) -> dict:
     """The chat that `session_id` opens, `{"chat_id", "created"}`: `session` a session id of C0.5's form, else
     `malformed`; a session that the catalog names as a conductor's, and lists, else `chat_unavailable` (C3.4: slice 1
-    opens no other session's chat); then `chat:<session>`, made by `new_chat` when the store holds none, with a
-    steward's files read off the event loop for its topic. It is recorded as `chat`, with the chat and whether it was
-    made, in the transaction that makes it."""
+    opens no other session's chat; `executors.conductor.conductor_of`); then `chat:<session>`, made by `new_chat` when
+    the store holds none, with a steward's files read off the event loop for its topic, and recorded as `chat`, with the
+    chat and whether it was made (`executors.conductor.open_chat`)."""
     if not (isinstance(session_id, str) and ids.SESSION_ID.fullmatch(session_id)):
         raise GatewayError("malformed")
-    name, session = _conductor_session(ctx, session_id)
-    if session is None:
+    found = conductor_of(ctx, session_id)
+    if found is None:
         raise GatewayError("chat_unavailable")
+    name, session = found
     chat_id = f"chat:{session_id}"
     files = None
     if get_item(ctx.db, chat_id) is None and ids.STEWARD.fullmatch(name):
         files = await _steward_files(ctx, name)
-    now, sig = ctx.clock.now(), request_sig(request)
-    with txn(ctx.db):
-        created = get_item(ctx.db, chat_id) is None  # another call may have made it meanwhile
-        if created:
-            put_item(ctx.db, new_chat(name, session, files, now), now, ctx.tag_key)
-        append_audit(ctx.db, audit_body("chat", now, request_sig=sig, device_id=device_id, target=chat_id,
-                                        chat_id=chat_id, created=created, verdict="accepted"), now)
-    if created:
-        ctx.bus.notify()
-    return {"chat_id": chat_id, "created": created}
-
-
-def _conductor_session(ctx: Context, session_id: str) -> tuple[str | None, Session | None]:
-    """The name of the conductor whose session `session_id` is, as the catalog's conductors name it, and the catalog's
-    row of the session; (None, None) while the catalog names no such conductor, or lacks the session, or there is no
-    catalog."""
-    if ctx.catalog is None:
-        return None, None
-    name = next((row["name"] for row in ctx.catalog.conductors() if row["session_id"] == session_id), None)
-    session = None if name is None else ctx.catalog.session(session_id)
-    return (name, session) if session is not None else (None, None)
+    now = ctx.clock.now()
+    return open_chat(ctx, chat_id, new_chat(name, session, files, now), device_id=device_id, target=chat_id,
+                     sig=request_sig(request), now=now)
 
 
 # John's message (C3.4, §7.4).
@@ -265,18 +251,15 @@ def _message_given(body: dict) -> dict:
 
 
 def _check_switches(ctx: Context, chat: dict | None, now: float) -> None:
-    """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`); for
-    a chat whose route is `discussion`, `router_drift` while no approved copy's files match their hashes, which the
-    check itself settles into the paused paths, or while the `discussion` path is paused (the coordinator's rulings on
-    Tasks 30 and 33); and for a chat whose route is `conductor`, `router_drift` while the `conductor` path is paused,
-    which it is while no copy is approved (C10.1). A chat with no text path takes no path's pause: its refusal is the
-    chat's own."""
+    """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`); and
+    for a chat whose route is `discussion` or `conductor`, the three routes' one check of the copy and that route's path
+    (`executors.router.writable_copy`): `router_drift` while no copy is approved or its files do not match their
+    hashes, which the check itself settles into the paused paths, or while the path is paused (the coordinator's
+    rulings on Tasks 30, 33 and 34). A chat with no text path takes no path's pause: its refusal is the chat's own."""
     ctx.switches.check_writes(now)
     route = None if chat is None else chat["chat"]["route"]
-    if route == "discussion" and (ctx.copy is None or not ctx.copy.check_files(now)):
-        raise GatewayError("router_drift", path="discussion")
     if route in _PATHS:
-        ctx.switches.check_writes(now, path=_PATHS[route])
+        writable_copy(ctx, now, _PATHS[route])
 
 
 def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str, now: float) -> dict:
@@ -486,35 +469,35 @@ def _unfinished(db: sqlite3.Connection, chat_id: str) -> bool:
 
 async def _digest(ctx: Context, request: web.Request, device_id: str, name: str, body: dict) -> dict:
     """The checks of Digest from the steward `name`, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the
-    steward's files, read off the event loop; the kill switch, the breaker and the `conductor` path's pause; a name
-    that no steward's directory has, `not_a_steward`; the steward's conductor session, `chat_unavailable` when the
-    catalog names none; and last the device's rate. Accepted, the hold, on the steward's chat, that types `digest`
-    (`place_typed`). C3.1's 202 body."""
+    steward's files, read off the event loop; the kill switch, the breaker, the copy and the `conductor` path's pause
+    (`executors.router.writable_copy`); a name that no steward's directory has, `not_a_steward`; the steward's conductor
+    session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold, on the
+    steward's chat, that types `digest` once it falls due (`place_typed`). C3.1's 202 body."""
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, name)
     now = ctx.clock.now()
-    ctx.switches.check_writes(now, path="conductor")
+    writable_copy(ctx, now, "conductor")
     if files is None:
         raise GatewayError("not_a_steward")
     session = steward_route(ctx, name)
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "digest", f"chat:{session.id}", session, "digest", hold_ms, now,
-                       steward=name)
+    return place_typed(ctx, request, device_id, "digest", f"chat:{session.id}", hold_ms, now, steward=name)
 
 
 async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str, decision: str, body: dict) -> dict:
     """The checks of D-n undo, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the steward's files, read
-    off the event loop; the kill switch, the breaker and the `conductor` path's pause; a name that no steward's
-    directory has, `not_a_steward`; a decision of C0.5's form that a line of the steward's DECISIONS.md holds, else
-    `unknown_decision` (the reader keeps the steward's topic's own lines); `confirmed: true`, else
-    `needs_confirmation`; the text, `D-<n> undo`, through the steward's own grammar as a chat message to it would go,
-    the confirmation naming its control (C8.6); the steward's conductor session, `chat_unavailable` when the catalog
-    names none; and last the device's rate. Accepted, the hold, on the steward's chat, that types the text
-    (`place_typed`). C3.1's 202 body."""
+    off the event loop; the kill switch, the breaker, the copy and the `conductor` path's pause
+    (`executors.router.writable_copy`); a name that no steward's directory has, `not_a_steward`; a decision of C0.5's
+    form that a line of the steward's DECISIONS.md holds, else `unknown_decision` (the reader keeps the steward's
+    topic's own lines); `confirmed: true`, else `needs_confirmation`; the text, `D-<n> undo`, through the steward's own
+    grammar as a chat message to it would go, the confirmation naming its control (C8.6); the steward's conductor
+    session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold, on the
+    steward's chat, with the decision in its `note`, which types the text once it falls due (`place_typed`). C3.1's 202
+    body."""
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, steward)
     now = ctx.clock.now()
-    ctx.switches.check_writes(now, path="conductor")
+    writable_copy(ctx, now, "conductor")
     if files is None:
         raise GatewayError("not_a_steward")
     if not (ids.DECISION.fullmatch(decision) and any(f"D-{line.n}" == decision for line in files.decisions)):
@@ -526,7 +509,7 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
                        tz=ctx.cfg.tz)
     session = steward_route(ctx, steward)
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "undo-decision", f"chat:{session.id}", session, text, hold_ms, now,
+    return place_typed(ctx, request, device_id, "undo-decision", f"chat:{session.id}", hold_ms, now, note=decision,
                        steward=steward, decision=decision)
 
 
@@ -534,5 +517,5 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
 # stream, so that an undo or a drop of one leaves the chat to a Done for now that holds it meanwhile.
 HOLD_APPLIERS["message"] = Applier(_apply_message, on_drop=_message_dropped, holds_target=False)
 HOLD_APPLIERS["done"] = Applier(_apply_done)
-HOLD_APPLIERS["digest"] = Applier(apply_typed, on_drop=forget_typed, holds_target=False)
-HOLD_APPLIERS["undo-decision"] = Applier(apply_typed, on_drop=forget_typed, holds_target=False)
+HOLD_APPLIERS["digest"] = Applier(apply_typed, holds_target=False)
+HOLD_APPLIERS["undo-decision"] = Applier(apply_typed, holds_target=False)

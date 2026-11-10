@@ -18,7 +18,8 @@ not closed), `not_sent`. The item is then `refused`, back in its run while its q
 engine's rule 4 closes it on the evidence that refused it.
 
 Otherwise the answer is typed once by `executors.conductor.send`, op `answer`, into the session that the catalog's
-conductors name for the steward (`steward_session`), where More and Drop go, its reply to come in the steward's chat.
+conductors name for the steward (`conductor.conductor_session`), where More and Drop go, its reply to come in the
+steward's chat.
 Sent, its receipt is `Sent · the steward applies it at its next turn`, the item stays `sending`, and the answer's row of
 `answers` keeps, beside what its applier sent, when the send returned (`sent_at`) and the send's id (`send_id`), from
 which the settle reads it (`sent_answer`). A send whose text may have landed (a timeout, a tagged line, an answer out
@@ -76,11 +77,10 @@ from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
 # C11.1's line for a write paused on the conductor path, without its closing period, as the conductor route's own
 # messages print it, so that the two have one copy.
-from agent_inbox.executors.conductor import _PAUSED, send
+from agent_inbox.executors.conductor import _PAUSED, conductor_session, send
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
-from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.stewards import Decision, StewardFiles, parse_receipt, ready
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
@@ -105,16 +105,6 @@ def answer_text(q_id: str, letter: str, condition: str | None) -> str:
     """What the conductor route types for an answer to the steward's question `q_id` (C8.6): `<q-id> <LETTER>`, and
     with a condition `<q-id> <LETTER> <condition>`, the condition on one line as the answer call took it."""
     return f"{q_id} {letter}" if condition is None else f"{q_id} {letter} {condition}"
-
-
-def steward_session(ctx: Context, steward: str) -> Session | None:
-    """The catalog's session of the conductor named `steward`, into which the conductor route types the steward's
-    answers and its calls (More, Drop, Digest, D-n undo); None while the catalog names no session for it, or lacks the
-    session, or there is no catalog."""
-    if ctx.catalog is None:
-        return None
-    named = next((row for row in ctx.catalog.conductors() if row["name"] == steward), None)
-    return None if named is None or named["session_id"] is None else ctx.catalog.session(named["session_id"])
 
 
 async def send_steward_answer(ctx: Context, item: dict, answer: dict) -> dict:
@@ -144,7 +134,7 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
     if refused is not None:
         code, args = refused
         return _write(ctx, item["id"], answer, line_receipt("refused", code, now, ctx.cfg.tz, **args), "refused", now)
-    session = steward_session(ctx, steward)
+    session = conductor_session(ctx, steward)
     if session is None:
         log_event("steward.no_session", target=item["id"])
         return _write(ctx, item["id"], answer, line_receipt("refused", "not_sent", now, ctx.cfg.tz), "refused", now)
