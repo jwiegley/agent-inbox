@@ -78,7 +78,7 @@ from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.routercopy import COPY_KEY, NO_COPY, CopyGuard
-from agent_inbox.store import meta_get, meta_set, put_item, put_message, txn
+from agent_inbox.store import meta_get, meta_set, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES
 from tests.helpers import ApprovedCopy, enrol, fake_runner
 
@@ -187,6 +187,27 @@ def test_each_event_is_a_notice_of_its_own_that_stays_until_john_reads_it(tmp_pa
     assert notices(ctx) == {"pipe:not-applied:1": "Default applied after your answer: nix-4, your A was not applied",
                             "pipe:not-applied:2": "Default applied after your answer: nix-5, your B was not applied"}
     assert get_item(ctx.db, "pipe:not-applied:2")["time_sensitive"] == {"value": True, "how": "health"}
+
+
+def test_a_condition_settled_ends_its_episode_and_leaves_its_notice_until_john_reads_it(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ctx.bus = CountingBus()
+    n = Notices(ctx)
+    raised = n.open("reconcile", T0, n=1)
+    settled = n.settle("reconcile", T0 + 60, n=2)  # its ask brought up to date, its since and its state kept
+    assert (settled["id"], settled["ask"], settled["since"], settled["state"], settled["stream"]) == (
+        "pipe:reconcile:1", "Reconciliation: 2 pages reached Discord but not the app", raised["since"], "open", "rest")
+    assert (n.open_checks(), n.opened_at("reconcile"), ctx.bus.words) == (set(), None, 2)
+    n.clear("reconcile", T0 + 120)  # no episode is open: the notice stays
+    assert notices(ctx) == {"pipe:reconcile:1": "Reconciliation: 2 pages reached Discord but not the app"}
+    assert n.open("reconcile", T0 + 180, n=1)["id"] == "pipe:reconcile:2" and n.opened_at("reconcile") == T0 + 180
+    put_item(ctx.db, mark_read(get_item(ctx.db, "pipe:reconcile:2"), T0 + 185, TZ, noise=False)[0], T0 + 185,
+             ctx.tag_key)
+    assert n.settle("reconcile", T0 + 190, n=1)["state"] == "marked_read"  # one John read stays read
+    assert n.settle("reconcile", T0 + 200, n=3)["id"] == "pipe:reconcile:3"  # with none open, an event's notice
+    assert n.open_checks() == set() and list(notices(ctx)) == ["pipe:reconcile:1", "pipe:reconcile:3"]
+    with pytest.raises(KeyError):
+        n.settle("reconcile", T0 + 210)  # its number missing
 
 
 def test_a_check_outside_c11_8_or_whose_id_is_not_c0_5s_writes_nothing(tmp_path):
@@ -367,11 +388,31 @@ def test_an_active_device_with_no_pair_confirm_record_is_unseen_until_it_is_revo
                        "VALUES (?, ?, 'ios', 'secure-enclave', 'active', '[]', ?, ?, NULL, ?, ?, 'terminal')",
                        (device_id, name, device_id.encode(), name.encode(), created, created))
     h = Health(ctx)
-    check(h, T0)
-    assert notices(ctx) == {"pipe:roster-unseen:1": "A device you did not approve is enrolled: Rogue"}
+    check(h, T0)  # a row that says its device was enrolled over a year ago is named all the same
+    assert notices(ctx) == {"pipe:roster-unseen:1": "A device you did not approve is enrolled: Rogue, Old"}
     ctx.db.execute("UPDATE devices SET state = 'revoked' WHERE device_id = 'bbbbbbbbbbbb'")
     check(h, T0 + 5)
+    assert notices(ctx) == {"pipe:roster-unseen:1": "A device you did not approve is enrolled: Old"}
+    ctx.db.execute("UPDATE devices SET state = 'revoked' WHERE device_id = 'cccccccccccc'")
+    check(h, T0 + 10)
     assert notices(ctx) == {} and get_item(ctx.db, "pipe:roster-unseen:1")["state"] == "cleared"
+
+
+def test_a_device_paired_and_a_build_approved_over_a_year_ago_stay_seen_and_approved_through_the_prune(tmp_path):
+    ctx = make_ctx(tmp_path)
+    ctx.clock.t = T0 - 400 * DAY
+    phone = enrol(ctx)
+    ctx.db.execute("UPDATE devices SET build = ? WHERE device_id = ?",
+                   (json.dumps({"commit": "a" * 40, "profile_expires_at": None}), phone))
+    append_audit(ctx.db, audit_body("build-approve", T0 - 400 * DAY, commit="a" * 40, by="terminal",
+                                    verdict="accepted"), T0 - 400 * DAY)
+    ctx.clock.t = T0
+    prune(ctx.db, T0)
+    assert [row["op"] for row in ctx.db.execute("SELECT op FROM audit ORDER BY seq")] == ["pair-confirm",
+                                                                                         "build-approve"]
+    h = Health(ctx)
+    check(h, T0)
+    assert notices(ctx) == {} and h.snapshot(T0)["builds"][0]["approved"] is True
 
 
 def test_a_check_that_fails_is_logged_and_keeps_no_other_from_its_turn(tmp_path, caplog, monkeypatch):
@@ -567,6 +608,70 @@ def test_the_day_that_ended_is_reconciled_once_more_at_the_first_check_after_mid
     today = {"date": "2026-11-08", "discord_pages": 0, "app_items": 0, "missing": 0, "app_only": 0, "missed_menus": 0}
     assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-08")) == today == h.snapshot(MIDNIGHT + 5)["reconciliation"]
     assert [item_id for item_id in open_ids(ctx) if item_id.startswith("pipe:reconcile:")] == []
+
+
+def page_item(ctx, key, since):
+    native = {**blank_item("page:x", "notice", "page")["native"], "dedupe_key": key}
+    return stored(ctx, "page:" + key[:32], kind="notice", source="page", since=since, native=native)
+
+
+def reconciles(ctx):
+    """The open `reconcile` notices, by id: the views of these tests keep one pass, so the scanner falls silent."""
+    return {item_id: ask for item_id, ask in notices(ctx).items() if item_id.startswith("pipe:reconcile:")}
+
+
+def test_a_day_that_ends_with_pages_still_missing_leaves_its_notice_until_john_reads_it(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0)
+    lost, later = "a" * 64, "b" * 64
+    view = StateView(1, PASS, {lost: receipt(lost, sent_at=MIDNIGHT - 600)}, {})  # Discord took it at 23:50
+    check(h, MIDNIGHT - 590, state=view, state_changed=True)
+    first = "Reconciliation: 1 pages reached Discord but not the app"
+    assert reconciles(ctx) == {"pipe:reconcile:1": first}
+    check(h, MIDNIGHT + 5, state=view)  # the day is reconciled no more, so its count is final
+    assert reconciles(ctx) == {"pipe:reconcile:1": first} and get_item(ctx.db, "pipe:reconcile:1")["state"] == "open"
+    assert "reconcile" not in h.notices.open_checks()
+    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-07"))["missing"] == 1
+    assert h.snapshot(MIDNIGHT + 5)["reconciliation"]["missing"] == 0
+    view = StateView(1, PASS, {**view.receipts, later: receipt(later, sent_at=MIDNIGHT + 60)}, {})
+    check(h, MIDNIGHT + 70, state=view, state_changed=True)  # a page missing the next day is a notice of its own
+    assert reconciles(ctx) == {"pipe:reconcile:1": first, "pipe:reconcile:2": first}
+    page_item(ctx, later, MIDNIGHT + 80)
+    check(h, MIDNIGHT + 90, state=view, state_changed=True)  # and only its own condition clears it
+    assert reconciles(ctx) == {"pipe:reconcile:1": first}
+    assert get_item(ctx.db, "pipe:reconcile:2")["state"] == "cleared"
+
+
+def test_a_page_of_the_day_that_ended_first_read_after_its_midnight_raises_a_notice_of_its_own(tmp_path):
+    ctx = make_ctx(tmp_path)
+    h = Health(ctx)
+    check(h, T0)
+    key = "a" * 64
+    view = StateView(1, PASS, {key: receipt(key, sent_at=MIDNIGHT - 1)}, {})
+    check(h, MIDNIGHT + 5, state=view, state_changed=True)
+    assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
+    assert "reconcile" not in h.notices.open_checks() and h.snapshot(MIDNIGHT + 5)["reconciliation"]["missing"] == 0
+    check(h, MIDNIGHT + 10, state=view, state_changed=True)
+    assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
+
+
+def test_an_episode_raised_before_a_restart_that_missed_its_midnight_has_its_day_reconciled_once_more(tmp_path):
+    ctx = make_ctx(tmp_path)
+    check(Health(ctx), T0)
+    lost, found = "a" * 64, "b" * 64
+    view = StateView(1, PASS, {lost: receipt(lost)}, {})
+    check(Health(ctx), T0 + 60, state=view, state_changed=True)
+    check(Health(ctx), MIDNIGHT + 3600, state=view)  # a gateway started the next day, its midnight missed
+    assert list(reconciles(ctx)) == ["pipe:reconcile:1"] and "reconcile" not in Notices(ctx).open_checks()
+    view = StateView(1, PASS, {**view.receipts, found: receipt(found, sent_at=MIDNIGHT + 3700)}, {})
+    check(Health(ctx), MIDNIGHT + 3710, state=view, state_changed=True)
+    assert list(reconciles(ctx)) == ["pipe:reconcile:1", "pipe:reconcile:2"]
+    page_item(ctx, found, MIDNIGHT + 3720)  # its page reaches the app after the gateway's last reconciliation
+    check(Health(ctx), MIDNIGHT + DAY + 60, state=view)  # and it starts again the day after
+    assert list(reconciles(ctx)) == ["pipe:reconcile:1"]
+    assert get_item(ctx.db, "pipe:reconcile:2")["reason"]["code"] == "cleared"
+    assert json.loads(meta_get(ctx.db, DAY_KEY + "2026-11-08"))["missing"] == 0
 
 
 def test_a_forms_middle_tab_a_stewards_q_line_and_a_discussion_count_as_their_items(tmp_path):

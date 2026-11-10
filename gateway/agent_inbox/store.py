@@ -1,7 +1,7 @@
 """The item store (design §12.6): one SQLite file in WAL mode holding the items, the chat messages and the
 append-only event log that sync serves (C2.1, C2.4), beside the tables that later parts of the gateway fill.
 Compaction and pruning keep the log to 30 days, save each open item's latest event, closed items to 30 days and
-the audit to a year (C2.5, design §12.9).
+the audit to a year, save the records that an active device still needs (C2.5, design §12.9; `prune`).
 
 An item or a message is written in one transaction with the event that announces it, so neither is ever stored
 without the other. Both are stored whole, text included, for the calls of C1.6 that serve it; their events carry
@@ -104,6 +104,25 @@ EVENTS_KEPT_S = 30 * DAY  # C2.5
 CLOSED_ITEMS_KEPT_S = 30 * DAY  # design §12.9: 30 days for item content
 AUDIT_KEPT_S = 365 * DAY  # design §12.9: one year for the audit
 NONCES_KEPT_S = 600.0  # C4.3: the nonce cache keeps entries 10 minutes
+
+# The audit records that prune keeps whatever their age (the coordinator's ruling on Task 10, carried to Tasks 36 and
+# 38): each active device's newest `pair-confirm`, the terminal's confirmation that its pairing passed, which the
+# health's `roster-unseen` looks for, and the newest `build-approve` of each commit that an active device runs, not
+# refused, so that a build approved over a year ago stays approved while it is installed. They stay below the chain's
+# base, out of its links (`audit.verify_chain`), until no active device needs them. A field of a body or of a build
+# is read only from one that is JSON, which json_extract would otherwise refuse, failing the whole prune.
+KEPT_AUDIT_OPS = ("pair-confirm", "build-approve")
+_BODY_COMMIT = "(CASE WHEN json_valid(body) THEN json_extract(body, '$.commit') END)"
+_KEPT_AUDIT = f"""
+SELECT MAX(seq) FROM audit WHERE op = 'pair-confirm'
+  AND device_id IN (SELECT device_id FROM devices WHERE state = 'active') GROUP BY device_id
+UNION ALL
+SELECT MAX(seq) FROM audit WHERE op = 'build-approve'
+  AND (CASE WHEN json_valid(body) THEN json_extract(body, '$.verdict') END) IS NOT 'refused'
+  AND {_BODY_COMMIT} IN (SELECT CASE WHEN json_valid(build) THEN json_extract(build, '$.commit') END FROM devices
+                        WHERE state = 'active')
+  GROUP BY {_BODY_COMMIT}
+"""
 
 # Every column of `items` but `return_at`, which only `set_return_at` writes, so a write of the item keeps it.
 _UPSERT_ITEM = """
@@ -507,33 +526,56 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     """Delete what has outlived its keeping, and return the number of items deleted. An item goes 30 days after it
     left the stream, unless it is in flight (design §12.9), and with it the chat messages of a chat the store no
     longer holds. What else holds John's words or a session's goes after 30 days as well, as item content does (the
-    coordinator's rulings on Tasks 29 and 34): a hold no longer pending, by when it was placed; a send of the conductor
-    route no longer in flight, its prompt John's text, by when it was sent, or, sent never, by when its hold was
-    placed, a send that neither tells being kept; and a Not a question report. Audit records go after a year, the
-    oldest first, once the last of them is kept as C2.4's `audit.base` in `meta.audit_base_seq` and
-    `meta.audit_base_hash`. Nonces go 600 s after they were seen."""
+    coordinator's rulings on Tasks 5, 29 and 34): an answer's or a message's row of `answers`, the condition John typed
+    among what it keeps, by when it was given, unless the item or the chat it went to is still open (`open_items`), as
+    that item is kept then, the same words in its answer; a hold no longer pending, by when it was placed; a send of the
+    conductor route no longer in flight, its prompt John's text, by when it was sent, or, sent never, by when its hold
+    was placed, a send that neither tells being kept; a Not a question report; and a refresh request, by when it was
+    made. A pairing code goes once it has expired, unless the device that it paired is still pending, as while
+    `agent-inbox pair` still looks for it, or its rekey still waits for the terminal, which `pairing.expire_pending`
+    drops 10 minutes after its POST. Audit records go after a year, the oldest first: the run of records older than a
+    year that follows the chain's base goes, and the last of them is kept as C2.4's `audit.base` in
+    `meta.audit_base_seq` and `meta.audit_base_hash`; but the records that prune keeps whatever their age
+    (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's links, while an active device needs them. Nonces go
+    600 s after they were seen."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
                              (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES))).rowcount
         db.execute("DELETE FROM messages WHERE chat_id NOT IN (SELECT id FROM items)")
+        db.execute("DELETE FROM answers WHERE created_at < ? AND target NOT IN (SELECT id FROM items "
+                   "WHERE stream IS NOT NULL OR state IN (SELECT value FROM json_each(?)))",
+                   (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES)))
         # The sends first, while the holds that tell the age of a send never sent are still there.
         db.execute("DELETE FROM conductor_sends WHERE state NOT IN ('sending', 'sent') AND COALESCE(sent_at, "
                    "(SELECT created_at FROM holds WHERE holds.hold_id = conductor_sends.hold_id)) < ?",
                    (now - CLOSED_ITEMS_KEPT_S,))
         db.execute("DELETE FROM holds WHERE state != 'held' AND created_at < ?", (now - CLOSED_ITEMS_KEPT_S,))
         db.execute("DELETE FROM noise WHERE at < ?", (now - CLOSED_ITEMS_KEPT_S,))
-        # Only a run from the first record goes, so the chain still links from its base to the head where a clock
-        # ran behind and a record younger than a year precedes an older one.
-        (young,) = db.execute("SELECT MIN(seq) FROM audit WHERE at >= ?", (ts(now - AUDIT_KEPT_S),)).fetchone()
-        last = db.execute("SELECT seq, hash FROM audit WHERE :young IS NULL OR seq < :young ORDER BY seq DESC LIMIT 1",
-                          {"young": young}).fetchone()
-        if last is not None:
-            meta_set(db, "audit_base_seq", str(last["seq"]))
-            meta_set(db, "audit_base_hash", last["hash"])
-            db.execute("DELETE FROM audit WHERE seq <= ?", (last["seq"],))
+        db.execute("DELETE FROM refresh_requests WHERE requested_at < ?", (now - CLOSED_ITEMS_KEPT_S,))
+        db.execute("DELETE FROM pair_codes WHERE expires_at < ? AND roster_key IS NULL AND NOT EXISTS (SELECT 1 "
+                   "FROM devices WHERE devices.device_id = pair_codes.device_id AND devices.state = 'pending')", (now,))
+        _prune_audit(db, now)
         db.execute("DELETE FROM seen_nonces WHERE seen_at < ?", (now - NONCES_KEPT_S,))
     return deleted
+
+
+def _prune_audit(db: sqlite3.Connection, now: float) -> None:
+    """In the caller's transaction, the audit's part of `prune`. Only a run that follows the base goes, so the chain
+    still links from its base to the head where a clock ran behind and a record younger than a year precedes an older
+    one; the records kept below the base, all older than a year when the run that held them went, are no part of it.
+    A record kept below the base goes once no active device needs it, at the next prune."""
+    value = meta_get(db, "audit_base_seq")
+    base = 0 if value is None else int(value)
+    (young,) = db.execute("SELECT MIN(seq) FROM audit WHERE seq > ? AND at >= ?",
+                          (base, ts(now - AUDIT_KEPT_S))).fetchone()
+    last = db.execute("SELECT seq, hash FROM audit WHERE seq > :base AND (:young IS NULL OR seq < :young) "
+                      "ORDER BY seq DESC LIMIT 1", {"base": base, "young": young}).fetchone()
+    if last is not None:
+        meta_set(db, "audit_base_seq", str(last["seq"]))
+        meta_set(db, "audit_base_hash", last["hash"])
+        base = last["seq"]
+    db.execute(f"DELETE FROM audit WHERE seq <= ? AND seq NOT IN ({_KEPT_AUDIT})", (base,))
 
 
 def _json(doc: dict) -> str:

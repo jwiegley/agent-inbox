@@ -593,3 +593,119 @@ def test_prune_drops_the_not_a_question_reports_thirty_days_old(store):
         store.execute("INSERT INTO noise VALUES (?, NULL, 'local/x', ?, ?)", (item_id, DEVICE, at))
     prune(store, T0 + 31 * DAY)
     assert [row[0] for row in store.execute("SELECT item_id FROM noise")] == ["page:" + "b" * 32]
+
+
+# Task 36, its review: the rest of what the coordinator's ruling on Task 5 names (answers, refresh requests and expired
+# pairing codes), and the audit records that prune keeps whatever their age (the ruling on Task 10).
+
+from agent_inbox.audit import append_audit, approvals, audit_body, audit_summaries, verify_chain
+
+PHONE, PAD, GONE = "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"
+
+
+def answer_row(db, answer_id, target, created_at, op="answer"):
+    db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
+               "payload, signature, created_at) VALUES (?, ?, ?, ?, ?, NULL, 'applied', '{}', ?, NULL, ?)",
+               (DEVICE, answer_id, op, target, "0" * 64, json.dumps({"condition": "John's words"}), created_at))
+
+
+def device_row(db, device_id, state, build=None):
+    db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
+               "comparison_code, created_at, paired_at, approved_by, build) "
+               "VALUES (?, 'iPhone', 'ios', 'secure-enclave', ?, '[]', ?, ?, NULL, ?, NULL, NULL, ?)",
+               (device_id, state, (device_id + ".sig").encode(), (device_id + ".roster").encode(), T0,
+                None if build is None else json.dumps({"commit": build, "profile_expires_at": None})))
+
+
+def test_prune_drops_answers_thirty_days_old_unless_the_item_or_the_chat_they_went_to_is_open(store):
+    put_item(store, poll(1), T0, KEY)                                                   # in the stream
+    put_item(store, poll(2, state="sending", stream=None), T0, KEY)                     # in flight
+    put_item(store, poll(3, state="answered", stream=None), T0 + 29 * DAY, KEY)         # closed, kept 30 days more
+    put_item(store, {**blank_item(CHAT, "chat", "discussion"), "since": "2026-11-07T22:08:10.000Z",
+                     "stream": "rest"}, T0, KEY)                                        # a chat still open
+    for answer_id, target, at, op in (
+            ("open", poll(1)["id"], T0, "answer"), ("in-flight", poll(2)["id"], T0, "answer"),
+            ("closed", poll(3)["id"], T0, "answer"), ("closed-young", poll(3)["id"], T0 + 2 * DAY, "answer"),
+            ("gone", poll(4)["id"], T0, "answer"), ("chat", CHAT, T0, "message"),
+            ("chat-gone", "chat:9a8b7c6d-1793914207", T0, "message")):
+        answer_row(store, answer_id, target, at, op)
+    prune(store, T0 + 31 * DAY)
+    assert [row[0] for row in store.execute("SELECT answer_id FROM answers ORDER BY answer_id")] == [
+        "chat", "closed-young", "in-flight", "open"]
+
+
+def test_prune_drops_the_refresh_requests_thirty_days_old(store):
+    for request_id, at, state in (("r1", T0, "done"), ("r2", T0, "pending"), ("r3", T0 + 2 * DAY, "done")):
+        store.execute("INSERT INTO refresh_requests VALUES (?, ?, ?, ?)", (request_id, DEVICE, at, state))
+    prune(store, T0 + 31 * DAY)
+    assert [row[0] for row in store.execute("SELECT request_id FROM refresh_requests")] == ["r3"]
+
+
+def test_prune_drops_expired_pair_codes_unless_their_device_is_pending_or_their_rekey_waits(store):
+    device_row(store, PHONE, "active")
+    device_row(store, PAD, "pending")
+    for code, expires_at, rekey, used_at, device_id, roster_key in (
+            ("unused", T0 + 1, None, None, None, None),
+            ("last-second", T0, None, None, None, None),                  # valid through its last second
+            ("expired", T0 - 1, None, None, None, None),
+            ("paired", T0 - 1, None, T0 - 100, PHONE, None),
+            ("pending", T0 - 1, None, T0 - 100, PAD, None),                # agent-inbox pair may still look for it
+            ("pending-gone", T0 - 1, None, T0 - 100, GONE, None),          # its device dropped
+            ("rekey-unused", T0 - 1, PHONE, None, None, None),
+            ("rekey-waiting", T0 - 1, PHONE, T0 - 100, PHONE, b"key")):  # expire_pending drops it
+        store.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey, used_at, device_id, comparison_code, "
+                      "roster_key) VALUES (?, ?, ?, ?, ?, NULL, ?)", (code, expires_at, rekey, used_at, device_id,
+                                                                       roster_key))
+    prune(store, T0)
+    assert [row[0] for row in store.execute("SELECT code_sha256 FROM pair_codes ORDER BY code_sha256")] == [
+        "last-second", "pending", "rekey-waiting", "unused"]
+
+
+def test_prune_keeps_each_active_devices_newest_pair_confirm_and_newest_approval_of_the_build_it_runs(store):
+    device_row(store, PHONE, "active", "1" * 40)
+    device_row(store, PAD, "active", "dev")
+    device_row(store, GONE, "revoked", "2" * 40)
+    old = T0 - 400 * DAY
+
+    def record(op, **fields):
+        return append_audit(store, audit_body(op, old, **fields), old)
+    record("pair-confirm", device_id=PHONE, by="terminal", state="active")                          # 1
+    record("pair-confirm", device_id=PHONE, by="terminal", state="active", roster_key_sha256="0" * 64)  # 2, its rekey
+    record("pair-confirm", device_id=PAD, by="terminal", state="active")                            # 3
+    record("pair-confirm", device_id=GONE, by="terminal", state="active")                           # 4, revoked
+    record("build-approve", commit="1" * 40, by="terminal", verdict="accepted")                     # 5, older
+    record("build-approve", commit="1" * 40, by="terminal", verdict="accepted")                     # 6, newest
+    record("build-approve", commit="1" * 40, by="terminal", verdict="refused")                      # 7, no approval
+    record("build-approve", commit="2" * 40, by="terminal", verdict="accepted")                     # 8, run by none
+    _, base = record("answer", device_id=PHONE, answer_id=JOHN, verdict="accepted")                 # 9
+    _, head = append_audit(store, audit_body("answer", T0, device_id=PHONE, answer_id=JOHN), T0)    # 10, young
+    prune(store, T0)
+    assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 3, 6, 10]
+    assert (meta_get(store, "audit_base_seq"), meta_get(store, "audit_base_hash")) == ("9", base)
+    assert verify_chain(store) == (True, None, 4)
+    served = audit_summaries(store, after=0)  # a device verifies from the base and is never served one kept below it
+    assert ([r["seq"] for r in served["records"]], served["base"], served["head"]) == ([10], {"seq": 9, "hash": base},
+                                                                                       10)
+    assert [body["seq"] for body in approvals(store, "build-approve")] == [6]
+    assert append_audit(store, {"op": "pair"}, T0)[0] == 11 and verify_chain(store) == (True, None, 5)
+    prune(store, T0)  # the chain's run of old records is gone already: nothing changes
+    assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 3, 6, 10, 11]
+    assert meta_get(store, "audit_base_seq") == "9"
+    store.execute("UPDATE devices SET build = ? WHERE device_id = ?",
+                  (json.dumps({"commit": "3" * 40, "profile_expires_at": None}), PHONE))
+    store.execute("UPDATE devices SET state = 'revoked' WHERE device_id = ?", (PAD,))
+    prune(store, T0)  # once no active device needs them, the next prune lets them go
+    assert [row[0] for row in store.execute("SELECT seq FROM audit ORDER BY seq")] == [2, 10, 11]
+    assert verify_chain(store) == (True, None, 3) and approvals(store, "build-approve") == []
+    assert append_audit(store, {"op": "pair"}, T0 + 1)[0] == 12 and verify_chain(store) == (True, None, 4)
+
+
+def test_a_record_of_a_kept_kind_or_a_build_that_is_no_json_fails_no_prune(store):
+    device_row(store, PHONE, "active", "1" * 40)
+    device_row(store, PAD, "active")
+    store.execute("UPDATE devices SET build = 'not json' WHERE device_id = ?", (PAD,))
+    store.execute("INSERT INTO audit (seq, at, op, device_id, body, body_sha256, hash) "
+                  "VALUES (1, ?, 'build-approve', NULL, 'not json', ?, ?)", (ts(T0 - 400 * DAY), "0" * 64, "1" * 64))
+    put_item(store, {**poll(1), "state": "answered", "stream": None}, T0 - 40 * DAY, KEY)
+    assert prune(store, T0) == 1
+    assert store.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 0 and meta_get(store, "audit_base_seq") == "1"

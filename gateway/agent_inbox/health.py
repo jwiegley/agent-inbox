@@ -10,7 +10,9 @@ agrees and a restart keeps them. Most checks watch a condition: its notice is ra
 ask kept up to date while it lasts, and it is cleared, `Running again`, once the condition has gone (§8.3); the next
 time it arises is the next episode. Two watch events, `not-applied` and `answer-unsigned`: each event is an episode
 of its own, which ends as it begins, so that a second event never rewrites the first one's notice (`Notices.once`).
-Every health notice is time-sensitive but `router-changed` (§8.1, `shape_pipe`).
+The reconciliation's `reconcile` watches a day's missing pages, which can clear only while the day is reconciled: once
+the day has ended with pages still missing, its notice stays, as an event's does, until John reads it
+(`Notices.settle`). Every health notice is time-sensitive but `router-changed` (§8.1, `shape_pipe`).
 
 `Health` runs the checks over each tick's snapshot (`evaluate`), raises the events that others report through the
 context (`raise_notice`, `breaker_tripped`), and serves C10.1's snapshot (`snapshot`), every key of it present and
@@ -22,9 +24,10 @@ freshness line shows it.
 The reconciliation (§12.10) compares the receipts of the pages that Discord confirmed on a local day with the items
 the gateway holds, after each new `state.json` and once more at local midnight for the day that ended; each day's
 result is kept in `meta`, where the report reads it, and a day with pages that reached Discord but not the app raises
-the `reconcile` notice. The scanner never prunes its receipts, so each day counts only the receipts sent that day, and
-only those sent since the gateway first checked its health: the first start imports only what is still open (§12.11),
-and a page that Discord took before it was never the app's to hold.
+the `reconcile` notice, which a day that ends with pages still missing leaves in the stream until John reads it. The
+scanner never prunes its receipts, so each day counts only the receipts sent that day, and only those sent since the
+gateway first checked its health: the first start imports only what is still open (§12.11), and a page that Discord
+took before it was never the app's to hold.
 
 Nothing here serves a session's words but through `shape_pipe`, which sanitizes each ask, and the measurements report
 counts and times, never an item's text or a session's title (C1.6)."""
@@ -55,7 +58,7 @@ from agent_inbox.routercopy import NO_COPY, GitFailed, resolve_commit
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import Snapshot
-from agent_inbox.store import AUDIT_KEPT_S, DAY, get_item, meta_get, meta_set, put_item, txn
+from agent_inbox.store import DAY, get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import NOTICE_ASKS, VIA_WORDS, line
 
 if TYPE_CHECKING:  # the context names this module's Health, so it is imported only for the annotations
@@ -94,9 +97,10 @@ def _item_id(check: str, episode: int) -> str:
 
 class Notices:
     """The gateway's notices, each check's episodes kept in the store's `checks` table: `open` raises a condition's
-    notice, or keeps the one raised up to date; `clear` ends it; `once` raises an event's. Each write announces itself
-    on the bus, so that the event streams send it at once, whoever raised it (a request's breaker trip, a refresh
-    result). A call that changes nothing writes nothing and takes no write lock: the checks run every 5 s."""
+    notice, or keeps the one raised up to date; `clear` ends it; `once` raises an event's; `settle` ends a condition's
+    episode that can no longer clear, its notice left as an event's. Each write announces itself on the bus, so that
+    the event streams send it at once, whoever raised it (a request's breaker trip, a refresh result). A call that
+    changes nothing writes nothing and takes no write lock: the checks run every 5 s."""
 
     def __init__(self, ctx: Context) -> None:
         self.ctx = ctx
@@ -135,6 +139,25 @@ class Notices:
         self.ctx.bus.notify()
         return written
 
+    def settle(self, check: str, now: float, **args: object) -> dict:
+        """The notice of `check`'s open episode, as stored, for a condition that can no longer clear: its ask brought
+        up to date from `args`, its `since` and its state kept, and its episode ended at `now`, so that it stays in the
+        stream until John reads it, as an event's does (`once`), one he marked read staying read, and the next time
+        the condition arises is a new episode. With no episode open, or its item gone, it is `once`. Refused as `open`
+        refuses."""
+        ask = _ask(check, self.ctx.cfg.tz, **args)
+        row = self._row(check)
+        shown = self._shown(check, row)
+        if shown is None:
+            return self.once(check, now, **args)
+        fresh = shape_pipe(check, row["episode"], ask, now, self.ctx.cfg.name, shown["notice_action"])
+        with txn(self.ctx.db):
+            written = shown if fresh["ask"] == shown["ask"] else put_item(self.ctx.db, {**shown, "ask": fresh["ask"]},
+                                                                           now, self.ctx.tag_key)
+            self.ctx.db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
+        self.ctx.bus.notify()
+        return written
+
     def clear(self, check: str, now: float) -> None:
         """End `check`'s open episode at `now`: its notice, while it is still in the stream, closed `cleared` with
         C1.5's `Running again {time}` (`lifecycle.close`, variant 1), and its episode marked ended either way, so that
@@ -154,6 +177,11 @@ class Notices:
     def open_checks(self) -> set[str]:
         """The checks whose episode is open."""
         return {row["name"] for row in self.ctx.db.execute("SELECT name FROM checks WHERE open = 1")}
+
+    def opened_at(self, check: str) -> float | None:
+        """When `check`'s open episode was raised, in Unix seconds; None while none is open."""
+        row = self.ctx.db.execute("SELECT opened_at FROM checks WHERE name = ? AND open = 1", (check,)).fetchone()
+        return None if row is None else row["opened_at"]
 
     def _row(self, check: str) -> sqlite3.Row | None:
         return self.ctx.db.execute("SELECT episode, open FROM checks WHERE name = ?", (check,)).fetchone()
@@ -338,8 +366,9 @@ def _executors(db: sqlite3.Connection) -> dict:
 
 def _builds(db: sqlite3.Connection, env: str) -> list[dict]:
     """C10.1's `builds`: each active device's build as it last reported it (C6.5), and whether its commit is one that a
-    `build-approve` record approved, or, on the development gateway, a development build (`dev`). No refresh result is
-    read yet (C9.3; Task 37 reads them), so `last_refresh` is null."""
+    `build-approve` record approved, however long ago, since the prune keeps the newest approval of each build an
+    active device runs (`store.KEPT_AUDIT_OPS`), or, on the development gateway, a development build (`dev`). No
+    refresh result is read yet (C9.3; Task 37 reads them), so `last_refresh` is null."""
     approved = {body.get("commit") for body in approvals(db, "build-approve")}
     builds = []
     for device in roster(db):
@@ -494,14 +523,17 @@ class Health:
 
     def _reconcile(self, snap: Snapshot, now: float) -> None:
         """The reconciliation of the local day, after each new `state.json`, and at the first check of a new day, once
-        more for the day that ended; `reconcile` while today's has pages missing from the app, with their number.
-        Nothing is reconciled before `state.json` has been read once."""
+        more for the day that ended, as for the day of a `reconcile` episode still open from before a restart that
+        missed its midnight; `reconcile` while today's has pages missing from the app, with their number. A day's
+        notice outlives its day while its pages are still missing (`_day_ended`). Nothing is reconciled before
+        `state.json` has been read once."""
         if snap.state is None:
             return
         tz = self.ctx.cfg.tz
         today = _local_day(now, tz)
-        if self._day is not None and self._day != today:
-            _reconciled(self.ctx.db, snap.state, self._day, tz)
+        raised = self.notices.opened_at("reconcile")
+        for day in sorted({self._day, None if raised is None else _local_day(raised, tz)} - {None, today}):
+            self._day_ended(_reconciled(self.ctx.db, snap.state, day, tz), now)
         if snap.state_changed or self._day != today or self._reconciliation is None:
             self._reconciliation = _reconciled(self.ctx.db, snap.state, today, tz)
             self._day = today
@@ -509,6 +541,21 @@ class Health:
                 self.notices.open("reconcile", now, n=self._reconciliation["missing"])
             else:
                 self.notices.clear("reconcile", now)
+
+    def _day_ended(self, final: dict, now: float) -> None:
+        """The `reconcile` notice of a day that has ended, `final` its last reconciliation: the day is reconciled no
+        more, so its count is final and its condition can no longer clear (§8.3, §12.10). The episode raised that day
+        is kept, with the final number, until John reads it (`Notices.settle`) while pages are still missing, and
+        cleared once none is; a day with pages missing and no episode of its own, its receipts first read after its
+        midnight, raises a notice that ends as it begins (`Notices.once`)."""
+        raised = self.notices.opened_at("reconcile")
+        own = raised is not None and _local_day(raised, self.ctx.cfg.tz).isoformat() == final["date"]
+        if own and final["missing"] > 0:
+            self.notices.settle("reconcile", now, n=final["missing"])
+        elif own:
+            self.notices.clear("reconcile", now)
+        elif final["missing"] > 0:
+            self.notices.once("reconcile", now, n=final["missing"])
 
     def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
         """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer
@@ -543,12 +590,12 @@ class Health:
 
     def _unseen_devices(self, snap: Snapshot, now: float) -> None:
         """`roster-unseen` while an active device has no `pair-confirm` record, the terminal's confirmation that every
-        pairing passes (C6.3), naming each such device, in the roster's order. A device enrolled more than a year ago
-        is passed over, since the audit keeps a year and its record may have gone; one whose record was found once is
-        not looked for again."""
+        pairing passes (C6.3), naming each such device, in the roster's order, however long ago it was enrolled: the
+        prune keeps each active device's newest `pair-confirm` whatever its age (`store.KEPT_AUDIT_OPS`). One whose
+        record was found once is not looked for again."""
         unseen = []
-        for row in self.ctx.db.execute("SELECT device_id, name FROM devices WHERE state = 'active' AND created_at >= ? "
-                                       "ORDER BY rowid", (now - AUDIT_KEPT_S,)).fetchall():
+        for row in self.ctx.db.execute("SELECT device_id, name FROM devices WHERE state = 'active' "
+                                       "ORDER BY rowid").fetchall():
             if row["device_id"] in self._confirmed:
                 continue
             if self.ctx.db.execute("SELECT 1 FROM audit WHERE op = 'pair-confirm' AND device_id = ? LIMIT 1",

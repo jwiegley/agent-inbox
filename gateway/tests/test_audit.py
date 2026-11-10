@@ -354,3 +354,38 @@ def test_cli_audit_verify_leaves_no_store_open(tmp_path, monkeypatch, capsys):
     for store in verified:  # closed, whichever way the check went
         with pytest.raises(sqlite3.ProgrammingError):
             store.execute("SELECT 1")
+
+
+# Task 36, its review: the records that prune keeps whatever their age (the coordinator's ruling on Task 10) stay below
+# the base, out of the links, and the verify checks each whole.
+
+def kept_below_the_base(db):
+    """An active device's pairing confirmed and an answer of its, both over a year old, and a young pairing, then a
+    prune: the answer's record goes and is the base, the confirmation stays below it, and the young record links from
+    the base."""
+    db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
+               "created_at) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', X'01', X'02', ?)",
+               (DEVICE, T0))
+    old = T0 - 400 * DAY
+    append_audit(db, audit_body("pair-confirm", old, device_id=DEVICE, by="terminal", state="active"), old)
+    append_audit(db, audit_body("answer", old, device_id=DEVICE, answer_id=ANSWER, verdict="accepted"), old)
+    append_audit(db, {"op": "pair"}, T0)
+    prune(db, T0)
+
+
+def test_a_record_kept_below_the_base_is_checked_whole_but_unlinked(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    kept_below_the_base(db)
+    assert [r[0] for r in db.execute("SELECT seq FROM audit ORDER BY seq")] == [1, 3]
+    assert meta_get(db, "audit_base_seq") == "2" and verify_chain(db) == (True, None, 2)
+    db.execute("UPDATE audit SET body = replace(body, 'terminal', 'device') WHERE seq = 1")
+    assert verify_chain(db) == (False, 1, 2)
+
+
+def test_a_record_below_the_base_of_a_kind_prune_never_keeps_is_a_break(tmp_path):
+    db = open_store(tmp_path / "inbox.sqlite3")
+    three_records(db)
+    (second,) = db.execute("SELECT hash FROM audit WHERE seq = 2").fetchone()
+    meta_set(db, "audit_base_seq", "2"); meta_set(db, "audit_base_hash", second)  # the base raised by hand
+    assert verify_chain(db) == (False, 2, 3)  # the pairing's confirmation is of a kind kept, whole; the answer is not
+    assert [r["seq"] for r in audit_summaries(db, after=0)["records"]] == [3]
