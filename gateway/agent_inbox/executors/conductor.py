@@ -13,15 +13,17 @@ routes' one check: the kill switch and the breaker, a copy approved with its fil
 `router_drift`, or `not_sent` for the kill switch and the breaker); and the session's identity is taken, the approved
 copy's own `direct_threads.identity_for` (C8.3) through the launcher's `identity`, and then a `snapshot` baseline of its
 transcript with that identity (§7.5), both kept in the send's row just before agent-deck is called, while the row is
-still `sending`. An identity made of the catalog's fields would fail the copy's `Live.validate`, and no reply would
-join; a send whose identity or baseline cannot be had is not made (`session_changed`), since no reply to it could be
-matched. The chat then takes a `fresh-context` divider when the session's `claude_session_id`, as the identity names
-it, is not the one that the last send to the session took its identity in (§7.7, UX-9): agent-deck's listing as the
-copy reads it at the send, which the gateway's catalog follows up to 10 s behind, so that no restart between two sends
-goes unseen. The divider stands just before John's message that the send carries, with his message's time to the
-millisecond before it, since the send that met the new conversation is that message's (the coordinator's ruling on
-Task 34); a send that carries none draws it at the send. The text goes on stdin, and no log holds it or agent-deck's
-echo of it (`message`).
+still `sending` and the write that the send carries is still wanted, as its caller reads it in that transaction (the
+steward executor's answer still `sending`, not settled by the engine or withdrawal while the send waited for the lock:
+else `not_sent`, nothing typed; the review of Task 35c). An identity made of the catalog's fields would fail the copy's
+`Live.validate`, and no reply would join; a send whose identity or baseline cannot be had is not made
+(`session_changed`), since no reply to it could be matched. The chat then takes a `fresh-context` divider when the
+session's `claude_session_id`, as the identity names it, is not the one that the last send to the session took its
+identity in (§7.7, UX-9): agent-deck's listing as the copy reads it at the send, which the gateway's catalog follows up
+to 10 s behind, so that no restart between two sends goes unseen. The divider stands just before John's message that the
+send carries, with his message's time to the millisecond before it, since the send that met the new conversation is that
+message's (the coordinator's ruling on Task 34); a send that carries none draws it at the send. The text goes on stdin,
+and no log holds it or agent-deck's echo of it (`message`).
 
 What agent-deck answers decides the send. It is `sent` only when it says `success: true` and `tagged: false`, since a
 tagged line counts as a peer's (SEC-5); a tagged one (logged `send.tagged`), a timeout, a stdout out of that form and an
@@ -40,7 +42,9 @@ device as the row keeps them: with its baseline kept, `uncertain`, since the tex
 called, and John's message `Not sent`. The engine's tick settles each such row whose send this process no longer awaits
 (`match_replies`), and one whose call of agent-deck has run past its timeout and a grace for the kill and the reap, an
 age measured on the monotonic clock, so that a step of the wall clock cuts off no send still in flight; the gateway's
-startup settles every one, since a new process awaits none.
+startup settles every one, since a new process awaits none. Until then, while agent-deck is called for a send, what it
+types is not yet known, and the steward executor's settle of a cut-off answer leaves the answer that the send carries
+to it (`in_call`; the review of Task 35c).
 
 `match_replies` reads, at each engine tick, each `sent` row's transcript from its baseline for the turn that answers its
 prompt (`poll`, as the discussion worker reads one, §7.5), at most two polls at a time, each up to the launcher's 30 s,
@@ -79,6 +83,7 @@ import asyncio
 import copy
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -141,7 +146,7 @@ def send_argv(cfg: Config, session: Session) -> list[str]:
 
 async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None,
                message_id: str | None = None, device_id: str | None = None, hold_id: str | None = None,
-               send_id: str | None = None) -> dict:
+               send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
     """Send `text`, as it is to be typed, to `session` once, for the hold `hold_id` of `device_id`'s write `op` (C2.3),
     its reply to come in the chat `chat_id`, and return `{"state", "code", "send_id"}`: `sent`; `uncertain`; or
     `refused`, its code C11.2's `session_changed`, `router_drift` or `not_sent`; and for a send that `settle_cut_off`
@@ -151,9 +156,12 @@ async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: s
     settled from that row. `session` names the session as the caller knows it; what is read again, and sent to, is the
     catalog's row of it now (see the module's docstring). `item_id` is the item that the send concerns, a steward
     question's, and `message_id` John's message that it carries; both go into the send's row and its record, as the
-    hold and the device do."""
+    hold and the device do. `wanted`, when given, says whether the write that the send carries is still to be made,
+    read in the transaction that keeps the send's baseline, just before agent-deck is called (`_baselined`): a send
+    whose write is no longer wanted, the steward executor's answer settled while the send waited for the session's
+    lock, is `refused`, `not_sent`, with nothing typed (the review of Task 35c)."""
     return await _send(ctx, session.id, text, chat_id=chat_id, op=op, item_id=item_id, message_id=message_id,
-                       device_id=device_id, hold_id=hold_id, send_id=send_id)
+                       device_id=device_id, hold_id=hold_id, send_id=send_id, wanted=wanted)
 
 
 @dataclass(frozen=True)
@@ -188,27 +196,30 @@ _POLL_FAILED: dict[str, float] = {}
 
 
 async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: str, item_id: str | None,
-                message_id: str | None, device_id: str | None, hold_id: str | None, send_id: str | None = None) -> dict:
+                message_id: str | None, device_id: str | None, hold_id: str | None, send_id: str | None = None,
+                wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
     """`send` for the session `session_id`: its row of `conductor_sends`, `sending` with no baseline yet, written
     before anything is awaited, so that the send is settled from it wherever it is cut off (`settle_cut_off`); then
-    the send itself, under the session's lock (`_locked`). The row's id is `send_id`, else a new one."""
+    the send itself, under the session's lock (`_locked`), made only while its write is `wanted`. The row's id is
+    `send_id`, else a new one."""
     attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id)
     send_id = send_id or new_uuid()
     with txn(ctx.db):
         _insert(ctx.db, send_id, attempt, text)
     flight = _FLIGHTS[send_id] = _Flight(attempt)
     try:
-        settled = await _locked(ctx, send_id, attempt, text, flight)
+        settled = await _locked(ctx, send_id, attempt, text, flight, wanted)
     finally:  # a send that ends otherwise than by its settle leaves its row to `settle_cut_off`
         flight.awaited = False
     _FLIGHTS.pop(send_id, None)
     return settled
 
 
-async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight: _Flight) -> dict:
+async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight: _Flight,
+                  wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
     """The send whose row is `send_id`, under its session's lock, and its outcome (`_settle`): the checks, each a
     refusal with nothing typed, then the identity and the baseline, kept in the row with the fresh-context divider
-    (`_baselined`), and last agent-deck's call, made once."""
+    while the write is still `wanted` (`_baselined`), and last agent-deck's call, made once."""
     async with ctx.locks.lock(attempt.session_id):
         now = ctx.clock.now()
         current = None if ctx.catalog is None else ctx.catalog.session(attempt.session_id)
@@ -225,8 +236,9 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
         if taken is None or taken.get("outcome") == "held" or not isinstance(taken.get("state"), dict):
             log_event("conductor.no_baseline", session=attempt.session_id, op=attempt.op)
             return _settle(ctx, send_id, attempt, "refused", "session_changed", ctx.clock.now())
-        if not _baselined(ctx, send_id, attempt, {"identity": identity, "state": taken["state"]}):
-            # settled meanwhile, never to be made: `_settle` returns what that settle gave the row
+        if not _baselined(ctx, send_id, attempt, {"identity": identity, "state": taken["state"]}, wanted):
+            # never to be made: refused `not_sent`, its write no longer wanted, or, settled meanwhile, what that settle
+            # gave the row, which `_settle` returns
             return _settle(ctx, send_id, attempt, "refused", "not_sent", ctx.clock.now())
         flight.called_at = ctx.clock.monotonic()
         result = await ctx.run(send_argv(ctx.cfg, current), stdin=text, timeout=SEND_TIMEOUT_S,
@@ -235,14 +247,20 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
         return _settle(ctx, send_id, attempt, state, code, ctx.clock.now())
 
 
-def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict) -> bool:
+def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
+               wanted: Callable[[sqlite3.Connection], bool] | None = None) -> bool:
     """In one transaction, before agent-deck is called, and only while the send's row is still `sending`, so that a
-    send settled meanwhile is never made: the chat's fresh-context divider (`_fresh_context`), and the row's baseline,
-    the identity and the snapshot's state, which a cut-off row's settle reads as the send having gone so far that it
-    may have been typed. Whether the row was still `sending`."""
+    send settled meanwhile is never made, and while its write is still `wanted`, read in this transaction, so that
+    nothing is typed for a write settled while the send waited for the session's lock (the review of Task 35c): the
+    chat's fresh-context divider (`_fresh_context`), and the row's baseline, the identity and the snapshot's state,
+    which a cut-off row's settle reads as the send having gone so far that it may have been typed. Whether the send is
+    still to be made."""
     with txn(ctx.db):
         if ctx.db.execute("SELECT 1 FROM conductor_sends WHERE send_id = ? AND state = 'sending'",
                           (send_id,)).fetchone() is None:
+            return False
+        if wanted is not None and not wanted(ctx.db):
+            log_event("conductor.not_wanted", send=send_id, op=attempt.op)
             return False
         _fresh_context(ctx, attempt, baseline["identity"].get("thread"), ctx.clock.now())
         ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ?",
@@ -568,9 +586,7 @@ def settle_cut_off(ctx: Context, now: float) -> int:
     settled = 0
     for row in ctx.db.execute("SELECT * FROM conductor_sends WHERE state = 'sending' ORDER BY rowid").fetchall():
         flight = _FLIGHTS.get(row["send_id"])
-        if flight is not None and flight.awaited and (
-                flight.called_at is None
-                or ctx.clock.monotonic() - flight.called_at <= SEND_TIMEOUT_S + CUT_OFF_GRACE_S):
+        if _in_flight(ctx, flight):
             continue
         try:
             settled += _cut_off(ctx, row, None if flight is None else flight.attempt, now)
@@ -579,6 +595,23 @@ def settle_cut_off(ctx: Context, now: float) -> int:
             continue
         _FLIGHTS.pop(row["send_id"], None)
     return settled
+
+
+def _in_flight(ctx: Context, flight: _Flight | None) -> bool:
+    """Whether this process still awaits the send of `flight` within its bound: before agent-deck is called for it,
+    or no more than SEND_TIMEOUT_S and CUT_OFF_GRACE_S after, on the context's monotonic clock. Past that bound
+    `settle_cut_off` settles its row."""
+    return flight is not None and flight.awaited and (
+        flight.called_at is None or ctx.clock.monotonic() - flight.called_at <= SEND_TIMEOUT_S + CUT_OFF_GRACE_S)
+
+
+def in_call(ctx: Context, send_id: str) -> bool:
+    """Whether agent-deck is called for the send `send_id` in this process now, its outcome still awaited within its
+    bound (`_in_flight`): what it types is not yet known, so that nothing else settles the write that the send carries
+    meanwhile, which the steward executor's settle of a cut-off answer reads (the review of Task 35c). Before the call,
+    the send checks that its write is still wanted (`send`'s `wanted`)."""
+    flight = _FLIGHTS.get(send_id)
+    return _in_flight(ctx, flight) and flight.called_at is not None
 
 
 def _cut_off(ctx: Context, row: sqlite3.Row, attempt: _Send | None, now: float) -> int:

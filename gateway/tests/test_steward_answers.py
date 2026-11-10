@@ -842,6 +842,112 @@ def test_an_executor_held_past_its_bound_is_settled_from_its_row_and_then_types_
         "refused", not_sent, not_sent, ("refused", not_sent))
     assert (sends(ctx.calls), send_rows(ctx), heard) == ([], [], [(STQ, None)])  # nothing typed once it was settled
 
+# The review of Task 35c: an answer whose send waits for its steward session's lock, behind the sends before it, past
+# its send's id kept on its row (`_link`), is read again just before agent-deck is called, and typed by no one once the
+# engine or withdrawal has settled it meanwhile; and while agent-deck is called for it, it is its executor's still.
+
+from agent_inbox.executors.locks import SessionLocks
+
+DEFAULT_DURING = "D-4 20261107T224400Z nix-4 B hold | by: steward default | post: - | mail: -\n"  # 22:44Z
+
+class Queued(SessionLocks):
+    """The sessions' locks, `waiting` set once a send asks for a session's lock that another send holds."""
+
+    def __init__(self):
+        super().__init__()
+        self.waiting = asyncio.Event()
+
+    def lock(self, session_id):
+        held = super().lock(session_id)
+        if held.locked():
+            self.waiting.set()
+        return held
+
+def test_an_answer_that_the_engine_settles_while_its_send_waits_for_the_sessions_lock_is_typed_by_no_one(tmp_path):
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    engine, heard = engine_for(ctx)
+    raised = []
+    ctx.raise_notice = lambda check, **args: raised.append((check, args))
+    ctx.locks = Queued()
+    async def go():
+        async with ctx.locks.lock(SID):  # an earlier send to the steward's session holds its lock
+            sending = asyncio.create_task(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+            await ctx.locks.waiting.wait()
+            (row,) = send_rows(ctx)
+            assert (row["state"], answers_row(ctx)[2]["send_id"]) == ("sending", row["send_id"])  # past `_link`
+            ctx.clock.advance(steward.SENDING_BOUND_S + 1)  # its executor held past its bound
+            steward_file(ctx, "DECISIONS.md", append=DEFAULT_DURING)
+            settled = await ticked(ctx, engine, ctx.clock.now())
+        return row["send_id"], settled, await sending  # the lock freed
+    send_id, settled, got = run(go())
+    text = "Default applied 22:44Z: hold; your A was not applied"
+    assert (settled["state"], settled["stream"], settled["answer"]["receipt"]["text"], answers_row(ctx)[0]) == (
+        "not_applied", "blocking", text, "not_applied")
+    assert (got, raised, heard) == (settled["answer"]["receipt"], [], [(STQ, None)])  # the settle kept; no send made
+    assert sends(ctx.calls) == []  # nothing typed once the lock freed
+    assert [(r["send_id"], r["state"], r["baseline"]) for r in send_rows(ctx)] == [(send_id, "refused", None)]
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "not_sent")]
+    assert [(r["state"], r["code"], r["send_id"]) for r in records(ctx, "steward-answer")] == [
+        ("not_applied", "cut_off", send_id), ("refused", "not_sent", send_id)]  # the settle's, then the send's
+
+def test_an_answer_whose_q_id_is_asked_again_while_its_send_waits_for_the_sessions_lock_is_typed_by_no_one(tmp_path):
+    # Within its executor's bound: registration closes the old question and refuses its answer while the send waits,
+    # and `nix-4 A` would answer the new question.
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    engine, heard = engine_for(ctx)
+    ctx.locks = Queued()
+    async def go():
+        async with ctx.locks.lock(SID):
+            sending = asyncio.create_task(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+            await ctx.locks.waiting.wait()
+            asked_again_in_a_new_topic(ctx)
+            ctx.clock.advance(5)
+            changed = await ticked(ctx, engine, ctx.clock.now())
+        return changed, await sending
+    changed, got = run(go())
+    refused = {"state": "refused", "code": "item_changed", "text": "Not sent: item changed", "at": ts(SENT_AT + 5)}
+    assert (changed["state"], changed["answer"], answers_row(ctx)[:2], got) == (
+        "open", None, ("refused", refused), refused)  # the new question, in the old one's place
+    assert (sends(ctx.calls), [r["state"] for r in send_rows(ctx)]) == ([], ["refused"])
+
+def test_an_answer_that_agent_deck_is_called_for_past_its_executors_bound_is_left_to_its_executor(tmp_path):
+    # The send waited for the lock, so that agent-deck is called for it 100 s after its executor began, and is still
+    # called, within the conductor route's own bound, once the executor's has passed: the engine leaves the answer to
+    # it, whatever line its steward writes meanwhile, and settles it by that line once its send has returned.
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    engine, heard = engine_for(ctx)
+    ctx.locks = Queued()
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked_at(ctx, "send", started, release)
+    async def go():
+        lock = ctx.locks.lock(SID)
+        await lock.acquire()  # an earlier send to the steward's session holds its lock
+        sending = asyncio.create_task(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+        await ctx.locks.waiting.wait()
+        ctx.clock.advance(100)
+        lock.release()
+        await started.wait()  # agent-deck called for it, 100 s after its executor began
+        ctx.clock.advance(steward.SENDING_BOUND_S - 100 + 1)
+        assert ctx.clock.monotonic() - 100 <= conductor.SEND_TIMEOUT_S + conductor.CUT_OFF_GRACE_S  # the call's own
+        steward_file(ctx, "DECISIONS.md", append=DEFAULT_DURING)
+        held = await ticked(ctx, engine, ctx.clock.now())
+        held_row = answers_row(ctx)[0]
+        release.set()
+        got = await sending
+        ctx.clock.advance(5)
+        return (held, held_row), got, await ticked(ctx, engine, ctx.clock.now())
+    (held, held_row), got, settled = run(go())
+    assert (held["state"], held["answer"]["receipt"]["state"], held_row) == ("sending", "sending", "sending")
+    assert (got["state"], sends(ctx.calls), [r["state"] for r in send_rows(ctx)]) == ("sent", ["nix-4 A"], ["sent"])
+    assert (settled["state"], settled["answer"]["receipt"]["state"], answers_row(ctx)[0], heard) == (
+        "not_applied", "not_applied", "not_applied", [(STQ, None)])
+
 def cut_off_send(ctx, state, sent_at=None):
     """The send of the answer in flight, kept on its row (`_link`) and settled `state` by the conductor route, with no
     executor of this process left to write its outcome."""

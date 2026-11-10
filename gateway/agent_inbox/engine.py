@@ -550,14 +550,14 @@ class Engine(Withdrawal):
 
     def _settle_cut_off_answers(self, stewards: dict[str, StewardFiles], now: float) -> list[dict]:
         """Each steward question still `sending` whose answer no executor of this process holds any more, its executor
-        cut off by a restart, a crash or its task's cancellation, or held past its bound, settled by its steward's
-        lines in `stewards` and then from its send's row of `conductor_sends`, which `_match_replies` settled first
-        when the send was cut off too (`steward.settle_cut_off`, §4.7): its answer `applied` or `not_applied` by a
-        line, or `Not sent` or `uncertain` by the row, the item answered or back in its run, and the listeners told
-        that it left `sending`, as the settle tells them, and then the settle's notice raised; or its answer `sent`,
-        the item left `sending` for the settle of the sent answers, which follows in the same tick. The items that
-        left `sending` are returned. One question that cannot be settled is logged, and keeps no other from its
-        settle."""
+        cut off by a restart, a crash or its task's cancellation, or held past its bound with agent-deck not called for
+        its send (the review of Task 35c), settled by its steward's lines in `stewards` and then from its send's row of
+        `conductor_sends`, which `_match_replies` settled first when the send was cut off too (`steward.settle_cut_off`,
+        §4.7): its answer `applied` or `not_applied` by a line, or `Not sent` or `uncertain` by the row, the item
+        answered or back in its run, and the listeners told that it left `sending`, as the settle tells them, and then
+        the settle's notice raised; or its answer `sent`, the item left `sending` for the settle of the sent answers,
+        which follows in the same tick. The items that left `sending` are returned. One question that cannot be settled
+        is logged, and keeps no other from its settle."""
         written = []
         for item in open_items(self.ctx.db):
             if not item["id"].startswith("stq:") or item["state"] != "sending":

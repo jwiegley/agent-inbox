@@ -1513,6 +1513,45 @@ def test_a_send_whose_row_was_settled_while_it_waited_for_its_session_is_never_m
     assert len(records(ctx, "conductor-send")) == 1  # the second's settle was the other settle's, not its own
 
 
+def test_a_send_whose_write_is_no_longer_wanted_once_it_has_its_session_types_nothing(tmp_path, caplog):
+    # The review of Task 35c: the caller's `wanted` is read once the send has its session's lock, in the transaction
+    # that would keep its baseline, just before agent-deck is called, so that a write settled while the send waited
+    # behind another is typed by no one; and a send is `in_call` only while agent-deck is called for it, within its
+    # bound.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = setup(tmp_path)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked(ctx, started, release)
+    limit = conductor.SEND_TIMEOUT_S + conductor.CUT_OFF_GRACE_S
+    still, read = [True], []
+    def wanted(db):
+        read.append(db.in_transaction)
+        return still[0]
+    async def go():
+        first = asyncio.create_task(send(ctx, steward_session(ctx), "first", chat_id=STEWARD_CHAT, op="digest"))
+        await started.wait()
+        second = asyncio.create_task(send(ctx, steward_session(ctx), "nix-4 A", chat_id=STEWARD_CHAT, op="answer",
+                                          item_id=STQ, wanted=wanted))
+        await asyncio.sleep(0.05)
+        send_ids = [r["send_id"] for r in rows(ctx)]
+        assert (read, conductor.in_call(ctx, send_ids[0]), conductor.in_call(ctx, send_ids[1])) == ([], True, False)
+        ctx.clock.advance(limit)
+        assert conductor.in_call(ctx, send_ids[0])  # at its call's bound, still within it
+        ctx.clock.advance(1)
+        assert not conductor.in_call(ctx, send_ids[0])  # past it: `settle_cut_off`'s to settle
+        still[0] = False  # as the engine settles the answer while its send waits for the session's lock
+        release.set()
+        return send_ids, await asyncio.gather(first, second)
+    send_ids, (first, second) = run(go())
+    assert (first["state"], second["state"], second["code"]) == ("sent", "refused", "not_sent")
+    assert (read, [s[1] for s in sends(ctx)]) == ([True], ["first"])  # read once, in that transaction; nothing typed
+    assert [(r["state"], r["baseline"] is None) for r in rows(ctx)] == [("sent", False), ("refused", True)]
+    assert [(r["send_op"], r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [
+        ("digest", "sent", None), ("answer", "refused", "not_sent")]
+    assert not any(conductor.in_call(ctx, send_id) for send_id in send_ids)  # each settled
+    assert "conductor.not_wanted" in caplog.text
+
+
 def test_a_message_settled_elsewhere_while_its_send_was_in_flight_keeps_what_it_was_given(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, d = setup(tmp_path)

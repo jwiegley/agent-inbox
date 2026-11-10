@@ -61,21 +61,26 @@ once the settle is written, so that a write that fails raises nothing and the ne
 
 An answer whose executor is cut off (§4.7, UX-16), by a restart, a crash or its task's cancellation, while it reads the
 steward's files or while agent-deck types, would keep its item and its row of `answers` `sending` for good, since only
-the executor's own write ends them. So the executor, while it runs, holds the answer as this process's (`_SENDING`),
-for at most SENDING_BOUND_S on the monotonic clock (the coordinator's ruling on Task 35, in 35c), and just before the
-send it keeps the send's id on the answer's row (`_link`), under which the conductor route writes the send's row of
+the executor's own write ends them. So the executor, while it runs, holds the answer as this process's (`_SENDING`), for
+at most SENDING_BOUND_S on the monotonic clock (the coordinator's ruling on Task 35, in 35c), and just before the send
+it keeps the send's id on the answer's row (`_link`), under which the conductor route writes the send's row of
 `conductor_sends` before anything is awaited; an answer whose row the engine settled meanwhile, its executor held past
-that bound, is then typed by no one. At each tick, before the settle, the engine settles each answer whose item and row
-are still `sending` and that no executor of this process holds (`settle_cut_off`): first by its steward's DECISIONS.md,
-read as the settle reads it, a line of John's for the answer's letter `applied`, the item answered, and a default
-`not_applied`, the item back in its run, its notice raised when the send's row says the send was made before the
-default (the coordinator's ruling on Task 35, in 35c); and only then from its send's row, once the conductor route has
-settled the row itself (`executors.conductor.settle_cut_off`, earlier in the same tick): no id kept, or no row under
-it, since nothing was typed, or a send refused before typing, `Not sent`, the item `refused` in its run; a send cut off
-after its baseline, which may have been typed, `uncertain`, the item `uncertain` in its run, never sent again (§4.7);
-and a send made, its row `sent`, `replied` or `held` though the executor was gone before it wrote its receipt, `sent`,
-with when the send returned, for the settle that follows. Each is written as the executor writes its outcome, with the
-answer's `steward-answer` record, its code `cut_off`.
+that bound, or withdrawal refused, is then typed by no one: before the send's id is kept, `_link` keeps none, and after
+it, once the send has waited for the session's lock behind the sends before it, the conductor route reads the answer's
+row again in the transaction that keeps the send's baseline, just before agent-deck is called, and types nothing for an
+answer no longer `sending` (`_unsettled`; the review of Task 35c). While agent-deck is called for the send, within the
+conductor route's own bound, the answer is its executor's still, past SENDING_BOUND_S too
+(`executors.conductor.in_call`), since what it types is not yet known. At each tick, before the settle, the engine
+settles each answer whose item and row are still `sending` and that no executor of this process holds
+(`settle_cut_off`): first by its steward's DECISIONS.md, read as the settle reads it, a line of John's for the answer's
+letter `applied`, the item answered, and a default `not_applied`, the item back in its run, its notice raised when the
+send's row says the send was made before the default (the coordinator's ruling on Task 35, in 35c); and only then from
+its send's row, once the conductor route has settled the row itself (`executors.conductor.settle_cut_off`, earlier in
+the same tick): no id kept, or no row under it, since nothing was typed, or a send refused before typing, `Not sent`,
+the item `refused` in its run; a send cut off after its baseline, which may have been typed, `uncertain`, the item
+`uncertain` in its run, never sent again (§4.7); and a send made, its row `sent`, `replied` or `held` though the
+executor was gone before it wrote its receipt, `sent`, with when the send returned, for the settle that follows. Each is
+written as the executor writes its outcome, with the answer's `steward-answer` record, its code `cut_off`.
 
 A narrow cost stands, which the coordinator accepted (Task 26's review): in the minute in which a steward that had none
 first records its topic's `topic_since`, an answer in flight to a question asked in that minute is closed
@@ -89,7 +94,7 @@ from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
 # C11.1's line for a write paused on the conductor path, without its closing period, as the conductor route's own
 # messages print it, so that the two have one copy.
-from agent_inbox.executors.conductor import _PAUSED, CUT_OFF_GRACE_S, SEND_TIMEOUT_S, conductor_session, send
+from agent_inbox.executors.conductor import _PAUSED, CUT_OFF_GRACE_S, SEND_TIMEOUT_S, conductor_session, in_call, send
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
@@ -105,6 +110,8 @@ from agent_inbox.withdrawal import decision_outcome, question_evidence
 ZONE = "America/Los_Angeles"  # the global constraints' zone of composed times, for a settle given no context's zone
 # The longest that an executor at work holds its answer as this process's: agent-deck's own bound and the grace for its
 # kill, and a minute for the last look's read and the session's identity (the coordinator's ruling on Task 35, in 35c).
+# A send that waited for its session's lock may be called later than that, and while agent-deck is called for it the
+# conductor route's own bound holds the answer (`executors.conductor.in_call`; the review of Task 35c).
 SENDING_BOUND_S = SEND_TIMEOUT_S + CUT_OFF_GRACE_S + 60.0
 NO_STATUS_S = 600.0  # with no STATUS read and no deadline, a sent answer is uncertain this long after its send
 # The states of a send's row in which the send was made, its text typed and agent-deck's answer `sent`: `replied` once
@@ -130,10 +137,12 @@ async def send_steward_answer(ctx: Context, item: dict, answer: dict) -> dict:
     `device_id`, `choice`, `condition`, and where it has them its hold's `hold_id` and the request's `signature`), to
     the steward once its files allow it (`_last_look`), and return the receipt that the answer then has: `sent`, the
     item left `sending` for the settle; `uncertain`; or `refused`, `closed`, `item_changed`, `not_sent` or
-    `router_drift`. The receipt is written as the module's docstring says, and an answer that the engine settled
-    meanwhile keeps that settle, whose receipt is returned, nothing typed when the settle came before the send's id was
-    kept (`_link`). While it runs the answer is this process's (`_SENDING`), which the engine's settle of a cut-off
-    answer passes over for SENDING_BOUND_S. `item` may be one the store does not hold, which nothing then writes."""
+    `router_drift`. The receipt is written as the module's docstring says, and an answer that the engine or withdrawal
+    settled meanwhile keeps that settle, whose receipt is returned, nothing typed when the settle came before
+    agent-deck was called for it (`_link`, `_unsettled`). While it runs the answer is this process's (`_SENDING`), which
+    the engine's settle of a cut-off answer passes over for SENDING_BOUND_S, and while agent-deck is called for it
+    beyond that (`executors.conductor.in_call`). `item` may be one the store does not hold, which nothing then
+    writes."""
     sending = (answer["device_id"], answer["answer_id"])
     _SENDING[sending] = ctx.clock.monotonic()
     try:
@@ -160,9 +169,11 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
     if send_id is None:  # settled meanwhile, its executor held past its bound: nothing is typed
         log_event("steward.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
         return _kept(ctx.db, answer)
+    # the answer read again just before agent-deck is called, after the wait for the session's lock: one settled
+    # meanwhile is refused `not_sent`, nothing typed, and keeps that settle (`_write`)
     sent = await send(ctx, session, answer_text(q_id, answer["choice"], answer["condition"]),
                       chat_id=f"chat:{session.id}", op="answer", item_id=item["id"], device_id=answer["device_id"],
-                      hold_id=answer.get("hold_id"), send_id=send_id)
+                      hold_id=answer.get("hold_id"), send_id=send_id, wanted=lambda db: _unsettled(db, answer))
     now = ctx.clock.now()
     receipt, state = _send_receipt(sent["state"], sent["code"], now, ctx.cfg.tz)
     return _write(ctx, item["id"], answer, receipt, state, now, send_id=sent["send_id"])
@@ -172,18 +183,26 @@ def _link(db: sqlite3.Connection, answer: dict) -> str | None:
     """A new id for the send of `answer`, kept on the answer's row of `answers` (`send_id` in its payload) while the
     row is `sending`, in a transaction of its own, just before the conductor route writes the send's row under it with
     nothing awaited between: the row from which an answer whose executor is cut off is settled (`settle_cut_off`).
-    Kept with no row under it, the send was never begun. None, keeping nothing, for an answer whose row is no longer
-    `sending`, which the engine settled while its executor was held past SENDING_BOUND_S, or withdrawal refused:
+    Kept with no row under it, the send was never begun. None, keeping nothing, for an answer no longer to be sent
+    (`_unsettled`), which the engine settled while its executor was held past SENDING_BOUND_S, or withdrawal refused:
     nothing is typed then. An answer the store has no row of keeps its id nowhere, and is sent."""
     send_id = new_uuid()
     with txn(db):
-        row = db.execute("SELECT state FROM answers WHERE device_id = ? AND answer_id = ?",
-                         (answer["device_id"], answer["answer_id"])).fetchone()
-        if row is not None and row["state"] != "sending":
+        if not _unsettled(db, answer):
             return None
         db.execute("UPDATE answers SET payload = json_set(payload, '$.send_id', ?) WHERE device_id = ? AND "
                    "answer_id = ? AND state = 'sending'", (send_id, answer["device_id"], answer["answer_id"]))
     return send_id
+
+
+def _unsettled(db: sqlite3.Connection, answer: dict) -> bool:
+    """Whether `answer` is still to be sent, read in the caller's transaction: its row of `answers` still `sending`,
+    or the store has no row of it. `_link` reads it before the send's id is kept, and the conductor route again just
+    before agent-deck is called, after the wait for the session's lock (`send`'s `wanted`), so that an answer that the
+    engine or withdrawal settled meanwhile is typed by no one (the review of Task 35c)."""
+    row = db.execute("SELECT state FROM answers WHERE device_id = ? AND answer_id = ?",
+                     (answer["device_id"], answer["answer_id"])).fetchone()
+    return row is None or row["state"] == "sending"
 
 
 def _kept(db: sqlite3.Connection, answer: dict) -> dict | None:
@@ -195,7 +214,8 @@ def _kept(db: sqlite3.Connection, answer: dict) -> dict | None:
 
 def _at_work(ctx: Context, answer: dict) -> bool:
     """Whether an executor of this process still sends `answer` (`_SENDING`), begun no more than SENDING_BOUND_S ago on
-    the monotonic clock: one held longer is the engine's to settle, as a cut-off one is."""
+    the monotonic clock: one held longer is the engine's to settle, as a cut-off one is, unless agent-deck is called
+    for its send (`settle_cut_off`)."""
     begun = _SENDING.get((answer["device_id"], answer["answer_id"]))
     return begun is not None and ctx.clock.monotonic() - begun <= SENDING_BOUND_S
 
@@ -305,8 +325,12 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
     the row says the send returned, the item left `sending` for the settle (`sent_answer`, `settle`). Each is written
     as the executor writes its own outcome (`_write`), its `steward-answer` record's code `cut_off`. None, writing
     nothing: for an item that holds no answer, an answer that an executor of this process still holds, one whose row
-    of `answers` is not `sending`, and one that no line settles whose send's row is still `sending`, which the
-    conductor route settles first (`executors.conductor.settle_cut_off`)."""
+    of `answers` is not `sending`, one whose send agent-deck is called for in this process within the conductor
+    route's own bound, past the executor's (`executors.conductor.in_call`), since what it types is not yet known (the
+    review of Task 35c), and one that no line settles whose send's row is still `sending`, which the conductor route
+    settles first (`executors.conductor.settle_cut_off`). An answer settled here while its send still waits for the
+    session's lock is typed by no one: the conductor route reads it again just before agent-deck is called
+    (`_unsettled`)."""
     answer, db = item["answer"], ctx.db
     if answer is None or _at_work(ctx, answer):
         return None
@@ -315,6 +339,8 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
     if row is None or row["state"] != "sending":
         return None
     send_id = json.loads(row["payload"]).get("send_id")
+    if send_id is not None and in_call(ctx, send_id):  # agent-deck is called for it: what it types is the send's
+        return None
     send_row = None if send_id is None else db.execute(
         "SELECT state, sent_at FROM conductor_sends WHERE send_id = ? AND item_id = ? AND op = 'answer'",
         (send_id, item["id"])).fetchone()
