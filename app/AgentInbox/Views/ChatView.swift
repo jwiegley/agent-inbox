@@ -188,7 +188,8 @@ struct ChatView: View {
                 composerLine(model.line)
                 // The needs-the-pane bar offers no sheet of every option.
                 AnswerBarView(
-                    bar: .needsPane(reason: reason), actions: AnswerBarActions(pane: openPane, notAQuestion: notAQuestion),
+                    bar: .needsPane(reason: reason),
+                    actions: AnswerBarActions(pane: openPane(of: chat), notAQuestion: notAQuestion),
                     showingAllOptions: .constant(false))
                 leaveButton
             case let bottom:
@@ -424,16 +425,21 @@ struct ChatView: View {
             answer: { option in answer(item, key: option.key, condition: nil) },
             reply: { replying = PinnedReply(item: item) },
             more: { write(.more, on: item) },
-            pane: openPane,
+            pane: openPane(of: item),
             notAQuestion: { write(.noise, on: item) },
             next: { goOn() },
             showNewVersion: { copies.takeNewVersion(item) })
     }
 
-    /// What Pane does on the chat's bars, the needs-the-pane bar and the pinned questions': nothing until the pane's screen
-    /// comes with the pane's view (Task 36), so that they show Pane disabled, as the item screen's bar does meanwhile.
-    private var openPane: (@MainActor () -> Void)? {
-        nil
+    /// What Pane does on the chat's bars (§6.9): on the needs-the-pane bar it opens the pane of the chat's session, and on a
+    /// pinned question's that of the session that asks it, over the chat, while the chat is the screen shown; `nil`, which
+    /// leaves Pane disabled, for an item no session asks.
+    private func openPane(of item: Item?) -> (@MainActor () -> Void)? {
+        guard let session = item.flatMap(PaneSession.init(of:)) else { return nil }
+        return {
+            guard path.last == .chat(chatId) else { return }
+            path.append(.pane(session))
+        }
     }
 
     /// Answers a pinned question with `key`, and `condition` for a steward's, through the flow (path `screen`), with a light

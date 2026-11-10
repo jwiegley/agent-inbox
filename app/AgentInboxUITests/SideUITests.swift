@@ -1,0 +1,128 @@
+import XCTest
+
+@MainActor
+final class SideUITests: XCTestCase {
+    // XCTest's `setUp()` is nonisolated, so the class's `@MainActor` does not reach its override, which sets `app`. XCTest
+    // calls `setUp()` and each test on the main thread, which `MainActor.assumeIsolated` checks.
+    nonisolated(unsafe) var app: XCUIApplication!
+    override func setUp() {
+        app = MainActor.assumeIsolated {
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+            return app
+        }
+    }
+    func testPaneReadsOnly() {
+        app.row("qna:2b3b5c56de32").tap(); app.buttons["pane-button"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'make test'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Copy"].exists && app.textFields.count == 0 && app.textViews.count == 0)
+    }
+    func testHealthAndRouterReview() {
+        app.buttons["freshness"].tap()
+        // The health view is the whole snapshot, about five screens on an iPhone, and a list has no cell below its fold: the
+        // reconciliation, then "This device" past it, are reached by swiping the view up, and the router copy's Review back
+        // down (the swipe-to-reach rule of Tasks 34 and 35). The iPad shows more of it at once.
+        let reconciliation = app.staticTexts["Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1"]
+        XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
+        for _ in 0..<6 where !reconciliation.exists { app.swipeUp() }
+        XCTAssertTrue(reconciliation.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !app.staticTexts["software"].exists { app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["software"].exists)
+        for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeDown() }
+        app.buttons["Review router"].tap()
+        XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].waitForExistence(timeout: 5) && app.buttons["Approve"].exists)
+    }
+    func testConductorsAndSettings() {
+        app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
+        app.staticTexts["director"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap(); app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["more-menu"].tap(); app.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 5))
+        app.steppers.buttons["Increment"].tap(); XCTAssertTrue(app.staticTexts["Hold 4 s"].exists)
+    }
+
+    // MARK: Beyond the brief
+
+    /// The pane's text, as `pane.json` gives it for every session.
+    private var paneText: XCUIElement {
+        app.staticTexts["pane-text"]
+    }
+
+    /// The needs-the-pane bar's Pane opens the pane of the item's session, as the navigation bar's does (ruling on Task 33's
+    /// pane buttons, Task 35b). The bar's button is the one that is not the navigation bar's.
+    func testTheNeedsThePaneBarOpensThePane() {
+        app.row("qna:9f3c0d1e2a4b").tap()
+        XCTAssertTrue(app.staticTexts["Answer in the pane"].waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label == 'Pane' AND identifier != 'pane-button'")).firstMatch.tap()
+        XCTAssertTrue(paneText.waitForExistence(timeout: 5))
+        XCTAssertEqual(paneText.label, "$ make test\nok  42 tests")
+    }
+
+    /// A chat that takes no text has the needs-the-pane bar, whose Pane opens the pane of the chat's session (ruling on Task
+    /// 33's pane buttons, Task 35b). The page's chat is the rest run's third row, below the fold of an iPhone's stream.
+    func testAChatsPaneOpensThePane() {
+        let page = app.row("page:fedcba9876543210fedcba9876543210")
+        for _ in 0..<3 where !page.exists { app.swipeUp() }
+        page.tap()
+        XCTAssertTrue(app.staticTexts["Answer in the pane"].waitForExistence(timeout: 5))
+        app.buttons["Pane"].tap()
+        XCTAssertTrue(paneText.waitForExistence(timeout: 5))
+    }
+
+    /// The row's Open pane, in its long-press menu, opens the pane over the stream (§5.6).
+    func testARowsOpenPaneOpensThePane() {
+        app.row("qna:2b3b5c56de32").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Open pane"].waitForExistence(timeout: 5))
+        app.buttons["Open pane"].tap()
+        XCTAssertTrue(paneText.waitForExistence(timeout: 5) && app.buttons["Copy"].exists)
+    }
+
+    /// The pane forgets its text when the app goes to the background, which ends its reads, and reads again when the app comes
+    /// back (C1.6, §13.13; ruling on Task 28's pane, Task 30b): the text is there again once the app is in front.
+    func testThePaneReadsAgainWhenTheAppComesBack() {
+        app.row("qna:2b3b5c56de32").tap(); app.buttons["pane-button"].tap()
+        XCTAssertTrue(paneText.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(paneText.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["as of 14:20:05"].exists)
+    }
+
+    /// A steward's Digest is a held write with no item: the strip says so, with its Undo (C3.4, §6.6). The director has none.
+    func testAStewardsDigestIsHeldWithItsUndo() {
+        app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
+        XCTAssertTrue(app.staticTexts["nix-steward"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "Digest").count, 1)
+        app.buttons["Digest"].tap()
+        XCTAssertTrue(app.staticTexts["Digest · nix-steward"].waitForExistence(timeout: 5) && app.buttons["Undo"].exists)
+    }
+
+    /// The builds' review (§14.3): its commit as hera listed it, and its one diff, as sent.
+    func testTheBuildsReviewShowsItsCommitAndItsDiff() {
+        app.buttons["freshness"].tap()
+        XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
+        for _ in 0..<6 where !app.buttons["Review builds"].exists { app.swipeUp() }
+        app.buttons["Review builds"].tap()
+        XCTAssertTrue(app.staticTexts["app: note how to regenerate the project after editing project.yml"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'diff --git a/app/README.md b/app/README.md'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["e4a6c8b"].exists && app.buttons["Approve"].exists)
+        XCTAssertFalse(app.staticTexts["Diff truncated at 256 KiB"].exists)
+    }
+
+    /// Approve asks about the newest commit by its first 7 hex before anything goes (§12.1), and its closing, Cancel, sends
+    /// nothing.
+    func testApproveAsksAboutTheCommitFirst() {
+        app.buttons["freshness"].tap()
+        XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
+        for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeUp() }
+        app.buttons["Review router"].tap()
+        XCTAssertTrue(app.buttons["Approve"].waitForExistence(timeout: 5))
+        app.buttons["Approve"].tap()
+        XCTAssertTrue(app.staticTexts["Approve 2f9b1d6?"].waitForExistence(timeout: 5))
+        // A sheet or a popover, as iOS 26 draws it, which has no Cancel: a tap outside closes it (as in HistoryUITests).
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() } else { app.otherElements["PopoverDismissRegion"].tap() }
+        XCTAssertTrue(app.staticTexts["Approve 2f9b1d6?"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Approve"].exists)
+    }
+}

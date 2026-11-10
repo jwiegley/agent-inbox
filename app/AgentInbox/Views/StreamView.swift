@@ -253,6 +253,13 @@ struct StreamView: View {
         path.append(.of(item))
     }
 
+    /// Opens the pane of the session that asks `item` over the stream, as `open(_:)` opens the item; an item no session asks
+    /// has no pane, and its row offers none (`RowActions`).
+    private func openPane(of item: Item) {
+        guard path.isEmpty, let session = PaneSession(of: item) else { return }
+        path.append(.pane(session))
+    }
+
     /// Select begins the choice of notices; Done, which Select becomes, ends it and lets the pick go.
     private func togglePicking() {
         if picking {
@@ -406,14 +413,16 @@ struct StreamView: View {
 
     /// Takes a row's action on `item` as the row shows it. An answer goes through `InboxApp.swipeAnswer`, so that the time log
     /// sees it; Mark read, Done for now and Not a question through the flow; Chat through `ChatOpening`, which opens the chat's
-    /// screen or shows hera's refusal for 2 s under the freshness line; Open, More and, until the pane's screen lands (Task
-    /// 36), Open pane open the item.
+    /// screen or shows hera's refusal for 2 s under the freshness line; Open and More open the item, and Open pane the pane of
+    /// its session (§6.9).
     private func perform(_ action: RowAction, on item: Item, full: Bool) {
         switch action {
         case .answer(let key, _, _, _):
             Task { await app.swipeAnswer(item, key: key, full: full) }
-        case .more, .open, .openPane:
+        case .more, .open:
             open(item)
+        case .openPane:
+            openPane(of: item)
         case .read:
             write(.read, on: item)
         case .doneForNow:

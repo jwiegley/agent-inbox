@@ -19,9 +19,10 @@ import UIKit
 /// list.
 ///
 /// The navigation bar carries the item's place, `3 of 44` (`Advance.position`, of the gateway's `counts.unread`), the Pane
-/// button, ∧, ∨ and ⋯: Mark read, which the pass notes (`Pass.noteMarkedRead`), Not a question, Copy id, and a steward
-/// question's Drop once John has confirmed `Confirm: drop {q-id}.`. The strip sits at the top (`StripView`); its Undo goes
-/// back to the item once the stream has it again (§6.6).
+/// button, which opens the pane of the session that asks the item shown, as the needs-the-pane bar's Pane does (§6.9), ∧, ∨
+/// and ⋯: Mark read, which the pass notes (`Pass.noteMarkedRead`), Not a question, Copy id, and a steward question's Drop
+/// once John has confirmed `Confirm: drop {q-id}.`. The strip sits at the top (`StripView`); its Undo goes back to the item
+/// once the stream has it again (§6.6).
 ///
 /// A notice is drawn by `NoticeView` (§8.3), whose Next marks it read and goes on, and every other item by `ItemScreenView`.
 ///
@@ -205,11 +206,12 @@ struct ItemPagerView: View {
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            // The pane's screen comes with the pane's view (Task 36).
-            Button {} label: {
+            Button {
+                openPane(of: item)?()
+            } label: {
                 Text(verbatim: Lines.pane)
             }
-            .disabled(true)
+            .disabled(openPane(of: item) == nil)
             .accessibilityIdentifier("pane-button")
             Button(action: previous) {
                 Label { Text(verbatim: Lines.previousItem) } icon: { Image(systemName: "chevron.up") }
@@ -267,13 +269,15 @@ struct ItemPagerView: View {
         }
     }
 
-    /// What the screen of `item` does.
+    /// What the screen of `item` does. Its bar's Pane opens the pane of the session that asks it, and stays disabled for an
+    /// item no session asks.
     private func actions(for item: Item) -> AnswerBarActions {
         AnswerBarActions(
             answer: { option in answer(option.key, condition: nil, on: item) },
             reply: { replying = ReplyRequest(item: item) },
             chat: { openChat(from: item) },
             more: { write(.more, on: item) },
+            pane: openPane(of: item),
             notAQuestion: { markRead(item, noise: true) },
             next: { goOn(from: item) },
             noticeNext: { markRead(item, noise: false) },
@@ -366,6 +370,16 @@ struct ItemPagerView: View {
     /// Chat on `item` (§6.9, C3.4): its chat's screen, or hera's refusal for 2 s (`ChatOpening`).
     private func openChat(from item: Item) {
         Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
+    }
+
+    /// Pane on `item` (§6.9): the pane of the session that asks it, over the pager, while the pager is the screen shown; `nil`,
+    /// which leaves Pane disabled, for an item no session asks.
+    private func openPane(of item: Item?) -> (@MainActor () -> Void)? {
+        guard let session = item.flatMap(PaneSession.init(of:)) else { return nil }
+        return {
+            guard path.last == .item(first) else { return }
+            path.append(.pane(session))
+        }
     }
 
     // MARK: Moving

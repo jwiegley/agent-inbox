@@ -2,11 +2,13 @@ import AgentInboxCore
 import SwiftUI
 import UIKit
 
-/// Where the stream leads (§5, §5.3, §5.4): an item's screen, a chat's, the read history, the health view, the conductors and
-/// the settings. An item opens the item screen's pager and a chat its screen; the history is its screen, which `search` opens
-/// with its search field in use (⌕); each other shows a placeholder until its screen lands (Task 36).
+/// Where the stream leads (§5, §5.3, §5.4, §6.9, §7.8, §12.1, §14.3): an item's screen, a chat's, the read history, the health
+/// view, the conductors, the settings, a session's pane and a review. An item opens the item screen's pager and a chat its
+/// screen; the history is its screen, which `search` opens with its search field in use (⌕); the pane opens from an item's
+/// row, its screen and a chat, and the router's and the builds' reviews from the health view.
 enum Destination: Hashable {
     case item(String), chat(String), history, search, health, conductors, settings
+    case pane(PaneSession), review(ReviewModel.Kind)
 
     /// Where `item` opens: a chat's screen for a chat, a `page:` chat among them (§7.1), else the item screen, which shows an
     /// item of a kind this build does not know as needing the pane.
@@ -50,11 +52,15 @@ struct RootView: View {
                             case .search:
                                 HistoryView(app: app, path: $path, searching: true)
                             case .health:
-                                DestinationPlaceholder(title: Lines.health)
+                                HealthView(app: app, path: $path)
                             case .conductors:
-                                DestinationPlaceholder(title: Lines.conductors)
+                                ConductorsView(app: app, path: $path)
                             case .settings:
-                                DestinationPlaceholder(title: Lines.settings)
+                                SettingsView(app: app)
+                            case .pane(let session):
+                                PaneView(app: app, session: session)
+                            case .review(let kind):
+                                ReviewView(app: app, kind: kind)
                             }
                         }
                 }
@@ -201,17 +207,5 @@ extension InboxApp {
         case .live(let lastHeard): lastHeard
         case .offline(let lastSynced): lastSynced
         }
-    }
-}
-
-/// What a destination with no screen yet shows until its screen lands (Task 36): its `title`, the destination's name. Only
-/// the health view, the conductors and the settings come here (ruling on Task 34's placeholder, Task 35b).
-private struct DestinationPlaceholder: View {
-    let title: String
-
-    var body: some View {
-        Color.clear
-            .navigationTitle(Text(verbatim: title))
-            .navigationBarTitleDisplayMode(.inline)
     }
 }

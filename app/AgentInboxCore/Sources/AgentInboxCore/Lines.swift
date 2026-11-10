@@ -37,7 +37,7 @@ public enum Lines {
     /// The health view's line. `days` is `BuildExpiry.daysLeft`, which rounds up, so the last day of a valid build is 1 and
     /// reads `This build expires in 1 day`, C11.7's singular.
     public static func buildExpires(days: Int) -> String {
-        "This build expires in \(daysText(days))"
+        "This build expires in \(self.days(days))"
     }
 
     public static let pairingCodesDiffer = "Pairing failed: codes differ"
@@ -569,7 +569,7 @@ public enum Lines {
     /// The segment for a build with 3 days or fewer left, `Build expires in 2 days` (C10.2), and `Build expires in 1 day` on
     /// the last day. The health view's `buildExpires(days:)` is the same fact in C11.7's words.
     public static func freshnessBuildExpires(days: Int) -> String {
-        "Build expires in \(daysText(days))"
+        "Build expires in \(self.days(days))"
     }
 
     /// The freshness line's build segment once the profile has ended, in place of `Build expires in 0 days` (appendix A;
@@ -585,8 +585,9 @@ public enum Lines {
         "\(n) to check"
     }
 
-    /// `1 day` or `{n} days`: the singular C10.2 and C11.7 give a build's last day, for both of its lines.
-    private static func daysText(_ n: Int) -> String {
+    /// `1 day` or `{n} days`: the singular C10.2 and C11.7 give a build's last day, for both of its lines, and the days the
+    /// health view gives each device's profile.
+    public static func days(_ n: Int) -> String {
         n == 1 ? "1 day" : "\(n) days"
     }
 
@@ -679,13 +680,225 @@ public enum Lines {
         "Not sent: hera refused (\(status))"
     }
 
-    // MARK: The settings (§5.6; appendix A)
+    // MARK: The pane (§6.9; appendix A)
+
+    /// Puts the command that attaches a terminal to the session on the pasteboard (`AttachCommand`): the pane's one control, a
+    /// word that appendix A does not list since it is no line.
+    public static let copy = "Copy"
+
+    /// When hera captured the pane, `as of 14:20:05`, and when it took the health snapshot. `timeS` is the `{time_s}` of C11.0,
+    /// from `hms`.
+    public static func asOf(_ timeS: String) -> String {
+        "as of \(timeS)"
+    }
+
+    // MARK: The health view (§5.3, §13.1, §13.3, C6.5, C10.1; appendix A)
+
+    /// Which of hera's listeners answered last (§13.1): `Listener: LAN` at home, `Listener: WireGuard` through the tunnel.
+    public static func listener(_ listener: Listener) -> String {
+        switch listener {
+        case .lan: "Listener: LAN"
+        case .wg: "Listener: WireGuard"
+        }
+    }
+
+    /// Where this device's keys live (§13.3): `Secure Enclave` on a device, `software` in the Simulator.
+    public static func keyStorage(_ storage: KeyStorageKind) -> String {
+        switch storage {
+        case .secureEnclave: "Secure Enclave"
+        case .software: "software"
+        }
+    }
+
+    // The health view's sections, the names of what each shows and the words of its values and controls, which appendix A
+    // does not list since they are no lines. The snapshot's own words, as a source's state or a cause, show as they were sent.
+
+    public static let gateway = "Gateway"
+    public static let scanner = "Scanner"
+    public static let hosts = "Hosts"
+    public static let sources = "Sources"
+    public static let writes = "Writes"
+    public static let routerCopy = "Router copy"
+    public static let notifier = "Notifier"
+    public static let executors = "Executors"
+    public static let builds = "Builds"
+    public static let reconciliation = "Reconciliation"
+    public static let thisDevice = "This device"
+    public static let roster = "Roster"
+    public static let alarms = "Alarms"
+
+    /// The gateway's `env`, `commit` and `started_at`.
+    public static let environment = "Environment"
+    public static let commit = "Commit"
+    public static let started = "Started"
+    /// The scanner's `last_pass_at`, `last_pass_ok`, `silent_s`, `hosts_ok` and `hosts_failed`.
+    public static let lastPass = "Last pass"
+    public static let lastPassSucceeded = "Last pass succeeded"
+    public static let silentFor = "Silent for"
+    public static let hostsReached = "Hosts reached"
+    public static let hostsFailed = "Hosts failed"
+    /// The writes' `enabled`, `kill_switch` and `breaker`.
+    public static let writesEnabled = "Enabled"
+    public static let killSwitch = "Kill switch"
+    public static let breaker = "Breaker"
+    /// The router copy's `approved_at`, `commits_since`, `files_changed` and `drift`; a build's `approved`.
+    public static let approved = "Approved"
+    public static let commitsSince = "Commits since"
+    public static let filesChanged = "Files changed"
+    public static let drift = "Drift"
+    /// The notifier's `state`, `sent_today`, `limit` and `mode`.
+    public static let state = "State"
+    public static let sentToday = "Sent today"
+    public static let limit = "Limit"
+    public static let mode = "Mode"
+    /// A build's `profile_expires_at`, in days, and its `last_refresh`.
+    public static let profileExpiresIn = "Profile expires in"
+    public static let lastRefresh = "Last refresh"
+    /// The reconciliation's `date`, `missing` and `app_only`; its other numbers are its line, `reconciliation(...)`.
+    public static let date = "Date"
+    public static let missing = "Missing"
+    public static let appOnly = "Only in the app"
+    /// This device's name, id, keys and build (§13.3, C6.5).
+    public static let name = "Name"
+    public static let id = "Id"
+    public static let keys = "Keys"
+    public static let sigKey = "sig"
+    public static let rosterKey = "roster"
+    public static let build = "Build"
+
+    public static let yes = "Yes"
+    public static let no = "No"
+    /// The kill switch's state, and two of the full swipe's choices.
+    public static let on = "On"
+    public static let off = "Off"
+    /// The breaker's state and a paused path's, the first words of `stateSince(_:since:cause:)`.
+    public static let tripped = "tripped"
+    public static let notTripped = "not tripped"
+    public static let paused = "paused"
+
+    /// Clears the breaker while it is tripped, signed with `roster` (C3.6); the kill switch is never cleared from a device.
+    public static let clearTheBreaker = "Clear the breaker"
+    /// Open the router copy's review (§12.1) and the builds' (§14.3).
+    public static let reviewRouter = "Review router"
+    public static let reviewBuilds = "Review builds"
+    /// Approve a device waiting for it, and a review's commit; revoke another device (C3.5, C3.6).
+    public static let approve = "Approve"
+    public static let revoke = "Revoke"
+    /// Acknowledge one of the device's alarms (§12.9, §13.3).
+    public static let acknowledge = "Acknowledge"
+    /// Shares the time log's records (§6.12, `TimingLog.export()`).
+    public static let exportTimeLog = "Export time log"
+
+    /// A host the scanner watches (C10.1 `hosts[]`): `reachable · 0 open · 0 blocking`, or `unreachable since 13:02 · 2 open · 1
+    /// blocking`. `since` is the `{time}` of C11.0, from `hm`, of the host's `since`, or `nil` when the snapshot gives none,
+    /// which leaves `since …` out.
+    public static func hostHealth(reachable: Bool, since: String?, open: Int, blocking: Int) -> String {
+        let state = reachable ? "reachable" : since.map { "unreachable since \($0)" } ?? "unreachable"
+        return "\(state) · \(open) open · \(blocking) blocking"
+    }
+
+    /// A state, since when and why: the breaker's, `tripped since 14:02: typed_rate`, a paused path's, `paused: router_drift`,
+    /// and the notifier's, `down since 14:02`. `state` is one of the words above or the gateway's as it stands, `since` the
+    /// `{time}` of C11.0, from `hm`, and `cause` the gateway's as it stands; each of the last two is left out when the snapshot
+    /// gives none.
+    public static func stateSince(_ state: String, since: String?, cause: String?) -> String {
+        var line = state
+        if let since { line += " since \(since)" }
+        if let cause { line += ": \(cause)" }
+        return line
+    }
+
+    /// How a device's last refresh ended (C10.1 `builds[].last_refresh`, §14.3): `ok at 03:12`, `failed at 03:12:
+    /// session_expired`, the status and the cause as the gateway sent them. `at` is the `{time}` of C11.0, from `hm`; it and
+    /// the cause are left out when the snapshot gives none.
+    public static func refreshOutcome(status: String, at: String?, cause: String?) -> String {
+        var line = status
+        if let at { line += " at \(at)" }
+        if let cause { line += ": \(cause)" }
+        return line
+    }
+
+    /// A number of seconds, `40 s`: the scanner's silence.
+    public static func seconds(_ n: Int) -> String {
+        "\(n) s"
+    }
+
+    /// Names as the gateway sent them, joined by `, `: the hosts the scanner reached and those it failed.
+    public static func list(_ names: [String]) -> String {
+        names.joined(separator: ", ")
+    }
+
+    /// A device on the roster (C6.5): `ipados · pending · secure-enclave`, its platform, state and key storage as the gateway
+    /// sent them, then `this device` for the one the app runs on.
+    public static func rosterDevice(platform: String, state: String, keyStorage: String, isThisDevice: Bool) -> String {
+        let parts = [platform, state, keyStorage] + (isThisDevice ? ["this device"] : [])
+        return parts.joined(separator: " · ")
+    }
+
+    /// The question asked before a revocation goes, which C3.6's `confirmed` stands for: `Revoke iPad?`, the device's name as it
+    /// stands (a line appendix A does not list yet).
+    public static func confirmRevoke(_ name: String) -> String {
+        "Revoke \(name)?"
+    }
+
+    // MARK: The reviews (§12.1, §14.3, C3.2, C3.5; appendix A)
+
+    /// The confirmation asked before a review's commit is approved (§12.1; appendix A): `Approve 2f9b1d6?`. `commit` is the
+    /// commit as the review shows it, `shortCommit(_:)`.
+    public static func approveCommit(_ commit: String) -> String {
+        "Approve \(commit)?"
+    }
+
+    /// A commit as the reviews and the health view show it: its first 7 hex digits, git's short form. A value of 7 characters
+    /// or fewer, as a build's `dev`, stands whole.
+    public static func shortCommit(_ commit: String) -> String {
+        String(commit.prefix(7))
+    }
+
+    /// Under a diff that hera cut, `diff_truncated` (C3.2: each diff is capped at 256 KiB; a line appendix A does not list yet).
+    public static let diffTruncated = "Diff truncated at 256 KiB"
+
+    // The review's sections, words that appendix A does not list since they are no lines.
+
+    public static let commits = "Commits"
+    public static let files = "Files"
+    public static let diff = "Diff"
+
+    // MARK: The conductors (§7.8, CC-22)
+
+    /// A conductor's line under its name: `director · hera · running`, its role and host as the fleet gave them, then whether it
+    /// runs, `running` or `not running`; the host is left out when the fleet gives none (a line appendix A does not list yet).
+    public static func conductor(role: String, host: String?, running: Bool) -> String {
+        ([role] + (host.map { [$0] } ?? []) + [running ? "running" : "not running"]).joined(separator: " · ")
+    }
+
+    /// A steward's Digest, the control on its row, whose write the strip shows as `digest(steward:)` (C3.4).
+    public static let stewardDigest = "Digest"
+
+    // MARK: The settings (§5.6, §6.6; appendix A)
 
     /// The settings screen's line once `.automatic` has turned the full swipe off (`Settings.fullSwipeTrippedAt`): `Full swipe
     /// turned off: 2 of 60 corrected`. `n` is the full-swipe answers corrected, and `m` all of them, in the log's records
     /// (ruling on Task 27's verdict, Task 30b).
     public static func fullSwipeTripped(n: Int, m: Int) -> String {
         "Full swipe turned off: \(n) of \(m) corrected"
+    }
+
+    /// The hold's stepper, from 0 to 5 s (§6.6): `Hold 3 s`.
+    public static func hold(seconds: Int) -> String {
+        "Hold \(seconds) s"
+    }
+
+    /// The full swipe's picker (§5.6), a word that appendix A does not list since it is no line.
+    public static let fullSwipe = "Full swipe"
+
+    /// Each choice of the full swipe's picker: `On`, `Off` and `Automatic`.
+    public static func fullSwipeSetting(_ setting: FullSwipeSetting) -> String {
+        switch setting {
+        case .on: on
+        case .off: off
+        case .automatic: "Automatic"
+        }
     }
 
     // MARK: A store that cannot open (§13.7)
