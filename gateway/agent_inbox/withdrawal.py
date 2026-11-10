@@ -596,15 +596,32 @@ def asked_again(stored: dict, row: QuestionRow | None, files: StewardFiles, now:
     return asked is not None and asked >= topic - topic % 60
 
 
-def _decision(item: dict, files: StewardFiles, row: QuestionRow | None) -> Decision | None:
-    """The newest DECISIONS.md line that names the item's q-id, of those stamped at or after the question's `since`
-    as its Questions row gives it, else the item's own `since`, since q-ids start again with each topic (the ruling
-    carried to Task 26, (b))."""
-    since = parse_ts(item["since"])
+def decision_line(q_id: str, since: float, files: StewardFiles, row: QuestionRow | None) -> Decision | None:
+    """The newest DECISIONS.md line that names `q_id`, of those stamped at or after the question's `since` as its
+    Questions row `row` gives it, read against `since`, when the gateway first saw the question, else `since` itself,
+    since q-ids start again with each topic (the rulings carried to Tasks 26 and 35, (b)). Rule 4 reads a question's
+    lines through it, and so do the steward executor's last look and its settle (Task 35)."""
     asked = None if row is None else _row_since(row.since, since)
     begun = since if asked is None else asked
-    found = [line for line in files.decisions if line.q_id == item["native"]["q_id"] and line.at >= begun]
+    found = [line for line in files.decisions if line.q_id == q_id and line.at >= begun]
     return found[-1] if found else None
+
+
+def decision_outcome(line: Decision, item: dict) -> tuple[str, str, int, dict]:
+    """What a DECISIONS.md line that names a question makes of its item: C1.4's state, C1.5's code, the reason's
+    variant and its arguments. `steward default` is defaulted, a `drop` dropped, John's label answered in the pane
+    with the letter, and a worker's, or a label no one knows, resolved in the session. A default's words are the
+    line's option text, else the default the item shows, else the line's letter. Rule 4 closes a question by it, and
+    the steward executor's settle closes by it a question whose answer a worker's line beat, and quotes by it the
+    default that beat one (Task 35)."""
+    default = line.option or (item["default"] or {}).get("text") or line.letter
+    if line.who_kind == "default":
+        return "defaulted", "default_applied", 0, {"default": default, "hhmm": utc_hhmm(line.at)}
+    if line.letter == "drop":
+        return "resolved_elsewhere", "dropped", 0, {"default": default}
+    if line.who_kind == "john":
+        return "resolved_elsewhere", "answered_in_pane", 1, {"key": line.letter}
+    return "resolved_elsewhere", "resolved_in_session", 0, {}
 
 
 def _decision_winner(line: Decision) -> dict:
@@ -624,30 +641,21 @@ def _steward_outcome(item: dict, files: StewardFiles, now: float
 
     A question whose q-id a new topic has used again (`asked_again`) is gone, whatever rung the new question has
     reached, since an answer to the old one would be typed with the q-id and applied to the new. Else a DECISIONS.md
-    line that names the q-id (`_decision`) closes it: `steward default` as defaulted, a `drop` as dropped, John's
-    label as answered in the pane with the letter, and a worker's, or a label no one knows, as resolved in the
-    session. In `sending` only John's line for another letter than the one sent closes it, and refuses the answer;
-    every other line of a question in `sending` is the settle's (Task 35). With no line, a closed topic closes every
-    question of the steward, its ledger read or not, and a ledger that was read and lacks the question's row closes
-    it, but in `sending`; a ledger that could not be read closes nothing (Task 16)."""
+    line that names the q-id (`decision_line`) closes it as the line says (`decision_outcome`). In `sending` only
+    John's line for another letter than the one sent closes it, and refuses the answer; every other line of a question
+    in `sending` is the steward executor's settle's (Task 35). With no line, a closed topic closes every question of
+    the steward, its ledger read or not, and a ledger that was read and lacks the question's row closes it, but in
+    `sending`, where the settle reads the answer's fate from its line or its clock; a ledger that could not be read
+    closes nothing (Task 16)."""
     row = _question_row(files, item["native"]["q_id"])
     if asked_again(item, row, files, now):
         return "resolved_elsewhere", "question_gone", None, 0, {}, _ITEM_CHANGED
-    line = _decision(item, files, row)
+    line = decision_line(item["native"]["q_id"], parse_ts(item["since"]), files, row)
     sending = item["state"] == "sending"
     if line is not None:
         if sending and (line.who_kind != "john" or line.letter == (item["answer"] or {}).get("choice")):
             return None
-        default = line.option or (item["default"] or {}).get("text") or line.letter
-        if line.who_kind == "default":
-            outcome = "defaulted", "default_applied", 0, {"default": default, "hhmm": utc_hhmm(line.at)}
-        elif line.letter == "drop":
-            outcome = "resolved_elsewhere", "dropped", 0, {"default": default}
-        elif line.who_kind == "john":
-            outcome = "resolved_elsewhere", "answered_in_pane", 1, {"key": line.letter}
-        else:
-            outcome = "resolved_elsewhere", "resolved_in_session", 0, {}
-        state, code, variant, args = outcome
+        state, code, variant, args = decision_outcome(line, item)
         return state, code, _decision_winner(line), variant, args, ("closed", {"decision": f"D-{line.n}"})
     if files.state.closed or (files.ledger is not None and row is None and not sending):
         return "resolved_elsewhere", "question_gone", None, 0, {}, _ITEM_CHANGED

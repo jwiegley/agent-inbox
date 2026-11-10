@@ -52,3 +52,7 @@ class Context:
     # The engine's sources, which whoever makes the engine (Task 38) gives the context too: the fleet reads the
     # stewards' files through them (CC-22; the coordinator's ruling on Task 28). None reads no steward's files.
     sources: Sources | None = None
+    # The gateway's notices (§8.1, C11.8): `raise_notice(check, **args)` raises the notice of `check` with the arguments
+    # of its ask, as the settle of a steward's answer raises `not-applied` with `q_id` and `key` (Task 35, UX-4). A
+    # no-op until Task 36 gives the live one.
+    raise_notice: Callable[..., None] = lambda check, **args: None

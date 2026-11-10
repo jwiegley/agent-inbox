@@ -16,10 +16,11 @@ read off the event loop once the body is read, and nothing awaits from the first
 write, so that those checks and the write see one state of the store.
 
 The answer's applier (`HOLD_APPLIERS["answer"]`) takes effect when the hold falls due: the item set `sending`, with
-C11.2's `Sending {key}` receipt, before anything is awaited, and the answer handed to its owner's executor, R1 through
-the router copy for a card (`executors.router.send_router_answer`), which writes the outcome; the hold manager wakes the
-event streams once the executor is done. A steward question's executor is Task 35's: until it lands, an answer to one
-is held and then sent nothing.
+C11.2's `Sending {key}` receipt, before anything is awaited, and the answer handed to its owner's executor, which writes
+the outcome: R1 through the router copy for a card (`executors.router.send_router_answer`), and for a steward question
+the conductor route into the steward's session, once a last look at its files finds the question still open
+(`executors.steward.send_steward_answer`), the engine settling the answer from the steward's reply and its files after
+(`executors.steward.settle`); the hold manager wakes the event streams once the executor is done.
 
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
 request's signature and names its verdict: `Holds.cancel` writes the accepted one in the cancel's transaction, and a
@@ -76,6 +77,7 @@ from agent_inbox.executors.conductor import apply_typed, forget_typed, new_chat,
 # off the event loop (`_read`), and withdrawal's reading of a steward's files (`_steward_outcome`), which says whether
 # a question is still open and who decided it.
 from agent_inbox.executors.router import _read, row_winner, send_router_answer
+from agent_inbox.executors.steward import send_steward_answer, steward_session
 from agent_inbox.grammar import in_answer_grammar
 from agent_inbox.holds import HOLD_MS_MOST
 from agent_inbox.lifecycle import mark_read, reopen, stream_of
@@ -492,19 +494,21 @@ def _held(item: dict, device_id: str, given: dict, hold: dict, receipt: dict) ->
     return out
 
 
-# The executor that carries an answer to its owner, by the kind of the item's id. Task 35 adds the steward's.
-_EXECUTORS = {"qna": send_router_answer}
+# The executor that carries an answer to its owner, by the kind of the item's id: R1 for a card, the conductor route for
+# a steward question.
+_EXECUTORS = {"qna": send_router_answer, "stq": send_steward_answer}
 
 
 async def _apply_answer(ctx: Context, hold: dict) -> None:
-    """`HOLD_APPLIERS["answer"]`: the held answer carried to the item's owner once its hold falls due (§12.4 A step
-    5). Before anything is awaited, in one transaction, the item that still holds the answer in its hold is set
-    `sending`, with C11.2's `Sending {key}` receipt on the item and on the answer's row, `Sending {key}, given {time}
-    offline` for an answer from the outbox, and the event streams are woken; then its executor is awaited with the
-    answer and the request's signature, and writes the outcome; a `sending` receipt that it returns says only that the
-    router's row has yet to settle the answer. An answer whose item no longer holds it in its hold, as when the engine
-    closed the item before a hold of 0 took effect, or whose item no executor carries, is sent nothing: its receipt is
-    `Not sent`, and an item it still holds in its hold is back in its run (`_not_sent`)."""
+    """`HOLD_APPLIERS["answer"]`: the held answer carried to the item's owner once its hold falls due (§12.4 A step 5,
+    §12.4 B step 3). Before anything is awaited, in one transaction, the item that still holds the answer in its hold
+    is set `sending`, with C11.2's `Sending {key}` receipt on the item and on the answer's row, `Sending {key}, given
+    {time} offline` for an answer from the outbox, and the event streams are woken; then its executor is awaited with
+    the answer, its hold and the request's signature, and writes the outcome; a `sending` receipt that the router's
+    returns says only that the router's row has yet to settle the answer, and a `sent` one that the steward's returns
+    that the engine settles it from the steward's reply and its files. An answer whose item no longer holds it in its
+    hold, as when the engine closed the item before a hold of 0 took effect, or whose item no executor carries, is sent
+    nothing: its receipt is `Not sent`, and an item it still holds in its hold is back in its run (`_not_sent`)."""
     db, now = ctx.db, ctx.clock.now()
     device_id, answer_id = hold["device_id"], hold["answer_id"]
     send = _EXECUTORS.get(hold["target"].partition(":")[0])
@@ -525,7 +529,8 @@ async def _apply_answer(ctx: Context, hold: dict) -> None:
     ctx.bus.notify()
     await send(ctx, item, {"answer_id": answer_id, "device_id": device_id, "choice": given["choice"],
                            "condition": given["condition"], "path": given["path"], "given_at": given["given_at"],
-                           "outbox": given["outbox"], "signature": json.loads(stored["signature"])})
+                           "outbox": given["outbox"], "hold_id": hold["hold_id"],
+                           "signature": json.loads(stored["signature"])})
 
 
 def _sending_receipt(given: dict, now: float, tz: str) -> dict:
@@ -823,7 +828,7 @@ async def _open_chat(ctx: Context, request: web.Request, device_id: str, item_id
     steward = session = files = None
     if item_id.startswith("stq:"):
         steward = item_id.split(":")[1]  # stq:<steward>:<q-id>, C0.5
-        session = _steward_session(ctx, steward)
+        session = steward_session(ctx, steward)
         if session is None:
             raise GatewayError("chat_unavailable")
         chat_id = f"chat:{session.id}"
@@ -843,15 +848,6 @@ async def _open_chat(ctx: Context, request: web.Request, device_id: str, item_id
     if created:
         ctx.bus.notify()
     return {"chat_id": chat_id, "created": created}
-
-
-def _steward_session(ctx: Context, steward: str) -> Session | None:
-    """The catalog's session of the conductor named `steward`; None while the catalog names no session for it, or
-    lacks the session, or there is no catalog."""
-    if ctx.catalog is None:
-        return None
-    named = next((row for row in ctx.catalog.conductors() if row["name"] == steward), None)
-    return None if named is None or named["session_id"] is None else ctx.catalog.session(named["session_id"])
 
 
 async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
@@ -933,9 +929,10 @@ def _steward_question(ctx: Context, item_id: str, files: StewardFiles | None, no
 
 
 def steward_route(ctx: Context, steward: str) -> Session:
-    """The conductor session that a steward call to `steward` types into (`_steward_session`); `chat_unavailable` while
-    the catalog names none, since the conductor route has nowhere to send it."""
-    session = _steward_session(ctx, steward)
+    """The conductor session that a steward call to `steward` types into, where its answers go too
+    (`executors.steward.steward_session`); `chat_unavailable` while the catalog names none, since the conductor route
+    has nowhere to send it."""
+    session = steward_session(ctx, steward)
     if session is None:
         raise GatewayError("chat_unavailable")
     return session

@@ -156,12 +156,14 @@ def test_positron_receipt_leaves_out_the_title(tmp_path):
 
 
 # Beyond the brief: the body's shape, the binding and the 202; the records and the answer's row; the applier, its
-# receipts, a hold of 0, an item that left its hold and a steward question before Task 35's executor; the switches before
-# the item; the winners of decided items and of cards marked read (the rulings carried to Task 31); an option refused by
-# its own reason; a form's later tab; the steward's gate and the condition; and the device's rate, taken last.
+# receipts, a hold of 0, an item that left its hold and an answer that no executor carries; the switches before the
+# item; the winners of decided items and of cards marked read (the rulings carried to Task 31); an option refused by its
+# own reason; a form's later tab; the steward's gate and the condition, typed by Task 35's executor; and the device's
+# rate, taken last.
 
 import asyncio
 import hashlib
+from agent_inbox.api import writes
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import close, mark_read
@@ -568,23 +570,30 @@ def test_a_condition_is_outbound_text_of_one_line_of_at_most_300(tmp_path, condi
             assert await refusal(r) == refused
     run(go())
 
-def test_a_steward_answer_is_held_with_its_condition_sanitized_and_sent_nothing_until_task_35(tmp_path):
-    # Task 35 brings the steward's executor; until then the applier sends nothing, says so, and puts the question back.
+def test_a_steward_answer_is_held_with_its_condition_sanitized_and_typed_with_it_once_its_hold_falls_due(tmp_path):
+    # Task 35's executor types the answer, its condition as the answer call sanitized it, into the steward's session.
     ctx, d, _ = setup(tmp_path)
+    ctx.run = fake_runner({("session", "send"): {"success": True, "tagged": False},
+                           "identity": {"session": "5e6f7a8b-1794003600", "tool": "claude"},
+                           "transcript": {"outcome": "pending", "state": {}}}, ctx.calls)
     digest = steward_question(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", condition="only if CI​ passes",
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", condition="only if CI\u200b passes",
                               display_digest=digest)
             assert (r.status, (await r.json())["receipt"]["text"]) == (202, "Answered A · nix-steward · Undo")
             assert stored(ctx, "stq:nix-steward:nix-4")["answer"]["condition"] == "only if CI passes"
             await ctx.holds.tick(NOW + 4)
     run(go())
     item = stored(ctx, "stq:nix-steward:nix-4")
-    assert ctx.calls == [] and (item["state"], item["answer"]["receipt"]["text"]) == ("open", "Not sent")
+    assert [stdin for argv, stdin in ctx.calls if "send" in argv] == ["nix-4 A only if CI passes"]
+    assert (item["state"], item["answer"]["receipt"]["text"]) == ("sending", "Sent · the steward applies it at its "
+                                                                             "next turn")
 
-def test_an_answer_sent_nothing_puts_back_an_item_that_came_back_once_with_its_mark(tmp_path):
-    # One return per item, which `marks.returned` records (the coordinator's ruling on Task 24; the review of Task 32)
+def test_an_answer_sent_nothing_puts_back_an_item_that_came_back_once_with_its_mark(tmp_path, monkeypatch):
+    # One return per item, which `marks.returned` records (the coordinator's ruling on Task 24; the review of Task 32);
+    # an answer that no executor carries is sent nothing.
+    monkeypatch.delitem(writes._EXECUTORS, "stq")
     ctx, d, _ = setup(tmp_path)
     marks = {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False, "returned": True}
     digest = steward_question(ctx, marks=marks)

@@ -22,6 +22,9 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
 - A menu that the scanner did not read is a `menu:` item (row 19), while no open item asks its session's question.
 - The replies to the conductor route's sends, which no source holds, are read from each send's transcript and joined to
   their chats (`executors.conductor.match_replies`, §7.5), once a tick, by this one scheduler (ruling F-10).
+- An answer that the conductor route has typed to a steward, its question still `sending`, is settled from the
+  steward's reply to it and its files (`executors.steward.settle`, §12.4 B step 4), once the replies are in and before
+  withdrawal, so that a closed topic's rule 4 finds an answer that its own evidence settled already.
 Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
 an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first. The notes
 are kept until withdrawal's rule 5 has used them, so a tick that fails before then leaves them to the next.
@@ -48,6 +51,7 @@ from dataclasses import dataclass
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import match_replies
+from agent_inbox.executors.steward import sent_answer, settle
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -56,6 +60,7 @@ from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import Page, StateView
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_q_line
+from agent_inbox.receipts import record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
 from agent_inbox.shape.chats import RETENTION_S, shape_discussion_chat
@@ -203,8 +208,10 @@ class Engine(Withdrawal):
     async def _tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
-        (`_match_replies`); and last the rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`).
-        Every write of the tick, a matched reply's included, moves the head, so `tick` wakes the streams for it."""
+        (`_match_replies`), and the steward answers that they and the stewards' files settle
+        (`_settle_steward_answers`); and last the rules of withdrawal and the timers, in their order
+        (`Withdrawal._withdraw`). Every write of the tick, a matched reply's and a settle's included, moves the head,
+        so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
@@ -220,6 +227,7 @@ class Engine(Withdrawal):
         if seen is None:
             self._first_start(snap)
         await self._match_replies(snap.now)
+        self._settle_steward_answers(snap)
         await self._withdraw(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
 
@@ -495,6 +503,41 @@ class Engine(Withdrawal):
             response = await self.sources.last_response(session)
             kept = self._responses[session.id] = (stamps, None if response is None else strip_ansi(response))
         return kept[1]
+
+    # Steward answers (§12.4 B step 4; UX-4).
+
+    def _settle_steward_answers(self, snap: Snapshot) -> list[dict]:
+        """Each steward question still `sending` whose answer the conductor route has sent (`steward.sent_answer`),
+        settled by its steward's reply to the send and its files (`steward.settle`), its reason printed in the
+        context's zone and a default that won after the send raising the context's `not-applied` notice: the item's
+        new state, reason and answer, and the answer's receipt on its row of `answers`, in one transaction; and the
+        listeners told that the item left `sending`, as withdrawal tells them, with no winner: the hold of the answer
+        settled was applied already, and a More's or a Drop's still pending on the question drops as a plain `Not
+        sent`. An answer still being sent is its executor's, and a steward that the snapshot lacks says nothing (the
+        ruling carried to Task 26, (a)). One question that cannot be settled is logged, and keeps no other from its
+        settle."""
+        written = []
+        for item in open_items(self.ctx.db):
+            files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
+            if files is None or item["state"] != "sending":
+                continue
+            try:
+                found = sent_answer(self.ctx.db, item)
+                if found is None:
+                    continue
+                answer, reply = found
+                settled = settle(item, answer, files, reply, snap.now, tz=self.ctx.cfg.tz,
+                                 raise_notice=self.ctx.raise_notice)
+                if settled is None:
+                    continue
+                fields = settled[1]
+                with txn(self.ctx.db):
+                    record_receipt(self.ctx.db, answer["device_id"], answer["answer_id"], fields["answer"]["receipt"])
+                    written.append(self._store({**item, **fields}, item, snap.now))
+                self._tell(item["id"], None)
+            except Exception as error:
+                log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
+        return written
 
     # Pages (§4.3 rows 7, 8, 10, 13 and 14; §8.2).
 
