@@ -73,3 +73,36 @@ public struct ItemScreen: Equatable, Sendable {
             step: item.form.map { Lines.formStep($0.step, of: $0.steps) })
     }
 }
+
+/// What a screen shows of an item while it shows a version of it, the one John read (§6.8, UX-15): the item screen, and a
+/// question pinned in a chat, which shows "exactly as on the item screen" (§7.2). The screen notes the versions it shows in
+/// `ItemCopies` (`show(_:)`, `version(of:)`, `takeNewVersion(_:)`).
+///
+/// While the version shown has the item's display digest, or before one is shown, the screen is the item's own, a newer
+/// copy's context and marks included. Once the item has changed from it, the version's text stays still, the question and
+/// the default line John read, under the bar of the item as it now stands: `Changed · Show new version` until he takes the
+/// new one, or the line the item resolved on once it left the stream (`AnswerBar.make`, rules 1 and 2).
+public struct ShownScreen: Equatable, Sendable {
+    /// The version whose text shows: the one John read while the item has changed from it, else the item.
+    public let item: Item
+    /// What shows of that version: its header, question, command, default line, options and context. Its own bar does not
+    /// show; `bar` does.
+    public let content: ItemScreen
+    /// The bar of the item as it now stands.
+    public let bar: AnswerBar
+
+    /// The screen of `item` while the screen shows `version`, `nil` before it shows one, laid out as `ItemScreen.make` lays
+    /// it out for `now`, `timeZone`, `size` and the device's own marks, `local`.
+    public static func make(
+        item: Item, version: Item?, now: Date, timeZone: TimeZone, size: TypeSize, local: LocalState = LocalState()
+    ) -> ShownScreen {
+        func screen(_ item: Item, displayed: String?) -> ItemScreen {
+            ItemScreen.make(item: item, displayedDigest: displayed, now: now, timeZone: timeZone, size: size, local: local)
+        }
+        let current = screen(item, displayed: version?.displayDigest)
+        guard let version, version.displayDigest != item.displayDigest else {
+            return ShownScreen(item: item, content: current, bar: current.bar)
+        }
+        return ShownScreen(item: version, content: screen(version, displayed: nil), bar: current.bar)
+    }
+}

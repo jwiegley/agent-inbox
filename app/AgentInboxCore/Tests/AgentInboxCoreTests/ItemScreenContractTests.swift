@@ -316,6 +316,61 @@ import AgentInboxFixtures
         #expect(bar(item(positronId), displayed: item(positronId).displayDigest) == .loading)
     }
 
+    /// §6.8, UX-15: a screen that shows a version the item has changed from keeps that version's text still, the question and
+    /// the default line John read, under the bar of the item as it now stands, `Changed · Show new version`, or the line it
+    /// resolved on once it left the stream. Before a version is shown, and while the one shown has the item's display
+    /// digest, the screen is the item's own, a newer copy's context included. The item screen and the chat's pinned questions
+    /// show an item this way (review 1 of Task 34, I1).
+    @Test func aScreenKeepsTheVersionJohnReadUnderTheBarOfTheItemAsItStands() {
+        func shown(_ item: Item, version: Item?, size: TypeSize = .standard, local: LocalState = LocalState()) -> ShownScreen {
+            ShownScreen.make(item: item, version: version, now: t0, timeZone: tz, size: size, local: local)
+        }
+        let read = poll()
+        for version in [nil, read] {
+            let own = shown(read, version: version)
+            #expect(own.item == read && own.content == screen(read, displayed: version?.displayDigest))
+            #expect(own.bar == own.content.bar && panel(own.bar) != nil)
+        }
+        // A newer copy with the same display digest, its context come, shows whole: nothing the digest covers changed.
+        let whole = poll {
+            $0.rev = 2
+            $0.context = "Two files changed: (1) the schema, (2) the loader."
+        }
+        let newer = shown(whole, version: read)
+        #expect(newer.item == whole && newer.content.context == whole.context && panel(newer.bar) != nil)
+
+        // A version the item changed from stays, its text still, under `Changed · Show new version`.
+        let changed = poll {
+            $0.rev = 3
+            $0.ask = "Write the migration for both files?"
+            $0.displayDigest = self.zeros
+        }
+        let frozen = shown(changed, version: whole)
+        #expect(frozen.item == whole && frozen.content == screen(whole) && frozen.bar == .changed)
+        #expect(frozen.content.question == "Write the migration for file (2) only, or both?")
+        // Once John takes the new version, it shows with its answers.
+        let taken = shown(changed, version: changed)
+        #expect(taken.item == changed && taken.content.question == "Write the migration for both files?")
+        #expect(panel(taken.bar) != nil)
+
+        // The bar is the item's as it stands: once it leaves the stream it resolves, over the text John read.
+        let gone = poll {
+            $0.rev = 4
+            $0.stream = nil
+            $0.reason = Reason(code: "answered_in_pane", text: "Answered in the pane: 2", at: self.time("2026-11-07T22:19:30.000Z"))
+            $0.displayDigest = self.zeros
+        }
+        let resolved = shown(gone, version: whole)
+        #expect(resolved.item == whole && resolved.content == screen(whole))
+        #expect(resolved.bar == .resolved(line: "Answered in the pane: 2"))
+
+        // The device's marks and the type size reach the bar as `ItemScreen.make` takes them, a changed version first.
+        let sending = LocalState(sending: [pollId], queued: [], notSent: [:], opened: [])
+        #expect(shown(read, version: read, local: sending).bar == .settled(line: "Sending"))
+        #expect(shown(changed, version: whole, local: sending).bar == .changed)
+        #expect(panel(shown(read, version: nil, size: .accessibility3OrLarger).bar)?.style == .fullWidth)
+    }
+
     @Test func whatTheDeviceCannotActOnNeedsThePaneOrWaitsForItsText() {
         let unknowns: [(String, (inout Item) -> Void)] = [
             ("kind", { $0.kind = "survey" }),
