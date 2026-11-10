@@ -186,3 +186,54 @@ def test_a_format_character_beside_or_inside_an_answers_tokens_leaves_it_an_answ
         assert refusal(text) == ("confirm_control", {"control": "undo", "effect": "undo decision D-3"})
     else:
         assert in_answer_grammar(text) and refusal(text)[0] == "use_answer_bar"
+
+
+# The whole-branch review's finding on grammar.py:107, ruled with its verifier's amended fix, and the coordinator's
+# ruling on Task 40d's wrappers: the check reads a line as its reader may and fails closed, so each of these is an
+# answer, refused as `nix-4 A` is. Between the q-id and its letter, `more` or `drop` may stand any run of characters
+# that are neither letters nor digits, and the word ends at the first such character; `digest` and `rate` lines are
+# read without their trailing punctuation; and a line is read past an addressee, `name:` or `@name`, as the bridge
+# reads a conductor's name before a message.
+
+PUNCTUATED = ["nix-4 a.", "Nix-4 A.", "nix-4 A!", "nix-4 a?", "nix-4 a;", "nix-4 A, please", "nix-4 A. Thanks",
+              "nix-4 A, thanks.", "digest.", "Digest!", "rate nix-4 useful.", "rate D-3 noise!", "nix-4 more.",
+              "nix-4 drop.", "nix-4: a", "nix-4, a", "nix-4 — a", "nix-4 (a)", 'nix-4 "a"',
+              "nix-4 “a”", "nix-4 a͏", "nix-4 a️", "nix-4 B only if CI passes."]
+ADDRESSED = ["nix-steward: nix-4 A", "@nix-steward nix-4 a", "Nix-Steward : nix-4 a", "@nix-steward: digest",
+             "- nix-steward: **nix-4** a", "nix-steward: - nix-4 a", "Thanks.\nnix-steward: nix-4 a"]
+WRAPPED = ["**nix-4** a", "`nix-4` a", "nix-4 **a**", "_nix-4_ a", "**nix-4**: a", "> `nix-4` **more**"]
+
+
+@pytest.mark.parametrize("text", PUNCTUATED + ADDRESSED + WRAPPED)
+def test_a_line_that_a_reader_takes_for_an_answer_is_refused_as_nix_4_a_is(text):
+    assert in_answer_grammar(text) and refusal(text) == ("use_answer_bar", {})
+
+
+@pytest.mark.parametrize("text", ["nix-4 is done", "nix-4 (see the log)", "nix-4, 5 and 6 are done", "nix-4 ab.",
+                                  "Note: nix-4 is done", "@nix-steward please look at nix-4", "digest please.",
+                                  "rate nix-4 good!", "D-3 undone."])
+def test_a_line_that_names_a_question_in_prose_stays_an_instruction(text):
+    assert not in_answer_grammar(text) and passes(text)
+
+
+@pytest.mark.parametrize("line,found", [
+    ("**D-4** undo", ("undo", {"n": "4"})), ("`D-4` undo", ("undo", {"n": "4"})),
+    ("D-4 **undo**", ("undo", {"n": "4"})), ("**drop** nix-worker-1", ("drop", {"name": "nix-worker-1"})),
+    ("**drop nix-worker-1**", ("drop", {"name": "nix-worker-1"})), ("`drop` pi", ("drop", {"name": "pi"})),
+    ("drop **pi**", ("drop", {"name": "pi"})), ("**drop**", None)])
+def test_a_control_word_in_an_emphasis_or_code_wrapper_is_the_control(line, found):
+    assert control_of(line) == found
+
+
+@pytest.mark.parametrize("text,control", [("nix-steward: pause", "pause"), ("@nix-steward close", "close"),
+                                          ("nix-steward: **D-4** undo", "undo"), ("**drop** nix-worker-1", "drop"),
+                                          ("Status first.\n@nix-steward: - resume", "resume")])
+def test_a_control_past_an_addressee_or_in_a_wrapper_needs_its_confirmation(text, control):
+    code, args = refusal(text)
+    assert (code, args["control"]) == ("confirm_control", control)
+    assert passes(text, confirm=control)
+
+
+def test_a_wrapped_drop_names_whom_it_drops_without_the_wrapper():
+    assert refusal("**drop nix-worker-1**") == ("confirm_control", {
+        "control": "drop", "effect": "drop nix-worker-1 from the topic and orphan its items"})

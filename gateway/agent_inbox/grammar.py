@@ -14,6 +14,15 @@ coordinator's ruling on Task 32, in 35c). A line is read past the marks that it 
 heading's or emphasis, since a reader takes `- pause`, `> pause` and `**pause**` for `pause`: a control's word so, and
 an answer's line so, without the emphasis that closes it, so that `- nix-4 a`, `> nix-4 a`, `**nix-4 a**` and
 `1. nix-4 A` are answers as `nix-4 a` is (the coordinator's rulings on Task 32, in 35c, and on Task 35c, in 40d).
+
+The check reads a line as loosely as its reader may, so that whatever a reader takes for an answer is one (the
+whole-branch review's finding on grammar.py:107, ruled with its verifier's amended fix, and the coordinator's ruling on
+Task 40d's wrappers): past an addressee, `name:` or `@name` (`nix-steward: nix-4 A`), as the bridge reads a conductor's
+name before a message; a q-id and its letter, `more` or `drop` with any run of characters that are neither letters nor
+digits between them and after the word (`nix-4: a`, `nix-4 (a)`, `**nix-4** a`, `nix-4 **a**`, `nix-4 A, please`); and
+`digest` and `rate` without their trailing punctuation (`digest.`), though `digest please` is no answer. A control's
+word is read out of the emphasis or code that wraps it (`**D-4** undo`, `**drop** nix-worker-1`). The invisible
+characters between or inside the tokens are the sanitizer's to remove (C0.4 forbids every format character).
 """
 import re
 
@@ -38,12 +47,24 @@ _WORD = re.compile(r"(\w+(?:-\w+)*)(.*)", re.DOTALL)
 _LEADING_MARKS = re.compile(r"(?:(?:[-+*>#_~`]|[0-9]+[.)](?=\s))\s*)+")
 _CLOSING_MARKS = "*_~`"  # the emphasis that may close a line, `**nix-4 a**`'s, which a reader takes for no part of it
 _DECISION = re.compile(r"d-([0-9]+)", re.IGNORECASE)  # the `D-<n>` that begins `D-<n> undo`
+# A q-id's line as its reader may take it, failing closed: any run of characters that are neither letters nor digits
+# may stand between the q-id and its letter, `more` or `drop`, and the word ends at the first character that is neither,
+# as `_WORD` ends a control's word. So punctuation, a dash, brackets, quotes (an iPhone types curly ones), emphasis and
+# a combining mark around the letter or after it leave the line an answer, while `nix-4 is done`, `nix-4 (see the log)`
+# and `nix-4, 5 and 6 are done` stay instructions.
+_LOOSE_ANSWER = re.compile(r"^\s*[a-z0-9-]+-[0-9]+[^a-z0-9]+(?:[a-z]|more|drop)(?:[^a-z0-9].*)?$",
+                           re.IGNORECASE | re.DOTALL)
+_DIGEST_OR_RATE = ANSWER_PATTERNS[1:]  # C8.6's `digest` and `rate`, read again without the line's trailing punctuation
+# An addressee that may begin a line, as the bridge reads a conductor's name before a message (`<name>:`, in any case,
+# white space before the colon or none), and `@name` with or without its colon, read for any name, so that no list of
+# the conductors has to reach the check.
+_ADDRESSEE = re.compile(r"(?:@?[^\W_][\w.-]*\s*:|@[^\W_][\w.-]*)\s*")
 
 
 def in_answer_grammar(text: str) -> bool:
-    """Whether a line of `text`, as it would be typed, is in the steward's answer grammar (C8.6), as it stands or read
-    past its marks (`_unmarked`): an answer, which goes only through the answer path, wherever it stands in the
-    text."""
+    """Whether a line of `text`, as it would be typed, is in the steward's answer grammar (C8.6), as it stands or in any
+    reading of it that a reader may take (`_readings`, `_is_answer`): an answer, which goes only through the answer
+    path, wherever it stands in the text."""
     return _answers(_lines(text))
 
 
@@ -54,20 +75,23 @@ def control_of(line: str) -> tuple[str, dict] | None:
     word, its white space made single spaces, since that is whom the steward is asked to drop; and `D-<n> undo` gives
     `("undo", {"n": "<n>"})`. `drop` with no name is no control, and `<q-id> drop` is an answer. The first word is read
     past the line's leading marks (`_LEADING_MARKS`), and without the emphasis that closes it, so that `- pause`,
-    `> pause`, `**pause**` and `_pause_` are `pause` (the coordinator's ruling on Task 32, in 35c)."""
+    `> pause`, `**pause**` and `_pause_` are `pause` (the coordinator's ruling on Task 32, in 35c); and each word out of
+    the emphasis or code that wraps it, so that `**D-4** undo` and `D-4 **undo**` are `undo`, and `**drop** pi` and
+    `**drop pi**` drop `pi` (the coordinator's ruling on Task 40d's wrappers)."""
     stripped = line.strip()
     marks = _LEADING_MARKS.match(stripped)
     word = _WORD.match(stripped if marks is None else stripped[marks.end():])
     if word is None:
         return None
-    first, rest = word[1].rstrip("_"), word[2]
+    first, rest = word[1].rstrip("_"), word[2].lstrip(_CLOSING_MARKS)  # `**drop** pi`, `**D-4** undo`
     if first.casefold() in _FIRST_WORD_ALONE:
         return first.casefold(), {}
     followed = rest[:1].isspace()  # by another word, which `drop` and `D-<n>` need
     if first.casefold() == "drop":
-        return ("drop", {"name": " ".join(rest.split())}) if followed and rest.strip() else None
+        name = " ".join(rest.split()).strip(_CLOSING_MARKS).strip()  # `**drop nix-worker-1**` drops nix-worker-1
+        return ("drop", {"name": name}) if followed and name else None
     decision = _DECISION.fullmatch(first)
-    second = _WORD.match(rest.lstrip()) if decision is not None and followed else None
+    second = _WORD.match(rest.strip().lstrip(_CLOSING_MARKS)) if decision is not None and followed else None
     if second is not None and second[1].casefold() == "undo":
         return "undo", {"n": decision[1]}
     return None
@@ -79,15 +103,19 @@ def check_steward_text(text: str, confirm: str | None, *, steward: str, topic: s
     `confirm_control` for the first of its lines that is a control `confirm` does not name, with `args.control`, the
     control's word, and `args.effect`, its line of C11.6 for `steward` and its topic, the channel `topic` without its
     `+`. A topic not known, as while the topic is closed, leaves its name out of `close`'s effect. A text with two
-    controls takes two messages, since `confirm` names one control and a confirmation names its effect."""
+    controls takes two messages, since `confirm` names one control and a confirmation names its effect. Each line is
+    read in every reading a reader may take (`_readings`), the answer grammar's and the controls' alike, so that
+    `nix-steward: pause` is `pause`."""
     lines = _lines(text)
     if _answers(lines):
         raise GatewayError("use_answer_bar")
     for each in lines:
-        found = control_of(each)
-        if found is not None and found[0] != confirm:
-            control, args = found
-            raise GatewayError("confirm_control", control=control, effect=_effect(control, args, steward, topic, tz))
+        for reading in _readings(each):
+            found = control_of(reading)
+            if found is not None and found[0] != confirm:
+                control, args = found
+                raise GatewayError("confirm_control", control=control,
+                                   effect=_effect(control, args, steward, topic, tz))
 
 
 def _lines(text: str) -> list[str]:
@@ -99,9 +127,40 @@ def _lines(text: str) -> list[str]:
 
 
 def _answers(lines: list[str]) -> bool:
-    """Whether one of `lines` is, whole, in the answer grammar, as it stands or read past its marks (`_unmarked`)."""
-    return any(pattern.fullmatch(each) for line in lines for each in (line, _unmarked(line))
-               for pattern in ANSWER_PATTERNS)
+    """Whether one of `lines` is, whole, in the answer grammar, as it stands or in any of its readings (`_readings`):
+    by C8.6's patterns verbatim, by the loose reading of a q-id's line (`_LOOSE_ANSWER`), or, for `digest` and `rate`,
+    without the line's trailing punctuation (`_untrailed`)."""
+    return any(_is_answer(reading) for line in lines for reading in _readings(line))
+
+
+def _is_answer(reading: str) -> bool:
+    return (any(pattern.fullmatch(reading) for pattern in ANSWER_PATTERNS)
+            or _LOOSE_ANSWER.fullmatch(reading) is not None
+            or any(pattern.fullmatch(_untrailed(reading)) for pattern in _DIGEST_OR_RATE))
+
+
+def _readings(line: str) -> list[str]:
+    """`line`, stripped, and the readings of it that a reader may take, each once: past its leading marks and without
+    the emphasis that closes it (`_unmarked`), past an addressee (`_addressed`), and past both in either order, so that
+    `- nix-steward: **nix-4** a` and `nix-steward: - nix-4 a` are read as `nix-4** a` and `nix-4 a`. A fixed number of
+    readings, each made in one pass, so that a long line costs no more than a few passes over it."""
+    unmarked, addressed = _unmarked(line), _addressed(line)
+    return list(dict.fromkeys((line, unmarked, addressed, _unmarked(addressed), _addressed(unmarked),
+                               _unmarked(_addressed(unmarked)))))
+
+
+def _addressed(line: str) -> str:
+    """`line`, stripped, past the addressee that it may begin with (`_ADDRESSEE`), or as it stands."""
+    found = _ADDRESSEE.match(line)
+    return line if found is None else line[found.end():].strip()
+
+
+def _untrailed(line: str) -> str:
+    """`line` without the characters at its end that are neither letters nor digits: `digest.` read as `digest`."""
+    end = len(line)
+    while end and not line[end - 1].isalnum():
+        end -= 1
+    return line[:end]
 
 
 def _unmarked(line: str) -> str:
