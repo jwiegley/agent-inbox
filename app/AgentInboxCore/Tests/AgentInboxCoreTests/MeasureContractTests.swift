@@ -203,6 +203,143 @@ import AgentInboxFixtures
         #expect(records.allSatisfy { !$0.fullSwipe && !$0.corrected })
     }
 
+    // MARK: Leaving a screen with a write on its way (review 1 of Task 33)
+
+    /// The item screen moves on at the tap, and the flow gives the answer's outcome later: the time is the time the item was
+    /// on screen, up to the tap, and the record is written once the flow has taken the answer.
+    @Test func anAnswerFromTheScreenCountsItsTimeOnScreenAloneAndIsLoggedOnceTheFlowHasTakenIt() throws {
+        let log = try makeLog()
+        let item = poll()
+        try log.opened(item)
+        clock.advance(4)
+        try log.leftScreen(item.id)
+        // The answer's call, while the next item is on screen, which a lost listener can draw out to its timeouts.
+        clock.advance(30)
+        #expect(try log.records(since: epoch).isEmpty)
+        try log.closed(item.id, outcome: "answered", key: "1", path: .screen, after: .held(holdId: "h-1"))
+        let record = try #require(try log.records(since: epoch).first)
+        #expect(record.activeMs == 4_000 && record.outcome == "answered" && record.key == "1" && record.path == "screen")
+        #expect(try log.todayAnswerDurationsMs(now: clock.now, timeZone: zone) == [4_000])
+    }
+
+    /// Review 1 of Task 33, Q1: an answer the flow refuses, such as a risky one while hera cannot be reached, or one hera
+    /// refuses because the item changed, was never given. Its item is in the stream again, so the record says `left`, with no
+    /// key or path, and today's answer times hold only the answer John gives it later.
+    @Test func anAnswerTheFlowRefusesIsLoggedAsLeftAndAddsNoAnswerTime() throws {
+        let refusals: [FlowResult] = [.refused(line: Lines.riskyOutbox), .refused(line: "Not sent: item changed")]
+        for refusal in refusals {
+            let log = try makeLog()
+            let item = poll()
+            try log.opened(item)
+            clock.advance(4)
+            try log.leftScreen(item.id)
+            clock.advance(1)
+            try log.closed(item.id, outcome: "answered", key: "1", path: .screen, after: refusal)
+            let refused = try #require(try log.records(since: epoch).first, "\(refusal)")
+            #expect(refused.outcome == "left" && refused.key == nil && refused.path == nil, "\(refusal)")
+            #expect(refused.activeMs == 4_000, "\(refusal)")
+            #expect(try log.todayAnswerDurationsMs(now: clock.now, timeZone: zone).isEmpty, "\(refusal)")
+
+            // Back in the stream, it is opened again and answered: one answer, timed from its own opening.
+            try log.opened(item)
+            clock.advance(3)
+            try log.leftScreen(item.id)
+            try log.closed(item.id, outcome: "answered", key: "2", path: .screen, after: .queued)
+            #expect(try log.records(since: epoch).map(\.outcome) == ["left", "answered"], "\(refusal)")
+            #expect(try log.todayAnswerDurationsMs(now: clock.now, timeZone: zone) == [3_000], "\(refusal)")
+        }
+    }
+
+    /// Every outcome but a refusal keeps the outcome given: an answer held, queued or uncertain is an answer, as a swipe
+    /// answer is (`InboxApp.swipeAnswer`), and a Mark read the flow refuses is `left` too.
+    @Test func everyResultButARefusalKeepsTheOutcomeGiven() throws {
+        let log = try makeLog()
+        let results: [FlowResult] = [.held(holdId: "h-2"), .queued, .uncertain(line: Lines.uncertain)]
+        for (n, result) in results.enumerated() {
+            let item = poll(1 + n)
+            try log.opened(item)
+            try log.leftScreen(item.id)
+            try log.closed(item.id, outcome: "answered", key: "1", path: .screen, after: result)
+        }
+        for (n, result) in [FlowResult.held(holdId: "h-3"), .refused(line: Lines.offline(lastSynced: nil))].enumerated() {
+            let item = poll(4 + n)
+            try log.opened(item)
+            try log.leftScreen(item.id)
+            try log.closed(item.id, outcome: "read", key: nil, path: nil, after: result)
+        }
+        let records = try log.records(since: epoch)
+        #expect(records.map(\.outcome) == ["answered", "answered", "answered", "read", "left"])
+        #expect(records.map { $0.path ?? "-" } == ["screen", "screen", "screen", "-", "-"])
+    }
+
+    /// A clock stopped as John leaves the screen stays stopped through a pause and a resume, while the item now on screen runs
+    /// on.
+    @Test func aClockStoppedOnLeavingTheScreenStaysStoppedThroughABackgroundAndBack() throws {
+        let log = try makeLog()
+        let left = poll(1), next = poll(2)
+        try log.opened(left)
+        try log.opened(next)
+        clock.advance(2)
+        try log.leftScreen(left.id)
+        clock.advance(3)
+        try log.paused()
+        clock.advance(60)
+        try log.resumed()
+        clock.advance(5)
+        try log.closed(left.id, outcome: "answered", key: "1", path: .screen, after: .held(holdId: "h-4"))
+        try log.closed(next.id, outcome: "skipped", key: nil, path: nil)
+        #expect(try log.records(since: epoch).map(\.activeMs) == [2_000, 10_000])
+    }
+
+    /// An item opened again before its record is written is on screen again: its clock runs on from where it stopped, and it
+    /// is still one opening. Opened again while the app is out of front, it waits for the resume.
+    @Test func anItemOpenedAgainAfterJohnLeftItsScreenRunsOnFromWhereItStopped() throws {
+        let log = try makeLog()
+        let item = poll()
+        try log.opened(item)
+        clock.advance(2)
+        try log.scrolled(item.id, percent: 40)
+        try log.leftScreen(item.id)
+        clock.advance(10)
+        try log.opened(item)
+        clock.advance(3)
+        try log.paused()
+        try log.leftScreen(item.id)
+        try log.opened(item)
+        clock.advance(60)
+        try log.resumed()
+        clock.advance(1)
+        try log.closed(item.id, outcome: "left", key: nil, path: nil)
+        let records = try log.records(since: epoch)
+        #expect(records.count == 1 && records.first?.activeMs == 6_000 && records.first?.maxScrollPercent == 40)
+    }
+
+    /// Leaving the screen of an item that is not open, or closing one after a result, writes nothing and does not fail.
+    @Test func leavingTheScreenOfAnItemNotOpenChangesNothing() throws {
+        let log = try makeLog()
+        try log.leftScreen("qna:ffffffffffff")
+        try log.closed("qna:ffffffffffff", outcome: "answered", key: "1", path: .screen, after: .held(holdId: "h-5"))
+        try log.closed("qna:ffffffffffff", outcome: "answered", key: "1", path: .screen, after: .refused(line: "x"))
+        #expect(try log.records(since: epoch).isEmpty)
+    }
+
+    /// The close after a result refuses an outcome outside the four as `closed` does, whatever the result, refused included,
+    /// and leaves the item open.
+    @Test func closingAfterAResultRefusesAnOutcomeOutsideTheFourWhateverTheResult() throws {
+        let log = try makeLog(), item = poll(1)
+        try log.opened(item)
+        clock.advance(2)
+        try log.leftScreen(item.id)
+        for result in [FlowResult.held(holdId: "h-6"), .refused(line: Lines.riskyOutbox)] {
+            #expect(throws: TimingLog.UnknownOutcome(outcome: "answerd"), "\(result)") {
+                try log.closed(item.id, outcome: "answerd", key: "1", path: .screen, after: result)
+            }
+        }
+        #expect(try log.records(since: epoch).isEmpty)
+        try log.closed(item.id, outcome: "answered", key: "1", path: .screen, after: .held(holdId: "h-6"))
+        #expect(try log.records(since: epoch).map(\.activeMs) == [2_000])
+    }
+
     // MARK: What a record holds
 
     /// A record names the item's kind, source and risk level as the gateway gave them.

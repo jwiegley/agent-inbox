@@ -99,14 +99,16 @@ public struct TimingRecord: Codable, Equatable, Sendable {
 ///
 /// An item John opens is timed in memory, and its record is written to the store's `timing` table when he closes it, which
 /// `Retention` prunes after 30 days. An item still open when the app is terminated leaves no record. The time counts only
-/// while the app is in front: `paused` and `resumed` bracket the background. Every call may be made from any thread: each one
-/// that times reads the clock under the log's lock, so that calls apply in the order of their times (ruling on Task 27's
-/// clock, Task 30b).
+/// while the app is in front: `paused` and `resumed` bracket the background. An item whose screen John leaves with a write
+/// still on its way stops its clock there (`leftScreen`), and its record waits for the flow's outcome
+/// (`closed(_:outcome:key:path:after:)`). Every call may be made from any thread: each one that times reads the clock under
+/// the log's lock, so that calls apply in the order of their times (ruling on Task 27's clock, Task 30b).
 ///
-/// `opened`, `scrolled`, `paused` and `resumed` touch only what is in memory and throw nothing; they are declared `throws`
-/// like the other calls, so that the app's code reads the same on all of them.
+/// `opened`, `leftScreen`, `scrolled`, `paused` and `resumed` touch only what is in memory and throw nothing; they are declared
+/// `throws` like the other calls, so that the app's code reads the same on all of them.
 public final class TimingLog: Sendable {
-    /// `closed(_:outcome:key:path:)` was given an outcome outside `answered`, `read`, `skipped` and `left`.
+    /// `closed(_:outcome:key:path:)`, or its form `after` a flow's result, was given an outcome outside `answered`, `read`,
+    /// `skipped` and `left`.
     public struct UnknownOutcome: Error, Equatable, Sendable {
         public let outcome: String
 
@@ -125,9 +127,12 @@ public final class TimingLog: Sendable {
         let openedAt: WireTime
         /// The milliseconds counted up to the last stop.
         var activeMs = 0
-        /// When the interval now running began, `nil` while the app is out of front.
+        /// When the interval now running began, `nil` while the app is out of front, and while John is off the item's screen.
         var runningSince: Date?
         var maxScrollPercent = 0
+        /// Whether John has left the item's screen with a write whose outcome is not yet known (`leftScreen(_:)`): its clock
+        /// stays stopped, through a pause and a resume, until the item is closed or opened again.
+        var offScreen = false
 
         /// An opening of `item` at `date`, running unless `running` is `false`.
         init(_ item: Item, at date: Date, running: Bool) {
@@ -164,8 +169,10 @@ public final class TimingLog: Sendable {
 
     /// The outcome of an answer; the only one `todayAnswerDurationsMs` and `corrected(itemId:)` read.
     private static let answered = "answered"
+    /// The outcome of an item John moved away from without answering it, marking it read or skipping it.
+    private static let left = "left"
     /// What John did with an item, the only outcomes a record takes (§6.12).
-    private static let outcomes: Set<String> = [answered, "read", "skipped", "left"]
+    private static let outcomes: Set<String> = [answered, "read", "skipped", left]
     /// The ways to answer from an item that is on screen, which are the ones with a time to measure.
     private static let answeredOnScreen: Set<String> = [AnswerPath.screen.rawValue, AnswerPath.keyboard.rawValue]
     /// How long after a full-swipe answer a correction still counts: 10 minutes (§5.6), in milliseconds.
@@ -184,11 +191,29 @@ public final class TimingLog: Sendable {
     // MARK: Timing an item on screen
 
     /// Starts timing `item`, which John has opened. Opening an item already open changes nothing, so a view that appears twice
-    /// is one opening. The item itself is not kept, only its kind, source and risk level.
+    /// is one opening, unless John has left its screen (`leftScreen(_:)`): it is on screen again, and its clock runs on from
+    /// where it stopped. The item itself is not kept, only its kind, source and risk level.
     public func opened(_ item: Item) throws {
         state.withLock { state in
-            guard state.openings[item.id] == nil else { return }
-            state.openings[item.id] = Opening(item, at: now(), running: !state.paused)
+            guard let opening = state.openings[item.id] else {
+                state.openings[item.id] = Opening(item, at: now(), running: !state.paused)
+                return
+            }
+            guard opening.offScreen else { return }
+            state.openings[item.id]?.offScreen = false
+            state.openings[item.id]?.runningSince = state.paused ? nil : now()
+        }
+    }
+
+    /// Stops the clock of `itemId`, whose screen John has left with a write whose outcome the flow has yet to give, as when he
+    /// answers on the item screen and the next item comes in at once (§6.5): the time it was on screen stays as it is,
+    /// through a pause and a resume, until `closed(_:outcome:key:path:after:)` writes its record once the flow has answered
+    /// (review 1 of Task 33). An item that is not open is passed over.
+    public func leftScreen(_ itemId: String) throws {
+        state.withLock { state in
+            guard state.openings[itemId] != nil else { return }
+            state.openings[itemId]?.stop(at: now())
+            state.openings[itemId]?.offScreen = true
         }
     }
 
@@ -215,14 +240,14 @@ public final class TimingLog: Sendable {
         }
     }
 
-    /// Starts the clock again for every item on screen, and for those opened while the app was out of front. With nothing
-    /// paused it changes nothing.
+    /// Starts the clock again for every item on screen, and for those opened while the app was out of front; an item whose
+    /// screen John has left (`leftScreen(_:)`) stays stopped. With nothing paused it changes nothing.
     public func resumed() throws {
         state.withLock { state in
             guard state.paused else { return }
             state.paused = false
             let at = now()
-            for index in state.openings.values.indices {
+            for index in state.openings.values.indices where !state.openings.values[index].offScreen {
                 state.openings.values[index].runningSince = at
             }
         }
@@ -248,6 +273,20 @@ public final class TimingLog: Sendable {
         }
         guard let closing else { return }
         try insert(closing.record(outcome: outcome, key: key, path: path?.rawValue, fullSwipe: false))
+    }
+
+    /// Ends the timing of `itemId` once the flow has given `result`, the outcome of the write John left its screen with
+    /// (`leftScreen(_:)`), and writes its record: `outcome`, with `key` and `path` for an answer, unless the flow refused the
+    /// write. A refused write did not happen, and its item is in the stream again (§4.7), so the record says `left`, with
+    /// neither key nor path, and adds nothing to today's answer times; a swipe answer the flow refuses leaves no record at all
+    /// (`InboxApp.swipeAnswer`; review 1 of Task 33). An outcome outside the four throws `UnknownOutcome`, whatever the result.
+    public func closed(_ itemId: String, outcome: String, key: String?, path: AnswerPath?, after result: FlowResult) throws {
+        guard Self.outcomes.contains(outcome) else { throw UnknownOutcome(outcome: outcome) }
+        if case .refused = result {
+            try closed(itemId, outcome: Self.left, key: nil, path: nil)
+        } else {
+            try closed(itemId, outcome: outcome, key: key, path: path)
+        }
     }
 
     // MARK: Answers given from the list
