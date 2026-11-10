@@ -1092,3 +1092,48 @@ def test_a_default_after_an_uncertain_send_is_counted_from_its_receipt_when_it_n
                                              "mail: -\n")
     assert tick(ctx, engine, SENT_AT + 60)["state"] == "defaulted"
     assert raised == [("not-applied", {"q_id": "nix-4", "key": "A"})]
+
+# The coordinator's ruling on Task 35c (applied in Task 40d): an answer that agent-deck is called for now, its send's id
+# kept on its row (`_link`), is left `sending` by rule 4's item_changed close and by registration's asked-again close,
+# since its letter may land; the executor's own receipt settles it, `sent` becoming `uncertain` under the question that
+# closed, never `Not sent: item changed`.
+
+def answer_in_agent_decks_call(tmp_path, change):
+    """The answer in flight, sent by its executor, `change` made to its steward's files while agent-deck types it and
+    the engine ticked then; and the executor's send let return, the engine ticked once more: the item and its answer's
+    row during the call, the executor's receipt, the item after, and what the listeners heard."""
+    ctx = fleet(tmp_path)
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    engine, heard = engine_for(ctx)
+    started, release = asyncio.Event(), asyncio.Event()
+    ctx.run = blocked_at(ctx, "send", started, release)
+    async def go():
+        sending = asyncio.create_task(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))
+        await started.wait()  # agent-deck called: the letter may be landing
+        change(ctx)
+        ctx.clock.advance(5)
+        during = await ticked(ctx, engine, ctx.clock.now()), answers_row(ctx)[:2], list(heard)
+        release.set()
+        got = await sending
+        ctx.clock.advance(5)
+        return ctx, during, got, await ticked(ctx, engine, ctx.clock.now()), heard
+    return run(go())
+
+def test_a_topic_closed_while_agent_deck_types_the_answer_leaves_it_sending_until_its_sent_is_uncertain(tmp_path):
+    closed = lambda ctx: steward_file(ctx, "steward-state.json", '{"text_version": 1, "closed": "20261107T224400Z"}')
+    ctx, (during, row, told), got, after, heard = answer_in_agent_decks_call(tmp_path, closed)
+    assert (during["state"], during["answer"]["receipt"]["state"], row[0], told) == (
+        "sending", "sending", "sending", [])  # its executor's still
+    assert (got["state"], sends(ctx.calls)) == ("sent", ["nix-4 A"])  # the executor's own receipt, as typed
+    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(SENT_AT + 10)}
+    assert (after["state"], after["reason"]["code"], after["answer"]["receipt"], answers_row(ctx)[:2], heard) == (
+        "resolved_elsewhere", "question_gone", uncertain, ("uncertain", uncertain), [(STQ, None)])
+
+def test_a_q_id_asked_again_while_agent_deck_types_the_answer_waits_until_its_sent_is_uncertain(tmp_path):
+    ctx, (during, row, told), got, after, heard = answer_in_agent_decks_call(tmp_path, asked_again_in_a_new_topic)
+    assert (during["state"], during["answer"]["answer_id"], row[0], told) == ("sending", ANSWER_ID, "sending", [])
+    assert (got["state"], sends(ctx.calls)) == ("sent", ["nix-4 A"])
+    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(SENT_AT + 10)}
+    assert (after["state"], after["answer"], answers_row(ctx)[:2], heard) == (
+        "open", None, ("uncertain", uncertain), [(STQ, None)])  # then the new question, in the old one's place

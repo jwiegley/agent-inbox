@@ -64,13 +64,13 @@ _TYPED_RECEIPTS = ("sent", "uncertain")  # an answer's receipts once its text wa
 
 class Withdrawal:
     """The rules of withdrawal and the timers, mixed into the engine as its private methods. They use the engine's
-    context and sources, its `_store`, `_tell` and `_raise`, and what registration noted in the tick: the cards it
-    registered as items of their own (`_new_cards`), the chats that took an agent's new message (`_new_agent_messages`)
-    and the sessions it last saw in a menu on a host whose listing is current (`_first_menu_at`). The cards and the
-    chats stay noted until rule 5 has run, which uses the last of them, so that a tick that fails before then leaves
-    them to the next (the coordinator's ruling on Task 26). What the rules keep between ticks is in memory and costs
-    nothing to lose but a timer's start: when each row was first seen in a timed status, and when each chat was last
-    read."""
+    context and sources, its `_store`, `_tell`, `_raise` and `_answer_in_call`, and what registration noted in the
+    tick: the cards it registered as items of their own (`_new_cards`), the chats that took an agent's new message
+    (`_new_agent_messages`) and the sessions it last saw in a menu on a host whose listing is current
+    (`_first_menu_at`). The cards and the chats stay noted until rule 5 has run, which uses the last of them, so that a
+    tick that fails before then leaves them to the next (the coordinator's ruling on Task 26). What the rules keep
+    between ticks is in memory and costs nothing to lose but a timer's start: when each row was first seen in a timed
+    status, and when each chat was last read."""
 
     def __init__(self) -> None:
         self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
@@ -278,11 +278,13 @@ class Withdrawal:
         ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused, on the item and on the
         answer's row of `answers` (`_close`): `closed`, `Already decided: D-<n>`, by John's line for another letter,
         and `item_changed`, `Not sent: item changed`, by a closed topic or its q-id asked again (C11.2; the
-        coordinator's ruling on Task 26), or `uncertain` once it was typed (`_refused_in_sending`). The app's own
-        answer, typed, that John's line for its letter records is `applied` with the line's `D-<n>`, whatever the
-        item's state, the item answered (`_credited`); and a default stamped after such an answer was sent raises the
-        `not-applied` notice, once the close is written, as the settle raises it from `sending` (`_late_default`; the
-        coordinator's rulings on Task 35, C1 and C2, in 35c)."""
+        coordinator's ruling on Task 26), or `uncertain` once it was typed (`_refused_in_sending`); but an answer that
+        agent-deck is called for now, whose letter may land, is left `sending` by the item_changed close, for its
+        executor's own receipt to settle first (`_answer_in_call`; the coordinator's ruling on Task 35c, in 40d). The
+        app's own answer, typed, that John's line for its letter records is `applied` with the line's `D-<n>`, whatever
+        the item's state, the item answered (`_credited`); and a default stamped after such an answer was sent raises
+        the `not-applied` notice, once the close is written, as the settle raises it from `sending` (`_late_default`;
+        the coordinator's rulings on Task 35, C1 and C2, in 35c)."""
         written = []
         for item in open_items(self.ctx.db):
             files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
@@ -293,6 +295,8 @@ class Withdrawal:
                 if outcome is None:
                     continue
                 state, code, winner, variant, args, (refused, refusal) = outcome
+                if refused == "item_changed" and self._answer_in_call(item):  # its letter may land: the executor's
+                    continue
                 if state == "answered":  # the app's own answer, which the steward applied
                     receipt = line_receipt("applied", None, snap.now, self.ctx.cfg.tz)
                     decision = refusal["decision"]

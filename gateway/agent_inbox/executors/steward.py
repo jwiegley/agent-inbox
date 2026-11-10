@@ -55,9 +55,12 @@ settles nothing here but by the reply's own receipt, since a line of the new que
 registration closes the old question. The engine runs the settle before withdrawal, so that a closed topic finds an
 answer that its own evidence settled already; a closed topic that comes first, and a q-id asked again, which
 registration closes before either, make an answer already typed, its receipt `sent`, `uncertain`, since the steward may
-have applied it, and give one still being sent withdrawal's `Not sent: item changed` (the coordinator's rulings on Tasks
-26 and 35). The settle returns the `not-applied` notice of a default stamped after the send, which the engine raises
-once the settle is written, so that a write that fails raises nothing and the next tick's settle raises it once.
+have applied it, and give one still being sent, before agent-deck is called for it, withdrawal's `Not sent: item
+changed` (the coordinator's rulings on Tasks 26 and 35); one that agent-deck is called for, whose letter may land, they
+leave `sending` (`answer_in_call`), so that its executor's own receipt settles it first, and the next tick makes a
+`sent` one `uncertain` (the coordinator's ruling on Task 35c, in 40d). The settle returns the `not-applied` notice of a
+default stamped after the send, which the engine raises once the settle is written, so that a write that fails raises
+nothing and the next tick's settle raises it once.
 
 An answer whose executor is cut off (§4.7, UX-16), by a restart, a crash or its task's cancellation, while it reads the
 steward's files or while agent-deck types, would keep its item and its row of `answers` `sending` for good, since only
@@ -166,7 +169,7 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
         log_event("steward.no_session", target=item["id"])
         return _write(ctx, item["id"], answer, line_receipt("refused", "not_sent", now, ctx.cfg.tz), "refused", now)
     send_id = _link(ctx.db, answer)  # nothing is awaited from here to the send's own row
-    if send_id is None:  # settled meanwhile, its executor held past its bound: nothing is typed
+    if send_id is None:  # settled meanwhile, by the engine past its executor's bound or by withdrawal: nothing is typed
         log_event("steward.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
         return _kept(ctx.db, answer)
     # the answer read again just before agent-deck is called, after the wait for the session's lock: one settled
@@ -203,6 +206,21 @@ def _unsettled(db: sqlite3.Connection, answer: dict) -> bool:
     row = db.execute("SELECT state FROM answers WHERE device_id = ? AND answer_id = ?",
                      (answer["device_id"], answer["answer_id"])).fetchone()
     return row is None or row["state"] == "sending"
+
+
+def answer_in_call(ctx: Context, item: dict) -> bool:
+    """Whether agent-deck is called now, in this process, for the send of the app's answer that the steward question
+    `item` holds in `sending`, the send's id kept on the answer's row (`_link`; `executors.conductor.in_call`): what it
+    types is not yet known, and its letter may land, so that rule 4's item_changed close and registration's asked-again
+    close leave the answer `sending`, for its executor's own receipt to settle first (the coordinator's ruling on Task
+    35c, in 40d)."""
+    answer = item["answer"]
+    if answer is None or item["state"] != "sending":
+        return False
+    row = ctx.db.execute("SELECT payload FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'answer' AND "
+                         "state = 'sending'", (answer["device_id"], answer["answer_id"])).fetchone()
+    send_id = None if row is None else json.loads(row["payload"]).get("send_id")
+    return send_id is not None and in_call(ctx, send_id)
 
 
 def _kept(db: sqlite3.Connection, answer: dict) -> dict | None:

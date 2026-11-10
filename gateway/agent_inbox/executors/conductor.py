@@ -54,7 +54,8 @@ whose send this process no longer awaits (`match_replies`), and one whose call o
 and a grace for the kill and the reap, an age measured on the monotonic clock, so that a step of the wall clock cuts off
 no send still in flight; the gateway's startup settles every one, since a new process awaits none. Until then, while
 agent-deck is called for a send, what it types is not yet known, and the steward executor's settle of a cut-off answer
-leaves the answer that the send carries to it (`in_call`; the review of Task 35c).
+leaves the answer that the send carries to it (`in_call`; the review of Task 35c), as rule 4's item_changed close and
+registration's asked-again close do (the coordinator's ruling on Task 35c, in 40d).
 
 `match_replies` reads, at each engine tick, each `sent` row's transcript from its baseline for the turn that answers its
 prompt (`poll`, as the discussion worker reads one, §7.5), at most two polls at a time, each up to the launcher's 30 s,
@@ -687,9 +688,10 @@ def _in_flight(ctx: Context, flight: _Flight | None) -> bool:
 
 def in_call(ctx: Context, send_id: str) -> bool:
     """Whether agent-deck is called for the send `send_id` in this process now, its outcome still awaited within its
-    bound (`_in_flight`): what it types is not yet known, so that nothing else settles the write that the send carries
-    meanwhile, which the steward executor's settle of a cut-off answer reads (the review of Task 35c). Before the call,
-    the send checks that its write is still wanted (`send`'s `wanted`)."""
+    bound (`_in_flight`): what it types is not yet known, so that the steward executor's settle of a cut-off answer
+    (the review of Task 35c), rule 4's item_changed close and registration's asked-again close (the coordinator's ruling
+    on Task 35c, in 40d; `executors.steward.answer_in_call`) each leave the answer that the send carries to the send's
+    own outcome. Before the call, the send checks that its write is still wanted (`send`'s `wanted`)."""
     flight = _FLIGHTS.get(send_id)
     return _in_flight(ctx, flight) and flight.called_at is not None
 

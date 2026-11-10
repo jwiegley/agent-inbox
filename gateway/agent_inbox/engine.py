@@ -55,7 +55,7 @@ from dataclasses import dataclass
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import conductor_name_of, match_replies
-from agent_inbox.executors.steward import sent_answer, settle, settle_cut_off
+from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -487,10 +487,15 @@ class Engine(Withdrawal):
         keeps what its ledger said of it, its risk, deadline, default and blocking (`_LEDGER_SAYS`). A row that asks
         the q-id again in a new topic (`withdrawal.asked_again`) is a new question under the old id: the old one, still
         open, is closed as gone first, an answer still being sent to it refused `item_changed` (the coordinator's ruling
-        on Task 26), and the new one registers in its place (the ruling carried to Task 26)."""
+        on Task 26), and the new one registers in its place (the ruling carried to Task 26); but while agent-deck is
+        called for that answer, whose letter may land, the old one is left `sending` and the new one waits, so that the
+        executor's own receipt settles the answer first (`_answer_in_call`; the coordinator's ruling on Task 35c, in
+        40d)."""
         item_id = f"stq:{files.name}:{q_id}"
         stored = before = get_item(self.ctx.db, item_id)
         if stored is not None and asked_again(stored, row, files, snap.now):
+            if self._answer_in_call(stored):
+                return
             if is_open(stored):
                 before = self._close(stored, "resolved_elsewhere", "question_gone", snap.now, None,
                                      receipt=self._refused_in_sending(stored, "item_changed", snap.now))
@@ -566,8 +571,9 @@ class Engine(Withdrawal):
     def _settle_cut_off_answers(self, stewards: dict[str, StewardFiles], now: float) -> list[dict]:
         """Each steward question still `sending` whose answer no executor of this process holds any more, its executor
         cut off by a restart, a crash or its task's cancellation, or held past its bound with agent-deck not called for
-        its send (the review of Task 35c), settled by its steward's lines in `stewards` and then from its send's row of
-        `conductor_sends`, which `_match_replies` settled first when the send was cut off too (`steward.settle_cut_off`,
+        its send, or called past the conductor route's own bound (the review of Task 35c), settled by its steward's
+        lines in `stewards` and then from its send's row of `conductor_sends`, which `_match_replies` settled first
+        when the send was cut off too (`steward.settle_cut_off`,
         §4.7): its answer `applied` or `not_applied` by a line, or `Not sent` or `uncertain` by the row, the item
         answered or back in its run, and the listeners told that it left `sending`, as the settle tells them, and then
         the settle's notice raised; or its answer `sent`, the item left `sending` for the settle of the sent answers,
@@ -591,6 +597,12 @@ class Engine(Withdrawal):
             except Exception as error:
                 log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
         return written
+
+    def _answer_in_call(self, item: dict) -> bool:
+        """Whether agent-deck is called now for the send of the app's answer that the steward question `item` holds in
+        `sending` (`executors.steward.answer_in_call`), which registration's asked-again close and withdrawal's rule 4
+        leave to its executor's own receipt (the coordinator's ruling on Task 35c, in 40d)."""
+        return answer_in_call(self.ctx, item)
 
     def _raise(self, notice: tuple[str, dict] | None) -> None:
         """A settle's notice, `(check, args)`, raised by the context's `raise_notice` once the settle is written, so
