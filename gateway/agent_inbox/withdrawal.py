@@ -104,9 +104,15 @@ class Withdrawal:
 
     def _refused_in_sending(self, item: dict, code: str, now: float, **args: object) -> dict | None:
         """C11.2's receipt `refused` for `code`, filled from `args`, of the answer of a steward question that closes
-        while the answer is still being sent (the coordinator's ruling on Task 26); None for an item in any other
-        state, whose answer keeps its receipt, a hold that the listeners drop included."""
-        return None if item["state"] != "sending" else line_receipt("refused", code, now, self.ctx.cfg.tz, **args)
+        while the answer is still being sent (the coordinator's ruling on Task 26); `uncertain` in its place for an
+        answer already typed, its receipt `sent`, whose question a closed topic or its q-id asked again closes
+        (`item_changed`), since the steward may have applied it (the coordinator's ruling on Task 35, in 35c); None for
+        an item in any other state, whose answer keeps its receipt, a hold that the listeners drop included."""
+        if item["state"] != "sending":
+            return None
+        if code == "item_changed" and ((item["answer"] or {}).get("receipt") or {}).get("state") == "sent":
+            return line_receipt("uncertain", None, now, self.ctx.cfg.tz)
+        return line_receipt("refused", code, now, self.ctx.cfg.tz, **args)
 
     # Rule 1 (§4.7, §4.8; C8.1, C8.2).
 
@@ -265,7 +271,7 @@ class Withdrawal:
         ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused, on the item and on the
         answer's row of `answers` (`_close`): `closed`, `Already decided: D-<n>`, by John's line for another letter,
         and `item_changed`, `Not sent: item changed`, by a closed topic or its q-id asked again (C11.2; the
-        coordinator's ruling on Task 26)."""
+        coordinator's ruling on Task 26), or `uncertain` once it was typed (`_refused_in_sending`)."""
         written = []
         for item in open_items(self.ctx.db):
             files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
@@ -599,8 +605,8 @@ def asked_again(stored: dict, row: QuestionRow | None, files: StewardFiles, now:
 def decision_line(q_id: str, since: float, files: StewardFiles, row: QuestionRow | None) -> Decision | None:
     """The newest DECISIONS.md line that names `q_id`, of those stamped at or after the question's `since` as its
     Questions row `row` gives it, read against `since`, when the gateway first saw the question, else `since` itself,
-    since q-ids start again with each topic (the rulings carried to Tasks 26 and 35, (b)). Rule 4 reads a question's
-    lines through it, and so do the steward executor's last look and its settle (Task 35)."""
+    since q-ids start again with each topic (the rulings carried to Tasks 26 and 35, (b)). Rule 4, the steward
+    executor's last look and its settles read a question's lines through it (`question_evidence`)."""
     asked = None if row is None else _row_since(row.since, since)
     begun = since if asked is None else asked
     found = [line for line in files.decisions if line.q_id == q_id and line.at >= begun]
@@ -633,33 +639,53 @@ def _decision_winner(line: Decision) -> dict:
     return winner
 
 
+def question_evidence(item: dict, files: StewardFiles, now: float) -> tuple[str, Decision | None] | None:
+    """What a steward's `files` say of its question `item` at `now`, the first of these in the one order that rule 4
+    (`_steward_outcome`), the steward executor's last look and its settles read them in (the coordinator's ruling on
+    Task 35, in 35c): `("asked_again", None)`, its q-id used again by a new topic (`asked_again`); `("decided", line)`,
+    the newest DECISIONS.md line that names the q-id (`decision_line`); `("closed", None)`, its topic closed, its
+    ledger read or not; `("gone", None)`, a ledger that was read and lacks its row; or None for none of these, a
+    ledger that could not be read saying nothing (Task 16)."""
+    q_id = item["native"]["q_id"]
+    row = _question_row(files, q_id)
+    if asked_again(item, row, files, now):
+        return "asked_again", None
+    line = decision_line(q_id, parse_ts(item["since"]), files, row)
+    if line is not None:
+        return "decided", line
+    if files.state.closed:
+        return "closed", None
+    if files.ledger is not None and row is None:
+        return "gone", None
+    return None
+
+
 def _steward_outcome(item: dict, files: StewardFiles, now: float
                      ) -> tuple[str, str, dict | None, int, dict, tuple[str, dict]] | None:
     """What a steward's files make of its open question at `now`: (state, C1.5 code, winner, variant, the reason's
     arguments, and the C11.2 code and arguments of the receipt that refuses the question's answer if it is still
-    being sent), or None for nothing.
+    being sent), or None for nothing; the files' evidence read in its one order (`question_evidence`).
 
-    A question whose q-id a new topic has used again (`asked_again`) is gone, whatever rung the new question has
-    reached, since an answer to the old one would be typed with the q-id and applied to the new. Else a DECISIONS.md
-    line that names the q-id (`decision_line`) closes it as the line says (`decision_outcome`). In `sending` only
-    John's line for another letter than the one sent closes it, and refuses the answer; every other line of a question
-    in `sending` is the steward executor's settle's (Task 35). With no line, a closed topic closes every question of
-    the steward, its ledger read or not, and a ledger that was read and lacks the question's row closes it, but in
-    `sending`, where the settle reads the answer's fate from its line or its clock; a ledger that could not be read
-    closes nothing (Task 16)."""
-    row = _question_row(files, item["native"]["q_id"])
-    if asked_again(item, row, files, now):
-        return "resolved_elsewhere", "question_gone", None, 0, {}, _ITEM_CHANGED
-    line = decision_line(item["native"]["q_id"], parse_ts(item["since"]), files, row)
+    A question whose q-id a new topic has used again is gone, whatever rung the new question has reached, since an
+    answer to the old one would be typed with the q-id and applied to the new. Else a DECISIONS.md line that names the
+    q-id closes it as the line says (`decision_outcome`). In `sending` only John's line for another letter than the one
+    sent closes it, and refuses the answer; every other line of a question in `sending` is the steward executor's
+    settle's (Task 35). With no line, a closed topic closes every question of the steward, its ledger read or not, and
+    a ledger that was read and lacks the question's row closes it, but in `sending`, where the settle reads the
+    answer's fate from its line or its clock; a ledger that could not be read closes nothing (Task 16)."""
+    found = question_evidence(item, files, now)
+    if found is None:
+        return None
+    evidence, line = found
     sending = item["state"] == "sending"
-    if line is not None:
+    if evidence == "decided":
         if sending and (line.who_kind != "john" or line.letter == (item["answer"] or {}).get("choice")):
             return None
         state, code, variant, args = decision_outcome(line, item)
         return state, code, _decision_winner(line), variant, args, ("closed", {"decision": f"D-{line.n}"})
-    if files.state.closed or (files.ledger is not None and row is None and not sending):
-        return "resolved_elsewhere", "question_gone", None, 0, {}, _ITEM_CHANGED
-    return None
+    if evidence == "gone" and sending:
+        return None
+    return "resolved_elsewhere", "question_gone", None, 0, {}, _ITEM_CHANGED
 
 
 def asks(item: dict) -> bool:

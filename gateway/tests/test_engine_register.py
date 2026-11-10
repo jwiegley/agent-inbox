@@ -472,14 +472,15 @@ def test_a_quiet_steward_costs_no_call_a_tick(tmp_path):
     assert len(calls(fake, "last_response")) == 1
     fake.state = view(2)  # a new pass
     run(engine.tick())
-    files = fake.stewards["nix-steward"]
-    fake.stewards = {"nix-steward": dataclasses.replace(files, status_mtime=files.status_mtime + 60)}  # a turn ended
+    files = fake.steward_files["nix-steward"]
+    # a turn ended
+    fake.steward_files = {"nix-steward": dataclasses.replace(files, status_mtime=files.status_mtime + 60)}
     run(engine.tick())
     assert len(calls(fake, "last_response")) == 3
 
 def test_a_q_line_paged_with_no_john_row_is_the_stewards_question(tmp_path):
     ctx = make_ctx(tmp_path)
-    files = FakeSources(now=T0).stewards["nix-steward"]
+    files = FakeSources(now=T0).steward_files["nix-steward"]
     run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1),
                                 stewards={"nix-steward": dataclasses.replace(files, ledger=None)})).tick())
     item = get_item(ctx.db, "stq:nix-steward:nix-4")
@@ -499,7 +500,7 @@ def test_a_q_line_in_another_pane_is_that_panes_question_and_a_steward_unread_gi
 def test_a_steward_question_the_shaper_refuses_is_logged_and_the_rest_go_on(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
-    files = FakeSources(now=T0).stewards["nix-steward"]
+    files = FakeSources(now=T0).steward_files["nix-steward"]
     odd = dataclasses.replace(files.ledger.questions[0], q="Nix-9")
     ledger = dataclasses.replace(files.ledger, questions=(odd, *files.ledger.questions))
     run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS,
@@ -885,7 +886,7 @@ def nix4_row(files, **changes):
 
 def test_a_steward_question_keeps_what_its_row_said_while_the_ledger_is_unread(tmp_path):
     ctx = make_ctx(tmp_path)
-    files = FakeSources(now=T0).stewards["nix-steward"]
+    files = FakeSources(now=T0).steward_files["nix-steward"]
     fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1),
                        stewards={"nix-steward": nix4_row(files, protected="yes")})
     engine = Engine(ctx, fake)
@@ -895,11 +896,11 @@ def test_a_steward_question_keeps_what_its_row_said_while_the_ledger_is_unread(t
     assert said == {"risk": {"level": "protected", "rule": "steward-protected", "context_word": None},
                     "deadline": "2026-11-08T17:00:00.000Z", "default": {"text": "hold", "by_text": "17:00Z"},
                     "blocking": {"value": True, "how": "steward-items", "blocks": 1}}
-    fake.now, fake.stewards = T0 + 5, {"nix-steward": dataclasses.replace(files, ledger=None)}  # a torn read
+    fake.now, fake.steward_files = T0 + 5, {"nix-steward": dataclasses.replace(files, ledger=None)}  # a torn read
     run(engine.tick())
     kept = get_item(ctx.db, "stq:nix-steward:nix-4")
     assert {key: kept[key] for key in said} == said and kept["options"] == shown["options"]
-    fake.now, fake.stewards = T0 + 10, {"nix-steward": files}  # read again: its row says no protection now
+    fake.now, fake.steward_files = T0 + 10, {"nix-steward": files}  # read again: its row says no protection now
     run(engine.tick())
     assert get_item(ctx.db, "stq:nix-steward:nix-4")["risk"] == {"level": "routine", "rule": None,
                                                                   "context_word": None}
@@ -1183,7 +1184,7 @@ def test_a_steward_line_in_colour_is_still_the_stewards_question(tmp_path):
                  else q for q in RAW["questions"]]
     response = ("\x1b[2mA pins nixpkgs to 24.11; B follows unstable. My recommendation: A.\x1b[0m\n\n\x1b[1m" + LINE
                 + "\x1b[0m")
-    files = FakeSources(now=T0).stewards["nix-steward"]
+    files = FakeSources(now=T0).steward_files["nix-steward"]
     run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=SESSIONS, state=view(1, questions=questions),
                                 state_changed=True, stewards={"nix-steward": dataclasses.replace(files, ledger=None)},
                                 last_responses={NIX: response})).tick())

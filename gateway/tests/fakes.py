@@ -20,10 +20,12 @@ class FakeSources:
     """A `Sources` whose snapshot fields, transcript, last responses and panes the test sets directly. Each snapshot is
     made of the fields as they stand when it is taken, `now` included, whatever time the engine asks at; the router ids
     asked for are recorded but read nothing. The router's store and the discussion store hold nothing unless they are
-    given, and None for either is a store that could not be read. Its `stewards` are the fixture conductor's, as Task
-    16's reader reads them, unless `stewards=` is given; `question` is what every transcript read gives, the launcher's
-    failure when it is not given; `last_responses` and `panes` map a session id to its text, a session not named having
-    none. Every call is appended to `calls`, as its name and arguments."""
+    given, and None for either is a store that could not be read. Its stewards' files, `steward_files`, are the fixture
+    conductor's, as Task 16's reader reads them, unless `stewards=` is given, and `stewards()` reads them as they stand
+    (the Sources protocol's, which the engine's settle reads after the replies; Task 35c); `question` is what every
+    transcript read gives, the launcher's failure when it is not given; `last_responses` and `panes` map a session id
+    to its text, a session not named having none. Every call but `stewards()` is appended to `calls`, as its name and
+    arguments."""
 
     def __init__(self, *, now: float, router_rows: list[RouterRow] | None = _EMPTY, router_source: str = "ok",
                  discussions: tuple[list[Discussion], list[Turn]] | None = _EMPTY, state: StateView | None = None,
@@ -37,7 +39,7 @@ class FakeSources:
         self.discussions = ([], []) if discussions is _EMPTY else discussions
         self.state = state
         self.state_changed = state_changed
-        self.stewards = StewardReader(FIXTURES / "conductor").scan() if stewards is None else stewards
+        self.steward_files = StewardReader(FIXTURES / "conductor").scan() if stewards is None else stewards
         self.sessions = {} if sessions is None else sessions
         self.hosts = {} if hosts is None else hosts
         self.discussion_source = discussion_source
@@ -51,14 +53,14 @@ class FakeSources:
         """A copy of these sources that holds `stewards` as its stewards' files, every other field as it stands here,
         and that records its own calls."""
         other = copy.copy(self)
-        other.stewards = stewards
+        other.steward_files = stewards
         other.calls = []
         return other
 
     async def snapshot(self, now: float, router_ids: Iterable[str] = ()) -> Snapshot:
         self.calls.append(("snapshot", now, tuple(router_ids)))
         return Snapshot(self.now, self.router_rows, self.router_source, self.discussions, self.state,
-                        self.state_changed, self.stewards, self.sessions, self.hosts, self.discussion_source,
+                        self.state_changed, self.steward_files, self.sessions, self.hosts, self.discussion_source,
                         self.state_source)
 
     async def question(self, identity: dict, tool: str | None) -> dict:
@@ -72,3 +74,6 @@ class FakeSources:
     async def pane(self, session: Session) -> str | None:
         self.calls.append(("pane", session.id))
         return self.panes.get(session.id)
+
+    async def stewards(self) -> dict[str, StewardFiles]:
+        return self.steward_files

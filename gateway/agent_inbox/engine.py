@@ -23,9 +23,10 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
 - The replies to the conductor route's sends, which no source holds, are read from each send's transcript and joined to
   their chats (`executors.conductor.match_replies`, §7.5), once a tick, by this one scheduler (ruling F-10).
 - An answer that the conductor route has typed to a steward, its question still `sending`, is settled from the
-  steward's reply to it and its files (`executors.steward.settle`, §12.4 B step 4), once the replies are in and before
-  withdrawal, so that a closed topic's rule 4 finds an answer that its own evidence settled already; and first, one
-  whose executor was cut off, from its send's row (`executors.steward.settle_cut_off`, §4.7).
+  steward's reply to it and its files (`executors.steward.settle`, §12.4 B step 4), read again once the replies are in
+  and before withdrawal, so that a closed topic's rule 4 finds an answer that its own evidence settled already; and
+  first, one whose executor was cut off, from its steward's lines and then its send's row
+  (`executors.steward.settle_cut_off`, §4.7). A settle's notice is raised once its write has landed.
 Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
 an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first. The notes
 are kept until withdrawal's rule 5 has used them, so a tick that fails before then leaves them to the next.
@@ -209,7 +210,7 @@ class Engine(Withdrawal):
     async def _tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
-        (`_match_replies`), and the steward answers that they and the stewards' files settle
+        (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); and last the rules of withdrawal and the timers, in their order
         (`Withdrawal._withdraw`). Every write of the tick, a matched reply's and a settle's included, moves the head,
         so `tick` wakes the streams for it."""
@@ -228,7 +229,7 @@ class Engine(Withdrawal):
         if seen is None:
             self._first_start(snap)
         await self._match_replies(snap.now)
-        self._settle_steward_answers(snap)
+        await self._settle_steward_answers(snap.now)
         await self._withdraw(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
 
@@ -507,19 +508,26 @@ class Engine(Withdrawal):
 
     # Steward answers (§12.4 B step 4; UX-4).
 
-    def _settle_steward_answers(self, snap: Snapshot) -> list[dict]:
-        """First the answers whose executor was cut off (`_settle_cut_off_answers`); then each steward question still
-        `sending` whose answer the conductor route has sent (`steward.sent_answer`), settled by its steward's reply to
-        the send and its files (`steward.settle`), its reason printed in the context's zone and a default that won
-        after the send raising the context's `not-applied` notice: the item's new state, reason and answer, and the
-        answer's receipt on its row of `answers`, in one transaction; and the listeners told that the item left
-        `sending`, as withdrawal tells them, with no winner: the hold of the answer settled was applied already, and a
-        More's or a Drop's still pending on the question drops as a plain `Not sent`. An answer still being sent is
-        its executor's, and a steward that the snapshot lacks says nothing (the ruling carried to Task 26, (a)). One
-        question that cannot be settled is logged, and keeps no other from its settle."""
-        written = self._settle_cut_off_answers(snap.now)
+    async def _settle_steward_answers(self, now: float) -> list[dict]:
+        """The stewards' files read again, after the replies, so that a line written since the tick's snapshot is seen
+        (the coordinator's ruling on Task 35, in 35c); then first the answers whose executor was cut off
+        (`_settle_cut_off_answers`); then each steward question still `sending` whose answer the conductor route has
+        sent (`steward.sent_answer`), settled by its steward's reply to the send and its files (`steward.settle`), its
+        reason printed in the context's zone: the item's new state, reason and answer, and the answer's receipt on its
+        row of `answers`, in one transaction; the listeners told that the item left `sending`, as withdrawal tells
+        them, with no winner: the hold of the answer settled was applied already, and a More's or a Drop's still
+        pending on the question drops as a plain `Not sent`; and then the settle's notice raised (`_raise`), never
+        before its write has landed. An answer still being sent is its executor's, and a steward that the read lacks
+        says nothing (the ruling carried to Task 26, (a)); a read that fails settles nothing this tick. One question
+        that cannot be settled is logged, and keeps no other from its settle."""
+        try:
+            stewards = await self.sources.stewards()
+        except Exception as error:
+            log_event("steward.read_failed", error=type(error).__name__.lower())
+            return []
+        written = self._settle_cut_off_answers(stewards, now)
         for item in open_items(self.ctx.db):
-            files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
+            files = stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
             if files is None or item["state"] != "sending":
                 continue
             try:
@@ -527,34 +535,36 @@ class Engine(Withdrawal):
                 if found is None:
                     continue
                 answer, reply = found
-                settled = settle(item, answer, files, reply, snap.now, tz=self.ctx.cfg.tz,
-                                 raise_notice=self.ctx.raise_notice)
+                settled = settle(item, answer, files, reply, now, tz=self.ctx.cfg.tz)
                 if settled is None:
                     continue
-                fields = settled[1]
+                _, fields, notice = settled
                 with txn(self.ctx.db):
                     record_receipt(self.ctx.db, answer["device_id"], answer["answer_id"], fields["answer"]["receipt"])
-                    written.append(self._store({**item, **fields}, item, snap.now))
+                    written.append(self._store({**item, **fields}, item, now))
                 self._tell(item["id"], None)
+                self._raise(notice)
             except Exception as error:
                 log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
         return written
 
-    def _settle_cut_off_answers(self, now: float) -> list[dict]:
-        """Each steward question still `sending` whose answer no executor of this process sends any more, its executor
-        cut off by a restart, a crash or its task's cancellation, settled from its send's row of `conductor_sends`,
-        which `_match_replies` settled first when the send was cut off too (`steward.settle_cut_off`, §4.7): its
-        answer `Not sent` or `uncertain`, the item back in its run and the listeners told that it left `sending`, as
-        the settle tells them; or its answer `sent`, the item left `sending` for the settle of the sent answers, which
-        follows in the same tick. Whatever the steward's files say, since the send's row alone tells what became of the
-        send. The items that left `sending` are returned. One question that cannot be settled is logged, and keeps no
-        other from its settle."""
+    def _settle_cut_off_answers(self, stewards: dict[str, StewardFiles], now: float) -> list[dict]:
+        """Each steward question still `sending` whose answer no executor of this process holds any more, its executor
+        cut off by a restart, a crash or its task's cancellation, or held past its bound, settled by its steward's
+        lines in `stewards` and then from its send's row of `conductor_sends`, which `_match_replies` settled first
+        when the send was cut off too (`steward.settle_cut_off`, §4.7): its answer `applied` or `not_applied` by a
+        line, or `Not sent` or `uncertain` by the row, the item answered or back in its run, and the listeners told
+        that it left `sending`, as the settle tells them, and then the settle's notice raised; or its answer `sent`,
+        the item left `sending` for the settle of the sent answers, which follows in the same tick. The items that
+        left `sending` are returned. One question that cannot be settled is logged, and keeps no other from its
+        settle."""
         written = []
         for item in open_items(self.ctx.db):
             if not item["id"].startswith("stq:") or item["state"] != "sending":
                 continue
             try:
-                if settle_cut_off(self.ctx, item, now) is None:
+                settled = settle_cut_off(self.ctx, item, stewards.get(item["native"]["steward"]), now)
+                if settled is None:
                     continue
                 stored = get_item(self.ctx.db, item["id"])
                 if stored["rev"] != item["rev"]:
@@ -562,9 +572,22 @@ class Engine(Withdrawal):
                 if stored["state"] != "sending":
                     written.append(stored)
                     self._tell(item["id"], None)
+                self._raise(settled[1])
             except Exception as error:
                 log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
         return written
+
+    def _raise(self, notice: tuple[str, dict] | None) -> None:
+        """A settle's notice, `(check, args)`, raised by the context's `raise_notice` once the settle is written, so
+        that a write that fails raises nothing and the next tick's settle raises it once. A notice that cannot be
+        raised is logged."""
+        if notice is None:
+            return
+        check, args = notice
+        try:
+            self.ctx.raise_notice(check, **args)
+        except Exception as error:
+            log_event("steward.notice_failed", check=check, error=type(error).__name__.lower())
 
     # Pages (§4.3 rows 7, 8, 10, 13 and 14; §8.2).
 

@@ -5,64 +5,77 @@ writes.
 
 The gate and the last look (§12.4 B step 3; the ruling self3140-11). When the answer's hold falls due its applier has
 set the item `sending`, and before anything is typed the steward's files are read again, by the engine's reader, off
-the event loop, so that no answer is typed to a question decided or gone meanwhile. In this order, each refusal
-sending nothing: no files of the steward's to read, with no reader or no directory of its name, `not_sent`; the
-question's q-id asked again by a new topic (`withdrawal.asked_again`), `item_changed`, since `nix-4 A` would answer the
-new question; a
-DECISIONS.md line that names the q-id, counted only from the question's `since` as its Questions row gives it, since
-q-ids start again with each topic (the rulings carried to Tasks 26 and 35, (b)), `closed`, `Already decided: D-<n>`;
-a closed topic, or a ledger that was read and lacks the question's row, `item_changed`, `Not sent: item changed`; and a
-ledger that cannot be read, which cannot say that the question is still asked, or a steward no longer ready for the
-app's answers, the gate (`readers.stewards.ready`: a `text_version` of 1 or more, its own text carrying it, its topic
-not closed), `not_sent`. The item is then `refused`, back in its run while its question is open (C1.4), and the
-engine's rule 4 closes it on the evidence that refused it.
+the event loop, so that no answer is typed to a question decided or gone meanwhile. With no files of the steward's to
+read, with no reader or no directory of its name, `not_sent`; then the files' evidence of the question, read in the one
+order that rule 4 reads it in too (`withdrawal.question_evidence`; the coordinator's ruling on Task 35, in 35c): its
+q-id asked again by a new topic, `item_changed`, since `nix-4 A` would answer the new question; a DECISIONS.md line
+that names the q-id, counted only from the question's `since` as its Questions row gives it, since q-ids start again
+with each topic (the rulings carried to Tasks 26 and 35, (b)), `closed`, `Already decided: D-<n>`; a closed topic, or a
+ledger that was read and lacks the question's row, `item_changed`, `Not sent: item changed`; and last a ledger that
+cannot be read, which cannot say that the question is still asked, or a steward no longer ready for the app's answers,
+the gate (`readers.stewards.ready`: a `text_version` of 1 or more, its own text carrying it, its topic not closed),
+`not_sent`. Each refusal sends nothing. The item is then `refused`, back in its run while its question is open (C1.4),
+and the engine's rule 4 closes it on the evidence that refused it.
 
 Otherwise the answer is typed once by `executors.conductor.send`, op `answer`, into the session that the catalog's
 conductors name for the steward (`conductor.conductor_session`), where More and Drop go, its reply to come in the
-steward's chat.
-Sent, its receipt is `Sent · the steward applies it at its next turn`, the item stays `sending`, and the answer's row of
-`answers` keeps, beside what its applier sent, when the send returned (`sent_at`) and the send's id (`send_id`), from
-which the settle reads it (`sent_answer`). A send whose text may have landed (a timeout, a tagged line, an answer out
-of form) is `uncertain`, the item `uncertain` in its run, never sent again (§4.7); one refused before anything was typed
-is `refused`, `Not sent`, or C11.1's line for the conductor path while no router copy is approved, the item `refused`
-in its run. The receipt goes on the answer's row and on the item only while the answer is still in flight: one that
-the engine settled while it was being sent, rule 4 closing its question, keeps that settle (`receipts.record_receipt`'s
-`unsettled_only`), so that nothing settles an answer twice. Each send, made or refused, is one `steward-answer` record:
-the answer, the send's id, the receipt's state and code, and the signature of the request that gave the answer, which
-on the router's path R1 keeps in its task log (C8.2) and which nothing else on the steward's keeps (§12.9).
+steward's chat. Sent, its receipt is `Sent · the steward applies it at its next turn`, the item stays `sending`, and the
+answer's row of `answers` keeps, beside what its applier sent, when the send returned (`sent_at`) and the send's id
+(`send_id`), from which the settle reads it (`sent_answer`). A send whose text may have landed (a timeout, a tagged
+line, an answer out of form) is `uncertain`, the item `uncertain` in its run, never sent again (§4.7); one refused
+before anything was typed is `refused`, `Not sent`, or C11.1's line for the conductor path while no router copy is
+approved, the item `refused` in its run. The receipt goes on the answer's row and on the item only while the answer is
+still in flight: one that the engine settled while it was being sent, rule 4 closing its question, keeps that settle
+(`receipts.record_receipt`'s `unsettled_only`), so that nothing settles an answer twice. Each send, made or refused, is
+one `steward-answer` record: the answer, the send's id, the receipt's state and code, and the signature of the request
+that gave the answer, which on the router's path R1 keeps in its task log (C8.2) and which nothing else on the steward's
+keeps (§12.9).
 
-The settle (§12.4 B step 4, §7.5; UX-4), at each tick of the engine, of an answer sent and still `sending`, by the first
-of these: the steward's reply to the send, as `executors.conductor.match_replies` matched it, whose receipt for the
-q-id stands on one of its lines (`readers.stewards.parse_receipt`, C8.5): `applied <q-id> <letter> at <HH:MM>Z` for the
-letter sent is `applied`, the item `answered`; then the newest DECISIONS.md line that names the q-id, counted as the
-last look counts it: John's label, either relay label (C8.5), with the letter sent, `applied`, its `D-<n>` the answer's
-`decision`; John's label with another letter, written in the pane, is withdrawal's rule 4's, which closes the item
-`Answered in the pane: {key}` and refuses the answer `closed` (the ruling self3140-10), so the settle takes only a line
-of John's whose letter is the one sent; `steward default`, before or after the send, `not_applied`, the item back in its
-run with its `Not applied` mark, the receipt C11.2's line, or Positron's fixed text for a Positron item
+The settle (§12.4 B step 4, §7.5; UX-4), at each tick of the engine, of an answer sent and still `sending`, by its
+steward's files as the engine reads them once the replies are matched (the coordinator's ruling on Task 35, in 35c), and
+by the first of these: the steward's reply to the send, as `executors.conductor.match_replies` matched it, whose receipt
+for the q-id stands on one of its lines (`readers.stewards.parse_receipt`, C8.5): `applied <q-id> <letter> at <HH:MM>Z`
+for the letter sent is `applied`, the item `answered`; then the newest DECISIONS.md line that names the q-id, counted as
+the last look counts it: John's label, either relay label (C8.5), with the letter sent, `applied`, its `D-<n>` the
+answer's `decision`; John's label with another letter, written in the pane, is withdrawal's rule 4's, which closes the
+item `Answered in the pane: {key}` and refuses the answer `closed` (the ruling self3140-10), so the settle takes only a
+line of John's whose letter is the one sent; `steward default`, before or after the send, `not_applied`, the item back
+in its run with its `Not applied` mark, the receipt C11.2's line, or Positron's fixed text for a Positron item
 (`vocab.positron_line`), and for a default stamped after the send the time-sensitive `not-applied` notice; a worker's
 line, or a label no one knows, `refused`, `closed`, `Already decided: D-<n>`, the item closed as rule 4 closes it on
 that line; then S2's `closed <q-id> D-<n>, nothing applied` (C8.5), refused the same, the item resolved in the session;
-and with none of these, the first of the steward's STATUS stamped after the send, one of its ticks after the send, and
-the question's deadline makes it `uncertain`, the item `uncertain` in its run (§4.7). Until then the answer stays
-`sending`, read again at the next tick. A question whose row goes while its answer is sent says nothing of the answer:
-its line settles it, else its clock does, and rule 4 then closes the uncertain item as gone. The engine runs the settle
-before withdrawal, so that a closed topic finds an answer that its own evidence settled already; a closed topic that
-comes first, and a q-id asked again, which registration closes before either, give a sent answer withdrawal's receipt,
-`Not sent: item changed` (the coordinator's ruling on Task 26), though its text was typed.
+and with none of these, the first of §4.7's three times makes it `uncertain`, the item `uncertain` in its run: the
+steward's STATUS stamped after the send, counted only once the send's own turn has completed, its row of
+`conductor_sends` `replied` or `held`, since the turn that ran when the answer was typed ends with a stamp after the
+send before the steward has read it; one of its ticks after the send; and the question's deadline. With no STATUS read
+and no deadline, it is ten minutes after the send (the coordinator's ruling on Task 35, in 35c). Until then the answer
+stays `sending`, read again at the next tick. A question whose row goes while its answer is sent says nothing of the
+answer: its line settles it, else its clock does, and rule 4 then closes the uncertain item as gone. A q-id asked again
+settles nothing here but by the reply's own receipt, since a line of the new question's is not the answer's and
+registration closes the old question. The engine runs the settle before withdrawal, so that a closed topic finds an
+answer that its own evidence settled already; a closed topic that comes first, and a q-id asked again, which
+registration closes before either, make an answer already typed, its receipt `sent`, `uncertain`, since the steward may
+have applied it, and give one still being sent withdrawal's `Not sent: item changed` (the coordinator's rulings on Tasks
+26 and 35). The settle returns the `not-applied` notice of a default stamped after the send, which the engine raises
+once the settle is written, so that a write that fails raises nothing and the next tick's settle raises it once.
 
 An answer whose executor is cut off (§4.7, UX-16), by a restart, a crash or its task's cancellation, while it reads the
 steward's files or while agent-deck types, would keep its item and its row of `answers` `sending` for good, since only
-the executor's own write ends them. So the executor, while it runs, holds the answer as this process's (`_SENDING`), and
-just before the send it keeps the send's id on the answer's row (`_link`), under which the conductor route writes the
-send's row of `conductor_sends` before anything is awaited. At each tick, before the settle, the engine settles from
-that row each answer whose item and row are still `sending` and that no executor of this process sends
-(`settle_cut_off`), once the conductor route has settled the row itself (`executors.conductor.settle_cut_off`, earlier
-in the same tick): no id kept, or no row under it, since nothing was typed, or a send refused before typing, `Not sent`,
-the item `refused` in its run; a send cut off after its baseline, which may have been typed, `uncertain`, the item
-`uncertain` in its run, never sent again (§4.7); and a send made, its row `sent`, `replied` or `held` though the
-executor was gone before it wrote its receipt, `sent`, with when the send returned, for the settle that follows. Each is
-written as the executor writes its outcome, with the answer's `steward-answer` record, its code `cut_off`.
+the executor's own write ends them. So the executor, while it runs, holds the answer as this process's (`_SENDING`),
+for at most SENDING_BOUND_S on the monotonic clock (the coordinator's ruling on Task 35, in 35c), and just before the
+send it keeps the send's id on the answer's row (`_link`), under which the conductor route writes the send's row of
+`conductor_sends` before anything is awaited; an answer whose row the engine settled meanwhile, its executor held past
+that bound, is then typed by no one. At each tick, before the settle, the engine settles each answer whose item and row
+are still `sending` and that no executor of this process holds (`settle_cut_off`): first by its steward's DECISIONS.md,
+read as the settle reads it, a line of John's for the answer's letter `applied`, the item answered, and a default
+`not_applied`, the item back in its run, its notice raised when the send's row says the send was made before the
+default (the coordinator's ruling on Task 35, in 35c); and only then from its send's row, once the conductor route has
+settled the row itself (`executors.conductor.settle_cut_off`, earlier in the same tick): no id kept, or no row under
+it, since nothing was typed, or a send refused before typing, `Not sent`, the item `refused` in its run; a send cut off
+after its baseline, which may have been typed, `uncertain`, the item `uncertain` in its run, never sent again (§4.7);
+and a send made, its row `sent`, `replied` or `held` though the executor was gone before it wrote its receipt, `sent`,
+with when the send returned, for the settle that follows. Each is written as the executor writes its outcome, with the
+answer's `steward-answer` record, its code `cut_off`.
 
 A narrow cost stands, which the coordinator accepted (Task 26's review): in the minute in which a steward that had none
 first records its topic's `topic_since`, an answer in flight to a question asked in that minute is closed
@@ -70,14 +83,13 @@ first records its topic's `topic_since`, an answer in flight to a question asked
 credits it to the pane on the fresh item."""
 import json
 import sqlite3
-from collections.abc import Callable
 
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
 # C11.1's line for a write paused on the conductor path, without its closing period, as the conductor route's own
 # messages print it, so that the two have one copy.
-from agent_inbox.executors.conductor import _PAUSED, conductor_session, send
+from agent_inbox.executors.conductor import _PAUSED, CUT_OFF_GRACE_S, SEND_TIMEOUT_S, conductor_session, send
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
@@ -87,18 +99,24 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import RECEIPTS, line, positron_line
 # Rule 4's reading of a steward's files, taken from its own module so that the last look, the settle and rule 4 read a
-# question's row the same way (`_question_row`).
-from agent_inbox.withdrawal import _question_row, asked_again, decision_line, decision_outcome
+# question's evidence in one order (`question_evidence`).
+from agent_inbox.withdrawal import decision_outcome, question_evidence
 
 ZONE = "America/Los_Angeles"  # the global constraints' zone of composed times, for a settle given no context's zone
+# The longest that an executor at work holds its answer as this process's: agent-deck's own bound and the grace for its
+# kill, and a minute for the last look's read and the session's identity (the coordinator's ruling on Task 35, in 35c).
+SENDING_BOUND_S = SEND_TIMEOUT_S + CUT_OFF_GRACE_S + 60.0
+NO_STATUS_S = 600.0  # with no STATUS read and no deadline, a sent answer is uncertain this long after its send
 # The states of a send's row in which the send was made, its text typed and agent-deck's answer `sent`: `replied` once
 # its reply is matched, and `held` once the copy held its poll; as `sent` itself, the answer was sent.
 _MADE = {"replied": "sent", "held": "sent"}
+_TURN_DONE = ("replied", "held")  # a send's row once the turn that took its text has completed, its reply in or not
 
-# The answers that an executor of this process is sending (`send_steward_answer`), by device and answer id, from its
-# start to its end, however it ends: the engine's settle of a cut-off answer passes each of them over. None outlives
-# the process, so that after a restart every answer still `sending` is settled from its send's row (`settle_cut_off`).
-_SENDING: set[tuple[str, str]] = set()
+# The answers that an executor of this process is sending (`send_steward_answer`), by device and answer id, each with
+# when its executor began on the monotonic clock, from its start to its end, however it ends: the engine's settle of a
+# cut-off answer passes each of them over for SENDING_BOUND_S (`_at_work`). None outlives the process, so that after a
+# restart every answer still `sending` is settled from its send's row (`settle_cut_off`).
+_SENDING: dict[tuple[str, str], float] = {}
 
 
 def answer_text(q_id: str, letter: str, condition: str | None) -> str:
@@ -113,15 +131,15 @@ async def send_steward_answer(ctx: Context, item: dict, answer: dict) -> dict:
     the steward once its files allow it (`_last_look`), and return the receipt that the answer then has: `sent`, the
     item left `sending` for the settle; `uncertain`; or `refused`, `closed`, `item_changed`, `not_sent` or
     `router_drift`. The receipt is written as the module's docstring says, and an answer that the engine settled
-    meanwhile keeps that settle, whose receipt is returned. While it runs the answer is this process's (`_SENDING`),
-    which the engine's settle of a cut-off answer passes over. `item` may be one the store does not hold, which nothing
-    then writes."""
+    meanwhile keeps that settle, whose receipt is returned, nothing typed when the settle came before the send's id was
+    kept (`_link`). While it runs the answer is this process's (`_SENDING`), which the engine's settle of a cut-off
+    answer passes over for SENDING_BOUND_S. `item` may be one the store does not hold, which nothing then writes."""
     sending = (answer["device_id"], answer["answer_id"])
-    _SENDING.add(sending)
+    _SENDING[sending] = ctx.clock.monotonic()
     try:
         return await _send_answer(ctx, item, answer)
     finally:  # however it ends: an answer that it left `sending` is the engine's to settle (`settle_cut_off`)
-        _SENDING.discard(sending)
+        _SENDING.pop(sending, None)
 
 
 async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
@@ -139,6 +157,9 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
         log_event("steward.no_session", target=item["id"])
         return _write(ctx, item["id"], answer, line_receipt("refused", "not_sent", now, ctx.cfg.tz), "refused", now)
     send_id = _link(ctx.db, answer)  # nothing is awaited from here to the send's own row
+    if send_id is None:  # settled meanwhile, its executor held past its bound: nothing is typed
+        log_event("steward.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
+        return _kept(ctx.db, answer)
     sent = await send(ctx, session, answer_text(q_id, answer["choice"], answer["condition"]),
                       chat_id=f"chat:{session.id}", op="answer", item_id=item["id"], device_id=answer["device_id"],
                       hold_id=answer.get("hold_id"), send_id=send_id)
@@ -147,16 +168,36 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
     return _write(ctx, item["id"], answer, receipt, state, now, send_id=sent["send_id"])
 
 
-def _link(db: sqlite3.Connection, answer: dict) -> str:
+def _link(db: sqlite3.Connection, answer: dict) -> str | None:
     """A new id for the send of `answer`, kept on the answer's row of `answers` (`send_id` in its payload) while the
     row is `sending`, in a transaction of its own, just before the conductor route writes the send's row under it with
     nothing awaited between: the row from which an answer whose executor is cut off is settled (`settle_cut_off`).
-    Kept with no row under it, the send was never begun."""
+    Kept with no row under it, the send was never begun. None, keeping nothing, for an answer whose row is no longer
+    `sending`, which the engine settled while its executor was held past SENDING_BOUND_S, or withdrawal refused:
+    nothing is typed then. An answer the store has no row of keeps its id nowhere, and is sent."""
     send_id = new_uuid()
     with txn(db):
+        row = db.execute("SELECT state FROM answers WHERE device_id = ? AND answer_id = ?",
+                         (answer["device_id"], answer["answer_id"])).fetchone()
+        if row is not None and row["state"] != "sending":
+            return None
         db.execute("UPDATE answers SET payload = json_set(payload, '$.send_id', ?) WHERE device_id = ? AND "
                    "answer_id = ? AND state = 'sending'", (send_id, answer["device_id"], answer["answer_id"]))
     return send_id
+
+
+def _kept(db: sqlite3.Connection, answer: dict) -> dict | None:
+    """The receipt that the answer's row of `answers` holds; None for an answer the store has no row of."""
+    kept = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
+                      (answer["device_id"], answer["answer_id"])).fetchone()
+    return None if kept is None else json.loads(kept["receipt"])
+
+
+def _at_work(ctx: Context, answer: dict) -> bool:
+    """Whether an executor of this process still sends `answer` (`_SENDING`), begun no more than SENDING_BOUND_S ago on
+    the monotonic clock: one held longer is the engine's to settle, as a cut-off one is."""
+    begun = _SENDING.get((answer["device_id"], answer["answer_id"]))
+    return begun is not None and ctx.clock.monotonic() - begun <= SENDING_BOUND_S
 
 
 def _seen(item: dict, now: float) -> dict:
@@ -167,18 +208,14 @@ def _seen(item: dict, now: float) -> dict:
 
 def _last_look(item: dict, files: StewardFiles | None, now: float) -> tuple[str, dict] | None:
     """Why the answer to `item` may not be typed now, by its steward's `files` (see the module's docstring), as C11.2's
-    code of the refusal and the arguments of its line; None when the question is still open to the app's answer."""
+    code of the refusal and the arguments of its line; None when the question is still open to the app's answer. The
+    files' evidence is read in rule 4's order (`question_evidence`)."""
     if files is None:
         return "not_sent", {}
-    q_id = item["native"]["q_id"]
-    row = _question_row(files, q_id)
-    if asked_again(item, row, files, now):
-        return "item_changed", {}
-    decided = decision_line(q_id, parse_ts(item["since"]), files, row)
-    if decided is not None:
-        return "closed", {"decision": f"D-{decided.n}"}
-    if files.state.closed or (files.ledger is not None and row is None):
-        return "item_changed", {}
+    found = question_evidence(item, files, now)
+    if found is not None:
+        evidence, decided = found
+        return ("closed", {"decision": f"D-{decided.n}"}) if evidence == "decided" else ("item_changed", {})
     if files.ledger is None or not ready(files.state):
         return "not_sent", {}
     return None
@@ -199,18 +236,20 @@ def _send_receipt(state: str, code: str | None, now: float, tz: str) -> tuple[di
 
 
 def _write(ctx: Context, item_id: str, answer: dict, receipt: dict, state: str | None, now: float, *,
-           send_id: str | None = None, sent_at: float | None = None, recorded: str | None = None) -> dict:
-    """In one transaction: `receipt` on the answer's row of `answers` and on the item, `state` the item's, while the
-    item still holds the answer in `sending` and the row is unsettled, with when a send returned, `sent_at`, else
-    `now`, and its id for one that was sent; the `steward-answer` record of the send, made or refused, its code
-    `recorded` when given, else the receipt's; and the receipt that the answer's row then holds returned, `receipt`
-    itself for an answer the store has no row of. An item that the engine settled meanwhile keeps its state and its
-    receipt."""
+           send_id: str | None = None, sent_at: float | None = None, recorded: str | None = None,
+           fields: dict | None = None) -> dict:
+    """In one transaction: `receipt` on the answer's row of `answers` and on the item, `state` the item's, or with
+    `fields` the item's new fields as the settle makes them, while the item still holds the answer in `sending` and the
+    row is unsettled, with when a send returned, `sent_at`, else `now`, and its id for one that was sent; the
+    `steward-answer` record of the send, made or refused, its code `recorded` when given, else the receipt's; and the
+    receipt that the answer's row then holds returned, `receipt` itself for an answer the store has no row of. An item
+    that the engine settled meanwhile keeps its state and its receipt."""
     device_id, answer_id, db = answer["device_id"], answer["answer_id"], ctx.db
     with txn(db):
         stored = get_item(db, item_id)
         if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
-            out = stored if state is None else close(stored, state, state, now, ctx.cfg.tz)
+            out = ({**stored, **fields} if fields is not None else stored if state is None
+                   else close(stored, state, state, now, ctx.cfg.tz))
             put_item(db, with_receipt(out, device_id, answer_id, receipt), now, ctx.tag_key)
         elif stored is not None:
             log_event("steward.settled_elsewhere", target=item_id, answer=answer_id)
@@ -222,18 +261,18 @@ def _write(ctx: Context, item_id: str, answer: dict, receipt: dict, state: str |
         append_audit(db, audit_body("steward-answer", now, request_sig=answer.get("signature"), device_id=device_id,
                                     answer_id=answer_id, target=item_id, send_id=send_id, state=receipt["state"],
                                     code=recorded or receipt["code"]), now)
-        kept = db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
-                          (device_id, answer_id)).fetchone()
-    return receipt if kept is None else json.loads(kept["receipt"])
+        kept = _kept(db, answer)
+    return receipt if kept is None else kept
 
 
 def sent_answer(db: sqlite3.Connection, item: dict) -> tuple[dict, str | None] | None:
     """The app's answer that the steward question `item` holds, once the conductor route has sent it, its row of
-    `answers` reading `sent`: the item's answer with when the send returned (`sent_at`, Unix seconds) and the send's id
-    (`send_id`), as `send_steward_answer` kept them; and the text of the steward's reply to the send, once
-    `executors.conductor.match_replies` has matched one into the steward's chat, else None. None for an item that holds
-    no answer, and for an answer still being sent, or whose send ended otherwise; one whose executor was cut off is
-    `settle_cut_off`'s."""
+    `answers` reading `sent`: the item's answer with when the send returned (`sent_at`, Unix seconds), the send's id
+    (`send_id`), as `send_steward_answer` kept them, and the state of the send's row of `conductor_sends`
+    (`send_state`: `sent` while its turn runs, `replied` or `held` once it has completed); and the text of the steward's
+    reply to the send, once `executors.conductor.match_replies` has matched one into the steward's chat, else None. None
+    for an item that holds no answer, and for an answer still being sent, or whose send ended otherwise; one whose
+    executor was cut off is `settle_cut_off`'s."""
     answer = item["answer"]
     if answer is None:
         return None
@@ -242,26 +281,34 @@ def sent_answer(db: sqlite3.Connection, item: dict) -> tuple[dict, str | None] |
     if row is None or row["state"] != "sent":
         return None
     payload = json.loads(row["payload"])
-    reply = db.execute("SELECT m.data FROM conductor_sends AS s JOIN messages AS m ON m.chat_id = s.chat_id "
-                       "AND m.message_id = s.reply_message_id WHERE s.send_id = ? AND s.state = 'replied'",
-                       (payload["send_id"],)).fetchone()
-    return ({**answer, "sent_at": parse_ts(payload["sent_at"]), "send_id": payload["send_id"]},
-            None if reply is None else json.loads(reply["data"])["text"])
+    send = db.execute("SELECT s.state, m.data FROM conductor_sends AS s LEFT JOIN messages AS m ON s.state = 'replied' "
+                      "AND m.chat_id = s.chat_id AND m.message_id = s.reply_message_id WHERE s.send_id = ?",
+                      (payload["send_id"],)).fetchone()
+    reply = None if send is None or send["data"] is None else json.loads(send["data"])["text"]
+    return ({**answer, "sent_at": parse_ts(payload["sent_at"]), "send_id": payload["send_id"],
+             "send_state": None if send is None else send["state"]}, reply)
 
 
-def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
+def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: float
+                   ) -> tuple[str, tuple[str, dict] | None] | None:
     """Settle at `now` the app's answer that the steward question `item` holds, `sending` with its row of `answers`,
-    when no executor of this process sends it (`_SENDING`), its executor cut off, from its send's row of
-    `conductor_sends`, the one whose id the executor kept on the answer's row (`_link`); and return the state of the
-    receipt that the answer's row then holds. No id kept, or no row under it, or a row `refused`, is `Not sent`, the
-    item `refused` in its run; a row `uncertain` is `uncertain`, the item `uncertain` in its run; and a row whose send
-    was made, `sent`, `replied` or `held`, is `sent`, with the time the row says the send returned, the item left
-    `sending` for the settle (`sent_answer`, `settle`). Each is written as the executor writes its own outcome
-    (`_write`), its `steward-answer` record's code `cut_off`. None, writing nothing: for an item that holds no answer,
-    an answer that an executor of this process still sends, one whose row of `answers` is not `sending`, and one whose
-    send's row is still `sending`, which the conductor route settles first (`executors.conductor.settle_cut_off`)."""
+    when no executor of this process holds it (`_at_work`), its executor cut off; and return the state of the receipt
+    that the answer's row then holds, and the `not-applied` notice for the engine to raise, or None for none.
+
+    First by its steward's `files`, the engine's read of them, None for a steward the read lacks, when they hold a
+    line that settles it as the settle reads one (`settle`): John's line for the answer's letter, `applied`, the item
+    answered; a default, `not_applied`, the item back in its run, its notice returned when the send's row says the
+    send was made before the default was stamped (the coordinator's ruling on Task 35, in 35c). Only then by its send's
+    row of `conductor_sends`, the one whose id the executor kept on the answer's row (`_link`): no id kept, or no row
+    under it, or a row `refused`, is `Not sent`, the item `refused` in its run; a row `uncertain` is `uncertain`, the
+    item `uncertain` in its run; and a row whose send was made, `sent`, `replied` or `held`, is `sent`, with the time
+    the row says the send returned, the item left `sending` for the settle (`sent_answer`, `settle`). Each is written
+    as the executor writes its own outcome (`_write`), its `steward-answer` record's code `cut_off`. None, writing
+    nothing: for an item that holds no answer, an answer that an executor of this process still holds, one whose row
+    of `answers` is not `sending`, and one that no line settles whose send's row is still `sending`, which the
+    conductor route settles first (`executors.conductor.settle_cut_off`)."""
     answer, db = item["answer"], ctx.db
-    if answer is None or (answer["device_id"], answer["answer_id"]) in _SENDING:
+    if answer is None or _at_work(ctx, answer):
         return None
     row = db.execute("SELECT state, payload, signature FROM answers WHERE device_id = ? AND answer_id = ? AND "
                      "op = 'answer'", (answer["device_id"], answer["answer_id"])).fetchone()
@@ -271,50 +318,87 @@ def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
     send_row = None if send_id is None else db.execute(
         "SELECT state, sent_at FROM conductor_sends WHERE send_id = ? AND item_id = ? AND op = 'answer'",
         (send_id, item["id"])).fetchone()
+    given = {"device_id": answer["device_id"], "answer_id": answer["answer_id"],
+             "signature": None if row["signature"] is None else json.loads(row["signature"])}
+    linked = {"send_id": None if send_row is None else send_id,
+              "sent_at": None if send_row is None else send_row["sent_at"]}
+    settled = None if files is None else _by_line(item, answer, files, linked["sent_at"], now, ctx.cfg.tz)
+    if settled is not None:
+        state, fields, notice = settled
+        log_event("steward.cut_off", target=item["id"], answer=answer["answer_id"], state=state)
+        receipt = fields["answer"]["receipt"]
+        kept = _write(ctx, item["id"], given, receipt, None, now, recorded="cut_off", fields=fields, **linked)
+        return kept["state"], notice if kept == receipt else None
     if send_row is not None and send_row["state"] == "sending":
         return None
     made = "refused" if send_row is None else _MADE.get(send_row["state"], send_row["state"])
     receipt, state = _send_receipt(made, None, now, ctx.cfg.tz)
-    given = {"device_id": answer["device_id"], "answer_id": answer["answer_id"],
-             "signature": None if row["signature"] is None else json.loads(row["signature"])}
     log_event("steward.cut_off", target=item["id"], answer=answer["answer_id"], state=receipt["state"])
-    kept = _write(ctx, item["id"], given, receipt, state, now, send_id=None if send_row is None else send_id,
-                  sent_at=None if send_row is None else send_row["sent_at"], recorded="cut_off")
-    return kept["state"]
+    kept = _write(ctx, item["id"], given, receipt, state, now, recorded="cut_off", **linked)
+    return kept["state"], None
 
 
-def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now: float, *, tz: str = ZONE,
-           raise_notice: Callable[..., None] | None = None) -> tuple[str, dict] | None:
+def _by_line(item: dict, answer: dict, files: StewardFiles, sent_at: float | None, now: float, tz: str
+             ) -> tuple[str, dict, tuple[str, dict] | None] | None:
+    """What a DECISIONS.md line makes of a cut-off answer before its send's row is read (`settle_cut_off`), as the
+    settle reads the line: John's line for its letter `applied`, a default `not_applied`, its notice when `sent_at`,
+    when the send's row says the send returned, is before the default's stamp; None for any other line, or none. The
+    answer's seconds count from its tap, else from `sent_at`, else from `now`."""
+    item = _seen(item, now)
+    found = question_evidence(item, files, now)
+    if found is None or found[0] != "decided":
+        return None
+    decided, choice = found[1], answer["choice"]
+    if decided.who_kind == "john" and decided.letter == choice:
+        return _applied(item, {**answer, "sent_at": now if sent_at is None else sent_at}, decided, now, tz)
+    if decided.who_kind == "default":
+        late = sent_at is not None and decided.at > sent_at
+        return _not_applied(item, choice, decided, now, tz, notice=_notice(item, choice) if late else None)
+    return None
+
+
+def _notice(item: dict, choice: str) -> tuple[str, dict]:
+    """The `not-applied` notice of a default that won over the answer `choice` to `item` after it was sent, as the
+    context's `raise_notice` takes it (UX-4)."""
+    return "not-applied", {"q_id": item["native"]["q_id"], "key": choice}
+
+
+def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now: float, *, tz: str = ZONE
+           ) -> tuple[str, dict, tuple[str, dict] | None] | None:
     """What settles `answer`, the app's answer to the steward question `item`, sent, at `now` (see the module's
-    docstring): the receipt's state, and the item's new fields, its `state`, `stream` and `reason`, and its `answer`
-    with the receipt and the steward's `decision`, its `D-<n>` where one is known; or None while nothing settles it yet,
-    a line of John's for another letter, rule 4's, among it. `answer` is the answer as the engine reads it
-    (`sent_answer`): its `choice`, `sent_at`, when its send returned, in Unix seconds, and `given_at`, the tap, from
-    which `Answered {key} · {secs} s` counts, else from the send. `reply` is the steward's matched reply to the send,
-    None for none yet; `files` its steward's files, as the engine's snapshot read them. `tz` is the zone of the
-    context (`ctx.cfg.tz`) in which a reason's time prints, and `raise_notice`, the context's, is called with the
-    `not-applied` notice for a default stamped after the send."""
+    docstring): the receipt's state; the item's new fields, its `state`, `stream` and `reason`, and its `answer` with
+    the receipt and the steward's `decision`, its `D-<n>` where one is known; and the `not-applied` notice of a default
+    stamped after the send, for the engine to raise once the settle is written, else None (the coordinator's ruling on
+    Task 35, in 35c). None while nothing settles it yet, a line of John's for another letter, rule 4's, among it.
+    `answer` is the answer as the engine reads it (`sent_answer`): its `choice`, `sent_at`, when its send returned, in
+    Unix seconds, `send_state`, its send's row's state, and `given_at`, the tap, from which `Answered {key} · {secs} s`
+    counts, else from the send. `reply` is the steward's matched reply to the send, None for none yet; `files` its
+    steward's files, as the engine read them once the replies were matched. `tz` is the zone of the context
+    (`ctx.cfg.tz`) in which a reason's time prints. The files' evidence is read in rule 4's order
+    (`question_evidence`): a q-id asked again settles nothing but by the reply's receipt."""
     item = _seen(item, now)
     q_id, choice = item["native"]["q_id"], answer["choice"]
-    decided = decision_line(q_id, parse_ts(item["since"]), files, _question_row(files, q_id))
+    found = question_evidence(item, files, now)
+    decided = found[1] if found is not None and found[0] == "decided" else None
     said = _receipt_for(reply, q_id)
     if said is not None and said[0] == "applied" and said[2] == choice:
         johns = decided is not None and decided.who_kind == "john" and decided.letter == choice
         return _applied(item, answer, decided if johns else None, now, tz)
+    if found is not None and found[0] == "asked_again":
+        return None
     if decided is not None:
         if decided.who_kind == "john":
             return _applied(item, answer, decided, now, tz) if decided.letter == choice else None
         if decided.who_kind == "default":
-            if raise_notice is not None and decided.at > answer["sent_at"]:
-                raise_notice("not-applied", q_id=q_id, key=choice)
-            return _not_applied(item, choice, decided, now, tz)
+            late = decided.at > answer["sent_at"]
+            return _not_applied(item, choice, decided, now, tz, notice=_notice(item, choice) if late else None)
         state, code, variant, args = decision_outcome(decided, item)
         return _settled(item, close(item, state, code, now, tz, variant=variant, **args),
                         line_receipt("refused", "closed", now, tz, decision=f"D-{decided.n}"), f"D-{decided.n}")
     if said is not None and said[0] == "closed":
         return _settled(item, close(item, "resolved_elsewhere", "resolved_in_session", now, tz),
                         line_receipt("refused", "closed", now, tz, decision=said[3]), said[3])
-    if _overdue(item, answer["sent_at"], files, now):
+    if _overdue(item, answer, files, now):
         return _settled(item, close(item, "uncertain", "uncertain", now, tz), line_receipt("uncertain", None, now, tz),
                         None)
     return None
@@ -330,7 +414,8 @@ def _receipt_for(reply: str | None, q_id: str) -> tuple[str, str, str | None, st
     return None
 
 
-def _applied(item: dict, answer: dict, decided: Decision | None, now: float, tz: str) -> tuple[str, dict]:
+def _applied(item: dict, answer: dict, decided: Decision | None, now: float, tz: str
+             ) -> tuple[str, dict, tuple[str, dict] | None]:
     """The answer applied: `✓ Applied`, the item answered, `Answered {key} · {secs} s` counted from the tap, else from
     the send, and the line that recorded it, when one is known, the answer's decision."""
     given = answer.get("given_at")
@@ -339,10 +424,12 @@ def _applied(item: dict, answer: dict, decided: Decision | None, now: float, tz:
     return _settled(item, closed, line_receipt("applied", None, now, tz), None if decided is None else f"D-{decided.n}")
 
 
-def _not_applied(item: dict, choice: str, decided: Decision, now: float, tz: str) -> tuple[str, dict]:
+def _not_applied(item: dict, choice: str, decided: Decision, now: float, tz: str, *,
+                 notice: tuple[str, dict] | None = None) -> tuple[str, dict, tuple[str, dict] | None]:
     """The steward's default applied in place of the answer: the item back in its run, `not_applied`, with C1.5's
     reason, and the receipt C11.2's line, the default's words cleaned as `lifecycle.close` cleans them, or for a
-    Positron item, whose default is never quoted, its fixed text (the coordinator's ruling on Task 24)."""
+    Positron item, whose default is never quoted, its fixed text (the coordinator's ruling on Task 24); with `notice`,
+    the `not-applied` notice of a default that won after the send."""
     _, _, _, args = decision_outcome(decided, item)  # a default's words and its UTC HH:MM, as rule 4 quotes them
     if item["positron"]:
         text = positron_line("not_applied", tz, hhmm=args["hhmm"], key=choice)
@@ -350,25 +437,31 @@ def _not_applied(item: dict, choice: str, decided: Decision, now: float, tz: str
         text = line(RECEIPTS[("not_applied", None)], tz, hhmm=args["hhmm"], key=choice,
                     default=sanitize(strip_ansi(args["default"])))
     return _settled(item, close(item, "not_applied", "not_applied", now, tz, key=choice, **args),
-                    new_receipt("not_applied", None, text, now), f"D-{decided.n}")
+                    new_receipt("not_applied", None, text, now), f"D-{decided.n}", notice)
 
 
-def _settled(item: dict, closed: dict, receipt: dict, decision: str | None) -> tuple[str, dict]:
-    """The receipt's state and the item's new fields, as `settle` returns them: `closed`'s state, stream and reason,
-    and the item's answer with `receipt` and `decision`, the decision it had where none is known."""
+def _settled(item: dict, closed: dict, receipt: dict, decision: str | None, notice: tuple[str, dict] | None = None
+             ) -> tuple[str, dict, tuple[str, dict] | None]:
+    """The receipt's state, the item's new fields and the notice, as `settle` returns them: `closed`'s state, stream
+    and reason, and the item's answer with `receipt` and `decision`, the decision it had where none is known."""
     answer = item["answer"] or {}
     fields = {"state": closed["state"], "stream": closed["stream"], "reason": closed["reason"],
               "answer": {**answer, "receipt": receipt, "decision": answer.get("decision") if decision is None
                          else decision}}
-    return receipt["state"], fields
+    return receipt["state"], fields, notice
 
 
-def _overdue(item: dict, sent_at: float, files: StewardFiles, now: float) -> bool:
-    """Whether the first of §4.7's three times has come for an answer sent at `sent_at` that no line settles: the
-    steward's STATUS stamped after the send, which it rewrites at the end of every turn; one of its ticks, STATUS's
-    `tick` minutes, after the send; or the question's deadline. A STATUS that cannot be read gives neither of its
-    two."""
-    status = files.status
-    if status is not None and (status.stamp > sent_at or now >= sent_at + status.tick * 60):
-        return True
+def _overdue(item: dict, answer: dict, files: StewardFiles, now: float) -> bool:
+    """Whether the first of §4.7's three times has come for `answer`, sent at its `sent_at`, that no line settles: the
+    steward's STATUS stamped after the send, which it rewrites at the end of every turn, counted only once the send's
+    own turn has completed (`send_state` `replied` or `held`), since the turn that ran when the answer was typed ends
+    with a stamp after the send; one of its ticks, STATUS's `tick` minutes, after the send; or the question's deadline.
+    A STATUS that cannot be read gives neither of its two, and with no deadline either the time is NO_STATUS_S after
+    the send (the coordinator's ruling on Task 35, in 35c)."""
+    sent_at, status = answer["sent_at"], files.status
+    if status is not None:
+        if (status.stamp > sent_at and answer.get("send_state") in _TURN_DONE) or now >= sent_at + status.tick * 60:
+            return True
+    elif item["deadline"] is None:
+        return now >= sent_at + NO_STATUS_S
     return item["deadline"] is not None and now >= parse_ts(item["deadline"])

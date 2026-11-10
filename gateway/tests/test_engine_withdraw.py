@@ -74,7 +74,7 @@ def test_steward_default_and_listeners(tmp_path):
     engine = Engine(ctx, snap([], changed=True))
     engine.listeners.append(lambda item_id, winner: seen.append((item_id, winner)))
     run(engine.tick())
-    files = engine.sources.stewards["nix-steward"]
+    files = engine.sources.steward_files["nix-steward"]
     extra = parse_decisions("D-4 20261107T231000Z nix-4 A hold | by: steward default | post: - | mail: -\n")
     engine.sources = snap([], changed=False).with_stewards(
         {"nix-steward": dataclasses.replace(files, decisions=files.decisions + tuple(extra))})
@@ -95,7 +95,7 @@ def test_unreadable_ledger_closes_no_steward_question(tmp_path):
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, snap([], changed=True))
     run(engine.tick())
-    files = engine.sources.stewards["nix-steward"]
+    files = engine.sources.steward_files["nix-steward"]
     engine.sources = FakeSources(now=T0 + 5, router_rows=[], sessions=SESSIONS,
                                  stewards={"nix-steward": dataclasses.replace(files, ledger=None)})
     run(engine.tick())
@@ -327,7 +327,7 @@ def steward_engine(tmp_path):
     engine = Engine(ctx, snap([], changed=True))
     heard = listening(engine)
     run(engine.tick())
-    return ctx, engine, heard, engine.sources.stewards["nix-steward"]
+    return ctx, engine, heard, engine.sources.steward_files["nix-steward"]
 
 def lines(files, *text):
     added = parse_decisions("".join(t + "\n" for t in text))
@@ -776,11 +776,11 @@ def executor_at_work(answer):
     one that no executor sends, its row of `answers` still `sending`, is cut off, and the engine settles it from its
     send's row before withdrawal reads it (the review of Task 35)."""
     key = (answer["device_id"], answer["answer_id"])
-    steward._SENDING.add(key)
+    steward._SENDING[key] = 0.0  # begun when the test's clock was, its bound on the monotonic clock (Task 35's ruling)
     try:
         yield
     finally:
-        steward._SENDING.discard(key)
+        steward._SENDING.pop(key, None)
 
 def test_a_row_with_no_reply_tells_the_listeners_of_no_winner(tmp_path):
     ctx, engine = settle(tmp_path)
