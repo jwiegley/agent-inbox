@@ -881,8 +881,8 @@ public enum Lines {
     // MARK: The settings (§5.6, §6.6; appendix A)
 
     /// The settings screen's line once `.automatic` has turned the full swipe off (`Settings.fullSwipeTrippedAt`): `Full swipe
-    /// turned off: 2 of 60 corrected`. `n` is the full-swipe answers corrected, and `m` all of them, in the log's records
-    /// (ruling on Task 27's verdict, Task 30b).
+    /// turned off: 2 of 60 corrected`. `n` is the full-swipe answers corrected, and `m` all of them, in the log's records that
+    /// the verdict which tripped read, as kept with the trip (ruling on Task 27's verdict, Task 30b; review 1 of Task 36).
     public static func fullSwipeTripped(n: Int, m: Int) -> String {
         "Full swipe turned off: \(n) of \(m) corrected"
     }

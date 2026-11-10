@@ -32,8 +32,9 @@ public enum FullSwipeRule {
         }
     }
 
-    /// The full-swipe answers among `records` and how many of them John corrected: what `.automatic` judges, and what the
-    /// settings say once it has turned the full swipe off (`InboxApp.fullSwipeTripLine()`).
+    /// The full-swipe answers among `records` and how many of them John corrected: what `.automatic` judges, and, kept with
+    /// the trip it leads to, what the settings say once it has turned the full swipe off (`Settings.fullSwipeTripCorrected`,
+    /// `InboxApp.fullSwipeTripLine()`).
     static func tally(_ records: [TimingRecord]) -> (corrected: Int, answers: Int) {
         let answers = records.filter(\.fullSwipe)
         return (answers.filter(\.corrected).count, answers.count)

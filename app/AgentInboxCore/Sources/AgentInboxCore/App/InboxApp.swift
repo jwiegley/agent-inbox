@@ -137,11 +137,15 @@ public final class InboxApp {
     public private(set) var connection: ConnectionState
     /// The device's alarms that stand, those John has not acknowledged, earliest raised first.
     public private(set) var alarms: [DeviceAlarm] = []
-    /// John's settings, kept in the store as they change. A change of the full-swipe setting clears its trip (ruling on Task
-    /// 27's verdict, Task 30b), and `fullSwipeEnabled` follows at once.
+    /// John's settings, kept in the store as they change. A change of the full-swipe setting clears its trip and the trip's
+    /// counts (ruling on Task 27's verdict, Task 30b), and `fullSwipeEnabled` follows at once.
     public var settings: Settings {
         didSet {
-            if settings.fullSwipe != oldValue.fullSwipe { settings.fullSwipeTrippedAt = nil }
+            // One assignment, made only when there is a trip to clear: under `@Observable` each assignment made here runs
+            // these observers again, whose verdict may record a new trip, with its counts, which a later one would undo.
+            if settings.fullSwipe != oldValue.fullSwipe, settings != settings.withoutTrip {
+                settings = settings.withoutTrip
+            }
             try? store.setMeta(.settings, settings)
             judgeFullSwipe()
         }
@@ -537,12 +541,15 @@ public final class InboxApp {
     }
 
     /// The settings' line while `.automatic` has turned the full swipe off and the trip stands (ruling on Task 27's verdict,
-    /// Task 30b): `Full swipe turned off: {n} of {m} corrected`, of the full-swipe answers in the time log's last 30 days, the
-    /// records the verdict reads, `0 of 0` for a log the store cannot read; `nil` while no trip stands. It reads the store.
+    /// Task 30b): `Full swipe turned off: {n} of {m} corrected`, the counts of the verdict that tripped, kept with the trip
+    /// (`Settings.fullSwipeTripCorrected`, `Settings.fullSwipeTripAnswers`). It reads no records, so that it gives the reason
+    /// the full swipe turned off however the records age out of the window since, and whether the store can read them now
+    /// (review 1 of Task 36). `nil` while no trip stands, and for a trip kept without its counts.
     public func fullSwipeTripLine() -> String? {
-        guard settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt != nil else { return nil }
-        let tally = FullSwipeRule.tally((try? timing.records(since: fullSwipeWindowStart)) ?? [])
-        return Lines.fullSwipeTripped(n: tally.corrected, m: tally.answers)
+        guard settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt != nil,
+              let corrected = settings.fullSwipeTripCorrected, let answers = settings.fullSwipeTripAnswers
+        else { return nil }
+        return Lines.fullSwipeTripped(n: corrected, m: answers)
     }
 
     /// John acknowledged `alarm` (§12.9, §13.3): the store notes when, and it leaves `alarms` at once, rather than at the next
@@ -1100,9 +1107,10 @@ public final class InboxApp {
 
     /// Judges the full swipe over the time log's last 30 days (§5.6): under `.automatic`, the first verdict that turns it off
     /// is recorded as the trip, now, which keeps it off until John changes the setting (ruling on Task 27's verdict, Task
-    /// 30b). A log the store cannot read judges as an empty one, which trips nothing. Under `.on`, `.off` or a trip recorded,
-    /// the verdict reads no records, and the log is not read, at each update of the stream as it is judged (ruling on Task
-    /// 30b's verdict, Task 35b).
+    /// 30b), with the counts of the records that verdict read, which the settings' line gives (review 1 of Task 36). A log
+    /// the store cannot read judges as an empty one, which trips nothing. Under `.on`, `.off` or a trip recorded, the verdict
+    /// reads no records, and the log is not read, at each update of the stream as it is judged (ruling on Task 30b's verdict,
+    /// Task 35b).
     private func judgeFullSwipe() {
         var records: [TimingRecord] = []
         if settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt == nil {
@@ -1110,7 +1118,13 @@ public final class InboxApp {
         }
         let enabled = FullSwipeRule.enabled(records: records, settings: settings)
         if !enabled, settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt == nil {
-            settings.fullSwipeTrippedAt = now()
+            // One assignment, so that the trip and its counts are kept, and stored, together.
+            let tally = FullSwipeRule.tally(records)
+            var tripped = settings
+            tripped.fullSwipeTrippedAt = now()
+            tripped.fullSwipeTripCorrected = tally.corrected
+            tripped.fullSwipeTripAnswers = tally.answers
+            settings = tripped
         }
         if fullSwipeEnabled != enabled { fullSwipeEnabled = enabled }
     }

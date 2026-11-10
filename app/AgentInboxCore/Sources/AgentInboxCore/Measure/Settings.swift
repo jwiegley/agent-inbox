@@ -25,18 +25,29 @@ public struct Settings: Codable, Equatable, Sendable {
     /// log says since, until John changes `fullSwipe`, which clears it (ruling on Task 27's verdict, Task 30b;
     /// `InboxApp.fullSwipeEnabled`). It is kept to the millisecond, as a `WireTime`.
     public var fullSwipeTrippedAt: Date?
+    /// The full-swipe answers John had corrected, and all of them, in the records the verdict that tripped read
+    /// (`FullSwipeRule`): kept with the trip, so that the settings' line says why the full swipe turned off however those
+    /// records age out of the window since (`InboxApp.fullSwipeTripLine()`; review 1 of Task 36). `nil` while no trip stands,
+    /// and for a trip kept without them, as by a build before they were kept; John's change of `fullSwipe` clears them with it.
+    public var fullSwipeTripCorrected: Int?
+    public var fullSwipeTripAnswers: Int?
 
     /// The settings John has not changed: a hold of 3 s, the full swipe on automatic, and no trip.
     public init() {}
 
-    public init(holdSeconds: Int, fullSwipe: FullSwipeSetting, fullSwipeTrippedAt: Date? = nil) {
+    public init(
+        holdSeconds: Int, fullSwipe: FullSwipeSetting, fullSwipeTrippedAt: Date? = nil, fullSwipeTripCorrected: Int? = nil,
+        fullSwipeTripAnswers: Int? = nil
+    ) {
         self.holdSeconds = holdSeconds
         self.fullSwipe = fullSwipe
         self.fullSwipeTrippedAt = fullSwipeTrippedAt
+        self.fullSwipeTripCorrected = fullSwipeTripCorrected
+        self.fullSwipeTripAnswers = fullSwipeTripAnswers
     }
 
     private enum CodingKeys: String, CodingKey {
-        case holdSeconds, fullSwipe, fullSwipeTrippedAt
+        case holdSeconds, fullSwipe, fullSwipeTrippedAt, fullSwipeTripCorrected, fullSwipeTripAnswers
     }
 
     /// Each field missing from the value kept takes its default; a field kept with a value it cannot read still throws.
@@ -46,13 +57,27 @@ public struct Settings: Codable, Equatable, Sendable {
         holdSeconds = try container.decodeIfPresent(Int.self, forKey: .holdSeconds) ?? defaults.holdSeconds
         fullSwipe = try container.decodeIfPresent(FullSwipeSetting.self, forKey: .fullSwipe) ?? defaults.fullSwipe
         fullSwipeTrippedAt = try container.decodeIfPresent(WireTime.self, forKey: .fullSwipeTrippedAt)?.date
+        fullSwipeTripCorrected = try container.decodeIfPresent(Int.self, forKey: .fullSwipeTripCorrected)
+        fullSwipeTripAnswers = try container.decodeIfPresent(Int.self, forKey: .fullSwipeTripAnswers)
     }
 
-    /// The trip is left out while there is none, and written as a `WireTime`, as every time the store keeps is (C0.3).
+    /// These settings without the trip and its counts, as John's change of `fullSwipe` leaves them (`InboxApp.settings`).
+    var withoutTrip: Settings {
+        var cleared = self
+        cleared.fullSwipeTrippedAt = nil
+        cleared.fullSwipeTripCorrected = nil
+        cleared.fullSwipeTripAnswers = nil
+        return cleared
+    }
+
+    /// The trip and its counts are left out while there are none, and the trip is written as a `WireTime`, as every time the
+    /// store keeps is (C0.3).
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(holdSeconds, forKey: .holdSeconds)
         try container.encode(fullSwipe, forKey: .fullSwipe)
         try container.encodeIfPresent(fullSwipeTrippedAt.map(WireTime.init(date:)), forKey: .fullSwipeTrippedAt)
+        try container.encodeIfPresent(fullSwipeTripCorrected, forKey: .fullSwipeTripCorrected)
+        try container.encodeIfPresent(fullSwipeTripAnswers, forKey: .fullSwipeTripAnswers)
     }
 }

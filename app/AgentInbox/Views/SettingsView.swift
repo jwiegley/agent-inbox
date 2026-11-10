@@ -4,13 +4,11 @@ import SwiftUI
 /// John's settings (§5.6, §6.6), kept by `InboxApp.settings` in the store as they change: the hold every write waits on hera,
 /// `Hold {n} s` from 0 to 5, doubled while VoiceOver runs; and the full swipe, On, Off or Automatic, listed here since the
 /// setting's type lists no cases. While Automatic has turned the full swipe off, the screen says why, `Full swipe turned off:
-/// {n} of {m} corrected`, until John changes the setting, which clears the trip (ruling on Task 27's verdict, Task 30b). Views
-/// call `Lines` members and compose no text (C11.0).
+/// {n} of {m} corrected`, with the counts kept with the trip (`InboxApp.fullSwipeTripLine()`), until John changes the
+/// setting, which clears the trip (ruling on Task 27's verdict, Task 30b). Views call `Lines` members and compose no text
+/// (C11.0).
 struct SettingsView: View {
     let app: InboxApp
-
-    /// Why the full swipe is off, read again at each change of the settings: the line reads the time log.
-    @State private var tripLine: String?
 
     /// The full swipe's choices, in the order the picker shows them.
     private static let fullSwipeChoices: [FullSwipeSetting] = [.on, .off, .automatic]
@@ -32,14 +30,13 @@ struct SettingsView: View {
                     Text(verbatim: Lines.fullSwipe)
                 }
             } footer: {
-                if let tripLine {
+                if let tripLine = app.fullSwipeTripLine() {
                     Text(verbatim: tripLine)
                 }
             }
         }
         .navigationTitle(Text(verbatim: Lines.settings))
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: app.settings, initial: true) { tripLine = app.fullSwipeTripLine() }
     }
 
     private var holdSeconds: Binding<Int> {

@@ -649,13 +649,15 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try a.timing.corrected(itemId: ids[1])
         await a.networkChanged()
         #expect(!a.fullSwipeEnabled && a.settings.fullSwipeTrippedAt == t0, "2 of 60 corrected")
-        #expect(try a.store.meta(.settings, as: Settings.self)?.fullSwipeTrippedAt == t0)
+        #expect(try a.store.meta(.settings, as: Settings.self) == Settings(
+            holdSeconds: 3, fullSwipe: .automatic, fullSwipeTrippedAt: t0, fullSwipeTripCorrected: 2, fullSwipeTripAnswers: 60))
 
         clock.advance(31 * 86_400)
         let relaunched = try await launched(platform(fake { clock.now }, directory: directory, now: { clock.now }))
         await relaunched.networkChanged()
         #expect(try relaunched.timing.records(since: WireTime(millis: 0)).isEmpty, "the records have aged out")
         #expect(!relaunched.fullSwipeEnabled && relaunched.settings.fullSwipeTrippedAt == t0)
+        #expect(relaunched.fullSwipeTripLine() == "Full swipe turned off: 2 of 60 corrected", "the counts kept with the trip")
         relaunched.settings.fullSwipe = .on
         #expect(relaunched.fullSwipeEnabled && relaunched.settings.fullSwipeTrippedAt == nil)
         relaunched.settings.fullSwipe = .automatic
@@ -666,9 +668,9 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     }
 
     /// The settings' line while a trip stands (ruling on Task 27's verdict, Task 30b; Task 36): `Full swipe turned off: {n} of
-    /// {m} corrected`, of the full-swipe answers in the log's records of the last 30 days, the verdict's window, so that an
-    /// answer given another way counts in neither number and one older than the window in neither; none before the trip, and
-    /// none once John changes the setting, until a verdict trips it again.
+    /// {m} corrected`, of the full-swipe answers in the records the verdict that tripped read, the log's last 30 days, so that
+    /// an answer given another way counts in neither number and one older than the window in neither; none before the trip,
+    /// and none once John changes the setting, until a verdict trips it again.
     @Test func theSettingsSayWhyTheFullSwipeTurnedOff() async throws {
         let clock = TestClock()
         let a = try await launched(platform(fake { clock.now }, now: { clock.now }))
@@ -702,6 +704,48 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         // The records still hold more than 2% corrected, so Automatic trips again at once, and the line says so.
         a.settings.fullSwipe = .automatic
         #expect(!a.fullSwipeEnabled && a.fullSwipeTripLine() == "Full swipe turned off: 2 of 60 corrected")
+    }
+
+    /// The line gives the counts of the verdict that tripped, kept with the trip, so that it keeps saying why the full swipe
+    /// turned off while the records it rests on age out of the window, as they do once the full swipe is off and no full-swipe
+    /// answer adds to them; a trip kept without its counts, as by a build before they were kept, keeps the full swipe off and
+    /// gives no line (review 1 of Task 36).
+    @Test func theTripsLineKeepsTheCountsThatTrippedIt() async throws {
+        let clock = TestClock()
+        let a = try await launched(platform(fake { clock.now }, now: { clock.now }))
+        /// `n` full-swipe answers, to the items numbered from `first`; their ids.
+        func answered(_ n: Int, from first: Int) throws -> [String] {
+            try (first..<first + n).map { number in
+                var answer = item(0)
+                answer.id = "qna:" + String(format: "%012x", number)
+                try a.timing.swipeAnswered(answer, key: "1", full: true)
+                return answer.id
+            }
+        }
+        let early = try answered(19, from: 1)
+        try a.timing.corrected(itemId: early[0])
+        try a.timing.corrected(itemId: early[1])
+        clock.advance(86_400)
+        _ = try answered(41, from: 100)
+        await a.networkChanged()
+        #expect(!a.fullSwipeEnabled && a.fullSwipeTripLine() == "Full swipe turned off: 2 of 60 corrected")
+        #expect(a.settings.fullSwipeTripCorrected == 2 && a.settings.fullSwipeTripAnswers == 60)
+
+        // The early answers, the two corrected among them, have left the window, which now holds 0 corrected of 41.
+        clock.advance(29 * 86_400 + 43_200)
+        await a.networkChanged()
+        let window = try a.timing.records(since: WireTime(date: clock.now.addingTimeInterval(-30 * 86_400)))
+        #expect(window.count == 41 && window.allSatisfy { $0.fullSwipe && !$0.corrected })
+        #expect(!a.fullSwipeEnabled && a.fullSwipeTripLine() == "Full swipe turned off: 2 of 60 corrected")
+        // Then every record has left it.
+        clock.advance(31 * 86_400)
+        await a.networkChanged()
+        #expect(try a.timing.records(since: WireTime(date: clock.now.addingTimeInterval(-30 * 86_400))).isEmpty)
+        #expect(!a.fullSwipeEnabled && a.fullSwipeTripLine() == "Full swipe turned off: 2 of 60 corrected")
+
+        // A trip kept without its counts, the setting still Automatic.
+        a.settings = Settings(holdSeconds: 3, fullSwipe: .automatic, fullSwipeTrippedAt: clock.now)
+        #expect(!a.fullSwipeEnabled && a.settings.fullSwipeTrippedAt != nil && a.fullSwipeTripLine() == nil)
     }
 
     // MARK: The stream (§5.7)

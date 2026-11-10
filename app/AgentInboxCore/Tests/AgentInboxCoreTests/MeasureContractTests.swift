@@ -780,9 +780,10 @@ import AgentInboxFixtures
         #expect(chosen == Settings(holdSeconds: 0, fullSwipe: .off) && chosen != Settings())
     }
 
-    /// The settings are the hold, the full swipe and the time `.automatic` turned it off, under their snake_case keys, the
-    /// full swipe as `on`, `off` or `automatic` and the time as a `WireTime`, left out while there is none: nothing else, and
-    /// no secret, is kept with them (ruling on Task 27's verdict, Task 30b).
+    /// The settings are the hold, the full swipe, the time `.automatic` turned it off and the counts it turned it off on,
+    /// under their snake_case keys, the full swipe as `on`, `off` or `automatic` and the time as a `WireTime`, the trip and
+    /// its counts left out while there are none: nothing else, and no secret, is kept with them (ruling on Task 27's verdict,
+    /// Task 30b; review 1 of Task 36).
     @Test func theSettingsAreTheHoldAndTheFullSwipeAndNothingElse() throws {
         let data = try WireCoding.encoder.encode(Settings(holdSeconds: 5, fullSwipe: .off))
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -795,6 +796,17 @@ import AgentInboxFixtures
         #expect(Set(trippedObject.keys) == ["hold_seconds", "full_swipe", "full_swipe_tripped_at"])
         #expect(trippedObject["full_swipe_tripped_at"] as? String == "2026-11-07T22:20:05.000Z")
         #expect(try WireCoding.decoder.decode(Settings.self, from: WireCoding.encoder.encode(tripped)) == tripped)
+        let counted = Settings(
+            holdSeconds: 3, fullSwipe: .automatic, fullSwipeTrippedAt: clock.now, fullSwipeTripCorrected: 2,
+            fullSwipeTripAnswers: 60)
+        let countedObject = try #require(
+            JSONSerialization.jsonObject(with: WireCoding.encoder.encode(counted)) as? [String: Any])
+        #expect(Set(countedObject.keys) == [
+            "hold_seconds", "full_swipe", "full_swipe_tripped_at", "full_swipe_trip_corrected", "full_swipe_trip_answers",
+        ])
+        #expect(countedObject["full_swipe_trip_corrected"] as? Int == 2)
+        #expect(countedObject["full_swipe_trip_answers"] as? Int == 60)
+        #expect(try WireCoding.decoder.decode(Settings.self, from: WireCoding.encoder.encode(counted)) == counted)
     }
 
     /// A settings value kept without some of its keys, as by a build before a field was added, reads with each missing one at
@@ -807,7 +819,11 @@ import AgentInboxFixtures
         #expect(try read(#"{"full_swipe": "on"}"#) == Settings(holdSeconds: 3, fullSwipe: .on))
         #expect(try read(#"{"hold_seconds": 0}"#) == Settings(holdSeconds: 0, fullSwipe: .automatic))
         #expect(try read("{}") == Settings())
-        #expect(try read(#"{"full_swipe_tripped_at": "2026-11-07T22:20:05.000Z"}"#).fullSwipeTrippedAt == clock.now)
+        let tripOnly = try read(#"{"full_swipe_tripped_at": "2026-11-07T22:20:05.000Z"}"#)
+        #expect(tripOnly.fullSwipeTrippedAt == clock.now)
+        #expect(tripOnly.fullSwipeTripCorrected == nil && tripOnly.fullSwipeTripAnswers == nil, "a trip without its counts")
+        #expect(try read(#"{"full_swipe_trip_corrected": 2, "full_swipe_trip_answers": 60}"#) == Settings(
+            holdSeconds: 3, fullSwipe: .automatic, fullSwipeTripCorrected: 2, fullSwipeTripAnswers: 60))
         let store = try InboxStore.inMemory()
         try store.setMeta(.settings, try read(#"{"hold_seconds": 2, "full_swipe": "off"}"#))
         #expect(try store.meta(.settings, as: Settings.self) == Settings(holdSeconds: 2, fullSwipe: .off))
