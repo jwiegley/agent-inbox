@@ -398,7 +398,7 @@ private struct HistoryRow: View {
                     .accessibilityActions { buttons }
             }
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) { buttons }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) { buttons.tint(Theme.swipe) }
         .contextMenu { buttons }
     }
 

@@ -36,6 +36,8 @@ targets:
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The app's one accent (§15), which the system's controls and Color.accentColor take: Theme.swift says why.
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     info:
       path: AgentInbox/Info.plist
       properties:

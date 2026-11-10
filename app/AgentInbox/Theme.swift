@@ -6,6 +6,14 @@ import UIKit
 /// 4.5:1 against the system backgrounds and the panel's glass in both appearances, which the system's own secondary label,
 /// orange and green do not in light mode (3.4:1, 2.3:1 and 2.2:1 on white in iOS 26.4), so in light mode they take darker
 /// values; in dark mode they are the system's, which Increase Contrast raises further.
+///
+/// The one accent, which marks the recommended option, the selection and links, is the asset catalog's `AccentColor`, the
+/// app's global accent, which the system's controls and `Color.accentColor` take. In light mode it is (26, 94, 207), the
+/// system's increased-contrast tint (30, 110, 244) at 85 % of each component, the same hue: its words keep 4.9:1 on the
+/// darkest ground they stand on, a bordered button's fill in a list (233, 233, 235), and 5.9:1 under a filled button's
+/// white words, where the system's tint keeps 3.4:1 to 3.6:1 even on white and the panel's glass, and its increased-contrast
+/// tint 4.4:1 on the glass and 3.8:1 on that fill. In dark mode it is the system's blue, which misses 4.5:1 under white words
+/// and on a bordered button's fill in a list, until John says which way it gives (README, "The dark-mode accent").
 enum Theme {
     /// Kind labels, such as `POLL`, `YES/NO`, `CHAT` and `NOTICE`, in SF Mono so that they read as a column of tags.
     static let kind = Font.caption.monospaced().weight(.semibold)
@@ -42,6 +50,15 @@ enum Theme {
         traits.userInterfaceStyle == .dark
             ? UIColor.systemGreen.resolvedColor(with: traits)
             : UIColor(red: 0x00 / 255, green: 0x7D / 255, blue: 0x2D / 255, alpha: 1)
+    })
+    /// The fill of the swipe buttons of the stream's and the history's rows, but for the recommended option's, under their
+    /// white words: the system's gray at its increased-contrast value, (108, 108, 112), in both appearances, 5.2:1 under
+    /// white, where the system's gray, (142, 142, 147), is 3.3:1, and a swipe's own fill, (199, 199, 204) in light mode, 1.7:1.
+    static let swipe = Color(uiColor: UIColor { traits in
+        UIColor.systemGray.resolvedColor(with: traits.modifyingTraits {
+            $0.userInterfaceStyle = .light
+            $0.accessibilityContrast = .high
+        })
     })
     /// The faint tint under John's own messages in a chat, which sit right-aligned on it (§7.2).
     static let johnsMessage = Color.accentColor.opacity(0.12)

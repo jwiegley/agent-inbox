@@ -59,7 +59,7 @@ struct StreamRowView: View {
     /// name VoiceOver reads.
     private func swipeButton(_ action: RowAction, full: Bool) -> some View {
         Button { perform(action, full) } label: { Text(verbatim: Self.swipeTitle(action)) }
-            .tint(Self.isRecommended(action) ? Color.accentColor : Color.gray)
+            .tint(Self.isRecommended(action) ? Color.accentColor : Theme.swipe)
             .accessibilityLabel(Text(verbatim: action.accessibilityName))
             .accessibilityInputLabels([Text(verbatim: Self.swipeTitle(action)), Text(verbatim: action.accessibilityName)])
     }
