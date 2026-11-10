@@ -546,6 +546,9 @@ def test_an_undone_message_on_the_conductor_route_is_cancelled_and_sent_nothing(
 
 @pytest.mark.parametrize("text,kw,code", [("nix-4 B only if CI passes", {}, "use_answer_bar"),
                                           ("digest", {}, "use_answer_bar"),
+                                          # read past a leading mark (the coordinator's ruling on Task 35c, in 40d)
+                                          ("Status first.\n- nix-4 a", {}, "use_answer_bar"),
+                                          ("**nix-4 a**", {}, "use_answer_bar"),
                                           ("Thanks.\nD-3 undo", {}, "confirm_control"),
                                           ("close", {"confirm": "pause"}, "confirm_control"),
                                           ("/compact", {}, "confirm_command")])

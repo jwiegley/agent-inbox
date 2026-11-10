@@ -351,7 +351,9 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     enabled one, else refused by the reason that disables it (`_DISABLED`); a condition only on a steward question,
     else `condition_not_allowed`, through the sanitizer of outbound text with its limit of 300 (`empty_text`,
     `text_too_long`), and on one line, by LF and by every line end that `str.splitlines` knows, U+2028 and U+2029
-    among them, else `malformed` (C3.3, C0.6: C11.1 has no line for more; the coordinator's ruling on Task 32, in 35c).
+    among them, its line at LF alone the one that `str.splitlines` gives, as the grammar compares the two readings, so
+    that one that ends with U+2028, which splitlines drops and the send would type, fails closed too; else `malformed`
+    (C3.3, C0.6: C11.1 has no line for more; the coordinator's rulings on Task 32, in 35c, and on Task 35c, in 40d).
     The path (8): a risky
     or protected item refuses `swipe` (`risky_path`) and an answer from the outbox (`risky_outbox`)."""
     if item is None:
@@ -380,7 +382,8 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
         if not steward:
             raise GatewayError("condition_not_allowed")
         condition = outbound(condition, limit=CONDITION_MOST)
-        if "\n" in condition or len(condition.splitlines()) != 1:  # U+2028 and U+2029 end a line too (35c)
+        lines = condition.split("\n")
+        if len(lines) != 1 or lines != condition.splitlines():  # U+2028 and U+2029 end a line too, a last one too
             raise GatewayError("malformed")
     if item["risk"]["level"] != "routine":
         if given["path"] == "swipe":

@@ -75,8 +75,9 @@ def test_every_line_of_the_text_as_it_would_be_typed_is_checked(text):
     # the sanitizer removes split no line of the grammar in two.
     assert in_answer_grammar(text) and refusal(text)[0] == "use_answer_bar"
 
+# Amended for the coordinator's ruling on Task 35c (in 40d): `**nix-4 a**` is an answer, read past its emphasis.
 @pytest.mark.parametrize("text", ["nix-4 ab", "nix-4", "digest please", "rate nix-4", "rate nix-4 good", "nix 4 a",
-                                  "**nix-4 a**", "I chose nix-4 a"])
+                                  "I chose nix-4 a"])
 def test_text_outside_the_answer_grammar_is_no_answer(text):
     assert not in_answer_grammar(text) and passes(text)
 
@@ -133,6 +134,20 @@ def test_an_answer_whose_words_a_unicode_line_end_joins_is_refused(text):
     ("- please pause", None), ("1.5 pause", None)])
 def test_a_controls_word_is_read_past_a_leading_list_quote_or_emphasis_mark(line, found):
     assert control_of(line) == found
+
+# The coordinator's ruling on Task 35c (applied in Task 40d): an answer's line is read past a leading list, quote or
+# emphasis mark, and without the emphasis that closes it, as a control's word is, since a reader takes `- nix-4 a` for
+# `nix-4 a`.
+
+@pytest.mark.parametrize("text", ["- nix-4 a", "> nix-4 a", "**nix-4 a**", "1. nix-4 A", "- digest",
+                                  "* rate nix-4 useful", "> - **nix-4 B only if CI passes**", "_nix-4 more_",
+                                  "`nix-4 drop`", "Thanks.\n- nix-4 a"])
+def test_an_answer_behind_a_leading_mark_is_an_answer(text):
+    assert in_answer_grammar(text) and refusal(text)[0] == "use_answer_bar"
+
+@pytest.mark.parametrize("text", ["- I chose nix-4 a", "> digest please", "**nix-4** ab", "1.5 nix-4 a", "- nix-4"])
+def test_a_line_behind_a_mark_that_is_no_answer_past_it_is_no_answer(text):
+    assert not in_answer_grammar(text) and passes(text)
 
 def test_a_control_behind_a_list_mark_needs_its_confirmation():
     assert refusal("Status first.\n- pause") == ("confirm_control", {

@@ -686,6 +686,21 @@ def test_a_condition_on_more_than_one_line_is_malformed_whatever_splits_it(tmp_p
     assert run(go()) == (400, "malformed")
     assert answers(ctx) == []
 
+@pytest.mark.parametrize("end", ["\u2028", "\u2029"])
+def test_a_condition_that_ends_with_a_unicode_line_end_is_malformed(tmp_path, end):
+    # The coordinator's ruling on Task 35c (in 40d): the check compares the condition at LF alone with its lines by
+    # every line end that `str.splitlines` knows, as the grammar does, so that a line end that splitlines drops at the
+    # end of the text, and that would be typed with it, fails closed too.
+    ctx, d, _ = setup(tmp_path)
+    digest = steward_question(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", condition=f"only if CI passes{end}",
+                              display_digest=digest)
+            return await refusal(r)
+    assert run(go()) == (400, "malformed")
+    assert answers(ctx) == []
+
 # The tests the coordinator's rulings on Tasks 30c and 31 ask for (in 35c): an undo and a restart replayed through the
 # call, an applier that fails once its item is `sending`, a risky answer spending its token, and a 409 on an item
 # being sent.

@@ -10,8 +10,10 @@ The text checked is the text as it would be typed, the sanitizer's output (C0.4:
 gone), read in two ways, at LF alone and at every line boundary Python knows, U+2028 and U+2029 among them, since
 whoever reads the text may take any of them for one or for none: a line that either reading finds is checked, so that
 the check fails closed where the readings differ, and `nix-4`, U+2028, `a` is an answer as `nix-4 a` is (the
-coordinator's ruling on Task 32, in 35c). A control's word is read past the marks that a line may begin with, a
-list's, a quote's, a heading's or emphasis, since a reader takes `- pause`, `> pause` and `**pause**` for `pause`.
+coordinator's ruling on Task 32, in 35c). A line is read past the marks that it may begin with, a list's, a quote's, a
+heading's or emphasis, since a reader takes `- pause`, `> pause` and `**pause**` for `pause`: a control's word so, and
+an answer's line so, without the emphasis that closes it, so that `- nix-4 a`, `> nix-4 a`, `**nix-4 a**` and
+`1. nix-4 A` are answers as `nix-4 a` is (the coordinator's rulings on Task 32, in 35c, and on Task 35c, in 40d).
 """
 import re
 
@@ -34,12 +36,14 @@ _WORD = re.compile(r"(\w+(?:-\w+)*)(.*)", re.DOTALL)
 # The marks a line may begin with that a reader takes for no part of its first word: a list's (`-`, `*`, `+`, `1.`,
 # `1)`), a quote's (`>`), a heading's (`#`), and emphasis (`*`, `_`, `~`, a backtick), each with its white space.
 _LEADING_MARKS = re.compile(r"(?:(?:[-+*>#_~`]|[0-9]+[.)](?=\s))\s*)+")
+_CLOSING_MARKS = "*_~`"  # the emphasis that may close a line, `**nix-4 a**`'s, which a reader takes for no part of it
 _DECISION = re.compile(r"d-([0-9]+)", re.IGNORECASE)  # the `D-<n>` that begins `D-<n> undo`
 
 
 def in_answer_grammar(text: str) -> bool:
-    """Whether a line of `text`, as it would be typed, is in the steward's answer grammar (C8.6): an answer, which goes
-    only through the answer path, wherever it stands in the text."""
+    """Whether a line of `text`, as it would be typed, is in the steward's answer grammar (C8.6), as it stands or read
+    past its marks (`_unmarked`): an answer, which goes only through the answer path, wherever it stands in the
+    text."""
     return _answers(_lines(text))
 
 
@@ -95,8 +99,17 @@ def _lines(text: str) -> list[str]:
 
 
 def _answers(lines: list[str]) -> bool:
-    """Whether one of `lines` is, whole, in the answer grammar."""
-    return any(pattern.fullmatch(each) for each in lines for pattern in ANSWER_PATTERNS)
+    """Whether one of `lines` is, whole, in the answer grammar, as it stands or read past its marks (`_unmarked`)."""
+    return any(pattern.fullmatch(each) for line in lines for each in (line, _unmarked(line))
+               for pattern in ANSWER_PATTERNS)
+
+
+def _unmarked(line: str) -> str:
+    """`line`, stripped, read past the marks that it may begin with (`_LEADING_MARKS`) and without the emphasis that
+    closes it (`_CLOSING_MARKS`), as `control_of` reads a control's word, so that a line that a reader takes for an
+    answer is one (the coordinator's ruling on Task 35c, in 40d)."""
+    marks = _LEADING_MARKS.match(line)
+    return (line if marks is None else line[marks.end():]).rstrip(_CLOSING_MARKS).strip()
 
 
 def _effect(control: str, args: dict, steward: str, topic: str | None, tz: str) -> str:

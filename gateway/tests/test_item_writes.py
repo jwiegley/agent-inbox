@@ -473,7 +473,9 @@ def test_each_read_and_each_refusal_is_recorded_with_the_requests_signature(tmp_
 # Reply.
 
 @pytest.mark.parametrize("text", ["nix-4 a", "Thanks.\nnix-4 B only if CI passes", "digest", "rate D-3 noise",
-                                  "nix-4\u200b more"])
+                                  "nix-4\u200b more",
+                                  # the coordinator's ruling on Task 35c (in 40d): read past a leading mark
+                                  "- nix-4 a", "> nix-4 a", "**nix-4 a**", "1. nix-4 A"])
 def test_a_reply_with_a_line_in_the_stewards_answer_grammar_is_use_the_answer_bar(tmp_path, text):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
     add(ctx, QNA, "poll"); add(ctx, STQ, "poll")
