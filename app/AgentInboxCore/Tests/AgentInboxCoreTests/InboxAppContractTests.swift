@@ -118,6 +118,22 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(f.requests.count == sent)
     }
 
+    /// Ruling on Task 30b's chat (Task 35b): a chat's model kept from before a revocation refuses a message with `This device
+    /// was revoked.`, though the connection then reads offline, and keeps nothing of it in the outbox.
+    @Test func aChatWhosePairingHasEndedRefusesAMessageItWouldKeepOffline() async throws {
+        let t = ScriptedTransport()
+        let a = try await launched(platform(t))
+        let chat = try #require(a.chatModel(for: item(8)))
+        t.on("GET", "/v1/sync", status: 403, json: revokedBody)
+        await a.networkChanged()
+        try await until { a.route == .pairing }
+        #expect(a.connection == .offline(lastSynced: nil))
+        chat.draft = "Status?"
+        await chat.send()
+        #expect(chat.line == "This device was revoked.")
+        #expect(try a.outbox.all().isEmpty)
+    }
+
     /// Once `revoked()` begins, nothing of the old pairing reaches hera or the store (ruling on Task 30's revocation, Task
     /// 30b): a flow write and a presence post made then, through the old flow and client, are refused before anything is
     /// signed, so no key is asked for, and none made again, after the discard; and the reply of a whole item's read on its
@@ -256,6 +272,24 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(moved == Data("not a database: inbox.sqlite".utf8))
         try a.store.setMeta(.pairing, pairing)
         #expect(try a.store.meta(.pairing, as: Pairing.self) == pairing && secrets.read("sig") != nil)
+    }
+
+    /// Ruling on Task 30b's store (Task 35b): the write-ahead log and the shared memory move aside before the database, so
+    /// that a move that fails leaves the damaged database with its own log, never a fresh one beside the old one's log.
+    @Test func aDamagedStoresLogMovesAsideBeforeItsDatabase() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "inbox-app-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for name in ["inbox.sqlite", "inbox.sqlite-wal", "inbox.sqlite-shm"] {
+            try Data("not a database: \(name)".utf8).write(to: directory.appending(path: name))
+        }
+        // The log's place aside is taken, so that its move fails.
+        let broken = "inbox.sqlite.20261107T222005.000Z.broken"
+        try Data("in the way".utf8).write(to: directory.appending(path: broken + "-wal"))
+        #expect(throws: (any Error).self) { try InboxApp(platform: platform(fake(), directory: directory)) }
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)))
+        #expect(names == ["inbox.sqlite", "inbox.sqlite-wal", "inbox.sqlite-shm", broken + "-wal"], "\(names.sorted())")
+        #expect(try Data(contentsOf: directory.appending(path: "inbox.sqlite")) == Data("not a database: inbox.sqlite".utf8))
     }
 
     @Test func aSyncOnItsWayWhenHeraRevokesNeitherSignsNorWritesAfterIt() async throws {

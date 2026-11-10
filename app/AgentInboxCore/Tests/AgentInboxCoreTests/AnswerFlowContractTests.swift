@@ -1245,6 +1245,24 @@ import AgentInboxFixtures
         #expect(try outbox.all().isEmpty && f.queued.isEmpty && posts(t).count == 2 && f.sending.isEmpty)
     }
 
+    /// Ruling on Task 30b's review (Task 35b): an answer John undid is not sent from the review either. Send under `Not sent
+    /// ({n}) · Review` is refused with `Nothing to send.` and sends nothing for it, and its entry leaves once the store lets it.
+    @Test func anAnswerJohnUndidIsNotSentFromTheReview() async throws {
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, outbox, _) = try make(t, store: store)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        let id = try #require(try outbox.all().first?.id)
+        _ = try InboxStoreContractTests.sql(path, Self.keepEntries)
+        await f.undo()
+        #expect(try outbox.all().count == 1 && f.queued == [poll], "the store kept it")
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        _ = try InboxStoreContractTests.sql(path, Self.keepNoMore)
+        #expect(await f.sendFromReview(id) == .refused(line: "Nothing to send."))
+        #expect(try posts(t).count == 2 && outbox.all().isEmpty && f.queued.isEmpty && f.sending.isEmpty)
+    }
+
     /// The same for an answer from the outbox that John undid on its way (ruling on Task 25b's M-1, Task 30b): its entry
     /// leaves at the Undo, and when the store keeps it and the request is lost, the next flush does not send it again, so that
     /// a sync showing the first request held cannot have the stale Undo delete an answer sent anew.

@@ -94,7 +94,8 @@ public final class AnswerFlow {
     private static let log = Logger(subsystem: "com.newartisans.agentinbox", category: "outbox")
     /// How long after an answer's request began a sync must have been served for its item, shown without that answer, to
     /// say hera never took it: a sync served sooner may come before hera took a slow request (ruling on Task 25b's I-2, Task
-    /// 30b).
+    /// 30b). The bound compares hera's `server_time` with the request's start by the device's clock, so that a device whose
+    /// clock runs more than 60 s behind hera's ends such a write at its first sync (ruling on Task 30b's bound, Task 35b).
     private static let lostUndoBound: TimeInterval = 60
 
     private let client: GatewayClient
@@ -124,8 +125,9 @@ public final class AnswerFlow {
     private var flushing = false
     /// When the outbox may be flushed again, after hera asked to wait (`retry_after_s`).
     private var retryNotBefore: Date?
-    /// Whether the pairing the flow writes for has ended (`close()`).
-    private var closed = false
+    /// Whether the pairing the flow writes for has ended (`close()`). A chat's model reads it too, so that a message it would
+    /// keep while hera cannot be reached is refused instead (ruling on Task 30b's chat, Task 35b).
+    private(set) var closed = false
 
     /// `holdMs` and `connection` are read at every write. `now` stamps `given_at` and times the strip, and `timeZone` is the
     /// zone of the clock times the strip shows.
@@ -650,10 +652,16 @@ public final class AnswerFlow {
     }
 
     /// Sends the outbox's answer `id`, whatever its age, as `flush` sends one, on John's tap under `Not sent ({n}) · Review`.
-    /// A message is never sent from there: one too old to go by itself goes back to its composer.
+    /// A message is never sent from there: one too old to go by itself goes back to its composer. An answer John undid is
+    /// never sent from there either, as from the flush: it is refused with `Nothing to send.`, and its entry, which the store
+    /// kept at the Undo, leaves the outbox now if the store lets it (ruling on Task 30b's review, Task 35b).
     public func sendFromReview(_ id: String) async -> FlowResult {
         if closed { return .refused(line: Lines.deviceRevoked) }
         guard let entry = answerEntry(id) else { return .refused(line: Lines.nothingToSend) }
+        if undone.contains(entry.id) {
+            removeFromOutbox(entry.id)
+            return .refused(line: Lines.nothingToSend)
+        }
         if let first = firstOnItsWay(to: entry.target) { return .refused(line: first.line) }
         return await send(entry).result
     }

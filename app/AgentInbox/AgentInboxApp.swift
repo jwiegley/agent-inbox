@@ -41,13 +41,16 @@ struct AgentInboxApp: App {
 /// protection cannot be set, a migration fails on a full disk, a damaged store cannot be moved aside, or the locked device
 /// keeps its file closed (§13.7), the error goes to the unified log, the window says `Lines.storeCouldNotOpen`, and the next
 /// return to the front, or a link, tries again; the app never stops itself (ruling on Task 30's store, Task 30b; review 1 of
-/// Task 30b).
+/// Task 30b). A link that comes while the model cannot be made is kept, the latest one, and opened once it is (ruling on
+/// Task 30b's links, Task 35b).
 @MainActor @Observable
 private final class Running {
     private(set) var app: InboxApp?
     /// Whether the last try to make the model failed, so that the window says so.
     private(set) var failed = false
     @ObservationIgnored private var lifecycle: Lifecycle?
+    /// The link that came while the model could not be made, which the model opens once it is.
+    @ObservationIgnored private var linkWaiting: URL?
 
     /// Where a failed try notes its error, which names files and SQLite's result codes, never what the store holds.
     private static let log = Logger(subsystem: "com.newartisans.agentinbox", category: "launch")
@@ -63,7 +66,11 @@ private final class Running {
 
     func open(_ url: URL) {
         if app == nil { make() }
-        lifecycle?.open(url)
+        guard let lifecycle else {
+            linkWaiting = url
+            return
+        }
+        lifecycle.open(url)
     }
 
     /// Makes the app's model and its lifecycle, unless the model cannot be made now, which is logged and shown.
@@ -82,7 +89,12 @@ private final class Running {
         #endif
         app.pairingFlow = PairingFlow(app: app, probe: AppPlatform.localNetworkProbe())
         self.app = app
-        lifecycle = Lifecycle(app: app)
+        let lifecycle = Lifecycle(app: app)
+        self.lifecycle = lifecycle
+        if let link = linkWaiting {
+            linkWaiting = nil
+            lifecycle.open(link)
+        }
     }
 }
 

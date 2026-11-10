@@ -998,15 +998,17 @@ public final class InboxApp {
     /// The store in `directory`. One whose file is damaged, so that it can never open as it stands (`InboxStore.isDamaged`),
     /// is moved aside as `inbox.sqlite.{time}.broken`, its write-ahead log and shared memory with it, `{time}` the platform's
     /// now in C0.3's form without its dashes and colons, and a fresh one opened in its place: the device pairs and resyncs
-    /// again, and the keys, in the keychain, stay (ruling on Task 30's store, Task 30b). Any other failure, as a protection
-    /// that cannot be set or a file the locked device keeps closed (§13.7), throws, leaving the files as they are.
+    /// again, and the keys, in the keychain, stay (ruling on Task 30's store, Task 30b). The log and the shared memory move
+    /// first, so that a move that fails leaves the database with its own log, and never a fresh database beside the old one's
+    /// log, which SQLite would read as the fresh one's (ruling on Task 30b's store, Task 35b). Any other failure, as a
+    /// protection that cannot be set or a file the locked device keeps closed (§13.7), throws, leaving the files as they are.
     private static func openStore(in directory: URL, platform: Platform) throws -> InboxStore {
         do {
             return try InboxStore.open(at: directory, protector: platform.protector)
         } catch where InboxStore.isDamaged(error) {
             let files = FileManager.default
             let stamp = WireTime(date: platform.now()).string.filter { $0 != "-" && $0 != ":" }
-            for suffix in ["", "-wal", "-shm"] {
+            for suffix in ["-wal", "-shm", ""] {
                 let file = directory.appending(path: "inbox.sqlite" + suffix)
                 guard files.fileExists(atPath: file.path(percentEncoded: false)) else { continue }
                 try files.moveItem(at: file, to: directory.appending(path: "inbox.sqlite.\(stamp).broken" + suffix))
@@ -1082,10 +1084,15 @@ public final class InboxApp {
 
     /// Judges the full swipe over the time log's last 30 days (§5.6): under `.automatic`, the first verdict that turns it off
     /// is recorded as the trip, now, which keeps it off until John changes the setting (ruling on Task 27's verdict, Task
-    /// 30b). A log the store cannot read judges as an empty one, which trips nothing.
+    /// 30b). A log the store cannot read judges as an empty one, which trips nothing. Under `.on`, `.off` or a trip recorded,
+    /// the verdict reads no records, and the log is not read, at each update of the stream as it is judged (ruling on Task
+    /// 30b's verdict, Task 35b).
     private func judgeFullSwipe() {
-        let since = WireTime(millis: WireTime(date: now()).millis - Retention.metadata)
-        let records = (try? timing.records(since: since)) ?? []
+        var records: [TimingRecord] = []
+        if settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt == nil {
+            let since = WireTime(millis: WireTime(date: now()).millis - Retention.metadata)
+            records = (try? timing.records(since: since)) ?? []
+        }
         let enabled = FullSwipeRule.enabled(records: records, settings: settings)
         if !enabled, settings.fullSwipe == .automatic, settings.fullSwipeTrippedAt == nil {
             settings.fullSwipeTrippedAt = now()

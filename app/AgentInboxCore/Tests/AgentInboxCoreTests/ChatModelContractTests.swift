@@ -1136,6 +1136,26 @@ import AgentInboxFixtures
         #expect(refused.model.line == "Session restarted: answer in the pane.")
     }
 
+    /// Ruling on Task 30b's Positron chat (Task 35b): a Positron chat whose fetch of its text got no answer shows the offline
+    /// line, and fetches its text again once hera is heard (`heardHera()`), whose page then shows.
+    @Test func aPositronChatWhoseFetchWasLostFetchesAgainOnceHeraIsHeard() async throws {
+        let t = ScriptedTransport()
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        let positron = try await open(item(chatId) { $0.positron = true }, t)
+        #expect(positron.model.line == "Offline · last synced 14:20" && positron.model.entries.isEmpty)
+        t.on("GET", messagesPath, status: 200, json: page([message("m-1000", seq: 1000)]))
+        positron.model.heardHera()
+        #expect(positron.model.line == nil)
+        try await eventually { !positron.model.entries.isEmpty }
+        #expect(positron.model.entries.map(\.id) == ["m-1000"] && positron.model.line == nil)
+        // Once the fetch has come, hera heard again fetches nothing more.
+        let fetched = gets(t).count
+        positron.model.heardHera()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(gets(t).count == fetched)
+    }
+
     @Test func leavingIsDoneForNowForAChatAndMarkReadForAPage() async throws {
         let fake = FakeGateway(now: { [clock] in clock.now })
         let chat = try await open(item(chatId), fake)

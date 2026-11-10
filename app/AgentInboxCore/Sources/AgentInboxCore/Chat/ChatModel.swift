@@ -125,6 +125,8 @@ public final class ChatModel {
     /// The fetch of a Positron chat's text on its way, and whether another was asked for meanwhile.
     private var fetching: Task<Void, Never>?
     private var fetchAgain = false
+    /// Whether a Positron chat's last fetch of its text failed, so that hera heard again fetches it again (`heardHera()`).
+    private var fetchFailed = false
 
     /// A chat for `chat`, the item as its row or `InboxApp.whole(_:)` gave it. `now` stamps what John sends, and `timeZone`
     /// is the zone of the dividers' times.
@@ -211,13 +213,13 @@ public final class ChatModel {
 
     /// Takes the chat's whole stored list, `store.messages(chatId:)`, after a sync change (§7.5). A personal chat lists it,
     /// and takes its newer stored snapshot. A Positron chat's stored list is withheld: when it, or the chat's stored snapshot,
-    /// shows what the text in memory lacks, the text is fetched again, unless it has been forgotten. A sync heard hera, so
-    /// the connection's line goes (`heardHera()`).
+    /// shows what the text in memory lacks, or its last fetch failed, the text is fetched again, unless it has been forgotten.
+    /// A sync heard hera, so the connection's line goes (`heardHera()`).
     public func messagesChanged(_ messages: [ChatMessage]) {
-        heardHera()
+        clearConnectionLine()
         stored = messages
         if chat.positron {
-            if holdsText && storeIsAhead { fetchText() }
+            if holdsText && (storeIsAhead || fetchFailed) { fetchText() }
             return
         }
         takeStoredSnapshot()
@@ -227,10 +229,17 @@ public final class ChatModel {
     /// hera was heard: a change came from a sync or the stream, whether or not it named this chat, so the connection's line,
     /// a failed fetch's or Send again's offline line, goes (ruling on the chat's lines, Task 25b). `InboxApp` calls it for
     /// every chat whose model it keeps at each change, and `messagesChanged(_:)` only for the chats the change names (ruling
-    /// on Task 30's chat models, Task 30b; review 1 of Task 30b).
+    /// on Task 30's chat models, Task 30b; review 1 of Task 30b). A Positron chat whose last fetch of its text failed fetches
+    /// it again, while it may hold it, so that the text the failure left out comes (ruling on Task 30b's Positron chat, Task
+    /// 35b).
     public func heardHera() {
-        guard connectionLine != nil else { return }
-        setConnectionLine(nil)
+        clearConnectionLine()
+        if fetchFailed, holdsText { fetchText() }
+    }
+
+    /// The connection's line goes: hera was heard.
+    private func clearConnectionLine() {
+        if connectionLine != nil { setConnectionLine(nil) }
     }
 
     /// Drops a Positron chat's text from memory when the app leaves the foreground: its messages, John's own still in their
@@ -240,6 +249,7 @@ public final class ChatModel {
         guard chat.positron else { return }
         holdsText = false
         fetchAgain = false
+        fetchFailed = false
         fetched = []
         echoes = []
         chat = chat.withheldForm()
@@ -338,11 +348,17 @@ public final class ChatModel {
         }
     }
 
-    /// Sends `message`, or keeps it while hera cannot be reached, and settles what hera answers.
+    /// Sends `message`, or keeps it while hera cannot be reached, and settles what hera answers. Once the pairing has ended,
+    /// the connection reading offline, it is refused with `Lines.deviceRevoked` and nothing of it is kept, as the flow
+    /// refuses every write (ruling on Task 30b's chat, Task 35b).
     private func submit(_ message: OutgoingMessage) async {
         clearLines()
         if case .offline = flow.connection {
-            keep(message)
+            if flow.closed {
+                setSendLine(Lines.deviceRevoked)
+            } else {
+                keep(message)
+            }
             return
         }
         let body = MessageBody(
@@ -604,10 +620,12 @@ public final class ChatModel {
             let page = try await client.call(.messages(chatId: chat.id, before: nil, limit: 200))
             guard holdsText else { return }
             fetched = page.messages.compactMap(\.value)
+            fetchFailed = false
             setConnectionLine(nil)
             rebuild()
         } catch {
             guard holdsText else { return }
+            fetchFailed = true
             setConnectionLine(line(for: error))
         }
     }
