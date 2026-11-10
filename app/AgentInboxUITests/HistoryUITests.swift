@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 @MainActor
@@ -78,6 +79,129 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Select"].exists)
         app.buttons["Undo"].tap()
         XCTAssertTrue(app.cells["row-page:0123456789abcdef0123456789abcdef"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: Picking outside Select (§8.3)
+
+    /// The two notices of `stream-basic`: the director's, in the rest run, and clio's, in the rest run's unreachable group.
+    private static let directorNotice = "page:0123456789abcdef0123456789abcdef"
+    private static let clioNotice = "page:00112233445566778899aabbccddeeff"
+
+    /// Launches the app again with `ids` picked and Select off, as the iPad's two-finger pan and ⇧- and ⌘-click leave a pick
+    /// (`-AIPicked`, a Debug build's): XCUITest cannot make those gestures.
+    private func launchWithPicked(_ ids: [String]) {
+        app.terminate()
+        app.launchArguments = [
+            "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIPicked", ids.joined(separator: ","),
+        ]
+        app.launch()
+        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].waitForExistence(timeout: 10))
+    }
+
+    /// A tap on a row opens its item once, in or out of Select's reach: Back, once, is the stream, with nothing picked and
+    /// Select as it was. The list's selection is bound outside Select, for the iPad's gestures; with it bound, a poll's row, which
+    /// cannot be picked, took a tap as two pushes when it was a `NavigationLink` the list could not select, so that Back showed
+    /// the item again.
+    func testATapOnARowOpensItOnceWithTheSelectionBound() {
+        app.cells["row-\(Self.directorNotice)"].tap()
+        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Next"].exists)
+        XCTAssertTrue(app.buttons["Select"].exists)
+        XCTAssertFalse(app.buttons["Mark read"].exists)
+        app.swipeDown()
+        app.cells["row-qna:2b3b5c56de32"].tap()
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["1 of 11"].exists)
+    }
+
+    /// A pointer's click on a row is the list's primary action as a tap is, for a notice's row, which can be picked, and for a
+    /// poll's, which cannot: the item opens once, and Back is the stream with nothing picked. The iPad has the pointer.
+    func testAClickOnARowOpensItOnce() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        app.cells["row-\(Self.directorNotice)"].click()
+        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Next"].exists)
+        XCTAssertTrue(app.buttons["Select"].exists)
+        XCTAssertFalse(app.buttons["Mark read"].exists)
+        app.cells["row-qna:2b3b5c56de32"].click()
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["1 of 11"].exists)
+        XCTAssertTrue(app.buttons["Select"].exists)
+        XCTAssertFalse(app.buttons["Mark read"].exists)
+    }
+
+    /// The group of an unreachable host opens with a tap outside Select, and its rows open with one.
+    func testAnUnreachableGroupAndItsRowsOpenOutsideSelect() {
+        app.buttons["unreachable-rest-clio"].tap()
+        app.swipeUp()
+        XCTAssertTrue(app.cells["row-\(Self.clioNotice)"].waitForExistence(timeout: 5))
+        app.cells["row-\(Self.clioNotice)"].tap()
+        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["unreachable-rest-clio"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Select"].exists)
+    }
+
+    /// A pick made outside Select, as a gesture makes one, shows Mark read, and Select as Done; the two notices go in one
+    /// write, with one Undo. The notice's row is the list's own selection: it is selected only when the list's selection is
+    /// bound outside Select, which is also what lets the iPad's gestures pick rows.
+    func testAPickMadeOutsideSelectOffersMarkReadAndOneUndo() {
+        launchWithPicked([Self.directorNotice, Self.clioNotice])
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].isSelected)
+        XCTAssertFalse(app.buttons["Select"].exists)
+        XCTAssertTrue(app.buttons["Mark read"].isEnabled)
+        app.buttons["Mark read"].tap()
+        XCTAssertTrue(app.staticTexts["Marked read: 2 notices · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Select"].exists)
+        XCTAssertFalse(app.buttons["Mark read"].exists)
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].waitForExistence(timeout: 5))
+    }
+
+    /// Only notices stay in a pick: a gesture that reaches a poll's row too leaves the poll out, so that Mark read, which
+    /// takes notices only, is still on for the notice.
+    func testAPickMadeOutsideSelectKeepsOnlyNotices() {
+        launchWithPicked([Self.directorNotice, "qna:2b3b5c56de32"])
+        XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Mark read"].isEnabled)
+        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].isSelected)
+        XCTAssertFalse(app.cells["row-qna:2b3b5c56de32"].isSelected)
+        app.buttons["Mark read"].tap()
+        XCTAssertTrue(app.staticTexts["Marked read: 1 notice · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.cells["row-qna:2b3b5c56de32"].exists)
+    }
+
+    /// Done lets go of a pick made outside Select.
+    func testDoneLetsGoOfAPickMadeOutsideSelect() {
+        launchWithPicked([Self.directorNotice])
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Select"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Mark read"].exists)
+        XCTAssertFalse(app.staticTexts["Marked read: 1 notice · Undo"].exists)
+    }
+
+    /// A tap on a row that is not in the pick opens it, and the pick goes with the stream's leaving the front: Back is the
+    /// stream with nothing picked.
+    func testATapWhileAPickStandsOpensTheRowAndTheStreamComesBackWithNoPick() {
+        launchWithPicked([Self.directorNotice])
+        XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 5))
+        app.swipeDown()
+        app.cells["row-qna:2b3b5c56de32"].tap()
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Select"].exists)
+        XCTAssertFalse(app.buttons["Mark read"].exists)
     }
 
     // MARK: The history's rows, on `history-actions`

@@ -8,12 +8,18 @@ import UIKit
 /// unreachable hosts' rows; the pill over the arrivals held back; and `Stream clear · synced {HH:mm:ss}` once nothing is left.
 /// A pull syncs.
 ///
-/// Select (§8.3) lets John pick notices, each by a tap on its row, and mark them read together: Mark read, over the list, goes
-/// to hera as one write, one hold and one Undo, `Marked read: {n} notices · Undo`, and is enabled only for a pick that can go
-/// in one batch (`NoticeActions.canBatch`). No other row can be picked. While Select is on, the iPad's own gestures pick rows
-/// too: the two-finger pan, ⇧- and ⌘-click. The list has a selection only then: with one outside Select, a tap on a row pushes
-/// the row's link twice (the navigation path grows by two), so that going back from the item screen's pass shows the item
-/// again. A pick lasts only while the stream is the screen shown, and only for the rows shown.
+/// Notices are picked, and marked read together, in two ways (§8.3): Select, whose button is at the end of the freshness line
+/// and which turns each notice's row into a choice, picked by a tap; and on the iPad the list's own gestures, the two-finger
+/// pan, ⇧- and ⌘-click, which pick rows at any time. Mark read, over the list while anything is picked, goes to hera as one
+/// write, one hold and one Undo, `Marked read: {n} notices · Undo`, and is enabled only for a pick that can go in one batch
+/// (`NoticeActions.canBatch`). No other row can be picked: the list selects whatever a gesture reaches, and the pick keeps the
+/// notices. A pick lasts only while the stream is the screen shown, and only for the rows shown.
+///
+/// The list's selection is always bound, which is what lets the system's gestures pick rows outside Select. Every row is then
+/// selectable, and a tap or a click on one is the list's primary action (`openRow`), which the list performs for a tap or a
+/// plain click and leaves a pick to the selection. It is the only way a row opens: a row is no `NavigationLink`. The rows that
+/// are not notices cannot be picked while Select is on, as they are not choices there, and are selectable the rest of the
+/// time, since the primary action is performed for a selectable row only.
 ///
 /// The gateway decides every row and every number (C1.1, C2.5): the rows are `StreamModel`'s, with the device's own marks as
 /// `InboxApp.local` holds them. While a finger is down, or the list is scrolled more than 8 pt from its top, the model holds
@@ -30,8 +36,8 @@ struct StreamView: View {
     @State private var sheet: StreamSheet?
     /// Whether John is choosing notices (Select, §8.3), which the list draws as a choice beside each row.
     @State private var editMode: EditMode = .inactive
-    /// The ids of the items picked in the list, by a tap on each row, and on the iPad by the two-finger pan and ⇧- and ⌘-click.
-    /// Only notices can be picked, and only those in the rows shown.
+    /// The ids of the items picked in the list: by a tap on each row while Select is on, and on the iPad by the two-finger pan
+    /// and ⇧- and ⌘-click at any time. Only notices can be picked, and only those in the rows shown (`prunePick`).
     @State private var selection: Set<String> = []
     /// The unreachable hosts' rows John has opened; each is closed at first.
     @State private var expanded: Set<String> = []
@@ -44,6 +50,10 @@ struct StreamView: View {
     @State private var fetching = PositronFetching()
     /// A line shown for 2 s under the freshness line: hera's refusal of a chat a row asked for, or the offline line.
     @State private var notice = TransientLine()
+    #if DEBUG
+    /// Whether the pick a Debug build was launched with has been made (`seedPick`).
+    @State private var seeded = false
+    #endif
 
     /// The id of the empty row at the very top, which the pill scrolls to.
     private static let top = "top"
@@ -54,7 +64,9 @@ struct StreamView: View {
         let blocking = drawn.rows(.blocking, app.stream.blocking)
         let rest = drawn.rows(.rest, app.stream.rest)
         ScrollViewReader { proxy in
-            List(selection: editMode.isEditing ? $selection : nil) {
+            // Bound in Select and out of it: with no binding the list's multi-selection, the iPad's two-finger pan and its ⇧-
+            // and ⌘-click, is off.
+            List(selection: $selection) {
                 Color.clear
                     .frame(height: 0)
                     .listRowInsets(EdgeInsets())
@@ -68,6 +80,8 @@ struct StreamView: View {
                 }
             }
             .listStyle(.plain)
+            // A tap or a click on a row is the list's primary action. The menu is empty, which leaves each row its own (§5.6).
+            .contextMenu(forSelectionType: String.self) { _ in EmptyView() } primaryAction: { openRow($0) }
             .environment(\.editMode, $editMode)
             .environment(\.defaultMinListRowHeight, 0)
             .animation(Theme.fade, value: (blocking + rest).map(\.id))
@@ -91,7 +105,8 @@ struct StreamView: View {
             }
         }
         .onChange(of: StreamUpdate(app.stream), initial: true) { streamChanged() }
-        // Select ends with the screen.
+        .onChange(of: selection) { prunePick() }
+        // A pick, and Select, end with the screen.
         .onChange(of: path) { endPicking() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { forgetPositronText() }
@@ -149,7 +164,7 @@ struct StreamView: View {
             timeZone: app.timeZone, perform: { action, full in perform(action, on: item, full: full) }
         )
         .tag(stored.id)
-        .selectionDisabled(stored.kind != .notice)
+        .selectionDisabled(editMode.isEditing && stored.kind != .notice)
         .onAppear { fetching.rows.appeared(stored.id) }
         .onDisappear { fetching.rows.disappeared(stored.id) }
     }
@@ -193,21 +208,60 @@ struct StreamView: View {
 
     // MARK: Choosing notices to mark read together (§8.3)
 
-    /// Whether notices can be picked now: John chose Select, and the list is the screen shown.
+    /// Whether notices are being picked: John chose Select, or the iPad's gestures have picked some, and the list is the screen
+    /// shown.
     private var picking: Bool {
-        path.isEmpty && editMode.isEditing
+        path.isEmpty && (editMode.isEditing || !selection.isEmpty)
     }
 
-    /// The items picked, in the order the rows show them.
-    private var picked: [Item] {
-        let rows = app.stream.blocking + app.stream.rest
-        return rows.flatMap { row -> [Item] in
+    /// The items of the rows shown, in the order the rows show them, those of an unreachable host's group among them.
+    private var shownItems: [Item] {
+        (app.stream.blocking + app.stream.rest).flatMap { row -> [Item] in
             switch row {
             case .item(let item): [item]
             case .unreachable(_, _, let items): items
             case .notSent: []
             }
-        }.filter { selection.contains($0.id) }
+        }
+    }
+
+    /// The items picked, in the order the rows show them.
+    private var picked: [Item] {
+        shownItems.filter { selection.contains($0.id) }
+    }
+
+    #if DEBUG
+    /// A Debug build launched with `-AIPicked <id>,<id>` starts with these items picked and Select off, once their rows are
+    /// shown. It is how a UI test reaches the pick the iPad's gestures leave, which XCUITest cannot make: it sends no
+    /// two-finger pan, and UIKit ignores the ⇧ and ⌘ it gives a click.
+    private func seedPick() {
+        guard !seeded, let ids = UserDefaults.standard.string(forKey: "AIPicked") else { return }
+        let wanted = Set(ids.split(separator: ",").map(String.init))
+        guard wanted.isSubset(of: app.stream.displayedIDs) else { return }
+        seeded = true
+        selection = wanted
+    }
+    #endif
+
+    /// Lets go of what cannot be in a pick: the list selects whatever a gesture reaches, a poll's row among it, but only
+    /// notices can be marked read together (`NoticeActions.canBatch`).
+    private func prunePick() {
+        let notices = Set(shownItems.filter { $0.kind == .notice }.map(\.id))
+        let kept = selection.intersection(notices)
+        if kept != selection { selection = kept }
+    }
+
+    /// The list's primary action: a tap or a click on a row opens its item. A pick that took more than one row is not a tap.
+    private func openRow(_ ids: Set<String>) {
+        guard ids.count == 1, let id = ids.first, let item = shownItems.first(where: { $0.id == id }) else { return }
+        open(item)
+    }
+
+    /// Opens `item` over the stream. Only the stream shown opens one, so that a second tap, made while the push of the first
+    /// is still moving in, opens nothing more.
+    private func open(_ item: Item) {
+        guard path.isEmpty else { return }
+        path.append(.of(item))
     }
 
     /// Select begins the choice of notices; Done, which Select becomes, ends it and lets the pick go.
@@ -370,7 +424,7 @@ struct StreamView: View {
         case .answer(let key, _, _, _):
             Task { await app.swipeAnswer(item, key: key, full: full) }
         case .more, .open, .openPane:
-            path.append(.of(item))
+            open(item)
         case .read:
             write(.read, on: item)
         case .doneForNow:
@@ -397,6 +451,9 @@ struct StreamView: View {
     /// nothing.
     private func streamChanged() {
         selection.formIntersection(app.stream.displayedIDs)
+        #if DEBUG
+        seedPick()
+        #endif
         var next = drawn
         let kept = next.update(from: app.stream, fingerDown: touches.isDown) { app.items(ids: [$0]).first }
         if next != drawn { drawn = next }

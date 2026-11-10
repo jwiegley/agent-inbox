@@ -4,8 +4,14 @@ import UIKit
 
 /// One row of the stream (§5.2, §5.6, §15): what `RowPresentation` shows of the item, every word through `Text(verbatim:)`;
 /// the swipes from both edges and the long-press menu `RowActions` gives it; and one accessibility element that reads the
-/// row, its dimming and its unopened dot, and offers each of its actions by name. A tap opens the item. The age follows the
-/// clock, a minute at a time.
+/// row, its dimming and its unopened dot, and offers each of its actions by name. The age follows the clock, a minute at a
+/// time.
+///
+/// The row does not open the item itself. A tap or a click on it is the list's primary action, which `StreamView` takes. The
+/// element has no default action of its own, so that VoiceOver's double tap, which taps the element where it is, does what a
+/// finger's tap does: opens the row, or in Select picks it. The row is no `NavigationLink`, so that the list's primary
+/// action is the only way it opens: the list performs it for a tap or a plain click and leaves a pick, which the iPad's own
+/// gestures make in a list whose selection is bound (§8.3), to the selection.
 struct StreamRowView: View {
     /// The item as the row shows it: the stored snapshot, or a Positron item's copy in memory (`PositronMerge.display`).
     let item: Item
@@ -19,18 +25,17 @@ struct StreamRowView: View {
     var body: some View {
         TimelineView(.everyMinute) { _ in
             let row = RowPresentation.make(item: item, local: local, now: now(), timeZone: timeZone)
-            NavigationLink(value: Destination.of(item)) {
-                RowContent(row: row)
-            }
-            .navigationLinkIndicatorVisibility(.hidden)
-            .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
-            .accessibilityValue(Text(verbatim: Lines.rowState(dimmed: row.dimmed, unopened: row.unopened) ?? ""))
-            .accessibilityActions {
-                ForEach(Array(actions.menu.enumerated()), id: \.offset) { _, action in
-                    Button { perform(action, false) } label: { Text(verbatim: action.accessibilityName) }
+            RowContent(row: row)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
+                .accessibilityValue(Text(verbatim: Lines.rowState(dimmed: row.dimmed, unopened: row.unopened) ?? ""))
+                .accessibilityActions {
+                    ForEach(Array(actions.menu.enumerated()), id: \.offset) { _, action in
+                        Button { perform(action, false) } label: { Text(verbatim: action.accessibilityName) }
+                    }
                 }
-            }
-            .background(CellIdentity(identifier: "row-\(item.id)", label: row.accessibilityLabel).accessibilityHidden(true))
+                .background(CellIdentity(identifier: "row-\(item.id)", label: row.accessibilityLabel).accessibilityHidden(true))
         }
         .listRowInsets(RowContent.insets)
         .swipeActions(edge: .leading, allowsFullSwipe: actions.leadingFullSwipe) {
