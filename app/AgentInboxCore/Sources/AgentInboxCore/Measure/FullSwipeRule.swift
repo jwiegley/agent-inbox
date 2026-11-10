@@ -4,6 +4,9 @@
 /// guard that rests on measurement is this one: the device logs the full-swipe answers John corrects afterwards, and when
 /// too many were, the full swipe goes off by itself, and stays off, through the trip `InboxApp` records in the settings, until
 /// John changes the setting (ruling on Task 27's verdict, Task 30b).
+///
+/// A tap on the starred first button of a row's leading edge is counted as a full swipe, since the row's swipe actions
+/// cannot tell the two apart: both commit that button's answer (ruling on Task 32's full swipe, Task 35b).
 public enum FullSwipeRule {
     /// The fewest full-swipe answers the log must hold before `.automatic` judges them: with fewer, a few corrections say
     /// too little.

@@ -201,8 +201,8 @@ public final class InboxApp {
     /// The `Not sent` counts the stream last got.
     @ObservationIgnored private var notSent: [StreamRun: Int] = [:]
     /// What the stream was last shown with, so that it is never shown the same again: that update would only empty
-    /// `StreamModel.departed`, the last update's departures, though nothing left (§5.7). The stream screen takes every
-    /// update's with `StreamModel.takeDeparted()`.
+    /// `StreamModel.departed`, the last update's departures, though nothing left (§5.7). The stream screen reads every
+    /// update's with `StreamModel.departed(since:)`.
     @ObservationIgnored private var streamInput: StreamInput?
     /// The swipe answers on their way, by `answer_id`, and those of them John undid before they came back (ruling on Task
     /// 30's swipes, Task 30b).
@@ -304,7 +304,7 @@ public final class InboxApp {
     public func networkChanged() async {
         guard let client else { return }
         await client.networkChanged()
-        if await sync()?.caughtUp == true { await flushOutbox() }
+        await syncRequested()
     }
 
     /// John pulled the stream down (§5): one sync, the screens brought into step with it, and, once hera has answered, the

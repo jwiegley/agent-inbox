@@ -165,18 +165,47 @@ import AgentInboxFixtures
         let second = note(&d, m, fingerDown: true, stored: resolved)
         #expect(first.count == 1 && second.count == 1 && first != second)
         for ticket in first {
-            d.expire(ticket, in: m, fingerDown: true)
+            d.expire(ticket, fingerDown: true)
         }
         #expect(d.isKeeping && ids(d, m).contains("departing-\(yesno)"))
         let before = ids(d, m)
         for ticket in second {
-            d.expire(ticket, in: m, fingerDown: false)
+            d.expire(ticket, fingerDown: false)
         }
         #expect(!d.isKeeping && ids(d, m) == before.filter { $0 != "departing-\(yesno)" })
         for ticket in second {
-            d.expire(ticket, in: m, fingerDown: false)
+            d.expire(ticket, fingerDown: false)
         }
         #expect(ids(d, m) == before.filter { $0 != "departing-\(yesno)" })
+    }
+
+    /// A kept row's expiry that comes after an update and before the screen takes it notes the rows as last drawn, never as
+    /// the model now holds them: the row that update took away keeps its place, and is kept reading its reason (ruling on Task
+    /// 32's kept rows, Task 35b).
+    @Test func anExpiryBeforeTheScreenTakesAnUpdateLeavesThatUpdatesRowItsPlaceAndReason() throws {
+        let m = model()
+        var d = drawn(m)
+        update(m, leaving([yesno]))
+        let first = note(&d, m, fingerDown: true, stored: resolved)
+        update(m, leaving([yesno, second]))
+        for ticket in first {
+            d.expire(ticket, fingerDown: true)
+        }
+        #expect(note(&d, m, fingerDown: true, stored: resolved).count == 1)
+        let kept = try #require(d.rows(.blocking, m.blocking).first { $0.id == "departing-\(second)" })
+        guard case .departing(let item) = kept.content else { Issue.record("\(kept.content)"); return }
+        #expect(item.reason?.text == "Answered in the pane: B" && !ids(d, m).contains("departing-\(yesno)"))
+    }
+
+    /// Each screen reads the model's departures by itself, as each of an iPad's windows does: both keep the row (ruling on Task
+    /// 32's departures, Task 35b).
+    @Test func twoScreensEachKeepTheRowOfOneDeparture() {
+        let m = model()
+        var one = drawn(m), other = drawn(m)
+        update(m, leaving([yesno]))
+        #expect(note(&one, m, fingerDown: true, stored: resolved).count == 1)
+        #expect(note(&other, m, fingerDown: true, stored: resolved).count == 1)
+        #expect(ids(one, m).contains("departing-\(yesno)") && ids(other, m).contains("departing-\(yesno)"))
     }
 
     // MARK: Rows drawn anew (rulings carried to Task 32)

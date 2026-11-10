@@ -100,7 +100,7 @@ struct StreamView: View {
         .safeAreaBar(edge: .bottom) { pickBar }
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .filter: FilterSheet(stream: app.stream, items: (try? app.store.unreadItems()) ?? [])
+            case .filter: FilterSheet(app: app)
             case .notSent(let run): NotSentSheet(app: app, run: run)
             }
         }
@@ -214,20 +214,9 @@ struct StreamView: View {
         path.isEmpty && (editMode.isEditing || !selection.isEmpty)
     }
 
-    /// The items of the rows shown, in the order the rows show them, those of an unreachable host's group among them.
-    private var shownItems: [Item] {
-        (app.stream.blocking + app.stream.rest).flatMap { row -> [Item] in
-            switch row {
-            case .item(let item): [item]
-            case .unreachable(_, _, let items): items
-            case .notSent: []
-            }
-        }
-    }
-
-    /// The items picked, in the order the rows show them.
+    /// The items picked, in the order the rows show them (`StreamModel.rows`).
     private var picked: [Item] {
-        shownItems.filter { selection.contains($0.id) }
+        app.stream.rows.filter { selection.contains($0.id) }
     }
 
     #if DEBUG
@@ -246,14 +235,14 @@ struct StreamView: View {
     /// Lets go of what cannot be in a pick: the list selects whatever a gesture reaches, a poll's row among it, but only
     /// notices can be marked read together (`NoticeActions.canBatch`).
     private func prunePick() {
-        let notices = Set(shownItems.filter { $0.kind == .notice }.map(\.id))
+        let notices = Set(app.stream.rows.filter { $0.kind == .notice }.map(\.id))
         let kept = selection.intersection(notices)
         if kept != selection { selection = kept }
     }
 
     /// The list's primary action: a tap or a click on a row opens its item. A pick that took more than one row is not a tap.
     private func openRow(_ ids: Set<String>) {
-        guard ids.count == 1, let id = ids.first, let item = shownItems.first(where: { $0.id == id }) else { return }
+        guard ids.count == 1, let id = ids.first, let item = app.stream.rows.first(where: { $0.id == id }) else { return }
         open(item)
     }
 
@@ -446,7 +435,7 @@ struct StreamView: View {
     // MARK: The rows that leave (§5.7)
 
     /// After each change of the stream's rows, what the screen draws takes it (`DrawnStream`): the model's departures since it
-    /// last took them, each update's, each of whose rows is kept where it was for 2 s while a finger is down, and each row
+    /// last read them, each update's, each of whose rows is kept where it was for 2 s while a finger is down, and each row
     /// whose item changed, or moved while a finger is down, drawn anew. A change that changes nothing of what is drawn redraws
     /// nothing.
     private func streamChanged() {
@@ -461,7 +450,7 @@ struct StreamView: View {
             Task {
                 try? await app.sleep(DrawnStream.keptFor)
                 var next = drawn
-                next.expire(ticket, in: app.stream, fingerDown: touches.isDown)
+                next.expire(ticket, fingerDown: touches.isDown)
                 if next != drawn { drawn = next }
             }
         }
@@ -552,7 +541,7 @@ private struct HoldWhileTouched: View {
 }
 
 /// What a change of the stream is to the screen: the rows of its two runs. The rows that left in the updates since the screen
-/// last looked come with it, from `StreamModel.takeDeparted()`: a row that left was drawn, so its leaving changes the rows,
+/// last looked come with it, from `StreamModel.departed(since:)`: a row that left was drawn, so its leaving changes the rows,
 /// unless its item has come back, and then it has not left.
 private struct StreamUpdate: Equatable {
     let blocking: [StreamRow]

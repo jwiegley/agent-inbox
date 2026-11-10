@@ -9,7 +9,7 @@ final class HistoryUITests: XCTestCase {
     override func setUp() {
         app = MainActor.assumeIsolated {
             let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
-            XCTAssertTrue(app.cells["row-page:0123456789abcdef0123456789abcdef"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.row("page:0123456789abcdef0123456789abcdef").waitForExistence(timeout: 10))
             // The notices are the rest run's, which an iPhone's stream shows at its fold: the first one's row is mostly under
             // the screen's edge, where a tap does nothing, and the rest's unreachable group has no cell yet. Once the stream
             // shows, it is swiped up until the group is drawn. The iPad shows it at launch.
@@ -19,7 +19,7 @@ final class HistoryUITests: XCTestCase {
         }
     }
     func testNoticeNextMarksItRead() {
-        app.cells["row-page:0123456789abcdef0123456789abcdef"].tap()
+        app.row("page:0123456789abcdef0123456789abcdef").tap()
         app.buttons["Next"].tap()
         XCTAssertTrue(app.staticTexts["Marked read · director · Undo"].waitForExistence(timeout: 5))
     }
@@ -34,7 +34,7 @@ final class HistoryUITests: XCTestCase {
         app.buttons["unreachable-rest-clio"].tap()
         // The group's notice is drawn below the fold of an iPhone's stream once the group opens.
         app.swipeUp()
-        app.cells["row-page:0123456789abcdef0123456789abcdef"].tap(); app.cells["row-page:00112233445566778899aabbccddeeff"].tap()
+        app.row("page:0123456789abcdef0123456789abcdef").tap(); app.row("page:00112233445566778899aabbccddeeff").tap()
         app.buttons["Mark read"].tap()
         XCTAssertTrue(app.staticTexts["Marked read: 2 notices · Undo"].waitForExistence(timeout: 5))
     }
@@ -44,7 +44,7 @@ final class HistoryUITests: XCTestCase {
     /// A notice's screen (§8.3): its text scrolls with the header and the context, and only Next is pinned, with no default
     /// to report, since a notice asks nothing; and having it open marks it read no more than scrolling it does.
     func testNoticeScreenHoldsItsTextAndOnlyNextIsPinned() {
-        app.cells["row-page:0123456789abcdef0123456789abcdef"].tap()
+        app.row("page:0123456789abcdef0123456789abcdef").tap()
         XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["notice-text"].label, "ledger-semantics: no meaningful pane progress for 30 min")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'running 214 tests'")).firstMatch.exists)
@@ -55,7 +55,7 @@ final class HistoryUITests: XCTestCase {
         sleep(2)
         XCTAssertFalse(app.staticTexts["Marked read · director · Undo"].exists)
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.cells["row-page:0123456789abcdef0123456789abcdef"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.row("page:0123456789abcdef0123456789abcdef").waitForExistence(timeout: 5))
         // Opening a notice picks nothing, nor does it leave Select on; it takes the notice's unopened dot off its row, as the item
         // screen does, though it marks it no more read: another row still has its dot.
         XCTAssertTrue(app.buttons["Select"].exists)
@@ -69,16 +69,16 @@ final class HistoryUITests: XCTestCase {
     func testOnlyNoticesArePickedAndOneUndoBringsTheBatchBack() {
         app.buttons["Select"].tap()
         XCTAssertFalse(app.buttons["Mark read"].isEnabled)
-        app.cells["row-stq:nix-steward:nix-4"].tap()
+        app.row("stq:nix-steward:nix-4").tap()
         XCTAssertFalse(app.buttons["Mark read"].isEnabled)
-        app.cells["row-page:0123456789abcdef0123456789abcdef"].tap()
+        app.row("page:0123456789abcdef0123456789abcdef").tap()
         XCTAssertTrue(app.buttons["Mark read"].isEnabled)
         app.buttons["Mark read"].tap()
         XCTAssertTrue(app.staticTexts["Marked read: 1 notice · Undo"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.cells["row-page:0123456789abcdef0123456789abcdef"].exists)
+        XCTAssertFalse(app.row("page:0123456789abcdef0123456789abcdef").exists)
         XCTAssertTrue(app.buttons["Select"].exists)
         app.buttons["Undo"].tap()
-        XCTAssertTrue(app.cells["row-page:0123456789abcdef0123456789abcdef"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.row("page:0123456789abcdef0123456789abcdef").waitForExistence(timeout: 5))
     }
 
     // MARK: Picking outside Select (§8.3)
@@ -95,7 +95,7 @@ final class HistoryUITests: XCTestCase {
             "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIPicked", ids.joined(separator: ","),
         ]
         app.launch()
-        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 10))
     }
 
     /// A tap on a row opens its item once, in or out of Select's reach: Back, once, is the stream, with nothing picked and
@@ -103,15 +103,15 @@ final class HistoryUITests: XCTestCase {
     /// cannot be picked, took a tap as two pushes when it was a `NavigationLink` the list could not select, so that Back showed
     /// the item again.
     func testATapOnARowOpensItOnceWithTheSelectionBound() {
-        app.cells["row-\(Self.directorNotice)"].tap()
+        app.row(Self.directorNotice).tap()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Next"].exists)
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
         app.swipeDown()
-        app.cells["row-qna:2b3b5c56de32"].tap()
+        app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
@@ -122,14 +122,14 @@ final class HistoryUITests: XCTestCase {
     /// poll's, which cannot: the item opens once, and Back is the stream with nothing picked. The iPad has the pointer.
     func testAClickOnARowOpensItOnce() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
-        app.cells["row-\(Self.directorNotice)"].click()
+        app.row(Self.directorNotice).click()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Next"].exists)
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
-        app.cells["row-qna:2b3b5c56de32"].click()
+        app.row("qna:2b3b5c56de32").click()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
@@ -142,8 +142,8 @@ final class HistoryUITests: XCTestCase {
     func testAnUnreachableGroupAndItsRowsOpenOutsideSelect() {
         app.buttons["unreachable-rest-clio"].tap()
         app.swipeUp()
-        XCTAssertTrue(app.cells["row-\(Self.clioNotice)"].waitForExistence(timeout: 5))
-        app.cells["row-\(Self.clioNotice)"].tap()
+        XCTAssertTrue(app.row(Self.clioNotice).waitForExistence(timeout: 5))
+        app.row(Self.clioNotice).tap()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["unreachable-rest-clio"].waitForExistence(timeout: 5))
@@ -156,7 +156,7 @@ final class HistoryUITests: XCTestCase {
     func testAPickMadeOutsideSelectOffersMarkReadAndOneUndo() {
         launchWithPicked([Self.directorNotice, Self.clioNotice])
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].isSelected)
+        XCTAssertTrue(app.row(Self.directorNotice).isSelected)
         XCTAssertFalse(app.buttons["Select"].exists)
         XCTAssertTrue(app.buttons["Mark read"].isEnabled)
         app.buttons["Mark read"].tap()
@@ -164,7 +164,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
         app.buttons["Undo"].tap()
-        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 5))
     }
 
     /// Only notices stay in a pick: a gesture that reaches a poll's row too leaves the poll out, so that Mark read, which
@@ -173,11 +173,11 @@ final class HistoryUITests: XCTestCase {
         launchWithPicked([Self.directorNotice, "qna:2b3b5c56de32"])
         XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Mark read"].isEnabled)
-        XCTAssertTrue(app.cells["row-\(Self.directorNotice)"].isSelected)
-        XCTAssertFalse(app.cells["row-qna:2b3b5c56de32"].isSelected)
+        XCTAssertTrue(app.row(Self.directorNotice).isSelected)
+        XCTAssertFalse(app.row("qna:2b3b5c56de32").isSelected)
         app.buttons["Mark read"].tap()
         XCTAssertTrue(app.staticTexts["Marked read: 1 notice · Undo"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.cells["row-qna:2b3b5c56de32"].exists)
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").exists)
     }
 
     /// Done lets go of a pick made outside Select.
@@ -196,7 +196,7 @@ final class HistoryUITests: XCTestCase {
         launchWithPicked([Self.directorNotice])
         XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 5))
         app.swipeDown()
-        app.cells["row-qna:2b3b5c56de32"].tap()
+        app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))

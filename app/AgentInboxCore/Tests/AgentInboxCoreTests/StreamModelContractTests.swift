@@ -352,42 +352,68 @@ import AgentInboxFixtures
         #expect(m.departed == ["stq:nix-steward:nix-4"] && !m.displayedIDs.contains("stq:nix-steward:nix-4"))
     }
 
-    /// The screen takes every update's departures since it last took them: a second update before it reads, such as the
-    /// outbox's flush makes when it marks an answer as sending, replaces `departed` and hides none of them from
-    /// `takeDeparted()`, which gives each once; a filter, which is no update, gives none (the ruling carried to Task 32,
-    /// review 1 of Task 32).
+    /// The screen reads every update's departures since the generation it last read: a second update before it reads, such
+    /// as the outbox's flush makes when it marks an answer as sending, replaces `departed` and hides none of them from
+    /// `departed(since:)`; a filter, which is no update, adds none (the ruling carried to Task 32, review 1 of Task 32; the
+    /// read by generation, ruling on Task 32's departures, Task 35b, which this test pinned as `takeDeparted()` before it).
     @Test func twoUpdatesBeforeTheScreenReadsHideNoDeparture() throws {
         let m = model()
-        #expect(m.takeDeparted().isEmpty)
+        let read = m.generation
+        #expect(read == 1 && m.departed(since: read).isEmpty)
         let elsewhere = fixture(changing: "qna:9f3c0d1e2a4b") { $0.stream = nil }
         update(m, elsewhere)
         update(m, elsewhere, local: LocalState(sending: ["qna:2b3b5c56de32"], queued: [], notSent: [:], opened: []))
-        #expect(m.departed.isEmpty)
-        #expect(m.takeDeparted() == ["qna:9f3c0d1e2a4b"])
-        #expect(m.takeDeparted().isEmpty)
+        #expect(m.departed.isEmpty && m.generation == 3)
+        #expect(m.departed(since: read) == ["qna:9f3c0d1e2a4b"] && m.departed(since: m.generation).isEmpty)
         // The departures of two updates apart gather until the screen reads; a filter set between them adds none.
+        let next = m.generation
         let fewer = elsewhere.filter { $0.id != "stq:nix-steward:nix-4" }
         update(m, fewer)
         m.filter = StreamFilter(kinds: [], host: "andoria-08", group: nil, steward: nil, topic: nil, riskyOnly: false)
         update(m, fewer.filter { $0.id != "qna:4a5b6c7d8e9f" })
         #expect(m.departed == ["qna:4a5b6c7d8e9f"])
-        #expect(m.takeDeparted() == ["stq:nix-steward:nix-4", "qna:4a5b6c7d8e9f"])
+        #expect(m.departed(since: next) == ["stq:nix-steward:nix-4", "qna:4a5b6c7d8e9f"])
         m.filter = nil
-        #expect(m.takeDeparted().isEmpty)
+        #expect(m.departed(since: m.generation).isEmpty)
+    }
+
+    /// Two screens that draw the stream, as an iPad's two windows, each read one update's departures, whichever reads first:
+    /// a read empties nothing (ruling on Task 32's departures, Task 35b).
+    @Test func twoReadersEachSeeOneUpdatesDepartures() throws {
+        let m = model()
+        let first = m.generation, second = m.generation
+        update(m, fixture(changing: "qna:9f3c0d1e2a4b") { $0.stream = nil })
+        #expect(m.departed(since: first) == ["qna:9f3c0d1e2a4b"])
+        #expect(m.departed(since: second) == ["qna:9f3c0d1e2a4b"])
+        #expect(m.departed(since: first) == ["qna:9f3c0d1e2a4b"])
     }
 
     /// An item that leaves the stream and comes back before the screen reads has not left it, whether it shows again at once
     /// or waits behind the pill as an arrival.
     @Test func aDepartureThatComesBackBeforeTheScreenReadsIsNone() throws {
         let m = model()
+        let read = m.generation
         let elsewhere = fixture(changing: "qna:9f3c0d1e2a4b") { $0.stream = nil }
         update(m, elsewhere)
         update(m, Fixtures.streamBasicItems())
-        #expect(m.takeDeparted().isEmpty && m.displayedIDs.contains("qna:9f3c0d1e2a4b"))
+        #expect(m.departed(since: read).isEmpty && m.displayedIDs.contains("qna:9f3c0d1e2a4b"))
         m.setHolding(true)
         update(m, elsewhere)
         update(m, Fixtures.streamBasicItems())
-        #expect(m.takeDeparted().isEmpty && m.pill == "1 new blocking ↑" && !m.displayedIDs.contains("qna:9f3c0d1e2a4b"))
+        #expect(m.departed(since: read).isEmpty && m.pill == "1 new blocking ↑" && !m.displayedIDs.contains("qna:9f3c0d1e2a4b"))
+    }
+
+    /// The rows' items are the stream's true order, which `orderedIDs` names: the newest update's under the filter, a held
+    /// arrival among them, each group's items in its place (ruling on Task 32's rows, Task 35b).
+    @Test func theRowsItemsAreTheStreamsTrueOrder() throws {
+        let m = model()
+        #expect(m.rows.map(\.id) == m.orderedIDs && m.rows.contains { $0.id == "qna:c1c2c3c4c5c6" })
+        m.setHolding(true)
+        let late = try arrival("qna:2b3b5c56de32", as: "qna:0c0c0c0c0c0c")
+        update(m, Fixtures.streamBasicItems() + [late])
+        #expect(m.rows.contains(late) && !m.displayedIDs.contains(late.id) && m.rows.map(\.id) == m.orderedIDs)
+        m.filter = StreamFilter(kinds: [], host: "andoria-08", group: nil, steward: nil, topic: nil, riskyOnly: false)
+        #expect(m.rows.allSatisfy { $0.asker.host == "andoria-08" } && m.rows.map(\.id) == m.orderedIDs)
     }
 
     @Test func theNewestHeldUpdateIsTheOneShown() throws {

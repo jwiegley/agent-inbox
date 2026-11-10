@@ -13,14 +13,14 @@ final class ItemPassUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
             app.launch()
-            XCTAssertTrue(app.cells["row-qna:2b3b5c56de32"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
             return app
         }
     }
 
     /// Opens the top item, then skips with ∨ to the last item John can act on, `10 of 11`: clio's two are passed over.
     private func skipToTheLastItem() {
-        app.cells["row-qna:2b3b5c56de32"].tap()
+        app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         for position in ["2 of 11", "3 of 11", "4 of 11", "5 of 11", "6 of 11", "8 of 11", "9 of 11", "10 of 11"] {
             app.buttons["next-button"].tap()
@@ -38,7 +38,7 @@ final class ItemPassUITests: XCTestCase {
     }
 
     func testUndoGoesBackToTheAnsweredItem() {
-        app.cells["row-qna:2b3b5c56de32"].tap()
+        app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
         app.buttons["option-1"].tap()
         XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))

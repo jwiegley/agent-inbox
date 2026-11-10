@@ -5,7 +5,8 @@ import SwiftUI
 /// with Send, which sends it as an outbox answer goes (`AnswerFlow.sendFromReview`), and Discard, which takes it out unsent
 /// (`AnswerFlow.discardFromReview`). An answer to an item that was in no run waits under the rest, as `Outbox.notSentCounts`
 /// counts it. What a Send comes to that is not hera's taking it shows under the list, as it stands; the sheet closes once
-/// nothing is left in it.
+/// nothing is left in it. A read of the outbox that fails shows `Lines.storeCouldNotBeRead` for 2 s, and the answers as they
+/// were (ruling on Task 32's reads, Task 35b).
 struct NotSentSheet: View {
     let app: InboxApp
     let run: StreamRun
@@ -14,6 +15,8 @@ struct NotSentSheet: View {
     /// The answers whose Send or Discard is under way, whose buttons wait.
     @State private var acting: Set<String> = []
     @State private var line: String?
+    /// The line shown for 2 s when the outbox cannot be read.
+    @State private var notice = TransientLine()
 
     var body: some View {
         NavigationStack {
@@ -42,6 +45,10 @@ struct NotSentSheet: View {
                     Text(verbatim: line)
                         .font(.footnote)
                 }
+                if let line = notice.text {
+                    Text(verbatim: line)
+                        .font(.footnote)
+                }
             }
             .navigationTitle(Text(verbatim: Lines.notSent))
             .navigationBarTitleDisplayMode(.inline)
@@ -51,13 +58,20 @@ struct NotSentSheet: View {
                 }
             }
         }
-        .onAppear(perform: reload)
+        .onAppear { reload() }
     }
 
-    /// The outbox's answers for review in this run, as of now.
-    private func reload() {
-        let review = (try? app.outbox.review(now: WireTime(date: app.now()))) ?? []
-        entries = review.filter { ($0.run ?? .rest) == run }
+    /// The outbox's answers for review in this run, as of now; returns whether they could be read, else shows the 2 s line
+    /// and leaves them as they were.
+    @discardableResult
+    private func reload() -> Bool {
+        do {
+            entries = try app.outbox.review(now: WireTime(date: app.now())).filter { ($0.run ?? .rest) == run }
+            return true
+        } catch {
+            notice.show(Lines.storeCouldNotBeRead, sleep: app.sleep)
+            return false
+        }
     }
 
     private func send(_ entry: OutboxEntry) {
@@ -83,7 +97,6 @@ struct NotSentSheet: View {
 
     /// Reads the answers again after a Send or a Discard, and closes the sheet once none is left.
     private func settle() {
-        reload()
-        if entries.isEmpty { dismiss() }
+        if reload(), entries.isEmpty { dismiss() }
     }
 }

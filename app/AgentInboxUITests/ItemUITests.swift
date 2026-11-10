@@ -8,12 +8,12 @@ final class ItemUITests: XCTestCase {
     override func setUp() {
         app = MainActor.assumeIsolated {
             let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
-            XCTAssertTrue(app.cells["row-qna:2b3b5c56de32"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
             return app
         }
     }
     func testAnswerAdvancesThenUndo() {
-        app.cells["row-qna:2b3b5c56de32"].tap()
+        app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].exists)
         app.buttons["option-1"].tap()
@@ -23,19 +23,19 @@ final class ItemUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Answered 1 · ares-pipeline · Undo"].waitForExistence(timeout: 2))
     }
     func testRiskyYesNoPutsNoFirst() {
-        app.cells["row-qna:4a5b6c7d8e9f"].tap()
+        app.row("qna:4a5b6c7d8e9f").tap()
         XCTAssertTrue(app.buttons["option-2"].waitForExistence(timeout: 5))
         XCTAssertLessThan(app.buttons["option-2"].frame.minX, app.buttons["option-1"].frame.minX)
     }
     /// The item screen's Chat opens the steward's chat, as the row's does.
     func testChatOnAStewardsItemOpensTheStewardsChat() {
-        app.cells["row-stq:ingest-steward:ingest-2"].tap()
+        app.row("stq:ingest-steward:ingest-2").tap()
         XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 5))
         app.buttons["Chat"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
     }
     func testStewardReplyCarriesACondition() {
-        app.cells["row-stq:ingest-steward:ingest-2"].tap()
+        app.row("stq:ingest-steward:ingest-2").tap()
         app.buttons["Reply (letter, condition)"].tap()
         app.buttons["A"].tap(); app.textFields["condition"].tap(); app.textFields["condition"].typeText("only after 18:00")
         app.buttons["Send"].tap()

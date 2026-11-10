@@ -695,6 +695,11 @@ public enum Lines {
     /// screen (review 1 of Task 30b; a line appendix A does not list yet).
     public static let storeCouldNotOpen = "Store could not open: tries again each time the app opens"
 
+    /// The 2 s line of a sheet whose read of the store failed, as while the device locks (§13.7): `Not sent ({n}) · Review`'s
+    /// answers, or the filter's choices, which then show as they were (ruling on Task 32's reads, Task 35b; a line appendix A
+    /// does not list yet).
+    public static let storeCouldNotBeRead = "Store could not be read."
+
     // MARK: The Face ID prompt (§13.3)
 
     /// The reason the Face ID prompt gives each time the `roster` key signs (C4.4).

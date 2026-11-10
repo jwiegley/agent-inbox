@@ -19,7 +19,7 @@ final class LinkUITests: XCTestCase {
 
     func testTheStreamsLinkLeavesAnItemOpenedFromItsRow() {
         let app = launched()
-        app.cells["row-qna:2b3b5c56de32"].tap()
+        app.row("qna:2b3b5c56de32").tap()
         let item = app.navigationBars["ares-pipeline"]
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         XCUIDevice.shared.system.open(URL(string: "agentinbox://stream")!)

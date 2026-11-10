@@ -43,7 +43,7 @@ public enum StreamRow: Identifiable, Equatable, Sendable {
     }
 
     /// The items the row stands for: its item, a group's items, or none.
-    var items: [Item] {
+    fileprivate var items: [Item] {
         switch self {
         case .item(let item): [item]
         case .unreachable(_, _, let items): items
@@ -72,9 +72,11 @@ public final class StreamModel {
     public private(set) var pill: String?
     /// The ids of the items whose rows were shown when the last update came and that left the stream in it, resolved
     /// elsewhere. A row the device's `sending` mark took is not among them. Each update replaces them, so the stream screen,
-    /// which cancels a swipe on such a row and shows its `reason.text` before the row fades (§5.7), takes them with
-    /// `takeDeparted()`, which two updates before one of its reads do not empty.
+    /// which cancels a swipe on such a row and shows its `reason.text` before the row fades (§5.7), reads every update's
+    /// with `departed(since:)`, which two updates before one of its reads do not hide.
     public private(set) var departed: Set<String> = []
+    /// The number of the last update, counted from 1, which `departed(since:)` reads by; 0 before the first.
+    public private(set) var generation = 0
     /// The filter on the stream, or `nil`. A new model has none, so every launch clears it (§5.5). Setting it counts as a
     /// touch for its idle clock.
     public var filter: StreamFilter? {
@@ -98,9 +100,13 @@ public final class StreamModel {
     private var seen: Set<String> = []
     private var holding = false
     private var lastTouch: Date?
-    /// Every update's `departed` since the stream screen last took them, less the items that have come back into the stream
-    /// since (`takeDeparted()`). No view draws from it.
-    @ObservationIgnored private var untaken: Set<String> = []
+    /// The generation each of the last 100 updates' `departed` left the stream in, less the items that have come back into
+    /// the stream since (`departed(since:)`). No view draws from it.
+    @ObservationIgnored private var departures: [String: Int] = [:]
+
+    /// How many updates' departures `departed(since:)` gives at most. A screen reads after each change of its rows; one that
+    /// has read none for that many updates was not drawn meanwhile, so that no finger was down on a row of it.
+    private static let departuresKept = 100
 
     public init(now: @escaping @Sendable () -> Date) {
         self.now = now
@@ -112,25 +118,31 @@ public final class StreamModel {
         let wasShown = Set(displayedIDs)
         latest = Arranged(items: items, counts: counts, health: health, local: local)
         departed = wasShown.subtracting(latest.members)
-        untaken = untaken.subtracting(latest.members).union(departed)
+        generation += 1
+        let generation = generation
+        departures = departures.filter { !latest.members.contains($0.key) && generation - $0.value < Self.departuresKept }
+        for id in departed {
+            departures[id] = generation
+        }
         seen = holding ? seen.intersection(latest.members) : latest.members
         arrange()
     }
 
-    /// The ids of the rows that left the stream, resolved elsewhere, in every update since the last call, less those whose
-    /// items have come back into the stream since; the call empties them. The stream screen takes them after each change of
-    /// its rows, so that a second update before it reads, such as the one the outbox's flush makes when it marks an answer
-    /// as sending, does not hide the first one's departures (§5.7; the ruling carried to Task 32, review 1 of Task 32).
-    public func takeDeparted() -> Set<String> {
-        defer { untaken = [] }
-        return untaken
+    /// The ids of the rows that left the stream, resolved elsewhere, in the updates after `generation` (the last 100 at
+    /// most), less those whose items have come back into the stream since. It empties nothing: each screen that draws the
+    /// stream, as each of an iPad's windows, reads it after each change of its rows, by the `generation` it last read, so
+    /// that a second update before it reads, such as the one the outbox's flush makes when it marks an answer as sending,
+    /// hides none of the first one's departures from any of them (§5.7; the ruling carried to Task 32, review 1 of Task 32;
+    /// ruling on Task 32's departures, Task 35b).
+    public func departed(since generation: Int) -> Set<String> {
+        Set(departures.compactMap { $0.value > generation ? $0.key : nil })
     }
 
-    /// Empties `departed`, and what `takeDeparted()` would give: the rows that left were not resolved elsewhere, as when a
+    /// Empties `departed`, and what `departed(since:)` gives: the rows that left were not resolved elsewhere, as when a
     /// revocation ends the pairing and every row goes with it (§13.7; ruling on Task 30's edges, Task 30b).
     func clearDeparted() {
         if !departed.isEmpty { departed = [] }
-        untaken = []
+        departures = [:]
     }
 
     /// `Inbox {unread}`, then ` · {n} on {host}` for each unreachable host, from the newest counts.
@@ -149,7 +161,15 @@ public final class StreamModel {
     /// The stream's true order, which the pass and the pager take (§5.7): the ids of the newest update's items under the
     /// filter, the held arrivals among them, the blocking run, then the rest, each with its unreachable groups' items last.
     public var orderedIDs: [String] {
-        (latest.blocking.filtered(by: filter).items + latest.rest.filtered(by: filter).items).map(\.id)
+        rows.map(\.id)
+    }
+
+    /// The items of the stream's rows in its true order (`orderedIDs`): the newest update's under the filter, the held arrivals
+    /// among them, the blocking run, then the rest, each unreachable group's items in its place. It is the one read of the
+    /// rows' items, which the pager walks and the stream's screen opens and picks from, so that none of them reads the store
+    /// for them (ruling on Task 32's rows, Task 35b).
+    public var rows: [Item] {
+        latest.blocking.filtered(by: filter).items + latest.rest.filtered(by: filter).items
     }
 
     /// The ids of the items shown, in display order: `orderedIDs` without the arrivals held behind the pill.

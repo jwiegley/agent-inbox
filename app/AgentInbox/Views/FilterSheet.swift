@@ -4,12 +4,20 @@ import SwiftUI
 /// The filter sheet (§5.5): the stream narrowed by kind, host, group, steward or topic, or to risky items. Each choice applies
 /// at once, so that the rows behind the sheet follow it, and a filter that narrows nothing is none. The kinds are the four the
 /// contracts list and any other the stream holds; the hosts, groups, stewards and topics are those of the stream's items, as
-/// the gateway sent them. The filter bar then says what the filter hides (`StreamModel.filterBar`).
+/// the gateway sent them, read from the store as the sheet opens, unfiltered. A read that fails shows
+/// `Lines.storeCouldNotBeRead` for 2 s, and the kinds alone (ruling on Task 32's reads, Task 35b). The filter bar then says
+/// what the filter hides (`StreamModel.filterBar`).
 struct FilterSheet: View {
-    let stream: StreamModel
-    /// The items in the stream, which the choices come from.
-    let items: [Item]
+    let app: InboxApp
     @Environment(\.dismiss) private var dismiss
+    /// The items in the stream, which the choices come from.
+    @State private var items: [Item] = []
+    /// The line shown for 2 s when the items cannot be read.
+    @State private var notice = TransientLine()
+
+    private var stream: StreamModel {
+        app.stream
+    }
 
     /// The filter that narrows nothing.
     private static let none = StreamFilter(kinds: [], host: nil, group: nil, steward: nil, topic: nil, riskyOnly: false)
@@ -36,6 +44,10 @@ struct FilterSheet: View {
                         Text(verbatim: Lines.riskyOnly)
                     }
                 }
+                if let line = notice.text {
+                    Text(verbatim: line)
+                        .font(.footnote)
+                }
             }
             .navigationTitle(Text(verbatim: Lines.filter))
             .navigationBarTitleDisplayMode(.inline)
@@ -44,6 +56,16 @@ struct FilterSheet: View {
                     Button { dismiss() } label: { Text(verbatim: Lines.done) }
                 }
             }
+        }
+        .onAppear(perform: read)
+    }
+
+    /// The stream's items from the store, or the 2 s line when they cannot be read.
+    private func read() {
+        do {
+            items = try app.store.unreadItems()
+        } catch {
+            notice.show(Lines.storeCouldNotBeRead, sleep: app.sleep)
         }
     }
 
@@ -67,7 +89,7 @@ struct FilterSheet: View {
     }
 
     /// A section of one-of choices, left out when the stream holds no value for it: a choice taken again is let go. A host's
-    /// button carries the identifier `host-<host>`.
+    /// button carries the identifier `host-<host>`, and a choice with no `identifier` none.
     @ViewBuilder
     private func pick(
         _ title: String, _ values: [String], _ part: WritableKeyPath<StreamFilter, String?>,
@@ -76,10 +98,14 @@ struct FilterSheet: View {
         if !values.isEmpty {
             Section {
                 ForEach(values, id: \.self) { value in
-                    choice(label(value), selected: filter[keyPath: part] == value) {
+                    let button = choice(label(value), selected: filter[keyPath: part] == value) {
                         $0[keyPath: part] = $0[keyPath: part] == value ? nil : value
                     }
-                    .accessibilityIdentifier(identifier?(value) ?? "")
+                    if let identifier {
+                        button.accessibilityIdentifier(identifier(value))
+                    } else {
+                        button
+                    }
                 }
             } header: {
                 Text(verbatim: title)

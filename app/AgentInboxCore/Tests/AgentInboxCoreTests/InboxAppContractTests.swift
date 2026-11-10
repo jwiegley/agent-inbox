@@ -111,7 +111,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try a.store.meta(.pairing, as: Pairing.self) == nil && a.stream.title == "Inbox" && a.stream.displayedIDs.isEmpty)
         // Nothing of the old pairing stays in memory: its rows did not depart, the pairing ended (ruling on Task 30's edges,
         // Task 30b), and the screen has none to take (review 1 of Task 32).
-        #expect(a.stream.departed.isEmpty && a.stream.takeDeparted().isEmpty && a.local == LocalState())
+        #expect(a.stream.departed.isEmpty && a.stream.departed(since: 0).isEmpty && a.local == LocalState())
         let sent = f.requests.count
         await a.networkChanged()
         await a.foreground()
@@ -667,13 +667,15 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     }
 
     /// A row resolved elsewhere reaches the stream screen though the outbox's flush, which the change that brought it starts,
-    /// updates the stream again before the screen reads: the flush's `sending` mark replaces `departed`, and `takeDeparted()`
-    /// still gives the row (§5.7; Task 30's review, the ruling carried to Task 32, review 1 of Task 32).
+    /// updates the stream again before the screen reads: the flush's `sending` mark replaces `departed`, and
+    /// `departed(since:)` still gives the row (§5.7; Task 30's review, the ruling carried to Task 32, review 1 of Task 32; the
+    /// read by generation, ruling on Task 32's departures, Task 35b).
     @Test func aRowResolvedElsewhereReachesTheScreenThoughTheFlushUpdatesTheStreamFirst() async throws {
         let f = fake()
         let a = try await launched(platform(f))
         await a.networkChanged()
-        #expect(a.stream.takeDeparted().isEmpty)
+        let read = a.stream.generation
+        #expect(a.stream.departed(since: read).isEmpty)
         f.fail(.lan, with: .lost, times: 1)
         f.fail(.wg, with: .lost, times: 1)
         await a.swipeAnswer(item(0), key: "1", full: false)
@@ -687,8 +689,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try await until { a.local.sending.contains(poll) }
         #expect(try a.outbox.all().isEmpty && !a.stream.displayedIDs.contains(elsewhere))
         #expect(a.stream.departed.isEmpty)
-        #expect(a.stream.takeDeparted() == [elsewhere])
-        #expect(a.stream.takeDeparted().isEmpty)
+        #expect(a.stream.departed(since: read) == [elsewhere])
+        #expect(a.stream.departed(since: a.stream.generation).isEmpty)
     }
 
     // MARK: The refresh request (§14.3, CC-23)

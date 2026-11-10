@@ -1,6 +1,5 @@
 import AgentInboxCore
 import SwiftUI
-import UIKit
 
 /// One row of the stream (§5.2, §5.6, §15): what `RowPresentation` shows of the item, every word through `Text(verbatim:)`;
 /// the swipes from both edges and the long-press menu `RowActions` gives it; and one accessibility element that reads the
@@ -30,12 +29,7 @@ struct StreamRowView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
                 .accessibilityValue(Text(verbatim: Lines.rowState(dimmed: row.dimmed, unopened: row.unopened) ?? ""))
-                .accessibilityActions {
-                    ForEach(Array(actions.menu.enumerated()), id: \.offset) { _, action in
-                        Button { perform(action, false) } label: { Text(verbatim: action.accessibilityName) }
-                    }
-                }
-                .background(CellIdentity(identifier: "row-\(item.id)", label: row.accessibilityLabel).accessibilityHidden(true))
+                .accessibilityActions { menuButtons }
         }
         .listRowInsets(RowContent.insets)
         .swipeActions(edge: .leading, allowsFullSwipe: actions.leadingFullSwipe) {
@@ -48,12 +42,15 @@ struct StreamRowView: View {
                 swipeButton(action, full: false)
             }
         }
-        .contextMenu {
-            ForEach(Array(actions.menu.enumerated()), id: \.offset) { _, action in
-                Button { perform(action, false) } label: { Text(verbatim: action.accessibilityName) }
-            }
-        }
+        .contextMenu { menuButtons }
         .accessibilityIdentifier("row-\(item.id)")
+    }
+
+    /// The long-press menu's actions, which VoiceOver offers the row by name too.
+    private var menuButtons: some View {
+        ForEach(Array(actions.menu.enumerated()), id: \.offset) { _, action in
+            Button { perform(action, false) } label: { Text(verbatim: action.accessibilityName) }
+        }
     }
 
     /// A swipe's button: an answer's key, `1 · File (2) only ★` for the one a full swipe commits, and every other action's
@@ -181,80 +178,5 @@ private struct RowContent: View {
         }
         .font(Theme.meta)
         .lineLimit(1)
-    }
-}
-
-/// Gives the list cell a row is drawn in the row's accessibility identifier and label, so that a UI test finds the row as a
-/// cell, `app.cells["row-<item id>"]`, as the plan's tests do (Tasks 32 to 38). SwiftUI keeps both on the row's own element
-/// inside the cell, whatever the row is made of (iOS 26.4), and offers no modifier for the cell. VoiceOver goes on reading
-/// the row's element, since the cell stays a container. A cell the list reuses for another row takes that row's, and loses
-/// this one's when the row leaves it.
-private struct CellIdentity: UIViewRepresentable {
-    let identifier: String
-    let label: String
-
-    func makeUIView(context: Context) -> Marker {
-        Marker()
-    }
-
-    func updateUIView(_ marker: Marker, context: Context) {
-        marker.mark(identifier: identifier, label: label)
-    }
-
-    static func dismantleUIView(_ marker: Marker, coordinator: ()) {
-        marker.unmark()
-    }
-
-    /// An empty view, no element itself, that marks the cell it is in.
-    final class Marker: UIView {
-        private var identifier: String?
-        private var label: String?
-        private weak var cell: UICollectionViewCell?
-
-        init() {
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
-            accessibilityElementsHidden = true
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("CellIdentity.Marker is made in code only")
-        }
-
-        func mark(identifier: String, label: String) {
-            self.identifier = identifier
-            self.label = label
-            apply()
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            apply()
-        }
-
-        /// Takes the marks off the cell, unless another row has marked it since.
-        func unmark() {
-            guard let cell, cell.accessibilityIdentifier == identifier else { return }
-            cell.accessibilityIdentifier = nil
-            cell.accessibilityLabel = nil
-        }
-
-        private func apply() {
-            guard window != nil, let identifier, let found = enclosingCell else { return }
-            if cell !== found { unmark() }
-            cell = found
-            found.accessibilityIdentifier = identifier
-            found.accessibilityLabel = label
-        }
-
-        private var enclosingCell: UICollectionViewCell? {
-            var view = superview
-            while let current = view {
-                if let cell = current as? UICollectionViewCell { return cell }
-                view = current.superview
-            }
-            return nil
-        }
     }
 }

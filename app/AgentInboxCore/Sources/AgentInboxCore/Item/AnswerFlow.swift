@@ -651,9 +651,7 @@ public final class AnswerFlow {
     /// A message is never sent from there: one too old to go by itself goes back to its composer.
     public func sendFromReview(_ id: String) async -> FlowResult {
         if closed { return .refused(line: Lines.deviceRevoked) }
-        guard let entry = (try? outbox.all())?.first(where: { $0.id == id && $0.kind == .answer }) else {
-            return .refused(line: Lines.nothingToSend)
-        }
+        guard let entry = answerEntry(id) else { return .refused(line: Lines.nothingToSend) }
         if let first = firstOnItsWay(to: entry.target) { return .refused(line: first.line) }
         return await send(entry).result
     }
@@ -664,10 +662,13 @@ public final class AnswerFlow {
     /// for an answer on its way, and when the store could not remove it.
     @discardableResult
     public func discardFromReview(_ id: String) -> Bool {
-        guard !closed, let entry = (try? outbox.all())?.first(where: { $0.id == id && $0.kind == .answer }),
-              firstOnItsWay(to: entry.target) == nil
-        else { return false }
+        guard !closed, let entry = answerEntry(id), firstOnItsWay(to: entry.target) == nil else { return false }
         return removeFromOutbox(id)
+    }
+
+    /// The outbox's answer `id`, `nil` when the outbox holds no answer under it or cannot be read.
+    private func answerEntry(_ id: String) -> OutboxEntry? {
+        (try? outbox.all())?.first { $0.id == id && $0.kind == .answer }
     }
 
     /// Whether the outbox still holds `entry`. A read that fails says it does not, and the entry waits for the next flush.

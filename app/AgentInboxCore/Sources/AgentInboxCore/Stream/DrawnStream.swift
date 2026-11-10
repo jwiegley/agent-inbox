@@ -7,10 +7,11 @@ import Foundation
 /// before it fades.
 ///
 /// The screen draws `rows(_:_:)` of each run, calls `update(from:fingerDown:stored:)` after each change of the model's rows,
-/// which takes the model's departures (`StreamModel.takeDeparted()`) whether a finger is down or not, and calls
-/// `expire(_:in:fingerDown:)` with each ticket `update` gave, once that row has been kept for `keptFor`. Only a row drawn at
-/// the top of its run is kept: one inside an unreachable host's group, which no one can answer, leaves at once, and so does
-/// every row that leaves while no finger is down.
+/// which reads the model's departures since it last read them (`StreamModel.departed(since:)`) whether a finger is down or
+/// not, and calls `expire(_:fingerDown:)` with each ticket `update` gave, once that row has been kept for `keptFor`. Only a
+/// row drawn at the top of its run is kept: one inside an unreachable host's group, which no one can answer, leaves at once,
+/// and so does every row that leaves while no finger is down. Each screen keeps its own, so that each of an iPad's windows
+/// reads every update's departures (ruling on Task 32's departures, Task 35b).
 ///
 /// A place is counted down both runs: each item's row, each item of a group in turn, and each other row, the outbox's and
 /// the kept ones among them, as one.
@@ -58,6 +59,11 @@ public struct DrawnStream: Equatable, Sendable {
     private var kept: [Kept] = []
     /// The last ticket given.
     private var lastTicket = 0
+    /// The model's `generation` when its departures were last read; `nil` before the first update, before which nothing was
+    /// drawn that could have left.
+    private var departuresRead: Int?
+    /// The model's rows of each run as last noted, which a kept row's expiry notes again (`expire(_:fingerDown:)`).
+    private var notedRows: [StreamRun: [StreamRow]] = [:]
     /// As last noted: each drawn item's place, its digest and the item, each run's rows by the names of their places, and
     /// the generation each item's row identity carries.
     private var places: [String: Int] = [:]
@@ -109,14 +115,15 @@ public struct DrawnStream: Equatable, Sendable {
         return drawn
     }
 
-    /// Takes a change of `stream`'s rows: the model's departures since the screen last took them, each of whose rows is kept
+    /// Takes a change of `stream`'s rows: the model's departures since the screen last read them, each of whose rows is kept
     /// where it was drawn while `fingerDown`, with the item `stored` gives for its id, or as last drawn; a kept row whose item
     /// is shown again goes at once. Then notes what the screen now draws, moving on the generation of each item whose digest
     /// changed since it was last noted, or, while `fingerDown`, whose place did. Returns the tickets of the rows it began
     /// keeping, each for `expire` once its row has been kept for `keptFor`.
     @MainActor
     public mutating func update(from stream: StreamModel, fingerDown: Bool, stored: (String) -> Item?) -> [Int] {
-        let departed = stream.takeDeparted()
+        let departed = departuresRead.map { stream.departed(since: $0) } ?? []
+        departuresRead = stream.generation
         let shown = Set(stream.displayedIDs)
         kept.removeAll { shown.contains($0.item.id) }
         var tickets: [Int] = []
@@ -125,17 +132,18 @@ public struct DrawnStream: Equatable, Sendable {
                 if let ticket = keep(id, stored: stored) { tickets.append(ticket) }
             }
         }
-        note(stream, fingerDown: fingerDown)
+        note([.blocking: stream.blocking, .rest: stream.rest], fingerDown: fingerDown)
         return tickets
     }
 
-    /// Lets the row kept under `ticket` go, and notes what the screen then draws of `stream`, as `update` does. A ticket whose
-    /// row has gone, because its item came back or it expired, changes nothing.
-    @MainActor
-    public mutating func expire(_ ticket: Int, in stream: StreamModel, fingerDown: Bool) {
+    /// Lets the row kept under `ticket` go, and notes again what the screen draws of the model's rows as last noted, never as
+    /// the model holds them now: an update the screen has yet to take may have taken a row away, whose place `update` then
+    /// needs to keep it reading its reason (ruling on Task 32's kept rows, Task 35b). A ticket whose row has gone, because
+    /// its item came back or it expired, changes nothing.
+    public mutating func expire(_ ticket: Int, fingerDown: Bool) {
         guard let index = kept.firstIndex(where: { $0.ticket == ticket }) else { return }
         kept.remove(at: index)
-        note(stream, fingerDown: fingerDown)
+        note(notedRows, fingerDown: fingerDown)
     }
 
     /// Keeps the row of the item `id` where it was drawn, at the top of its run, unless it is kept already; returns its
@@ -158,17 +166,16 @@ public struct DrawnStream: Equatable, Sendable {
         return nil
     }
 
-    /// Notes what the screen draws of `stream` now, and moves on the generation of each item whose digest changed since it
-    /// was last noted, or, while `fingerDown`, whose place did.
-    @MainActor
-    private mutating func note(_ stream: StreamModel, fingerDown: Bool) {
+    /// Notes what the screen draws of the model's rows of each run, `modelRows`, and moves on the generation of each item
+    /// whose digest changed since it was last noted, or, while `fingerDown`, whose place did.
+    private mutating func note(_ modelRows: [StreamRun: [StreamRow]], fingerDown: Bool) {
         var places: [String: Int] = [:]
         var digests: [String: String] = [:]
         var items: [String: Item] = [:]
         var runs: [StreamRun: [String]] = [:]
         var place = 0
-        for (run, modelRows) in [(StreamRun.blocking, stream.blocking), (StreamRun.rest, stream.rest)] {
-            for row in rows(run, modelRows) {
+        for run in [StreamRun.blocking, .rest] {
+            for row in rows(run, modelRows[run] ?? []) {
                 runs[run, default: []].append(row.place)
                 if row.items.isEmpty { place += 1 }
                 for item in row.items {
@@ -190,5 +197,6 @@ public struct DrawnStream: Equatable, Sendable {
         self.items = items
         self.runs = runs
         self.generations = generations
+        notedRows = modelRows
     }
 }
