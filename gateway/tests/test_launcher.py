@@ -4,7 +4,7 @@ from pathlib import Path
 from agent_inbox.config import load_config
 from agent_inbox.launch import launcher_argv, data_dir
 from agent_inbox.readers.transcripts import Transcripts, expected_identity
-from tests.helpers import run, fake_runner
+from tests.helpers import run, fake_runner, router_row
 
 LAUNCHER = Path(__file__).parents[1] / "launcher.py"
 STUBS = {
@@ -326,7 +326,10 @@ def test_development_env_clears_an_inherited_tmux_and_production_has_none(tmp_pa
 def test_reads_send_the_worker_s_requests_with_a_30_s_timeout(tmp_path):
     seen, runner = recorder()
     t = Transcripts(prod_config(tmp_path), lambda: tmp_path / "router/abc", run=runner)
-    identity = {"session": "s", "tool": "codex", "pane": "%1:4242:$1"}
+    # a Codex session's identity, with the runtime that the copy's identity_for gives one, sent as it is (amended for
+    # the coordinator's ruling on Task 39, in 40d: an identity with none is given one)
+    identity = {"session": "s", "tool": "codex", "pane": "%1:4242:$1",
+                "runtime": {**NO_RUNTIME, "codex_session_id": "c"}}
     run(t.snapshot(identity, None)); run(t.snapshot(identity, None, "continuation"))
     run(t.poll(identity, None, {"cursor": 1}, "Ship it?")); run(t.poll(identity, None, {"cursor": 2}, None))
     assert [json.loads(call["stdin"]) for call in seen] == [
@@ -361,13 +364,28 @@ def test_each_read_takes_the_copy_named_when_it_is_made(tmp_path):
                                                         str(tmp_path / "router/b/director")]
 
 
+# agent-deck's runtime fields of a session, as the copy's `identity_for` keeps them and its `Live.validate` compares
+# them, each None for a Claude session's row, which agent-deck 1.16.38 lists with none of them.
+NO_RUNTIME = {"runtime_generation": None, "codex_session_id": None, "pi_session_id": None, "pi_session_path": None}
+
+
 def test_expected_identity_adds_a_tool_and_keeps_the_identity_s_own():
+    # Amended for the coordinator's ruling on Task 39 (in 40d): the runtime too, which the copy's validate compares.
     router = {"session": "0a1b2c3d-1794000000", "target": "ares-pipeline", "thread": "x", "host": None,
               "remote": "local", "pane": "%1:4242:$1"}
-    assert expected_identity(router, "claude") == {**router, "tool": "claude"} and "tool" not in router
+    assert expected_identity(router, "claude") == {**router, "tool": "claude", "runtime": NO_RUNTIME}
+    assert "tool" not in router and "runtime" not in router
     assert expected_identity({**router, "tool": None}, "codex")["tool"] == "codex"
     pi = {**router, "tool": "pi", "runtime": {"pi_session_id": "p"}}
     assert expected_identity(pi, "claude") == pi and expected_identity(pi, None) == pi
+
+
+def test_a_claude_rows_identity_carries_the_runtime_the_copys_identity_for_would_fill():
+    # The coordinator's ruling on Task 39 (in 40d): a Claude card's router identity names no tool and no runtime, and
+    # the copy's validate, which compares the runtime once the identity names its tool, would raise a KeyError.
+    identity = expected_identity(router_row()["identity"], "claude")
+    assert (identity["tool"], identity["runtime"]) == ("claude", NO_RUNTIME)
+    assert list(identity["runtime"]) == ["runtime_generation", "codex_session_id", "pi_session_id", "pi_session_path"]
 
 
 def test_transcripts_through_the_real_launcher(tmp_path):
@@ -375,7 +393,8 @@ def test_transcripts_through_the_real_launcher(tmp_path):
     t = Transcripts(dataclasses.replace(prod_config(tmp_path), conductor_python=Path(sys.executable)), lambda: copy)
     got = run(t.question({"session": "s", "thread": "x"}, None))
     assert (got["outcome"], got["identity"], got["request"]) == (
-        "pending", {"session": "s", "thread": "x", "tool": "claude"}, {"op": "question"})
+        "pending", {"session": "s", "thread": "x", "tool": "claude", "runtime": NO_RUNTIME},  # 40d's ruling on Task 39
+        {"op": "question"})
     assert run(t.snapshot({"session": "s"}, "claude", "continuation")) == {"outcome": "held", "reason": "é" * 299 + "x"}
     assert run(t.poll({"session": "s"}, "claude", {"cursor": 1}, "crash")) == HELD
 

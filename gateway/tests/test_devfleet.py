@@ -574,6 +574,13 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
                 await ctx.engine.tick()
             run(go())
             assert sorted(open_ids(ctx)) == sorted([f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}"])
+            # the card joined through the copy's own transcript read, whose validate compares the runtime that the
+            # gateway's identity of a Claude row carries (the coordinator's ruling on Task 39, in 40d)
+            records = [json.loads(line) for line in
+                       Path(listed(tmp_path, "dev-menu")["transcript_path"]).read_text().splitlines()]
+            (call,) = [block for block in records[1]["message"]["content"] if block["type"] == "tool_use"]
+            card = ctx.db.execute("SELECT data FROM items WHERE id = ?", (f"qna:{row_id}",)).fetchone()[0]
+            assert json.loads(card)["native"]["tool_use_id"] == call["id"]
             steward = ctx.db.execute("SELECT data FROM items WHERE id = 'stq:dev-steward:dev-1'").fetchone()[0]
             assert [(o["key"], o["label"], o["enabled"]) for o in json.loads(steward)["options"]] == [
                 ("A", "pin 24.11", True), ("B", "follow unstable", True)]

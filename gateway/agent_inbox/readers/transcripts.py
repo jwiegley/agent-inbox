@@ -11,12 +11,18 @@ from agent_inbox.readers.run import run_json
 
 TIMEOUT_S = 30
 LAUNCHER_FAILED = {"outcome": "held", "reason": "launcher_failed"}
+# agent-deck's runtime fields of a session, which the copy's `direct_threads.identity_for` keeps from its row, and its
+# `Live.validate` compares with the row once the identity names its tool (the approved copy's discord_qna.py).
+RUNTIME_FIELDS = ("runtime_generation", "codex_session_id", "pi_session_id", "pi_session_path")
 
 
 def expected_identity(identity: dict, tool: str | None) -> dict:
-    """`identity` with the `tool` that `thread_transcript.py` requires of it and a Claude card's router identity lacks:
-    the identity's own when it names one, else `tool`, else `"claude"`."""
-    return {**identity, "tool": identity.get("tool") or tool or "claude"}
+    """`identity` with what `thread_transcript.py` and the copy's `Live.validate` require of it and a Claude card's
+    router identity lacks: its `tool`, the identity's own when it names one, else `tool`, else `"claude"`; and its
+    `runtime`, the identity's own when it has one, else each of RUNTIME_FIELDS None, as the copy's `identity_for` fills
+    them from agent-deck's row of a Claude session, which agent-deck 1.16.38 lists with none of them, so that the
+    copy's validate compares them instead of raising KeyError (the coordinator's ruling on Task 39, in 40d)."""
+    return {"runtime": dict.fromkeys(RUNTIME_FIELDS), **identity, "tool": identity.get("tool") or tool or "claude"}
 
 
 class Transcripts:
