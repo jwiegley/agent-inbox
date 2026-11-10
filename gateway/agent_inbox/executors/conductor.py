@@ -88,7 +88,8 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.config import Config
 from agent_inbox.context import Context
-from agent_inbox.executors.discussion import app_event, delivery, record_delivery, stored_message, turn_key
+from agent_inbox.executors.discussion import (NOT_SENT_LINE, app_event, delivery, record_delivery, still_parked,
+                                              stored_message, turn_key)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.ids import STEWARD, new_uuid
 from agent_inbox.launch import call_launcher, development_env
@@ -103,7 +104,7 @@ from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import prose_parts, quick_replies, shape_conductor_chat
 from agent_inbox.shape.risk import assess
 from agent_inbox.store import get_item, put_item, put_message, txn
-from agent_inbox.vocab import DELIVERY, RECEIPTS, REFUSALS, GatewayError
+from agent_inbox.vocab import DELIVERY, REFUSALS, GatewayError
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
 from agent_inbox.withdrawal import _BROUGHT_BACK, _observed_request
@@ -126,7 +127,6 @@ _SENT_LINE = DELIVERY[("sent", "conductor")]  # "Sent; no reply matched yet"
 _UNCERTAIN_LINE = DELIVERY[("held_uncertain", None)]  # "Held: input may have landed; check the session"
 _UNSENT_LINE = DELIVERY[("held_unsent", None)]  # "Held: the session changed; nothing sent"
 _NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check the session"
-_NOT_SENT = RECEIPTS[("refused", "not_sent")]  # C11.2's plain "Not sent"
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
 _PAUSED = REFUSALS["router_drift"][1].format(path="conductor").removesuffix(".")
 
@@ -346,12 +346,17 @@ def _turn_of(db: sqlite3.Connection, chat_id: str) -> str:
 
 
 def _turn_follows(ctx: Context, chat_id: str, now: float) -> None:
-    """In the caller's transaction: the stored chat's turn as its sends now make it (`_turn_of`)."""
+    """In the caller's transaction, once a send's outcome or its reply's end is written: the stored chat's turn as its
+    sends now make it (`_turn_of`), and its `parked` as John's turns now leave it, a chat done for now no longer parked
+    once his turn was refused or ended held with no reply to come (`discussion.still_parked`; the coordinator's ruling
+    on Task 33, in 35c)."""
     chat = get_item(ctx.db, chat_id)
-    turn = _turn_of(ctx.db, chat_id)
-    if chat is not None and chat["chat"] is not None and chat["chat"]["turn"] != turn:
+    if chat is None or chat["chat"] is None:
+        return
+    turn, parked = _turn_of(ctx.db, chat_id), still_parked(ctx.db, chat)
+    if (chat["chat"]["turn"], chat["chat"]["parked"]) != (turn, parked):
         out = copy.deepcopy(chat)
-        out["chat"]["turn"] = turn
+        out["chat"].update(turn=turn, parked=parked)
         put_item(ctx.db, out, now, ctx.tag_key)
 
 
@@ -415,7 +420,7 @@ def _delivery_of(state: str, code: str | None, now: float) -> tuple[dict, str | 
         return delivery("held_uncertain", _UNCERTAIN_LINE), None
     if code == "session_changed":
         return {**delivery("held_unsent", _UNSENT_LINE), "resend": True}, code
-    return delivery("refused", _PAUSED if code == "router_drift" else _NOT_SENT), code
+    return delivery("refused", _PAUSED if code == "router_drift" else NOT_SENT_LINE), code
 
 
 def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, now: float) -> None:

@@ -80,7 +80,8 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import apply_typed, conductor_of, new_chat, open_chat, send_message
-from agent_inbox.executors.discussion import app_event, delivery, record_delivery, stored_message, submit_turn, turn_key
+from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
+                                              repark, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.grammar import check_steward_text
 from agent_inbox.lifecycle import close
@@ -89,15 +90,10 @@ from agent_inbox.model import blank_message
 from agent_inbox.receipts import new_receipt
 from agent_inbox.sanitize import looks_like_command, outbound, sanitize
 from agent_inbox.store import get_item, put_item, put_message, txn
-from agent_inbox.vocab import DELIVERY, RECEIPTS, GatewayError
+from agent_inbox.vocab import GatewayError
 
 _IN_FLIGHT = ("held", "sending")  # a chat whose hold is its pending write: no other write takes it
 _COMMAND_TOOLS = ("claude", None)  # composers that take `!` and `/` as commands: Claude's, and an unknown tool's
-# The delivery states of John's message while its turn is unfinished (C2.2): the gateway's own before R2 has the turn,
-# and those of R2's received, submitting and sent turns, whose reply is still to come (§7.3, UX-9).
-_UNFINISHED = ("in_hold", "sending", "saved", "waiting", "not_picked_up", "sent")
-_SENDING = DELIVERY[("sending", None)]  # "Sending"
-_NOT_SENT = RECEIPTS[("refused", "not_sent")]  # C11.2's plain "Not sent"
 # The executor of each route that carries John's text (C1.2's `chat.route`): R2's queue, and agent-deck's send.
 _ROUTES = {"discussion": submit_turn, "conductor": send_message}
 _PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write path that each route takes (C10.1)
@@ -288,7 +284,7 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
     if chat is None:
         raise GatewayError("not_found")
     if chat["state"] in _IN_FLIGHT:
-        raise _already_answered(chat, None, None, now)
+        raise _chat_taken(ctx, chat, now)
     route = chat["chat"]["route"]
     if route not in _ROUTES or (route == "discussion" and chat["chat"]["binding"] is None):
         raise GatewayError("needs_pane")
@@ -358,7 +354,8 @@ async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
         if not held or chat is None or send is None:
             log_event("message.not_sent", target=hold["target"], hold=hold["hold_id"])
             return NOT_SENT
-        message = put_message(db, {**message, "delivery": delivery("sending", _SENDING)}, now, key, chat["positron"])
+        message = put_message(db, {**message, "delivery": delivery("sending", SENDING_LINE)}, now, key,
+                              chat["positron"])
         record_delivery(db, bound["device_id"], bound["answer_id"], message["delivery"], None, now)
     ctx.bus.notify()
     await send(ctx, chat, message)
@@ -382,16 +379,20 @@ def _message_dropped(ctx: Context, hold: dict) -> None:
         given, code = delivery("cancelled", None), None
     else:
         reason = hold["reason"] or {}
-        given, code = delivery("refused", reason.get("text") or _NOT_SENT), reason.get("code")
+        given, code = delivery("refused", reason.get("text") or NOT_SENT_LINE), reason.get("code")
     _settle(ctx, bound, key, message, get_item(db, hold["target"]), given, code, now)
 
 
 def _settle(ctx: Context, bound: sqlite3.Row, key: str, message: dict, chat: dict | None, given: dict,
             code: str | None, now: float) -> None:
     """In the caller's transaction: `message` given the delivery `given`, announced withheld for a Positron chat, and
-    for a chat no longer stored, which the gateway can no longer tell (C1.6); and its row of `answers` given it too."""
+    for a chat no longer stored, which the gateway can no longer tell (C1.6); its row of `answers` given it too; and
+    the chat's `parked` as the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in
+    35c)."""
     put_message(ctx.db, {**message, "delivery": given}, now, key, True if chat is None else chat["positron"])
     record_delivery(ctx.db, bound["device_id"], bound["answer_id"], given, code, now)
+    if chat is not None:
+        repark(ctx, chat["id"], now)
 
 
 # Send again (C3.4, CC-20, §7.7).
@@ -429,7 +430,7 @@ def _done(ctx: Context, request: web.Request, device_id: str, chat_id: str, body
     if chat is None:
         raise GatewayError("not_found")
     if chat["stream"] is None:
-        raise _already_answered(chat, None, None, now)
+        raise _chat_taken(ctx, chat, now)
     sig = request_sig(request)
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, "done", chat_id, hold_ms, now, request_sig=sig)
@@ -441,11 +442,28 @@ def _done(ctx: Context, request: web.Request, device_id: str, chat_id: str, body
     return _hold_body(hold["hold_id"], hold["due_at"], "done", chat_id)
 
 
+def _chat_taken(ctx: Context, chat: dict, now: float) -> GatewayError:
+    """C3.1's 409 for a write to `chat` that another write holds or that has left the stream: while a Done for now
+    still pending holds it, `already_answered` naming that hold's device as its winner, `by` `app` with no choice, at
+    the time the hold was placed, so that John's own Done is never put down to the pane (the coordinator's ruling on
+    Task 33, in 35c: C1.2's `by` has no `device`, and `app` with the device's id names it); else the winner that the
+    item writes name (`writes._already_answered`)."""
+    pending = None if chat["state"] != "held" else ctx.db.execute(
+        "SELECT device_id, created_at FROM holds WHERE target = ? AND op = 'done' AND state = 'held' "
+        "ORDER BY rowid DESC LIMIT 1", (chat["id"],)).fetchone()
+    if pending is None:
+        return _already_answered(chat, None, None, now)
+    winner = {"by": "app", "device_id": pending["device_id"], "via": None, "choice": None,
+              "at": ts(pending["created_at"])}
+    return GatewayError("already_answered", {"winner": winner}, key=None, default=None, positron=chat["positron"])
+
+
 async def _apply_done(ctx: Context, hold: dict) -> None:
     """`HOLD_APPLIERS["done"]`: Done for now once its hold falls due, in one transaction and with nothing awaited: the
     chat, still `held` or in its run of the stream, closed `done_for_now`, `Done for now {time}` (C1.5), parked while a
-    turn of John's is unfinished (`_unfinished`), which its reply brings back once (UX-9). A chat that left both
-    meanwhile is left as it is."""
+    turn of John's is unfinished (`discussion.unfinished`), which its reply brings back once (UX-9), and which a turn
+    refused, undone or ended with no reply to come unparks (`discussion.repark`). A chat that left both meanwhile is
+    left as it is."""
     db, now = ctx.db, ctx.clock.now()
     with txn(db):
         chat = get_item(db, hold["target"])
@@ -453,17 +471,8 @@ async def _apply_done(ctx: Context, hold: dict) -> None:
             log_event("done.not_held", target=hold["target"])
             return
         out = close(chat, "done_for_now", "done_for_now", now, ctx.cfg.tz)
-        out["chat"]["parked"] = _unfinished(db, chat["id"])
+        out["chat"]["parked"] = unfinished(db, chat["id"])
         put_item(db, out, now, ctx.tag_key)
-
-
-def _unfinished(db: sqlite3.Connection, chat_id: str) -> bool:
-    """Whether a turn of John's in the chat is unfinished (§7.3, UX-9): a message of his, from the app or elsewhere,
-    whose delivery is still on its way, the gateway's own before R2 has the turn, or R2's while the turn is received,
-    being sent or sent, its reply still to come."""
-    return db.execute("SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' "
-                      "AND json_extract(data, '$.delivery.state') IN (SELECT value FROM json_each(?)) LIMIT 1",
-                      (chat_id, json.dumps(_UNFINISHED))).fetchone() is not None
 
 
 # Digest and D-n undo (C3.4, C8.6).

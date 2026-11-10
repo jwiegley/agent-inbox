@@ -30,6 +30,7 @@ that the engine settled meanwhile from the turn's own row keeps what the engine 
 effect, stays applied. It goes on the message's row of `answers` too (`record_delivery`), which says how far the gateway
 carried the message."""
 import asyncio
+import copy
 import functools
 import json
 import re
@@ -47,7 +48,7 @@ from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import new_receipt, record_receipt
-from agent_inbox.store import get_item, put_message, txn
+from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, RECEIPTS, REFUSALS, GatewayError
 
 R2_TIMEOUT_S = 25.0  # C8.4: R2's timeout; a submit inserts its row and types nothing
@@ -55,7 +56,14 @@ R2_TIMEOUT_S = 25.0  # C8.4: R2's timeout; a submit inserts its row and types no
 _STATUSES = ("saved", "duplicate", "refused")  # R2's (C8.4)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,39}")  # a reason as R2 names one: a code, never text
 _SAVED_LINE = DELIVERY[("saved", None)]  # "Saved"
-_NOT_SENT = RECEIPTS[("refused", "not_sent")]  # C11.2's plain "Not sent", which the app reads "Not sent · Send"
+# The lines that John's message takes on its way, defined here once for the routes and the chat calls (the coordinator's
+# ruling on Task 33, in 35c): C11.2's plain "Not sent", which the app reads "Not sent · Send", and C11.4's "Sending".
+NOT_SENT_LINE = RECEIPTS[("refused", "not_sent")]
+SENDING_LINE = DELIVERY[("sending", None)]
+# The delivery states of John's message while its turn is unfinished (C2.2): the gateway's own before R2 or agent-deck
+# has the turn, and those of R2's received, submitting and sent turns and of the conductor route's sent ones, whose
+# reply is still to come (§7.3, UX-9). A chat done for now while one is unfinished is parked on it.
+UNFINISHED = ("in_hold", "sending", "saved", "waiting", "not_picked_up", "sent")
 # C11.1's line for a write paused on the discussion path, as C11.4's lines print theirs, without a closing period.
 _PAUSED = REFUSALS["router_drift"][1].format(path="discussion").removesuffix(".")
 
@@ -68,7 +76,7 @@ class _Outcome:
 
 
 _SAVED = _Outcome("saved", _SAVED_LINE, None)
-_REFUSED = _Outcome("refused", _NOT_SENT, "not_sent")
+_REFUSED = _Outcome("refused", NOT_SENT_LINE, "not_sent")
 
 
 def app_event(device_id: str, message_id: str) -> str:
@@ -147,7 +155,7 @@ async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Out
         return _SAVED
     if status == "refused":
         log_event("discussion.refused", chat=chat["id"], message=message["message_id"], reason=reason)
-        return _Outcome("refused", _NOT_SENT, reason or "not_sent")
+        return _Outcome("refused", NOT_SENT_LINE, reason or "not_sent")
     return await _by_row(ctx, chat["id"], message["message_id"], payload["event_id"])
 
 
@@ -192,9 +200,9 @@ async def _by_row(ctx: Context, chat_id: str, message_id: str, event: str) -> _O
 def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: float) -> dict:
     """The delivery of `outcome` written, in one transaction, and returned: on the message's row of `answers`, and on
     the message while it is still as its applier left it, its `seq` unchanged, announced withheld for a Positron chat,
-    and for a chat no longer stored, which the gateway can no longer tell (C1.6). A message that changed meanwhile,
-    which only the engine's reading of the turn's row does, keeps what it was given, and that delivery is returned: R2
-    saved that turn, so its hold took effect."""
+    and for a chat no longer stored, which the gateway can no longer tell (C1.6), and the chat's `parked` as the turn's
+    end leaves it (`repark`). A message that changed meanwhile, which only the engine's reading of the turn's row does,
+    keeps what it was given, and that delivery is returned: R2 saved that turn, so its hold took effect."""
     given = delivery(outcome.state, outcome.line, saved_at=ts(now) if outcome.state == "saved" else None)
     key = turn_key(app_event(message["device_id"], message["message_id"]))
     db = ctx.db
@@ -206,4 +214,30 @@ def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: fl
             return given if stored is None else stored["delivery"]
         current = get_item(db, chat_id)
         put_message(db, {**stored, "delivery": given}, now, key, True if current is None else current["positron"])
+        repark(ctx, chat_id, now)
     return given
+
+
+def unfinished(db: sqlite3.Connection, chat_id: str) -> bool:
+    """Whether a turn of John's in the chat is unfinished (§7.3, UX-9): a message of his, from the app or elsewhere,
+    whose delivery is still on its way (`UNFINISHED`), its reply still to come."""
+    return db.execute("SELECT 1 FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' "
+                      "AND json_extract(data, '$.delivery.state') IN (SELECT value FROM json_each(?)) LIMIT 1",
+                      (chat_id, json.dumps(UNFINISHED))).fetchone() is not None
+
+
+def still_parked(db: sqlite3.Connection, chat: dict) -> bool:
+    """Whether the stored `chat`, parked on a turn of John's when it was done for now, is parked still: while a turn of
+    his is unfinished (`unfinished`), so that one refused, undone, or ended with no reply to come unparks it (UX-9;
+    the coordinator's ruling on Task 33, in 35c)."""
+    return chat["chat"]["parked"] and unfinished(db, chat["id"])
+
+
+def repark(ctx: Context, chat_id: str, now: float) -> None:
+    """In the caller's transaction, once a turn of John's in the chat `chat_id` has settled: the stored chat's
+    `parked` as his turns now leave it (`still_parked`), written when that changed it."""
+    chat = get_item(ctx.db, chat_id)
+    if chat is not None and chat["chat"] is not None and chat["chat"]["parked"] != still_parked(ctx.db, chat):
+        out = copy.deepcopy(chat)
+        out["chat"]["parked"] = False
+        put_item(ctx.db, out, now, ctx.tag_key)

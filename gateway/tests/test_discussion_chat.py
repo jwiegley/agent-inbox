@@ -1005,3 +1005,41 @@ def test_a_message_whose_chat_is_gone_when_its_hold_falls_due_is_dropped_not_sen
     assert [(h["state"], (h["reason"] or {}).get("code")) for h in events(ctx, "hold")] == [
         ("held", None), ("applied", None), ("dropped", "not_sent")]
     assert json.loads(answers_row(ctx, d)["receipt"])["code"] == "not_sent"
+
+# The coordinator's rulings on Task 33 (applied in Task 35c): a Done refused because a Done for now is pending names
+# the device's own hold, never the pane; and a chat done for now and parked on a turn of John's is unparked when that
+# turn settles with no reply to come.
+
+def test_a_done_or_a_message_refused_while_a_done_is_pending_names_the_devices_own_hold(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await done(c, d, hold_ms=5000)).status == 202
+            first = await done(c, d)
+            second = await message(c, d)
+            return (first.status, await first.json()), (second.status, await second.json())
+    (status, got), (message_status, message_got) = run(go())
+    assert (status, got["error"]["code"], got["error"]["reason"]) == (
+        409, "already_answered", "Already answered on iPhone.")
+    assert got["winner"] == {"by": "app", "device_id": d, "via": None, "choice": None, "at": ts(NOW)}
+    assert (message_status, message_got["winner"]["by"], message_got["winner"]["device_id"]) == (409, "app", d)
+
+@pytest.mark.parametrize("end", ["refused", "undo"])
+def test_a_turn_that_ends_with_no_reply_to_come_unparks_the_chat_done_for_now(tmp_path, end):
+    ctx, d = setup(tmp_path)
+    ctx.run = fake_runner({"discussion-submit": saved_reply(d, status="refused", reason="discussion_inactive")},
+                          ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            hold = await (await message(c, d, hold_ms=5000)).json()
+            await done(c, d, hold_ms=1000)
+            await ctx.holds.tick(NOW + 2)  # Done for now first, its message still in its hold
+            assert get_item(ctx.db, CHAT)["chat"]["parked"] is True
+            if end == "undo":
+                assert (await undo(c, d, hold["hold_id"])).status == 200
+            else:
+                await ctx.holds.tick(NOW + 6)
+    run(go())
+    item = get_item(ctx.db, CHAT)
+    assert (item["state"], item["chat"]["parked"], delivery(ctx)["state"]) == (
+        "done_for_now", False, "cancelled" if end == "undo" else "refused")
