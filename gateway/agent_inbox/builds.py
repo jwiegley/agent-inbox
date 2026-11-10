@@ -14,7 +14,8 @@ An approval is kept as the router copy's is (`routercopy.approve`), after the sa
 (`gitrepo.check_approval`): an audit record, `build-approve`, with the commit, who approved it and its verdict, and the
 request's signature when a device made it (§12.9); and `meta.build_approved`, `approved.json` but for its `v`, which
 `app_status` and the next approval read. `approved.json` is written in the transaction that records the approval, and
-put back as it was, or removed, when that transaction fails, its commit included: the script always builds
+put back as it was, or removed, when that transaction fails once the file is replaced, its commit included: the
+script always builds
 `approved.json`'s commit (C9.2), and must never find there one that the audit chain lacks (§14.4). `request.json` is
 written once the approval is committed, after `approved.json` (the coordinator's ruling from the tools stream), so that
 the script, once asked, finds the new commit, and is never asked to build one whose approval could still fail; a
@@ -22,12 +23,12 @@ request that cannot be written then leaves the approval standing, for the script
 approval's request names no device, which the script reads as every device (C9.2), and so has no row of
 `refresh_requests`, whose rows are the devices' own requests.
 
-A device's request is recorded as `refresh`, with the device, the request and the request's signature (§12.9; the
-coordinator's ruling on Task 12): accepted in the transaction that writes its row and its `request.json`, and refused
-by the handler (`api.app._refusal_recorded`). That `request.json` is written in the transaction, last, since it names
-no commit: whatever starts the script, it builds the approved one. The row is `pending` until a result names it, `done`
-then; one that no result names within RUNNING_S is `no_result`, a failure of its device's refresh (the coordinator's
-ruling from the tools stream).
+A device's request is recorded as `refresh`, with the device, the request and the request's signature (§12.9, which
+records every request; the coordinator's rulings on Task 12 and on Task 37, in 40c): accepted in the transaction that
+writes its row and its `request.json`, and refused by the handler (`api.app._refusal_recorded`). That `request.json` is
+written in the transaction, last, since it names no commit: whatever starts the script, it builds the approved one.
+The row is `pending` until a result names it, `done` then; one that no result names within RUNNING_S is `no_result`, a
+failure of its device's refresh (the coordinator's ruling from the tools stream).
 
 Each result is read against C9.3, whose `commit`, `xcode.version`, `xcode.build`, `detail` and each device's
 `expires_at` may be null (CC-3; the coordinator's rulings F11 and from the tools stream); one out of that shape, or
@@ -52,6 +53,7 @@ the first sync that reports it (§14.4). A build that is not `dev` on the develo
 `build-approve` record approved (`audit.approvals`, which leaves out a refusal's record), raises
 `pipe:build-unapproved:<n>`, one notice for each such report, which stays until John reads it (`Notices.once`), since
 the build a device runs can change again to another that no one approved while the first notice stands read."""
+import asyncio
 import json
 import os
 import sqlite3
@@ -139,8 +141,10 @@ def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now
     (any other is a ValueError), and return C3.5's `{"commit", "approved_at", "audit_seq"}`, as the router copy's
     approval does (`routercopy.approve`). In one transaction: the audit record `build-approve`, with the commit, `by`
     and the verdict `accepted`, keeping `request_sig`, the signature of a device's request (`audit_body`);
-    `meta.build_approved`; and C9.1's `builds/approved.json`, which a failure of the transaction, its commit's
-    included, puts back as it was, or removes (`_put_back`). Then, once the approval is committed, C9.2's
+    `meta.build_approved`; and C9.1's `builds/approved.json`, which a failure of the transaction once the file is
+    replaced, its commit's included, puts back as it was, or removes (`_put_back`), and a write of it that failed,
+    which replaced nothing, its rename being its last step, leaves as it was (the coordinator's ruling on Task 37, in
+    40c). Then, once the approval is committed, C9.2's
     `refresh/request.json`, a new request of trigger `approval` that names no device, which starts the script; one that
     cannot be written is RefreshUnasked, the approval standing. A refusal writes nothing here. The approval commits a
     transaction of its own before it asks for the refresh, so a caller that holds one open is a RuntimeError.
@@ -152,7 +156,27 @@ def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now
     again); then a commit that the repository does not hold, `unknown_commit`."""
     if db.in_transaction:
         raise RuntimeError("an approval commits a transaction of its own before it asks for a refresh")
-    approved = _approved(db)
+    _check_approvable(cfg, _approved(db), commit, by, listed_only=listed_only)
+    return _approve(db, cfg, commit, by, now, request_sig)
+
+
+async def approve_build_async(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *,
+                              listed_only: bool, request_sig: dict | None = None) -> dict:
+    """`approve_build` for the app's call, `POST /v1/builds/approve`: its checks, which run git and read
+    `approved.json`, in a thread (`asyncio.to_thread`), each git command within `gitrepo.GIT_TIMEOUT_S`, so that the
+    event loop, and every stream with it, goes on meanwhile (the coordinator's ruling on Task 37, in 40c); the store,
+    whose connection is the loop's, read before them and written after them on the loop. Its caller makes one approval
+    at a time, so that none lands between another's checks and its record (`api.builds`)."""
+    if db.in_transaction:
+        raise RuntimeError("an approval commits a transaction of its own before it asks for a refresh")
+    await asyncio.to_thread(_check_approvable, cfg, _approved(db), commit, by, listed_only=listed_only)
+    return _approve(db, cfg, commit, by, now, request_sig)
+
+
+def _check_approvable(cfg: Config, approved: dict | None, commit: str, by: str, *, listed_only: bool) -> None:
+    """`approve_build`'s refusals, in its order, of `commit` against `approved`, the approved build as
+    `meta.build_approved` keeps it, or None: git's checks (`gitrepo.check_approval`), then `approved.json`'s, then
+    git's again. It reads no store, so that the app's approval runs it in a thread (`approve_build_async`)."""
     check_approval(cfg.app_repo, APP_PATHSPECS, commit, by, None if approved is None else approved["commit"],
                    listed_only=listed_only)
     path = _approved_path(cfg)
@@ -160,6 +184,13 @@ def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now
         raise GatewayError("already_approved")
     if resolve_commit(cfg.app_repo, commit) != commit:
         raise GatewayError("unknown_commit")
+
+
+def _approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, request_sig: dict | None) -> dict:
+    """The approval of `commit`, its checks passed (`_check_approvable`), written as `approve_build` says: its record,
+    `meta.build_approved` and `approved.json` in one transaction, then `request.json` (RefreshUnasked when that cannot
+    be written)."""
+    path = _approved_path(cfg)
     previous, written = None, False
     try:
         with txn(db):
@@ -189,7 +220,8 @@ def request_refresh(db: sqlite3.Connection, cfg: Config, device: dict, listener:
     """A refresh of `device`'s build, C6.5's Device, asked for at `now` through `listener` (`api.app.listener_of`),
     and C3.5's 202 body, `{"request_id", "requested_at"}`. In one transaction: a row of `refresh_requests`, `pending`
     and requested at `now`; the audit record `refresh`, with the device, the request and the verdict `accepted`,
-    keeping `request_sig`, the request's signature (`audit_body`; the coordinator's ruling on Task 12); and, last,
+    keeping `request_sig`, the request's signature (`audit_body`; §12.9 records every request, the coordinator's
+    rulings on Task 12 and on Task 37, in 40c); and, last,
     C9.2's `refresh/request.json`, of trigger `device`, naming the device and its name, which starts the script.
     Refused, in this order, with nothing written here, since the handler records the refusal: a request that did not
     come through the LAN listener, `not_home`, since a refresh needs the home Wi-Fi; one within TOO_SOON_S of the

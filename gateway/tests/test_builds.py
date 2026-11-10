@@ -987,3 +987,59 @@ def test_the_build_judged_last_is_kept_on_the_devices_row_null_after_pairing(tmp
     assert json.loads(judged()) == {"commit": "dev", "profile_expires_at": None} and len(notices(ctx)) == 1
     sync_body(ctx, device, 0, 500, 0)                                # the same build again: judged once
     assert len(notices(ctx)) == 1 and meta_get(ctx.db, "build_checked") is None
+
+
+def test_the_reviews_and_the_phones_approval_run_their_git_off_the_event_loop(tmp_path, monkeypatch):
+    # The coordinator's ruling on Task 37 (in 40c): GET /v1/builds, POST /v1/builds/approve and GET /v1/router run
+    # their git in a thread, each command within its 10 s, so that another request is answered while git runs.
+    import asyncio, threading
+    from agent_inbox import gitrepo
+    from agent_inbox.routercopy import COPY_KEY
+    repo, first = app_repo(tmp_path)
+    conductor = tmp_path / "conductor"
+    conductor.mkdir()
+    git(conductor, "init", "-q"); git(conductor, "config", "user.email", "t@example.com")
+    git(conductor, "config", "user.name", "t"); git(conductor, "config", "commit.gpgsign", "false")
+    tip = commit_to(conductor, "director/README", "director\n", "director")
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    ctx.cfg = dataclasses.replace(ctx.cfg, conductor_dir=conductor)
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))  # no copy approved: its review reads HEAD alone
+    d = enrol(ctx)
+    async def phone_before_any_approval():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", "/v1/builds/approve", keyid=d + ".sig", scalar=1, created=NOW,
+                             body=json.dumps({"commit": first}).encode())
+            return r.status, (await r.json())["error"]["code"]
+    assert run(phone_before_any_approval()) == (422, "unknown_commit")  # HEAD included: the first is the terminal's
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two")
+    begun, release, real = threading.Event(), threading.Event(), gitrepo.run_git
+    def slow(where, *args):
+        begun.set()
+        release.wait(5)  # past this, a git on the event loop would answer at last, and the test fail
+        return real(where, *args)
+    monkeypatch.setattr(gitrepo, "run_git", slow)
+    calls = (("GET", "/v1/builds", b""), ("POST", "/v1/builds/approve", json.dumps({"commit": second}).encode()),
+             ("GET", "/v1/router", b""))
+    async def go():
+        answered = []
+        async with client_for(build_app(ctx)) as c:
+            for method, path, body in calls:
+                begun.clear(); release.clear()
+                slow_call = asyncio.ensure_future(signed(c, method, path, keyid=d + ".sig", scalar=1, created=NOW,
+                                                         body=body))
+                assert await asyncio.to_thread(begun.wait, 5)  # its git is under way
+                r = await signed(c, "POST", "/v1/presence", keyid=d + ".sig", scalar=1, created=NOW,
+                                 body=b'{"foreground": true, "touched_at": null}')
+                assert (r.status, slow_call.done()) == (204, False), path  # answered while git ran
+                release.set()
+                r = await slow_call
+                answered.append((path, r.status, await r.json()))
+        return answered
+    (builds_review, approval, router_review) = run(go())
+    assert (builds_review[1], builds_review[2]["approved"]["commit"], builds_review[2]["head"]) == (200, first, second)
+    assert [entry["commit"] for entry in builds_review[2]["commits"]] == [second]
+    assert (approval[1], approval[2]["commit"]) == (200, second)
+    assert [body["commit"] for body in approvals(ctx.db, "build-approve")] == [first, second]
+    assert (router_review[1], router_review[2]["head"]) == (200, tip)

@@ -1,6 +1,8 @@
 """The router copy's calls (C3.2, C3.5; design §12.1): `GET /v1/router`, the review of what the director has committed
-since the approved copy, and `POST /v1/router/approve`, a refresh approved from John's unlocked phone with its `sig`
-key (answer 5), of the conductor's HEAD or a commit the review lists, and of no other (`routercopy.approve`).
+since the approved copy, its git run in a thread, each command within its 10 s, so that the event loop, and every
+stream with it, goes on meanwhile (the coordinator's ruling on Task 37, in 40c), and `POST /v1/router/approve`, a
+refresh approved from John's unlocked phone with its `sig` key (answer 5), of the conductor's HEAD or a commit the
+review lists, and of no other (`routercopy.approve`).
 
 The record of an approval keeps the request's signature and names its verdict, `accepted`; the record of a refusal by
 the handler names `refused` and the refusal's code under the same op, as the roster calls' do (`api.roster`), and
@@ -10,7 +12,7 @@ mends, go on again without waiting for the guard's next round."""
 from aiohttp import web
 
 from agent_inbox import ids
-from agent_inbox.api.app import DEVICE, json_body, json_response, request_sig
+from agent_inbox.api.app import DEVICE, json_body, json_response, read_off_loop, request_sig
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.context import Context
 from agent_inbox.routercopy import approve, router_status
@@ -19,8 +21,9 @@ from agent_inbox.vocab import GatewayError
 
 def routes(ctx: Context) -> list[web.RouteDef]:
     async def review(request: web.Request) -> web.Response:
-        """C3.2: the approved copy, HEAD, the commits since, each file's hashes and diff, and the drift."""
-        return json_response(router_status(ctx.db, ctx.cfg))
+        """C3.2: the approved copy, HEAD, the commits since, each file's hashes and diff, and the drift, read in a
+        thread on a connection of its own (`api.app.read_off_loop`)."""
+        return json_response(await read_off_loop(ctx.cfg, router_status))
 
     async def approve_commit(request: web.Request) -> web.Response:
         """C3.5: `{"commit"}` becomes the router copy, in the signing device's name. A body without a commit of C0.5's

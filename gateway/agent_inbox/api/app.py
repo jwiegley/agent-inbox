@@ -18,12 +18,15 @@ keep these under `web.RequestKey`s, since aiohttp warns of a plain string key. A
 `request_sig(request)` to the call that records the write, so that its audit record keeps the request's signature
 (design §12.9), and records a refusal of its own through `_refusal_recorded`, which every group of calls shares.
 """
+import asyncio
 import json
 import math
+import sqlite3
 import ssl
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import partial
+from typing import TypeVar
 
 from aiohttp import web
 
@@ -34,9 +37,11 @@ from agent_inbox.context import Context
 from agent_inbox.logrule import log_event
 from agent_inbox.sigs import (ParsedSig, check_created, check_digest, nonce_fresh, parse_sig_headers, signature_base,
                               verify_raw)
+from agent_inbox.store import open_ro
 from agent_inbox.vocab import GatewayError, error_body
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
+T = TypeVar("T")
 
 HEADERS_MAX = 8 * 1024  # the request line and the headers (C3.1)
 BODY_MAX = 64 * 1024  # a body from the app (C3.1)
@@ -121,6 +126,19 @@ def json_body(request: web.Request) -> dict:
 def json_response(body: dict, status: int = 200) -> web.Response:
     """`body` as the JSON of C0.2: UTF-8, `Content-Type: application/json`, non-ASCII characters written as they are."""
     return web.json_response(body, status=status, dumps=_dumps)
+
+
+async def read_off_loop(cfg: Config, read: Callable[[sqlite3.Connection, Config], T]) -> T:
+    """`read(db, cfg)` run in a thread, on a read-only connection to the store of its own (`store.open_ro`), in one
+    read transaction and closed as soon as it returns: for a call whose read runs git, each command within
+    `gitrepo.GIT_TIMEOUT_S`, so that the event loop, and every stream with it, goes on meanwhile, as a page of the
+    history is read (the coordinator's ruling on Task 37, in 40c). The context's own connection is the loop's, and is
+    never used from a thread."""
+    def in_thread() -> T:
+        with closing(open_ro(cfg.store_path)) as db:
+            db.execute("BEGIN")
+            return read(db, cfg)
+    return await asyncio.to_thread(in_thread)
 
 
 def request_sig(request: web.Request) -> dict:

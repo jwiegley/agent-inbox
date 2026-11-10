@@ -1,21 +1,27 @@
 """The builds' and the refresh's calls (C3.2, C3.5; design §14.3): `GET /v1/builds`, the review of the app's commits
 since the approved build; `POST /v1/builds/approve`, a commit approved for hera's refresh to install from John's
 unlocked phone with its `sig` key, the repository's HEAD or a commit the review lists, and no other
-(`builds.approve_build`); and `POST /v1/refresh`, a device's request for a refresh while it is home
-(`builds.request_refresh`).
+(`builds.approve_build_async`); and `POST /v1/refresh`, a device's request for a refresh while it is home
+(`builds.request_refresh`). The review's and the approval's git runs in a thread, each command within its 10 s, so that
+the event loop, and every stream with it, goes on meanwhile, and one approval is made at a time (the coordinator's
+ruling on Task 37, in 40c).
 
-Each call that writes is recorded with the request's signature (§12.9; the coordinator's ruling on Task 12): an
-approval under `build-approve` and a request under `refresh`, each with the verdict `accepted` in the transaction of
-what it changes, and a refusal by the handler under the same op, with the verdict `refused`, its code and what the
-request named (`api.app._refusal_recorded`), which `audit.approvals` leaves out. An approval whose refresh could not
+Each call that writes is recorded with the request's signature (§12.9, which records every request; the coordinator's
+rulings on Task 12 and on Task 37, in 40c): an approval under `build-approve` and a request under `refresh`, each with
+the verdict `accepted` in the transaction of what it changes, and a refusal by the handler under the same op, with the
+verdict `refused`, its code and what the request named (`api.app._refusal_recorded`), which `audit.approvals` leaves
+out. An approval whose refresh could not
 be asked for stands (`builds.RefreshUnasked`): it is answered as approved and logged as `build.request_unwritten`. A
 request's body is C3.5's `{"profile_expires_at"}`, read for its shape alone: the device reports the same expiry at
 every sync (C9.4), which keeps it on the device's row."""
+import asyncio
+
 from aiohttp import web
 
 from agent_inbox import ids
-from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, listener_of, request_sig
-from agent_inbox.builds import RefreshUnasked, app_status, approve_build, request_refresh
+from agent_inbox.api.app import (DEVICE, _refusal_recorded, json_body, json_response, listener_of, read_off_loop,
+                                 request_sig)
+from agent_inbox.builds import RefreshUnasked, app_status, approve_build_async, request_refresh
 from agent_inbox.clock import is_timestamp
 from agent_inbox.context import Context
 from agent_inbox.logrule import log_event
@@ -23,25 +29,30 @@ from agent_inbox.vocab import GatewayError
 
 
 def routes(ctx: Context) -> list[web.RouteDef]:
+    approving = asyncio.Lock()  # one approval at a time, from its checks to its record (`builds.approve_build_async`)
+
     async def review(request: web.Request) -> web.Response:
-        """C3.2: the approved build, HEAD, the commits since that change the app, and their diff."""
-        return json_response(app_status(ctx.db, ctx.cfg))
+        """C3.2: the approved build, HEAD, the commits since that change the app, and their diff, read in a thread on a
+        connection of its own (`api.app.read_off_loop`)."""
+        return json_response(await read_off_loop(ctx.cfg, app_status))
 
     async def approve_commit(request: web.Request) -> web.Response:
         """C3.5: `{"commit"}` approved for install, in the signing device's name. A body without a commit of C0.5's
-        form is `malformed`; then `unknown_commit` and `already_approved`, as `builds.approve_build` refuses them."""
+        form is `malformed`; then `unknown_commit` and `already_approved`, as `builds.approve_build` refuses them, from
+        the phone before the terminal's first approval included."""
         by = f"device:{request[DEVICE]['device_id']}"
         with _refusal_recorded(ctx, request, "build-approve", commit=None, by=by):
             commit = json_body(request).get("commit")
             if not (isinstance(commit, str) and ids.COMMIT.fullmatch(commit)):
                 raise GatewayError("malformed")
-        with _refusal_recorded(ctx, request, "build-approve", commit=commit, by=by):
-            try:
-                approved = approve_build(ctx.db, ctx.cfg, commit, by, ctx.clock.now(), listed_only=True,
-                                         request_sig=request_sig(request))
-            except RefreshUnasked as unasked:  # approved all the same: the script builds it at its next run
-                log_event("build.request_unwritten", commit=commit, error=type(unasked.error).__name__.lower())
-                approved = unasked.approved
+        async with approving:
+            with _refusal_recorded(ctx, request, "build-approve", commit=commit, by=by):
+                try:
+                    approved = await approve_build_async(ctx.db, ctx.cfg, commit, by, ctx.clock.now(),
+                                                         listed_only=True, request_sig=request_sig(request))
+                except RefreshUnasked as unasked:  # approved all the same: the script builds it at its next run
+                    log_event("build.request_unwritten", commit=commit, error=type(unasked.error).__name__.lower())
+                    approved = unasked.approved
         return json_response(approved)
 
     async def refresh(request: web.Request) -> web.Response:
