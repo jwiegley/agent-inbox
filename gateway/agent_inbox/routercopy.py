@@ -35,7 +35,6 @@ import os
 import shutil
 import sqlite3
 import stat
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,12 +43,12 @@ from agent_inbox import ids
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, replace_file
+from agent_inbox.gitrepo import GitFailed, check_approval, commits, diff, head, run_git
 from agent_inbox.launch import call_launcher, data_dir
 from agent_inbox.limits import PATHS, PAUSE_CAUSE, Switches
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.routerstore import RouterUnavailable, table_columns
 from agent_inbox.readers.run import run_json
-from agent_inbox.sanitize import sanitize
 from agent_inbox.store import meta_get, meta_set, txn
 from agent_inbox.vocab import GatewayError
 
@@ -57,8 +56,6 @@ from agent_inbox.vocab import GatewayError
 COPY_FILES = ("discord_qna.py", "notify_discord.py", "direct_threads.py", "thread_transcript.py", "monitor_sessions.py",
               "pi_goal_context.py")
 PATHSPECS = tuple(f"director/{name}" for name in COPY_FILES)
-DIFF_CAP = 256 * 1024  # C3.2: each file's diff, in bytes of UTF-8
-GIT_TIMEOUT_S = 10  # each git command, all of which read only local objects
 SCHEMA_TIMEOUT_S = 30  # the launcher's `schema`, which makes two scratch stores
 # The store each write path writes through the copy (C8.7): C10.1's name of the path is the launcher's `schema` key.
 STORES = {"router": "discord-qna.sqlite3", "discussion": "direct-threads.sqlite3"}
@@ -74,18 +71,13 @@ class CopyInfo:
     sha256: dict[str, str]  # each file's SHA-256 as git holds it at the commit, by its name in COPY_FILES
 
 
-class GitFailed(Exception):
-    """A git command on the conductor's repository that could not be started, ran past GIT_TIMEOUT_S, or failed
-    where nothing but a fault explains it."""
-
-
 def vendor(conductor_dir: Path, commit: str, dest_root: Path) -> CopyInfo:
     """Take the six files of `commit` from the conductor's git objects, never its working tree, into a new
     `dest_root/<commit>/director/`: each file mode 0600, each directory 0700. A commit not of C0.5's form, one git does
     not know, or one that lacks any of the six is `unknown_commit`. The files are written into a new directory, which
     then takes the place of any copy of the commit already there, so a copy taken again holds the six and nothing
     else."""
-    if not ids.COMMIT.fullmatch(commit) or _git(conductor_dir, "cat-file", "-e", f"{commit}^{{commit}}").returncode:
+    if not ids.COMMIT.fullmatch(commit) or run_git(conductor_dir, "cat-file", "-e", f"{commit}^{{commit}}").returncode:
         raise GatewayError("unknown_commit")
     files = {name: _blob(conductor_dir, commit, name) for name in COPY_FILES}
     if any(data is None for data in files.values()):
@@ -158,37 +150,29 @@ def schema_drift(expected: dict[str, list], live: dict[str, list]) -> list[str]:
     return drift
 
 
-def resolve_commit(conductor_dir: Path, rev: str) -> str | None:
-    """The full id of the commit that `rev` names in the conductor's repository (HEAD, a branch, an abbreviated id),
-    or None when it names none."""
-    done = _git(conductor_dir, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{rev}^{{commit}}")
-    commit = done.stdout.decode("utf-8", "replace").strip()
-    return commit if done.returncode == 0 and ids.COMMIT.fullmatch(commit) else None
-
-
 def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = None) -> dict:
     """C3.2's `GET /v1/router` body: the approved copy; the conductor's HEAD; the commits since the copy that change
     any of the six files, newest first; each file's SHA-256 in the copy and at HEAD, with its diff, capped at
-    DIFF_CAP; and the drift, of the files by `verify` and of the stores by the guard's last reading of them against
-    this copy (a store not read against it yet shows none, though its path is held until it is). The
+    `gitrepo.DIFF_CAP`; and the drift, of the files by `verify` and of the stores by the guard's last reading of them
+    against this copy (a store not read against it yet shows none, though its path is held until it is). The
     commits' subjects and the diffs are the sanitizer's output, since sessions write them (C0.4). Before the first
     approval nothing can be compared: `approved` is null and both lists are empty. With `upto`, a commit's full id,
     the lists and hashes run to that commit instead of HEAD, as `agent-inbox approve-router` shows them."""
     if upto is not None and not ids.COMMIT.fullmatch(upto):
         raise ValueError(f"upto is a commit's full id, not {upto!r}")
-    record, head = _record(db), _head(cfg.conductor_dir)
+    record, tip = _record(db), head(cfg.conductor_dir)
     if record is None:
-        return {"approved": None, "head": head, "commits": [], "files": [], "drift": {"files": False, "stores": False}}
+        return {"approved": None, "head": tip, "commits": [], "files": [], "drift": {"files": False, "stores": False}}
     stores = any(_readings(db, record["commit"]).values())  # a store not read against this copy shows no drift yet
-    since, target = record["commit"], head if upto is None else upto
+    since, target = record["commit"], tip if upto is None else upto
     hashes = _hashes(cfg.conductor_dir, target)
     files = []
     for name in COPY_FILES:
-        diff, cut = _diff(cfg.conductor_dir, since, target, name)
+        text, cut = diff(cfg.conductor_dir, since, target, (f"director/{name}",))
         files.append({"path": f"director/{name}", "approved_sha256": record["sha256"][name],
-                      "head_sha256": hashes[name], "diff": diff, "diff_truncated": cut})
+                      "head_sha256": hashes[name], "diff": text, "diff_truncated": cut})
     return {"approved": {"commit": since, "approved_at": record["approved_at"], "approved_by": record["approved_by"]},
-            "head": head, "commits": _commits(cfg.conductor_dir, since, target), "files": files,
+            "head": tip, "commits": commits(cfg.conductor_dir, since, target, PATHSPECS), "files": files,
             "drift": {"files": not verify(_info(record, cfg)), "stores": stores}}
 
 
@@ -207,18 +191,10 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
     commit that is neither the conductor's HEAD nor one of the commits since the copy that `router_status` lists,
     `unknown_commit`, and so is any commit before the first approval, which is the terminal's (§16.0); the approved
     commit while its files still match their hashes, `already_approved` (a copy that drifted is taken again);
-    then `vendor`'s `unknown_commit`."""
-    if by != "terminal" and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(by.removeprefix("device:"))):
-        raise ValueError(f"a router copy is approved by the terminal or by device:<id>, not {by!r}")
-    if not ids.COMMIT.fullmatch(commit):
-        raise GatewayError("unknown_commit")
+    then `vendor`'s `unknown_commit`. The first checks are a build's too (`gitrepo.check_approval`)."""
     approved = current(db, cfg)
-    if listed_only:
-        if approved is None:
-            raise GatewayError("unknown_commit")
-        head = _head(cfg.conductor_dir)
-        if commit != head and commit not in {c["commit"] for c in _commits(cfg.conductor_dir, approved.commit, head)}:
-            raise GatewayError("unknown_commit")
+    check_approval(cfg.conductor_dir, PATHSPECS, commit, by, None if approved is None else approved.commit,
+                   listed_only=listed_only)
     if approved is not None and approved.commit == commit and verify(approved):
         raise GatewayError("already_approved")
     info = vendor(cfg.conductor_dir, commit, cfg.router_copy_dir)
@@ -332,15 +308,15 @@ class CopyGuard:
         """Count the commits and the files changed from the copy to HEAD, in threads, unless they were counted from
         this copy to this HEAD already. A git that fails leaves the last count."""
         try:
-            head = await asyncio.to_thread(_head, self.cfg.conductor_dir)
-            if self._counts is not None and (self._counts["commit"], self._counts["head"]) == (info.commit, head):
+            tip = await asyncio.to_thread(head, self.cfg.conductor_dir)
+            if self._counts is not None and (self._counts["commit"], self._counts["head"]) == (info.commit, tip):
                 return
-            commits = await asyncio.to_thread(_commits, self.cfg.conductor_dir, info.commit, head)
-            hashes = await asyncio.to_thread(_hashes, self.cfg.conductor_dir, head)
+            since = await asyncio.to_thread(commits, self.cfg.conductor_dir, info.commit, tip, PATHSPECS)
+            hashes = await asyncio.to_thread(_hashes, self.cfg.conductor_dir, tip)
         except GitFailed:
             log_event("routercopy.count_failed")
             return
-        self._counts = {"commit": info.commit, "head": head, "commits_since": len(commits),
+        self._counts = {"commit": info.commit, "head": tip, "commits_since": len(since),
                         "files_changed": sum(hashes[name] != info.sha256[name] for name in COPY_FILES)}
 
 
@@ -383,37 +359,9 @@ def _changes(db: sqlite3.Connection, switches: Switches, info: CopyInfo | None, 
     return [(path, path in held) for path in PATHS if (path in held) != (path in paused)]
 
 
-def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
-    """`git -C <repo> <args>`, its output captured as bytes. Git's own environment variables are left out, so that
-    `-C` alone names the repository, even under a hook that set GIT_DIR. One that cannot be started, or runs past
-    GIT_TIMEOUT_S, is GitFailed."""
-    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    try:
-        return subprocess.run(["git", "-C", str(repo), *args], stdin=subprocess.DEVNULL, capture_output=True,
-                              env=env, timeout=GIT_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise GitFailed(f"git {args[0]}: {type(error).__name__}") from error
-
-
-def _git_text(repo: Path, *args: str) -> str:
-    """The output of a git command that must succeed, as text; GitFailed when it does not."""
-    done = _git(repo, *args)
-    if done.returncode != 0:
-        raise GitFailed(f"git {args[0]} exited {done.returncode}")
-    return done.stdout.decode("utf-8", "replace")
-
-
-def _head(conductor_dir: Path) -> str:
-    """The commit at the conductor's HEAD."""
-    head = resolve_commit(conductor_dir, "HEAD")
-    if head is None:
-        raise GitFailed("the conductor's HEAD names no commit")
-    return head
-
-
 def _blob(conductor_dir: Path, commit: str, name: str) -> bytes | None:
     """director/<name> as `commit` holds it, from git objects; None when it holds no such file."""
-    done = _git(conductor_dir, "show", f"{commit}:director/{name}")
+    done = run_git(conductor_dir, "show", f"{commit}:director/{name}")
     return done.stdout if done.returncode == 0 else None
 
 
@@ -421,30 +369,6 @@ def _hashes(conductor_dir: Path, commit: str) -> dict[str, str | None]:
     """Each of the six files' SHA-256 as `commit` holds it, None for one it lacks."""
     blobs = {name: _blob(conductor_dir, commit, name) for name in COPY_FILES}
     return {name: None if data is None else hashlib.sha256(data).hexdigest() for name, data in blobs.items()}
-
-
-def _commits(conductor_dir: Path, since: str, upto: str) -> list[dict]:
-    """C3.2's `commits`: those reachable from `upto` and not from `since` that change any of the six files, newest
-    first, each `at` C0.3's form of git's committer time, read in Unix seconds (the coordinator's ruling s1120-7)."""
-    text = _git_text(conductor_dir, "log", "--no-show-signature", "--format=%H%x09%ct%x09%s", f"{since}..{upto}",
-                     "--", *PATHSPECS)
-    commits = []
-    for line in text.split("\n"):  # never splitlines(): a subject may hold U+2028 and its kin
-        if line:
-            commit, seconds, subject = line.split("\t", 2)
-            commits.append({"commit": commit, "subject": sanitize(subject), "at": ts(float(seconds))})
-    return commits
-
-
-def _diff(conductor_dir: Path, since: str, upto: str, name: str) -> tuple[str, bool]:
-    """One file's unified diff from `since` to `upto`, with no colour, external diff or text conversion, sanitized
-    whole and then cut to DIFF_CAP bytes at a character's boundary; and whether it was cut."""
-    text = sanitize(_git_text(conductor_dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", since, upto,
-                              "--", f"director/{name}"))
-    data = text.encode("utf-8")
-    if len(data) <= DIFF_CAP:
-        return text, False
-    return data[:DIFF_CAP].decode("utf-8", "ignore"), True
 
 
 def _schema_of(data: object) -> dict[str, dict] | None:

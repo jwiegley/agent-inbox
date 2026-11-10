@@ -70,10 +70,10 @@ def test_status_and_approval(tmp_path, store):
 
 # Everything below goes beyond the three tests above: what the brief states for the copy, the review, the approval,
 # the guard, the two calls and the command, and does not test there.
-import builtins, json, os, shutil, sqlite3, sys
+import builtins, errno, json, os, shutil, sqlite3, sys
 from contextlib import closing
 from pathlib import Path
-from agent_inbox import routercopy
+from agent_inbox import gitrepo, routercopy
 from agent_inbox.api.app import build_app
 from agent_inbox.cli import main
 from agent_inbox.clock import FakeClock, ts
@@ -83,7 +83,8 @@ from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.readers.routerstore import RouterUnavailable, table_columns
 from agent_inbox.readers.run import RunResult
-from agent_inbox.routercopy import DIFF_CAP, CopyGuard, CopyInfo, current
+from agent_inbox.gitrepo import DIFF_CAP
+from agent_inbox.routercopy import CopyGuard, CopyInfo, current
 from agent_inbox.store import meta_get, meta_set, open_store
 from tests.helpers import (DISCUSSION_DDL, ROUTER_DDL, b64url, client_for, fake_runner, make_discussion_db,
                            make_router_db, point_of, run, signed)
@@ -298,9 +299,9 @@ def test_a_diff_is_cut_at_a_character_boundary(tmp_path, store, monkeypatch):
         return {entry["path"]: entry for entry in router_status(db, cfg)["files"]}["director/discord_qna.py"]
     whole = diff()
     assert whole["diff_truncated"] is False and "+naïve café" in whole["diff"]
-    monkeypatch.setattr(routercopy, "DIFF_CAP", whole["diff"].encode().index("ï".encode()) + 1)  # inside the ï
+    monkeypatch.setattr(gitrepo, "DIFF_CAP", whole["diff"].encode().index("ï".encode()) + 1)  # inside the ï
     assert diff() == {**whole, "diff": whole["diff"][:whole["diff"].index("ï")], "diff_truncated": True}
-    monkeypatch.setattr(routercopy, "DIFF_CAP", len(whole["diff"].encode()))  # exactly the cap: whole
+    monkeypatch.setattr(gitrepo, "DIFF_CAP", len(whole["diff"].encode()))  # exactly the cap: whole
     assert diff() == whole
 
 def test_git_names_the_conductors_repository_whatever_the_environment_says(tmp_path, store, monkeypatch):
@@ -675,10 +676,22 @@ def test_a_copy_gone_from_the_repository(tmp_path, store, monkeypatch, capsys):
     monkeypatch.setattr(builtins, "input", lambda prompt: "y")
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"]) == 0
     out = capsys.readouterr()
-    assert "cannot list the changes since the approved copy" in out.err and f"approved {b}" in out.out
+    assert "cannot list the changes since the approved router copy" in out.err and f"approved {b}" in out.out
     assert current(db, cfg).commit == b and copy.check_files(T0 + 1) is True
     assert paused(switches) == ["router", "discussion"]  # until the stores are read against b
     assert run(copy.check_stores(T0 + 2)) == [] and switches.paused() == []
+
+def test_approve_router_says_when_the_copy_cannot_be_written(tmp_path, store, monkeypatch, capsys):
+    # approve-router's dialogue is approve-build's (the Task 37 review): a copy that cannot be written is said on
+    # stderr, not raised, and nothing is recorded.
+    db, cfg, a, b = setup(tmp_path, store)
+    monkeypatch.setattr(builtins, "input", lambda prompt: "y")
+    def full(path, data, mode):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(routercopy, "replace_file", full)
+    assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router", a]) == 1
+    assert capsys.readouterr().err == f"cannot approve {a}: No space left on device\n"
+    assert current(db, cfg) is None and approvals(db, "router-approve") == []
 
 def stub_conductor(tmp_path):
     """A conductor whose committed connect() functions make the director's two stores as its code does, and whose

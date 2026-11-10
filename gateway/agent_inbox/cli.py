@@ -13,16 +13,17 @@ from functools import partial
 from pathlib import Path
 
 from agent_inbox.audit import append_audit, audit_body, verify_chain
-from agent_inbox.builds import app_status, approve_build
+from agent_inbox.builds import RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.factor import factor_for, install_helper
+from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import GitFailed, approve, resolve_commit, router_status
+from agent_inbox.routercopy import approve, router_status
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
@@ -322,63 +323,7 @@ def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     and files changed since it, up to COMMIT, ask `Approve <commit>? [y/N]`, and on a yes approve it. Print `approved
     <commit>` and return 0, or say why not and return 1. The terminal may approve any commit with the six files; the
     phone only HEAD or a commit its review lists."""
-    db = open_store(cfg.store_path)
-    try:
-        return _approve_router(db, cfg, args.commit)
-    finally:
-        db.close()
-
-
-def _approve_router(db: sqlite3.Connection, cfg: Config, rev: str) -> int:
-    try:
-        commit = resolve_commit(cfg.conductor_dir, rev)
-    except GitFailed as err:
-        print(f"cannot read {cfg.conductor_dir}: {err}", file=sys.stderr)
-        return 1
-    if commit is None:
-        print(f"no commit {rev} in {cfg.conductor_dir}", file=sys.stderr)
-        return 1
-    try:
-        _show_review(router_status(db, cfg, upto=commit), commit)
-    except GitFailed as err:  # the approved commit gone from the repository, say: John may approve all the same
-        print(f"cannot list the changes since the approved copy: {err}", file=sys.stderr)
-    try:
-        answer = input(f"Approve {commit}? [y/N] ")
-    except EOFError:
-        answer = ""
-    if answer.strip().lower() not in CONFIRMATIONS:
-        print(f"not approved: {commit}", file=sys.stderr)
-        return 1
-    try:
-        approved = approve(db, cfg, commit, "terminal", time.time(), listed_only=False)
-    except GatewayError as err:  # approved already, or not a commit with the six files
-        print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
-        return 1
-    except GitFailed as err:
-        print(f"cannot take the copy from {cfg.conductor_dir}: {err}", file=sys.stderr)
-        return 1
-    print(f"approved {approved['commit']}")
-    return 0
-
-
-def _show_review(status: dict, commit: str) -> None:
-    """What `approve-router` shows before it asks: the approved copy and its drift, then the commits and the files
-    changed since it, up to `commit`, each subject as the sanitizer leaves it."""
-    approved = status["approved"]
-    if approved is None:
-        print("No router copy is approved yet.")
-        return
-    print(f"Approved: {approved['commit']}, {approved['approved_at']} by {approved['approved_by']}")
-    drifted = [kind for kind in ("files", "stores") if status["drift"][kind]]
-    if drifted:
-        print(f"Drift: {', '.join(drifted)}")
-    print(f"Commits since, up to {commit}: {len(status['commits'])}")
-    for entry in status["commits"]:
-        print(f"  {entry['commit'][:12]} {entry['at']} {entry['subject']}")
-    changed = [entry["path"] for entry in status["files"] if entry["head_sha256"] != entry["approved_sha256"]]
-    print(f"Files changed: {len(changed)}")
-    for path in changed:
-        print(f"  {path}")
+    return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve)
 
 
 @command("approve-build", "approve a commit of the app's repository for hera's refresh to install",
@@ -389,56 +334,81 @@ def approve_build_command(args: argparse.Namespace, cfg: Config) -> int:
     a yes approve it, which writes `builds/approved.json` and asks the refresh script to run (C9). Print `approved
     <commit>` and return 0, or say why not and return 1. The terminal may approve any commit the repository holds;
     the phone only HEAD or a commit its review lists."""
-    db = open_store(cfg.store_path)
-    try:
-        return _approve_build(db, cfg, args.commit)
-    finally:
-        db.close()
+    return _approve_commit(cfg, args.commit, cfg.app_repo, "build", " that change the app", app_status,
+                           _approve_build_at_terminal)
 
 
-def _approve_build(db: sqlite3.Connection, cfg: Config, rev: str) -> int:
+def _approve_build_at_terminal(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *,
+                               listed_only: bool) -> dict:
+    """`builds.approve_build`, at the terminal: an approval whose refresh could not be asked for stands, and stderr
+    says so."""
     try:
-        commit = resolve_commit(cfg.app_repo, rev)
-    except GitFailed as err:
-        print(f"cannot read {cfg.app_repo}: {err}", file=sys.stderr)
-        return 1
-    if commit is None:
-        print(f"no commit {rev} in {cfg.app_repo}", file=sys.stderr)
-        return 1
-    try:
-        _show_builds(app_status(db, cfg, upto=commit), commit)
-    except GitFailed as err:  # the approved commit gone from the repository, say: John may approve all the same
-        print(f"cannot list the changes since the approved build: {err}", file=sys.stderr)
-    try:
-        answer = input(f"Approve {commit}? [y/N] ")
-    except EOFError:
-        answer = ""
-    if answer.strip().lower() not in CONFIRMATIONS:
-        print(f"not approved: {commit}", file=sys.stderr)
-        return 1
-    try:
-        approved = approve_build(db, cfg, commit, "terminal", time.time(), listed_only=False)
-    except GatewayError as err:  # approved already, or not a commit the repository holds
-        print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
-        return 1
-    except (GitFailed, OSError) as err:  # nothing is recorded for a file that cannot be written
-        print(f"cannot approve {commit}: {_why(err)}", file=sys.stderr)
-        return 1
+        return approve_build(db, cfg, commit, by, now, listed_only=listed_only)
+    except RefreshUnasked as unasked:
+        print(f"the refresh was not asked for: {_why(unasked.error)}; the script builds {commit} at its next run",
+              file=sys.stderr)
+        return unasked.approved
+
+
+def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, status: Callable[..., dict],
+                    approve_fn: Callable[..., dict]) -> int:
+    """approve-router's and approve-build's dialogue, as the terminal: the commit that `rev` names in `repo`; the
+    review that `status` gives up to it (`_show_review`), or why git could not list it, as when the approved commit is
+    gone from the repository, after which John may approve all the same; `Approve <commit>? [y/N]`; and on a yes the
+    approval, `approve_fn`, with `listed_only` false, since the terminal may approve any commit. `approved <commit>`
+    and 0, or why not on stderr and 1."""
+    with closing(open_store(cfg.store_path)) as db:
+        try:
+            commit = resolve_commit(repo, rev)
+        except GitFailed as err:
+            print(f"cannot read {repo}: {err}", file=sys.stderr)
+            return 1
+        if commit is None:
+            print(f"no commit {rev} in {repo}", file=sys.stderr)
+            return 1
+        try:
+            _show_review(status(db, cfg, upto=commit), commit, noun, scope)
+        except GitFailed as err:
+            print(f"cannot list the changes since the approved {noun}: {err}", file=sys.stderr)
+        try:
+            answer = input(f"Approve {commit}? [y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() not in CONFIRMATIONS:
+            print(f"not approved: {commit}", file=sys.stderr)
+            return 1
+        try:
+            approved = approve_fn(db, cfg, commit, "terminal", time.time(), listed_only=False)
+        except GatewayError as err:  # approved already, or not a commit that may be approved
+            print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
+            return 1
+        except (GitFailed, OSError) as err:  # nothing is recorded: a copy or a file that could not be written
+            print(f"cannot approve {commit}: {_why(err)}", file=sys.stderr)
+            return 1
     print(f"approved {approved['commit']}")
     return 0
 
 
-def _show_builds(status: dict, commit: str) -> None:
-    """What `approve-build` shows before it asks: the approved build, then the commits since it that change the app,
-    up to `commit`, each subject as the sanitizer leaves it."""
-    approved = status["approved"]
+def _show_review(review: dict, commit: str, noun: str, scope: str) -> None:
+    """What approve-router and approve-build show before they ask, from C3.2's review: the approved {noun}; its drift,
+    when the review has one (the router copy's); the commits since it{scope}, up to `commit`, each subject as the
+    sanitizer leaves it; and the files changed, when the review lists files (the router copy's six)."""
+    approved = review["approved"]
     if approved is None:
-        print("No build is approved yet.")
+        print(f"No {noun} is approved yet.")
         return
     print(f"Approved: {approved['commit']}, {approved['approved_at']} by {approved['approved_by']}")
-    print(f"Commits since that change the app, up to {commit}: {len(status['commits'])}")
-    for entry in status["commits"]:
+    drifted = [kind for kind, drifting in review.get("drift", {}).items() if drifting]
+    if drifted:
+        print(f"Drift: {', '.join(drifted)}")
+    print(f"Commits since{scope}, up to {commit}: {len(review['commits'])}")
+    for entry in review["commits"]:
         print(f"  {entry['commit'][:12]} {entry['at']} {entry['subject']}")
+    if "files" in review:
+        changed = [entry["path"] for entry in review["files"] if entry["head_sha256"] != entry["approved_sha256"]]
+        print(f"Files changed: {len(changed)}")
+        for path in changed:
+            print(f"  {path}")
 
 
 def _count(text: str) -> int:

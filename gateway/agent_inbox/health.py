@@ -45,6 +45,7 @@ from zoneinfo import ZoneInfo
 from agent_inbox.audit import approvals
 from agent_inbox.builds import last_refreshes
 from agent_inbox.clock import parse_ts, ts
+from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.limits import PAUSE_CAUSE
@@ -55,7 +56,7 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
-from agent_inbox.routercopy import NO_COPY, GitFailed, resolve_commit
+from agent_inbox.routercopy import NO_COPY
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import Snapshot

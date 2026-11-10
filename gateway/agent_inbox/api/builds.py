@@ -4,19 +4,21 @@ unlocked phone with its `sig` key, the repository's HEAD or a commit the review 
 (`builds.approve_build`); and `POST /v1/refresh`, a device's request for a refresh while it is home
 (`builds.request_refresh`).
 
-The record of an approval keeps the request's signature and names its verdict, `accepted`; a refusal by the handler is
-recorded under the same op, `build-approve`, with the verdict `refused`, its code and the commit when the body gave one
-(`api.app._refusal_recorded`), and `audit.approvals` leaves it out. A refresh request, accepted or refused, is a device
-fact, as the build that a sync reports is, and is recorded nowhere but in its own row (the coordinator's rulings on
-Tasks 27 and 37). Its body is C3.5's `{"profile_expires_at"}`, read for its shape alone: the device reports the same
-expiry at every sync (C9.4), which keeps it on the device's row."""
+Each call that writes is recorded with the request's signature (§12.9; the coordinator's ruling on Task 12): an
+approval under `build-approve` and a request under `refresh`, each with the verdict `accepted` in the transaction of
+what it changes, and a refusal by the handler under the same op, with the verdict `refused`, its code and what the
+request named (`api.app._refusal_recorded`), which `audit.approvals` leaves out. An approval whose refresh could not
+be asked for stands (`builds.RefreshUnasked`): it is answered as approved and logged as `build.request_unwritten`. A
+request's body is C3.5's `{"profile_expires_at"}`, read for its shape alone: the device reports the same expiry at
+every sync (C9.4), which keeps it on the device's row."""
 from aiohttp import web
 
 from agent_inbox import ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, listener_of, request_sig
-from agent_inbox.builds import app_status, approve_build, request_refresh
+from agent_inbox.builds import RefreshUnasked, app_status, approve_build, request_refresh
 from agent_inbox.clock import is_timestamp
 from agent_inbox.context import Context
+from agent_inbox.logrule import log_event
 from agent_inbox.vocab import GatewayError
 
 
@@ -34,18 +36,26 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             if not (isinstance(commit, str) and ids.COMMIT.fullmatch(commit)):
                 raise GatewayError("malformed")
         with _refusal_recorded(ctx, request, "build-approve", commit=commit, by=by):
-            approved = approve_build(ctx.db, ctx.cfg, commit, by, ctx.clock.now(), listed_only=True,
-                                     request_sig=request_sig(request))
+            try:
+                approved = approve_build(ctx.db, ctx.cfg, commit, by, ctx.clock.now(), listed_only=True,
+                                         request_sig=request_sig(request))
+            except RefreshUnasked as unasked:  # approved all the same: the script builds it at its next run
+                log_event("build.request_unwritten", commit=commit, error=type(unasked.error).__name__.lower())
+                approved = unasked.approved
         return json_response(approved)
 
     async def refresh(request: web.Request) -> web.Response:
         """C3.5: a refresh of the signing device's build, 202 `{"request_id", "requested_at"}`. A body that is not an
         object, or whose `profile_expires_at` is neither a timestamp nor null, is `malformed`; then `not_home`,
-        `refresh_too_soon` and `refresh_running`, as `builds.request_refresh` refuses them."""
-        expires = json_body(request).get("profile_expires_at")
-        if expires is not None and not is_timestamp(expires):
-            raise GatewayError("malformed")
-        accepted = request_refresh(ctx.db, ctx.cfg, request[DEVICE], listener_of(request), ctx.clock.now())
+        `refresh_too_soon` and `refresh_running`, as `builds.request_refresh` refuses them. Each is recorded as
+        `refresh`, with the device."""
+        device = request[DEVICE]
+        with _refusal_recorded(ctx, request, "refresh", device_id=device["device_id"]):
+            expires = json_body(request).get("profile_expires_at")
+            if expires is not None and not is_timestamp(expires):
+                raise GatewayError("malformed")
+            accepted = request_refresh(ctx.db, ctx.cfg, device, listener_of(request), ctx.clock.now(),
+                                       request_sig=request_sig(request))
         return json_response(accepted, 202)
 
     # No HEAD beside the GET: the review runs git, and a HEAD would run it for nothing.

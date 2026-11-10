@@ -83,16 +83,19 @@ def test_unapproved_build_is_reported(tmp_path):
 # Beyond the brief's five: the files' rule, the review, the approval's refusals, record and files, the request's
 # bounds, the results' shape, records, notices and moves, the request with no result, the build check, the three
 # calls, the sync's check, the command and the health's last refresh.
-import builtins, dataclasses, logging, re
+import builtins, dataclasses, errno, logging, re, sqlite3
+from contextlib import contextmanager
+from pathlib import Path
 from agent_inbox import builds
 from agent_inbox.api.app import build_app
 from agent_inbox.audit import append_audit, approvals, audit_body
-from agent_inbox.builds import (DIFF_CAP, NO_RESULT, app_status, last_refreshes, write_json_atomic)
+from agent_inbox.builds import NO_RESULT, app_status, last_refreshes, write_json_atomic
+from agent_inbox.gitrepo import DIFF_CAP
 from agent_inbox.cli import main
 from agent_inbox.clock import local_hhmm, ts
 from agent_inbox.health import Health
-from agent_inbox.pairing import roster
-from agent_inbox.store import get_item, head_seq, meta_get
+from agent_inbox.pairing import revoke_device, roster
+from agent_inbox.store import get_item, head_seq, meta_get, txn
 from tests.helpers import client_for, enrol, run, signed
 
 NOW = int(T0)
@@ -234,18 +237,105 @@ def test_an_approval_is_refused_in_order_and_a_refusal_writes_nothing(tmp_path):
     assert (audit_count(ctx), meta_get(ctx.db, "build_approved")) == (0, None)
     assert not ctx.cfg.builds_dir.exists() and not ctx.cfg.refresh_dir.exists()
 
-def test_a_file_that_cannot_be_written_leaves_the_approval_unrecorded(tmp_path, monkeypatch):
+@contextmanager
+def commit_fails(db):
+    """A transaction whose COMMIT fails, as on a full disk: its block runs, then it is rolled back."""
+    with txn(db):
+        yield db
+        raise sqlite3.OperationalError("database or disk is full")
+
+def renamed_then_fails(path, doc):
+    """approved.json renamed into place, then a failure before the transaction commits."""
+    write_json_atomic(path, doc)
+    raise OSError(errno.EIO, "Input/output error")
+
+FAULTS = {"commit": ("txn", commit_fails), "write": ("write_json_atomic", renamed_then_fails)}  # in builds
+
+def request_json_full(path, doc):
+    """write_json_atomic, with refresh/request.json on a full disk."""
+    if path.name == "request.json":
+        raise OSError(errno.ENOSPC, "No space left on device")
+    write_json_atomic(path, doc)
+
+def test_approved_json_is_written_in_the_approvals_transaction_and_request_json_after_its_commit(tmp_path, monkeypatch):
+    # The Task 37 review: the script, which request.json starts and which builds approved.json's commit, is never asked
+    # while the approval can still fail.
     repo, commit = app_repo(tmp_path)
     ctx = make_ctx(tmp_path / "s", app_repo=repo)
-    original = builds.write_json_atomic
-    def failing(path, doc):
-        if path.name == "request.json":
-            raise OSError(28, "No space left on device")
-        original(path, doc)
-    monkeypatch.setattr(builds, "write_json_atomic", failing)
-    with pytest.raises(OSError):
+    seen = []
+    def watching(path, doc):
+        seen.append((path.name, ctx.db.in_transaction))
+        write_json_atomic(path, doc)
+    monkeypatch.setattr(builds, "write_json_atomic", watching)
+    approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
+    assert seen == [("approved.json", True), ("request.json", False)]
+    with txn(ctx.db), pytest.raises(RuntimeError):                  # a caller's open transaction would hold the commit
+        approve_build(ctx.db, ctx.cfg, commit_to(repo, "app/Main.swift", "// 2\n", "app: two"), "terminal", T0 + 1,
+                      listed_only=False)
+    assert len(approvals(ctx.db, "build-approve")) == 1
+
+@pytest.mark.parametrize("fault", sorted(FAULTS))
+def test_an_approval_that_fails_puts_approved_json_back_as_it_was(tmp_path, monkeypatch, fault):
+    # The Task 37 review: approved.json named a commit whose approval failed, which the script would have built.
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two")
+    approved, request = ctx.cfg.builds_dir / "approved.json", ctx.cfg.refresh_dir / "request.json"
+    def kept():
+        return approved.read_bytes(), request.read_bytes(), audit_count(ctx), meta_get(ctx.db, "build_approved")
+    before = kept()
+    monkeypatch.setattr(builds, *FAULTS[fault])
+    with pytest.raises((sqlite3.OperationalError, OSError)):
+        approve_build(ctx.db, ctx.cfg, second, "terminal", T0 + 1, listed_only=False)
+    assert kept() == before and stat.S_IMODE(approved.stat().st_mode) == 0o600
+    assert [b["commit"] for b in approvals(ctx.db, "build-approve")] == [first]
+    assert sorted(p.name for p in ctx.cfg.builds_dir.iterdir()) == ["approved.json"]   # no temporary name left behind
+
+@pytest.mark.parametrize("fault", sorted(FAULTS))
+def test_a_first_approval_that_fails_leaves_no_approved_json(tmp_path, monkeypatch, fault):
+    repo, commit = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    monkeypatch.setattr(builds, *FAULTS[fault])
+    with pytest.raises((sqlite3.OperationalError, OSError)):
         approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
+    assert list(ctx.cfg.builds_dir.iterdir()) == [] and not ctx.cfg.refresh_dir.exists()
     assert (audit_count(ctx), meta_get(ctx.db, "build_approved"), approvals(ctx.db, "build-approve")) == (0, None, [])
+
+def test_an_approved_json_that_cannot_be_read_begins_no_approval(tmp_path):
+    repo, commit = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    (ctx.cfg.builds_dir / "approved.json").mkdir(parents=True)        # nothing it could be put back as
+    with pytest.raises(IsADirectoryError):
+        approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
+    assert (audit_count(ctx), meta_get(ctx.db, "build_approved")) == (0, None) and not ctx.cfg.refresh_dir.exists()
+
+def test_approved_json_that_cannot_be_put_back_is_logged_and_the_failure_raised(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    repo, commit = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    monkeypatch.setattr(builds, "txn", commit_fails)
+    def unlink_fails(path, missing_ok=False):
+        raise PermissionError(errno.EACCES, "Permission denied")
+    monkeypatch.setattr(Path, "unlink", unlink_fails)
+    with pytest.raises(sqlite3.OperationalError):
+        approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
+    assert [(e["event"], e["error"]) for e in logged(caplog) if e["event"].startswith("build.")] == [
+        ("build.approved_unrestored", "permissionerror")]
+    assert json.loads((ctx.cfg.builds_dir / "approved.json").read_text())["commit"] == commit  # what it says
+
+def test_an_approval_whose_request_cannot_be_written_stands_and_says_so(tmp_path, monkeypatch):
+    # The reviewer's probe, request.json failing: the approval, its record and approved.json now agree.
+    repo, commit = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    monkeypatch.setattr(builds, "write_json_atomic", request_json_full)
+    with pytest.raises(builds.RefreshUnasked) as e:
+        approve_build(ctx.db, ctx.cfg, commit, "terminal", T0, listed_only=False)
+    (body,) = approvals(ctx.db, "build-approve")
+    assert e.value.approved == {"commit": commit, "approved_at": ts(T0), "audit_seq": body["seq"]}
+    assert e.value.error.errno == errno.ENOSPC and json.loads(meta_get(ctx.db, "build_approved"))["commit"] == commit
+    assert json.loads((ctx.cfg.builds_dir / "approved.json").read_text())["audit_seq"] == body["seq"]
+    assert not (ctx.cfg.refresh_dir / "request.json").exists()
 
 def test_the_approved_commit_whose_file_was_lost_or_changed_is_approved_again(tmp_path):
     repo, commit = app_repo(tmp_path)
@@ -269,11 +359,14 @@ def test_a_request_is_a_pending_row_and_request_json_within_its_bounds(tmp_path)
     with pytest.raises(GatewayError) as e:
         request_refresh(ctx.db, ctx.cfg, DEVICE, "other", T0)
     assert e.value.code == "not_home"
-    got = request_refresh(ctx.db, ctx.cfg, DEVICE, "lan", T0)
+    got = request_refresh(ctx.db, ctx.cfg, DEVICE, "lan", T0, request_sig=SIG)
     assert got == {"request_id": got["request_id"], "requested_at": ts(T0)}
     row = ctx.db.execute("SELECT * FROM refresh_requests").fetchone()
     assert (row["request_id"], row["device_id"], row["requested_at"], row["state"]) == (
         got["request_id"], "7c1e2b9a40d3", T0, "pending")
+    (body,) = records(ctx, "refresh")                               # in the request's own transaction
+    assert ({k: body[k] for k in ("device_id", "request_id", "verdict", "at")}, {k: body[k] for k in SIG}) == (
+        {"device_id": "7c1e2b9a40d3", "request_id": got["request_id"], "verdict": "accepted", "at": ts(T0)}, SIG)
     assert json.loads((ctx.cfg.refresh_dir / "request.json").read_text())["requested_at"] == ts(T0)
     assert stat.S_IMODE((ctx.cfg.refresh_dir / "request.json").stat().st_mode) == 0o600
     ipad = {"device_id": "aaaaaaaaaaaa", "name": "iPad"}
@@ -286,7 +379,21 @@ def test_a_request_is_a_pending_row_and_request_json_within_its_bounds(tmp_path)
     assert e.value.code == "refresh_too_soon"
     ctx.db.execute("UPDATE refresh_requests SET state = 'done'")
     assert request_refresh(ctx.db, ctx.cfg, DEVICE, "lan", T0 + 6 * HOUR)["requested_at"] == ts(T0 + 6 * HOUR)
-    assert audit_count(ctx) == 0                                    # a device fact (the coordinator's ruling)
+    # One record for each request accepted; a refusal writes none here, since the handler records it.
+    rows = ctx.db.execute("SELECT request_id, device_id FROM refresh_requests ORDER BY requested_at").fetchall()
+    assert [(b["request_id"], b["device_id"], b["verdict"]) for b in records(ctx, "refresh")] == [
+        (row["request_id"], row["device_id"], "accepted") for row in rows] and audit_count(ctx) == 3
+
+def test_a_request_whose_file_cannot_be_written_leaves_no_row_and_no_record(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    def failing(path, doc):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(builds, "write_json_atomic", failing)
+    with pytest.raises(OSError):
+        request_refresh(ctx.db, ctx.cfg, DEVICE, "lan", T0)
+    assert (ctx.db.execute("SELECT COUNT(*) FROM refresh_requests").fetchone()[0], audit_count(ctx)) == (0, 0)
+    monkeypatch.undo()
+    assert request_refresh(ctx.db, ctx.cfg, DEVICE, "lan", T0 + 1)["requested_at"] == ts(T0 + 1)  # not too soon
 
 def test_a_finished_request_blocks_no_other_device(tmp_path):
     # The coordinator's ruling self3140-15: refresh_running is a pending row, and a result sets its row done.
@@ -451,6 +558,77 @@ def test_a_request_that_no_result_names_within_two_hours_raises_the_refresh_noti
     assert dict(ctx.db.execute("SELECT request_id, state FROM refresh_requests WHERE device_id = ?", (d,)).fetchone()) == {
         "request_id": got["request_id"], "state": "done"}
 
+# The refresh notice covers every device whose last refresh failed (the Task 37 review).
+IPAD = "aaaaaaaaaaaa"
+RUN_2, RUN_3, RUN_4 = (f"{n}c1e2b9a-40d3-4e5f-8a9b-0c1d2e3f4a5b" for n in (2, 3, 4))
+
+def test_an_install_on_one_device_leaves_standing_the_notice_of_anothers_failure(tmp_path):
+    # The reviewer's probe: the iPhone fails, then the iPad's own request installs the iPad.
+    ctx = make_ctx(tmp_path)
+    put_result(ctx, "r1.json", result(entry(status="failed", cause="device_unpaired"), status="failed"))
+    take(ctx)
+    (item_id,) = notices(ctx)
+    asked = request_refresh(ctx.db, ctx.cfg, {"device_id": IPAD, "name": "iPad"}, "lan", T0 + 60)
+    put_result(ctx, "r2.json", result(entry(device_id=IPAD, name="iPad"), run_id=RUN_2, request_id=asked["request_id"],
+                                      trigger="device", finished_at="2026-11-09T10:05:00.000Z"))
+    take(ctx, T0 + 600)
+    assert notices(ctx) == {item_id: "Refresh failed on hera: device_unpaired · the iPhone's build expires 2026-11-15"}
+    assert last_refreshes(ctx.db) == {
+        "7c1e2b9a40d3": {"at": "2026-11-08T10:05:00.000Z", "status": "failed", "cause": "device_unpaired"},
+        IPAD: {"at": "2026-11-09T10:05:00.000Z", "status": "ok", "cause": None}}     # C10.1's three keys alone
+    put_result(ctx, "r3.json", result(run_id=RUN_3, finished_at="2026-11-10T10:05:00.000Z"))  # the iPhone installs
+    take(ctx, T0 + 1200)
+    assert notices(ctx) == {} and get_item(ctx.db, item_id)["state"] == "cleared"
+
+def test_the_notice_names_the_first_to_expire_of_the_devices_still_failed(tmp_path):
+    ctx = make_ctx(tmp_path)
+    phone = entry(status="failed", cause="session_expired", expires_at="2026-11-14T10:00:00.000Z")
+    put_result(ctx, "r1.json", result(phone, status="failed"))
+    take(ctx)
+    (item_id,) = notices(ctx)
+    pad = entry(device_id=IPAD, name="iPad", status="failed", cause="tunnel_failed",
+                expires_at="2026-11-20T10:00:00.000Z")
+    put_result(ctx, "r2.json", result(pad, run_id=RUN_2, status="failed", finished_at="2026-11-09T10:05:00.000Z"))
+    take(ctx, T0 + 60)
+    assert notices(ctx) == {item_id: "Refresh failed on hera: session_expired · the iPhone's build expires 2026-11-14"}
+    put_result(ctx, "r3.json", result(run_id=RUN_3, finished_at="2026-11-10T10:05:00.000Z"))  # the iPhone installs
+    take(ctx, T0 + 120)
+    assert notices(ctx) == {item_id: "Refresh failed on hera: tunnel_failed · the iPad's build expires 2026-11-20"}
+    put_result(ctx, "r4.json", result(entry(device_id=IPAD, name="iPad"), run_id=RUN_4,
+                                      finished_at="2026-11-11T10:05:00.000Z"))
+    take(ctx, T0 + 180)
+    assert notices(ctx) == {} and get_item(ctx.db, item_id)["state"] == "cleared"
+
+def test_a_request_with_no_result_stands_until_its_own_device_installs(tmp_path):
+    ctx = make_ctx(tmp_path)
+    d = enrol(ctx)
+    set_build(ctx, d, "a" * 40, "2026-11-12T20:00:00.000Z")
+    request_refresh(ctx.db, ctx.cfg, {"device_id": d, "name": "iPhone"}, "lan", T0)
+    take(ctx, T0 + 2 * HOUR)
+    (item_id,) = notices(ctx)
+    put_result(ctx, "pad.json", result(entry(device_id=IPAD, name="iPad")))     # a nightly run installs the iPad alone
+    take(ctx, T0 + 2 * HOUR + 60)
+    assert notices(ctx) == {item_id: "Refresh failed on hera: no_result · the iPhone's build expires 2026-11-12"}
+    put_result(ctx, "phone.json", result(entry(device_id=d), run_id=RUN_2, finished_at="2026-11-09T10:05:00.000Z"))
+    take(ctx, T0 + 3 * HOUR)
+    assert notices(ctx) == {}
+
+def test_a_revoked_devices_failure_no_longer_holds_the_notice(tmp_path):
+    ctx = make_ctx(tmp_path)
+    phone, pad = enrol(ctx), enrol(ctx, 3, 4)
+    put_result(ctx, "r1.json", result(entry(device_id=pad, name="iPad", status="failed", cause="not_on_wifi"),
+                                      status="failed"))
+    take(ctx)
+    (item_id,) = notices(ctx)
+    revoke_device(ctx.db, pad, "terminal", T0 + 30)
+    put_result(ctx, "r2.json", result(entry(device_id=phone), run_id=RUN_2, finished_at="2026-11-09T10:05:00.000Z"))
+    take(ctx, T0 + 60)
+    assert notices(ctx) == {} and get_item(ctx.db, item_id)["state"] == "cleared"
+    put_result(ctx, "r3.json", result(entry(device_id=pad, name="iPad", status="failed", cause="not_on_wifi"),
+                                      run_id=RUN_3, status="failed", finished_at="2026-11-10T10:05:00.000Z"))
+    take(ctx, T0 + 120)
+    assert notices(ctx) == {}                                       # nor raises it again
+
 
 # The build a device reports (C9.4).
 
@@ -514,7 +692,28 @@ def test_a_device_reviews_and_approves_a_listed_build_and_a_refusal_is_recorded(
     assert all({"keyid", "signature", "signature_input", "content_digest"} <= set(b) for b in bodies[1:])
     assert [b["commit"] for b in approvals(ctx.db, "build-approve")] == [first, second]
 
-def test_a_device_asks_for_a_refresh_at_home_only_and_the_request_is_no_record(tmp_path):
+def test_a_phones_approval_whose_refresh_cannot_be_asked_for_is_answered_as_approved(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    d = enrol(ctx)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two")
+    monkeypatch.setattr(builds, "write_json_atomic", request_json_full)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", "/v1/builds/approve", keyid=d + ".sig", scalar=1, created=NOW,
+                             body=json.dumps({"commit": second}).encode())
+            return r.status, await r.json()
+    status, got = run(go())
+    (record,) = [b for b in approvals(ctx.db, "build-approve") if b["commit"] == second]
+    assert (status, got) == (200, {"commit": second, "approved_at": ts(T0), "audit_seq": record["seq"]})
+    assert [(e["event"], e["commit"], e["error"]) for e in logged(caplog) if e["event"].startswith("build.")] == [
+        ("build.request_unwritten", second, "oserror")]
+
+def test_a_device_asks_for_a_refresh_at_home_only_and_each_request_is_recorded(tmp_path):
+    # The Task 37 review: §12.9 and the coordinator's ruling on Task 12, a record for each write from the app, accepted
+    # or refused, with the request's signature.
     ctx = make_ctx(tmp_path)
     d = enrol(ctx)
     before = audit_count(ctx)
@@ -539,7 +738,13 @@ def test_a_device_asks_for_a_refresh_at_home_only_and_the_request_is_no_record(t
     assert accepted == {"request_id": accepted["request_id"], "requested_at": ts(T0)}
     request = json.loads((ctx.cfg.refresh_dir / "request.json").read_text())
     assert (request["request_id"], request["device_id"], request["device_name"]) == (accepted["request_id"], d, "iPhone")
-    assert audit_count(ctx) == before                               # a device fact, accepted or refused
+    bodies = records(ctx, "refresh")
+    assert [(b["verdict"], b.get("code")) for b in bodies] == [("refused", "malformed")] * 4 + [
+        ("refused", "not_home"), ("accepted", None), ("refused", "refresh_too_soon")]
+    assert all(b["device_id"] == d and {"keyid", "signature", "signature_input", "content_digest"} <= set(b)
+               for b in bodies) and bodies[5]["request_id"] == accepted["request_id"]
+    assert {b["keyid"] for b in bodies} == {d + ".sig"} and audit_count(ctx) == before + 7
+    assert [row[0] for row in ctx.db.execute("SELECT device_id FROM audit WHERE op = 'refresh'")] == [d] * 7
 
 def test_a_sync_checks_the_build_its_device_reports_when_it_changes(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -596,6 +801,22 @@ def test_approve_build_at_the_terminal_shows_the_commits_and_asks(tmp_path, monk
     assert [(b["commit"], b["by"]) for b in approvals(ctx.db, "build-approve")] == [(first, "terminal"), (second, "terminal")]
     assert main([*command, second]) == 1 and "Already approved." in capsys.readouterr().err
     assert main([*command, "nowhere"]) == 1 and f"no commit nowhere in {repo}" in capsys.readouterr().err
+
+def test_approve_build_at_the_terminal_says_what_was_not_done(tmp_path, monkeypatch, capsys):
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    monkeypatch.setattr(builtins, "input", lambda prompt: "y")
+    command = ["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "approve-build"]
+    monkeypatch.setattr(builds, "write_json_atomic", renamed_then_fails)
+    assert main([*command, first]) == 1                             # nothing recorded, nothing left in approved.json
+    assert capsys.readouterr().err == f"cannot approve {first}: Input/output error\n"
+    assert approvals(ctx.db, "build-approve") == [] and list(ctx.cfg.builds_dir.iterdir()) == []
+    monkeypatch.setattr(builds, "write_json_atomic", request_json_full)
+    assert main([*command, first]) == 0                             # approved, though the script was not asked
+    out = capsys.readouterr()
+    assert out.out.endswith(f"approved {first}\n") and out.err == (
+        f"the refresh was not asked for: No space left on device; the script builds {first} at its next run\n")
+    assert [b["commit"] for b in approvals(ctx.db, "build-approve")] == [first]
 
 def test_the_health_reports_each_active_devices_last_refresh(tmp_path):
     ctx = make_ctx(tmp_path)
