@@ -900,3 +900,31 @@ def test_rule_1_settling_the_answer_during_the_call_is_never_turned_back_by_its_
     item = get_item(ctx.db, ITEM)
     settled = {"state": receipt, "code": None, "text": text, "at": ts(T0 + 3)}
     assert (item["state"], item["answer"]["receipt"], answers_row(ctx), got) == (state, settled, settled, settled)
+
+
+# M44 of the whole-branch review (the coordinator's ruling): this process's calls of R1 in flight are kept with their
+# start on the monotonic clock, and rule 1 counts the 90 s of a row still `submitting` under the answer's reply from
+# the call's own start, never from the card's entry into `sending`, which a wait for the session's lock precedes.
+
+def test_rule_1_counts_a_call_in_flights_90_s_from_its_own_start_never_from_the_cards_entry_into_sending(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx)  # `sending` since T0
+    claimed = [router_row(status="submitting", reply=APP)]
+    async def go():
+        release = asyncio.Event()
+        async def runner(argv, *, stdin=None, timeout, env=None):
+            await release.wait()  # R1 at work on the row it claimed
+            return RunResult(0, r1("recorded"), 1, "0" * 64, False)
+        ctx.run = runner
+        ctx.clock.advance(60)  # the call begins a minute after the card went `sending`, the session's lock waited for
+        call = asyncio.create_task(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+        await asyncio.sleep(0.01)
+        ctx.clock.advance(40)
+        await engine_over(ctx, claimed, ctx.clock.now()).tick()
+        assert get_item(ctx.db, ITEM)["state"] == "sending"  # 100 s since `sending`, but 40 s into the call
+        ctx.clock.advance(50)
+        await engine_over(ctx, claimed, ctx.clock.now()).tick()
+        assert get_item(ctx.db, ITEM)["state"] == "uncertain"  # R1's 90 s, counted from the call's start
+        release.set()
+        await call
+    run(go())
+    assert router_module._CALLS == {}  # none in flight once the call has returned

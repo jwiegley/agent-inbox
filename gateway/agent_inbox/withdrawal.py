@@ -28,7 +28,7 @@ import zlib
 from datetime import UTC, datetime, time, timedelta
 
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.executors.router import row_winner, settle_from_row
+from agent_inbox.executors.router import call_age, row_winner, settle_from_row
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -159,9 +159,11 @@ class Withdrawal:
         status. An answer of the app's is read as the router executor reads its row
         (`executors.router.settle_from_row`): `answered` once `recorded`, as the executor itself normally settles it
         first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while the row is, until 120 s after the engine
-        first saw it so, and `uncertain` then; and `uncertain` once `submitting` has lasted 90 s, counted from the
-        item's entry into `sending` (its latest event) while it is sending, else from the first tick that saw the row
-        submitting, never from the row's `created` (P-F3). When the reply names the item's own answer, that answer takes
+        first saw it so, and `uncertain` then; and `uncertain` once `submitting` has lasted 90 s, counted while the
+        item is sending from the start of this process's call of R1 for its own answer, while one is in flight
+        (`executors.router.call_age`, on the monotonic clock; M44 of the whole-branch review), else from the item's
+        entry into `sending` (its latest event), and else from the first tick that saw the row submitting, never from
+        the row's `created` (P-F3). When the reply names the item's own answer, that answer takes
         the receipt of the same reading (C11.2), as it would from the executor, so the strip follows the row (§12.4 A
         step 7). The first sight of a timed status is kept in `timed` for the next tick. A reply that names no one the
         router knows is answered in the pane, as C11 reads an unknown winner, and so is a row with no reply, whose
@@ -193,7 +195,9 @@ class Withdrawal:
                 first = timed[seen] = self._row_first_seen.get(seen, snap.now)
             called_at = first
             if row.status == "submitting" and item["state"] == "sending":
-                entered = written_at(self.ctx.db, item)
+                own = item["answer"] or {}
+                age = call_age(self.ctx, own.get("device_id"), own.get("answer_id"))
+                entered = written_at(self.ctx.db, item) if age is None else snap.now - age
                 called_at = first if entered is None else entered
             settled = settle_from_row(row, snap.now, called_at, launcher_dead=False)  # rule 1 reads no row still open
             if settled is None:  # submitting, within 90 s; or a status outside C8.1's seven, which says nothing

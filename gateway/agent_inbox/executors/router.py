@@ -95,6 +95,11 @@ _NO_SESSION = ""  # the lock that answers to cards whose session cannot be named
 # C8.2's order of the receipts of an answer on its way, each the rank of its step: a receipt goes only forward in it
 # (`_behind`; M20 of the whole-branch review), its last step's three alike.
 _ORDER = {"held": 0, "sending": 0, "awaiting_confirmation": 1, "recorded": 2, "unconfirmed": 2, "uncertain": 2}
+# The calls of R1 that this process has in flight, by the answer's device and id, each with when it began on the
+# context's monotonic clock, from `call_launcher` to its return, however it ends: rule 1 counts the 90 s of a row still
+# `submitting` under the answer's reply from it (`call_age`; M44 of the whole-branch review). None outlives the
+# process, as the conductor route's sends in flight do not.
+_CALLS: dict[tuple[str, str], float] = {}
 
 
 @dataclass(frozen=True)
@@ -237,16 +242,28 @@ async def _call(ctx: Context, item: dict, answer: dict, payload: dict) -> _Reply
     (`writable_copy`, whose refusal is raised), and its two `router-call` records (§12.9): `calling`, in a transaction
     of its own before the call begins (`_calling`), and its outcome's once the call returns. None, the call not made,
     when the `calling` record cannot be written, so that no call of R1 goes unrecorded (the coordinator's ruling on
-    Task 40c)."""
+    Task 40c). While R1 is at work the call is this process's in flight (`_CALLS`, `call_age`)."""
     copy_dir = writable_copy(ctx, ctx.clock.now())
     called_at = ctx.clock.now()
     if not _calling(ctx, item["id"], answer, payload["question_id"], called_at):
         return None
-    result = await call_launcher(ctx.cfg, copy_dir, "router", payload, R1_TIMEOUT_S, run=ctx.run)
+    flight = (answer["device_id"], answer["answer_id"])
+    _CALLS[flight] = ctx.clock.monotonic()
+    try:
+        result = await call_launcher(ctx.cfg, copy_dir, "router", payload, R1_TIMEOUT_S, run=ctx.run)
+    finally:
+        _CALLS.pop(flight, None)
     reply = _reply(result, called_at)
     _record_call(ctx, item["id"], answer, payload["question_id"], reply.status, reply.reason, reply.replayed,
                  ctx.clock.now())
     return reply
+
+
+def call_age(ctx: Context, device_id: str | None, answer_id: str | None) -> float | None:
+    """How long ago this process's call of R1 for `device_id`'s answer `answer_id` began, on the context's monotonic
+    clock, so that a step of the wall clock moves nothing (`_CALLS`); None while it has none in flight."""
+    begun = _CALLS.get((device_id, answer_id))
+    return None if begun is None else ctx.clock.monotonic() - begun
 
 
 def _calling(ctx: Context, item_id: str, answer: dict, question_id: str, now: float) -> bool:
