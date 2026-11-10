@@ -88,6 +88,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from agent_inbox import builds
 from agent_inbox.api.app import build_app
+from agent_inbox.api.reads import sync_body
 from agent_inbox.audit import append_audit, approvals, audit_body
 from agent_inbox.builds import NO_RESULT, app_status, last_refreshes, write_json_atomic
 from agent_inbox.gitrepo import DIFF_CAP
@@ -746,34 +747,98 @@ def test_a_device_asks_for_a_refresh_at_home_only_and_each_request_is_recorded(t
     assert {b["keyid"] for b in bodies} == {d + ".sig"} and audit_count(ctx) == before + 7
     assert [row[0] for row in ctx.db.execute("SELECT device_id FROM audit WHERE op = 'refresh'")] == [d] * 7
 
+async def sync_reporting(c, device_id, commit, scalar=1, expires=None):
+    query = f"after=0&limit=500&audit_after=0&build={commit}"
+    query += "" if expires is None else f"&profile_expires={expires}"
+    r = await signed(c, "GET", "/v1/sync", query=query, keyid=device_id + ".sig", scalar=scalar, created=NOW)
+    assert r.status == 200
+    return await r.json()
+
 def test_a_sync_checks_the_build_its_device_reports_when_it_changes(tmp_path):
     ctx = make_ctx(tmp_path)
-    d = enrol(ctx)
+    d = enrol(ctx, commit="a" * 40)
     append_audit(ctx.db, audit_body("build-approve", T0, commit="a" * 40, by="terminal", verdict="accepted"), T0)
     before = audit_count(ctx)
-    async def sync(c, build):
-        r = await signed(c, "GET", "/v1/sync", query=f"after=0&limit=500&audit_after=0&build={build}",
-                         keyid=d + ".sig", scalar=1, created=NOW)
-        assert r.status == 200
-        return await r.json()
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert (await sync(c, "dev"))["events"][-1]["type"] == "roster"   # paired with dev: no change, no check
+            sync = lambda build: sync_reporting(c, d, build)
+            assert (await sync("a" * 40))["events"][-1]["type"] == "roster"   # paired with the approved build: passes
             assert notices(ctx) == {}
-            body = await sync(c, "b" * 40)
+            body = await sync("b" * 40)
             served = [e for e in body["events"] if e["type"] == "item"]
             assert [e["data"]["id"] for e in served] == ["pipe:build-unapproved:1"]  # served by the sync that raised it
             assert (body["next"], body["more"]) == (body["head"], False)
             head = head_seq(ctx.db)
-            await sync(c, "b" * 40)                                  # the same build again: no second notice
+            await sync("b" * 40)                                     # the same build again: no second notice
             assert head_seq(ctx.db) == head
-            await sync(c, "a" * 40)                                  # approved
+            await sync_reporting(c, d, "b" * 40, expires="2026-11-15T10:00:00.000Z")  # re-signed: a new install
+            assert list(notices(ctx)) == ["pipe:build-unapproved:1", "pipe:build-unapproved:2"]
+            head = head_seq(ctx.db)
+            await sync("a" * 40)                                     # approved
             assert head_seq(ctx.db) == head
     run(go())
-    assert list(notices(ctx)) == ["pipe:build-unapproved:1"]
+    assert list(notices(ctx)) == ["pipe:build-unapproved:1", "pipe:build-unapproved:2"]
     assert audit_count(ctx) == before
     assert ctx.db.execute("SELECT COUNT(*) FROM events WHERE type = 'roster'").fetchone()[0] == 2  # enrol's two
     assert roster(ctx.db)[0]["build"] == {"commit": "a" * 40, "profile_expires_at": None}
+
+@pytest.mark.parametrize("env, commit, raised", [
+    ("prod", "dev", True),       # a development build, which production approves never (C9.4)
+    ("prod", "b" * 40, True),    # a commit that no one approved
+    ("prod", "a" * 40, False),   # the approved commit
+    ("dev", "dev", False)])      # a development build on the development gateway
+def test_a_sync_checks_the_build_its_device_paired_with_at_its_first_sync_once(tmp_path, env, commit, raised):
+    # The Task 37 re-review: pairing keeps the build its body reports on the device's row (C6.5) and checks nothing,
+    # so the device's first sync checks it, though its report changes nothing on the row (§14.4, C9.4).
+    ctx = make_ctx(tmp_path, env)
+    append_audit(ctx.db, audit_body("build-approve", T0, commit="a" * 40, by="terminal", verdict="accepted"), T0)
+    d = enrol(ctx, commit=commit)
+    paired = {"commit": commit, "profile_expires_at": None}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first = await sync_reporting(c, d, commit)
+            head = head_seq(ctx.db)
+            again = await sync_reporting(c, d, commit)
+            return first, head, again
+    first, head, again = run(go())
+    assert roster(ctx.db)[0]["build"] == paired                      # the report changed nothing on the row
+    served = [e["data"]["id"] for e in first["events"] if e["type"] == "item"]
+    assert served == (["pipe:build-unapproved:1"] if raised else [])  # served by the first sync, which raised it
+    assert (first["next"], first["more"]) == (first["head"], False)
+    assert list(notices(ctx)) == served
+    assert again["head"] == head == head_seq(ctx.db)                 # the same build again: checked once
+
+def test_a_refused_sync_checks_nothing_so_the_next_one_checks_its_build(tmp_path):
+    ctx = make_ctx(tmp_path)
+    enrol(ctx)                                                       # paired with dev, which production never approves
+    device = roster(ctx.db)[0]
+    with pytest.raises(GatewayError) as e:
+        sync_body(ctx, device, head_seq(ctx.db) + 1, 500, 0)         # a cursor past the head
+    assert e.value.code == "resync" and notices(ctx) == {}
+    assert [e["data"]["id"] for e in sync_body(ctx, device, 0, 500, 0)["events"] if e["type"] == "item"] == [
+        "pipe:build-unapproved:1"]
+
+def test_a_device_that_reports_no_build_is_not_checked(tmp_path):
+    ctx = make_ctx(tmp_path)
+    append_audit(ctx.db, audit_body("build-approve", T0, commit="a" * 40, by="terminal", verdict="accepted"), T0)
+    enrol(ctx, commit="a" * 40)
+    device = roster(ctx.db)[0]
+    sync_body(ctx, device, 0, 500, 0)                                # the approved build: checked, and passes
+    sync_body(ctx, {**device, "build": None}, 0, 500, 0)             # C6.5's null, which no query reports (C2.4)
+    assert notices(ctx) == {} and roster(ctx.db)[0]["build"] is None
+
+def test_each_device_s_report_is_checked_on_its_own(tmp_path):
+    ctx = make_ctx(tmp_path)
+    append_audit(ctx.db, audit_body("build-approve", T0, commit="a" * 40, by="terminal", verdict="accepted"), T0)
+    phone, pad = enrol(ctx, commit="a" * 40), enrol(ctx, 3, 4, commit="b" * 40)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await sync_reporting(c, phone, "a" * 40)                 # the approved build: passes
+            await sync_reporting(c, pad, "b" * 40, 3)                # the iPad's paired build, unapproved: raised
+            await sync_reporting(c, phone, "b" * 40)                 # the iPhone's own report of it: raised too
+            await sync_reporting(c, pad, "b" * 40, 3)                # the iPad's, again: checked once
+    run(go())
+    assert sorted(notices(ctx)) == ["pipe:build-unapproved:1", "pipe:build-unapproved:2"]
 
 
 # The command, and the health's last refresh (C10.1).

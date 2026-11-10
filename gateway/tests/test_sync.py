@@ -14,7 +14,9 @@ def add(ctx, n, positron=False):
     return put_item(ctx.db, item, float(NOW), ctx.tag_key)
 
 def test_sync_pages_to_head_and_withholds_positron(tmp_path):
-    ctx = make_ctx(tmp_path)
+    # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
+    # raises a notice of its own; on production the first sync would (tests/test_builds.py).
+    ctx = make_ctx(tmp_path, "dev")
     add(ctx, 1); add(ctx, 2); add(ctx, 3, positron=True)
     d = enrol(ctx)                                   # two roster events, seq 4 and 5
     async def go():
@@ -123,7 +125,9 @@ async def frames(resp, n):
     return [await asyncio.wait_for(next_frame(resp), 2) for _ in range(n)]
 
 def test_a_sync_answers_c24s_keys_in_order_with_the_audit_after_the_devices_checkpoint(tmp_path):
-    ctx = make_ctx(tmp_path); d = enrol(ctx)                       # audit records 1 and 2, events 1 and 2
+    # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
+    # raises a notice of its own; on production the first sync would (tests/test_builds.py).
+    ctx = make_ctx(tmp_path, "dev"); d = enrol(ctx)                # audit records 1 and 2, events 1 and 2
     async def go():
         async with client_for(build_app(ctx)) as c:
             body = await (await get(c, d, "/v1/sync", "after=0&limit=500&audit_after=1&build=dev")).json()
@@ -200,7 +204,9 @@ def test_a_sync_keeps_the_build_its_device_reports_and_appends_no_event(tmp_path
 def test_resync_takes_the_compaction_mark_never_the_oldest_event_kept_and_refuses_a_cursor_past_the_head(tmp_path):
     # The coordinator's ruling on Task 5: an open item's latest event is kept below the mark, so a cursor between it
     # and the mark would miss what compaction deleted. A cursor past the head is none this store gave.
-    ctx = make_ctx(tmp_path)
+    # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
+    # raises a notice of its own; on production the first sync would (tests/test_builds.py).
+    ctx = make_ctx(tmp_path, "dev")
     add(ctx, 2)                                                   # seq 1, open: compaction keeps it
     a = add(ctx, 1)                                               # seq 2
     put_item(ctx.db, {**a, "state": "answered", "stream": None}, float(NOW), ctx.tag_key)  # seq 3
@@ -312,7 +318,9 @@ def test_a_stream_is_refused_before_it_starts_from_a_cursor_it_cannot_serve(tmp_
 
 def test_a_stream_replays_from_its_cursor_in_pages_whatever_last_event_id_says(tmp_path, monkeypatch):
     monkeypatch.setattr(reads, "PAGE", 2)
-    ctx = make_ctx(tmp_path); d = enrol(ctx)                     # seq 1 and 2
+    # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
+    # raises a notice of its own; on production the first sync would (tests/test_builds.py).
+    ctx = make_ctx(tmp_path, "dev"); d = enrol(ctx)              # seq 1 and 2
     add(ctx, 1); add(ctx, 2, positron=True); add(ctx, 3)        # seq 3 to 5
     ctx.keepalive_s = 0.1
     async def go():

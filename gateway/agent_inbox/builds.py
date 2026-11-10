@@ -2,7 +2,8 @@
 commits since the approved build, which John reviews (`app_status`, `GET /v1/builds`); his approval of a commit for
 hera's refresh to install (`approve_build`, from his unlocked phone with `POST /v1/builds/approve` or at a terminal with
 `agent-inbox approve-build`); a device's request for a refresh while it is home (`request_refresh`, `POST /v1/refresh`);
-the refresh script's results (`read_results`); and the check of the build that each device reports (`check_build`).
+the refresh script's results (`read_results`); and the check of the build that each device reports (`check_report`,
+`check_build`).
 
 The gateway and the refresh script, which runs on hera under John's LaunchAgent (the tools stream's), talk through
 files in the state directory (C9, CC-41), each written whole to a temporary name and renamed into place, mode 0600
@@ -38,11 +39,14 @@ C11.8), says what they hold: raised while any device's last refresh failed, for 
 cleared, `Running again`, once none has, so that one device's install leaves another's failure standing. A revoked
 device's failure no longer counts.
 
-A device reports its build at every sync (C9.4), and sync passes it here whenever it differs from the one the device's
-row holds: a build that is not `dev` on the development gateway, nor a commit that a `build-approve` record approved
-(`audit.approvals`, which leaves out a refusal's record), raises `pipe:build-unapproved:<n>`, one notice for each such
-report, which stays until John reads it (`Notices.once`), since the build a device runs can change again to another
-that no one approved while the first notice stands read."""
+A device reports its build at every sync (C9.4), and sync passes it here (`check_report`), which checks it unless it
+is the last one checked for the device, kept in `meta.build_checked`: so the build a device paired with, which pairing
+keeps on its row (C6.5) and checks nothing of, is checked at the device's first sync, though that sync's report changes
+nothing on the row, and each install a device reports, a new profile of the same commit included, is checked once, at
+the first sync that reports it (§14.4). A build that is not `dev` on the development gateway, nor a commit that a
+`build-approve` record approved (`audit.approvals`, which leaves out a refusal's record), raises
+`pipe:build-unapproved:<n>`, one notice for each such report, which stays until John reads it (`Notices.once`), since
+the build a device runs can change again to another that no one approved while the first notice stands read."""
 import json
 import os
 import sqlite3
@@ -67,6 +71,7 @@ if TYPE_CHECKING:  # health imports this module for the last refreshes, so its N
 APP_PATHSPECS = ("app",)  # the app's code within its repository (§14.3), whose commits and diff John reviews
 APPROVED_KEY = "build_approved"  # meta: the approved build, `approved.json` but for its `v`
 LAST_REFRESH_KEY = "refresh_last"  # meta: each device's last refresh by its id (`_refreshes`)
+CHECKED_KEY = "build_checked"  # meta: the last build checked for each device, by its id (`check_report`)
 TOO_SOON_S = 6 * 3600  # C3.5: a device's requests at least this far apart
 RUNNING_S = 2 * 3600  # C3.5's `refresh_running`: a request runs this long at most, and has no result after it
 NO_RESULT = "no_result"  # the cause, and the row's state, of a request that no result named within RUNNING_S
@@ -264,6 +269,25 @@ def check_build(db: sqlite3.Connection, notices: Notices, device: dict, commit: 
     notices.once("build-unapproved", now)
     log_event("build.unapproved", device=device["device_id"], commit=commit)
     return False
+
+
+def check_report(db: sqlite3.Connection, notices: Notices, device: dict, now: float) -> None:
+    """At a sync, in the caller's transaction: check the build that `device`, C6.5's Device, reports (`check_build`)
+    unless it is the last one checked for the device, and keep it as that one (`meta.build_checked`). The build a
+    device paired with was never checked, so the device's first sync checks it, whatever its row holds; and a build
+    reported again is not checked again, so that a device that reports the same build at every sync raises one notice
+    for it, not one a sync. A report of no build, C6.5's null, which no sync's query makes (C2.4), checks nothing and
+    keeps nothing. `notices` writes through `db`, the context's store."""
+    build = device["build"]
+    if build is None:
+        return
+    value = meta_get(db, CHECKED_KEY)
+    checked = {} if value is None else json.loads(value)
+    if checked.get(device["device_id"]) == build:
+        return
+    checked[device["device_id"]] = build
+    meta_set(db, CHECKED_KEY, json.dumps(checked, separators=(",", ":")))
+    check_build(db, notices, device, build["commit"], now)
 
 
 def _take(db: sqlite3.Connection, cfg: Config, notices: Notices, doc: dict, now: float) -> None:
