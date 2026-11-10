@@ -237,13 +237,15 @@ struct HistoryView: View {
     // MARK: The search (C3.2)
 
     /// Asks hera for the first page of `text`, once John has stopped typing. The search of `text` stands as `asking` from the
-    /// moment it is typed, and nothing is asked for an empty text, which drops what the last search found.
+    /// moment it is typed, unless the state held is of this very text (`HistorySearch.asking(_:held:)`), which comes back with
+    /// the screen from a chat and stands, with its results where John left them, until the new answer replaces it; and nothing
+    /// is asked for an empty text, which drops what the last search found.
     private func search(_ text: String) async {
         guard !text.isEmpty else {
             asked = nil
             return
         }
-        asked = HistorySearch(query: text)
+        asked = HistorySearch.asking(text, held: asked)
         do {
             try await app.sleep(Self.searchPause)
         } catch {

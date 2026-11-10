@@ -58,6 +58,23 @@ import Testing
         #expect(HistorySearch.phase(of: search, for: "zebr") == .asking)
     }
 
+    /// The screen asks again for the text it came back with from a chat, and its results stay where John left them until the
+    /// new answer comes; the state of any other text gives way to a new one, `asking`.
+    @Test func aStateOfTheSameTextStandsWhileItIsAskedAgainAndAnotherTextsGivesWay() throws {
+        var search = HistorySearch(query: "suite")
+        search.took(page([items[0]], next: "c1"), for: "suite", after: nil)
+        #expect(HistorySearch.asking("suite", held: search) == search)
+        #expect(try #require(results(HistorySearch.asking("suite", held: search))).items.map(\.id) == [items[0].id])
+
+        #expect(HistorySearch.asking("suites", held: search) == HistorySearch(query: "suites"))
+        #expect(HistorySearch.asking("suite", held: nil) == HistorySearch(query: "suite"))
+        var failed = HistorySearch(query: "zeb")
+        failed.missed("Offline", for: "zeb", after: nil)
+        #expect(HistorySearch.asking("zebr", held: failed) == HistorySearch(query: "zebr"))
+        // Back at the text that failed, the failure stands until it is asked again: it is that text's own.
+        #expect(HistorySearch.asking("zeb", held: failed) == failed)
+    }
+
     @Test func aPageOfAnotherQueryChangesNothing() {
         var search = HistorySearch(query: "zeb")
         search.took(page(items), for: "ze", after: nil)

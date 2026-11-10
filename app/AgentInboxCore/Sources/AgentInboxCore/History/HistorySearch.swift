@@ -85,6 +85,14 @@ public struct HistorySearch: Equatable, Sendable {
         typed.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The state to hold once the search of `query`, a text that is not empty, is to be asked: `held` when it is the state of this
+    /// very text, which stands, with what it has, until the new answer replaces it, as when the screen comes back from a chat; any
+    /// other state is another query's, and gives way to a new one, `asking`.
+    public static func asking(_ query: String, held: HistorySearch?) -> HistorySearch {
+        if let held, held.query == query { return held }
+        return HistorySearch(query: query)
+    }
+
     /// How the search of the text in the field, `typed`, stands: `nil` while the text holds nothing to search for; `search`'s
     /// own phase when `search` is of this text; and `asking` otherwise, including when `search` is `nil`, since the state of
     /// another text says nothing of this one.
