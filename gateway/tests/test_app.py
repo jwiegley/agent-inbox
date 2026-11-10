@@ -654,3 +654,82 @@ def test_a_listener_that_cannot_start_leaves_none_running(tmp_path, store):
         with pytest.raises(ConnectionRefusedError):  # the LAN listener, which did start, is closed again
             await asyncio.open_connection("127.0.0.1", port)
     run(go())
+
+
+# M38 of the whole-branch review (the coordinator's ruling): what a request may take before authentication is bounded.
+# Its body is read within PRE_AUTH_READ_S of its head, or the connection is closed with no answer; its head arrives
+# within as long of the connection's opening or of its last response, aiohttp's keep-alive timer being the one bound
+# that a head has; and a source address has at most PRE_AUTH_IN_FLIGHT requests whose bodies are still being read, one
+# more being `rate_limited`.
+
+SLOW_HEAD = "POST /v1/presence HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n"
+
+
+async def until(condition, timeout=5.0):
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+async def closed_after(reader):
+    """How long the server took to close a connection, and what it wrote first: nothing, for one closed unanswered."""
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    got = await asyncio.wait_for(reader.read(), 5)
+    return got, loop.time() - start
+
+
+def test_a_body_that_trickles_past_the_bound_is_closed_with_no_answer(tmp_path, store, monkeypatch):
+    monkeypatch.setattr(api_app, "PRE_AUTH_READ_S", 0.5)
+    ctx = make_ctx(tmp_path, store)
+    app = build_app(ctx)
+    async def go():
+        async with client_for(app) as c:
+            reader, writer = await asyncio.open_connection(c.server.host, c.server.port)
+            writer.write(SLOW_HEAD.encode() + b"{")  # 1 byte of its 40, the rest never sent
+            await writer.drain()
+            got = await closed_after(reader)
+            writer.close()
+            await until(lambda: not app[api_app.IN_FLIGHT])
+            return got
+    got, elapsed = run(go())
+    assert got == b"" and 0.4 < elapsed < 2.5
+
+
+def test_a_head_that_trickles_past_the_bound_is_closed(tmp_path, store, monkeypatch):
+    monkeypatch.setattr(api_app, "PRE_AUTH_READ_S", 0.5)
+    ctx = make_ctx(tmp_path, store)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            reader, writer = await asyncio.open_connection(c.server.host, c.server.port)
+            writer.write(b"POST /v1/presence HTTP/1.1\r\nHost: x\r\n")  # a head with no end
+            await writer.drain()
+            got = await closed_after(reader)
+            writer.close()
+            return got
+    got, elapsed = run(go())
+    assert got == b"" and elapsed < 2.5
+
+
+def test_an_address_with_requests_in_flight_before_authentication_is_refused_one_more(tmp_path, store):
+    ctx = make_ctx(tmp_path, store)
+    app = build_app(ctx)
+    async def go():
+        async with client_for(app) as c:
+            held = []
+            for _ in range(api_app.PRE_AUTH_IN_FLIGHT):
+                reader, writer = await asyncio.open_connection(c.server.host, c.server.port)
+                writer.write(SLOW_HEAD.encode())
+                await writer.drain()
+                held.append(writer)
+            await until(lambda: app[api_app.IN_FLIGHT]["127.0.0.1"] == api_app.PRE_AUTH_IN_FLIGHT)
+            r = await c.post("/v1/breaker/reset", data=b"{}")
+            one_more = (r.status, (await r.json())["error"])
+            for writer in held:
+                writer.close()
+            await until(lambda: not app[api_app.IN_FLIGHT])
+            return one_more, await refused(await c.post("/v1/breaker/reset", data=b"{}"))
+    one_more, after = run(go())
+    assert one_more == (429, {"code": "rate_limited", "reason": "Too many requests: wait 1 s.", "args": {"n": 1},
+                              "retry_after_s": 1})
+    assert after == (401, "signature_missing")

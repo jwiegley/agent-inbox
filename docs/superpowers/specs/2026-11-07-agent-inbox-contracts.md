@@ -568,7 +568,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 - **Signing.** Every request from the app is signed (C4), reads and the stream included. `/v1/ha/*` carry Home Assistant's secret instead (C7.3).
 - **Order of checks.** The gateway applies §12.7's order and stops at the first failure.
-- **Caps** before authentication (§12.7 check 0): headers 8 KiB; bodies 64 KiB from the app, 8 KiB from Home Assistant, 4 KiB for pairing; requests per source address rate-limited.
+- **Caps** before authentication (§12.7 check 0): headers 8 KiB; bodies 64 KiB from the app, 8 KiB from Home Assistant, 4 KiB for pairing; requests per source address rate-limited, and at most 4 of one address with a body still being read, one more getting 429 `rate_limited` with `retry_after_s` 1. A head not whole within 10 s of its connection's opening or of the last response on it, and a body not whole within 10 s of its head, close the connection with no answer, as 10 s idle between requests does.
 - **Holds** (CC-17). Every held write (C3.3, C3.4) carries `hold_ms`, an integer from 0 to 10,000 (the 0-to-5 s setting, doubled while VoiceOver runs), and answers **202** with:
 
   ```json

@@ -6,8 +6,11 @@ Every request passes three middlewares, outermost first, and the first refusal e
   exception is logged by its class name alone and answered 500 `internal`, so nothing of the fault reaches the client
   or the log;
 - caps, before authentication (§12.7 check 0, C3.1): the request line and headers at most 8 KiB, the body at most
-  64 KiB, 4 KiB for a pairing (`too_large`); the requests of each source address (`rate_limited`); and `/v1/ha/*`,
-  slice 2's Home Assistant calls, `not_found` on both listeners for now (CC-1);
+  64 KiB, 4 KiB for a pairing (`too_large`); the requests of each source address, at most PRE_AUTH_IN_FLIGHT of them
+  with a body still being read (`rate_limited`); `/v1/ha/*`, slice 2's Home Assistant calls, `not_found` on both
+  listeners for now (CC-1); and the body read within PRE_AUTH_READ_S, or the connection closed with no answer, as
+  aiohttp closes one whose head has not come whole within as long of its opening or of its last response (M38 of
+  the whole-branch review, ruled by the coordinator);
 - authentication, in C4.3's order (checks 1 and 2): the signature headers' grammar, `created`, the key and the state
   of its device, the key's type for the call (CC-26), the body's digest, the signature, and last the nonce, so that
   only a verified request takes a place in the nonce cache.
@@ -19,6 +22,7 @@ keep these under `web.RequestKey`s, since aiohttp warns of a plain string key. A
 (design §12.9), and records a refusal of its own through `_refusal_recorded`, which every group of calls shares.
 """
 import asyncio
+import collections
 import json
 import math
 import sqlite3
@@ -46,6 +50,11 @@ T = TypeVar("T")
 HEADERS_MAX = 8 * 1024  # the request line and the headers (C3.1)
 BODY_MAX = 64 * 1024  # a body from the app (C3.1)
 PAIR_BODY_MAX = 4 * 1024  # a pairing's body (C3.1)
+# Before authentication, a request's head comes whole within PRE_AUTH_READ_S of its connection's opening or of its last
+# response (aiohttp's keep-alive timer, its one bound on a head, which also closes a connection idle that long), and its
+# body within as long of its head; a source address has at most PRE_AUTH_IN_FLIGHT requests whose bodies are being read.
+PRE_AUTH_READ_S = 10.0
+PRE_AUTH_IN_FLIGHT = 4
 # At a stop, how long the runner waits for a request still at work, and then again for it to end once cancelled
 # (aiohttp's own is a minute), so that a stop fits the LaunchAgent's ExitTimeOut (Task 38's ruling, in 40c).
 SHUTDOWN_TIMEOUT_S = 5.0
@@ -63,6 +72,7 @@ ROUTE_KEYS: dict[tuple[str, str], str] = {
 PENDING_CALL = ("GET", "/v1/sync")
 
 CTX = web.AppKey("ctx", Context)
+IN_FLIGHT: web.AppKey[collections.Counter] = web.AppKey("in_flight")  # by source address, the bodies being read
 BODY = web.RequestKey("body", bytes)  # the body's bytes, read whole by the caps
 KEYID = web.RequestKey("keyid", str)
 DEVICE: web.RequestKey[dict | None] = web.RequestKey("device")
@@ -78,8 +88,10 @@ def build_app(ctx: Context) -> web.Application:
     """The gateway's app over `ctx`: the three middlewares and every group of calls (C3)."""
     # Each group of calls imports this module's helpers, so it comes in here.
     from agent_inbox.api import builds, chats, reads, roster, router, writes
-    app = web.Application(middlewares=[_errors(ctx), _caps(ctx), _authenticate(ctx)])
+    app = web.Application(middlewares=[_errors(ctx), _caps(ctx), _authenticate(ctx)],
+                          handler_args={"keepalive_timeout": PRE_AUTH_READ_S})
     app[CTX] = ctx
+    app[IN_FLIGHT] = collections.Counter()
     app.add_routes(roster.routes(ctx))
     app.add_routes(router.routes(ctx))
     app.add_routes(builds.routes(ctx))
@@ -212,17 +224,33 @@ def _caps(ctx: Context):
     @web.middleware
     async def caps(request: web.Request, handler: Handler) -> web.StreamResponse:
         """The head's size and a stated length first, so that nothing is read of a request too large already; then
-        the address's rate; then `/v1/ha/*`; then the body, read only up to its cap, since one sent in chunks states
-        no length."""
+        the address's requests in flight, whose bodies are being read, and its rate, each `rate_limited`, the first
+        spending no request of the rate; then `/v1/ha/*`; then the body, read only up to its cap, since one sent in
+        chunks states no length, and within PRE_AUTH_READ_S, or the connection is closed with no answer: a body that
+        trickles is an attack or a network gone, and there is nothing to tell either."""
         cap = PAIR_BODY_MAX if ROUTE_KEYS.get(_call_of(request)) == "pair" else BODY_MAX
         if _head_size(request) > HEADERS_MAX or (request.content_length or 0) > cap:
             raise GatewayError("too_large")
-        if not ctx.addresses.take(request.remote or "", ctx.clock.now()):
+        address, in_flight = request.remote or "", request.app[IN_FLIGHT]
+        if in_flight[address] >= PRE_AUTH_IN_FLIGHT:
+            raise GatewayError("rate_limited", retry_after_s=1, n=1)  # a body read ends within PRE_AUTH_READ_S
+        if not ctx.addresses.take(address, ctx.clock.now()):
             wait = math.ceil(60 / ctx.addresses.per_minute)  # at most this long until the address earns a request
             raise GatewayError("rate_limited", retry_after_s=wait, n=wait)
         if request.rel_url.path.startswith("/v1/ha/"):
             raise GatewayError("not_found")
-        request[BODY] = await _read_body(request, cap)
+        in_flight[address] += 1
+        try:
+            async with asyncio.timeout(PRE_AUTH_READ_S):
+                request[BODY] = await _read_body(request, cap)
+        except TimeoutError:
+            if request.transport is not None:
+                request.transport.close()
+            return web.Response(status=408)  # never written: its connection is closed already
+        finally:
+            in_flight[address] -= 1
+            if not in_flight[address]:
+                del in_flight[address]
         return await handler(request)
     return caps
 
