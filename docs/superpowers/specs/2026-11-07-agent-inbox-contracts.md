@@ -437,7 +437,7 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 | `item` | an Item snapshot: `context` `null`, and the text set withheld for Positron items | every change to an item, read changes included |
 | `message` | a ChatMessage (C2.2) | each chat message, and each change to one |
 | `hold` | a Hold (C2.3) | a hold placed, applied, cancelled or dropped |
-| `roster` | a Device (C6.5) | pairing, approval, revocation |
+| `roster` | a Device (C6.5) | pairing, approval, revocation, and a rekey begun, confirmed or dropped, which turn its `rekey_pending` |
 
 - `seq` is an integer from 1 that only increases. Compaction (C2.5) leaves gaps.
 - Dashboard data, health and counts are never in the log. They travel as stream frames (C2.4) and in the sync response.

@@ -258,24 +258,27 @@ def test_each_change_is_one_roster_event_then_one_audit_record(tmp_path):
 def test_the_roster_lists_every_device_in_c65s_shape_in_the_order_they_paired(tmp_path):
     db, cfg = setup(tmp_path)
     first = pair(db, cfg, (1, 2), T0)["device_id"]
+    # amended for M2 and M47 of the whole-branch review (the coordinator's ruling): rekey_pending, last
     assert roster(db) == [{"device_id": first, "name": "iPhone", "platform": "ios", "key_storage": "secure-enclave",
                            "state": "pending", "awaiting": ["terminal"], "paired_at": None, "revoked_at": None,
                            "approved_by": None, "sig_key_sha256": sha(point_of(1)),
                            "roster_key_sha256": sha(point_of(2)),
-                           "build": {"commit": "dev", "profile_expires_at": None}}]
+                           "build": {"commit": "dev", "profile_expires_at": None}, "rekey_pending": False}]
     confirm_pairing(db, first, T0 + 20)
     build = {"commit": "a" * 40, "profile_expires_at": "2026-11-14T22:20:00.000Z"}
     second = pair(db, cfg, (4, 5), T0 + 30, name="iPad", platform="ipados", build=build)["device_id"]
     revoke_device(db, first, "terminal", T0 + 40)
     devices = roster(db)
     assert [d["device_id"] for d in devices] == [first, second]
+    # amended for M2 and M47 of the whole-branch review (the coordinator's ruling): C6.5's rekey_pending, last
     assert list(devices[0]) == ["device_id", "name", "platform", "key_storage", "state", "awaiting", "paired_at",
-                                "revoked_at", "approved_by", "sig_key_sha256", "roster_key_sha256", "build"]
+                                "revoked_at", "approved_by", "sig_key_sha256", "roster_key_sha256", "build",
+                                "rekey_pending"]
     assert {k: devices[0][k] for k in ("state", "awaiting", "paired_at", "revoked_at", "approved_by")} == {
         "state": "revoked", "awaiting": [], "paired_at": "2026-11-07T22:20:20.000Z",
         "revoked_at": "2026-11-07T22:20:40.000Z", "approved_by": "terminal"}
     assert (devices[1]["name"], devices[1]["platform"], devices[1]["build"]) == ("iPad", "ipados", build)
-    assert devices == [device_json(row) for row in db.execute("SELECT * FROM devices ORDER BY rowid")]
+    assert devices == [device_json(db, row) for row in db.execute("SELECT * FROM devices ORDER BY rowid")]
 
 
 def test_a_new_device_awaits_a_device_only_while_one_is_active(tmp_path):
@@ -405,7 +408,11 @@ def test_a_rekey_changes_the_roster_key_alone_and_only_once_the_terminal_confirm
     first, second = enrolled(db, cfg, (1, 2), T0), enrolled(db, cfg, (4, 5), T0)
     before, seen = roster(db), len(events_after(db, 0, 100))
     rekey(db, cfg, first, (1, 6), T0 + 10, name="Another name", build=None)
-    assert roster(db) == before and len(events_after(db, 0, 100)) == seen
+    # Amended for M2 and M47 of the whole-branch review (the coordinator's ruling): the POST changes the device's
+    # rekey_pending alone, which one roster event says; the rest of the device is as it was until the terminal confirms.
+    waiting = {**before[0], "rekey_pending": True}
+    assert roster(db) == [waiting, before[1]] and [e["data"] for e in events_after(db, seen, 100)] == [waiting]
+    seen += 1
     assert [d["device_id"] for d in roster(db)] == [first, second]
     assert lookup_key(db, first + ".roster") == KeyRef(first, "roster", point_of(2), "active", [])
     assert refusal(pair, db, cfg, (7, 6), T0 + 11).code == "key_reused"  # the new key is enrolled from its POST
@@ -629,7 +636,7 @@ def test_a_change_and_its_audit_record_are_written_together_or_not_at_all(store,
     row = store.execute("SELECT * FROM devices WHERE device_id = ?", (device,)).fetchone()
     newest = store.execute("SELECT op, device_id FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
     assert (row["state"], newest["op"], newest["device_id"], verify_chain(store)[0]) == (state, op, device, True)
-    assert events_after(store, 0, 100)[-1]["data"] == device_json(row)
+    assert events_after(store, 0, 100)[-1]["data"] == device_json(store, row)
 
 
 # `agent-inbox pair` and `agent-inbox revoke`.
@@ -923,3 +930,39 @@ def test_pair_end_to_end_through_a_pipe_with_the_device_in_another_process(tmp_p
     assert process.returncode == 0
     assert out.endswith(f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] paired {accepted['device_id']}\n")
     assert lookup_key(db, accepted["device_id"] + ".sig").state == "active"
+
+
+
+# M2 and M47 of the whole-branch review (the coordinator's ruling): the Device is built in one place, with C6.5's
+# rekey_pending, for every roster event, the roster, sync's roster and the approve and revoke responses; and a rekey's
+# POST and its drop 10 minutes later, which change only rekey_pending, are each a roster event, as its confirmation is.
+
+def test_a_rekey_is_a_roster_event_at_its_post_its_confirmation_and_its_drop(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2), T0)
+    def last_event():
+        return events_after(db, 0, 1000)[-1]["data"]
+    rekey(db, cfg, first, (1, 3), T0 + 10)
+    assert (last_event()["rekey_pending"], last_event()["roster_key_sha256"]) == (True, sha(point_of(2)))
+    confirmed = confirm_pairing(db, first, T0 + 20)
+    assert last_event() == confirmed and (confirmed["rekey_pending"], confirmed["roster_key_sha256"]) == (
+        False, sha(point_of(3)))
+    rekey(db, cfg, first, (1, 4), T0 + 30)
+    assert last_event()["rekey_pending"] is True
+    seen = len(events_after(db, 0, 1000))
+    assert expire_pending(db, T0 + 30 + PENDING_TTL_S + 1) == 1
+    (dropped,) = [event["data"] for event in events_after(db, seen, 1000)]
+    assert dropped == {**confirmed, "rekey_pending": False} and roster(db) == [dropped]
+
+
+def test_the_approve_and_revoke_responses_carry_rekey_pending(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2), T0)
+    second = pair(db, cfg, (4, 5), T0)["device_id"]
+    confirm_pairing(db, second, T0)
+    approved = approve_device(db, second, first, T0 + 1)
+    assert approved["rekey_pending"] is False and approved == roster(db)[1]
+    rekey(db, cfg, second, (4, 6), T0 + 2)
+    revoked = revoke_device(db, second, f"device:{first}", T0 + 3)
+    assert (revoked["state"], revoked["rekey_pending"]) == ("revoked", True)
+    assert revoke_device(db, second, "terminal", T0 + 4) == revoked  # revoked already: returned as it is

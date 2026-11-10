@@ -236,7 +236,9 @@ def test_the_roster_says_while_a_rekey_waits_for_the_terminal(tmp_path):
     device = roster(ctx.db)[0]
     (entry,) = sync_body(ctx, device, 0, 500, 0)["roster"]
     assert (entry["rekey_pending"], entry["roster_key_sha256"]) == (True, sha256_hex(point_of(2)))
-    assert list(entry) == [*roster(ctx.db)[0], "rekey_pending"]
+    # amended for M2 and M47 of the whole-branch review (the coordinator's ruling): the roster's Device carries
+    # rekey_pending itself, so sync's roster is the roster
+    assert list(entry) == list(roster(ctx.db)[0]) and entry == roster(ctx.db)[0]
     confirm_pairing(ctx.db, d, NOW)
     (entry,) = sync_body(ctx, device, 0, 500, 0)["roster"]
     assert (entry["rekey_pending"], entry["roster_key_sha256"]) == (False, sha256_hex(point_of(6)))

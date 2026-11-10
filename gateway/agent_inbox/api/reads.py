@@ -53,7 +53,7 @@ from agent_inbox.lifecycle import counts
 from agent_inbox.limits import ReadPacer
 from agent_inbox.logrule import log_event
 from agent_inbox.model import snapshot, withhold, withhold_message
-from agent_inbox.pairing import build_report, lookup_key, rekey_pending, roster
+from agent_inbox.pairing import build_report, lookup_key, roster
 from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.sources import capture_pane
@@ -365,9 +365,10 @@ def _withheld_now(db: sqlite3.Connection, events: list[dict]) -> tuple[set[str],
 
 
 def _roster(db: sqlite3.Connection) -> list[dict]:
-    """Every device as C6.5 shows it, `rekey_pending` included (the coordinator's ruling on Task 10d): so that a device
-    can alarm on one it did not see approved (§13.3), and the app's rekey ends when its own entry's turns false."""
-    return [{**device, "rekey_pending": rekey_pending(db, device["device_id"])} for device in roster(db)]
+    """Every device as C6.5 shows it, `rekey_pending` included (the coordinator's ruling on Task 10d), as every roster
+    event carries it too (`pairing.device_json`): so that a device can alarm on one it did not see approved (§13.3),
+    and the app's rekey ends when its own entry's turns false."""
+    return roster(db)
 
 
 def _keep_build(db: sqlite3.Connection, device: dict) -> None:

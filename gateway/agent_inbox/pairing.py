@@ -13,10 +13,13 @@ revoked device stays in the roster (`revoke_device`). No key is ever enrolled tw
 
 Each change to a device is one `roster` event (C2.1) and one audit record (`pair-begin`, `pair-confirm`,
 `device-approve` or `device-revoke`), both written in the transaction that makes the change, so a change is never
-committed without its record (§12.9). The record of a roster call's change, any but the terminal's `pair-confirm`,
-names its verdict, `accepted`, as the record of a refusal of the call names `refused` under the same op
-(`api.roster`); and the record of a change that a device's request made keeps the request's signature. Nothing here
-logs, and a pairing code is kept only as its SHA-256 (design §12.9).
+committed without its record (§12.9). A rekey's POST and its drop 10 minutes later change the device's C6.5
+`rekey_pending` alone, and each is a `roster` event too, written in the transaction that makes it, so that the app's
+rekey flow sees it turn (M2 and M47 of the whole-branch review, ruled by the coordinator): the Device is built in one
+place, `device_json`, for the events, the roster, sync and the approve and revoke responses alike. The record of a
+roster call's change, any but the terminal's `pair-confirm`, names its verdict, `accepted`, as the record of a refusal
+of the call names `refused` under the same op (`api.roster`); and the record of a change that a device's request made
+keeps the request's signature. Nothing here logs, and a pairing code is kept only as its SHA-256 (design §12.9).
 """
 import hashlib
 import json
@@ -119,7 +122,8 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
     active device exists. Its name is kept as `sanitize` leaves it. A rekey changes no device: the device stays
     `active` and goes on signing with its sig key, and the new roster key waits in the code's row, in place of any
     earlier rekey of the device still waiting, until the terminal confirms it (`confirm_pairing`) or 10 minutes
-    after this POST (`expire_pending`); the coordinator's ruling on Task 10. Its 202 body says what awaits the
+    after this POST (`expire_pending`); the coordinator's ruling on Task 10. Its `roster` event carries the device
+    with `rekey_pending` true. Its 202 body says what awaits the
     terminal: the rekey, `pending` and awaiting `["terminal"]`. The code is marked used, with the device's id and
     the comparison code."""
     name, platform, key_storage, build = _pairing_fields(body)
@@ -155,8 +159,7 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
                        [(sha256_hex(key), device_id) for key in new_keys])
         db.execute("UPDATE pair_codes SET used_at = ?, device_id = ?, comparison_code = ?, roster_key = ? "
                    "WHERE code_sha256 = ?", (now, device_id, shown, None if rekey is None else roster_key, code_sha256))
-        if rekey is None:  # a rekey changes no device, so the roster has nothing new to say until the terminal confirms
-            _announce(db, device_id, now)
+        _announce(db, device_id, now)  # for a rekey, its device's rekey_pending, now true
         append_audit(db, audit_body("pair-begin", now, request_sig=request_sig, device_id=device_id, keyid=keyid,
                                     rekey=rekey, platform=platform, key_storage=key_storage,
                                     sig_key_sha256=sha256_hex(sig), roster_key_sha256=sha256_hex(roster_key),
@@ -237,7 +240,7 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
         if row is None:
             raise GatewayError("not_found")
         if row["state"] == "revoked":
-            return device_json(row)
+            return device_json(db, row)
         db.execute("UPDATE devices SET state = 'revoked', awaiting = '[]', revoked_at = ? WHERE device_id = ?",
                    (now, device_id))
         device = _announce(db, device_id, now)
@@ -251,13 +254,17 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
 def expire_pending(db: sqlite3.Connection, now: float) -> int:
     """Drop what the terminal has not confirmed within 10 minutes of its POST (C6.3), and return how many went:
     every pending device, and every pending rekey, whose device stays as it was, active with its old roster key (the
-    coordinator's ruling on Task 10). The keys they posted stay enrolled, so they never return (CC-31)."""
+    coordinator's ruling on Task 10), and is announced, its `rekey_pending` false again. The keys they posted stay
+    enrolled, so they never return (CC-31)."""
     with txn(db):
         devices = db.execute("DELETE FROM devices WHERE state = 'pending' AND created_at < ?",
                              (now - PENDING_TTL_S,)).rowcount
-        rekeys = db.execute("DELETE FROM pair_codes WHERE roster_key IS NOT NULL AND used_at < ?",
-                            (now - PENDING_TTL_S,)).rowcount
-    return devices + rekeys
+        dropped = [row["rekey"] for row in db.execute("DELETE FROM pair_codes WHERE roster_key IS NOT NULL "
+                                                      "AND used_at < ? RETURNING rekey", (now - PENDING_TTL_S,))]
+        for device_id in dropped:
+            if _device_row(db, device_id) is not None:
+                _announce(db, device_id, now)
+    return devices + len(dropped)
 
 
 def rekey_pending(db: sqlite3.Connection, device_id: str) -> bool:
@@ -281,20 +288,23 @@ def lookup_key(db: sqlite3.Connection, keyid: str) -> KeyRef | None:
                   awaiting=json.loads(row["awaiting"]))
 
 
-def device_json(row: sqlite3.Row) -> dict:
-    """A row of `devices` as C6.5's Device, every key in C6.5's order."""
+def device_json(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
+    """A row of `devices` as C6.5's Device, every key in C6.5's order, `rekey_pending` last: whether a rekey of the
+    device waits for the terminal (`rekey_pending`). The one form of the Device, which every roster event, the roster
+    and the approve and revoke responses carry."""
     return {"device_id": row["device_id"], "name": row["name"], "platform": row["platform"],
             "key_storage": row["key_storage"], "state": row["state"], "awaiting": json.loads(row["awaiting"]),
             "paired_at": None if row["paired_at"] is None else ts(row["paired_at"]),
             "revoked_at": None if row["revoked_at"] is None else ts(row["revoked_at"]),
             "approved_by": row["approved_by"], "sig_key_sha256": sha256_hex(row["sig_key"]),
             "roster_key_sha256": sha256_hex(row["roster_key"]),
-            "build": None if row["build"] is None else json.loads(row["build"])}
+            "build": None if row["build"] is None else json.loads(row["build"]),
+            "rekey_pending": rekey_pending(db, row["device_id"])}
 
 
 def roster(db: sqlite3.Connection) -> list[dict]:
     """Every device, revoked ones included, as C6.5's Devices, in the order of their first requests to pair."""
-    return [device_json(row) for row in db.execute("SELECT * FROM devices ORDER BY rowid")]
+    return [device_json(db, row) for row in db.execute("SELECT * FROM devices ORDER BY rowid").fetchall()]
 
 
 def code_used_by(db: sqlite3.Connection, code: str) -> tuple[str, str] | None:
@@ -399,6 +409,6 @@ def _activate(db: sqlite3.Connection, device_id: str, approved_by: str, now: flo
 
 def _announce(db: sqlite3.Connection, device_id: str, now: float) -> dict:
     """Append the `roster` event that carries the device as it now is (C2.1), and return the device."""
-    device = device_json(_device_row(db, device_id))
+    device = device_json(db, _device_row(db, device_id))
     append_event(db, "roster", device_id, device, now)
     return device
