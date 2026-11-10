@@ -608,6 +608,17 @@ public enum Lines {
         "Undo \(decision)"
     }
 
+    // The history's search shows a line at each of two ends that hera's own words do not cover.
+
+    /// What the search shows when hera has no hit for what John typed, in place of the system's `No Results for “…”`: the answer
+    /// to "did I miss one" that is no (§5.4; review 1 of Task 35, a line appendix A does not list yet).
+    public static let searchFoundNothing = "Nothing found."
+
+    /// What the search shows when it could not be done and hera gave no line of its own: its answer could not be read, the
+    /// pairing has ended, or a key could not be used. A refusal shows hera's reason as it stands (C0.6), and no listener
+    /// answering shows `offline(lastSynced:)` (review 1 of Task 35, a line appendix A does not list yet).
+    public static let searchFailed = "Search failed."
+
     // MARK: The history's footer (§5.4, C10.1)
 
     /// The day's reconciliation of Discord pages against the app's items, from the three numbers of C10.1's
