@@ -5,7 +5,8 @@ import SwiftUI
 ///
 /// Under the strip (§6.5, §6.6) run the chat's entries as its model lists them (`ChatModel.entries`): oldest first, by the
 /// time each was made, then by `seq`; then the agent's live line while it works. Pinned at the bottom are the open questions
-/// of the chat's session, or of its steward, each on the item screen's pinned panel, answered with path `screen`; then the
+/// of the chat's session, or of its steward, each on the item screen's pinned panel, answered with path `screen`, and kept
+/// at the version John read when it changes, under `Changed · Show new version`, until he takes the new one (§6.8); then the
 /// chips, the composer, the line about the last send, and Done for now, or Next straight after a send. A chat that takes no
 /// text from the device, such as a page's, has the item screen's needs-the-pane bar in their place, Pane and Not a question
 /// (`AnswerBarView`), then Mark read, or Done for now for a `chat:` id. A confirmation hera asks for shows as a dialog, `Send
@@ -39,7 +40,8 @@ struct ChatView: View {
     @State private var openings = 0
     /// Whether the app is in front, as the scene last said.
     @State private var inFront = true
-    /// The pinned Positron questions' whole copies, in memory only (C1.6).
+    /// The pinned Positron questions' whole copies, in memory only (C1.6), and the version of each pinned question the screen
+    /// shows (§6.8).
     @State private var copies = ItemCopies()
     /// The confirmation hera asked for, as the dialog shows it.
     @State private var asked: ChatPrompt?
@@ -54,6 +56,7 @@ struct ChatView: View {
     var body: some View {
         let pinned = pinnedItems
         let positron = pinned.filter(\.positron)
+        let shown = pinned.map { copies.shown($0.id, stored: $0) ?? $0 }
         return ScrollViewReader { proxy in
             ScrollView {
                 if let model {
@@ -70,7 +73,7 @@ struct ChatView: View {
         }
         .safeAreaBar(edge: .bottom) {
             if let model {
-                bottom(model, pinned: pinned)
+                bottom(model, pinned: shown)
             }
         }
         .navigationTitle(Text(verbatim: title))
@@ -95,6 +98,10 @@ struct ChatView: View {
         .sensoryFeedback(.impact(weight: .light), trigger: answers)
         .task { await open() }
         .task(id: WholeLoad(positron, inFront: inFront, live: isLive)) { await loadWhole(positron) }
+        // Each pinned question as drawn is the version shown, unless its display digest differs from the one John read.
+        .onChange(of: shown, initial: true) { _, items in
+            for item in items { copies.show(item) }
+        }
         .onChange(of: model?.prompt) { _, prompt in asked = prompt }
         .onChange(of: scenePhase) { _, phase in phaseChanged(phase) }
         .onDisappear { app.chatClosed(chatId) }
@@ -134,16 +141,17 @@ struct ChatView: View {
         }
     }
 
-    /// An open question pinned above the composer (§7.1, §7.8): the item screen's pinned panel for it, as `ItemScreen.make`
-    /// lays it out with the device's marks (`InboxApp.local`), a Positron question with its text once fetched. Its Next goes
-    /// on, as the chat's own does.
-    private func pinnedPanel(_ stored: Item) -> some View {
-        let item = copies.shown(stored.id, stored: stored) ?? stored
-        let size: TypeSize = typeSize >= .accessibility3 ? .accessibility3OrLarger : .standard
-        let screen = ItemScreen.make(
-            item: item, displayedDigest: nil, now: app.now(), timeZone: app.timeZone, size: size, local: app.local)
+    /// An open question pinned above the composer (§7.1, §7.8), `item` as the screen shows it, a Positron question with its
+    /// text once fetched: the item screen's pinned panel for it, exactly as the item screen lays it out (`ShownScreen`), with
+    /// the device's marks (`InboxApp.local`). A question that changes while John reads the chat keeps the version he read,
+    /// its text still, under `Changed · Show new version`, until he takes the new one (§6.8). Its Next goes on, as the chat's
+    /// own does.
+    private func pinnedPanel(_ item: Item) -> some View {
+        let shown = ShownScreen.make(
+            item: item, version: copies.version(of: item.id), now: app.now(), timeZone: app.timeZone,
+            size: TypeSize(typeSize), local: app.local)
         return PinnedPanelView(
-            screen: screen, bar: Self.pinned(screen.bar), hasDeadline: item.deadline != nil, notice: nil,
+            screen: shown.content, bar: Self.pinned(shown.bar), hasDeadline: shown.item.deadline != nil, notice: nil,
             actions: pinnedActions(item), swiped: { _ in })
     }
 
@@ -375,7 +383,8 @@ struct ChatView: View {
             more: { write(.more, on: item) },
             pane: openPane,
             notAQuestion: { write(.noise, on: item) },
-            next: { goOn() })
+            next: { goOn() },
+            showNewVersion: { copies.takeNewVersion(item) })
     }
 
     /// What Pane does on the chat's bars, the needs-the-pane bar and the pinned questions': nothing until the pane's screen

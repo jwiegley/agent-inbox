@@ -32,7 +32,7 @@ struct ItemScreenView: View {
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
-            let shown = shownScreens()
+            let shown = shownScreen()
             ScrollView {
                 ItemText(screen: shown.content)
             }
@@ -60,17 +60,11 @@ struct ItemScreenView: View {
         .onChange(of: active) { open() }
     }
 
-    /// The version shown and its screen, and the bar of the item as it now stands: one and the same unless the screen shows a
-    /// version the item has changed from, whose text stays still while the bar says so (§6.8).
-    private func shownScreens() -> (item: Item, content: ItemScreen, bar: AnswerBar) {
-        let size: TypeSize = typeSize >= .accessibility3 ? .accessibility3OrLarger : .standard
-        func make(_ item: Item, displayed: String?) -> ItemScreen {
-            ItemScreen.make(
-                item: item, displayedDigest: displayed, now: app.now(), timeZone: app.timeZone, size: size, local: app.local)
-        }
-        let screen = make(item, displayed: version?.displayDigest)
-        guard let version, version.displayDigest != item.displayDigest else { return (item, screen, screen.bar) }
-        return (version, make(version, displayed: nil), screen.bar)
+    /// The version shown, what shows of it, and the bar of the item as it now stands (`ShownScreen`): one and the same unless
+    /// the screen shows a version the item has changed from, whose text stays still while the bar says so (§6.8).
+    private func shownScreen() -> ShownScreen {
+        ShownScreen.make(
+            item: item, version: version, now: app.now(), timeZone: app.timeZone, size: TypeSize(typeSize), local: app.local)
     }
 
     private var actionsWithContext: AnswerBarActions {
@@ -170,6 +164,14 @@ private struct OptionsBlock: View {
                 }
             }
         }
+    }
+}
+
+extension TypeSize {
+    /// The size an item's screen, or a question pinned in a chat, lays out for at Dynamic Type's `size`: from AX3 up,
+    /// `accessibility3OrLarger` (§6.2).
+    init(_ size: DynamicTypeSize) {
+        self = size >= .accessibility3 ? .accessibility3OrLarger : .standard
     }
 }
 
