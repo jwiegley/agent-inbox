@@ -8,12 +8,15 @@ import UIKit
 /// values; in dark mode they are the system's, which Increase Contrast raises further.
 ///
 /// The one accent, which marks the recommended option, the selection and links, is the asset catalog's `AccentColor`, the
-/// app's global accent, which the system's controls and `Color.accentColor` take. In light mode it is (26, 94, 207), the
-/// system's increased-contrast tint (30, 110, 244) at 85 % of each component, the same hue: its words keep 4.9:1 on the
-/// darkest ground they stand on, a bordered button's fill in a list (233, 233, 235), and 5.9:1 under a filled button's
-/// white words, where the system's tint keeps 3.4:1 to 3.6:1 even on white and the panel's glass, and its increased-contrast
-/// tint 4.4:1 on the glass and 3.8:1 on that fill. In dark mode it is the system's blue, which misses 4.5:1 under white words
-/// and on a bordered button's fill in a list, until John says which way it gives (README, "The dark-mode accent").
+/// app's global accent, which the system's controls and `Color.accentColor` take. In light mode it is (24, 88, 195), the
+/// system's increased-contrast tint (30, 110, 244) at 80 % of each component, the same hue: its words keep 4.9:1 on the
+/// darkest ground they stand on, a bordered button's fill on the pinned panel or a chat's panel under Reduce Transparency,
+/// (222, 222, 228), 5.4:1 on one in a list, (233, 233, 235), and 6.5:1 under a filled button's white words; Increase
+/// Contrast darkens it, to 7.2:1 or more. The system's tint keeps 3.4:1 to 3.6:1 even on white and the panel's glass, its
+/// increased-contrast tint 4.4:1 on the glass and 3.8:1 on the fill in a list, and that tint at 85 %, (26, 94, 207), 4.4:1
+/// on the fill under Reduce Transparency. In dark mode the accent is the system's blue, which misses 4.5:1 under white words
+/// and on a bordered button's fill in a list, and under Reduce Transparency on a panel, until John says which way it gives
+/// (README, "The dark-mode accent").
 enum Theme {
     /// Kind labels, such as `POLL`, `YES/NO`, `CHAT` and `NOTICE`, in SF Mono so that they read as a column of tags.
     static let kind = Font.caption.monospaced().weight(.semibold)

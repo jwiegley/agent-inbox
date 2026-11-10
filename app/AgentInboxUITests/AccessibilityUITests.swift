@@ -100,9 +100,11 @@ final class AccessibilityUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
     }
 
-    /// In light mode the accent's words keep 4.5:1 with what they stand on (§15), on each ground its controls stand on: the
-    /// white words of a filled button and of the recommended option's swipe on the accent, and the accent on a bordered
-    /// button's fill, on the pinned panel's and the strip's glass and on the bar above the list. Dark mode's accent waits for
+    /// In light mode the accent's words keep 4.5:1 with what they stand on (§15), on each ground its controls stand on in the
+    /// Simulator's settings as they stand: the white words of a filled button and of the recommended option's swipe on the
+    /// accent, and the accent on a bordered button's fill, on the pinned panel's and the strip's glass and on the bar above the
+    /// list. With Reduce Transparency on, the panels and the strip stand on a solid ground instead, and on a bordered button's
+    /// fill there the accent reads lowest (README, "Increase Contrast and Reduce Transparency"). Dark mode's accent waits for
     /// John's word (README, "The dark-mode accent").
     func testTheAccentKeepsItsContrastInLightMode() {
         keepTheAppearance()
