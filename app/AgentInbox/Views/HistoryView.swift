@@ -46,8 +46,15 @@ struct HistoryView: View {
 
     /// How long after the last character of a search it goes to hera.
     private static let searchPause: Duration = .milliseconds(400)
-    /// The most items one page of a search holds (C3.2).
-    private static let pageSize = 200
+    /// The most items one page of a search holds (C3.2). A Debug build launched with `-AIHistoryPageSize <n>` asks for `n`, so that
+    /// a UI test reaches the later pages of a small fixture.
+    private static var pageSize: Int {
+        #if DEBUG
+        let asked = UserDefaults.standard.integer(forKey: "AIHistoryPageSize")
+        if (1...200).contains(asked) { return asked }
+        #endif
+        return 200
+    }
 
     var body: some View {
         TimelineView(.everyMinute) { _ in

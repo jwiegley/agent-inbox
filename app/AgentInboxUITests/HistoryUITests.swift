@@ -185,6 +185,27 @@ final class HistoryUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Nothing found."].exists)
     }
 
+    /// The pages of a search follow one another: asked one item at a time, the four hits of `e` come in four pages, each asked
+    /// for as the spinner after the rows comes on screen, which the page before it leaves on screen, and the last leaves none.
+    func testTheLaterPagesOfASearchLoadAsTheSpinnerAfterTheRowsComesOnScreen() {
+        app.terminate()
+        app.launchArguments = [
+            "-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIHistoryPageSize", "1",
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["search"].waitForExistence(timeout: 10))
+        app.buttons["search"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("e")
+        // The keyboard covers the foot of an iPhone's list, which a spinner there does not ask from.
+        if app.keyboards.buttons["Search"].exists { app.keyboards.buttons["Search"].tap() }
+        for reason in ["Answered 2 · 9 s", "Answered A · D-3", "Marked read", "Noise"] {
+            XCTAssertTrue(app.staticTexts[reason].waitForExistence(timeout: 10), reason)
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["search-more"].waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Nothing found."].exists)
+    }
+
     /// A search whose hits Recently Answered leaves out has found something, so it does not say `Nothing found.`: hera has the
     /// notice John marked read, which the filter hides, and which comes back with the filter off.
     func testHitsThatRecentlyAnsweredLeavesOutAreNotNothingFound() {
