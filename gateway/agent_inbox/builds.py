@@ -119,19 +119,23 @@ def app_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = None) 
     approved, null before the first approval; the app repository's HEAD, `head`; the commits since the approved one
     that change the app's code under `app/`, newest first, each with its subject and C0.3's form of git's committer
     time, `commits`; and the diff of the app's code from the approved commit, capped at `gitrepo.DIFF_CAP` bytes,
-    `diff`, and whether it was cut, `diff_truncated`. The subjects and the diff are the sanitizer's output, since a
-    build session writes them (C0.4). Before the first approval nothing can be compared: the list is empty and the diff
-    null. With `upto`, a commit's full id, the list and the diff run to that commit instead of HEAD, as `agent-inbox
-    approve-build` shows them. A repository that git cannot read is GitFailed."""
+    `diff`, whether it was cut, `diff_truncated`, and whether the sanitizer altered it, `diff_altered`
+    (`gitrepo.diff`). The subjects and the diff are the sanitizer's output, since a build session writes them (C0.4),
+    each code point it removes from the diff shown in its place as ⟨U+XXXX⟩. Before the first approval nothing can be
+    compared: the list is empty and the diff null. With `upto`, a commit's full id, the list and the diff run to that
+    commit instead of HEAD, as `agent-inbox approve-build` shows them. A repository that git cannot read is
+    GitFailed."""
     if upto is not None and not ids.COMMIT.fullmatch(upto):
         raise ValueError(f"upto is a commit's full id, not {upto!r}")
     approved, tip = _approved(db), head(cfg.app_repo)
     if approved is None:
-        return {"approved": None, "head": tip, "commits": [], "diff": None, "diff_truncated": False}
+        return {"approved": None, "head": tip, "commits": [], "diff": None, "diff_truncated": False,
+                "diff_altered": False}
     since, target = approved["commit"], tip if upto is None else upto
-    text, cut = diff(cfg.app_repo, since, target, APP_PATHSPECS)
+    reviewed = diff(cfg.app_repo, since, target, APP_PATHSPECS)
     return {"approved": {key: approved[key] for key in ("commit", "approved_at", "approved_by")}, "head": tip,
-            "commits": commits(cfg.app_repo, since, target, APP_PATHSPECS), "diff": text, "diff_truncated": cut}
+            "commits": commits(cfg.app_repo, since, target, APP_PATHSPECS), "diff": reviewed.text,
+            "diff_truncated": reviewed.truncated, "diff_altered": reviewed.altered}
 
 
 def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *, listed_only: bool,
@@ -150,7 +154,9 @@ def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now
 
     Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, a
     commit that is neither the repository's HEAD nor one of the commits since the approved one that `app_status`
-    lists, `unknown_commit`, and so is any commit before the first approval (`gitrepo.check_approval`); the approved
+    lists, `unknown_commit`, and so is any commit before the first approval, a listed commit that is not HEAD,
+    `review_stale`, and HEAD while the diff from the approved one is one the sanitizer altered, `review_altered`
+    (`gitrepo.check_approval`); the approved
     commit while `approved.json` still says so, `already_approved` (a file that was lost or changed is written
     again); then a commit that the repository does not hold, `unknown_commit`."""
     if db.in_transaction:

@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import shlex
 import sqlite3
 import stat
 import subprocess
@@ -14,7 +15,7 @@ from functools import partial
 from pathlib import Path
 
 from agent_inbox.audit import append_audit, audit_body, verify_chain
-from agent_inbox.builds import RefreshUnasked, app_status, approve_build
+from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, load_config, record_factor_helper_sha256
 from agent_inbox.devfleet import fleet
@@ -26,7 +27,7 @@ from agent_inbox.limits import make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import approve, router_status
+from agent_inbox.routercopy import PATHSPECS, approve, router_status
 from agent_inbox.server import AlreadyServing, serve
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import open_ro, open_store
@@ -326,8 +327,9 @@ def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     """Approve COMMIT as the router copy, as the terminal (design §12.1, §16.0): show the approved copy and the commits
     and files changed since it, up to COMMIT, ask `Approve <commit>? [y/N]`, and on a yes approve it. Print `approved
     <commit>` and return 0, or say why not and return 1. The terminal may approve any commit with the six files; the
-    phone only HEAD or a commit its review lists."""
-    return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve)
+    phone only the HEAD that its review shows, while no file's diff is one the sanitizer altered, of which the review
+    here warns."""
+    return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve, PATHSPECS)
 
 
 @command("approve-build", "approve a commit of the app's repository for hera's refresh to install",
@@ -337,9 +339,10 @@ def approve_build_command(args: argparse.Namespace, cfg: Config) -> int:
     approved build and the commits since it that change the app, up to COMMIT, ask `Approve <commit>? [y/N]`, and on
     a yes approve it, which writes `builds/approved.json` and asks the refresh script to run (C9). Print `approved
     <commit>` and return 0, or say why not and return 1. The terminal may approve any commit the repository holds;
-    the phone only HEAD or a commit its review lists."""
+    the phone only the HEAD that its review shows, while its diff is not one the sanitizer altered, of which the
+    review here warns."""
     return _approve_commit(cfg, args.commit, cfg.app_repo, "build", " that change the app", app_status,
-                           _approve_build_at_terminal)
+                           _approve_build_at_terminal, APP_PATHSPECS)
 
 
 def _approve_build_at_terminal(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *,
@@ -355,9 +358,10 @@ def _approve_build_at_terminal(db: sqlite3.Connection, cfg: Config, commit: str,
 
 
 def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, status: Callable[..., dict],
-                    approve_fn: Callable[..., dict]) -> int:
+                    approve_fn: Callable[..., dict], pathspecs: tuple[str, ...]) -> int:
     """approve-router's and approve-build's dialogue, as the terminal: the commit that `rev` names in `repo`; the
-    review that `status` gives up to it (`_show_review`), or why git could not list it, as when the approved commit is
+    review that `status` gives up to it of `pathspecs` (`_show_review`), or why git could not list it, as when the
+    approved commit is
     gone from the repository, after which John may approve all the same; `Approve <commit>? [y/N]`; and on a yes the
     approval, `approve_fn`, with `listed_only` false, since the terminal may approve any commit. `approved <commit>`
     and 0, or why not on stderr and 1."""
@@ -371,7 +375,7 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
             print(f"no commit {rev} in {repo}", file=sys.stderr)
             return 1
         try:
-            _show_review(status(db, cfg, upto=commit), commit, noun, scope)
+            _show_review(status(db, cfg, upto=commit), commit, noun, scope, repo, pathspecs)
         except GitFailed as err:
             print(f"cannot list the changes since the approved {noun}: {err}", file=sys.stderr)
         try:
@@ -393,10 +397,13 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
     return 0
 
 
-def _show_review(review: dict, commit: str, noun: str, scope: str) -> None:
+def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, pathspecs: tuple[str, ...]) -> None:
     """What approve-router and approve-build show before they ask, from C3.2's review: the approved {noun}; its drift,
     when the review has one (the router copy's); the commits since it{scope}, up to `commit`, each subject as the
-    sanitizer leaves it; and the files changed, when the review lists files (the router copy's six)."""
+    sanitizer leaves it; the files changed, when the review lists files (the router copy's six); and, last, a warning
+    line when a diff of the review is one the sanitizer altered (`diff_altered`), each file's when it lists files, else
+    that of `pathspecs`, which the phone cannot approve, with the git command that shows it whole (the whole-branch
+    review's finding on gitrepo.py:79)."""
     approved = review["approved"]
     if approved is None:
         print(f"No {noun} is approved yet.")
@@ -413,6 +420,13 @@ def _show_review(review: dict, commit: str, noun: str, scope: str) -> None:
         print(f"Files changed: {len(changed)}")
         for path in changed:
             print(f"  {path}")
+        altered = [entry["path"] for entry in review["files"] if entry["diff_altered"]]
+    else:
+        altered = list(pathspecs) if review["diff_altered"] else []
+    if altered:
+        print(f"Warning: the diff of {', '.join(altered)} holds masked or invisible content, which the phone cannot "
+              f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
+              f"{approved['commit']} {commit} -- {' '.join(shlex.quote(path) for path in altered)}")
 
 
 def _count(text: str) -> int:

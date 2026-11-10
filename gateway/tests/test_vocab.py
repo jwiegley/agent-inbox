@@ -13,7 +13,10 @@ from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, lin
 TZ = "America/Los_Angeles"
 
 def test_refusal_table_is_c11_1():
-    assert len(REFUSALS) == 65  # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it
+    # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it. Amended for the
+    # whole-branch review's finding on gitrepo.py:79 and M36 (the coordinator's rulings): `review_altered` and
+    # `review_stale`, the phone's two refusals of an approval whose review it may not approve
+    assert len(REFUSALS) == 67
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers paused on hera.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -90,7 +93,7 @@ def placeholders(template):
 
 def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
-    assert len(rows) == 65
+    assert len(rows) == 67  # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses

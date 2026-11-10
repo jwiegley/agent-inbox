@@ -4,18 +4,30 @@ that change given paths, with their diff; and the checks an approval of a commit
 
 Git runs without its own environment variables, so that `-C` alone names the repository, even under a hook that set
 GIT_DIR, and for at most GIT_TIMEOUT_S each time; it reads only local objects. A review's subjects and diff are the
-sanitizer's output, since sessions write them (C0.4)."""
+sanitizer's output, since sessions write them (C0.4), and the review fails closed (the whole-branch review's finding on
+gitrepo.py:79, with M36, ruled by the coordinator): a diff says whether sanitizing altered it, and the phone approves
+only the head of a review whose diffs it was shown whole and unaltered (`check_approval`)."""
 import os
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from agent_inbox import ids
 from agent_inbox.clock import ts
-from agent_inbox.sanitize import sanitize
+from agent_inbox.sanitize import sanitize, sanitize_visibly
 from agent_inbox.vocab import GatewayError
 
 DIFF_CAP = 256 * 1024  # C3.2: a diff, in bytes of UTF-8
+DIFF_READ_MOST = 4 * DIFF_CAP  # the most of git's diff that is sanitized, in bytes: one longer is cut first, altered
 GIT_TIMEOUT_S = 10  # each git command, all of which read only local objects
+
+
+@dataclass(frozen=True)
+class Diff:
+    """A review's diff of some paths (C3.2), as `diff` serves it."""
+    text: str  # the sanitizer's output, each code point that it removes shown in its place (`sanitize_visibly`)
+    truncated: bool  # cut, at DIFF_CAP bytes after sanitizing or at DIFF_READ_MOST before
+    altered: bool  # sanitizing masked a span or removed a code point, or git's diff was cut before it or was no UTF-8
 
 
 class GitFailed(Exception):
@@ -73,25 +85,51 @@ def commits(repo: Path, since: str, upto: str, pathspecs: tuple[str, ...]) -> li
     return found
 
 
-def diff(repo: Path, since: str, upto: str, pathspecs: tuple[str, ...]) -> tuple[str, bool]:
-    """The unified diff of `pathspecs` from `since` to `upto`, with no colour, external diff or text conversion,
-    sanitized whole and then cut to DIFF_CAP bytes at a character's boundary; and whether it was cut."""
-    text = sanitize(git_text(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", since, upto, "--",
-                             *pathspecs))
-    data = text.encode("utf-8")
-    if len(data) <= DIFF_CAP:
-        return text, False
-    return data[:DIFF_CAP].decode("utf-8", "ignore"), True
+def diff(repo: Path, since: str, upto: str, pathspecs: tuple[str, ...]) -> Diff:
+    """The unified diff of `pathspecs` from `since` to `upto`, with no colour, external diff or text conversion, as a
+    review serves it (C3.2): at most DIFF_READ_MOST bytes of git's diff, sanitized whole, each code point that the
+    sanitizer removes shown in its place as ⟨U+XXXX⟩ (`sanitize.sanitize_visibly`), then cut to DIFF_CAP bytes at a
+    character's boundary; whether it was cut; and whether it is altered: whether sanitizing changed anything but its
+    line endings, masking a span or removing a code point, or git's diff ran past DIFF_READ_MOST, which is cut before
+    it is sanitized and so never read whole, or was no UTF-8, whose bytes the text cannot show. An altered review is
+    approved only at the terminal (`check_approval`): a mask can hide code between two lines that read as a key's
+    markers, or after a key word, and a removed code point makes a change of nothing but it two identical lines."""
+    done = run_git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", since, upto, "--", *pathspecs)
+    if done.returncode != 0:
+        raise GitFailed(f"git diff exited {done.returncode}")
+    data = done.stdout
+    whole = len(data) <= DIFF_READ_MOST
+    raw = data[:DIFF_READ_MOST].decode("utf-8", "replace")
+    clean = sanitize(raw)
+    changed = clean != raw.replace("\r\n", "\n").replace("\r", "\n")
+    altered = changed or not whole or not _utf8(data)
+    text = sanitize_visibly(raw) if changed else clean
+    encoded = text.encode("utf-8")
+    if whole and len(encoded) <= DIFF_CAP:
+        return Diff(text, False, altered)
+    return Diff(encoded[:DIFF_CAP].decode("utf-8", "ignore"), True, altered)
+
+
+def _utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def check_approval(repo: Path, pathspecs: tuple[str, ...], commit: str, by: str, approved: str | None, *,
                    listed_only: bool) -> None:
     """The checks an approval of `commit` in `repo` meets first, the router copy's (`routercopy.approve`) and a
     build's (`builds.approve_build`) alike. `by` is `terminal` or `device:<id>`, and any other is a ValueError; a
-    commit not of C0.5's form is `unknown_commit`; and with `listed_only`, as for the phone (C3.5), so is a commit
-    that is neither `repo`'s HEAD nor one of the commits since `approved`, the approved commit, that change
-    `pathspecs` (`commits`), and so is any commit before the first approval (`approved` None), which is the
-    terminal's, since the phone has been shown nothing to approve then (§16.0)."""
+    commit not of C0.5's form is `unknown_commit`. With `listed_only`, as for the phone (C3.5), which approves only
+    what a review showed it: any commit before the first approval (`approved` None), which is the terminal's, since
+    the phone has been shown nothing to approve then (§16.0), and a commit that is neither `repo`'s HEAD nor one of
+    the commits since `approved`, the approved commit, that change `pathspecs` (`commits`), are `unknown_commit`; a
+    listed commit that is not HEAD, `review_stale`, since a review shows the diff to HEAD alone; and HEAD while the
+    diff of any one of `pathspecs` from `approved`, each as the review serves it (`diff`), is altered,
+    `review_altered`, since what the sanitizer hid or removed was never shown (the whole-branch review's finding on
+    gitrepo.py:79, with M36). The terminal, without `listed_only`, may approve any commit of C0.5's form."""
     if by != "terminal" and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(by.removeprefix("device:"))):
         raise ValueError(f"an approval is by the terminal or by device:<id>, not {by!r}")
     if not ids.COMMIT.fullmatch(commit):
@@ -100,5 +138,8 @@ def check_approval(repo: Path, pathspecs: tuple[str, ...], commit: str, by: str,
         if approved is None:
             raise GatewayError("unknown_commit")
         tip = head(repo)
-        if commit != tip and commit not in {entry["commit"] for entry in commits(repo, approved, tip, pathspecs)}:
-            raise GatewayError("unknown_commit")
+        if commit != tip:
+            listed = {entry["commit"] for entry in commits(repo, approved, tip, pathspecs)}
+            raise GatewayError("review_stale" if commit in listed else "unknown_commit")
+        if any(diff(repo, approved, commit, (path,)).altered for path in pathspecs):
+            raise GatewayError("review_altered")

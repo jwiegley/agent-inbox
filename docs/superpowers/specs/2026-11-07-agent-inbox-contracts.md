@@ -650,12 +650,13 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
   {"approved": {"commit": "<40 hex>", "approved_at": "<timestamp>", "approved_by": "terminal"},
    "head": "<40 hex>",
    "commits": [{"commit": "<40 hex>", "subject": "fix(discord): route contextual prose questions into source discussions", "at": "<timestamp>"}],
-   "files": [{"path": "director/direct_threads.py", "approved_sha256": "<64 hex>", "head_sha256": "<64 hex>", "diff": "<unified diff>", "diff_truncated": false}],
+   "files": [{"path": "director/direct_threads.py", "approved_sha256": "<64 hex>", "head_sha256": "<64 hex>", "diff": "<unified diff>", "diff_truncated": false, "diff_altered": false}],
    "drift": {"files": false, "stores": false}}
   ```
 
   `files` covers the six vendored modules of §12.1. Each diff is capped at 256 KiB.
-- **`GET /v1/builds`** returns `{"approved": {…}, "head": "<40 hex>", "commits": […], "diff": "<unified diff>", "diff_truncated": <bool>}`: the app repository since the last approved commit (§14.3).
+- **`GET /v1/builds`** returns `{"approved": {…}, "head": "<40 hex>", "commits": […], "diff": "<unified diff>", "diff_truncated": <bool>, "diff_altered": <bool>}`: the app repository since the last approved commit (§14.3).
+- **A review's diffs**, the router copy's and the builds', run from the approved commit to `head`, and are the sanitizer's output, since sessions write them (C0.4), with each code point that the sanitizer removes shown in its place as `⟨U+XXXX⟩`, so that a change made of nothing else shows as two lines that differ; where an escape would split a credential that the sanitizer masks whole, the diff is the sanitizer's own, the code points removed. `diff_altered` is `true` when the sanitizer changed the diff, masking a span or removing a code point, or when git's diff runs past 1 MiB, which is cut before it is sanitized, or is not UTF-8. The phone approves only a review's `head`, and only while no diff of it is altered (C3.5); the terminal approves any commit.
 
 ### 3.3 Answers and item writes
 
@@ -719,7 +720,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 ### 3.5 Approvals and refresh
 
-- **`POST /v1/router/approve`** takes `{"commit"}`, a commit `GET /v1/router` listed, and returns `{"commit", "approved_at", "audit_seq"}`. Errors: 422 `unknown_commit`, 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5).
+- **`POST /v1/router/approve`** takes `{"commit"}`, the `head` of the review that `GET /v1/router` served, and returns `{"commit", "approved_at", "audit_seq"}`. Errors: 422 `unknown_commit` for a commit that the review does not name; 409 `review_stale` for a commit it lists that is no longer its head, since a review shows the diff to its head alone, and the app reads the review again; 422 `review_altered` while a diff of the review is `diff_altered`, which only the terminal approves; 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5).
 - **`POST /v1/builds/approve`** has the same shape, for the app repository (§14.3).
 - **`POST /v1/refresh`** takes `{"profile_expires_at"}` and returns 202 `{"request_id", "requested_at"}`. The app sends it while hera's LAN address answers and 3 days or fewer remain. The gateway refuses (CC-23):
   - a request that came through the WireGuard listener, 409 `not_home`, since a refresh needs the home Wi-Fi;
@@ -1474,6 +1475,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `not_pending` | 409 | `That device is not waiting for approval.` |
 | `breaker_not_tripped` | 409 | `The breaker is not tripped.` |
 | `already_approved` | 409 | `Already approved.` |
+| `review_stale` | 409 | `The review changed: look again.` |
 | `not_home` | 409 | `Refresh needs the home Wi-Fi.` |
 | `refresh_running` | 409 | `A refresh is already running.` |
 | `resync` | 410 | `Too far behind: reloading.` |
@@ -1500,6 +1502,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `risky_needs_unlock` | 422 | `Not sent: unlock to answer this one.` |
 | `malformed_key` | 422 | `Not a P-256 public key.` |
 | `unknown_commit` | 422 | `Unknown commit.` |
+| `review_altered` | 422 | `Masked or invisible content in the diff: approve it at hera's terminal.` |
 | `invalid_hold` | 422 | `The hold must be 0 to 10 seconds.` |
 | `rate_limited` | 429 | `Too many requests: wait {n} s.` |
 | `device_rate` | 429 | `Too many answers in a minute: wait a moment.` |

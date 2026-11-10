@@ -1,7 +1,7 @@
 """The builds' and the refresh's calls (C3.2, C3.5; design §14.3): `GET /v1/builds`, the review of the app's commits
 since the approved build; `POST /v1/builds/approve`, a commit approved for hera's refresh to install from John's
-unlocked phone with its `sig` key, the repository's HEAD or a commit the review lists, and no other
-(`builds.approve_build_async`); and `POST /v1/refresh`, a device's request for a refresh while it is home
+unlocked phone with its `sig` key, the HEAD that the review shows, while its diff is not one the sanitizer altered, and
+no other (`builds.approve_build_async`); and `POST /v1/refresh`, a device's request for a refresh while it is home
 (`builds.request_refresh`). The review's and the approval's git runs in a thread, each command within its 10 s, so that
 the event loop, and every stream with it, goes on meanwhile, and one approval is made at a time (the coordinator's
 ruling on Task 37, in 40c).

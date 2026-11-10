@@ -131,6 +131,13 @@ _HOST_NAME = re.compile(r"[A-Za-z0-9._-]*")  # what can stand between a run's fi
 # ESC % G), and a two-character escape, ESC and one final character other than "[", which opens a CSI.
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]+[0-~]|\x1b[0-Z\\-~]")
 
+# A review's text (`sanitize_visibly`): each code point that `sanitize` removes shown in its place as ⟨U+XXXX⟩, whose
+# "⟨" no value class admits, and each lone surrogate made U+FFFD, as `sanitize` makes it; and the pattern that finds
+# such an escape again.
+_VISIBLE = {**{code: f"⟨U+{code:04X}⟩" for first, last in _FORBIDDEN for code in range(first, last + 1)},
+            **{code: "\N{REPLACEMENT CHARACTER}" for code in range(0xD800, 0xE000)}}
+_ESCAPED = re.compile(r"⟨U\+[0-9A-F]{4,6}⟩")
+
 # The most code points of a text as typed that `outbound` sanitizes: four times the 4,000 it may send, room for the
 # invisible characters that sanitizing removes and the long values that masking shortens.
 _RAW_LIMIT = 16000
@@ -282,6 +289,19 @@ def sanitize(text: str) -> str:
     after it (see `_CREDENTIALS`): two credentials with nothing between them, or a value that ends in a key word."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     return mask_credentials(text.translate(_CLEAN))
+
+
+def sanitize_visibly(text: str) -> str:
+    """`sanitize`'s text for a review that John approves, a diff (C3.2): LF line endings, each lone surrogate U+FFFD and
+    every credential masked, as there, but each code point that `sanitize` removes shown in its place as ⟨U+XXXX⟩, so
+    that a change made only of such a code point is no pair of identical lines (the coordinator's ruling on the
+    whole-branch review's triage). An escape can split a credential that `sanitize`, which removes the code point
+    before it masks, would mask whole, or keep a key word from its value; so the text shown, its escapes taken out,
+    must be `sanitize`'s own, mask for mask, and when it is not, the text is `sanitize`'s own, each such code point
+    removed. Every escape is visible text, so the result holds none of C0.4's forbidden code points either way."""
+    plain = sanitize(text)
+    shown = mask_credentials(text.replace("\r\n", "\n").replace("\r", "\n").translate(_VISIBLE))
+    return shown if _ESCAPED.sub("", shown) == plain else plain
 
 
 def outbound(text: str, limit: int = 4000) -> str:

@@ -12,7 +12,8 @@ the commit, who approved it and the six files' SHA-256, and in `meta.router_copy
 
 A director's commit pauses nothing: answers go on through the approved copy, and `router_status` lists the commits
 since it, with each file's diff, for John's review (C3.2). He approves the refresh from his phone, which may approve
-only HEAD or a commit the review lists, or at the terminal (`agent-inbox approve-router`), which may approve any.
+only the HEAD that the review shows, and only while no file's diff is one the sanitizer altered, or at the terminal
+(`agent-inbox approve-router`), which may approve any.
 
 Writes stop only on drift (`CopyGuard`), the path's pause kept in `meta.paused_paths` by `Switches` with C10.1's one
 cause: all three paths while no copy is approved, since the first approval is John's at a terminal (§16.0);
@@ -153,9 +154,11 @@ def schema_drift(expected: dict[str, list], live: dict[str, list]) -> list[str]:
 def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = None) -> dict:
     """C3.2's `GET /v1/router` body: the approved copy; the conductor's HEAD; the commits since the copy that change
     any of the six files, newest first; each file's SHA-256 in the copy and at HEAD, with its diff, capped at
-    `gitrepo.DIFF_CAP`; and the drift, of the files by `verify` and of the stores by the guard's last reading of them
-    against this copy (a store not read against it yet shows none, though its path is held until it is). The
-    commits' subjects and the diffs are the sanitizer's output, since sessions write them (C0.4). Before the first
+    `gitrepo.DIFF_CAP`, and whether the sanitizer altered that diff, `diff_altered` (`gitrepo.diff`); and the drift,
+    of the files by `verify` and of the stores by the guard's last reading of them against this copy (a store not read
+    against it yet shows none, though its path is held until it is). The commits' subjects and the diffs are the
+    sanitizer's output, since sessions write them (C0.4), each code point it removes from a diff shown in its place
+    as ⟨U+XXXX⟩. Before the first
     approval nothing can be compared: `approved` is null and both lists are empty. With `upto`, a commit's full id,
     the lists and hashes run to that commit instead of HEAD, as `agent-inbox approve-router` shows them."""
     if upto is not None and not ids.COMMIT.fullmatch(upto):
@@ -168,9 +171,10 @@ def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = Non
     hashes = _hashes(cfg.conductor_dir, target)
     files = []
     for name in COPY_FILES:
-        text, cut = diff(cfg.conductor_dir, since, target, (f"director/{name}",))
+        reviewed = diff(cfg.conductor_dir, since, target, (f"director/{name}",))
         files.append({"path": f"director/{name}", "approved_sha256": record["sha256"][name],
-                      "head_sha256": hashes[name], "diff": text, "diff_truncated": cut})
+                      "head_sha256": hashes[name], "diff": reviewed.text, "diff_truncated": reviewed.truncated,
+                      "diff_altered": reviewed.altered})
     return {"approved": {"commit": since, "approved_at": record["approved_at"], "approved_by": record["approved_by"]},
             "head": tip, "commits": commits(cfg.conductor_dir, since, target, PATHSPECS), "files": files,
             "drift": {"files": not verify(_info(record, cfg)), "stores": stores}}
@@ -189,9 +193,11 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
 
     Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, a
     commit that is neither the conductor's HEAD nor one of the commits since the copy that `router_status` lists,
-    `unknown_commit`, and so is any commit before the first approval, which is the terminal's (§16.0); the approved
-    commit while its files still match their hashes, `already_approved` (a copy that drifted is taken again);
-    then `vendor`'s `unknown_commit`. The first checks are a build's too (`gitrepo.check_approval`)."""
+    `unknown_commit`, and so is any commit before the first approval, which is the terminal's (§16.0), a listed
+    commit that is not HEAD, `review_stale`, and HEAD while a file's diff from the copy is one the sanitizer altered,
+    `review_altered`; the approved commit while its files still match their hashes, `already_approved` (a copy that
+    drifted is taken again); then `vendor`'s `unknown_commit`. The first checks are a build's too
+    (`gitrepo.check_approval`)."""
     approved = current(db, cfg)
     check_approval(cfg.conductor_dir, PATHSPECS, commit, by, None if approved is None else approved.commit,
                    listed_only=listed_only)

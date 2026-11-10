@@ -1,8 +1,8 @@
 """The router copy's calls (C3.2, C3.5; design §12.1): `GET /v1/router`, the review of what the director has committed
 since the approved copy, its git run in a thread, each command within its 10 s, so that the event loop, and every
 stream with it, goes on meanwhile (the coordinator's ruling on Task 37, in 40c), and `POST /v1/router/approve`, a
-refresh approved from John's unlocked phone with its `sig` key (answer 5), of the conductor's HEAD or a commit the
-review lists, and of no other (`routercopy.approve`).
+refresh approved from John's unlocked phone with its `sig` key (answer 5), of the HEAD that the review shows, while no
+file's diff is one the sanitizer altered, and of no other (`routercopy.approve`).
 
 The record of an approval keeps the request's signature and names its verdict, `accepted`; the record of a refusal by
 the handler names `refused` and the refusal's code under the same op, as the roster calls' do (`api.roster`), and

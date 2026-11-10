@@ -1131,3 +1131,36 @@ def test_strip_ansi_removes_an_nf_escape_and_leaves_one_that_never_ends(raw, pla
 def test_an_nf_escape_beside_a_key_word_hides_no_credential():
     assert sanitize(strip_ansi("\x1b(B\x1b[mpassword=hunter2secretvalue")) == "password=hunt⟨masked 18⟩alue"
     assert sanitize(strip_ansi("\x1b[1mpassword\x1b(B=hunter2secretvalue")) == "password=hunt⟨masked 18⟩alue"
+
+
+# The whole-branch review's finding on gitrepo.py:79 and the triage's line on Task 18's deferred minor (the
+# coordinator's rulings): a review diff shows each code point that the sanitizer removes, in its place, as ⟨U+XXXX⟩,
+# so that a change made only of one is no pair of identical lines; but a credential that such a code point splits is
+# masked as `sanitize` masks it, and then the text is `sanitize`'s own.
+
+from agent_inbox.sanitize import sanitize_visibly
+
+
+def test_a_review_shows_each_code_point_the_sanitizer_removes_in_its_place():
+    raw = f"-x = 'a'\r\n+x = 'a{ZWSP}'\n+if admin {RLO}{WORD_JOINER}:\n+t = '\U000e0041'\n"
+    shown = sanitize_visibly(raw)
+    assert shown == "-x = 'a'\n+x = 'a⟨U+200B⟩'\n+if admin ⟨U+202E⟩⟨U+2060⟩:\n+t = '⟨U+E0041⟩'\n"
+    assert sanitize(shown) == shown  # nothing invisible left in it, and no credential to mask
+    assert sanitize_visibly("plain text\n") == sanitize("plain text\n") == "plain text\n"
+    assert sanitize_visibly("password=hunter2hunter2") == "password=⟨masked 14⟩"
+
+
+@pytest.mark.parametrize("raw", [
+    "ghp_A1b2C3d4A1b2C3d4A1b2" + ZWSP + "C3d4A1b2C3d4A1b2C3d4",  # a token split in two halves too short to be one
+    "TOKEN = 'ghp_A1b2C3d4A1b2C3d4" + ZWSP + "A1b2C3d4A1b2C3d4A1b2C3d4'",  # whose first half a key word's rule masks
+    f"password{ZWSP}=hunter2hunter2",  # a key word kept from its value
+    f"password={ZWSP}hunter2hunter2",
+    f"https://john:hunter2{ZWSP}pass@example.com/x",
+])
+def test_a_credential_that_a_removed_code_point_splits_is_masked_as_sanitize_masks_it(raw):
+    assert sanitize_visibly(raw) == sanitize(raw)
+    assert "hunter2pass" not in sanitize_visibly(raw) and "C3d4A1b2C3d4A1b2C3d4" not in sanitize_visibly(raw)
+
+
+def test_a_lone_surrogate_in_a_review_is_a_replacement_character_as_sanitize_makes_it():
+    assert sanitize_visibly(f"a{chr(0xD800)}b{ZWSP}c") == f"a{REPLACEMENT}b⟨U+200B⟩c"

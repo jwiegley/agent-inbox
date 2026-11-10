@@ -172,8 +172,10 @@ def test_a_file_is_written_whole_under_a_temporary_name_with_mode_0600_in_a_dire
 def test_the_review_lists_the_commits_since_the_approved_build_that_change_the_app_and_their_diff(tmp_path):
     repo, first = app_repo(tmp_path)
     ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    # amended for the whole-branch review's finding on gitrepo.py:79 (the coordinator's ruling): the review says
+    # whether the sanitizer altered its diff, `diff_altered`
     assert app_status(ctx.db, ctx.cfg) == {"approved": None, "head": first, "commits": [], "diff": None,
-                                           "diff_truncated": False}
+                                           "diff_truncated": False, "diff_altered": False}
     approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
     second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two\x1b[31m")   # a subject a session wrote
     docs = commit_to(repo, "README.md", "# docs\n", "docs only")
@@ -182,6 +184,7 @@ def test_the_review_lists_the_commits_since_the_approved_build_that_change_the_a
     assert (got["head"], [c["commit"] for c in got["commits"]]) == (docs, [second])  # README.md is not the app's
     assert got["commits"][0]["subject"] == "app: two[31m" and TIMESTAMP.fullmatch(got["commits"][0]["at"])
     assert "+// 2" in got["diff"] and "README" not in got["diff"] and got["diff_truncated"] is False
+    assert got["diff_altered"] is False
     third = commit_to(repo, "app/Other.swift", "// other\n", "app: three")
     upto = app_status(ctx.db, ctx.cfg, upto=second)
     assert ([c["commit"] for c in upto["commits"]], "Other.swift" in upto["diff"], upto["head"]) == ([second], False, third)
@@ -1043,3 +1046,48 @@ def test_the_reviews_and_the_phones_approval_run_their_git_off_the_event_loop(tm
     assert (approval[1], approval[2]["commit"]) == (200, second)
     assert [body["commit"] for body in approvals(ctx.db, "build-approve")] == [first, second]
     assert (router_review[1], router_review[2]["head"]) == (200, tip)
+
+
+
+# The whole-branch review's finding on gitrepo.py:79 and M36 (the coordinator's rulings): the build's review fails
+# closed as the router copy's does. A diff that the sanitizer altered says so, the phone may not approve its commit,
+# `review_altered`, nor any commit but the review's head, `review_stale`, and approve-build warns before it asks.
+
+def test_an_altered_build_review_is_served_so_and_only_the_terminal_approves_its_commit(tmp_path):
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    hidden = commit_to(repo, "app/Main.swift", "// -----BEGIN PRIVATE KEY-----\nlet run = true\n"
+                                                "// -----END PRIVATE KEY-----\n", "app: hidden")
+    got = app_status(ctx.db, ctx.cfg)
+    assert got["diff_altered"] is True and "let run" not in got["diff"]
+    with pytest.raises(GatewayError) as e:
+        approve_build(ctx.db, ctx.cfg, hidden, "device:7c1e2b9a40d3", T0 + 1, listed_only=True)
+    assert e.value.code == "review_altered"
+    zero_width = commit_to(repo, "app/Main.swift", "let a = \"x\u200b\"\n", "app: zero width")
+    assert "+let a = \"x⟨U+200B⟩\"" in app_status(ctx.db, ctx.cfg)["diff"]
+    assert approve_build(ctx.db, ctx.cfg, zero_width, "terminal", T0 + 2, listed_only=False)["commit"] == zero_width
+
+
+def test_the_phone_approves_only_the_head_of_the_build_review_it_was_served(tmp_path):
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two")
+    third = commit_to(repo, "app/Main.swift", "// 3\n", "app: three")
+    with pytest.raises(GatewayError) as e:
+        approve_build(ctx.db, ctx.cfg, second, "device:7c1e2b9a40d3", T0 + 1, listed_only=True)
+    assert e.value.code == "review_stale"
+    assert approve_build(ctx.db, ctx.cfg, third, "device:7c1e2b9a40d3", T0 + 2, listed_only=True)["commit"] == third
+
+
+def test_approve_build_warns_of_an_altered_diff_before_it_asks(tmp_path, monkeypatch, capsys):
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    second = commit_to(repo, "app/Main.swift", "let a = \"x\u200b\"\n", "app: zero width")
+    monkeypatch.setattr(builtins, "input", lambda prompt: "n")
+    assert main(["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "approve-build", second]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        f"Warning: the diff of app holds masked or invisible content, which the phone cannot approve: read it whole "
+        f"with git -C {repo} diff --no-ext-diff --no-textconv {first} {second} -- app")
