@@ -12,7 +12,8 @@ import Foundation
 /// Every end of a search is a phase the screen can draw. The first page gives the results, `Results.hasNothing` for a query
 /// hera has no hit for; a first page that did not come gives the line to show (`line(for:lastSynced:)`); and a later page
 /// that did not come leaves the pages before it and says so in `Results.pageLine`. Only a search that was cancelled has no
-/// end, since the query it was asked for is no longer the one in the field.
+/// end: John has changed the text, whose search replaces this state, or has left the screen, which asks the same text again
+/// when he comes back (`asking(_:held:)`).
 public struct HistorySearch: Equatable, Sendable {
     /// How a search stands.
     public enum Phase: Equatable, Sendable {
@@ -50,12 +51,14 @@ public struct HistorySearch: Equatable, Sendable {
             self.next = next
         }
 
-        /// The page that follows the last, which has come.
+        /// The page that follows the last, which has come. It also ends the line of a page that did not: two requests for one
+        /// cursor can be out together, and the one that came is the answer, whichever of the two was told first.
         fileprivate mutating func append(items: [Item], unreadable: Int, next: String?) {
             self.items += items
             self.unreadable += unreadable
             self.next = next
             paging = false
+            pageLine = nil
         }
 
         fileprivate mutating func beginPage() {

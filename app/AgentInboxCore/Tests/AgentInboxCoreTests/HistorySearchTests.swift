@@ -179,6 +179,23 @@ import Testing
         #expect(search.askForNextPage() == nil)
     }
 
+    /// Two requests for one cursor can be out together: the screen asks its first page again, as it does coming back from a
+    /// chat, while a later page is on its way, and the spinner at the new cursor asks for it again. If the first to be told
+    /// is a failure and the other a page, the page that came is the answer, and the failure's line goes (re-review 1, N1).
+    @Test func aLaterPageThatComesAfterAFailureAtItsCursorEndsTheLine() throws {
+        var search = HistorySearch(query: "q")
+        search.took(page([items[0]], next: "c1"), for: "q", after: nil)
+        #expect(search.askForNextPage() == "c1")
+        search.missed("Offline · last synced 14:02", for: "q", after: "c1")
+        #expect(try #require(results(search)).pageLine == "Offline · last synced 14:02")
+        search.took(page([items[1]], next: "c2"), for: "q", after: "c1")
+        let got = try #require(results(search))
+        #expect(got.items.map(\.id) == [items[0].id, items[1].id] && got.next == "c2")
+        #expect(got.pageLine == nil && !got.paging)
+        // The page after it is asked for again.
+        #expect(search.askForNextPage() == "c2")
+    }
+
     // MARK: Why a page did not come
 
     @Test func theLineOfAFailureIsHerasOwnOrTheDevicesOwn() throws {
