@@ -22,6 +22,7 @@ DECISIONS.md line names one, and with None otherwise.
 """
 import copy
 import dataclasses
+import json
 import re
 import zlib
 from datetime import UTC, datetime, time, timedelta
@@ -57,16 +58,19 @@ _DECIDER = {"john": "pane", "default": "steward-default", "worker": "worker", "o
 _STEWARD_CHECK = "steward_status"  # the `where` of a pass whose check of the stewards' STATUS failed whole
 _HHMMZ = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])Z")  # a Questions row's `since` (steward/CLAUDE.md section 11)
 _ITEM_CHANGED = ("item_changed", {})  # C11.2's refusal of an answer whose steward question closed with no decision
+_ROW_SETTLES = ("sending", "awaiting_confirmation")  # rule 1 settles their answer by a row that went elsewhere
+_TYPED_RECEIPTS = ("sent", "uncertain")  # an answer's receipts once its text was typed to a steward, or may have been
 
 
 class Withdrawal:
     """The rules of withdrawal and the timers, mixed into the engine as its private methods. They use the engine's
-    context and sources, its `_store` and `_tell`, and what registration noted in the tick: the cards it registered as
-    items of their own (`_new_cards`), the chats that took an agent's new message (`_new_agent_messages`) and the
-    sessions it last saw in a menu on a host whose listing is current (`_first_menu_at`). The cards and the chats stay
-    noted until rule 5 has run, which uses the last of them, so that a tick that fails before then leaves them to the
-    next (the coordinator's ruling on Task 26). What the rules keep between ticks is in memory and costs nothing to
-    lose but a timer's start: when each row was first seen in a timed status, and when each chat was last read."""
+    context and sources, its `_store`, `_tell` and `_raise`, and what registration noted in the tick: the cards it
+    registered as items of their own (`_new_cards`), the chats that took an agent's new message (`_new_agent_messages`)
+    and the sessions it last saw in a menu on a host whose listing is current (`_first_menu_at`). The cards and the
+    chats stay noted until rule 5 has run, which uses the last of them, so that a tick that fails before then leaves
+    them to the next (the coordinator's ruling on Task 26). What the rules keep between ticks is in memory and costs
+    nothing to lose but a timer's start: when each row was first seen in a timed status, and when each chat was last
+    read."""
 
     def __init__(self) -> None:
         self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
@@ -86,17 +90,20 @@ class Withdrawal:
         self._returns(snap)
 
     def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
-               receipt: dict | None = None, **args: object) -> dict:
+               receipt: dict | None = None, decision: str | None = None, **args: object) -> dict:
         """`item` in `state` for the reason `code` (`lifecycle.close`), written, and told to the listeners with `winner`
         when it left `open`, `held` or `sending`. `receipt`, when one is given, is the receipt of the item's answer,
         given it by the shared helpers (`receipts`) in the item's own transaction: on the answer's row of `answers`, as
-        the answer call's replay returns it (C3.1), and on the item while the item holds that answer."""
+        the answer call's replay returns it (C3.1), and on the item while the item holds that answer, with `decision`,
+        when one is given, as the answer's `D-<n>`."""
         closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, **args)
         answer = item["answer"]
         with txn(self.ctx.db):
             if receipt is not None and answer is not None:
                 record_receipt(self.ctx.db, answer["device_id"], answer["answer_id"], receipt)
                 closed = with_receipt(closed, answer["device_id"], answer["answer_id"], receipt)
+                if decision is not None and closed["answer"] is not None:
+                    closed["answer"]["decision"] = decision
             written = self._store(closed, item, now)
         if item["state"] in _HEARD and state != item["state"]:
             self._tell(item["id"], winner)
@@ -145,27 +152,27 @@ class Withdrawal:
         arguments, the receipt of the item's own answer or None), or None for nothing yet.
 
         A row `resolved_elsewhere` was superseded when a newer row shares its location, ended its session when the
-        catalog lists the session's host and not the session, or lists it stopped, and is gone otherwise; when its
-        reply names the item's own answer, still `sending`, that answer is left uncertain (`settle_from_row`; the
-        coordinator's ruling on Task 30), never sending, and any other keeps its receipt. A Discord
-        reply is `answered_on_discord` and a `policy:` one `policy`, whatever the status. An answer of the app's is
-        read as the router executor reads its row (`executors.router.settle_from_row`): `answered` once `recorded`, as
-        the executor itself normally settles it first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while
-        the row is, until 120 s after the engine first saw it so, and `uncertain` then; and `uncertain` once
-        `submitting` has lasted 90 s, counted from the item's entry into `sending` (its latest event) while it is
-        sending, else from the first tick that saw the row submitting, never from the row's `created` (P-F3). When the
-        reply names the item's own answer, that answer takes the receipt of the same reading (C11.2), as it would from
-        the executor, so the strip follows the row (§12.4 A step 7). The first sight of a timed status is kept in
-        `timed` for the next tick. A reply that names no one the router knows is answered in the pane, as C11 reads an
-        unknown winner, and so is a row with no reply, whose listeners are told of no winner (F-7; the coordinator's
-        ruling on Task 26). An item never goes back: an uncertain one stays so while its row waits, since
-        `awaiting_confirmation` begins only before any outcome."""
+        catalog lists the session's host and not the session, or lists it stopped, and is gone otherwise; when its reply
+        names the item's own answer, still `sending` or `awaiting_confirmation`, that answer is left uncertain
+        (`settle_from_row`; the coordinators' rulings on Task 30, and on Tasks 30c and 31 in 35c), never sending, and
+        any other keeps its receipt. A Discord reply is `answered_on_discord` and a `policy:` one `policy`, whatever the
+        status. An answer of the app's is read as the router executor reads its row
+        (`executors.router.settle_from_row`): `answered` once `recorded`, as the executor itself normally settles it
+        first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while the row is, until 120 s after the engine
+        first saw it so, and `uncertain` then; and `uncertain` once `submitting` has lasted 90 s, counted from the
+        item's entry into `sending` (its latest event) while it is sending, else from the first tick that saw the row
+        submitting, never from the row's `created` (P-F3). When the reply names the item's own answer, that answer takes
+        the receipt of the same reading (C11.2), as it would from the executor, so the strip follows the row (§12.4 A
+        step 7). The first sight of a timed status is kept in `timed` for the next tick. A reply that names no one the
+        router knows is answered in the pane, as C11 reads an unknown winner, and so is a row with no reply, whose
+        listeners are told of no winner (F-7; the coordinator's ruling on Task 26). An item never goes back: an
+        uncertain one stays so while its row waits, since `awaiting_confirmation` begins only before any outcome."""
         winner = row_winner(row.reply, row.choice, snap.now)
         if row.status == "resolved_elsewhere":
             code = ("superseded" if _newer_at(row, snap.router_rows) else
                     "session_ended" if _session_ended(row, snap) else "question_gone")
             receipt = None
-            if (item["state"] == "sending" and winner is not None
+            if (item["state"] in _ROW_SETTLES and winner is not None
                     and holds_answer(item, winner.get("device_id"), winner.get("answer_id"))):
                 settled = settle_from_row(row, snap.now, None, launcher_dead=False)
                 receipt = None if settled is None else line_receipt(settled[0], None, snap.now, self.ctx.cfg.tz)
@@ -271,7 +278,11 @@ class Withdrawal:
         ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused, on the item and on the
         answer's row of `answers` (`_close`): `closed`, `Already decided: D-<n>`, by John's line for another letter,
         and `item_changed`, `Not sent: item changed`, by a closed topic or its q-id asked again (C11.2; the
-        coordinator's ruling on Task 26), or `uncertain` once it was typed (`_refused_in_sending`)."""
+        coordinator's ruling on Task 26), or `uncertain` once it was typed (`_refused_in_sending`). The app's own
+        answer, typed, that John's line for its letter records is `applied` with the line's `D-<n>`, whatever the
+        item's state, the item answered (`_credited`); and a default stamped after such an answer was sent raises the
+        `not-applied` notice, once the close is written, as the settle raises it from `sending` (`_late_default`; the
+        coordinator's rulings on Task 35, C1 and C2, in 35c)."""
         written = []
         for item in open_items(self.ctx.db):
             files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None
@@ -282,12 +293,36 @@ class Withdrawal:
                 if outcome is None:
                     continue
                 state, code, winner, variant, args, (refused, refusal) = outcome
-                written.append(self._close(item, state, code, snap.now, winner, variant=variant,
-                                           receipt=self._refused_in_sending(item, refused, snap.now, **refusal),
-                                           **args))
+                if state == "answered":  # the app's own answer, which the steward applied
+                    receipt = line_receipt("applied", None, snap.now, self.ctx.cfg.tz)
+                    decision = refusal["decision"]
+                else:
+                    receipt, decision = self._refused_in_sending(item, refused, snap.now, **refusal), None
+                notice = self._late_default(item, winner)
+                written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
+                                           decision=decision, **args))
+                self._raise(notice)
             except Exception as error:
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         return written
+
+    def _late_default(self, item: dict, winner: dict | None) -> tuple[str, dict] | None:
+        """The `not-applied` notice of a steward's default, named by `winner`, that closes a question whose answer of
+        the app's was typed, or may have been, its receipt `sent` or `uncertain`, when the default is stamped after the
+        send, as the settle raises it from `sending` (the coordinator's ruling on Task 35, C2, in 35c); None otherwise.
+        The send's time is when it returned, as the answer's row of `answers` keeps it, else, for a send that never
+        returned, the time of its receipt, after which the default was surely stamped after the send."""
+        answer = item["answer"]
+        if (winner is None or winner["by"] != "steward-default" or answer is None
+                or (answer.get("receipt") or {}).get("state") not in _TYPED_RECEIPTS):
+            return None
+        row = self.ctx.db.execute("SELECT payload FROM answers WHERE device_id = ? AND answer_id = ?",
+                                  (answer["device_id"], answer["answer_id"])).fetchone()
+        returned = None if row is None else json.loads(row["payload"]).get("sent_at")
+        sent_at = parse_ts(answer["receipt"]["at"] if returned is None else returned)
+        if parse_ts(winner["at"]) <= sent_at:
+            return None
+        return "not-applied", {"q_id": item["native"]["q_id"], "key": answer["choice"]}
 
     # Rule 5 (§4.8, §7.3; UX-2, UX-9).
 
@@ -660,6 +695,23 @@ def question_evidence(item: dict, files: StewardFiles, now: float) -> tuple[str,
     return None
 
 
+def _credited(answer: dict, line: Decision, now: float) -> tuple[str, str, dict, int, dict, tuple[str, dict]]:
+    """Rule 4's outcome, as `_steward_outcome` gives it, of the app's own answer `answer`, typed, that John's `line`
+    for its letter records: the item `answered`, credited to the answer itself, its winner the app's, by its device
+    and its answer id, at the line's stamp; its reason the letter and the seconds from the tap to `now`, or for a
+    notification's answer the iPhone or the Watch, as rule 1 credits a recorded answer (`_answered`); and the line's
+    `D-<n>`, which `_steward_evidence` gives the answer beside its `applied` receipt."""
+    winner = {"by": answer.get("by") or "app", "device_id": answer.get("device_id"), "via": answer.get("via"),
+              "choice": line.letter, "at": ts(line.at), "answer_id": answer.get("answer_id")}
+    if winner["by"] == "ha":
+        variant, args = 1, {"key": line.letter, "via": _VIA.get(answer.get("via"), answer.get("via"))}
+    else:
+        given = answer.get("given_at")
+        begun = line.at if given is None else parse_ts(given)
+        variant, args = 0, {"key": line.letter, "secs": max(0, round(now - begun))}
+    return "answered", "answered", winner, variant, args, ("closed", {"decision": f"D-{line.n}"})
+
+
 def _steward_outcome(item: dict, files: StewardFiles, now: float
                      ) -> tuple[str, str, dict | None, int, dict, tuple[str, dict]] | None:
     """What a steward's files make of its open question at `now`: (state, C1.5 code, winner, variant, the reason's
@@ -670,9 +722,12 @@ def _steward_outcome(item: dict, files: StewardFiles, now: float
     answer to the old one would be typed with the q-id and applied to the new. Else a DECISIONS.md line that names the
     q-id closes it as the line says (`decision_outcome`). In `sending` only John's line for another letter than the one
     sent closes it, and refuses the answer; every other line of a question in `sending` is the steward executor's
-    settle's (Task 35). With no line, a closed topic closes every question of the steward, its ledger read or not, and
-    a ledger that was read and lacks the question's row closes it, but in `sending`, where the settle reads the
-    answer's fate from its line or its clock; a ledger that could not be read closes nothing (Task 16)."""
+    settle's (Task 35). Outside `sending`, John's line for the letter of the app's own answer, typed or perhaps typed,
+    its receipt `sent` or `uncertain`, is that answer applied (`_credited`), whatever the item's state (the
+    coordinator's ruling on Task 35, C1, in 35c). With no line, a closed topic closes every question of the steward,
+    its ledger read or not, and a ledger that was read and lacks the question's row closes it, but in `sending`, where
+    the settle reads the answer's fate from its line or its clock; a ledger that could not be read closes nothing (Task
+    16)."""
     found = question_evidence(item, files, now)
     if found is None:
         return None
@@ -681,6 +736,10 @@ def _steward_outcome(item: dict, files: StewardFiles, now: float
     if evidence == "decided":
         if sending and (line.who_kind != "john" or line.letter == (item["answer"] or {}).get("choice")):
             return None
+        answer = item["answer"]
+        if (line.who_kind == "john" and answer is not None and line.letter == answer.get("choice")
+                and (answer.get("receipt") or {}).get("state") in _TYPED_RECEIPTS):
+            return _credited(answer, line, now)
         state, code, variant, args = decision_outcome(line, item)
         return state, code, _decision_winner(line), variant, args, ("closed", {"decision": f"D-{line.n}"})
     if evidence == "gone" and sending:

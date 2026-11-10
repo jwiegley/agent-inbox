@@ -919,3 +919,66 @@ def test_an_answer_the_last_look_refused_as_changed_leaves_by_rule_4_as_gone(tmp
     item = tick(ctx, engine, SENT_AT + 5)
     assert (item["state"], item["stream"], item["reason"]["code"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
         "resolved_elsewhere", None, "question_gone", got, ("refused", got))
+
+# The coordinator's rulings on Task 35, C1 and C2 (applied in Task 35c): rule 4 settles the app's own typed answer
+# `applied`, with the decision, by John's line for its letter, whatever the item's state, crediting the app; and a
+# default stamped after the send raises the not-applied notice from `uncertain` as the settle raises it from `sending`.
+
+from agent_inbox.withdrawal import _steward_outcome
+
+def uncertain_by_its_clock(tmp_path):
+    """The answer typed at SENT_AT and settled `uncertain` by one STATUS tick after its send, its item back in its
+    run."""
+    ctx = sent(tmp_path)
+    engine, heard = engine_for(ctx)
+    assert tick(ctx, engine, SENT_AT + 900)["state"] == "uncertain" and heard == [(STQ, None)]
+    return ctx, engine, heard
+
+@pytest.mark.parametrize("label", [JOHN, "John, in my session (pane or Discord, not distinguishable)"])
+def test_johns_line_for_the_letter_typed_settles_an_uncertain_answer_applied_crediting_the_app(tmp_path, label):
+    ctx, engine, heard = uncertain_by_its_clock(tmp_path)
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T225700Z nix-4 A pin | by: {label} | post: - | mail: -\n")
+    item = get_item(ctx.db, STQ)
+    files = StewardReader(ctx.cfg.conductor_dir).scan()["nix-steward"]
+    assert _steward_outcome(item, files, SENT_AT + 960)[:3] == ("answered", "answered", {
+        "by": "app", "device_id": DEVICE, "via": None, "choice": "A", "at": "2026-11-07T22:57:00.000Z",
+        "answer_id": ANSWER_ID})
+    item = tick(ctx, engine, SENT_AT + 960)
+    applied = {"state": "applied", "code": None, "text": "✓ Applied", "at": ts(SENT_AT + 960)}
+    assert (item["state"], item["stream"], item["answer"]["receipt"], item["answer"]["decision"]) == (
+        "answered", None, applied, "D-4")
+    assert item["reason"]["text"] == f"Answered A · {round(SENT_AT + 960 - (CTX_NOW - 5))} s"  # from the tap
+    assert answers_row(ctx)[:2] == ("applied", applied) and heard == [(STQ, None)]
+
+def test_johns_line_for_another_letter_leaves_an_uncertain_answer_to_the_pane(tmp_path):
+    ctx, engine, heard = uncertain_by_its_clock(tmp_path)
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T225700Z nix-4 B unstable | by: {JOHN} | post: - | "
+                                             "mail: -\n")
+    item = tick(ctx, engine, SENT_AT + 960)
+    assert (item["state"], item["reason"]["text"], item["answer"]["receipt"]["state"], answers_row(ctx)[0]) == (
+        "resolved_elsewhere", "Answered in the pane: B", "uncertain", "uncertain")
+
+@pytest.mark.parametrize("stamp,notice", [("20261107T225700Z", [("not-applied", {"q_id": "nix-4", "key": "A"})]),
+                                          ("20261107T224000Z", [])])  # before the send: no notice
+def test_a_default_stamped_after_the_send_raises_the_notice_from_an_uncertain_answer_too(tmp_path, stamp, notice):
+    ctx, engine, heard = uncertain_by_its_clock(tmp_path)
+    raised = []
+    ctx.raise_notice = lambda check, **args: raised.append((check, args))
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 {stamp} nix-4 B hold | by: steward default | post: - | mail: -\n")
+    item = tick(ctx, engine, SENT_AT + 960)
+    assert (item["state"], item["reason"]["code"], raised) == ("defaulted", "default_applied", notice)
+    assert tick(ctx, engine, SENT_AT + 965)["state"] == "defaulted" and raised == notice  # raised once
+
+def test_a_default_after_an_uncertain_send_is_counted_from_its_receipt_when_it_never_returned(tmp_path):
+    # A send that timed out keeps no `sent_at`: the default is after it when it is after the uncertain receipt.
+    ctx = fleet(tmp_path, sent=RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), True))
+    ctx.clock.t = SENT_AT
+    answer = in_flight(ctx)
+    assert run(send_steward_answer(ctx, get_item(ctx.db, STQ), answer))["state"] == "uncertain"
+    engine, heard = engine_for(ctx)
+    raised = []
+    ctx.raise_notice = lambda check, **args: raised.append((check, args))
+    steward_file(ctx, "DECISIONS.md", append="D-4 20261107T224200Z nix-4 B hold | by: steward default | post: - | "
+                                             "mail: -\n")
+    assert tick(ctx, engine, SENT_AT + 60)["state"] == "defaulted"
+    assert raised == [("not-applied", {"q_id": "nix-4", "key": "A"})]

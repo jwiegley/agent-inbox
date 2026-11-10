@@ -710,12 +710,15 @@ def test_rule_1_leaves_the_receipt_of_an_answer_that_did_not_claim_the_row_that_
     item = get_item(ctx.db, ITEM)
     assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("resolved_elsewhere", SENDING, SENDING)
 
-def test_rule_1_leaves_a_settled_answers_receipt_when_the_row_it_claimed_went_elsewhere(tmp_path):
+def test_rule_1_settles_an_awaiting_answers_receipt_as_a_sending_ones_when_its_row_went_elsewhere(tmp_path):
+    # Amended for the coordinator's ruling on Tasks 30c and 31 (in 35c): rule 1 settles an `awaiting_confirmation`
+    # item's receipt as it does a `sending` one's, so that its answer never reads awaiting a display for good.
     waiting = {**SENDING, "state": "awaiting_confirmation", "text": "Sent; the display has not caught up"}
     ctx = make_ctx(tmp_path); answered(ctx, "awaiting_confirmation", waiting)
     run(engine_over(ctx, [router_row(status="resolved_elsewhere", reply=APP)], T0 + 5).tick())
     item = get_item(ctx.db, ITEM)
-    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("resolved_elsewhere", waiting, waiting)
+    uncertain = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(T0 + 5)}
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)) == ("resolved_elsewhere", uncertain, uncertain)
 
 @pytest.mark.parametrize("result", [TIMED_OUT, EXITED, r1("error", "routing_failed"), {"handled": True}])
 def test_a_row_gone_on_with_no_reply_after_a_call_that_told_nothing_is_refused_as_changed(tmp_path, result):
