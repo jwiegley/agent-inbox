@@ -45,6 +45,22 @@ final class StreamUITests: XCTestCase {
         app.buttons["Chat"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
     }
+    /// While the scene is not active, as when Notification Center comes down over it, a cover hides the window, the
+    /// Positron row's text drawn under it, which the screen drops only at `.background` (C1.6; ruling on Task 32's cover,
+    /// Task 35b).
+    func testTheWindowIsCoveredWhileItsSceneIsNotActive() {
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+        let cover = app.descendants(matching: .any).matching(identifier: "inactive-cover").firstMatch
+        XCTAssertFalse(cover.exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.001))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+        XCTAssertTrue(cover.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(cover.waitForNonExistence(timeout: 10))
+    }
     func testFilterBarNamesWhatItHides() {
         app.buttons["more-menu"].tap(); app.buttons["Filter"].tap()
         app.buttons["host-andoria-08"].tap(); app.buttons["Done"].tap()

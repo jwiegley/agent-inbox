@@ -20,9 +20,14 @@ enum Destination: Hashable {
 /// for a second link to an item John went back from, or the stream's while he is in an item he opened from its row. A
 /// pairing link that comes while the device keeps a pairing asks `Lines.confirmReplacePairing` over whatever is shown, and
 /// only Replace goes on with it (`InboxApp.pairingLinkToConfirm`; ruling on Task 31's links, Task 35b).
+///
+/// While the scene is not active, as when the app switcher takes its snapshot, the window is covered whole, so that no
+/// Positron text shows there: the screens drop the text they hold only at `.background`, after the snapshot (C1.6,
+/// §13.13; ruling on Task 32's cover, Task 35b).
 struct RootView: View {
     let app: InboxApp
     @State private var path: [Destination] = []
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -49,6 +54,15 @@ struct RootView: View {
             }
         }
         .onChange(of: app.routeRequests) { follow(app.route) }
+        .overlay {
+            if scenePhase != .active {
+                Rectangle()
+                    .fill(.background)
+                    .ignoresSafeArea()
+                    .accessibilityElement()
+                    .accessibilityIdentifier("inactive-cover")
+            }
+        }
         .confirmationDialog(
             Text(verbatim: Lines.confirmReplacePairing), isPresented: replacingPairing, titleVisibility: .visible,
             presenting: app.pairingLinkToConfirm
