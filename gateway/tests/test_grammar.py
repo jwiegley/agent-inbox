@@ -68,8 +68,8 @@ def test_the_controls_are_the_nine_whose_effects_c11_6_prints():
 def test_control_of_reads_a_lines_first_word(line, found):
     assert control_of(line) == found
 
-@pytest.mark.parametrize("text", ["nix-4 a\r\nThanks", "Thanks\rnix-4 a", "Thanks nix-4 a", "Thanks digest",
-                                  "nix-4​ a", " nix-4 a ", "NIX-4 A", "rate nix-4 NOISE"])
+@pytest.mark.parametrize("text", ["nix-4 a\r\nThanks", "Thanks\rnix-4 a", "Thanks\u2028nix-4 a", "Thanks\u2029digest",
+                                  "nix-4\u200b a", "\xa0nix-4 a\xa0", "NIX-4 A", "rate nix-4 NOISE"])
 def test_every_line_of_the_text_as_it_would_be_typed_is_checked(text):
     # CR and CRLF are LF once sanitized (C0.4), U+2028 and U+2029 end a line too, and the invisible characters that
     # the sanitizer removes split no line of the grammar in two.
@@ -108,8 +108,8 @@ def test_a_topic_not_known_leaves_its_name_out_of_closes_effect():
 
 def test_the_name_a_drop_shows_is_the_sanitizers_output():
     secret = "sk-ant-" + "a" * 30
-    effect = refusal(f"drop pi​ {secret}")[1]["effect"]
-    assert secret not in effect and effect.startswith("drop pi ") and "​" not in effect
+    effect = refusal(f"drop pi\u200b {secret}")[1]["effect"]
+    assert secret not in effect and effect.startswith("drop pi ") and "\u200b" not in effect
 
 def test_the_refusals_line_is_c11_1s_with_the_effect():
     status, body = error_body(GatewayError("confirm_control", **refusal("D-3 undo")[1]), TZ)
@@ -138,3 +138,21 @@ def test_a_control_behind_a_list_mark_needs_its_confirmation():
     assert refusal("Status first.\n- pause") == ("confirm_control", {
         "control": "pause", "effect": "pause nix-steward: it stops nudging and offering"})
     assert passes("Status first.\n- pause", confirm="pause")
+
+
+# The coordinator's ruling on Tasks 30c and 31 (applied in Task 35c): no source or test file holds an invisible
+# character literally, U+2028 and U+2029 among them, which a reader or a tool may take for a line end or for nothing;
+# each is written as its escape.
+
+import unicodedata
+
+def test_no_source_or_test_file_holds_an_invisible_character_literally():
+    gateway = Path(__file__).parents[1]
+    found = {}
+    for path in sorted([*(gateway / "agent_inbox").rglob("*.py"), *(gateway / "tests").rglob("*.py")]):
+        for number, text in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+            for char in text:
+                kind = unicodedata.category(char)
+                if kind in ("Cf", "Zl", "Zp") or (kind == "Zs" and char != " ") or (kind == "Cc" and char != "\t"):
+                    found.setdefault(f"{path.relative_to(gateway)}:{number}", set()).add(f"U+{ord(char):04X}")
+    assert found == {}

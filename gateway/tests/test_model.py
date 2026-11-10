@@ -75,12 +75,12 @@ def test_canonical_json_follows_c52():
     assert canonical_json({"b": 1, "a": 2, "B": 3, "_": 4}) == b'{"B":3,"_":4,"a":2,"b":1}'  # by UTF-8 byte, no spaces
     assert canonical_json([0, -7, 2**53 - 1, True, False, None, {}, []]) == (
         b"[0,-7,9007199254740991,true,false,null,{},[]]")
-    words = '"\\\b\t\n\f\r\x00\x01\x1f/\x7f é\U0001d538'
+    words = '"\\\b\t\n\f\r\x00\x01\x1f/\x7f\u2028é\U0001d538'
     assert canonical_json(words) == (
         b'"' + b'\\"' + b"\\\\"                         # " and \ are escaped
         + b"\\b\\t\\n\\f\\r" + b"\\u0000\\u0001\\u001f"  # the short escapes, then other controls as \u00xx
         + b"/\x7f"                                      # / and U+007F are not escaped
-        + " é\U0001d538".encode("utf-8") + b'"')   # everything beyond ASCII is written literally
+        + "\u2028é\U0001d538".encode("utf-8") + b'"')   # everything beyond ASCII is written literally
 
 @pytest.mark.parametrize("doc", [1.5, 1.0, float("nan"), float("inf"), [1.5], (2, 1.5), {"a": {"b": [{"c": 1.0}]}},
                                  {"a": (0.5,)}], ids=repr)

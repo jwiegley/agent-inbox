@@ -282,7 +282,7 @@ def test_a_frame_is_compact_json_on_one_line_its_text_written_as_it_is():
                                           b'"check":1,"unreachable":{"clio":11}}\n\n')
     # JSON escapes CR and LF; NEL and the line and paragraph separators are escaped too, since a reader that splits
     # text into lines by Unicode's rules would break the data line at them. The JSON still decodes to the same text.
-    text = "one\ntwo\rthree\u0085four five six"
+    text = "one\ntwo\rthree\u0085four\u2028five\u2029six"
     frame = sse_frame("health", {"text": text})
     assert frame == b'event: health\ndata: {"text":"one\\ntwo\\rthree\\u0085four\\u2028five\\u2029six"}\n\n'
     assert len(frame.decode().splitlines()) == 3 and json.loads(frame.decode().splitlines()[1][6:]) == {"text": text}
