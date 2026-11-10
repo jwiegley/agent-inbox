@@ -1,0 +1,38 @@
+import AgentInboxCore
+import SwiftUI
+
+/// The chat's composer (§7.2): one field that grows to six lines as John writes, and Send beside it, the primary control once
+/// the field holds text. Dictation is the keyboard's own microphone, one tap away. The field keeps John's text as he wrote
+/// it; what hera would refuse, the chat's model refuses before anything goes (`ChatModel.send()`).
+struct ComposerView: View {
+    @Binding var draft: String
+    let send: @MainActor () -> Void
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(text: $draft, axis: .vertical) {
+                Text(verbatim: Lines.message)
+            }
+            .lineLimit(1...6)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(minHeight: 44)
+            .background(.fill.tertiary, in: .rect(cornerRadius: 22))
+            .accessibilityIdentifier("composer")
+            Button(action: send) {
+                Label {
+                    Text(verbatim: Lines.send)
+                } icon: {
+                    Image(systemName: "arrow.up")
+                }
+                .labelStyle(.iconOnly)
+                .font(.body.weight(.semibold))
+                .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.circle)
+            .disabled(draft.isEmpty)
+            .accessibilityIdentifier("send")
+        }
+    }
+}

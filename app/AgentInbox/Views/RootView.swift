@@ -2,8 +2,8 @@ import AgentInboxCore
 import SwiftUI
 
 /// Where the stream leads (§5, §5.3, §5.4): an item's screen, a chat's, the read history, the health view, the conductors and
-/// the settings. An item opens the item screen's pager (Task 33); each other shows a placeholder until its screen lands
-/// (Tasks 34 to 36).
+/// the settings. An item opens the item screen's pager (Task 33) and a chat its screen (Task 34); each other shows a
+/// placeholder until its screen lands (Tasks 35 and 36).
 enum Destination: Hashable {
     case item(String), chat(String), history, health, conductors, settings
 
@@ -33,6 +33,8 @@ struct RootView: View {
                             switch destination {
                             case .item(let id):
                                 ItemPagerView(app: app, first: id, path: $path)
+                            case .chat(let id):
+                                ChatView(app: app, chatId: id, path: $path)
                             default:
                                 DestinationPlaceholder(app: app, destination: destination)
                             }
@@ -96,8 +98,8 @@ extension InboxApp {
     }
 }
 
-/// What a destination shows until its screen lands (Tasks 34 to 36): its title, the row's title of a chat, as its row shows
-/// it, and the destination's name otherwise.
+/// What a destination shows until its screen lands (Tasks 35 and 36): its title, the destination's name. An item and a chat
+/// have their screens and never come here; for them it would show the row's title.
 private struct DestinationPlaceholder: View {
     let app: InboxApp
     let destination: Destination

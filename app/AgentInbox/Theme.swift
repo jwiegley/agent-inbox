@@ -21,6 +21,8 @@ enum Theme {
     static let deadline = Color.orange
     /// Only beside a confirmed receipt's check mark.
     static let confirmed = Color.green
+    /// The faint tint under John's own messages in a chat, which sit right-aligned on it (§7.2).
+    static let johnsMessage = Color.accentColor.opacity(0.12)
     /// The advance to the next item: 180 ms, with no bounce.
     static let advance = Animation.easeOut(duration: 0.18)
     /// A row leaving the stream.
