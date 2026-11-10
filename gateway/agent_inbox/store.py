@@ -611,24 +611,23 @@ def compacted_through(db: sqlite3.Connection) -> int:
 
 
 def prune(db: sqlite3.Connection, now: float) -> int:
-    """Delete what has outlived its keeping, and return the number of items deleted. An item goes 30 days after it
-    left the stream, unless it is in flight (design §12.9), and with it the chat messages of a chat the store no
-    longer holds. What else holds John's words or a session's goes after 30 days as well, as item content does (the
+    """Delete what has outlived its keeping, and return the number of items deleted. An item goes 30 days after it left
+    the stream, unless it is in flight (design §12.9), and with it the chat messages of a chat the store no longer
+    holds. What else holds John's words or a session's goes after 30 days as well, as item content does (the
     coordinator's rulings on Tasks 5, 29 and 34): an answer's or a message's row of `answers`, the condition John typed
     among what it keeps, by when it was given, unless the item or the chat it went to is still open (`open_items`), as
     that item is kept then, the same words in its answer; a hold no longer pending, by when it was placed; a send of the
     conductor route no longer in flight, its prompt John's text, by when it was sent, or, sent never, by when its hold
     was placed, or, its hold gone, by its own stamp, `created_at` (the coordinator's ruling on Task 36, in 40c), a send
-    that none of these tells being kept; a Not a question report; and a refresh request, by when it was made. A
-    pairing code goes once it has expired, unless the device that it paired is still pending, as while
-    `agent-inbox pair` still looks for it, or its rekey still waits for the terminal, which `pairing.expire_pending`
-    drops 10 minutes after its POST. Audit records go after a year, the oldest first: the run of records older than a
-    year that follows the chain's base goes, and the last of them is kept as C2.4's `audit.base` in
-    `meta.audit_base_seq` and `meta.audit_base_hash`; but the records that prune keeps whatever their age
-    (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's links, while an active device needs them, each named
-    by its seq and digest in `meta.audit_kept` beside the base. A record below the base that prune did not leave
-    there as it is now is left as it was found, for the verify to report, and a run to be cut that does not link is not
-    cut (`_prune_audit`). Nonces go 600 s after they were seen."""
+    that none of these tells being kept; a Not a question report; and a refresh request, by when it was made. A pairing
+    code goes once it has expired, unless the device that it paired is still pending, as while `agent-inbox pair` still
+    looks for it, or its rekey still waits for the terminal, which `pairing.expire_pending` drops 10 minutes after its
+    POST. Audit records go after a year, the oldest first: the run of records older than a year that follows the chain's
+    base goes, and the last of them is kept as C2.4's `audit.base` in `meta.audit_base_seq` and `meta.audit_base_hash`;
+    but the records that prune keeps whatever their age (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's
+    links, while an active device needs them, each named by its seq and digest in `meta.audit_kept` beside the base. A
+    record below the base that prune did not leave there as it is now is left as it was found, for the verify to report,
+    and a run to be cut that does not link is not cut (`_prune_audit`). Nonces go 600 s after they were seen."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",

@@ -332,10 +332,10 @@ class Holds:
         before, as a Mark read of an uncertain or refused item has it (the review of Task 38). An item `held` that no
         hold `held` or `applied` names, one that the drop of its hold at this start could not give back
         (`drop_pending_at_start`'s drop alone), or whose hold an earlier failure left and the prune took, is settled
-        alone (`_unheld`), logged as `holds.unheld`, with no receipt and no hold's record, since no hold names an
-        answer for it (the coordinator's ruling on Task 38, in 40c), so that it is out of the stream for good no longer.
-        Each hold, and each item settled alone, is settled in a transaction of its own, so that one that cannot be is
-        logged as `holds.cut_off_failed` and keeps no other from its settle."""
+        alone (`_unheld`), logged as `holds.unheld`, with no receipt and no hold's record, since no hold names an answer
+        for it (the coordinator's ruling on Task 38, in 40c), so that it is no longer out of the stream for good. Each
+        hold, and each item settled alone, is settled in a transaction of its own, so that one that cannot be is logged
+        as `holds.cut_off_failed` and keeps no other from its settle."""
         db = self.ctx.db
         holding: dict[str, dict] = {}
         unheld: list[str] = []

@@ -10,10 +10,9 @@ Each call that writes is recorded with the request's signature (§12.9, which re
 rulings on Task 12 and on Task 37, in 40c): an approval under `build-approve` and a request under `refresh`, each with
 the verdict `accepted` in the transaction of what it changes, and a refusal by the handler under the same op, with the
 verdict `refused`, its code and what the request named (`api.app._refusal_recorded`), which `audit.approvals` leaves
-out. An approval whose refresh could not
-be asked for stands (`builds.RefreshUnasked`): it is answered as approved and logged as `build.request_unwritten`. A
-request's body is C3.5's `{"profile_expires_at"}`, read for its shape alone: the device reports the same expiry at
-every sync (C9.4), which keeps it on the device's row."""
+out. An approval whose refresh could not be asked for stands (`builds.RefreshUnasked`): it is answered as approved and
+logged as `build.request_unwritten`. A request's body is C3.5's `{"profile_expires_at"}`, read for its shape alone: the
+device reports the same expiry at every sync (C9.4), which keeps it on the device's row."""
 import asyncio
 
 from aiohttp import web
