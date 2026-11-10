@@ -164,15 +164,17 @@ final class HistoryUITests: XCTestCase {
     }
 
     /// ⌕ opens the history with its search field in use, and a search asks hera: what it finds shows, and what it does not
-    /// leaves nothing, though the store's history holds the item.
+    /// says `Nothing found.` (`Lines.searchFoundNothing`), though the store's history holds the item; and the line goes with
+    /// the text.
     func testSearchAsksHeraAndHasItsFieldInUseAtOnce() {
         app.buttons["search"].tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.typeText("zebra")
-        XCTAssertTrue(app.staticTexts["No Results for “zebra”"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Nothing found."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Answered 2 · 9 s"].exists)
         app.buttons["Clear text"].tap()
         XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Nothing found."].exists)
         // Only the item's ask, which a row does not show, holds the word: hera found it. The iPad's field gives up its keyboard
         // with the text.
         app.searchFields.firstMatch.tap()
@@ -180,6 +182,27 @@ final class HistoryUITests: XCTestCase {
         app.typeText("suite")
         XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].exists)
-        XCTAssertFalse(app.staticTexts["No Results for “suite”"].exists)
+        XCTAssertFalse(app.staticTexts["Nothing found."].exists)
+    }
+
+    /// A search whose hits Recently Answered leaves out has found something, so it does not say `Nothing found.`: hera has the
+    /// notice John marked read, which the filter hides, and which comes back with the filter off.
+    func testHitsThatRecentlyAnsweredLeavesOutAreNotNothingFound() {
+        openHistoryOfEachKind()
+        // A switch in a row spans the row, which a tap at its centre misses: the tap is where the control is.
+        let toggle = app.switches["Recently Answered"]
+        let flip = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -35, dy: 0))
+        flip.tap()
+        XCTAssertTrue(app.staticTexts["Marked read"].waitForNonExistence(timeout: 5))
+        app.searchFields.firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        // Only the notice John marked read has this word.
+        app.typeText("ledger-sync")
+        XCTAssertTrue(app.descendants(matching: .any)["search-progress"].waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Nothing found."].exists)
+        XCTAssertFalse(app.staticTexts["Marked read"].exists)
+        flip.tap()
+        XCTAssertTrue(app.staticTexts["Marked read"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Nothing found."].exists)
     }
 }
