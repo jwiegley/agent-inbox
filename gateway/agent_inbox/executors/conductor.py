@@ -64,9 +64,11 @@ a poll gives it. A completed turn is the agent's message in the session's chat, 
 C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`. A reply to More or Digest begins the
 steward's chat when it has none (§7.1); a reply to John's own asks, his message, More and Digest, brings a chat done for
 now back to the stream (§7.3); any reply is the chat's newest agent message, its `since`, its ask and its chips (C1.1,
-C1.2). A row whose reply has not come an hour after its send ends `held`, logged as `conductor.no_reply`, as the
-discussion worker holds a turn after its hour (§7.6), so that no row is read for good (the coordinator's ruling on Task
-34); a poll that the launcher failed is made again a minute after the failure, not at every tick.
+C1.2). A row not settled an hour after its send ends `held`, as the discussion worker holds a turn after its hour
+(§7.6), so that no row is read for good (the coordinator's rulings on Task 34 and on Task 35c, in 40d): one whose poll
+is still pending or failed, logged as `conductor.no_reply`, and one whose reply has come, to a More or a Digest, for a
+steward whose chat cannot be begun, its session naming no conductor, logged once as `conductor.no_chat`. A poll that
+the launcher failed is made again a minute after the failure, on the monotonic clock, not at every tick.
 
 The reply is marked `after_other_input` when the poll saw another human request first (§7.5, C2.2): the newest request
 that the session took before the prompt, which the copy's snapshot finds and each poll carries in its state
@@ -82,8 +84,10 @@ waits for its reply the chat's turn is the agent's.
 
 The steward calls' text is made when their holds fall due, from the op and the target the hold names, and for D-n undo
 the decision that its call kept in the hold's `note` (`apply_typed`), so that nothing of a call waits in the process.
-The conductor that owns a session has one rule (`conductor_of`), and a chat that a call of the app's opens is made and
-recorded by one transaction (`open_chat`), for `POST /v1/chats` and for Chat on a steward question alike.
+The conductor that a session is has one evidence rule, the session's own `conductor_name` as agent-deck lists it
+(`conductor_name_of`), which `conductor_of` and the engine's `_steward_session` share, and a chat that a call of the
+app's opens is made and recorded by one transaction (`open_chat`), for `POST /v1/chats` and for Chat on a steward
+question alike.
 
 A chat's messages, the reply, a divider and John's own, are stored withheld in their events when the chat is Positron's
 (C1.6; the coordinator's ruling on Task 22: a conductor's chat is Positron's exactly when `is_positron` says so for its
@@ -208,7 +212,8 @@ class _Flight:
 # The sends of this process that have a `sending` row and no settle yet, by their ids. None outlives the process: a
 # restart's sends are settled from their rows alone.
 _FLIGHTS: dict[str, _Flight] = {}
-# When the launcher last failed a `sent` row's poll, by the send's id, on the ticks' clock: the poll is made again only
+# When the launcher last failed a `sent` row's poll, by the send's id, on the context's monotonic clock, so that a step
+# of the wall clock defers no poll (the coordinator's ruling on Task 35c, in 40d): the poll is made again only
 # POLL_RETRY_S after it. A restart forgets it, and polls at once.
 _POLL_FAILED: dict[str, float] = {}
 
@@ -589,16 +594,26 @@ def conductor_session(ctx: Context, name: str) -> Session | None:
     return None if named is None or named["session_id"] is None else ctx.catalog.session(named["session_id"])
 
 
-def conductor_of(ctx: Context, session_id: str) -> tuple[str, Session] | None:
-    """The conductor that owns the session `session_id`, the one rule for it (the coordinator's ruling on Task 34): its
-    name as the catalog's conductors name the session, and the catalog's row of the session; None while the catalog's
-    conductors name no conductor of it, or the catalog lacks the session, or there is no catalog. A session's own
-    `conductor_name` is no evidence, since a worker's names the conductor that made it."""
-    if ctx.catalog is None:
+def conductor_name_of(session: Session | None) -> str | None:
+    """The conductor that `session` is, by agent-deck's own word, the one evidence rule for it (the coordinator's ruling
+    on Task 35c, in 40d): a local session's `conductor_name`, which agent-deck 1.16.38 lists only for a session that it
+    flags as a conductor's, from the name that `conductor setup` stamped, the conductor directory's meta.json or the
+    session's title (`ListedConductorName`), so that a worker, which it never names so, is no conductor's. None for a
+    remote's session, for one listed without it, and for none. `conductor_of` and the engine's `_steward_session` read
+    a conductor's session by it."""
+    if session is None or session.remote is not None:
         return None
-    name = next((row["name"] for row in ctx.catalog.conductors() if row["session_id"] == session_id), None)
-    session = None if name is None else ctx.catalog.session(session_id)
-    return None if session is None else (name, session)
+    return session.conductor_name or None
+
+
+def conductor_of(ctx: Context, session_id: str) -> tuple[str, Session] | None:
+    """The conductor that owns the session `session_id`, the one rule for it (the coordinator's rulings on Task 34 and
+    on Task 35c, in 40d): the conductor that the catalog's row of the session names (`conductor_name_of`), as the
+    engine finds a steward's own session (`engine._steward_session`), and that row; None while the catalog lacks the
+    session or its row names no conductor, and with no catalog."""
+    session = None if ctx.catalog is None else ctx.catalog.session(session_id)
+    name = conductor_name_of(session)
+    return None if name is None else (name, session)
 
 
 async def steward_files(ctx: Context, name: str) -> StewardFiles | None:
@@ -629,8 +644,8 @@ def open_chat(ctx: Context, chat_id: str, made: dict | None, *, device_id: str, 
 
 async def _first_chat(ctx: Context, session_id: str, now: float) -> dict | None:
     """The chat that a reply to More or Digest begins (§7.1), for the steward whose session is `session_id`
-    (`conductor_of`), with the steward's files read off the event loop. None while the catalog's conductors name no
-    conductor of the session."""
+    (`conductor_of`), with the steward's files read off the event loop. None while the catalog's row of the session
+    names no conductor."""
     found = conductor_of(ctx, session_id)
     if found is None:
         return None
@@ -712,7 +727,7 @@ async def match_replies(ctx: Context, now: float) -> int:
     logged and left for the next tick."""
     settle_cut_off(ctx, now)
     rows = [row for row in ctx.db.execute("SELECT * FROM conductor_sends WHERE state = 'sent' ORDER BY sent_at, rowid")
-            if _poll_due(row["send_id"], now)]
+            if _poll_due(ctx, row["send_id"])]
     if not rows:
         return 0
     info = routercopy.current(ctx.db, ctx.cfg)
@@ -737,11 +752,11 @@ async def match_replies(ctx: Context, now: float) -> int:
     return replied
 
 
-def _poll_due(send_id: str, now: float) -> bool:
-    """Whether the send's row is to be polled at `now`: unless the launcher failed its last poll less than POLL_RETRY_S
-    before."""
+def _poll_due(ctx: Context, send_id: str) -> bool:
+    """Whether the send's row is to be polled now: unless the launcher failed its last poll less than POLL_RETRY_S
+    before, on the context's monotonic clock (`_POLL_FAILED`)."""
     failed = _POLL_FAILED.get(send_id)
-    return failed is None or now - failed >= POLL_RETRY_S
+    return failed is None or ctx.clock.monotonic() - failed >= POLL_RETRY_S
 
 
 async def _poll(transcripts: Transcripts, row: sqlite3.Row) -> dict:
@@ -753,15 +768,24 @@ async def _poll(transcripts: Transcripts, row: sqlite3.Row) -> dict:
 
 async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int:
     """What one row's poll `result` makes of the row: 1 when the row turned `replied`, else 0. A pending poll keeps its
-    state as the row's baseline; one that the launcher failed is made again a minute on; either, an hour after the
-    send, ends the row `held` (`_unmatched`); and a poll that the copy held, or that answered out of form, ends it
-    at once."""
+    state as the row's baseline; one that the launcher failed is made again a minute on; a completed one to a More or a
+    Digest whose chat cannot be begun yet, its session naming no conductor (`_first_chat`), waits for it; each of the
+    three, an hour after the send, ends the row `held` (`_unmatched`), the last logged as `conductor.no_chat`, once, so
+    that the hour bounds every row not yet settled (the coordinator's ruling on Task 35c, in 40d); and a poll that the
+    copy held, or that answered out of form, ends it at once."""
     baseline = json.loads(row["baseline"])
     outcome = result.get("outcome")
-    if outcome == "completed" and isinstance(result.get("content"), str):
-        return await _replied(ctx, row, sanitize(result["content"]), now, baseline=_learned(baseline, result),
-                              observed=_observed_request(result))
     expired = row["sent_at"] is not None and now - row["sent_at"] > NO_REPLY_S
+    if outcome == "completed" and isinstance(result.get("content"), str):
+        made = None
+        if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
+            made = await _first_chat(ctx, row["session_id"], now)
+            if made is None:  # no chat to take the reply yet: it waits, for the hour
+                if expired:
+                    _unmatched(ctx, row, now, event="conductor.no_chat")
+                return 0
+        return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=_learned(baseline, result),
+                        observed=_observed_request(result))
     if outcome == "pending" and isinstance(result.get("state"), dict):
         kept = {**_learned(baseline, result), "state": result["state"]}
         if expired:
@@ -776,7 +800,7 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
         if expired:
             _unmatched(ctx, row, now, event="conductor.no_reply")
         else:
-            _POLL_FAILED[row["send_id"]] = now
+            _POLL_FAILED[row["send_id"]] = ctx.clock.monotonic()
         return 0
     _unmatched(ctx, row, now)
     return 0
@@ -811,20 +835,13 @@ def _after_other_input(db: sqlite3.Connection, row: sqlite3.Row, observed: str |
     return isinstance(known, str) and known != observed
 
 
-async def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, baseline: dict,
-                   observed: str | None) -> int:
+def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dict | None, baseline: dict,
+             observed: str | None) -> int:
     """The reply, `text` sanitized already, written in one transaction: the agent's message in the chat, when it says
     anything, marked `after_other_input` when the poll saw another human request first, the newest before the prompt
-    being `observed` (`_after_other_input`), in a chat that a reply to More or Digest begins when there is none; John's
-    message, `replied`; the chat, its newest agent message this one; and the row, `replied`, its baseline `baseline`,
-    which keeps the request that the poll gave. A first chat whose conductor the catalog does not name waits for the
-    next tick."""
-    made = None
-    if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
-        made = await _first_chat(ctx, row["session_id"], now)
-        if made is None:
-            log_event("conductor.no_chat", send=row["send_id"], session=row["session_id"])
-            return 0
+    being `observed` (`_after_other_input`), in the chat `made` that a reply to More or Digest begins when the store
+    holds none, None for any other; John's message, `replied`; the chat, its newest agent message this one; and the
+    row, `replied`, its baseline `baseline`, which keeps the request that the poll gave."""
     db = ctx.db
     with txn(db):
         if not _still_sent(db, row["send_id"]):

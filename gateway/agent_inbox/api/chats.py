@@ -3,7 +3,7 @@
 the chat calls, each write held like every write John makes in the app.
 
 `POST /v1/chats` (C3.4, §7.8) opens the chat of a conductor's or a steward's session, by the conductor route, made when
-the store holds none (`executors.conductor.new_chat`): a session that is no conductor's the catalog names
+the store holds none (`executors.conductor.new_chat`): a session whose row in the catalog names no conductor
 (`executors.conductor.conductor_of`, the one rule for it) is `chat_unavailable` until slice 4. It types nothing, so it
 is not held, and it is made and recorded as `chat` by the one block that Chat on an item uses too
 (`executors.conductor.open_chat`).
@@ -100,10 +100,11 @@ _PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write pat
 
 
 def routes(ctx: Context) -> list[web.RouteDef]:
-    async def open_chat(request: web.Request) -> web.Response:
+    async def chat(request: web.Request) -> web.Response:
         """C3.4: the chat with a conductor or a steward, 200 with `{"chat_id", "created"}`, or the first refusal of
         `_open`. Each is recorded as `chat`, with the device and the chat, where the request names a session of C0.5's
-        form."""
+        form. Named for its record, as each handler here is, so that it shadows no executor's `open_chat` (the
+        coordinator's ruling on Task 35c, in 40d)."""
         device_id = request[DEVICE]["device_id"]
         named = {"device_id": device_id, "target": None}
         with _refusal_recorded(ctx, request, "chat", **named):
@@ -169,7 +170,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             accepted = await _undo(ctx, request, device_id, steward, decision, json_body(request))
         return json_response(accepted, 202)
 
-    return [web.post("/v1/chats", open_chat),
+    return [web.post("/v1/chats", chat),
             web.post("/v1/chats/{chat_id}/messages", message),
             web.post("/v1/chats/{chat_id}/messages/{message_id}/resend", resend),
             web.post("/v1/chats/{chat_id}/done", done),
@@ -197,7 +198,7 @@ def _chat(ctx: Context, chat_id: str) -> dict | None:
 
 async def _open(ctx: Context, request: web.Request, device_id: str, session_id: object) -> dict:
     """The chat that `session_id` opens, `{"chat_id", "created"}`: `session` a session id of C0.5's form, else
-    `malformed`; a session that the catalog names as a conductor's, and lists, else `chat_unavailable` (C3.4: slice 1
+    `malformed`; a session that the catalog lists, its row naming its conductor, else `chat_unavailable` (C3.4: slice 1
     opens no other session's chat; `executors.conductor.conductor_of`); then `chat:<session>`, made by `new_chat` when
     the store holds none, with a steward's files read off the event loop for its topic, and recorded as `chat`, with the
     chat and whether it was made (`executors.conductor.open_chat`)."""

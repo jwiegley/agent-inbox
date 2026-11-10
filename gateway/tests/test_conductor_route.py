@@ -233,10 +233,12 @@ def conductor_row(name, session_id):
     return {**STATUS["conductors"][0], "name": name, "session_id": session_id, "session_title": f"conductor-{name}"}
 
 
-async def relisted(ctx, conductors=None, **fields):
+async def relisted(ctx, conductors=None, others=None, **fields):
     """The context's catalog read again from agent-deck's listing, the steward's session's row with `fields` changed,
-    and `conductors` in place of the fixture's when given."""
-    listed = [dict(row, **fields) if row["id"] == SID else row for row in LISTED]
+    each other row with the fields `others` gives it by its id, and `conductors` in place of the fixture's when
+    given."""
+    listed = [dict(row, **fields) if row["id"] == SID else dict(row, **(others or {}).get(row["id"], {}))
+              for row in LISTED]
     status = {**STATUS, "conductors": STATUS["conductors"] if conductors is None else conductors}
     catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner({("list",): listed, ("conductor", "status"): status}, []))
     await catalog.refresh_local()
@@ -562,7 +564,9 @@ def test_a_stewards_chat_holds_its_text_to_the_grammar_on_every_line(tmp_path, t
 
 def test_a_conductor_that_is_no_steward_takes_text_the_steward_grammar_would_refuse(tmp_path):
     ctx, d = setup(tmp_path)
-    run(relisted(ctx, conductors=[*STATUS["conductors"], conductor_row("director", "0a1b2c3d-1794000000")]))
+    # amended for the coordinator's ruling on Task 35c (in 40d): a session is a conductor's by its own conductor_name
+    run(relisted(ctx, conductors=[*STATUS["conductors"], conductor_row("director", "0a1b2c3d-1794000000")],
+                 others={"0a1b2c3d-1794000000": {"conductor_name": "director"}}))
     director = "chat:0a1b2c3d-1794000000"
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -577,7 +581,9 @@ def test_a_conductor_that_is_no_steward_takes_text_the_steward_grammar_would_ref
 
 def test_a_positron_conductors_chat_withholds_its_messages_in_every_event(tmp_path):
     ctx, d = setup(tmp_path)
-    run(relisted(ctx, conductors=[conductor_row("director", "9b8a7c6d-1794005000")]))  # the Positron group's session
+    # the Positron group's session, a conductor's by its own conductor_name (amended for the ruling on Task 35c, 40d)
+    run(relisted(ctx, conductors=[conductor_row("director", "9b8a7c6d-1794005000")],
+                 others={"9b8a7c6d-1794005000": {"conductor_name": "director"}}))
     chat_id = "chat:9b8a7c6d-1794005000"
     ctx.run = answering(ctx.calls, identity={**IDENTITY, "session": "9b8a7c6d-1794005000"})
     async def go():
@@ -900,7 +906,9 @@ def test_a_poll_the_copy_holds_ends_the_row_and_one_the_launcher_failed_is_read_
     held = {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable: A different human "
                                          "prompt was accepted"}
     ctx.run = answering(ctx.calls, transcript=held)
-    # amended for the coordinator's ruling on Task 34 (in 35c): read again a minute after the launcher failed it
+    # amended for the coordinator's ruling on Task 34 (in 35c): read again a minute after the launcher failed it; and
+    # for the ruling on Task 35c (in 40d): a minute of the monotonic clock, which the FakeClock moves only by `advance`
+    ctx.clock.advance(65)
     assert run(match_replies(ctx, NOW + 65)) == 0 and rows(ctx)[0]["state"] == "held"
     (john,) = messages(ctx)
     assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["sent_at"]) == (
@@ -1676,16 +1684,83 @@ def test_a_row_with_no_reply_an_hour_after_its_send_ends_held(tmp_path, caplog):
     assert run(match_replies(ctx, NOW + 3700)) == 0 and len(polls(ctx)) == count  # read no more
 
 
+def ticked_at(ctx, at):
+    """The replies matched at NOW + `at`, the context's clock, its monotonic reading with it, advanced there first."""
+    ctx.clock.advance(NOW + at - ctx.clock.now())
+    return run(match_replies(ctx, ctx.clock.now()))
+
+
 def test_a_poll_the_launcher_failed_is_made_again_once_a_minute(tmp_path):
+    # Amended for the coordinator's ruling on Task 35c (in 40d): the minute is the monotonic clock's, which the
+    # FakeClock moves only by `advance`.
     ctx, _ = sent_message(tmp_path)
     ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
     for at in (5, 10, 30, 64):
-        assert run(match_replies(ctx, NOW + at)) == 0
+        assert ticked_at(ctx, at) == 0
     assert len(polls(ctx)) == 1 and rows(ctx)[0]["state"] == "sent"
-    assert run(match_replies(ctx, NOW + 65)) == 0 and len(polls(ctx)) == 2  # a minute after the failure
+    assert ticked_at(ctx, 65) == 0 and len(polls(ctx)) == 2  # a minute after the failure
     ctx.run = answering(ctx.calls, transcript=completed("Back."))
-    assert run(match_replies(ctx, NOW + 100)) == 0  # 35 s after the second failure: not yet
-    assert run(match_replies(ctx, NOW + 125)) == 1 and rows(ctx)[0]["state"] == "replied"
+    assert ticked_at(ctx, 100) == 0  # 35 s after the second failure: not yet
+    assert ticked_at(ctx, 125) == 1 and rows(ctx)[0]["state"] == "replied"
+
+
+# The coordinator's rulings on Task 35c (applied in Task 40d): a failed poll is paced on the monotonic clock; the hour
+# bounds every row not yet settled, a reply whose chat cannot be begun among them; the handler of `POST /v1/chats` no
+# longer shadows the executor's `open_chat`; and a session is a conductor's by one evidence rule, its own
+# `conductor_name`, which `conductor_of` and the engine's `_steward_session` share.
+
+from agent_inbox.api import chats as chats_api
+from agent_inbox.engine import _steward_session
+from agent_inbox.executors.conductor import conductor_name_of, conductor_of
+
+
+def test_a_failed_poll_is_paced_on_the_monotonic_clock_across_a_backward_step_of_the_wall_clock(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+    assert ticked_at(ctx, 5) == 0 and len(polls(ctx)) == 1
+    ctx.clock.t -= 600  # the wall clock steps back, as an NTP step does; the monotonic clock does not
+    ctx.clock.advance(59)
+    assert run(match_replies(ctx, ctx.clock.now())) == 0 and len(polls(ctx)) == 1  # 59 s since the failure
+    ctx.clock.advance(1)
+    assert run(match_replies(ctx, ctx.clock.now())) == 0 and len(polls(ctx)) == 2  # a minute, whatever the wall says
+
+
+def test_a_reply_whose_chat_cannot_be_begun_ends_held_after_the_hour_logged_once(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    run(relisted(ctx, conductors=[], conductor_name=None))  # no conductor named for the session any more
+    ctx.run = answering(ctx.calls, transcript=completed("Digest: quiet."))
+    for at in (30, 1800, 3600):  # the reply waits for its chat, for the hour
+        assert ticked_at(ctx, at) == 0 and rows(ctx)[0]["state"] == "sent"
+    assert ticked_at(ctx, 3601) == 0 and rows(ctx)[0]["state"] == "held"
+    assert get_item(ctx.db, STEWARD_CHAT) is None and messages(ctx) == []
+    logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [e["send"] for e in logged if e["event"] == "conductor.no_chat"] == [rows(ctx)[0]["send_id"]]  # once
+    count = len(polls(ctx))
+    assert ticked_at(ctx, 3700) == 0 and len(polls(ctx)) == count  # read no more
+
+
+def test_the_handler_of_post_chats_does_not_shadow_the_executors_open_chat(tmp_path):
+    ctx, _ = setup(tmp_path)
+    (route,) = [route for route in chats_api.routes(ctx) if route.path == "/v1/chats"]
+    assert route.handler.__name__ == "chat" and chats_api.open_chat is conductor.open_chat  # named for its record
+
+
+def test_a_session_is_a_conductors_by_its_own_conductor_name_alone(tmp_path):
+    ctx, _ = setup(tmp_path)
+    steward = steward_session(ctx)
+    assert conductor_name_of(steward) == "nix-steward"
+    assert conductor_name_of(dataclasses.replace(steward, remote="andoria-08", host="andoria-08")) is None
+    assert conductor_name_of(dataclasses.replace(steward, conductor_name=None)) is None
+    assert conductor_name_of(None) is None
+    run(relisted(ctx, conductors=[]))  # `conductor status` names it no longer: its own name is the evidence
+    assert conductor_of(ctx, SID) == ("nix-steward", ctx.catalog.session(SID))
+    assert _steward_session("nix-steward", ctx.catalog.sessions()) == ctx.catalog.session(SID)
+    run(relisted(ctx, conductor_name=None))  # `conductor status` names it, but its own row names no conductor
+    assert conductor_of(ctx, SID) is None and _steward_session("nix-steward", ctx.catalog.sessions()) is None
+    assert conductor_of(ctx, "0a1b2c3d-1794000000") is None  # a worker names no conductor of its own
 
 
 def test_a_steward_calls_text_is_made_from_its_op_and_target_when_its_hold_falls_due(tmp_path):

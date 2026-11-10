@@ -54,7 +54,7 @@ from dataclasses import dataclass
 
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import match_replies
+from agent_inbox.executors.conductor import conductor_name_of, match_replies
 from agent_inbox.executors.steward import sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import close, reopen, stream_of
@@ -807,9 +807,10 @@ def _session(row: RouterRow, snap: Snapshot) -> Session | None:
 
 
 def _steward_session(name: str, sessions: dict[str, Session]) -> Session | None:
-    """The steward's own conductor session on hera, the one agent-deck names with the conductor's name."""
-    return next((session for session in sessions.values()
-                 if session.conductor_name == name and session.remote is None), None)
+    """The steward's own conductor session on hera: the one whose conductor agent-deck's listing names after the steward
+    (`executors.conductor.conductor_name_of`), the one evidence rule that `conductor_of` reads too (the coordinator's
+    ruling on Task 35c, in 40d)."""
+    return next((session for session in sessions.values() if conductor_name_of(session) == name), None)
 
 
 def _steward_question_page(page: Page) -> tuple[str, QLine] | None:
