@@ -43,11 +43,12 @@ _BEARER_SHAPED = (rf"(?={_IN_VALUE}*(?:\d|[._]{_IN_VALUE}|-(?!{_LETTER}){_IN_VAL
                   rf"|{_IN_VALUE}{{20}})")
 
 # The credential rules, applied in this order: a private-key block (`_mask_key_blocks`), the lines of a key shown only
-# in part (`_mask_key_lines`), the rules of `_CREDENTIALS` and last the URL rule (`_URL_PASSWORD`). Each pattern has
-# one group, the value that is masked; what the pattern matches around the group stays. No value class admits "⟨",
-# which opens every mask, so a second pass finds no value in a mask: a mask's four-character head is under the eight
-# that `_VALUE` needs, and the URL rule, which has no minimum, refuses the head itself. A mask's four-character tail is
-# another matter, since it can make a value of its own with the text that follows it.
+# in part (`_mask_key_lines`), the rules of `_CREDENTIALS`, the flags of a program's command line (`_COMMAND_FLAGS`)
+# and last the URL rule (`_URL_PASSWORD`). Each pattern has one group, the value that is masked; what the pattern
+# matches around the group stays. No value class admits "⟨", which opens every mask, so a second pass finds no value in
+# a mask: a mask's four-character head is under the eight that `_VALUE` needs, and the URL rule, which has no minimum,
+# refuses the head itself. A mask's four-character tail is another matter, since it can make a value of its own with
+# the text that follows it.
 _KEY_LABEL = r"[A-Z ]*PRIVATE KEY(?: BLOCK)?"  # PRIVATE KEY, RSA PRIVATE KEY, ..., PGP PRIVATE KEY BLOCK
 _KEY_BEGIN = re.compile(r"-----BEGIN " + _KEY_LABEL + r"-----")  # a block's first marker, wherever it stands
 _KEY_END = re.compile(r"-----END " + _KEY_LABEL + r"-----")  # and its last
@@ -60,6 +61,11 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     r"(xox[abprs]-[A-Za-z0-9-]{10,})",
     r"((?:AKIA|ASIA)[0-9A-Z]{16})",
     r"(AIza[0-9A-Za-z_-]{35})",
+    # Stripe's live secret and restricted keys, npm's, GitLab's and Hugging Face's tokens, each beginning a word
+    r"(?<![A-Za-z0-9_])((?:sk|rk)_live_[A-Za-z0-9]{10,})",
+    r"(?<![A-Za-z0-9_])(npm_[A-Za-z0-9]{36,})",
+    r"(?<![A-Za-z0-9_-])(glpat-[A-Za-z0-9_-]{20,})",
+    r"(?<![A-Za-z0-9_])(hf_[A-Za-z0-9]{30,})",
     # an age secret key, the form age and sops keep one in: its prefix and the run of Bech32 characters after it, in
     # either of Bech32's cases (age-keygen writes capitals), masked whole as one value. A whole key's run is 58, the
     # key's 52 and a checksum of 6, but a pane can cut a key off at its edge, and its first 52 are all of the key, so
@@ -69,15 +75,33 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     # a JSON web token, which begins a word, so that a run of "eyJ" is tried from its start alone; then a Discord token
     r"(?<![\w-])(eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})",
     r"([MN][A-Za-z\d]{23,25}\.[\w-]{6}\.[\w-]{27,})",
-    # the value after Bearer, and the value after a key word with no letter or digit before it (as in DB_PASSWORD=), a
-    # quote that may close the key word, and its : or =; the value may stand in quotes, double or single
+    # the value after Bearer; then an Authorization header's, in any case and of any scheme (Basic, Bearer, Token and
+    # the rest), after its colon and the scheme's word, which a header holds rather than prose
     r"Bearer " + _BEARER_SHAPED + _VALUE,
-    r"""(?i)(?<![A-Za-z0-9])(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret)"""
+    r"""(?i)(?<![A-Za-z0-9])authorization["']?[ \t]*:[ \t]*["']?(?:[a-z][a-z0-9._-]*[ \t]+)?""" + _VALUE,
+    # the value after a key word, a quote that may close the key word, and its : or =; the value may stand in quotes,
+    # double or single. Most key words have no letter or digit before them (as in DB_PASSWORD=); password, passwd and
+    # secret may have one (PGPASSWORD=, mypassword:), since the : or = that follows them makes them no word of prose.
+    # The camelCase keys are key words too: access, refresh, auth, id or session and token, and secret and key.
+    r"""(?i)(?:(?<![A-Za-z0-9])(?:pwd|api[_-]?key|access[_-]?key|client[_-]?secret|"""
+    r"""(?:access|refresh|auth|id|session)[_-]?token|secret[_-]?key)|password|passwd|secret)"""
     r"""["']?[ \t]*[:=]\s*["']?""" + _VALUE,
+    # the flag that names a password on a command line, `--password` with its = or a space, the value however short;
+    # one that a space leaves before another flag is no value (`mysql --password -h db` asks for it)
+    r"""(?<![\w-])--password(?:[ \t]*=[ \t]*["']?|[ \t]+["']?(?!-))([^\s"'⟨]+)""",
     # the key word "token" in the same forms; it is a word of prose as well ("Which token: production", "unexpected
     # token: identifier"), so after its colon and white space a value with no quote needs a credential's shape
     r"""(?i)(?<![A-Za-z0-9])token["']?[ \t]*(?:=\s*["']?|:\s*["']|:|:\s+""" + _SHAPED + ")" + _VALUE,
 ))
+
+# The flags that name a password on the command line of one program, read only on a line that names the program,
+# since the same flags mean other things elsewhere (`docker run -u 1000:1000`, `gcc -pedantic`): curl's `-u` and
+# `--user`, `user:password`, its password masked however short; and mysql's `-p`, its password glued to the flag, since
+# a space would make the word after it the name of a database. The value classes refuse "⟨", as `_VALUE` does.
+_COMMAND_FLAGS = (
+    ("curl", re.compile(r"""(?<!\S)(?:-u|--user)(?:[ \t]*|=)["']?[^\s:"'⟨]*:([^\s"'⟨]+)""")),
+    ("mysql", re.compile(r"""(?<!\S)-p["']?([^\s"'⟨]+)""")),
+)
 
 # What `_mask_key_lines` reads once every whole block is masked: a line that ends with a BEGIN or END marker, which has
 # lost its partner, and a line that holds base64 and nothing else but blanks at either end. A line next to a lone
@@ -102,9 +126,10 @@ _ARMOR_CHECKSUM = re.compile(r"=[A-Za-z0-9+/]{4}")  # what a checksum line's bas
 _URL_PASSWORD = re.compile(r"""://[^\s/:@"'⟨]*:(?![^\s/"'⟨]{4}⟨)([^\s/"'⟨]+)@""")
 _HOST_NAME = re.compile(r"[A-Za-z0-9._-]*")  # what can stand between a run's first "@" and the "@" that ends the run
 
-# What `strip_ansi` removes: a CSI sequence (colours, the cursor, erasing), an OSC sequence (a title, a hyperlink),
-# and a two-character escape, ESC and one final character other than "[", which opens a CSI.
-_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[0-Z\\-~]")
+# What `strip_ansi` removes: a CSI sequence (colours, the cursor, erasing), an OSC sequence (a title, a hyperlink), an
+# nF escape, ESC, one or more intermediates from 0x20 to 0x2F and a final byte (ESC ( B, which `tput sgr0` writes, or
+# ESC % G), and a two-character escape, ESC and one final character other than "[", which opens a CSI.
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]+[0-~]|\x1b[0-Z\\-~]")
 
 # The most code points of a text as typed that `outbound` sanitizes: four times the 4,000 it may send, room for the
 # invisible characters that sanitizing removes and the long values that masking shortens.
@@ -224,6 +249,16 @@ def _mask_key_lines(text: str) -> str:
     return "\n".join(lines)
 
 
+def _mask_command_flags(text: str) -> str:
+    """`text` with the password of each of `_COMMAND_FLAGS` masked, on each line that names the flag's program."""
+    if not any(program in text for program, _ in _COMMAND_FLAGS):
+        return text
+    lines = text.split("\n")
+    for program, flag in _COMMAND_FLAGS:
+        lines = [flag.sub(_mask_group, line) if program in line else line for line in lines]
+    return "\n".join(lines)
+
+
 def mask_credentials(text: str) -> str:
     """`text` with each credential in it masked: its length kept always, and its start and end when it is long enough
     (C0.4), save the lines of a key shown in part, which keep neither. It masks and does nothing else; `sanitize`
@@ -233,7 +268,7 @@ def mask_credentials(text: str) -> str:
     text = _mask_key_lines(_mask_key_blocks(text))
     for rule in _CREDENTIALS:
         text = rule.sub(_mask_group, text)
-    return _URL_PASSWORD.sub(_mask_url_password, text)
+    return _URL_PASSWORD.sub(_mask_url_password, _mask_command_flags(text))
 
 
 def strip_ansi(text: str) -> str:
