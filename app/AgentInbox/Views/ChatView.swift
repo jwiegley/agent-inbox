@@ -18,7 +18,8 @@ import SwiftUI
 /// unopened dot (§5.2, UX-9).
 ///
 /// When the app leaves the front, a Positron chat's text goes from its model, and the pinned Positron questions' text from
-/// memory (C1.6, §13.13). The model loads again once the app is back, and the questions are fetched again.
+/// memory (C1.6, §13.13). The model loads again once the app is back, and the questions are fetched again. The screen keeps
+/// of a Positron chat only its withheld form, so that no text of it stays in the screen's own state.
 ///
 /// Next, Done for now, Mark read and Not a question go on (§5.7). From a chat opened over another screen, as the item screen
 /// Chat was tapped on, they go back to it. From the stream they go to the item screen of the first item a pass would come
@@ -31,7 +32,8 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// The chat as the screen opened it: its stored snapshot, or hera's copy while the store has none.
+    /// The chat as the screen opened it: its stored snapshot, or hera's copy while the store has none; of a Positron chat, the
+    /// withheld form, whose text set only the model holds (C1.6). Its id, session and steward are what the screen reads.
     @State private var chat: Item?
     @State private var model: ChatModel?
     /// The folded messages John has opened whole.
@@ -269,6 +271,10 @@ struct ChatView: View {
     /// opened for an item, whose snapshot the store then keeps. It loads the chat's model, scrolls to where reading resumes,
     /// and notes that John opened the chat and has seen its messages. A screen that closed meanwhile opens nothing, so that
     /// no model is kept for a screen that has gone.
+    ///
+    /// The model takes the chat as found. Of a Positron chat, whose copy from hera holds its text, the screen keeps the
+    /// withheld form, which pins the same questions: the text stays with the model, which drops it when the app leaves the
+    /// front, as `InboxApp` does every model's (C1.6, §13.13).
     private func open() async {
         let found: Item?
         if let stored = app.items(ids: [chatId]).first {
@@ -277,7 +283,7 @@ struct ChatView: View {
             found = await app.whole(chatId)
         }
         guard let found, !Task.isCancelled, let model = app.chatModel(for: found) else { return }
-        chat = found
+        chat = found.positron ? found.withheldForm() : found
         self.model = model
         app.markOpened(chatId)
         await model.load()

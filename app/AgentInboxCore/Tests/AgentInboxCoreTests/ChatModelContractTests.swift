@@ -1176,6 +1176,29 @@ import AgentInboxFixtures
         #expect(pinned(item(chatId) { $0.asker.sessionId = nil }, items).isEmpty)
     }
 
+    /// The chat screen keeps of a Positron chat only its withheld form, so that no text of it outlives the app's leaving the
+    /// front in the screen's own state (C1.6, §13.13; review 1 of Task 34, I2). The form keeps the chat's session and its
+    /// steward, so it pins the same questions as the whole copy.
+    @Test func aPositronChatsWithheldFormPinsWhatItsWholeCopyPins() {
+        let items = Fixtures.streamBasicItems()
+        func pinned(_ chat: Item) -> [String] { ChatModel.pinnedItems(for: chat, in: items).map(\.id) }
+        let session = item(chatId) {
+            $0.positron = true
+            $0.asker.title = "ingest-worker-3"
+            $0.asker.sessionId = "c3d4e5f6-1794010000"
+        }
+        let steward = item(chatId) {
+            $0.positron = true
+            $0.asker.title = "nix-steward"
+            $0.asker.steward = "nix-steward"
+        }
+        for whole in [session, steward] {
+            let withheld = whole.withheldForm()
+            #expect(withheld.withheld && withheld.asker.title == nil)
+            #expect(!pinned(whole).isEmpty && pinned(withheld) == pinned(whole))
+        }
+    }
+
     // MARK: The draft
 
     @Test func aPersonalChatsDraftOutlivesItsModel() async throws {
