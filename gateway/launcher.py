@@ -33,7 +33,8 @@ conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, by whatever name
 - `dev-register`: stdin `{"where", "session", "text", "question"}`; the copy's `discord_qna.register`, called as the
   scanner calls it, `session` the agent-deck row; `{"question_id"}`, null when it registered none.
 - `dev-bind`: stdin `{"where", "identity", "context", "request"}`; the copy's `direct_threads.save`, then the
-  discussion marked `active`, as a thread's opening would leave it; `{"discussion_id"}`."""
+  discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset;
+  `{"discussion_id"}`, or exit 1 and no stdout when the save left no discussion of that id to mark."""
 import argparse
 import json
 import os
@@ -147,7 +148,9 @@ def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
     # save()'s source_key, the session output's content_version for the scanner, is a value it keeps nowhere
     key = direct_threads.save(event["where"], event["identity"], event["context"], None, request_key=event["request"])
     with closing(direct_threads.connect()) as db, db:
-        db.execute("UPDATE discussions SET state = 'active' WHERE id = ?", (key,))
+        marked = db.execute("UPDATE discussions SET state = 'active' WHERE id = ?", (key,)).rowcount
+    if marked != 1:  # the save made no discussion of that id: none is named (the coordinator's ruling on Task 39, 40d)
+        raise SystemExit("dev-bind: the copy's save left no discussion to mark active")
     print(json.dumps({"discussion_id": key}))
 
 
@@ -161,9 +164,11 @@ def in_live_conductor(data: Path) -> bool:
     """Whether `data` is the live conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, or lies inside it,
     by any name. Both are resolved first, so that no link or `..` leads a development subcommand into it; and while the
     live conductor exists, `data` and each existing directory above it are compared with it as files, since hera's
-    volume folds case and its firmlinks name every directory of the data volume twice (`/System/Volumes/Data/Users`
-    is `/Users`): spellings that resolve to themselves, and that no comparison of strings takes for the conductor's. A
-    path that cannot be read for any reason but its absence raises, ending the launcher before the copy is imported."""
+    volume folds case and its firmlinks give each directory under their roots a second name
+    (`/System/Volumes/Data/Users` is `/Users`; a directory outside them keeps its one): spellings that resolve to
+    themselves, and that no comparison of strings takes for the conductor's. While it exists, a path that cannot be
+    read for any reason but its absence raises, ending the launcher before the copy is imported; while it does not,
+    `data` is never stat'ed, and its resolved name alone decides, since there is then no live data to reach."""
     live = Path.home().joinpath(*LIVE_CONDUCTOR)
     resolved = data.resolve()
     if resolved.is_relative_to(live.resolve()):  # the one comparison there is while the live conductor is not there

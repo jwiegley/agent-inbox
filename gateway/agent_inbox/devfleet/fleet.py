@@ -7,15 +7,16 @@ written.
 `write_fleet` writes what agent-deck's stand-in (`devbin/agent-deck`, `fake_cli`) answers from, `<state>/fleet/
 fleet.json`: each session's row, its last response, and the steward's conductor; each session's transcript, which the
 copy's transcript reader finds by the row's `transcript_path`; and the steward's files under `<state>/fleet/conductor/
-dev-steward/`, where the development gateway reads its stewards (`sources.stewards_dir`). `up` writes it, starts the
-fleet's tmux server with a session for each fixture, running its pane program (`panes`), waits until each pane has
-drawn, then makes the director's two stores with the approved copy's own `connect()` (the launcher's `init-stores`) and
-writes an empty `state.json`. It runs that copy, so it is refused until John has approved one into the development
-gateway's own store at the terminal (`agent-inbox --env dev approve-router`), and while the copy's files do not match
-their hashes. `register` registers the menu as the scanner does, through the copy's own `discord_qna.register` (the
-launcher's `dev-register`), and writes a pass result that pages it, under the router row's `question_id`;
-`bind_discussion` binds a session a discussion through the copy's own `direct_threads.save` (`dev-bind`), active, as
-the opening of its thread would leave it; and `down` kills the fleet's tmux server, and nothing else.
+dev-steward/`, where the development gateway reads its stewards (`sources.stewards_dir`). `up` writes it while none of
+the fleet's sessions runs, starts the fleet's tmux server with a session for each fixture, running its pane program
+(`panes`), waits until each pane has drawn, then makes the director's two stores with the approved copy's own
+`connect()` (the launcher's `init-stores`) and writes an empty `state.json` where there is none. It runs that copy, so
+it is refused until John has approved one into the development gateway's own store at the terminal (`agent-inbox --env
+dev approve-router`), and while the copy's files do not match their hashes. `register` registers the menu as the scanner
+does, through the copy's own `discord_qna.register` (the launcher's `dev-register`), and writes a pass result that pages
+it, under the router row's `question_id`; `bind_discussion` binds a session a discussion through the copy's own
+`direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; and `down` kills the fleet's
+tmux server, and nothing else.
 
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
@@ -40,6 +41,7 @@ from agent_inbox.config import Config, ensure_state_dir, replace_file
 from agent_inbox.devfleet import fake_cli, panes
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
+from agent_inbox.readers.run import EMPTY_SHA256, RunResult
 from agent_inbox.routercopy import CopyInfo, current, verify
 from agent_inbox.sources import STATE_FILE, stewards_dir
 from agent_inbox.store import open_store
@@ -52,6 +54,8 @@ TMUX_TIMEOUT_S = 10
 LAUNCHER_TIMEOUT_S = 30
 DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up` starting it
 DRAWN_POLL_S = 0.1
+# What tmux says when no server runs on the fleet's socket: none listens on it, or the socket is not there.
+_NO_SERVER = ("no server running on", "(No such file or directory)")
 
 
 class FleetError(Exception):
@@ -117,10 +121,13 @@ def write_fleet(cfg: Config) -> None:
 
 def up(cfg: Config) -> dict:
     """The fleet started, as the module's docstring says, and its `status`. A fixture session already running is left
-    as it is, so that `up` on a fleet that is up starts only what it lacks."""
+    as it is, and so are the fleet's files while any of its sessions runs, so that `up` on a fleet that is up starts
+    only what it lacks and restamps nothing that it has; `state.json` is written `{}` only when it is absent, so that a
+    pass that `register` wrote stays (the coordinator's ruling on Task 39, in 40d)."""
     copy = _approved(cfg)
-    write_fleet(cfg)
     running = _running(cfg)
+    if not running:
+        write_fleet(cfg)
     for fixture in FLEET:
         if fixture.title not in running:
             started = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, sys.executable, "-u",
@@ -130,16 +137,22 @@ def up(cfg: Config) -> dict:
                                  f"{started.stderr.strip() or f'exit {started.returncode}'}")
     _wait_drawn(cfg)
     _launch(cfg, copy, "init-stores", None)
-    _write(data_dir(cfg) / STATE_FILE, "{}\n")
+    state = data_dir(cfg) / STATE_FILE
+    if not state.exists():
+        _write(state, "{}\n")
     return status(cfg)
 
 
 def down(cfg: Config) -> None:
     """The fleet's tmux server killed, and each fixture session with it; nothing else: the fleet's files and stores
-    stay as they are. A server that is not running is as good as killed."""
+    stay as they are. A server that is not running is as good as killed, tmux saying so (`_NO_SERVER`); any other
+    failure of tmux's is a FleetError with tmux's own line (the coordinator's ruling on Task 39, in 40d)."""
     _development(cfg)
-    if cfg.tmux_tmpdir.is_dir():
-        _tmux(cfg, "kill-server")
+    if not cfg.tmux_tmpdir.is_dir():
+        return
+    done = _tmux(cfg, "kill-server")
+    if done.returncode and not any(said in done.stderr for said in _NO_SERVER):
+        raise FleetError(f"tmux could not kill the fleet's server: {done.stderr.strip() or f'exit {done.returncode}'}")
 
 
 def register(cfg: Config) -> list[str]:
@@ -231,12 +244,40 @@ def _approved(cfg: Config) -> CopyInfo:
 
 def _launch(cfg: Config, copy: CopyInfo, sub: str, payload: dict | None) -> dict:
     """The launcher's `sub` from the copy, with `payload` on its stdin, in development's environment
-    (`launch.call_launcher`): the JSON object it printed."""
-    result = asyncio.run(call_launcher(cfg, copy.dir, sub, payload, LAUNCHER_TIMEOUT_S))
+    (`launch.call_launcher`): the JSON object it printed. One that fails is a FleetError that says why, for the
+    terminal, by the last line that the launcher wrote on its stderr, or why it could not be run (the coordinator's
+    ruling on Task 39, in 40d)."""
+    said: list[str] = []
+    result = asyncio.run(call_launcher(cfg, copy.dir, sub, payload, LAUNCHER_TIMEOUT_S, run=_keeping_stderr(said)))
     if result.code != 0 or not isinstance(result.data, dict):
-        why = "timed out" if result.timed_out else f"exit {result.code}"
-        raise FleetError(f"the approved copy's {sub} failed ({why})")
+        why = "timed out" if result.timed_out else "not run" if result.code is None else f"exit {result.code}"
+        last = [line for line in "".join(said).splitlines() if line.strip()][-1:]
+        raise FleetError(f"the approved copy's {sub} failed ({why})" + "".join(f": {line.strip()}" for line in last))
     return result.data
+
+
+def _keeping_stderr(said: list[str]):
+    """A runner for `launch.call_launcher` that runs a program as the gateway's `run_json` does, but keeps what it
+    writes on stderr in `said`, which the gateway's own runner drops (SEC-11): the fleet's calls are made at the
+    terminal, which is told why one failed."""
+    async def run(argv: list[str], *, stdin: str | None = None, timeout: float,
+                  env: dict[str, str] | None = None) -> RunResult:
+        given = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin.encode("utf-8")}
+        try:
+            done = subprocess.run(argv, capture_output=True, timeout=timeout,
+                                  env=None if env is None else {**os.environ, **env}, **given)
+        except subprocess.TimeoutExpired:
+            return RunResult(None, None, 0, EMPTY_SHA256, True)
+        except OSError as error:
+            said.append(f"{argv[0]} could not be started: {type(error).__name__}")
+            return RunResult(None, None, 0, EMPTY_SHA256, False)
+        said.append(done.stderr.decode("utf-8", "replace"))
+        try:
+            data = json.loads(done.stdout)
+        except (ValueError, RecursionError):
+            data = None
+        return RunResult(done.returncode, data, len(done.stdout), hashlib.sha256(done.stdout).hexdigest(), False)
+    return run
 
 
 def _tmux(cfg: Config, *args: str) -> subprocess.CompletedProcess:

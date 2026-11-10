@@ -12,4 +12,5 @@ if [ -z "${AGENT_INBOX_STATE:-}" ]; then
     export AGENT_INBOX_STATE
 fi
 here=$(cd "$(dirname "$0")/.." && pwd)
-PYTHONPATH="$here" exec "$here/.venv/bin/python" -m agent_inbox.devfleet.fake_cli "$@"
+# -P: the caller's working directory is not put first on sys.path, so that no json.py there is the stand-in's json
+PYTHONPATH="$here" exec "$here/.venv/bin/python" -P -m agent_inbox.devfleet.fake_cli "$@"

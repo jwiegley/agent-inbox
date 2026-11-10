@@ -67,7 +67,8 @@ from agent_inbox.readers.discussions import read_discussions
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.scanstate import parse_view
 from agent_inbox.readers.stewards import StewardReader, parse_q_line, ready
-from agent_inbox.routercopy import COPY_FILES, COPY_KEY, approve
+from agent_inbox.routercopy import COPY_FILES, COPY_KEY, current
+from agent_inbox.sanitize import strip_ansi
 from agent_inbox.server import build_context, startup
 from agent_inbox.shape.steward import steward_detail
 from agent_inbox.sources import stewards_dir
@@ -186,7 +187,8 @@ def test_production_keeps_gateway_toml_s_agent_deck_and_development_its_stand_in
     assert (prod.agent_deck, prod.tmux_tmpdir) == ("/opt/bin/agent-deck", None)
     assert (dev_cfg.agent_deck, dev_cfg.tmux_tmpdir) == (str(Path(__file__).resolve().parents[1] / "devbin/agent-deck"),
                                                          tmp_path / "tmux")
-    assert stat.S_IMODE(DEV_AGENT_DECK.stat().st_mode) == 0o755
+    # amended for the coordinator's ruling on Task 39 (in 40d): its executable bits, whatever a checkout's umask gave
+    assert stat.S_IMODE(DEV_AGENT_DECK.stat().st_mode) & 0o111 == 0o111
 
 
 # The launcher's four subcommands.
@@ -229,6 +231,20 @@ def test_dev_bind_saves_through_the_copy_and_leaves_the_discussion_active(tmp_pa
         assert db.execute("SELECT * FROM request_owners").fetchall() == [(DISCUSSION_ID, "t:r")]
 
 
+def test_dev_bind_that_finds_no_discussion_to_mark_active_exits_1_and_names_none(tmp_path):
+    # The coordinator's ruling on Task 39 (in 40d): its UPDATE's row count is checked, as a save that made no row
+    # would otherwise print a discussion that is not there.
+    saves_nothing = DEV_STUBS["direct_threads.py"].replace(
+        "        db.execute(\"INSERT INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new')\", (where,))\n", "")
+    assert saves_nothing != DEV_STUBS["direct_threads.py"]
+    code, data = code_and_data(tmp_path, {**DEV_STUBS, "direct_threads.py": saves_nothing})
+    out = launcher(code, data, "dev-bind", {"where": "local/dev-prose", "identity": {"session": PROSE_ID},
+                                            "context": panes.PROSE, "request": "t:r"})
+    assert (out.returncode, out.stdout) == (1, "") and "no discussion" in out.stderr
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
+        assert db.execute("SELECT * FROM discussions").fetchall() == []
+
+
 def test_probe_names_the_repointed_paths_and_the_question_ids_in_rowid_order(tmp_path):
     code, data = code_and_data(tmp_path, DEV_STUBS)
     with closing(sqlite3.connect(data / "discord-qna.sqlite3")) as db, db:
@@ -269,7 +285,8 @@ def assert_refused_before_the_copy_is_imported(tmp_path, home, data):
 def test_live_data_is_refused_however_it_is_named_and_before_the_copy_is_imported(tmp_path, via):
     home = tmp_path / "home"
     conductor = home / ".local/share/agent-deck/conductor"; (conductor / "director").mkdir(parents=True)
-    # Hera's volume folds case, and its firmlinks give every directory of the data volume a second name: names of the
+    # Hera's volume folds case, and its firmlinks give each directory under their roots a second name (/Users among
+    # them; a directory outside them, as /System/Volumes/Data/MobileSoftwareUpdate, has its one): names of the
     # conductor that resolve to themselves, and that no comparison of strings takes for its own.
     other_case = home / ".local/share/agent-deck/Conductor"
     firmlinked = Path("/System/Volumes/Data", *conductor.resolve().parts[1:])
@@ -297,9 +314,20 @@ def test_live_data_is_refused_by_its_name_alone_while_the_live_conductor_is_not_
 def test_a_name_that_cannot_be_read_ends_the_launcher_before_the_copy_is_imported(tmp_path):
     home = tmp_path / "home"; (home / ".local/share/agent-deck/conductor/director").mkdir(parents=True)
     (tmp_path / "loop1").symlink_to("loop2"); (tmp_path / "loop2").symlink_to("loop1")
-    # the launcher's own error, where an import would have left the copy's 'imported'
-    assert [(code, err.splitlines()[-1].split(":")[0], out) for code, err, out in
+    # the launcher's own error, where an import would have left the copy's 'imported'; its colours stripped, which
+    # Python 3.14 gives a traceback under FORCE_COLOR even into a pipe (amended for the ruling on Task 39, in 40d)
+    assert [(code, strip_ansi(err).splitlines()[-1].split(":")[0], out) for code, err, out in
             dev_runs(tmp_path, home, tmp_path / "loop1/director")] == [(1, "OSError", "")] * 3
+
+
+def test_data_outside_a_live_conductor_that_is_there_passes_to_the_copy(tmp_path):
+    # The coordinator's ruling on Task 39 (in 40d): with a conductor at the scratch HOME, the walk that compares
+    # `--data` and each directory above it with the conductor lets data elsewhere through to the copy's import.
+    home = tmp_path / "home"; (home / ".local/share/agent-deck/conductor/director").mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere/director"; elsewhere.mkdir(parents=True)
+    beside = home / ".local/share/agent-deck/conductor-dev/director"; beside.mkdir(parents=True)  # a sibling name
+    for data in (elsewhere, beside):
+        assert dev_runs(tmp_path / data.parent.name, home, data) == [(1, "imported", "")] * 3
 
 
 # The stand-in for agent-deck.
@@ -378,6 +406,19 @@ def test_the_wrapper_finds_the_state_from_tmux_tmpdir_and_types_on_the_fleet_s_s
     target = listed(tmp_path, "conductor-dev-steward")["tmux_session"]
     assert log.read_text().splitlines() == [f"|{tmp_path / 'tmux'}|{call}" for call in (
         f"has-session -t {target}", f"send-keys -t {target} -l -- dev-1 A", f"send-keys -t {target} Enter")]
+
+
+def test_the_wrapper_imports_nothing_from_its_callers_working_directory(tmp_path):
+    # The coordinator's ruling on Task 39 (in 40d): `python -P`, so that a json.py where it is called from is not the
+    # stand-in's json.
+    cfg = dev(tmp_path); fleet.write_fleet(cfg)
+    caller = tmp_path / "caller"; caller.mkdir()
+    (caller / "json.py").write_text("raise SystemExit('the caller\\'s json.py was imported')\n")
+    env = {**os.environ, "AGENT_INBOX_STATE": str(tmp_path), "TMUX_TMPDIR": str(tmp_path / "tmux")}
+    out = subprocess.run([cfg.agent_deck, "list", "--json"], cwd=caller, capture_output=True, text=True, env=env,
+                         timeout=30)
+    assert out.returncode == 0 and [row["title"] for row in json.loads(out.stdout)] == [
+        "dev-menu", "dev-prose", "conductor-dev-steward"]
 
 
 def test_the_wrapper_runs_nothing_without_tmux_tmpdir(tmp_path):
@@ -537,19 +578,71 @@ def test_register_and_bind_go_through_the_copy_and_the_pass_pages_the_menu_as_th
         fleet.down(cfg)
 
 
+# The coordinator's rulings on Task 39 (applied in Task 40d): `up` on a fleet that is up keeps what `register` wrote and
+# restamps nothing; `down` fails on a tmux error other than no server running; and a launch that fails says why.
+
+@needs_tmux
+def test_up_on_a_fleet_that_is_up_keeps_the_registered_page_and_restamps_nothing(tmp_path):
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        assert fleet.register(cfg) == [ROUTER_ID]
+        kept = {path: path.read_bytes() for path in sorted((tmp_path / "fleet").rglob("*"))
+                if path.is_file() and path.suffix != ".sqlite3"}
+        time.sleep(1.1)  # a second on, so that a stamp written again would differ
+        assert fleet.up(cfg)["sessions"] == 3
+        assert {path: path.read_bytes() for path in kept} == kept
+        (page,) = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result.pages
+        assert (page.where, page.question_id) == ("local/dev-menu", ROUTER_ID)
+    finally:
+        fleet.down(cfg)
+
+
+@pytest.mark.parametrize("said,fails", [
+    ("no server running on /private/tmp/aif-x/tmux-501/default\n", False),
+    ("error connecting to /private/tmp/aif-x/tmux-501/default (No such file or directory)\n", False),
+    ("error connecting to /private/tmp/aif-x/tmux-501/default (Permission denied)\n", True),
+    ("", True)])
+def test_down_fails_on_a_tmux_error_other_than_no_server_running(tmp_path, monkeypatch, said, fails):
+    cfg = dev(tmp_path)
+    (tmp_path / "tmux").mkdir()
+    calls = []
+    def tmux(cfg, *args):
+        calls.append(args)
+        return subprocess.CompletedProcess(["tmux", *args], 1, "", said)
+    monkeypatch.setattr(fleet, "_tmux", tmux)
+    if fails:
+        with pytest.raises(fleet.FleetError, match="tmux could not kill the fleet's server"):
+            fleet.down(cfg)
+    else:
+        fleet.down(cfg)  # a server that is not running is as good as killed
+    assert calls == [("kill-server",)]
+
+
+def test_a_launch_that_fails_says_why_from_what_the_launcher_said(tmp_path):
+    broken = {**DEV_STUBS, "discord_qna.py": "def connect(path=None):\n    raise RuntimeError('no store here')\n"}
+    cfg = approve_stub_copy(dev(tmp_path), broken)
+    (tmp_path / "tmux").mkdir()
+    with closing(open_store(cfg.store_path)) as db:
+        copy = current(db, cfg)
+    with pytest.raises(fleet.FleetError, match=r"init-stores failed \(exit 1\): RuntimeError: no store here$"):
+        fleet._launch(cfg, copy, "init-stores", None)
+    gone = dataclasses.replace(cfg, conductor_python=tmp_path / "no-python")
+    with pytest.raises(fleet.FleetError, match=r"init-stores failed \(not run\): .*no-python could not be started"):
+        fleet._launch(gone, copy, "init-stores", None)
+
+
 # On hera: the conductor's own copy, its HEAD taken from git objects into this test's store.
 
 def conductor_head_config(tmp_path):
-    """A development configuration over `tmp_path` whose store approves the conductor's HEAD, as the terminal would; the
-    test is skipped unless hera's conductor, its venv and tmux are there."""
+    """A development configuration over `tmp_path` whose store approves the conductor's HEAD, as the terminal would
+    (`dev_config`); the test is skipped unless hera's conductor, its venv and tmux are there."""
     if not (shutil.which("tmux") and (CONDUCTOR / ".git").exists() and (CONDUCTOR / "venv/bin/python3").exists()):
         pytest.skip("needs hera's conductor and tmux")
-    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{CONDUCTOR}"\n')
-    cfg = load_config("dev", state_dir=tmp_path)
-    short_tmux_dir(cfg)
-    with closing(open_store(cfg.store_path)) as db:
-        approve(db, cfg, head(CONDUCTOR), "terminal", time.time(), listed_only=False)
-    return cfg
+    # The conductor's HEAD, not the commit John approved: the fixture exercises the copy before John's first approval,
+    # when no production store holds one (the coordinator's ruling on Task 39, in 40d).
+    return dev_config(tmp_path, commit=head(CONDUCTOR))
 
 
 @pytest.mark.hera
