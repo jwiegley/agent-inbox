@@ -1,7 +1,8 @@
 """The one sanitizer (C0.4; design §13.7, SEC-10, SEC-11).
 
-`sanitize` makes a string safe to store, serve and type: LF line endings, none of the control, bidirectional and
-zero-width code points that C0.4 lists, no lone surrogate, and no credential in the clear. The display digest (C5) is
+`sanitize` makes a string safe to store, serve and type: LF line endings, none of the code points that C0.4 forbids
+(every control but TAB and LF, and every format character, the bidirectional and zero-width ones and the Tags among
+them), no lone surrogate, and no credential in the clear. The display digest (C5) is
 taken over its output and the app shows that output as it stands, so everything that carries a session's words, or
 John's, goes through it once, at ingestion. `strip_ansi` comes first for a pane's text, which has escape sequences,
 and `outbound` is `sanitize` for the text John types, with its length checked.
@@ -10,10 +11,16 @@ import re
 
 from agent_inbox.vocab import GatewayError
 
-# C0.4's forbidden code points as the contracts print them, as (first, last) pairs. TAB and LF are the only controls
-# kept. CR is in the set as well, but `sanitize` makes it an LF before it removes anything.
-_FORBIDDEN = ((0x0000, 0x0008), (0x000B, 0x001F), (0x007F, 0x009F), (0x061C, 0x061C), (0x200B, 0x200F),
-              (0x202A, 0x202E), (0x2060, 0x2060), (0x2066, 0x2069), (0xFEFF, 0xFEFF))
+# C0.4's forbidden code points as the contracts print them, as (first, last) pairs: every control but TAB and LF, the
+# only two kept; every code point of the general category Cf (format) in Unicode 16.0, the bidirectional controls, the
+# zero-width characters, the soft hyphen, the invisible operators U+2061 to U+2064 and the Tags among them; and the
+# whole Tags block, its unassigned code points included (the coordinator's ruling on the whole-branch review's
+# triage). CR is in the set as well, but `sanitize` makes it an LF before it removes anything.
+_FORBIDDEN = ((0x0000, 0x0008), (0x000B, 0x001F), (0x007F, 0x009F), (0x00AD, 0x00AD), (0x0600, 0x0605),
+              (0x061C, 0x061C), (0x06DD, 0x06DD), (0x070F, 0x070F), (0x0890, 0x0891), (0x08E2, 0x08E2),
+              (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064), (0x2066, 0x206F),
+              (0xFEFF, 0xFEFF), (0xFFF9, 0xFFFB), (0x110BD, 0x110BD), (0x110CD, 0x110CD), (0x13430, 0x1343F),
+              (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE007F))
 # str.translate's table: each forbidden code point goes, and each surrogate, which a Python string can hold and UTF-8
 # cannot encode, becomes U+FFFD.
 _CLEAN = {code: None for first, last in _FORBIDDEN for code in range(first, last + 1)}

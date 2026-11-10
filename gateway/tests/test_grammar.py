@@ -171,3 +171,18 @@ def test_no_source_or_test_file_holds_an_invisible_character_literally():
                 if kind in ("Cf", "Zl", "Zp") or (kind == "Zs" and char != " ") or (kind == "Cc" and char != "\t"):
                     found.setdefault(f"{path.relative_to(gateway)}:{number}", set()).add(f"U+{ord(char):04X}")
     assert found == {}
+
+
+# The coordinator's ruling on the whole-branch review's triage: C0.4 forbids every format character, so the sanitizer
+# removes a soft hyphen, a Mongolian vowel separator, an invisible operator and the Tags block wherever they stand, and
+# the grammar, which reads the text as the sanitizer leaves it, fails closed: such a character beside an answer's
+# tokens, or inside them, leaves the line an answer, as `nix-4 A` is.
+
+@pytest.mark.parametrize("text", ["nix-4 a\U000e0020", "nix-4 a\u00ad", "nix-4 a\u180e", "nix-4\u2061 a",
+                                  "nix\u00ad-4 a", "nix-4 \U000e0001a", "\U000e0041digest", "rate nix-4\u2064 noise",
+                                  "D-3\u2062 undo"])
+def test_a_format_character_beside_or_inside_an_answers_tokens_leaves_it_an_answer(text):
+    if text.startswith("D-3"):
+        assert refusal(text) == ("confirm_control", {"control": "undo", "effect": "undo decision D-3"})
+    else:
+        assert in_answer_grammar(text) and refusal(text)[0] == "use_answer_bar"
