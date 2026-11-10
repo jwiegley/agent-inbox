@@ -21,7 +21,8 @@ final class HistoryUITests: XCTestCase {
     func testNoticeNextMarksItRead() {
         app.row("page:0123456789abcdef0123456789abcdef").tap()
         app.buttons["Next"].tap()
-        XCTAssertTrue(app.staticTexts["Marked read · director · Undo"].waitForExistence(timeout: 5))
+        // The strip's lines here leave off their ` · Undo` while the Undo button shows (ruling on Task 33's strip, Task 35b).
+        XCTAssertTrue(app.staticTexts["Marked read · director"].waitForExistence(timeout: 5))
     }
     func testHistoryShowsTodayAndTheFooter() {
         app.buttons["history"].tap()
@@ -36,7 +37,7 @@ final class HistoryUITests: XCTestCase {
         app.swipeUp()
         app.row("page:0123456789abcdef0123456789abcdef").tap(); app.row("page:00112233445566778899aabbccddeeff").tap()
         app.buttons["Mark read"].tap()
-        XCTAssertTrue(app.staticTexts["Marked read: 2 notices · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Marked read: 2 notices"].waitForExistence(timeout: 5))
     }
 
     // MARK: Beyond the brief
@@ -53,7 +54,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["item-question"].exists)
         app.swipeUp()
         sleep(2)
-        XCTAssertFalse(app.staticTexts["Marked read · director · Undo"].exists)
+        XCTAssertFalse(app.staticTexts["Marked read · director"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.row("page:0123456789abcdef0123456789abcdef").waitForExistence(timeout: 5))
         // Opening a notice picks nothing, nor does it leave Select on; it takes the notice's unopened dot off its row, as the item
@@ -74,7 +75,7 @@ final class HistoryUITests: XCTestCase {
         app.row("page:0123456789abcdef0123456789abcdef").tap()
         XCTAssertTrue(app.buttons["Mark read"].isEnabled)
         app.buttons["Mark read"].tap()
-        XCTAssertTrue(app.staticTexts["Marked read: 1 notice · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Marked read: 1 notice"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.row("page:0123456789abcdef0123456789abcdef").exists)
         XCTAssertTrue(app.buttons["Select"].exists)
         app.buttons["Undo"].tap()
@@ -160,7 +161,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Select"].exists)
         XCTAssertTrue(app.buttons["Mark read"].isEnabled)
         app.buttons["Mark read"].tap()
-        XCTAssertTrue(app.staticTexts["Marked read: 2 notices · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Marked read: 2 notices"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
         app.buttons["Undo"].tap()
@@ -176,7 +177,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.row(Self.directorNotice).isSelected)
         XCTAssertFalse(app.row("qna:2b3b5c56de32").isSelected)
         app.buttons["Mark read"].tap()
-        XCTAssertTrue(app.staticTexts["Marked read: 1 notice · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Marked read: 1 notice"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.row("qna:2b3b5c56de32").exists)
     }
 
@@ -187,7 +188,7 @@ final class HistoryUITests: XCTestCase {
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["Select"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Mark read"].exists)
-        XCTAssertFalse(app.staticTexts["Marked read: 1 notice · Undo"].exists)
+        XCTAssertFalse(app.staticTexts["Marked read: 1 notice"].exists)
     }
 
     /// A tap on a row that is not in the pick opens it, and the pick goes with the stream's leaving the front: Back is the
@@ -253,7 +254,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Mark unread"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Chat"].exists)
         app.buttons["Mark unread"].tap()
-        XCTAssertTrue(app.staticTexts["Marked unread · director · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Marked unread · director"].waitForExistence(timeout: 5))
     }
 
     /// `D-n undo` of a steward's decision waits for John's confirmation, `Confirm: undo decision D-3.`, and goes only once he
@@ -266,12 +267,12 @@ final class HistoryUITests: XCTestCase {
         // A sheet on the iPhone, a popover on the iPad, which has no Cancel: a tap outside closes it.
         if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() } else { app.otherElements["PopoverDismissRegion"].tap() }
         XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForNonExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["D-3 undo · nix-steward · Undo"].exists)
+        XCTAssertFalse(app.staticTexts["D-3 undo · nix-steward"].exists)
         row("Answered A · D-3").swipeLeft()
         app.buttons["Undo D-3"].tap()
         XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForExistence(timeout: 5))
         app.buttons["Undo D-3"].tap()
-        XCTAssertTrue(app.staticTexts["D-3 undo · nix-steward · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["D-3 undo · nix-steward"].waitForExistence(timeout: 5))
     }
 
     /// Chat from the history is hera's: a steward's question opens the steward's chat, and a poll whose session has none stays

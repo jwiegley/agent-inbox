@@ -287,6 +287,43 @@ import AgentInboxFixtures
         #expect(shown.due(in: walk(shown)) == nil)
     }
 
+    // MARK: The moves asked for (rulings on Task 33's moves, Task 35b)
+
+    /// A move in the direction last drawn goes at once; one that turns it waits one update for the screens to be drawn with
+    /// it, and a turn reversed within that update keeps the second move, the last John asked for.
+    @Test func aTurnReversedWithinOneUpdateKeepsTheSecondMove() {
+        var pager = ItemPager(first: positron)
+        #expect(pager.go(to: yesno, forward: true, byJohn: true) == .now(yesno) && pager.forward)
+        #expect(pager.go(to: poll, forward: false, byJohn: true) == .waits && !pager.forward)
+        #expect(pager.go(to: yesno, forward: true, byJohn: true) == .waits && pager.forward)
+        let waited = pager.takeWaiting()
+        #expect(waited?.to == yesno && waited?.byJohn == true && pager.waiting == nil && pager.takeWaiting() == nil)
+    }
+
+    /// A move the stream calls for never takes the place of John's while his waits for its direction, and his ends the wait
+    /// for the undone item as he asks for it, so that the stream's move back to it cannot follow his.
+    @Test func aMoveTheStreamCallsForNeverTakesThePlaceOfOneJohnMade() throws {
+        // The pass has ended; John goes back with ∧, which turns the direction and waits, and an item arrives meanwhile.
+        var ended = skippedThrough()
+        #expect(ended.go(to: reachable.last, forward: false, byJohn: true) == .waits)
+        let arrival = try item(yesno) { $0.id = "qna:0a0a0a0a0a0a" }
+        #expect(ended.due(in: walk(ended, order: [arrival.id] + order, items: items + [arrival])) == .on(arrival.id))
+        #expect(ended.go(to: arrival.id, forward: true, byJohn: false) == .passedOver)
+        #expect(ended.takeWaiting()?.to == reachable.last)
+
+        // An undone item comes back while John's move waits: the stream no longer calls for the move back to it.
+        var undone = ItemPager(first: positron)
+        undone.returnTo(poll)
+        #expect(undone.due(in: walk(undone)) == .back(poll))
+        #expect(undone.go(to: yesno, forward: false, byJohn: true) == .waits)
+        #expect(undone.due(in: walk(undone)) == nil && undone.takeWaiting()?.to == yesno)
+
+        // A move of the stream's that waits is one John's takes the place of.
+        var stream = ItemPager(first: positron)
+        #expect(stream.go(to: poll, forward: false, byJohn: false) == .waits)
+        #expect(stream.go(to: yesno, forward: true, byJohn: true) == .waits && stream.takeWaiting()?.to == yesno)
+    }
+
     @Test func afterThePassEndedTheUndoneItemComesBeforeAnyOther() throws {
         // John skipped the top item and answered the last, and the pass ended.
         var pager = ItemPager(first: poll)

@@ -22,6 +22,9 @@ struct PinnedPanelView: View {
     let notice: String?
     let actions: AnswerBarActions
     let swiped: @MainActor (PanelSwipe) -> Void
+    /// Whether the sheet of every option is open, held here above `WholeOrScrolling`, which draws the bar twice to see which
+    /// drawing fits, so that a change between them leaves the sheet open (ruling on Task 33's sheet, Task 35b).
+    @State private var showingAllOptions = false
 
     var body: some View {
         // From AX3 up the panel may fill the screen (§6.2), and what does not fit then scrolls.
@@ -29,6 +32,7 @@ struct PinnedPanelView: View {
             content
         }
         .pinnedPanel(swiped: swiped)
+        .allOptionsSheet(for: bar, isPresented: $showingAllOptions, answer: actions.answer)
     }
 
     private var content: some View {
@@ -51,7 +55,7 @@ struct PinnedPanelView: View {
                 Text(verbatim: notice)
                     .font(.footnote)
             }
-            AnswerBarView(bar: bar, actions: actions)
+            AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions)
         }
     }
 }

@@ -1441,6 +1441,24 @@ import AgentInboxFixtures
 
     // MARK: The lines
 
+    /// While the strip offers Undo, the line it draws leaves off the ` · Undo` its button stands for, so that Undo shows once;
+    /// any other line is drawn as it stands (ruling on Task 33's strip, Task 35b).
+    @Test func theStripsLineLeavesOffTheUndoItsButtonStandsFor() async throws {
+        func strip(_ text: String, undoable: Bool) -> Strip {
+            Strip(text: text, undoable: undoable, tone: .neutral, target: poll, until: nil)
+        }
+        #expect(strip("Answered 1 · ares-pipeline · Undo", undoable: true).line == "Answered 1 · ares-pipeline")
+        #expect(strip("Marked read: 2 notices · Undo", undoable: true).line == "Marked read: 2 notices")
+        #expect(strip("Answered 1 · ares-pipeline · Undo", undoable: false).line == "Answered 1 · ares-pipeline · Undo")
+        #expect(strip("Queued: sends when hera answers", undoable: true).line == "Queued: sends when hera answers")
+        #expect(strip("✓ Recorded", undoable: false).line == "✓ Recorded")
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        let (f, _, _) = try make(t)
+        _ = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
+        #expect(f.strip?.text == "Answered 1 · ares-pipeline · Undo" && f.strip?.line == "Answered 1 · ares-pipeline")
+    }
+
     @Test func theHoldAndTheStripsLines() {
         #expect(HoldPolicy.holdMs(seconds: -1, voiceOver: true) == 0 && HoldPolicy.holdMs(seconds: 5, voiceOver: false) == 5000)
         #expect(HoldPolicy.holdMs(seconds: 6, voiceOver: false) == 5000 && HoldPolicy.holdMs(seconds: 4, voiceOver: true) == 8000)

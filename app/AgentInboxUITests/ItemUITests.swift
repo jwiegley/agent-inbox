@@ -17,10 +17,13 @@ final class ItemUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].exists)
         app.buttons["option-1"].tap()
-        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline · Undo"].waitForExistence(timeout: 2))
+        // The strip's line leaves off its ` · Undo` while the Undo button shows, one control (ruling on Task 33's strip, Task
+        // 35b; the brief's `Answered 1 · ares-pipeline · Undo` amended).
+        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["Undo"].exists && !app.staticTexts["Answered 1 · ares-pipeline · Undo"].exists)
         XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
         app.buttons["Undo"].tap()
-        XCTAssertFalse(app.staticTexts["Answered 1 · ares-pipeline · Undo"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 2))
     }
     func testRiskyYesNoPutsNoFirst() {
         app.row("qna:4a5b6c7d8e9f").tap()
@@ -39,6 +42,6 @@ final class ItemUITests: XCTestCase {
         app.buttons["Reply (letter, condition)"].tap()
         app.buttons["A"].tap(); app.textFields["condition"].tap(); app.textFields["condition"].typeText("only after 18:00")
         app.buttons["Send"].tap()
-        XCTAssertTrue(app.staticTexts["Answered A · ingest-steward · Undo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Answered A · ingest-steward"].waitForExistence(timeout: 5))
     }
 }

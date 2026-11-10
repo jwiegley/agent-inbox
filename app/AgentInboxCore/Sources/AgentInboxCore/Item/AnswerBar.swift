@@ -59,9 +59,10 @@ public enum AnswerBar: Equatable, Sendable {
     case options(
         buttons: [OptionButton], moreSheet: [OptionButton]?, reply: EscapeButton?, chat: EscapeButton?, more: EscapeButton?,
         style: PanelStyle, armed: Bool)
-    /// A steward question whose steward has not read S2 and S3: its options disabled under `reason`, with More, which answers
-    /// nothing (§6.4, C1.2).
-    case stewardNotReady(reason: String, buttons: [OptionButton], more: EscapeButton?)
+    /// A steward question whose steward has not read S2 and S3: its options disabled under `reason`, laid out in `style` as
+    /// the options' bar would lay them out, with More, which answers nothing (§6.4, C1.2). The style travels with the case,
+    /// so that the layout rule has one source (ruling on Task 33's bar, Task 35b).
+    case stewardNotReady(reason: String, buttons: [OptionButton], more: EscapeButton?, style: PanelStyle)
     /// No answers: `Answer in the pane`, with `reason`, the Pane button and Not a question (§6.4).
     case needsPane(reason: String)
     /// A notice: Next, and Chat where the session can take one (§6.4).
@@ -95,7 +96,8 @@ extension AnswerBar {
     /// 4. `uncertain` or `not_applied`: `.settled`, on the gateway's reason, else on its receipt's line. Being re-read:
     ///    `.settled`, on `Changed in the pane: re-reading`.
     /// 5. A notice: `.notice`, with its Chat.
-    /// 6. A steward question whose options are all disabled: `.stewardNotReady`, under its first option's reason.
+    /// 6. A steward question whose options are all disabled: `.stewardNotReady`, under its first option's reason, in the
+    ///    style its options would take.
     /// 7. On its way, in place of the answers the item would otherwise offer (rulings on Task 21's screen, Task 25b, and on
     ///    Task 25b's M-2, Task 30b): an item in `local.sending` is `.settled` on C11.2's `Sending {key}`, the key of the app's
     ///    answer the item names while that answer is held or on its way, else `Sending`; one in `local.queued` is `.settled`
@@ -137,7 +139,9 @@ extension AnswerBar {
         let more = isSteward ? item.escapes.more.map(moreButton) : nil
         let buttons = barButtons(options, refusingFirst: item.kind == .yesno && item.isRiskyOrProtected)
         if isSteward, let first = options.first, options.allSatisfy({ !$0.enabled }) {
-            return .stewardNotReady(reason: first.disabledReason ?? Lines.answerInThePane, buttons: buttons, more: more)
+            return .stewardNotReady(
+                reason: first.disabledReason ?? Lines.answerInThePane, buttons: buttons, more: more,
+                style: style(of: buttons, size: size))
         }
         if local.sending.contains(item.id) {
             return .settled(line: Lines.sending(key: appAnswerOnItsWay(of: item)?.choice))
@@ -151,8 +155,14 @@ extension AnswerBar {
             reply: item.escapes.reply.map(replyButton),
             chat: item.escapes.chat.map(chatButton),
             more: more,
-            style: size == .accessibility3OrLarger ? .fullWidth : (buttons.count == 2 ? .sideBySide : .stacked),
+            style: style(of: buttons, size: size),
             armed: item.isRiskyOrProtected)
+    }
+
+    /// How `buttons` are laid out at the text size `size` (§6.2): from AX3 up stacked at full width, else two side by side and
+    /// any other number stacked.
+    private static func style(of buttons: [OptionButton], size: TypeSize) -> PanelStyle {
+        size == .accessibility3OrLarger ? .fullWidth : (buttons.count == 2 ? .sideBySide : .stacked)
     }
 
     /// The item's answer when it is the app's and has not settled, held or on its way to the owner (C1.2): the answer the

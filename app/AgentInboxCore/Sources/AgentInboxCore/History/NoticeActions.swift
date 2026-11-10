@@ -9,6 +9,9 @@ public enum NoticeActions {
         !items.isEmpty && items.count <= mostInABatch && items.allSatisfy { $0.kind == .notice }
     }
 
-    /// The primary button of a notice's screen: it marks the notice read, and the pass goes on to the next item (§8.3).
-    public static let next = "Next"
+    /// The primary button of a notice's screen: it marks the notice read, and the pass goes on to the next item (§8.3). Its
+    /// word is the item screen's Next, `Lines.next`, whose one source it reads (ruling on Task 33's words, Task 35b).
+    public static var next: String {
+        Lines.next
+    }
 }

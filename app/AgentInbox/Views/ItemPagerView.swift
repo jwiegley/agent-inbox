@@ -44,10 +44,6 @@ struct ItemPagerView: View {
     @State private var pager: ItemPager
     /// The whole copies and the versions shown (§6.8, C1.6).
     @State private var copies = ItemCopies()
-    /// Whether the last move went on through the stream, rather than back. A screen pushes in from the edge it comes from.
-    @State private var forward = true
-    /// A move that waits for its direction to be drawn first, since a screen leaves the way its last drawing says.
-    @State private var pendingMove: PendingMove?
     @State private var width: CGFloat = 0
     @State private var replying: ReplyRequest?
     @State private var dropping: Item?
@@ -78,10 +74,10 @@ struct ItemPagerView: View {
                 if let item { copies.show(item) }
             }
             .onChange(of: due, initial: true) { _, move in take(move) }
-            .onChange(of: pendingMove) { takePendingMove() }
+            .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
             .onChange(of: app.routeRequests) { followLink() }
-            .onDisappear { close(pager.current, Outcome.left) }
+            .onDisappear { close(pager.current, .left) }
     }
 
     /// The screens drawn, or the line the pass ends on, under the strip. `line` is the line shown for 2 s, which goes in the
@@ -150,10 +146,11 @@ struct ItemPagerView: View {
     // MARK: The stream the pass walks (§5.7)
 
     /// The stream as the pass walks it now: the stream's true order without what the flow is sending or holds queued, the
-    /// unread stream's items, and the gateway's count of items on each unreachable host.
+    /// items of the stream's rows (`StreamModel.rows`), never read from the store at each drawing (ruling on Task 33's walk,
+    /// Task 35b), and the gateway's count of items on each unreachable host.
     private func walk() -> ItemPager.Walk {
         pager.walk(
-            order: app.stream.orderedIDs, items: (try? app.store.unreadItems()) ?? [], sending: app.flow?.sending ?? [],
+            order: app.stream.orderedIDs, items: app.stream.rows, sending: app.flow?.sending ?? [],
             queued: app.flow?.queued ?? [], unreachable: app.counts?.unreachable ?? [:])
     }
 
@@ -191,7 +188,7 @@ struct ItemPagerView: View {
         .ahead(!isCurrent)
         .offset(x: isCurrent || reduceMotion ? 0 : width)
         .zIndex(isCurrent ? 1 : 0)
-        .transition(reduceMotion ? .opacity : .push(from: forward ? .trailing : .leading))
+        .transition(reduceMotion ? .opacity : .push(from: pager.forward ? .trailing : .leading))
     }
 
     private func title(_ item: Item) -> String {
@@ -297,7 +294,7 @@ struct ItemPagerView: View {
             let result = await flow.answer(item, key: key, condition: condition, path: .screen)
             pager.settled(item.id)
             guard shown else { return }
-            try? app.timing.closed(item.id, outcome: Outcome.answered, key: key, path: .screen, after: result)
+            try? app.timing.closed(item.id, outcome: .answered, key: key, path: .screen, after: result)
         }
     }
 
@@ -313,7 +310,7 @@ struct ItemPagerView: View {
             let result = await flow.write(noise ? .noise : .read, item: item)
             pager.settled(item.id)
             guard shown else { return }
-            try? app.timing.closed(item.id, outcome: Outcome.read, key: nil, path: nil, after: result)
+            try? app.timing.closed(item.id, outcome: .read, key: nil, path: nil, after: result)
         }
     }
 
@@ -339,7 +336,7 @@ struct ItemPagerView: View {
     /// ∨, or a swipe along the panel toward the leading edge: the item stays unread, skipped for the rest of the pass (§5.7).
     private func skip() {
         guard let current = pager.current else { return }
-        close(current, Outcome.skipped)
+        close(current, .skipped)
         pager.skip()
         go(to: pager.next(in: walk()), forward: true)
     }
@@ -348,7 +345,7 @@ struct ItemPagerView: View {
     /// has ended, its last item.
     private func previous() {
         guard let target = pager.previous(in: walk()) else { return }
-        close(pager.current, Outcome.left)
+        close(pager.current, .left)
         go(to: target, forward: false)
     }
 
@@ -362,7 +359,7 @@ struct ItemPagerView: View {
     /// Next on a bar whose answers have settled, which skips the item, or whose item has left the stream (§6.8).
     private func goOn(from item: Item) {
         guard item.stream == nil else { return skip() }
-        close(item.id, Outcome.left)
+        close(item.id, .left)
         go(to: pager.next(in: walk()), forward: true)
     }
 
@@ -374,40 +371,35 @@ struct ItemPagerView: View {
     // MARK: Moving
 
     /// Shows `id`, `nil` for the end of the pass, sliding it in from the trailing edge when the pass goes on and from the
-    /// leading edge when it goes back. A move that turns the direction waits one update, for the screens to be drawn with it;
-    /// a move made while one waits takes its place, so that the last move John made is the one shown.
-    private func go(to id: String?, forward: Bool) {
-        guard forward != self.forward || pendingMove != nil else {
-            withAnimation(Theme.advance) { pager.show(id) }
-            return
-        }
-        pendingMove = PendingMove(to: id)
-        self.forward = forward
+    /// leading edge when it goes back: at once, or, for a move that turns the direction, one update on, once the screens are
+    /// drawn with it (`ItemPager.go(to:forward:byJohn:)`). John's moves are `byJohn`; the stream's never replace his.
+    private func go(to id: String?, forward: Bool, byJohn: Bool = true) {
+        guard case .now(let id) = pager.go(to: id, forward: forward, byJohn: byJohn) else { return }
+        withAnimation(Theme.advance) { pager.show(id) }
     }
 
     /// The move that waited for its direction, once the screens are drawn with it.
-    private func takePendingMove() {
-        guard let move = pendingMove else { return }
-        pendingMove = nil
+    private func takeWaiting() {
+        guard let move = pager.takeWaiting() else { return }
         withAnimation(Theme.advance) { pager.show(move.to) }
     }
 
-    /// A move the stream called for (`ItemPager.due(in:)`): back to the item whose write John undid, closing the timing of
-    /// the item shown, or on to the item a pass that had ended comes to.
+    /// A move the stream called for (`ItemPager.due(in:)`), while it is still due as the pager now stands, since a move John
+    /// made since may have taken its place: back to the item whose write John undid, closing the timing of the item shown,
+    /// or on to the item a pass that had ended comes to.
     private func take(_ move: ItemPager.Move?) {
+        guard let move, move == pager.due(in: walk()) else { return }
         switch move {
-        case .back(let id)?:
-            close(pager.current, Outcome.left)
-            go(to: id, forward: false)
-        case .on(let id)?:
-            go(to: id, forward: true)
-        case nil:
-            break
+        case .back(let id):
+            close(pager.current, .left)
+            go(to: id, forward: false, byJohn: false)
+        case .on(let id):
+            go(to: id, forward: true, byJohn: false)
         }
     }
 
     /// Ends the timing of `id` with what John did (§6.12): `skipped`, or `left` for an item he moved away from otherwise.
-    private func close(_ id: String?, _ outcome: String) {
+    private func close(_ id: String?, _ outcome: TimingOutcome) {
         guard let id else { return }
         try? app.timing.closed(id, outcome: outcome, key: nil, path: nil)
     }
@@ -422,7 +414,7 @@ struct ItemPagerView: View {
     /// A link to the item the pager opened on, which the window leaves to it while it is shown, shows that item (C7.1).
     private func followLink() {
         guard case .item(let id) = app.route, id == first, id != pager.current else { return }
-        close(pager.current, Outcome.left)
+        close(pager.current, .left)
         go(to: id, forward: true)
     }
 
@@ -473,14 +465,6 @@ struct ItemPagerView: View {
     }
 }
 
-/// What John did with an item, as the time log records it (§6.12).
-private enum Outcome {
-    static let answered = "answered"
-    static let read = "read"
-    static let skipped = "skipped"
-    static let left = "left"
-}
-
 extension View {
     /// Drawn ahead of time, when `ahead` is set: unseen, out of reach of taps, and out of VoiceOver's reach.
     fileprivate func ahead(_ ahead: Bool) -> some View {
@@ -488,11 +472,6 @@ extension View {
             .allowsHitTesting(!ahead)
             .accessibilityHidden(ahead)
     }
-}
-
-/// A move that waits for its direction to be drawn: to the item `to`, `nil` for the end of the pass.
-private struct PendingMove: Equatable {
-    let to: String?
 }
 
 /// The steward question the reply sheet is open on.

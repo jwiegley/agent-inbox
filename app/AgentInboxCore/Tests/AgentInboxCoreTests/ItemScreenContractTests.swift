@@ -157,9 +157,11 @@ import AgentInboxFixtures
             button("B", "follow unstable", enabled: false, reason: notReadyLine),
         ]
         let notReady = screen(item(notReadyId))
+        // The not-ready case carries the style its options take, as the options' bar does (ruling on Task 33's bar, Task 35b).
         #expect(
             notReady.bar == .stewardNotReady(
-                reason: notReadyLine, buttons: disabled, more: EscapeButton(title: "More", enabled: true, reason: nil)))
+                reason: notReadyLine, buttons: disabled, more: EscapeButton(title: "More", enabled: true, reason: nil),
+                style: .sideBySide))
         #expect(notReady.optionsBlock == disabled, "the Options block lists the disabled options with their reason")
     }
 
@@ -451,7 +453,7 @@ import AgentInboxFixtures
 
     @Test func aStewardThatHasNotReadItsLabelsOffersMoreAndThePane() {
         let noReason = item(notReadyId) { $0.options = $0.options?.map { var o = $0; o.disabledReason = nil; return o } }
-        guard case .stewardNotReady(let reason, let buttons, _) = bar(noReason) else {
+        guard case .stewardNotReady(let reason, let buttons, _, _) = bar(noReason) else {
             Issue.record("not ready without a reason")
             return
         }
@@ -464,7 +466,7 @@ import AgentInboxFixtures
                 button("A", "pin", enabled: false, reason: notReadyLine),
                 button("B", "follow unstable", enabled: false, reason: notReadyLine),
             ],
-            more: nil))
+            more: nil, style: .sideBySide))
 
         // Six disabled letters: the bar keeps to four, as the options would.
         let six = item(notReadyId) {
@@ -473,11 +475,15 @@ import AgentInboxFixtures
                 return self.option(letter, "choice \(letter)", enabled: false, reason: self.notReadyLine)
             }
         }
-        guard case .stewardNotReady(_, let shown, _) = bar(six) else {
+        guard case .stewardNotReady(_, let shown, _, let style) = bar(six) else {
             Issue.record("six not ready")
             return
         }
-        #expect(shown.map(\.key) == ["A", "B", "C", "D"])
+        #expect(shown.map(\.key) == ["A", "B", "C", "D"] && style == .stacked)
+        guard case .stewardNotReady(_, _, _, .fullWidth) = bar(item(notReadyId), size: .accessibility3OrLarger) else {
+            Issue.record("from AX3 up, the not-ready options are stacked at full width")
+            return
+        }
 
         // One enabled letter is enough to answer; a poll that is no steward's keeps its disabled options on the bar.
         let oneEnabled = item(notReadyId) { $0.options?[1].enabled = true }

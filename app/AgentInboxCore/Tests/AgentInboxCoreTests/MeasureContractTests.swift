@@ -250,6 +250,23 @@ import AgentInboxFixtures
         }
     }
 
+    /// The screens close an item with an outcome of `TimingOutcome`, the list the records take, so that none is spelt out;
+    /// `answered` is recorded once the flow has taken the write, and a tap it refused records `left` (rulings on Task 33's
+    /// outcomes and time log, Task 35b).
+    @Test func theScreensCloseAnItemWithAnOutcomeOfTheList() throws {
+        #expect(TimingOutcome.allCases.map(\.rawValue) == ["answered", "read", "skipped", "left"])
+        let log = try makeLog()
+        for (n, result) in [FlowResult.held(holdId: "h-7"), .refused(line: Lines.riskyOutbox)].enumerated() {
+            let item = poll(1 + n)
+            try log.opened(item)
+            try log.leftScreen(item.id)
+            try log.closed(item.id, outcome: .answered, key: "1", path: .screen, after: result)
+        }
+        try log.opened(poll(3))
+        try log.closed(poll(3).id, outcome: .skipped, key: nil, path: nil)
+        #expect(try log.records(since: epoch).map(\.outcome) == ["answered", "left", "skipped"])
+    }
+
     /// Every outcome but a refusal keeps the outcome given: an answer held, queued or uncertain is an answer, as a swipe
     /// answer is (`InboxApp.swipeAnswer`), and a Mark read the flow refuses is `left` too.
     @Test func everyResultButARefusalKeepsTheOutcomeGiven() throws {

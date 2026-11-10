@@ -24,7 +24,8 @@ import AgentInboxFixtures
     @Test func stewards() {
         guard case .options(_, _, let reply, let chat, let more, _, _) = bar(item("stq:ingest-steward:ingest-2")) else { Issue.record("ready"); return }
         #expect(reply == EscapeButton(title: "Reply (letter, condition)", enabled: true, reason: nil) && chat?.enabled == true && more?.title == "More")
-        guard case .stewardNotReady(let reason, _, let m) = bar(item("stq:nix-steward:nix-4")) else { Issue.record("not ready"); return }
+        // The not-ready case carries its style too (ruling on Task 33's bar, Task 35b).
+        guard case .stewardNotReady(let reason, _, let m, _) = bar(item("stq:nix-steward:nix-4")) else { Issue.record("not ready"); return }
         #expect(reason == "Answer in the pane or on Discord: the steward has not read the app's label yet" && m?.enabled == true)
     }
     @Test func theOtherBars() {

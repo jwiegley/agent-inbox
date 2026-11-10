@@ -28,4 +28,15 @@ public struct Strip: Equatable, Sendable {
         self.target = target
         self.until = until
     }
+
+    /// The line the strip draws: `text`, but while the strip offers Undo, whose button follows the line, without the
+    /// ` · Undo` the held templates end in (C11.2, §6.6), so that Undo shows once, as the one control (ruling on Task 33's
+    /// strip, Task 35b). A text that does not end so is drawn as it stands.
+    public var line: String {
+        guard undoable, text.hasSuffix(Self.undoSuffix) else { return text }
+        return String(text.dropLast(Self.undoSuffix.count))
+    }
+
+    /// The end of a held write's line, `Answered 1 · ares-pipeline · Undo`, which names the strip's Undo button.
+    private static let undoSuffix = " · " + Lines.undo
 }

@@ -86,6 +86,7 @@ private struct NoticePanel: View {
     let notice: String?
     let actions: AnswerBarActions
     let swiped: @MainActor (PanelSwipe) -> Void
+    @State private var showingAllOptions = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -93,8 +94,9 @@ private struct NoticePanel: View {
                 Text(verbatim: notice)
                     .font(.footnote)
             }
-            AnswerBarView(bar: bar, actions: actions)
+            AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions)
         }
         .pinnedPanel(swiped: swiped)
+        .allOptionsSheet(for: bar, isPresented: $showingAllOptions, answer: actions.answer)
     }
 }

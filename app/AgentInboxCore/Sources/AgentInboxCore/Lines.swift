@@ -313,7 +313,8 @@ public enum Lines {
     public static let commandClipped = "command clipped"
 
     // The words of the answer bar's and the item screen's controls (§6.2 to §6.4, §6.8, §8.3), which appendix A does not
-    // list since they are no lines. A notice's Next is `NoticeActions.next`.
+    // list since they are no lines. A notice's Next, `NoticeActions.next`, and a row's More options, `RowAction.more`, read
+    // these (ruling on Task 33's words, Task 35b).
 
     /// Opens the sheet of every option, when the item has more than the four the bar shows (§6.4, UX-17).
     public static let moreOptions = "More options"

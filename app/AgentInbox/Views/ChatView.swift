@@ -165,8 +165,10 @@ struct ChatView: View {
             switch model.bottom {
             case .needsPane(let reason):
                 composerLine(model.line)
+                // The needs-the-pane bar offers no sheet of every option.
                 AnswerBarView(
-                    bar: .needsPane(reason: reason), actions: AnswerBarActions(pane: openPane, notAQuestion: notAQuestion))
+                    bar: .needsPane(reason: reason), actions: AnswerBarActions(pane: openPane, notAQuestion: notAQuestion),
+                    showingAllOptions: .constant(false))
                 leaveButton
             case let bottom:
                 chips(model)

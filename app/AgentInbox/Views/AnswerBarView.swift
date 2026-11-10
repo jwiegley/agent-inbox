@@ -29,27 +29,19 @@ struct AnswerBarActions {
 /// identified `option-<key>`, the recommended one filled with a ★ and read as recommended, a disabled one with the gateway's
 /// reason under it. Past four, `More options` opens the sheet of every option. Then More, Reply and Chat, each disabled with
 /// its reason where the bar disables it. Every word from the gateway shows as it was sent (C0.4).
+///
+/// Whether the sheet of every option is open is held by the view that sets the bar in its panel, with the sheet itself
+/// (`allOptionsSheet(for:isPresented:answer:)`), above anything that draws the bar more than once, as a panel's
+/// `ViewThatFits` does, so that a change between those drawings leaves the sheet as it is (ruling on Task 33's sheet, Task
+/// 35b).
 struct AnswerBarView: View {
     let bar: AnswerBar
     let actions: AnswerBarActions
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var showingAllOptions = false
+    @Binding var showingAllOptions: Bool
 
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .sheet(isPresented: $showingAllOptions) {
-                if let all = allOptions {
-                    AllOptionsSheet(options: all) { option in
-                        showingAllOptions = false
-                        actions.answer(option)
-                    }
-                }
-            }
-            // The sheet lists what the bar offers: once the bar offers no sheet, as when the item changed, it closes.
-            .onChange(of: bar) {
-                if allOptions == nil { showingAllOptions = false }
-            }
     }
 
     @ViewBuilder
@@ -67,12 +59,11 @@ struct AnswerBarView: View {
                     secondary(Lines.context, action: actions.context)
                 }
             }
-        case .stewardNotReady(let reason, let buttons, let more):
+        case .stewardNotReady(let reason, let buttons, let more, let style):
             VStack(alignment: .leading, spacing: 8) {
                 // The options are disabled under the one line (§6.4), not each under its own.
                 OptionButtons(
-                    buttons: buttons, style: notReadyStyle(buttons), identifier: "option-", showsReasons: false,
-                    answer: actions.answer)
+                    buttons: buttons, style: style, identifier: "option-", showsReasons: false, answer: actions.answer)
                 Text(verbatim: reason)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -116,18 +107,6 @@ struct AnswerBarView: View {
                 .foregroundStyle(.secondary)
                 .frame(minHeight: 44)
         }
-    }
-
-    /// The options the sheet lists, `nil` unless the bar offers it.
-    private var allOptions: [OptionButton]? {
-        if case .options(_, let all, _, _, _, _, _) = bar { return all }
-        return nil
-    }
-
-    /// A steward question's disabled options, laid out as its bar would lay them out (§6.2).
-    private func notReadyStyle(_ buttons: [OptionButton]) -> PanelStyle {
-        if typeSize >= .accessibility3 { return .fullWidth }
-        return buttons.count == 2 ? .sideBySide : .stacked
     }
 
     private var paneButton: some View {
@@ -191,6 +170,28 @@ struct AnswerBarView: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
+    }
+}
+
+extension View {
+    /// The sheet of every option `bar` offers past the four it shows (§6.4, UX-17), open while `isPresented`, each option
+    /// answering through `answer` as the bar's do, which closes the sheet. Once the bar offers no sheet, as when the item
+    /// changed, it closes.
+    func allOptionsSheet(
+        for bar: AnswerBar, isPresented: Binding<Bool>, answer: @escaping @MainActor (OptionButton) -> Void
+    ) -> some View {
+        let all: [OptionButton]? = if case .options(_, let all, _, _, _, _, _) = bar { all } else { nil }
+        return sheet(isPresented: isPresented) {
+            if let all {
+                AllOptionsSheet(options: all) { option in
+                    isPresented.wrappedValue = false
+                    answer(option)
+                }
+            }
+        }
+        .onChange(of: bar) {
+            if all == nil { isPresented.wrappedValue = false }
+        }
     }
 }
 

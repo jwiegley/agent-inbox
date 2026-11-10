@@ -21,7 +21,7 @@ public enum RowAction: Equatable, Sendable {
     public var accessibilityName: String {
         switch self {
         case .answer(let key, _, let label, let recommended): "Answer \(key): \(label)" + (recommended ? ", recommended" : "")
-        case .more: "More options"
+        case .more: Lines.moreOptions
         case .open: "Open"
         case .read: "Mark read"
         case .doneForNow: "Done for now"

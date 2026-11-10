@@ -2,6 +2,19 @@ import Foundation
 import GRDB
 import Synchronization
 
+/// What John did with an item, as the time log records it (§6.12): the one list of the outcomes a record takes, which the
+/// screens close an item with, so that none spells them itself (review 1 of Task 33; ruling on Task 33's outcomes, Task 35b).
+public enum TimingOutcome: String, CaseIterable, Sendable {
+    /// He answered it; the only outcome `TimingLog.todayAnswerDurationsMs` and `corrected(itemId:)` read.
+    case answered
+    /// He marked it read, or as noise.
+    case read
+    /// He skipped it with ∨ for the rest of the pass.
+    case skipped
+    /// He moved away from it without answering it, marking it read or skipping it.
+    case left
+}
+
 /// What the device logged of one item (§6.12, §16.1): what it was, how long John spent on it with the app in front, how far he
 /// read, and what he did with it.
 ///
@@ -168,11 +181,11 @@ public final class TimingLog: Sendable {
     }
 
     /// The outcome of an answer; the only one `todayAnswerDurationsMs` and `corrected(itemId:)` read.
-    private static let answered = "answered"
+    private static let answered = TimingOutcome.answered.rawValue
     /// The outcome of an item John moved away from without answering it, marking it read or skipping it.
-    private static let left = "left"
+    private static let left = TimingOutcome.left.rawValue
     /// What John did with an item, the only outcomes a record takes (§6.12).
-    private static let outcomes: Set<String> = [answered, "read", "skipped", left]
+    private static let outcomes = Set(TimingOutcome.allCases.map(\.rawValue))
     /// The ways to answer from an item that is on screen, which are the ones with a time to measure.
     private static let answeredOnScreen: Set<String> = [AnswerPath.screen.rawValue, AnswerPath.keyboard.rawValue]
     /// How long after a full-swipe answer a correction still counts: 10 minutes (§5.6), in milliseconds.
@@ -287,6 +300,18 @@ public final class TimingLog: Sendable {
         } else {
             try closed(itemId, outcome: outcome, key: key, path: path)
         }
+    }
+
+    /// `closed(_:outcome:key:path:)` with an outcome of the list itself, which no misspelling can lose: the screens' form.
+    public func closed(_ itemId: String, outcome: TimingOutcome, key: String?, path: AnswerPath?) throws {
+        try closed(itemId, outcome: outcome.rawValue, key: key, path: path)
+    }
+
+    /// `closed(_:outcome:key:path:after:)` with an outcome of the list itself: `outcome` once the flow has given its result,
+    /// so that `answered` is recorded for a write the flow took, never for a tap it refused, which records `left` (ruling on
+    /// Task 33's time log, Task 35b).
+    public func closed(_ itemId: String, outcome: TimingOutcome, key: String?, path: AnswerPath?, after result: FlowResult) throws {
+        try closed(itemId, outcome: outcome.rawValue, key: key, path: path, after: result)
     }
 
     // MARK: Answers given from the list

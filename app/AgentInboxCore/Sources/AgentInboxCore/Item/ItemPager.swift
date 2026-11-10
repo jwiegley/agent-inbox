@@ -12,6 +12,9 @@ import Foundation
 /// undid, once the stream has it again (§6.6), and, after the pass has ended, on to the item the pass comes to now, one that
 /// arrived or that hera refused and returned to the stream among them (§4.7, §6.5). So the line the pass ends on shows only
 /// while `Advance.next` has no item to give (`hasEnded(in:)`).
+///
+/// Each move, John's or the stream's, is asked for with `go(to:forward:byJohn:)`, which says whether it shows at once or
+/// waits one update for its direction to be drawn, and never lets the stream's move take the place of John's.
 public struct ItemPager: Equatable, Sendable {
     /// The stream as the pass walks it now (§5.7).
     public struct Walk: Equatable, Sendable {
@@ -41,6 +44,24 @@ public struct ItemPager: Equatable, Sendable {
         case on(String)
     }
 
+    /// A move that waits one update for its direction to be drawn (`go(to:forward:byJohn:)`).
+    public struct Waiting: Equatable, Sendable {
+        /// Where it goes: an item, `nil` for the end of the pass.
+        public let to: String?
+        /// Whether John made it, which no move the stream calls for replaces.
+        public let byJohn: Bool
+    }
+
+    /// What a move asked for comes to (`go(to:forward:byJohn:)`).
+    public enum Step: Equatable, Sendable {
+        /// The move goes at once, in the direction last drawn: the caller shows its item (`show(_:)`), `nil` for the end.
+        case now(String?)
+        /// The move waits one update for its direction to be drawn (`waiting`); the caller takes it then (`takeWaiting()`).
+        case waits
+        /// A move the stream called for while one of John's waits: passed over, so that his is the one shown.
+        case passedOver
+    }
+
     /// What John has set aside since he opened the first item (§5.7).
     public private(set) var pass = Pass()
     /// The item shown, `nil` once the pass has ended.
@@ -50,6 +71,11 @@ public struct ItemPager: Equatable, Sendable {
     private var leaving: Set<String> = []
     /// The item whose write John undid, which the pager goes back to once the stream has it again.
     private var returning: String?
+    /// Whether the last move asked for goes on through the stream, rather than back: a screen pushes in from the edge it
+    /// comes from.
+    public private(set) var forward = true
+    /// The move that waits for its direction to be drawn, `nil` while none waits.
+    public private(set) var waiting: Waiting?
 
     /// A pager on a new pass, showing `first`, the item John opened.
     public init(first: String) {
@@ -133,6 +159,31 @@ public struct ItemPager: Equatable, Sendable {
     }
 
     // MARK: What John does, and the moves
+
+    /// Asks for a move to `id`, `nil` for the end of the pass, on through the stream when `forward`, else back: one John
+    /// makes, or with `byJohn` false one the stream calls for (`due(in:)`).
+    ///
+    /// A move in the direction last drawn, while none waits, goes at once (`.now`). One that turns the direction waits one
+    /// update (`.waits`), since a screen leaves the way its last drawing says, and a move asked for while one waits takes its
+    /// place, so that the last one asked for is the one shown: a turn reversed within one update keeps the second move. A
+    /// move the stream calls for never takes the place of John's (`.passedOver`), and John's ends the wait for an undone item
+    /// when he asks for it, not when it is shown, so that the stream's move back to that item cannot follow his (re-review 1
+    /// of Task 33; rulings on Task 33's moves, Task 35b).
+    public mutating func go(to id: String?, forward: Bool, byJohn: Bool) -> Step {
+        if byJohn { returning = nil }
+        if !byJohn, waiting?.byJohn == true { return .passedOver }
+        guard forward != self.forward || waiting != nil else { return .now(id) }
+        waiting = Waiting(to: id, byJohn: byJohn)
+        self.forward = forward
+        return .waits
+    }
+
+    /// The move that waited, now that its direction has been drawn, which the caller shows (`show(_:)`); it waits no more.
+    /// `nil` while none waits.
+    public mutating func takeWaiting() -> Waiting? {
+        defer { waiting = nil }
+        return waiting
+    }
 
     /// Shows `id`, `nil` for the end of the pass. Any move ends the wait for an undone item, so that one John moves away from
     /// before it comes back stays where the stream puts it.
