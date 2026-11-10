@@ -166,9 +166,12 @@ ON CONFLICT (source_key) DO UPDATE SET chat_id = excluded.chat_id, seq = exclude
 def open_ro(path: Path) -> sqlite3.Connection:
     """A read-only connection to the store at `path`, for a read off the event loop, as the history's search is: the
     path percent-encoded in the URI, so that a `?`, `#` or `%` in it names no other file, `mode=ro`, so that a store not
-    there is never made and nothing is written, its rows `sqlite3.Row`s and its transactions begun only by the caller,
+    there is never made and no row is written, its rows `sqlite3.Row`s and its transactions begun only by the caller,
     as `open_store`'s are, and the store's own busy timeout, so that a read waits out a lock as the store's own
-    connection does (the coordinator's ruling on Tasks 30c and 31, in 35c)."""
+    connection does (the coordinator's ruling on Tasks 30c and 31, in 35c). A WAL store that has no sidecar files,
+    closed by its last writer, gains its `-wal` and `-shm` files at such a read all the same, and keeps them (the
+    coordinator's ruling on Task 39, in 40d): the gateway's own reads never meet one, since it holds its store open
+    while it serves, and a read that must make nothing beside a store reads it `immutable=1` while it has none."""
     db = sqlite3.connect(f"file:{quote(str(path))}?mode=ro", uri=True, timeout=BUSY_TIMEOUT_S, isolation_level=None)
     db.row_factory = sqlite3.Row
     return db

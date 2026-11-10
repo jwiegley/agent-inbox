@@ -16,6 +16,7 @@ import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from aiohttp import ClientResponse, web
@@ -457,16 +458,39 @@ def open_ids(ctx: Context) -> list[str]:
     return [item["id"] for item in open_items(ctx.db)]
 
 
-def approved_copy() -> CopyInfo | None:
-    """The router copy approved in the production store (Task 39), `routercopy.current` read through a connection that
-    cannot write (`store.open_ro`, `mode=ro`), so that nothing of production's is made or changed; None when there is no
-    production configuration or store to read, or no copy approved in it."""
+def approved_copy(cfg: Config | None = None) -> CopyInfo:
+    """The router copy approved in the production store (Task 39), or in `cfg`'s when given, `routercopy.current` read
+    through a connection that writes nothing and makes nothing beside the store, so that nothing of production's is
+    made or changed (the coordinator's ruling on Task 39, in 40d): `immutable=1` while no `inbox.sqlite3-wal` stands
+    beside the store, since no writer then holds it open and SQLite gives a store read so no sidecar file, and `mode=ro`
+    otherwise (`store.open_ro`), its sidecar files there already. The test is skipped, by a reason that says which,
+    while there is no production configuration, no store, a store that cannot be read, or no copy approved in it."""
+    if cfg is None:
+        try:
+            cfg = load_config("prod")
+        except (OSError, ValueError) as error:
+            pytest.skip(f"no production configuration to read the approved router copy from ({type(error).__name__})")
+    path = cfg.store_path
+    if not path.exists():
+        pytest.skip(f"no production store at {path}")
     try:
-        cfg = load_config("prod")
-        with closing(open_ro(cfg.store_path)) as db:
-            return current(db, cfg)
-    except (OSError, ValueError, sqlite3.Error):
-        return None
+        with closing(_reader_making_nothing(path)) as db:
+            approved = current(db, cfg)
+    except (OSError, ValueError, sqlite3.Error) as error:
+        pytest.skip(f"the production store at {path} cannot be read ({type(error).__name__})")
+    if approved is None:
+        pytest.skip("no router copy is approved in the production store")
+    return approved
+
+
+def _reader_making_nothing(path: Path) -> sqlite3.Connection:
+    """A connection to the store at `path` that makes nothing beside it: immutable while it has no `-wal` file, and
+    `store.open_ro`'s once its sidecar files are there, as `approved_copy` reads production's."""
+    if path.with_name(path.name + "-wal").exists():
+        return open_ro(path)
+    db = sqlite3.connect(f"file:{quote(str(path))}?immutable=1", uri=True, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
 
 
 def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
@@ -474,15 +498,12 @@ def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
     and 40): a gateway.toml, `lan` and `wg` both `127.0.0.1`, whose `conductor_dir` is the real one, production's, or
     the one production takes by default while it has no gateway.toml, whose git objects the router copy is taken from;
     and in its own store `commit`, or with none given the commit John approved in the production store
-    (`approved_copy`; a test that has none to take is skipped), approved as the terminal approves one
+    (`approved_copy`, which skips a test that has none to take), approved as the terminal approves one
     (`routercopy.approve(..., "terminal", listed_only=False)`), so that `routercopy.current` finds it (the
     coordinator's ruling on Task 39, in 40d). The fixture fleet's tmux directory is kept short enough for its socket
     (`short_tmux_dir`)."""
     if commit is None:
-        approved = approved_copy()
-        if approved is None:
-            pytest.skip("no router copy is approved in the production store")
-        commit = approved.commit
+        commit = approved_copy().commit
     tmp_path.mkdir(parents=True, exist_ok=True)
     # the Simulator's address for both, bound once (the coordinator's ruling on Task 39, in 40d)
     settings = 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n'

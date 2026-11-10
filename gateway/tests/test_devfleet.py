@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from agent_inbox.config import load_config
 from agent_inbox.devfleet import fleet, fake_cli
-from tests.helpers import dev_config
+from tests.helpers import approved_copy, dev_config
 from tests.test_launcher import STUBS
 
 def dev(tmp_path):
@@ -72,7 +72,7 @@ from agent_inbox.sanitize import strip_ansi
 from agent_inbox.server import build_context, startup
 from agent_inbox.shape.steward import steward_detail
 from agent_inbox.sources import stewards_dir
-from agent_inbox.store import meta_set, open_store, txn
+from agent_inbox.store import meta_set, open_ro, open_store, txn
 from tests.helpers import MENU, open_ids, router_row, run, short_tmux_dir
 from tests.test_launcher import DECOY_TMUX, LAUNCHER, code_and_data, launcher, make_copy
 
@@ -631,6 +631,62 @@ def test_a_launch_that_fails_says_why_from_what_the_launcher_said(tmp_path):
     gone = dataclasses.replace(cfg, conductor_python=tmp_path / "no-python")
     with pytest.raises(fleet.FleetError, match=r"init-stores failed \(not run\): .*no-python could not be started"):
         fleet._launch(gone, copy, "init-stores", None)
+
+
+# The coordinator's ruling on Task 39 (applied in Task 40d): `approved_copy` reads the production store and creates
+# nothing beside it, `immutable=1` while it has no `-wal` file and `mode=ro` while it has its sidecar files; and its
+# skip tells a store not there from one that cannot be read.
+
+def scratch_production(tmp_path):
+    """A production configuration whose state directory is `tmp_path`, its store holding the stub commit as the
+    approved copy, closed by its last writer, so that it has no `-wal` or `-shm` file beside it."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    record = {"commit": STUB_COMMIT, "sha256": {}, "approved_at": ts(time.time()), "approved_by": "terminal",
+              "audit_seq": 0}
+    with closing(open_store(cfg.store_path)) as db, txn(db):
+        meta_set(db, COPY_KEY, json.dumps(record))
+    return cfg
+
+
+def beside(cfg):
+    return sorted(path.name for path in cfg.store_path.parent.iterdir() if path.name.startswith("inbox.sqlite3"))
+
+
+def test_approved_copy_reads_a_store_no_writer_holds_open_and_makes_no_sidecar_file(tmp_path):
+    cfg = scratch_production(tmp_path)
+    assert beside(cfg) == ["inbox.sqlite3"]
+    assert approved_copy(cfg).commit == STUB_COMMIT
+    assert beside(cfg) == ["inbox.sqlite3"]  # nothing made beside the store
+    with closing(open_ro(cfg.store_path)) as db:  # the probe: `mode=ro` alone gives such a store its sidecar files
+        db.execute("SELECT 1 FROM meta").fetchall()
+    assert beside(cfg) == ["inbox.sqlite3", "inbox.sqlite3-shm", "inbox.sqlite3-wal"]
+
+
+def test_approved_copy_reads_a_store_a_writer_holds_open_through_its_sidecar_files(tmp_path):
+    cfg = scratch_production(tmp_path)
+    with closing(open_store(cfg.store_path)) as writer:  # the gateway serving: its sidecar files are there
+        writer.execute("SELECT 1 FROM meta").fetchall()
+        made = beside(cfg)
+        assert made == ["inbox.sqlite3", "inbox.sqlite3-shm", "inbox.sqlite3-wal"]
+        assert approved_copy(cfg).commit == STUB_COMMIT and beside(cfg) == made
+
+
+def test_approved_copy_skips_saying_whether_the_store_is_not_there_or_cannot_be_read(tmp_path):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    with pytest.raises(pytest.skip.Exception, match="no production store"):
+        approved_copy(cfg)
+    assert beside(cfg) == []
+    cfg.store_path.write_bytes(b"not a database, and longer than the header of one: " * 4)
+    with pytest.raises(pytest.skip.Exception, match="cannot be read"):
+        approved_copy(cfg)
+    empty = scratch_production(tmp_path / "empty")
+    with closing(open_store(empty.store_path)) as db, txn(db):
+        db.execute("DELETE FROM meta WHERE key = ?", (COPY_KEY,))
+    with pytest.raises(pytest.skip.Exception, match="no router copy is approved"):
+        approved_copy(empty)
 
 
 # On hera: the conductor's own copy, its HEAD taken from git objects into this test's store.
