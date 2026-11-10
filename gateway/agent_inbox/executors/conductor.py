@@ -83,6 +83,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_inbox import ids, routercopy
+from agent_inbox.appliers import NOT_SENT, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.config import Config
@@ -437,19 +438,21 @@ def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, n
 
 # The steward calls' sends (C3.3, C3.4): More, Drop, Digest and D-n undo.
 
-async def apply_typed(ctx: Context, hold: dict) -> None:
+async def apply_typed(ctx: Context, hold: dict) -> NotSent | None:
     """`HOLD_APPLIERS` of `more`, `drop`, `digest` and `undo-decision`: the steward's own line that the call types, made
     now from its op and its target (`_typed`), sent once (`send`), changing no item (§6.6: More answers nothing, and a
     Drop, a Digest or an undo is the steward's to apply); the outcome is the send's row and record. A hold whose line
     cannot be made, its steward no longer a conductor that the catalog names or its target out of form, types
-    nothing, and is logged as `conductor.not_typed`."""
+    nothing, is logged as `conductor.not_typed`, and says so (`NOT_SENT`), so that the hold manager drops its hold
+    `not_sent` (the coordinator's ruling on Tasks 30c and 31, in 35c)."""
     typed = _typed(ctx, hold)
     if typed is None:
         log_event("conductor.not_typed", hold=hold["hold_id"], op=hold["op"])
-        return
+        return NOT_SENT
     session_id, text, item_id = typed
     await _send(ctx, session_id, text, chat_id=f"chat:{session_id}", op=hold["op"], item_id=item_id, message_id=None,
                 device_id=hold["device_id"], hold_id=hold["hold_id"])
+    return None
 
 
 def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None] | None:

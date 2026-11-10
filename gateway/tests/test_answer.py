@@ -382,10 +382,13 @@ def test_an_item_that_left_its_hold_before_it_fell_due_is_sent_nothing(tmp_path)
             rewrite(ctx, **close(stored(ctx), "answered_on_discord", "answered_on_discord", NOW, TZ))
             await ctx.holds.tick(NOW + 4)
     run(go())
-    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(NOW)}
+    # Amended for the coordinator's ruling on Tasks 30c and 31 (in 35c): an applier that sent nothing says so, and the
+    # hold manager drops its hold `not_sent` through its release, the answer's receipt `dropped` as any drop's.
+    not_sent = {"state": "dropped", "code": "not_sent", "text": "Not sent", "at": ts(NOW)}
     item = stored(ctx)
     assert routed(ctx) == [] and (item["state"], item["answer"]["receipt"]) == ("answered_on_discord", not_sent)
-    assert (answers(ctx)[0]["state"], json.loads(answers(ctx)[0]["receipt"])) == ("refused", not_sent)
+    assert (answers(ctx)[0]["state"], json.loads(answers(ctx)[0]["receipt"])) == ("dropped", not_sent)
+    assert ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "dropped"
 
 # The switches, before the item.
 

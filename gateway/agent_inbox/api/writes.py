@@ -68,7 +68,7 @@ from aiohttp import web
 
 from agent_inbox import ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
-from agent_inbox.appliers import HOLD_APPLIERS, Applier
+from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import is_timestamp, ts
@@ -86,7 +86,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
-from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt
 from agent_inbox.sanitize import outbound
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import get_item, items_by_ids, put_item, return_at, set_return_at, txn
@@ -111,7 +111,6 @@ _DECIDED_ELSEWHERE = ("not_applied", "resolved_elsewhere", "answered_on_discord"
 # carried to Task 31). Any other reason refuses it as needing the pane.
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
 _DISABLED = {_LABELS_DIFFER: "labels_differ", ANSWER_IN_PANE: "needs_pane", GATE_LINE: "steward_not_ready"}
-_NOT_SENT = ("refused", "not_sent")  # C11.2's plain "Not sent"
 
 
 def binding_sha256(*parts: object) -> str:
@@ -496,7 +495,7 @@ def _held(item: dict, device_id: str, given: dict, hold: dict, receipt: dict) ->
 _EXECUTORS = {"qna": send_router_answer, "stq": send_steward_answer}
 
 
-async def _apply_answer(ctx: Context, hold: dict) -> None:
+async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
     """`HOLD_APPLIERS["answer"]`: the held answer carried to the item's owner once its hold falls due (§12.4 A step 5,
     §12.4 B step 3). Before anything is awaited, in one transaction, the item that still holds the answer in its hold
     is set `sending`, with C11.2's `Sending {key}` receipt on the item and on the answer's row, `Sending {key}, given
@@ -505,7 +504,9 @@ async def _apply_answer(ctx: Context, hold: dict) -> None:
     returns says only that the router's row has yet to settle the answer, and a `sent` one that the steward's returns
     that the engine settles it from the steward's reply and its files. An answer whose item no longer holds it in its
     hold, as when the engine closed the item before a hold of 0 took effect, or whose item no executor carries, is sent
-    nothing: its receipt is `Not sent`, and an item it still holds in its hold is back in its run (`_not_sent`)."""
+    nothing, which the applier returns (`NOT_SENT`): the hold manager drops its hold `not_sent`, the answer's receipt
+    `dropped`, `Not sent`, and an item it still holds in its hold back in its run (`Holds._unsent`; the coordinator's
+    ruling on Tasks 30c and 31, in 35c)."""
     db, now = ctx.db, ctx.clock.now()
     device_id, answer_id = hold["device_id"], hold["answer_id"]
     send = _EXECUTORS.get(hold["target"].partition(":")[0])
@@ -518,8 +519,7 @@ async def _apply_answer(ctx: Context, hold: dict) -> None:
         if send is None or not held:
             log_event("answer.not_sent", target=hold["target"], answer=answer_id,
                       cause="not_held" if not held else "no_executor")
-            _not_sent(ctx, item, device_id, answer_id, now)
-            return
+            return NOT_SENT
         receipt = _sending_receipt(given, now, ctx.cfg.tz)
         item = put_item(db, _sending(item, receipt), now, ctx.tag_key)
         record_receipt(db, device_id, answer_id, receipt)
@@ -528,6 +528,7 @@ async def _apply_answer(ctx: Context, hold: dict) -> None:
                            "condition": given["condition"], "path": given["path"], "given_at": given["given_at"],
                            "outbox": given["outbox"], "hold_id": hold["hold_id"],
                            "signature": json.loads(stored["signature"])})
+    return None
 
 
 def _sending_receipt(given: dict, now: float, tz: str) -> dict:
@@ -545,21 +546,6 @@ def _sending(item: dict, receipt: dict) -> dict:
     out["answer"].update(hold_id=None, due_at=None, receipt=receipt)
     out["stream"] = stream_of(out)
     return out
-
-
-def _not_sent(ctx: Context, item: dict | None, device_id: str, answer_id: str, now: float) -> None:
-    """In the caller's transaction: the answer's receipt `Not sent` (C11.2), on its row of `answers` and on the item
-    while the item holds it, and an item that still holds it in its hold back in its run (C1.4), since nothing was
-    sent, with its `marks.returned` as the hold found it; an item that left its hold keeps the state that left it
-    there."""
-    receipt = line_receipt(*_NOT_SENT, now, ctx.cfg.tz)
-    if item is not None:
-        held = item["state"] == "held" and holds_answer(item, device_id, answer_id)
-        out = reopen(item, returned=item["marks"]["returned"]) if held else item  # as it was held (`Holds._release`)
-        out = with_receipt(out, device_id, answer_id, receipt)
-        if out is not item:
-            put_item(ctx.db, out, now, ctx.tag_key)
-    record_receipt(ctx.db, device_id, answer_id, receipt)
 
 
 # Mark read, Not a question and unread (C3.3, §4.7, §6.10).

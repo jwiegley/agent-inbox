@@ -30,12 +30,13 @@ it out of the stream (§7.3).
 
 The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, and hands
 it to its route's executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the
-outcome, and drops the hold itself, applied already, when its submit told nothing and the discussion store could not be
-read (`store_busy`); the conductor route's sends it into the session by agent-deck
-(`executors.conductor.send_message`), and its reply joins the chat at the engine's ticks (`match_replies`). The hold's
-`on_drop` settles a message still `in_hold` when its hold ends without taking effect: `cancelled` on an undo, the app
-putting the text back in the composer, else `refused` with the drop's line, `Not sent: gateway restarted` after a
-restart (C2.2, C3.1).
+outcome, and leaves the message `sending`, its hold applied, when its submit told nothing and the discussion store
+could not be read, since R2 may have saved the turn (the coordinator's ruling on Task 33, in 35c); the conductor
+route's sends it into the session by agent-deck (`executors.conductor.send_message`), and its reply joins the chat at
+the engine's ticks (`match_replies`). A message that its applier sends nothing has its hold dropped `not_sent`
+(`NOT_SENT`). The hold's `on_drop` settles a message still `in_hold` when its hold ends without taking effect:
+`cancelled` on an undo, the app putting the text back in the composer, else `refused` with the drop's line, `Not sent:
+gateway restarted` after a restart (C2.2, C3.1).
 
 `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20) is Send again, for a message that a turn held
 before its send keeps (§7.7). It binds the session's current conversation, which is R5's, slice 2's, so slice 1 refuses
@@ -74,7 +75,7 @@ from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_respo
 # steward calls' own: a steward's conductor session and files, and the hold that a steward call places.
 from agent_inbox.api.writes import (_already_answered, _held_by_write, _hold_body, _hold_ms, _json, _named_item,
                                     _steward_files, binding_sha256, place_typed, steward_route)
-from agent_inbox.appliers import HOLD_APPLIERS, Applier
+from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
@@ -338,13 +339,14 @@ def _bound(db: sqlite3.Connection, hold_id: str) -> sqlite3.Row | None:
                       (hold_id,)).fetchone()
 
 
-async def _apply_message(ctx: Context, hold: dict) -> None:
+async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
     """`HOLD_APPLIERS["message"]`: John's message carried to its route's executor once its hold falls due (§7.4 step
     2). Before anything is awaited, in one transaction, the message still `in_hold` is set `sending`, on the message
     and on its row of `answers`, and the event streams are woken; then its route's executor is awaited with the chat
     and the message, and writes the outcome. A hold that no message call placed, a message its hold no longer holds, a
-    chat no longer stored and a route that no executor carries are sent nothing: a message still `in_hold` is
-    `refused`, `Not sent`."""
+    chat no longer stored and a route that no executor carries are sent nothing, which the applier returns
+    (`NOT_SENT`): the hold manager drops the hold `not_sent`, and its `on_drop` settles a message still `in_hold`
+    `refused`, `Not sent` (`_message_dropped`; the coordinator's ruling on Tasks 30c and 31, in 35c)."""
     db, now = ctx.db, ctx.clock.now()
     with txn(db):
         bound = _bound(db, hold["hold_id"])
@@ -355,13 +357,12 @@ async def _apply_message(ctx: Context, hold: dict) -> None:
         held = message is not None and message["delivery"]["state"] == "in_hold"
         if not held or chat is None or send is None:
             log_event("message.not_sent", target=hold["target"], hold=hold["hold_id"])
-            if held:
-                _settle(ctx, bound, key, message, chat, delivery("refused", _NOT_SENT), "not_sent", now)
-            return
+            return NOT_SENT
         message = put_message(db, {**message, "delivery": delivery("sending", _SENDING)}, now, key, chat["positron"])
         record_delivery(db, bound["device_id"], bound["answer_id"], message["delivery"], None, now)
     ctx.bus.notify()
     await send(ctx, chat, message)
+    return None
 
 
 def _message_dropped(ctx: Context, hold: dict) -> None:

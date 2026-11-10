@@ -1705,3 +1705,22 @@ def test_a_send_records_its_hold_and_device_in_its_row(tmp_path):
     run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest", device_id=d, hold_id=hold_id))
     (row,) = rows(ctx)
     assert (row["hold_id"], row["device_id"]) == (hold_id, d)
+
+
+# The coordinator's ruling on Tasks 30c and 31 (applied in Task 35c): a steward call whose line cannot be made when its
+# hold falls due types nothing, says so, and its hold is dropped `not_sent` rather than read as applied.
+
+def test_a_steward_call_whose_line_cannot_be_made_types_nothing_and_its_hold_is_dropped_not_sent(tmp_path, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = await (await post(c, d, f"/v1/items/{STQ}/more", {"hold_ms": 3000})).json()
+            ctx.catalog = None  # the steward's conductor no longer named when the hold falls due
+            await ctx.holds.tick(NOW + 3)
+            return body["hold_id"]
+    hold_id = run(go())
+    row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (hold_id,)).fetchone()
+    assert (row["state"], json.loads(row["reason"])["code"], sends(ctx), rows(ctx)) == ("dropped", "not_sent", [], [])
+    assert any(json.loads(r.getMessage())["event"] == "conductor.not_typed" for r in caplog.records)

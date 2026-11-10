@@ -91,9 +91,7 @@ def test_done_and_parked(tmp_path):
 import asyncio
 import hashlib
 import logging
-import sqlite3
 
-from agent_inbox import holds as holds_module
 from agent_inbox import ids
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
@@ -547,9 +545,10 @@ def test_the_turns_row_is_read_from_the_discussion_store_beside_the_router_store
     run(go())
     assert store.parent != data_dir(ctx.cfg) and delivery(ctx)["state"] == "saved"  # never the live conductor's
 
-# A store that cannot be read after a submit that told nothing says neither saved nor refused: the message's hold drops
-# with C11.4's line for it, C11.1's `store_busy` without its period (the coordinator's ruling on Task 14).
-BUSY_LINE = "Not sent: the discussion store was busy"
+# A store that cannot be read after a submit that told nothing says neither saved nor refused. Amended for the
+# coordinator's ruling on Task 33 (in 35c), which takes back the ruling on Task 14's drop: the message stays `sending`
+# and its hold applied, since R2 may have saved the turn, and a row that R2 did insert takes the message over at the
+# engine's next read of the store; no `Not sent` is told of a turn that may have been sent.
 
 def busy_store(looked, cause="locked"):
     """A `find_turn` whose discussion store cannot be read, by `cause`, noting each event it is asked for."""
@@ -559,7 +558,8 @@ def busy_store(looked, cause="locked"):
     return unreadable
 
 @pytest.mark.parametrize("cause", ["locked", "missing", "unreadable"])
-def test_a_store_that_cannot_be_read_after_a_failed_submit_drops_the_hold_store_busy(tmp_path, caplog, cause):
+def test_a_store_that_cannot_be_read_after_a_failed_submit_leaves_the_message_sending_and_its_hold_applied(
+        tmp_path, caplog, cause):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, d = setup(tmp_path)
     ctx.run = fake_runner({"discussion-submit": {}}, ctx.calls)
@@ -570,25 +570,17 @@ def test_a_store_that_cannot_be_read_after_a_failed_submit_drops_the_hold_store_
             hold = await (await message(c, d)).json()
             await ctx.holds.tick(NOW + 4)
             await ctx.holds.tick(NOW + 30)
-            assert await refusal(await undo(c, d, hold["hold_id"])) == (404, "hold_not_found")  # dropped: none to undo
+            assert await refusal(await undo(c, d, hold["hold_id"])) == (409, "hold_applied")  # it may have landed
             return hold
     hold = run(go())
     assert len(launcher_calls(ctx)) == 1 and looked == [f"app:{d}:{MID}"]  # never called again, nor read again
-    at = ts(ctx.clock.now())
-    assert delivery(ctx) == {"state": "refused", "wait": None, "line": BUSY_LINE, "hold_id": None, "due_at": None,
-                             "saved_at": None, "sent_at": None, "replied_at": None, "resend": False}  # never `sending`
-    assert johns(ctx)[0]["text"] == TEXT  # kept for the composer
-    assert [m["delivery"]["state"] for m in events(ctx, "message")] == ["in_hold", "sending", "refused"]
-    row = answers_row(ctx, d)
-    assert (row["state"], json.loads(row["receipt"])) == (
-        "refused", {"state": "refused", "code": "store_busy", "text": BUSY_LINE, "at": at})
-    reason = {"code": "store_busy", "text": BUSY_LINE, "at": at}
+    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("sending", "Sending")
+    assert johns(ctx)[0]["text"] == TEXT
+    assert [m["delivery"]["state"] for m in events(ctx, "message")] == ["in_hold", "sending"]
+    assert json.loads(answers_row(ctx, d)["receipt"])["state"] == "sending"
     assert [(h["hold_id"], h["state"], h["reason"]) for h in events(ctx, "hold")] == [
-        (hold["hold_id"], "held", None), (hold["hold_id"], "applied", None), (hold["hold_id"], "dropped", reason)]
-    (dropped,) = records(ctx, "hold-drop")
-    assert (dropped["hold_id"], dropped["hold_op"], dropped["target"], dropped["code"]) == (
-        hold["hold_id"], "message", CHAT, "store_busy")
-    assert records(ctx, "hold-uncertain") == []  # the outcome is told, so the hold manager records none
+        (hold["hold_id"], "held", None), (hold["hold_id"], "applied", None)]
+    assert records(ctx, "hold-drop") == [] and records(ctx, "hold-uncertain") == []  # no drop, and no failure
     assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("error", "malformed")]
     assert get_item(ctx.db, CHAT)["state"] == "open"  # a chat is uncertain only for a turn held after its send (§7.6)
     logged = [json.loads(record.getMessage()) for record in caplog.records]
@@ -596,8 +588,9 @@ def test_a_store_that_cannot_be_read_after_a_failed_submit_drops_the_hold_store_
         entry for entry in logged if entry["event"] == "discussion.turn_unread").items()
     assert all(TEXT not in record.getMessage() for record in caplog.records)
 
-def test_done_for_now_after_a_store_busy_drop_leaves_the_chat_unparked(tmp_path):
-    # the dropped message is no turn of John's left unfinished (UX-9), so Done for now parks the chat on nothing
+def test_done_for_now_after_a_store_busy_submit_parks_the_chat_on_the_message_still_sending(tmp_path):
+    # Amended for the coordinator's ruling on Task 33 (in 35c): the message stays `sending`, a turn of John's left
+    # unfinished (UX-9), so Done for now parks the chat on it, as on any turn whose reply is still to come
     ctx, d = setup(tmp_path)
     ctx.run = fake_runner({"discussion-submit": {}}, ctx.calls)
     ctx.find_turn = busy_store([])
@@ -608,8 +601,8 @@ def test_done_for_now_after_a_store_busy_drop_leaves_the_chat_unparked(tmp_path)
             await ctx.holds.tick(NOW + 4)  # the message's hold falls due first, and its applier ends before Done's
     run(go())
     item = get_item(ctx.db, CHAT)
-    assert (item["state"], item["chat"]["parked"]) == ("done_for_now", False)
-    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("refused", BUSY_LINE)
+    assert (item["state"], item["chat"]["parked"]) == ("done_for_now", True)
+    assert delivery(ctx)["state"] == "sending"
 
 def test_a_message_the_engine_settled_while_the_submit_ran_keeps_its_hold_when_the_store_is_busy(tmp_path):
     # the engine read the turn's row meanwhile, so R2 saved the turn: the hold took effect, and nothing drops it
@@ -631,25 +624,6 @@ def test_a_message_the_engine_settled_while_the_submit_ran_keeps_its_hold_when_t
     assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("sent", "Sent 14:20:11")
     assert ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "applied"
     assert records(ctx, "hold-drop") == [] and records(ctx, "hold-uncertain") == []
-
-def test_a_store_busy_drop_and_the_messages_delivery_are_written_together_or_not_at_all(tmp_path, monkeypatch):
-    ctx, d = setup(tmp_path)
-    ctx.run = fake_runner({"discussion-submit": {}}, ctx.calls)
-    ctx.find_turn = busy_store([])
-    real = holds_module.append_audit
-    def broken(db, body, now):  # the hold's drop cannot be recorded: none of its transaction is written
-        if body["op"] == "hold-drop":
-            raise sqlite3.OperationalError("disk I/O error")
-        return real(db, body, now)
-    monkeypatch.setattr(holds_module, "append_audit", broken)
-    async def go():
-        async with client_for(build_app(ctx)) as c:
-            await message(c, d)
-            await ctx.holds.tick(NOW + 4)
-    run(go())
-    assert (delivery(ctx)["state"], answers_row(ctx, d)["state"]) == ("sending", "sending")
-    assert ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "applied"
-    assert [record["code"] for record in records(ctx, "hold-uncertain")] == ["operationalerror"]
 
 def test_a_message_whose_path_was_paused_after_its_acceptance_calls_nothing(tmp_path):
     ctx, d = setup(tmp_path)
@@ -802,8 +776,9 @@ def test_the_engine_takes_the_message_over_by_its_turn_and_makes_no_second_copy(
         ("agent", "Which constraints matter to you for the archive format?")]  # by `at`, newest first
     assert page[1]["delivery"]["state"] == "replied" and page[1]["message_id"] == MID
 
-def test_a_turn_that_r2_saved_after_all_takes_the_dropped_message_over_at_the_engines_next_read(tmp_path):
-    # a store-busy drop says only that the gateway could not tell: a row that R2 did insert still settles the message
+def test_a_turn_that_r2_saved_after_all_takes_the_message_still_sending_over_at_the_engines_next_read(tmp_path):
+    # the gateway could not tell after a busy store: a row that R2 did insert settles the message, its hold applied
+    # (amended for the coordinator's ruling on Task 33, in 35c)
     ctx, d = setup(tmp_path)
     ctx.run = fake_runner({"discussion-submit": {}}, ctx.calls)
     ctx.find_turn = busy_store([])
@@ -812,14 +787,14 @@ def test_a_turn_that_r2_saved_after_all_takes_the_dropped_message_over_at_the_en
             await message(c, d)
             await ctx.holds.tick(NOW + 4)
     run(go())
-    assert (delivery(ctx)["state"], delivery(ctx)["line"]) == ("refused", BUSY_LINE)
+    assert delivery(ctx)["state"] == "sending"
     fake = FakeSources(now=float(NOW + 6), router_rows=[], stewards={}, sessions={SID: remote_session()},
                        discussions=([discussion()], [turn(d, "waiting", sent_at=NOW + 5.0)]))
     run(Engine(ctx, fake).tick())
     (john,) = johns(ctx)  # one copy, under the turn's source key
     assert (john["message_id"], john["text"], john["delivery"]["state"], john["delivery"]["line"]) == (
         MID, TEXT, "sent", "Sent 14:20:15 · outcome may be unconfirmed")
-    assert ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "dropped"  # as far as the gateway told
+    assert ctx.db.execute("SELECT state FROM holds").fetchone()["state"] == "applied"
 
 # A Positron chat (C1.6).
 
@@ -1014,3 +989,19 @@ def test_a_message_too_long_is_refused_naming_its_limit_of_4000(tmp_path):
     status, error = run(go())
     assert (status, error["code"], error["reason"], error["args"]) == (
         422, "text_too_long", "Too long: at most 4000 characters.", {"n": 4000})
+
+# The coordinator's ruling on Tasks 30c and 31 (applied in Task 35c): a message that its applier sends nothing, its chat
+# no longer stored when its hold falls due, has its hold dropped `not_sent`, and the hold's `on_drop` settles it.
+
+def test_a_message_whose_chat_is_gone_when_its_hold_falls_due_is_dropped_not_sent(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            ctx.db.execute("DELETE FROM items WHERE id = ?", (CHAT,))
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    assert launcher_calls(ctx) == [] and (delivery(ctx)["state"], delivery(ctx)["line"]) == ("refused", "Not sent")
+    assert [(h["state"], (h["reason"] or {}).get("code")) for h in events(ctx, "hold")] == [
+        ("held", None), ("applied", None), ("dropped", "not_sent")]
+    assert json.loads(answers_row(ctx, d)["receipt"])["code"] == "not_sent"

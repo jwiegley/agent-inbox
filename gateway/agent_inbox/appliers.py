@@ -5,7 +5,11 @@ part of the web layer (the coordinator's ruling on Task 29).
 
 `HOLD_APPLIERS` gives an op its `Applier`: `apply`, a coroutine function that takes the context and the hold as the
 hold manager applies it, C2.3's Hold with the `answer_id` it was placed under, its `note` and its `prior_state`, which
-the write's call put on the hold (`Holds.place`), so that nothing of a write waits in the process; `on_drop`, None or a
+the write's call put on the hold (`Holds.place`), so that nothing of a write waits in the process, and that returns
+None, or a `NotSent` when it sent nothing, as the answer's applier does for an item its hold no longer holds: the hold
+manager then drops the hold `not_sent` after `applied`, through the release that every drop makes (the coordinator's
+ruling on Tasks 30c and 31, in 35c); what an executor it called made of the write is that executor's outcome, and
+leaves the hold applied; `on_drop`, None or a
 function that the hold manager calls with the context and the hold, in its new state, whenever the hold ends without
 taking effect, cancelled, dropped on outside evidence or dropped at a restart, within the transaction that ends it, so
 that what the op left waiting on the hold is settled with it (Task 34's message, whose delivery is `in_hold`);
@@ -22,13 +26,25 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from agent_inbox.vocab import RECEIPTS
+
 if TYPE_CHECKING:  # the context's own module needs nothing of this one
     from agent_inbox.context import Context
 
 
 @dataclass(frozen=True)
+class NotSent:
+    """What an applier returns when it sent nothing: its hold is dropped after `applied`, code `not_sent`, with `text`
+    as the drop's line, C11.2's plain `Not sent` unless the applier names why (`Holds._unsent`)."""
+    text: str
+
+
+NOT_SENT = NotSent(RECEIPTS[("refused", "not_sent")])  # "Not sent"
+
+
+@dataclass(frozen=True)
 class Applier:
-    apply: Callable[[Context, dict], Awaitable[None]]  # the op's effect, awaited by the hold manager
+    apply: Callable[[Context, dict], Awaitable[NotSent | None]]  # the op's effect, awaited by the hold manager
     on_drop: Callable[[Context, dict], None] | None = None  # told of a hold that ended without taking effect
     drop_when_resolved: bool = True  # false: its target resolving leaves its hold, whose applier checks each item
     holds_target: bool = True  # false: its hold holds no item out of the stream, and its end returns none to it
@@ -37,8 +53,9 @@ class Applier:
 HOLD_APPLIERS: dict[str, Applier] = {}
 
 
-def apply_hold(ctx: Context, hold: dict) -> Awaitable[None]:
-    """`hold`'s effect, from its op's applier, for the hold manager to await. An op with no applier is a KeyError."""
+def apply_hold(ctx: Context, hold: dict) -> Awaitable[NotSent | None]:
+    """`hold`'s effect, from its op's applier, for the hold manager to await: None, or a `NotSent` for a write that its
+    applier sent nothing of. An op with no applier is a KeyError."""
     return HOLD_APPLIERS[hold["op"]].apply(ctx, hold)
 
 

@@ -19,16 +19,16 @@ sent`, the message keeping its text for the composer. A call that tells nothing,
 not C8.4's object for this message's event, or the 25 s timeout, is never made again: the turn's event is looked up
 read-only in the discussion store (`find_turn`), which is safe since a submit inserts and never types and its launcher
 has exited, or been killed and reaped, by then (C8.4). A row is `saved`, none is `refused`. A store that cannot be read
-then says neither, and its cause is logged: the message's hold drops, `store_busy`, its delivery `refused` with C11.4's
-line for it, `Not sent: the discussion store was busy`, the text kept for the composer (the coordinator's ruling on
-Task 14), so that no message is left `sending` with nothing to settle it. A row that R2 did insert still takes the
-message over at the engine's next read of the store. Every call is recorded in the audit as `discussion-call`, with the
-discussion, the status and the reason, never text.
+then says neither, and its cause is logged: the message stays `sending`, as its applier left it, and its hold applied,
+since R2 may have saved the turn, so that no `Not sent` is told of a turn that may have been sent (the coordinator's
+ruling on Task 33, in 35c, which takes back the drop of the ruling on Task 14); a row that R2 did insert takes the
+message over at the engine's next read of the store, and the gateway's startup settles a message left `sending`. Every
+call is recorded in the audit as `discussion-call`, with the discussion, the status and the reason, never text.
 
 The delivery written goes on the message only while the message is still as its applier left it, by its `seq`: one
 that the engine settled meanwhile from the turn's own row keeps what the engine gave it, and its hold, which took
 effect, stays applied. It goes on the message's row of `answers` too (`record_delivery`), which says how far the gateway
-carried the message; and a hold that drops is dropped in that same transaction (`Holds.drop_applied`)."""
+carried the message."""
 import asyncio
 import functools
 import json
@@ -58,9 +58,6 @@ _SAVED_LINE = DELIVERY[("saved", None)]  # "Saved"
 _NOT_SENT = RECEIPTS[("refused", "not_sent")]  # C11.2's plain "Not sent", which the app reads "Not sent · Send"
 # C11.1's line for a write paused on the discussion path, as C11.4's lines print theirs, without a closing period.
 _PAUSED = REFUSALS["router_drift"][1].format(path="discussion").removesuffix(".")
-# C11.4's line for a submit that told nothing while the discussion store could not be read: C11.1's `store_busy`,
-# likewise without its closing period (the coordinator's ruling on Task 14).
-_BUSY_LINE = REFUSALS["store_busy"][1].removesuffix(".")
 
 
 @dataclass(frozen=True)
@@ -68,12 +65,10 @@ class _Outcome:
     state: str  # the delivery's state: `saved` or `refused`
     line: str  # its line (C11.4)
     code: str | None  # why it was refused: R2's reason, or the gateway's own code; None if saved
-    drops: bool = False  # the message's hold drops with it, since whether R2 saved the turn is unknown
 
 
 _SAVED = _Outcome("saved", _SAVED_LINE, None)
 _REFUSED = _Outcome("refused", _NOT_SENT, "not_sent")
-_BUSY = _Outcome("refused", _BUSY_LINE, "store_busy", drops=True)
 
 
 def app_event(device_id: str, message_id: str) -> str:
@@ -122,19 +117,22 @@ async def submit_turn(ctx: Context, chat: dict, message: dict) -> dict:
     `binding`, `chat.binding` at the time (C1.2), under the lock of `chat`'s session, and return the message's new
     delivery: `saved` for R2's `saved` and `duplicate`; `refused` for any refusal, the text kept for the composer; and
     after a call that told nothing, `saved` when the discussion store holds the turn's row and `refused` when it holds
-    none. R2 is called once at most. A store that cannot be read then says neither: the message's hold drops, and its
-    delivery is `refused` with `Not sent: the discussion store was busy` (`store_busy`). A message that the engine
-    settled meanwhile keeps what it was given, and that delivery is returned."""
+    none. R2 is called once at most. A store that cannot be read then says neither: nothing is written, the message
+    stays `sending` and its hold applied, and its delivery as its applier left it is returned (the coordinator's ruling
+    on Task 33, in 35c). A message that the engine settled meanwhile keeps what it was given, and that delivery is
+    returned."""
     event = app_event(message["device_id"], message["message_id"])
     payload = submit_payload(message["binding"], message["text"], event)
     async with ctx.locks.lock(chat["chat"]["session_id"]):
         outcome = await _carry(ctx, chat, message, payload)
+        if outcome is None:
+            return message["delivery"]
         return _write(ctx, chat["id"], message, outcome, ctx.clock.now())
 
 
-async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Outcome:
-    """The message to R2 and what came of it: one call, and its `discussion-call` record; none at all when the write is
-    not allowed through the copy (`_refused`)."""
+async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Outcome | None:
+    """The message to R2 and what came of it, None when that cannot be told (`_by_row`): one call, and its
+    `discussion-call` record; none at all when the write is not allowed through the copy (`_refused`)."""
     try:
         copy_dir = writable_copy(ctx, ctx.clock.now(), path="discussion")
     except GatewayError as refusal:
@@ -177,27 +175,26 @@ def _reply(result: RunResult, event: str) -> tuple[str, str | None]:
     return data["status"], data.get("reason")
 
 
-async def _by_row(ctx: Context, chat_id: str, message_id: str, event: str) -> _Outcome:
+async def _by_row(ctx: Context, chat_id: str, message_id: str, event: str) -> _Outcome | None:
     """What the turn whose event is `event` makes of a submit that told nothing, read off the event loop, since a read
     waits out a lock: a row is `saved`, and none is `refused` (C8.4). A store that cannot be read says neither, since
-    whether R2 saved the turn is unknown: it is logged, by its cause, and the message's hold drops, `store_busy` (the
-    coordinator's ruling on Task 14)."""
+    whether R2 saved the turn is unknown: it is logged, by its cause, and None is returned, the message left `sending`
+    (the coordinator's ruling on Task 33, in 35c)."""
     finder = ctx.find_turn or functools.partial(find_turn, data_dir(ctx.cfg) / routercopy.STORES["discussion"])
     try:
         found = await asyncio.to_thread(finder, event)
     except RouterUnavailable as error:
         log_event("discussion.turn_unread", chat=chat_id, message=message_id, cause=error.cause)
-        return _BUSY
+        return None
     return _REFUSED if found is None else _SAVED
 
 
 def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: float) -> dict:
     """The delivery of `outcome` written, in one transaction, and returned: on the message's row of `answers`, and on
     the message while it is still as its applier left it, its `seq` unchanged, announced withheld for a Positron chat,
-    and for a chat no longer stored, which the gateway can no longer tell (C1.6), with the message's hold dropped when
-    `outcome` drops it (`_drop_hold`). A message that changed meanwhile, which only the engine's reading of the turn's
-    row does, keeps what it was given, and that delivery is returned: R2 saved that turn, so its hold took effect, and
-    no outcome drops it."""
+    and for a chat no longer stored, which the gateway can no longer tell (C1.6). A message that changed meanwhile,
+    which only the engine's reading of the turn's row does, keeps what it was given, and that delivery is returned: R2
+    saved that turn, so its hold took effect."""
     given = delivery(outcome.state, outcome.line, saved_at=ts(now) if outcome.state == "saved" else None)
     key = turn_key(app_event(message["device_id"], message["message_id"]))
     db = ctx.db
@@ -209,15 +206,4 @@ def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: fl
             return given if stored is None else stored["delivery"]
         current = get_item(db, chat_id)
         put_message(db, {**stored, "delivery": given}, now, key, True if current is None else current["positron"])
-        if outcome.drops:
-            _drop_hold(ctx, message, outcome, now)
     return given
-
-
-def _drop_hold(ctx: Context, message: dict, outcome: _Outcome, now: float) -> None:
-    """In the caller's transaction: the hold that carried `message`, applied already, which the message's row of
-    `answers` names, dropped with `outcome`'s code and line (`Holds.drop_applied`)."""
-    row = ctx.db.execute("SELECT hold_id FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'message'",
-                         (message["device_id"], message["message_id"])).fetchone()
-    if row is not None and row["hold_id"] is not None:
-        ctx.holds.drop_applied(row["hold_id"], outcome.code, outcome.line, now)
