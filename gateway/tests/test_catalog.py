@@ -125,9 +125,13 @@ def test_run_json_reports_what_the_program_printed_by_bytes_and_hash():
     assert result.stdout_len == 15 != len(printed.decode("utf-8"))  # bytes, not characters
 
 
-def test_run_json_gives_a_failed_exit_no_data_and_feeds_stdin():
+def test_run_json_keeps_a_failed_exits_json_and_feeds_stdin():
+    # Amended for the coordinator's ruling on Task 40 (in 40d): a failed exit keeps the JSON it printed, as agent-deck
+    # prints its refusal, and each caller reads the exit code first.
     failed = run(run_json([sys.executable, "-c", "print('{\"a\": 1}'); raise SystemExit(3)"], timeout=5))
-    assert (failed.code, failed.data, failed.stdout_len, failed.timed_out) == (3, None, 9, False)
+    assert (failed.code, failed.data, failed.stdout_len, failed.timed_out) == (3, {"a": 1}, 9, False)
+    said = run(run_json([sys.executable, "-c", "print('not JSON'); raise SystemExit(2)"], timeout=5))
+    assert (said.code, said.data) == (2, None)
     echoed = run(run_json([sys.executable, "-c", "import json, sys; print(json.dumps({'got': sys.stdin.read()}))"],
                           stdin="café\nsecond line", timeout=5))
     assert echoed.data == {"got": "café\nsecond line"}

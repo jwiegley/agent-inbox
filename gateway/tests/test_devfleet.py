@@ -59,6 +59,7 @@ from agent_inbox.cli import main
 from agent_inbox.clock import ts
 from agent_inbox.config import DEV_AGENT_DECK
 from agent_inbox.devfleet import panes
+from agent_inbox.executors.conductor import send_argv
 from agent_inbox.gitrepo import head
 from agent_inbox.launch import data_dir, development_env
 from agent_inbox.readers.catalog import is_positron, parse_session
@@ -365,11 +366,15 @@ def test_the_wrapper_finds_the_state_from_tmux_tmpdir_and_types_on_the_fleet_s_s
     (bin_dir / "tmux").chmod(0o755)
     env = {**{k: v for k, v in os.environ.items() if k != "AGENT_INBOX_STATE"}, "TMUX": DECOY_TMUX,
            "TMUX_TMPDIR": str(tmp_path / "tmux"), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
-    out = subprocess.run([cfg.agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-", "--",
-                          STEWARD_ID], input="dev-1 A", capture_output=True, text=True, env=env, timeout=30)
+    # amended for the coordinator's ruling on Task 40 (in 40d): the gateway's send as `send_argv` makes it, answered as
+    # agent-deck 1.16.38 answers a submitted send
+    argv = send_argv(cfg, parse_session(listed(tmp_path, "conductor-dev-steward"), "hera", None))
+    assert argv[1:-1] == ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
+                          "--require-input-prompt", "--"]
+    out = subprocess.run(argv, input="dev-1 A", capture_output=True, text=True, env=env, timeout=30)
     assert out.returncode == 0 and json.loads(out.stdout) == {
         "success": True, "session_id": STEWARD_ID, "session_title": "conductor-dev-steward", "message": "dev-1 A",
-        "tagged": False, "delivery": "submitted", "confirmation": "confirmed"}
+        "tagged": False, "delivery": "submitted", "submitted": True, "confirmation": "confirmed"}
     target = listed(tmp_path, "conductor-dev-steward")["tmux_session"]
     assert log.read_text().splitlines() == [f"|{tmp_path / 'tmux'}|{call}" for call in (
         f"has-session -t {target}", f"send-keys -t {target} -l -- dev-1 A", f"send-keys -t {target} Enter")]

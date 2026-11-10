@@ -18,7 +18,7 @@ import os, shutil
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config, load_config
 from agent_inbox.engine import _steward_session  # the lookup the ruling on Task 32 names
-from agent_inbox.executors.conductor import REFUSED_EXIT, SEND_TIMEOUT_S, send_argv
+from agent_inbox.executors.conductor import REFUSED_EXIT, SEND_TIMEOUT_S, _outcome, send_argv
 from agent_inbox.ids import STEWARD
 from agent_inbox.readers.catalog import Catalog, parse_session
 from agent_inbox.readers.run import run_json
@@ -161,14 +161,15 @@ def isolate(monkeypatch, tmp_path: Path) -> Path:
 
 
 def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types(tmp_path, monkeypatch):
-    """agent-deck 1.16.38 exits 2, the conductor route's REFUSED_EXIT (`refused`, `not_sent`), for the route's own send
-    (`send_argv`) to a session it cannot find and for that send with a flag it does not take, each made through the
-    gateway's runner as `_locked` makes it; it answers the first `NOT_FOUND`, which the runner hides; and it types
-    nothing, its profile holding no session and its tmux no server. For that argv its source exits 2 at those two
-    alone, before anything is typed or queued (cmd/agent-deck/session_send_cmd.go:219-226,
-    telemetry_features.go:185-194); each of its exits 1 comes before it types as well, and the route reads it as
-    `uncertain`; and its exit 0 is a send queued for agent-deck's own worker to type (session_send_cmd.go:260, 299-319),
-    or a muted one, never typed."""
+    """agent-deck 1.16.38 exits 2, the conductor route's REFUSED_EXIT, for the route's own send (`send_argv`) to a
+    session it cannot find and for that send with a flag it does not take, each made through the gateway's runner as
+    `_locked` makes it; it answers the first with its JSON error, `NOT_FOUND`, which the runner keeps and the route
+    reads as `refused`, `not_sent`, and the second with its usage, no JSON error, which the route reads as `uncertain`,
+    failing closed (the coordinator's ruling on Task 40, in 40d); and it types nothing, its profile holding no session
+    and its tmux no server. For that argv its source exits 2 at those two alone, before anything is typed
+    (cmd/agent-deck/session_send_cmd.go:219-226, telemetry_features.go:185-194), but for a panic it does not recover;
+    and `--no-wait` sends in the call, never queued for agent-deck's own worker (session_send_cmd.go:260), so that its
+    exits 0 and 1 may follow typing, which the route reads by `submitted` and `delivery` (`conductor._outcome`)."""
     agent_deck = installed_agent_deck()
     cfg = production_config(tmp_path / "state", agent_deck)
     tmux = isolate(monkeypatch, tmp_path)
@@ -177,12 +178,12 @@ def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_type
     assert json.loads(listed.stdout) == []  # the profile is the test's own, with no session in it: nothing is sent
     argv = send_argv(cfg, parse_session({"id": UNKNOWN_SESSION}, cfg.name, None))
     refused = run(run_json(argv, stdin="pause", timeout=SEND_TIMEOUT_S))
-    assert (refused.code, refused.timed_out, refused.data) == (REFUSED_EXIT, False, None)
-    answer = subprocess.run(argv, input="pause", capture_output=True, encoding="utf-8", timeout=SEND_TIMEOUT_S)
-    said = json.loads(answer.stdout)
-    assert (answer.returncode, said["success"], said["code"]) == (REFUSED_EXIT, False, "NOT_FOUND")
-    flagged = [*argv[:-2], "--not-a-flag", *argv[-2:]]  # ... "--message-file", "-", "--not-a-flag", "--", <id>
-    assert run(run_json(flagged, stdin="pause", timeout=SEND_TIMEOUT_S)).code == REFUSED_EXIT
+    assert (refused.code, refused.timed_out, refused.data["success"], refused.data["code"]) == (
+        REFUSED_EXIT, False, False, "NOT_FOUND")
+    assert _outcome(refused, "test") == ("refused", "not_sent")
+    flagged = [*argv[:-2], "--not-a-flag", *argv[-2:]]  # ... "--require-input-prompt", "--not-a-flag", "--", <id>
+    unknown = run(run_json(flagged, stdin="pause", timeout=SEND_TIMEOUT_S))
+    assert (unknown.code, unknown.data, _outcome(unknown, "test")) == (REFUSED_EXIT, None, ("uncertain", None))
     assert list(tmux.iterdir()) == []  # no tmux server came up under the test's TMUX_TMPDIR
     version = subprocess.run([agent_deck, "version", "--json"], capture_output=True, encoding="utf-8", timeout=60,
                              check=True)

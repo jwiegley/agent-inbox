@@ -1,8 +1,8 @@
 """The conductor route (design §7.4 step 6, §7.5, §7.7, §7.8, §12.8; contracts C2.2, C3.3, C3.4, C8.3, C8.6, C11.4):
 John's chat messages to a conductor or a steward, and the lines of the steward's own grammar that the app's steward
 calls type (`<q-id> more`, `<q-id> drop`, `digest`, `D-<n> undo`; C8.6), each sent into the session by agent-deck,
-`session send --json --no-tag --message-file -`, and the reply that the session's transcript gives each, matched into
-the session's chat.
+`session send --json --no-tag --message-file - --no-wait --require-input-prompt`, and the reply that the session's
+transcript gives each, matched into the session's chat.
 
 `send` makes a send once, under the session's lock, which every executor shares, so that a session takes one send at a
 time (§7.4 step 6, §12.2 item 5). Its row of `conductor_sends` is written first, `sending`, with the hold and the device
@@ -25,11 +25,20 @@ send carries, with his message's time to the millisecond before it, since the se
 message's (the coordinator's ruling on Task 34); a send that carries none draws it at the send. The text goes on stdin,
 and no log holds it or agent-deck's echo of it (`message`).
 
-What agent-deck answers decides the send. It is `sent` only when it says `success: true` and `tagged: false`, since a
-tagged line counts as a peer's (SEC-5); a tagged one (logged `send.tagged`), a timeout, a stdout out of that form and an
-exit other than 2 are `uncertain`, since the text may have landed; and an exit of 2, which agent-deck gives only for a
-refusal before it types anything (a session it cannot find, an argument it refuses), or a program that could not be
-started, is `refused`, `not_sent`. The runner hides a failed exit's stdout, so the exit is all that names the refusal.
+The text is typed now, `--no-wait`, as the director's worker sends, and only while an input prompt shows before each of
+its batches, `--require-input-prompt`: without `--no-wait`, agent-deck 1.16.38 queues a `--json` send for a worker of
+its own and answers at once, before anything is typed (the coordinator's ruling on Task 40, in 40d). What agent-deck
+1.16.38 answers then decides the send (`_outcome`). It is `sent` only when it says `success: true`, `submitted: true`,
+the one field that it says a caller may trust, which rests on positive evidence that the agent took the message up, and
+`tagged: false`, since a tagged line counts as a peer's (SEC-5). It is `refused`, `not_sent`, only on positive evidence
+that nothing was typed (`_untyped`): an exit of 2 with agent-deck's JSON error and no `delivery`, which it gives for a
+refusal before the send is begun (a session it cannot find, an argument it refuses); a `menu_open` refusal whose error
+is the input prompt's guard's before its first batch, `... no keys typed`, as agent-deck's own queue worker reads one
+(`classifyChild`); and a program that could not be started. Everything else is `uncertain`, since the text may have
+landed: a tagged line (logged `send.tagged`), `queued` (typed and entered on a turn still running), `delivered`,
+`typed_not_submitted`, `pane_gone`, a `menu_open` that may have come after typing, a `delivery` it does not know, an
+exit of 2 with no JSON (an unrecovered panic exits 2 too), a timeout, and a stdout out of that form. The runner keeps a
+failed exit's JSON, and nothing of it but `success`, `submitted`, `tagged`, `delivery`, `error` and `code` is read.
 No send is ever made again (§7.4). Every call of `send` is a row of `conductor_sends` and a `conductor-send` record,
 refused ones included, the record naming the op and the hold that carried it, never text. A send's outcome is written in
 one transaction: its row, its record, John's message that it carries, while that is still `sending` as its applier left
@@ -120,6 +129,10 @@ SEND_TIMEOUT_S = 90.0  # agent-deck's send waits for a ready composer before it 
 CUT_OFF_GRACE_S = 30.0  # past SEND_TIMEOUT_S, ample for the runner to kill and reap agent-deck: a send still awaited
 #                         then is cut off (`settle_cut_off`)
 REFUSED_EXIT = 2  # agent-deck's exit for a refusal before it types: a session it cannot find, an argument it refuses
+_MENU_OPEN = "menu_open"  # agent-deck's `delivery` for a send that an open menu or dialog kept from the composer
+# The end of agent-deck's error when its input prompt's guard refused the send before its first batch of keys
+# (`--require-input-prompt`; cmd/agent-deck/session_send_prompt_guard.go, `refusal`).
+_NOTHING_TYPED = "input prompt unavailable; no keys typed"
 POLLS_AT_ONCE = 2  # the replies' polls in flight at once, each up to the launcher's 30 s (`match_replies`)
 NO_REPLY_S = 3600.0  # a send whose reply has not come this long after it ends `held` (§7.6: the worker's own hour)
 POLL_RETRY_S = 60.0  # a poll that the launcher failed is made again this long after the failure, not at every tick
@@ -138,11 +151,14 @@ _PAUSED = REFUSALS["router_drift"][1].format(path="conductor").removesuffix(".")
 
 
 def send_argv(cfg: Config, session: Session) -> list[str]:
-    """agent-deck's send to `session`, its text on stdin (`--message-file -`), untagged and answered as JSON, through
-    `remote <name>` for a remote's session (§7.4 step 7), with `--` before the session's id (SEC-10). Never `--wait`,
-    whose output can be the previous turn's (§7.5)."""
+    """agent-deck's send to `session`, its text on stdin (`--message-file -`), untagged and answered as JSON, typed now
+    (`--no-wait`) and refused before anything is typed while no input prompt shows (`--require-input-prompt`), as the
+    director's worker sends (the coordinator's ruling on Task 40, in 40d), through `remote <name>` for a remote's
+    session (§7.4 step 7), with `--` before the session's id (SEC-10). Never `--wait`, whose output can be the previous
+    turn's (§7.5)."""
     prefix = [] if session.remote is None else ["remote", session.remote]
-    return [cfg.agent_deck, *prefix, "session", "send", "--json", "--no-tag", "--message-file", "-", "--", session.id]
+    return [cfg.agent_deck, *prefix, "session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
+            "--require-input-prompt", "--", session.id]
 
 
 async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None,
@@ -289,22 +305,36 @@ async def _identity(ctx: Context, copy_dir: Path, session: Session) -> dict | No
 
 
 def _outcome(result: RunResult, send_id: str) -> tuple[str, str | None]:
-    """What agent-deck's answer makes of a send (see the module's docstring), as (state, code). Nothing of its stdout
-    but `success` and `tagged` is read."""
+    """What agent-deck 1.16.38's answer makes of a send (see the module's docstring), as (state, code): `sent` by its
+    exit 0 with `success`, `submitted` and no tag; `refused`, `not_sent`, for a program that could not be started and
+    a refusal before typing (`_untyped`); and `uncertain` otherwise. Nothing of its stdout but `success`, `submitted`,
+    `tagged`, `delivery`, `error` and `code` is read."""
     if result.timed_out:
         return "uncertain", None
     if result.code is None:  # the program could not be started: nothing was typed
         return "refused", "not_sent"
-    if result.code == REFUSED_EXIT:
-        return "refused", "not_sent"
-    data = result.data
-    if result.code != 0 or not isinstance(data, dict) or data.get("success") is not True:
-        return "uncertain", None
-    if data.get("tagged") is not False:
-        if data.get("tagged") is True:
+    reply = result.data if isinstance(result.data, dict) else {}
+    if result.code == 0 and reply.get("success") is True:
+        if reply.get("tagged") is True:
             log_event("send.tagged", send=send_id)
+        elif reply.get("tagged") is False and reply.get("submitted") is True:
+            return "sent", None
         return "uncertain", None
-    return "sent", None
+    return ("refused", "not_sent") if _untyped(result.code, reply) else ("uncertain", None)
+
+
+def _untyped(code: int, reply: dict) -> bool:
+    """Whether agent-deck's `reply` to a send that failed with the exit `code` is positive evidence that it typed
+    nothing (the coordinator's ruling on Task 40, in 40d): its JSON error, `success` false with its `error` text, which
+    is either the `menu_open` refusal of its input prompt's guard before the first batch, its error ending `no keys
+    typed`, or, with the exit REFUSED_EXIT, an error that names its `code` and no `delivery`, as it refuses a session
+    it cannot find or an argument before the send is begun. A `delivery` it reports is a send begun, which may have
+    typed; and a panic that it does not recover exits 2 too, with no JSON error, or after a reply it printed."""
+    if reply.get("success") is not False or not isinstance(reply.get("error"), str):
+        return False
+    if reply.get("delivery") == _MENU_OPEN:
+        return reply["error"].endswith(_NOTHING_TYPED)
+    return code == REFUSED_EXIT and isinstance(reply.get("code"), str) and "delivery" not in reply
 
 
 def _insert(db: sqlite3.Connection, send_id: str, attempt: _Send, text: str, now: float) -> None:

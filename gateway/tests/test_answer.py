@@ -577,7 +577,7 @@ def test_a_condition_is_outbound_text_of_one_line_of_at_most_300(tmp_path, condi
 def test_a_steward_answer_is_held_with_its_condition_sanitized_and_typed_with_it_once_its_hold_falls_due(tmp_path):
     # Task 35's executor types the answer, its condition as the answer call sanitized it, into the steward's session.
     ctx, d, _ = setup(tmp_path)
-    ctx.run = fake_runner({("session", "send"): {"success": True, "tagged": False},
+    ctx.run = fake_runner({("session", "send"): {"success": True, "tagged": False, "submitted": True},  # 40d's ruling
                            "identity": {"session": "5e6f7a8b-1794003600", "tool": "claude"},
                            "transcript": {"outcome": "pending", "state": {}}}, ctx.calls)
     digest = steward_question(ctx)

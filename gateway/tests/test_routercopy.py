@@ -458,6 +458,18 @@ def test_guard_holds_the_store_paths_without_the_copys_schema(tmp_path, store):
     assert run(copy.check_stores(T0 + 3)) == R2_COLUMNS and paused(copy.switches) == ["discussion"]
     assert run(copy.check_stores(T0 + 4)) == R2_COLUMNS and len(calls) == 4
 
+def test_a_schema_that_a_failed_launcher_printed_is_no_reading(tmp_path, store):
+    # The runner keeps a failed exit's JSON (the coordinator's ruling on Task 40, in 40d): the schema of a launcher that
+    # exited other than 0 is not taken, whatever it printed.
+    db, cfg, a, b = setup(tmp_path, store)
+    approve(db, cfg, a, "terminal", T0, listed_only=False)
+    live_stores(cfg, r2=True)
+    async def launcher(argv, **kw):
+        return RunResult(1, copy_schema(tmp_path), 2, EMPTY, False)
+    copy = CopyGuard(db, cfg, Switches(db, cfg), run=launcher)
+    assert run(copy.check_stores(T0)) == [] and paused(copy.switches) == ["router", "discussion"]
+    assert meta_get(db, "router_copy_stores") is None
+
 def test_check_stores_never_runs_a_copy_whose_files_differ(tmp_path, store):
     # The launcher's `schema` imports the copy and runs its connect(): never while its files differ from the approved
     # commit's, by an edit or by an entry added beside them (Task 18 review, I-1).

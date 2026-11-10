@@ -294,7 +294,8 @@ class CopyGuard:
         if self._schema is not None and self._schema[0] == info.commit:
             return self._schema[1]
         result = await call_launcher(self.cfg, info.dir, "schema", None, SCHEMA_TIMEOUT_S, run=self.run)
-        schema = _schema_of(result.data)
+        # the runner keeps a failed exit's JSON (the coordinator's ruling on Task 40, in 40d), which is no schema
+        schema = _schema_of(result.data) if result.code == 0 else None
         if schema is None:
             log_event("routercopy.schema_unavailable", code=result.code, timed_out=result.timed_out)
             return None

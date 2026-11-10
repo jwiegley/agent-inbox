@@ -30,7 +30,8 @@ def test_answer_text():
 
 def test_last_look_before_sending(tmp_path):
     ctx = make_ctx(tmp_path / "ctx", with_fixture_fleet=True); calls = []
-    ctx.run = fake_runner({("session", "send"): {"success": True, "tagged": False}, "transcript": {"outcome": "pending", "state": {}},
+    # amended for the coordinator's ruling on Task 40 (in 40d): a send is sent only when agent-deck says `submitted`
+    ctx.run = fake_runner({("session", "send"): {"success": True, "tagged": False, "submitted": True}, "transcript": {"outcome": "pending", "state": {}},
                            "identity": {"session": "5e6f7a8b-1794003600", "tool": "claude"}}, calls)
     assert run(send_steward_answer(ctx, stq(), ANSWER))["state"] == "sent"
     assert [c[1] for c in calls if "send" in c[0]] == ["nix-4 A"]
@@ -87,7 +88,7 @@ JOHN = "John, in my session (pane, Discord or app, not distinguishable)"
 SIG = {"keyid": f"{DEVICE}.sig", "signature": "inbox=:c2lnbmF0dXJl:",
        "signature_input": 'inbox=("@method" "@path" "@query" "content-digest");created=1794090000;keyid="k";nonce="n"',
        "content_digest": "sha-256=:ZGlnZXN0:"}
-SENT = {"success": True, "tagged": False}
+SENT = {"success": True, "tagged": False, "submitted": True}  # `submitted`: the coordinator's ruling on Task 40, in 40d
 PENDING = {"outcome": "pending", "state": {"cursor": 1}}
 IDENTITY = {"session": SID, "tool": "claude"}
 SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIXTURES / "catalog_list.json").read_text()))}
@@ -242,7 +243,10 @@ def test_each_send_is_one_record_with_the_answers_signature_and_no_text(tmp_path
     ({**SENT, "tagged": True}, ("uncertain", None, "Uncertain: check the session"), "uncertain"),
     (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), True), ("uncertain", None,
                                                                         "Uncertain: check the session"), "uncertain"),
-    (RunResult(2, None, 80, "0" * 64, False), ("refused", "not_sent", "Not sent"), "refused"),
+    # amended for the coordinator's ruling on Task 40 (in 40d): exit 2 is a refusal before typing by agent-deck's JSON
+    # error, which the runner keeps
+    (RunResult(2, {"success": False, "error": "session not found", "code": "NOT_FOUND"}, 80, "0" * 64, False),
+     ("refused", "not_sent", "Not sent"), "refused"),
 ])
 def test_a_send_that_may_have_landed_is_uncertain_and_one_refused_before_typing_is_not_sent(tmp_path, sent, receipt,
                                                                                             state):

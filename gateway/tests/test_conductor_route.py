@@ -9,8 +9,11 @@ from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner
 
 NOW = 1794090010
 STEWARD_CHAT = "chat:5e6f7a8b-1794003600"
+# Amended for the coordinator's ruling on Task 40 (in 40d): agent-deck 1.16.38 answers a submitted send with
+# `submitted: true`, the one field it says a caller may trust, and the route reads a send as sent only by it.
 SENT = {"success": True, "session_id": "5e6f7a8b-1794003600", "session_title": "conductor-nix-steward",
-        "message": "(echoed text)", "tagged": False, "delivery": "submitted", "confirmation": "confirmed"}
+        "message": "(echoed text)", "tagged": False, "delivery": "submitted", "submitted": True,
+        "confirmation": "confirmed"}
 
 def setup(tmp_path, send_reply=SENT):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); ctx.calls = []
@@ -53,7 +56,9 @@ def test_control_needs_confirmation_then_sends_untagged(tmp_path):
             assert (await post(c, d, f"/v1/chats/{STEWARD_CHAT}/messages", {**body, "confirm": "pause"})).status == 202
             await ctx.holds.tick(NOW)
             ((argv, stdin),) = sends(ctx)
-            assert argv[1:] == ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", "5e6f7a8b-1794003600"] and stdin == "pause"
+            # amended for the coordinator's ruling on Task 40 (in 40d): typed now, and only while an input prompt shows
+            assert argv[1:] == ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
+                                "--require-input-prompt", "--", "5e6f7a8b-1794003600"] and stdin == "pause"
             msgs, _ = get_messages(ctx.db, STEWARD_CHAT, None, 10)
             assert msgs[0]["delivery"]["line"] == "Sent; no reply matched yet"
     run(go())
@@ -144,7 +149,9 @@ MID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
 OTHER_MID = "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
 IDENTITY = {"session": SID, "tool": "claude", "thread": "native-1"}
 PENDING = {"outcome": "pending", "state": {"cursor": 1}}
-SEND_ARGS = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", SID]
+# typed now, and refused untyped while no input prompt shows (the coordinator's ruling on Task 40, in 40d)
+SEND_ARGS = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt",
+             "--", SID]
 DELIVERY_KEYS = ["state", "wait", "line", "hold_id", "due_at", "saved_at", "sent_at", "replied_at", "resend"]  # C2.2
 HOLD_KEYS = ["hold_id", "due_at", "op", "target", "answer_id", "message_id", "replayed"]  # C3.1's 202, in its order
 SIG_KEYS = ("keyid", "signature", "signature_input", "content_digest")
@@ -156,6 +163,30 @@ def result(reply) -> RunResult:
     """What a program that exits 0 and prints `reply` as JSON gives the runner."""
     stdout = json.dumps(reply).encode("utf-8")
     return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+
+
+def failed(code, reply=None) -> RunResult:
+    """What a program that exits `code` and prints `reply` as JSON gives the runner, which keeps a failed exit's JSON
+    (the coordinator's ruling on Task 40, in 40d); one that prints nothing for None."""
+    stdout = b"" if reply is None else json.dumps(reply).encode("utf-8")
+    data = None if reply is None else json.loads(stdout)
+    return RunResult(code, data, len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+
+
+# agent-deck 1.16.38's JSON error for a session it cannot find, with exit 2, before anything is typed
+# (cmd/agent-deck/session_send_cmd.go: `out.Error(errMsg, errCode)` and `exitCLI(2)`; cli_utils.go `ErrorWithData`).
+NOT_FOUND = {"success": False, "error": "session not found: 0f0f0f0f-1794000000", "code": "NOT_FOUND"}
+
+
+def delivery_failed(delivery, error):
+    """agent-deck 1.16.38's JSON error for a send that `performSend` did not deliver, exit 1: `jsonFields`' delivery
+    fields, the session's two, and `ErrorWithData`'s three, `error` ending with the send's own error."""
+    return {"delivery": delivery, "submitted": False, "confirmation": "failed", "session_id": SID,
+            "session_title": "conductor-nix-steward", "success": False,
+            "error": f"message not submitted to 'conductor-nix-steward': {error}", "code": "DELIVERY_FAILED"}
+
+
+NO_KEYS_TYPED = "input prompt unavailable; no keys typed"  # the prompt guard's refusal before its first batch
 
 
 def answering(calls, *, sent=SENT, identity=IDENTITY, transcript=PENDING):
@@ -299,8 +330,24 @@ def test_a_failed_identity_launch_is_not_made_either(tmp_path):
     ([SENT], "uncertain", None),  # not C8's object
     (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), True), "uncertain", None),  # the timeout
     (RunResult(1, None, 120, "0" * 64, False), "uncertain", None),  # an exit that tells nothing: it may have typed
-    (RunResult(2, None, 80, "0" * 64, False), "refused", "not_sent"),  # agent-deck's refusal before it types
-    (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), False), "refused", "not_sent")])  # not started
+    # amended for the coordinator's ruling on Task 40 (in 40d): exit 2 with no JSON is uncertain, a panic among them
+    (failed(2), "uncertain", None),
+    (failed(2, NOT_FOUND), "refused", "not_sent"),  # agent-deck's refusal before it types, its JSON error kept
+    (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), False), "refused", "not_sent"),  # not started
+    # The coordinator's ruling on Task 40 (in 40d): agent-deck 1.16.38's reply, read by `submitted` and `delivery`.
+    ({key: value for key, value in SENT.items() if key != "submitted"}, "uncertain", None),  # no word it was taken
+    ({**SENT, "delivery": "queued", "submitted": False}, "uncertain", None),  # typed on a turn still running
+    ({**SENT, "delivery": "delivered", "submitted": False, "confirmation": "unknown"}, "uncertain", None),
+    (failed(1, delivery_failed("menu_open", NO_KEYS_TYPED)), "refused", "not_sent"),  # nothing typed: its own word
+    (failed(1, delivery_failed("menu_open", "AskUserQuestion/permission menu open; message not submitted")),
+     "uncertain", None),  # a menu that took the keys once they were typed
+    (failed(1, delivery_failed("typed_not_submitted", "typed, not submitted: 1 keystroke batch(es) typed before "
+                                                      "refusal; pane=\"\"")), "uncertain", None),
+    (failed(1, delivery_failed("pane_gone", "target pane is gone; message not submitted")), "uncertain", None),
+    (failed(1, delivery_failed("a_later_delivery", NO_KEYS_TYPED)), "uncertain", None),  # a value it does not know
+    (failed(1, NOT_FOUND), "uncertain", None),  # an error that exit 1 gives may follow typing
+    (failed(2, {**NOT_FOUND, "delivery": "typed_not_submitted"}), "uncertain", None),  # past the send: a panic
+    (failed(2, SENT), "uncertain", None)])  # a success, then exit 2: a panic after the reply
 def test_what_agent_deck_answers_decides_the_send_which_is_never_made_again(tmp_path, sent, state, code):
     ctx, _ = setup(tmp_path)
     ctx.run = answering(ctx.calls, sent=sent)
@@ -939,7 +986,7 @@ def test_a_refused_send_typed_nothing_so_the_send_before_it_is_compared(tmp_path
     say(ctx, d, "Status, please.", MID)
     ctx.run = answering(ctx.calls, transcript=answered("Quiet.", "native-1:r1", None))
     assert run(match_replies(ctx, NOW + 30)) == 1
-    ctx.run = answering(ctx.calls, sent=RunResult(2, None, 80, "0" * 64, False))  # refused before it typed
+    ctx.run = answering(ctx.calls, sent=failed(2, NOT_FOUND))  # refused before it typed (amended, 40d: its JSON error)
     run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
     assert [(r["state"], r["baseline"] is not None) for r in rows(ctx)] == [("replied", True), ("refused", True)]
     say(ctx, d, "And the backlog?", OTHER_MID)

@@ -8,8 +8,10 @@ agent-deck's `-p default` before any, as the copy's transcript reader passes it:
 - `session output --json [--if-version <v>] <id>`: its last response, `content` and `content_version`, or only
   `{"unchanged": true}` with the version when `<v>` is the version it has; `--if-version` never comes with `--pane`;
 - `session output --pane --json <id>`: its pane, escape sequences and all;
-- `session send --json --no-tag --message-file - -- <id>`, the gateway's send: the text on stdin typed into its pane
-  with `tmux send-keys -l`, then Enter, and answered as agent-deck answers a submitted send, untagged;
+- `session send --json --no-tag --message-file - -- <id>`, with `--no-wait` and `--require-input-prompt` before `--`
+  as the gateway sends: the text on stdin typed into its pane with `tmux send-keys -l`, then Enter, at once, as
+  `--no-wait` types, into a pane whose prompt it does not read, and answered as agent-deck 1.16.38 answers a
+  submitted send, `delivery` `submitted`, `submitted` true, untagged;
 - `conductor status --json`: the steward's conductor;
 - `remote list --json`: `[]`, the fleet having no remote.
 
@@ -37,7 +39,8 @@ REFUSED = 2  # agent-deck's exit for a call it refuses before it types
 FAILED = 1
 # Each call's flags: whether it takes a value. A flag of none of these is refused.
 OUTPUT_FLAGS = {"--json": False, "--pane": False, "--if-version": True}
-SEND_FLAGS = {"--json": False, "--no-tag": False, "--message-file": True}
+SEND_FLAGS = {"--json": False, "--no-tag": False, "--message-file": True, "--no-wait": False,
+              "--require-input-prompt": False}
 
 
 class Refused(Exception):
@@ -148,7 +151,7 @@ def _send(state: Path, fleet: dict, args: list[str]) -> dict:
             or _tmux(state, "send-keys", "-t", target, "Enter").returncode):
         raise Failed(f"typing into the pane of {session_id} failed")
     return {"success": True, "session_id": session_id, "session_title": row["title"], "message": text,
-            "tagged": False, "delivery": "submitted", "confirmation": "confirmed"}
+            "tagged": False, "delivery": "submitted", "submitted": True, "confirmation": "confirmed"}
 
 
 def _answer(state: Path, fleet: dict, args: list[str]) -> object:
