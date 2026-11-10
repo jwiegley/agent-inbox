@@ -377,8 +377,10 @@ def test_the_publishing_wait_is_c8_2s():
     assert (router_module.PUBLISHING_POLL_S, router_module.PUBLISHING_WAIT_S, R1_TIMEOUT_S) == (5.0, 60.0, 90.0)
 
 def short_wait(monkeypatch):
+    # The wait is real time: half a second, against polls a hundredth apart, so that a second read lands within it
+    # however long a loaded host takes to start the first read's thread (a 50 ms wait lost its second read so).
     monkeypatch.setattr(router_module, "PUBLISHING_POLL_S", 0.01)
-    monkeypatch.setattr(router_module, "PUBLISHING_WAIT_S", 0.05)
+    monkeypatch.setattr(router_module, "PUBLISHING_WAIT_S", 0.5)
 
 def test_a_wait_spent_on_a_card_still_publishing_is_not_sent_and_called_once(tmp_path, monkeypatch):
     short_wait(monkeypatch)
