@@ -1,3 +1,4 @@
 #!/bin/sh
 here=$(cd "$(dirname "$0")/.." && pwd)
-PYTHONPATH="$here" exec "$here/.venv/bin/python" -m agent_inbox "$@"
+# -P: the caller's working directory is not put first on sys.path, so that no json.py or secrets.py there is imported
+PYTHONPATH="$here" exec "$here/.venv/bin/python" -P -m agent_inbox "$@"

@@ -337,3 +337,16 @@ def test_wrapper_runs_the_cli_from_any_directory(tmp_path):
     assert os.access(wrapper, os.X_OK)
     done = subprocess.run([str(wrapper), "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0 and plain(done.stdout).startswith("usage: agent-inbox")
+
+# The whole-branch review's finding on bin/agent-inbox:3, with M26 and M66 (the coordinator's ruling): the wrapper
+# runs Python with -P, so the caller's working directory is not put first on sys.path, and a json.py or a secrets.py
+# there is never imported in place of the standard module, by the CLI or by the LaunchAgent's serve, which runs the
+# same wrapper from John's home. PYTHONPATH still finds the package.
+@pytest.mark.skipif(not (GATEWAY / ".venv/bin/python").exists(), reason="the wrapper runs the venv's interpreter")
+def test_the_wrapper_imports_no_module_from_the_callers_directory(tmp_path):
+    for name in ("json", "secrets", "tomllib"):
+        (tmp_path / f"{name}.py").write_text(f"raise SystemExit('the caller\\'s {name}.py was imported')\n")
+    done = subprocess.run([str(GATEWAY / "bin" / "agent-inbox"), "--help"], cwd=tmp_path, capture_output=True,
+                          text=True, timeout=60)
+    assert (done.returncode, done.stderr) == (0, "") and plain(done.stdout).startswith("usage: agent-inbox")
+    assert "-P -m agent_inbox" in (GATEWAY / "bin" / "agent-inbox").read_text()
