@@ -1159,6 +1159,20 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try await until { second == nil }
     }
 
+    /// Two windows of an iPad can show one chat (§11): both screens take its one model, which `InboxApp` keeps, as it keeps
+    /// every model it tells hera's changes to, while either screen is open, and lets go once both have closed.
+    @Test func aChatOnTwoScreensKeepsItsModelUntilBothHaveClosed() async throws {
+        let a = try await launched(platform(fake()))
+        await a.networkChanged()
+        let chat = item(8)
+        weak let model = a.chatModel(for: chat)
+        #expect(model != nil && a.chatModel(for: chat) === model, "both screens take the one model")
+        a.chatClosed(chat.id)
+        #expect(model != nil, "the other screen still shows the chat")
+        a.chatClosed(chat.id)
+        #expect(model == nil, "both have closed, and no hold of its is pending")
+    }
+
     /// A change re-reads the stored messages of the open chats it names, by an item or a message, and of no other, so that
     /// the work per change does not grow with every chat opened (ruling on Task 30's chat models, Task 30b).
     @Test func aChangeReReadsOnlyTheChatsItNames() async throws {

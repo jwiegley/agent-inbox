@@ -199,7 +199,10 @@ public final class InboxApp {
     /// that the hold settles into it and text the flow puts back reaches it (rulings on text put back into a chat, Task 25b,
     /// and on Task 30's chat models, Task 30b).
     @ObservationIgnored private var chats: [String: ChatModel] = [:]
-    /// The chats whose screens have closed while a hold of theirs was pending: their models go once none is.
+    /// How many screens show each chat now, each counted from its `chatModel(for:)` to its `chatClosed(_:)`: two windows of an
+    /// iPad can show one chat, and its model stays while either does (§11).
+    @ObservationIgnored private var chatScreens: [String: Int] = [:]
+    /// The chats whose screens have all closed while a hold of theirs was pending: their models go once none is.
     @ObservationIgnored private var closedChats: Set<String> = []
     @ObservationIgnored private var presence = PresenceThrottle()
     @ObservationIgnored private var inFront = false
@@ -434,10 +437,12 @@ public final class InboxApp {
         return (shown, shown == nil ? line : nil)
     }
 
-    /// The model of `chat`'s screen, one per chat id, kept until the screen closes and no hold of its is pending
-    /// (`chatClosed(_:)`); `nil` without a flow. A chat opened again before its model went keeps it.
+    /// The model of `chat`'s screen, one per chat id, kept until every screen that took it has closed and no hold of its is
+    /// pending (`chatClosed(_:)`); `nil` without a flow. Each call counts one screen more, which its `chatClosed(_:)` counts
+    /// off. A chat opened again before its model went keeps it.
     public func chatModel(for chat: Item) -> ChatModel? {
         guard let flow, let client else { return nil }
+        chatScreens[chat.id, default: 0] += 1
         closedChats.remove(chat.id)
         if let model = chats[chat.id] { return model }
         let model = ChatModel(chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: now, timeZone: timeZone)
@@ -445,10 +450,14 @@ public final class InboxApp {
         return model
     }
 
-    /// The screen of the chat `id` closed: its model goes once no hold of its is pending, at once when none is, else at the
-    /// first change or sync once the last of them has settled, so that its own Undo still reaches it meanwhile (ruling on Task
-    /// 30's chat models, Task 30b).
+    /// A screen of the chat `id` that took its model closed. Once the last such screen has, the model goes once no hold of its
+    /// is pending, at once when none is, else at the first change or sync once the last of them has settled, so that its own
+    /// Undo still reaches it meanwhile (ruling on Task 30's chat models, Task 30b). While another window shows the chat, its
+    /// model stays, and keeps hearing hera's changes for it (§11).
     public func chatClosed(_ id: String) {
+        let open = (chatScreens[id] ?? 0) - 1
+        chatScreens[id] = open > 0 ? open : nil
+        guard open <= 0 else { return }
         closedChats.insert(id)
         releaseClosedChats()
     }
@@ -709,6 +718,7 @@ public final class InboxApp {
         flow = nil
         pairing = nil
         chats = [:]
+        chatScreens = [:]
         closedChats = []
         reports?.finish()
         reports = nil
