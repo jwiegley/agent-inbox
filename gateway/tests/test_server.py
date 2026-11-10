@@ -60,6 +60,7 @@ from agent_inbox import cli, server
 from agent_inbox.clock import ts
 from agent_inbox.config import load_config
 from agent_inbox.engine import Engine
+from agent_inbox.executors import router as router_executor
 from agent_inbox.executors.discussion import SENDING_LINE, app_event, delivery, turn_key
 from agent_inbox.executors.router import settle_from_row
 from agent_inbox.health import Health
@@ -70,12 +71,13 @@ from agent_inbox.pairing import begin_pairing, issue_pair_code
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import Turn, find_turn
 from agent_inbox.readers.routerstore import RouterUnavailable, read_row
+from agent_inbox.receipts import line_receipt
 from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import get_messages, put_message
 from agent_inbox.tlsid import ensure_tls, leaf_pin, server_context
 from tests.helpers import CTX_NOW, b64url, enrol, fake_runner, point_of, sign_headers
-from tests.test_discussion_chat import CHAT, chat
+from tests.test_discussion_chat import CHAT, DISC, chat
 from tests.test_steward_answers import STQ, cut_off_send, in_flight
 
 DEVICE = "7c1e2b9a40d3"
@@ -166,20 +168,19 @@ def test_a_card_whose_row_recorded_its_own_answer_is_answered_from_the_tap(tmp_p
     recorded = {"state": "recorded", "code": None, "text": "✓ Recorded", "at": ts(T0)}
     assert item["answer"]["receipt"] == receipt_of(ctx) == recorded
 
-@pytest.mark.parametrize("reply,state,line", [
-    ("1435990000000000000", "sending", "Already answered on Discord: 2."),  # the item follows the row: rule 1's
-    ("app:5d4c3b2a1f0e:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "answered",
-     "Already answered on another device: 2."),
+@pytest.mark.parametrize("reply,line", [
+    ("1435990000000000000", "Already answered on Discord: 2."),
+    ("app:5d4c3b2a1f0e:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "Already answered on another device: 2."),
 ])
-def test_an_answer_whose_row_another_reply_holds_was_never_typed_and_is_refused_not_pending(tmp_path, reply, state,
-                                                                                           line):
-    # R1 claims a row with its answer's reply before it presses any key (C8.2), so this answer was never typed.
+def test_an_answer_whose_row_another_reply_holds_was_never_typed_and_is_refused_not_pending(tmp_path, reply, line):
+    # R1 claims a row with its answer's reply before it presses any key (C8.2), so this answer was never typed. The item
+    # follows the row, as after the executor's own call (`_from_row`): the engine's rule 1 closes it by its winner.
     ctx = make_ctx(tmp_path); card(ctx)
     ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=reply, choice=2))
     run(startup(ctx))
     item = get_item(ctx.db, CARD)
     refused = {"state": "refused", "code": "not_pending", "text": line, "at": ts(T0)}
-    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == (state, refused, refused)
+    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == ("sending", refused, refused)
 
 def test_an_answer_whose_row_went_on_with_no_reply_is_refused_changed_and_the_item_follows_the_row(tmp_path):
     ctx = make_ctx(tmp_path); card(ctx)
@@ -196,6 +197,38 @@ def test_a_submitting_rows_90_s_count_from_the_items_entry_into_sending_never_fr
     ctx.clock.advance(after)
     run(startup(ctx))
     assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)["state"]) == (state, state)
+
+
+def records(ctx, op):
+    """The bodies of the audit's records of `op`, oldest first."""
+    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+
+def test_a_cut_off_cards_call_is_recorded_once_whatever_its_row_says_yet(tmp_path):
+    # §12.9: the call's result, cut off, so that the answer's trail does not end at its hold-apply. A later start that
+    # finds the card still `sending`, its row having said nothing yet, makes no second record of the one call.
+    ctx = make_ctx(tmp_path); card(ctx)
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="submitting", reply=OWN, created=T0 - 3600))
+    ctx.clock.advance(30)
+    run(startup(ctx))
+    assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)) == ("sending", SENDING)  # within its 90 s: rule 1's
+    ctx.clock.advance(60)
+    run(startup(ctx))
+    assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)["state"]) == ("uncertain", "uncertain")
+    (record,) = records(ctx, "router-call")
+    assert record == {"op": "router-call", "at": ts(T0 + 30), "device_id": DEVICE, "answer_id": ANSWER_ID,
+                      "target": CARD, "question_id": ROW, "status": "error", "reason": "cut_off", "replayed": False,
+                      "seq": record["seq"]}
+
+def test_a_cards_settle_and_the_record_of_its_call_are_written_together_or_not_at_all(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path); card(ctx); setup_logging(tmp_path / "gateway.log")
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
+    def fails(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(router_executor, "_record_call", fails)
+    run(startup(ctx))
+    assert (get_item(ctx.db, CARD)["state"], get_item(ctx.db, CARD)["answer"]["receipt"], receipt_of(ctx)) == (
+        "sending", SENDING, SENDING)  # nothing settled without its record: the next start settles it
+    assert [line["item"] for line in logged(tmp_path, "startup.settle_failed")] == [CARD]
 
 
 # Steward answers, messages and held items (the coordinator's rulings on Tasks 33 to 35, carried to Task 38).
@@ -216,22 +249,24 @@ def test_a_cut_off_steward_answer_is_settled_from_its_send_row_after_the_conduct
     (record,) = [json.loads(r["body"]) for r in ctx.db.execute("SELECT body FROM audit WHERE op = 'steward-answer'")]
     assert (record["state"], record["code"]) == (state, "cut_off")
 
-def johns_sending(ctx, message_id, route):
+def johns_sending(ctx, message_id, route, hold_id=None):
     """John's message `message_id` in CHAT, `sending` as its applier leaves it, and its row of `answers`, which names
-    the route that carries it (C3.4)."""
+    the route that carries it (C3.4) and the hold that carried it."""
     message = blank_message(CHAT, message_id, "john", ts(T0))
-    message.update(via="app", device_id=DEVICE, text="Append speed most.", delivery=delivery("sending", SENDING_LINE))
+    message.update(via="app", device_id=DEVICE, text="Append speed most.", binding=DISC,
+                   delivery=delivery("sending", SENDING_LINE))
     put_message(ctx.db, message, T0, turn_key(app_event(DEVICE, message_id)), False)
     sending = {"state": "sending", "code": None, "text": SENDING_LINE, "at": ts(T0)}
-    ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'message', ?, ?, NULL, 'sending', ?, ?, NULL, ?)",
-                   (DEVICE, message_id, CHAT, "0" * 64, json.dumps(sending), json.dumps({"route": route}), T0))
+    ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'message', ?, ?, ?, 'sending', ?, ?, NULL, ?)",
+                   (DEVICE, message_id, CHAT, "0" * 64, hold_id, json.dumps(sending), json.dumps({"route": route}), T0))
 
 def test_messages_left_sending_are_settled_from_their_routes_records(tmp_path):
     ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
     saved, unsaved, cut, unsent = ("4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d",
                                    "6e4f1c3a-ad5f-4b8c-9e3a-4f5a6b7c8d9e", "7f5a2d4b-be6a-4c9d-8f4b-5a6b7c8d9e0f")
+    unsent_hold = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
     johns_sending(ctx, saved, "discussion"); johns_sending(ctx, unsaved, "discussion")
-    johns_sending(ctx, cut, "conductor"); johns_sending(ctx, unsent, "conductor")
+    johns_sending(ctx, cut, "conductor"); johns_sending(ctx, unsent, "conductor", hold_id=unsent_hold)
     ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, "
                    "baseline, sent_at, state, reply_message_id, hold_id, device_id) VALUES (?, ?, ?, ?, NULL, "
                    "'message', ?, '{}', NULL, 'sending', NULL, NULL, ?)",
@@ -248,13 +283,31 @@ def test_messages_left_sending_are_settled_from_their_routes_records(tmp_path):
                       unsent: ("refused", "Not sent")}
     assert [receipt_of(ctx, mid)["state"] for mid in (saved, unsaved, cut, unsent)] == [
         "saved", "refused", "held_uncertain", "refused"]
+    # §12.9: each route's record of what the stop cut off, so that no message's trail ends at its hold-apply.
+    assert sorted((r["message_id"], r["discussion_id"], r["status"], r["reason"])
+                  for r in records(ctx, "discussion-call")) == sorted(
+        [(saved, DISC, "error", "cut_off"), (unsaved, DISC, "error", "cut_off")])
+    sent = {r["message_id"]: (r["send_id"], r["hold_id"], r["send_op"], r["state"], r["code"])
+            for r in records(ctx, "conductor-send")}
+    assert sent == {cut: ("0c4f7d2e-8a1b-4e3c-9f5d-6b7a8c9d0e1f", None, "message", "uncertain", "cut_off"),
+                    unsent: (None, unsent_hold, "message", "refused", "cut_off")}  # no send was made for it
 
 def test_a_discussion_message_whose_store_cannot_be_read_stays_sending(tmp_path):
     ctx = make_ctx(tmp_path); chat(ctx)
-    johns_sending(ctx, "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "discussion")  # make_ctx's discussion store is not there
+    mid = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+    johns_sending(ctx, mid, "discussion")  # make_ctx's discussion store is not there
     assert run(startup(ctx))["sends_settled"] == 0
     (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
     assert message["delivery"]["state"] == "sending"  # R2 may have saved it: no Not sent is told
+    run(startup(ctx))  # a later start that still cannot read the store makes no second record of the one submit
+    event = app_event(DEVICE, mid)
+    ctx.find_turn = {event: Turn(event, DISC, "Append speed most.", "received", T0, None, None, None, None, None,
+                                 None)}.get
+    run(startup(ctx))  # nor one that can, and settles it
+    (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
+    assert (message["delivery"]["state"], receipt_of(ctx, mid)["state"]) == ("saved", "saved")
+    (record,) = records(ctx, "discussion-call")
+    assert (record["message_id"], record["status"], record["reason"], record["at"]) == (mid, "error", "cut_off", ts(T0))
 
 def test_a_held_item_that_no_pending_hold_names_is_uncertain_and_one_a_hold_names_is_dropped(tmp_path):
     # An applied hold whose applier the stop cut off before it moved its item out of `held` (the ruling carried to Task
@@ -275,6 +328,44 @@ def test_a_held_item_that_no_pending_hold_names_is_uncertain_and_one_a_hold_name
     item = get_item(ctx.db, CARD)
     assert (item["state"], item["stream"], item["answer"]["receipt"], receipt_of(ctx)) == (
         "uncertain", "blocking", UNCERTAIN, UNCERTAIN)
+    (record,) = records(ctx, "hold-uncertain")  # §12.9: the answer's trail goes on past its hold-apply
+    assert (record["hold_id"], record["hold_op"], record["target"], record["answer_id"], record["code"]) == (
+        applied["hold_id"], "answer", CARD, ANSWER_ID, "cut_off")
+
+def test_a_cut_off_mark_read_settles_its_item_through_its_hold_and_leaves_the_items_earlier_answer(tmp_path):
+    # Mark read takes a refused item `held` (C1.4). Its hold carries no answer, so its settle gives the refused answer
+    # that the item holds from before no receipt: the answer keeps its own, on the item and on its row.
+    ctx = make_ctx(tmp_path); card(ctx)
+    changed = line_receipt("refused", "changed", T0, ctx.cfg.tz)
+    item = get_item(ctx.db, CARD)
+    item.update(state="held", stream=None, answer={**item["answer"], "receipt": changed})
+    put_item(ctx.db, item, T0, ctx.tag_key)
+    ctx.db.execute("UPDATE answers SET state = 'refused', receipt = ?", (json.dumps(changed),))
+    read = ctx.holds.place(DEVICE, "read", CARD, 3000, T0, note="read",
+                           prior_state={CARD: {"state": "refused", "reason": item["reason"]}})
+    ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (read["hold_id"],))  # its applier cut off
+    run(startup(ctx))
+    item = get_item(ctx.db, CARD)
+    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == ("uncertain", changed, changed)
+    (record,) = records(ctx, "hold-uncertain")
+    assert (record["hold_id"], record["hold_op"], record["answer_id"], record["code"]) == (
+        read["hold_id"], "read", None, "cut_off")
+
+def test_a_cut_off_batch_hold_settles_each_item_it_holds_once_and_a_held_item_no_hold_names_is_left(tmp_path):
+    # A batch of notices read names its items in `targets`, its target the first: one settle and one record for the
+    # hold. An item `held` that no hold names, which no write leaves, says nothing of a write: it is logged and left.
+    ctx = make_ctx(tmp_path); setup_logging(tmp_path / "gateway.log")
+    first, second, stray = "qna:000000000005", "qna:000000000006", "qna:000000000007"
+    for item_id in (first, second, stray):
+        d1(ctx, item_id, item_id.removeprefix("qna:"), "held")
+    batch = ctx.holds.place(DEVICE, "read-batch", first, 3000, T0, targets=[first, second])
+    ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (batch["hold_id"],))
+    run(startup(ctx))
+    assert [get_item(ctx.db, item_id)["state"] for item_id in (first, second, stray)] == ["uncertain", "uncertain",
+                                                                                        "held"]
+    (record,) = records(ctx, "hold-uncertain")
+    assert (record["hold_id"], record["targets"], record["code"]) == (batch["hold_id"], [first, second], "cut_off")
+    assert [line["item"] for line in logged(tmp_path, "holds.unheld")] == [stray]
 
 def test_importing_the_server_registers_every_held_ops_applier():
     # In a fresh interpreter, as `agent-inbox serve` starts: the restart's drop then tells each op's on_drop, and no due

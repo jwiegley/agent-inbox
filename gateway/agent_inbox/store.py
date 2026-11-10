@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from agent_inbox.canonical import sha256_hex
-from agent_inbox.clock import is_timestamp, ts
+from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
 SCHEMA_VERSION = "4"
@@ -543,6 +543,14 @@ def events_after(db: sqlite3.Connection, after: int, limit: int) -> list[dict]:
     rows = db.execute("SELECT seq, at, type, data FROM events WHERE seq > ? ORDER BY seq LIMIT ?", (after, limit))
     return [{"seq": row["seq"], "at": row["at"], "type": row["type"], "data": json.loads(row["data"])}
             for row in rows]
+
+
+def written_at(db: sqlite3.Connection, item: dict) -> float | None:
+    """When `item` took its stored form: the time of its latest event, whose seq it carries, which compaction keeps
+    while the item is open (C2.5); None when the log does not hold it. A card's entry into `sending`, from which
+    withdrawal's rule 1 and the router executor's settle at startup count R1's 90 s (§4.7, P-F3)."""
+    events = events_after(db, item["seq"] - 1, 1)
+    return parse_ts(events[0]["at"]) if events and events[0]["seq"] == item["seq"] else None
 
 
 def compact(db: sqlite3.Connection, now: float) -> int:

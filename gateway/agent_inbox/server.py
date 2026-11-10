@@ -12,17 +12,21 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    `on_drop` told of it: the modules that register the ops' appliers are imported here, so `appliers.HOLD_APPLIERS`
    is whole by then. A drop that cannot be made is raised, and the start goes no further.
 2. Each send of the conductor route cut off is settled from its row (`executors.conductor.settle_cut_off`), John's
-   message that it carried with it; then each card left `sending` from its router row (`_settle_card`); each steward
-   answer whose executor was cut off from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`);
-   and each message of John's still `sending` from its route's record (`_settle_messages`). A thing that cannot be
-   settled is logged and keeps no other from its settle; one whose record says nothing yet is left to the engine,
-   whose ticks read the same records.
-3. Each item still `held` that no pending hold names is `uncertain` (`_settle_held`).
+   message that it carried with it; then each card left `sending` from its router row
+   (`executors.router.settle_cut_off`); each steward answer whose executor was cut off from DECISIONS.md and then its
+   send's row (`executors.steward.settle_cut_off`); and each message of John's still `sending` from its route's record
+   (`_settle_messages`). A thing that cannot be settled is logged and keeps no other from its settle; one whose record
+   says nothing yet is left to the engine, whose ticks read the same records.
+3. Each item still `held` is `uncertain`, through the hold that holds it (`Holds.settle_cut_off`).
 4. Then the pending devices and rekeys past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
    the store pruned, the audit chain is verified, outside any transaction, a break logged as `audit.broken` with its
    seq and refusing nothing, and the router copy's files and stores are checked against it.
-It returns `{"holds_dropped", "sends_settled", "pending_expired"}`: the holds dropped, the items and messages that it
-took out of `sending`, and the devices and rekeys that `expire_pending` dropped.
+Each settle of steps 2 and 3 is its owner's own, written as the owner writes its outcome, with the audit record of what
+the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`,
+`conductor-send` and `steward-answer` with the code `cut_off`, and `hold-uncertain` with the code `cut_off`, so that no
+trail of an answer, a message or a hold ends at its `hold-apply`. It returns `{"holds_dropped", "sends_settled",
+"pending_expired"}`: the holds dropped, the items and messages that it took out of `sending`, and the devices and rekeys
+that `expire_pending` dropped.
 
 `serve` then serves one app, so one set of reads with one read budget for each device, on hera's two addresses
 (`api.app.start_listeners`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches
@@ -50,28 +54,21 @@ from agent_inbox.clock import Clock
 from agent_inbox.config import Config, ensure_state_dir, load_tag_key
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, discussion, steward
-from agent_inbox.executors.router import read_router_row, row_winner, settle_from_row
+from agent_inbox.executors import conductor, discussion, router, steward
 from agent_inbox.health import Health
 from agent_inbox.holds import Holds
 from agent_inbox.launch import data_dir
-from agent_inbox.lifecycle import close
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import expire_pending, roster
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import find_turn
-from agent_inbox.readers.routerstore import RouterRow, read_row
+from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
-from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.routercopy import STORES, CopyGuard, current
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import compact, get_item, open_store, prune, put_item, put_message, txn
+from agent_inbox.store import compact, open_store, prune
 from agent_inbox.tlsid import TlsPaths, ensure_tls, leaf_pin, server_context
-from agent_inbox.vocab import already_answered_line
-# Rule 1's own readings, so that the startup and rule 1 count a card's 90 s and print its answer alike: an item's entry
-# into its stored form, its latest event (`_written_at`), and C1.5's `answered` for an answer the router recorded.
-from agent_inbox.withdrawal import OPEN_ROWS, _answered, _written_at
 
 # The modules whose import registers the held ops' appliers (`appliers.HOLD_APPLIERS`, Tasks 31 to 35): imported here,
 # so that the startup's drop tells each op's `on_drop` of its holds, and no due hold is dropped as having no applier,
@@ -169,56 +166,15 @@ def _sending(ctx: Context, prefix: str) -> list[dict]:
 
 
 async def _settle_cards(ctx: Context, now: float) -> None:
-    """Each card left `sending`, settled from its router row (`_settle_card`), the row read off the event loop, since
-    a read waits out the router's lock, and the item read again with it in the settle's transaction. One that cannot
-    be settled is logged, and keeps no other from its settle."""
+    """Each card left `sending`, settled from its router row by the router executor's settle of a call cut off
+    (`executors.router.settle_cut_off`), which reads the row off the event loop and writes the answer's receipt, the
+    item's state and the call's record in one transaction. One that cannot be settled is logged, and keeps no other
+    from its settle."""
     for item in _sending(ctx, "qna:"):
         try:
-            row = await read_router_row(ctx, item["native"]["router_id"])
-            with txn(ctx.db):
-                stored = get_item(ctx.db, item["id"])
-                if stored is not None and stored["state"] == "sending":
-                    _settle_card(ctx, stored, row, now)
+            await router.settle_cut_off(ctx, item, now)
         except Exception as error:
             log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
-
-
-def _settle_card(ctx: Context, item: dict, row: RouterRow | None, now: float) -> None:
-    """In the caller's transaction: the card `item`, `sending`, settled from its router row, `row`, None for one that
-    cannot be read. The item takes the state that the row's reading gives it (`executors.router.settle_from_row`),
-    its launcher not known to be dead, since the stopped gateway's may outlive it, so that a row still open, `pending`
-    or `publishing`, leaves it uncertain (the coordinator's ruling on Task 30); its 90 s are counted from its entry
-    into `sending`, its latest event, never from the row's `created` (§4.7, P-F3); and `answered` prints C1.5's reason
-    as rule 1 prints it. Its own answer takes a receipt as R1 would have settled it: the reading's own, while the row
-    holds no reply yet or the answer's own; refused `not_pending` with C11.1's line for the winner, while another
-    reply holds the row, since R1 claims a row with its answer's reply before it presses any key (C8.2); and refused
-    `changed` once the row went on with no reply. A row that cannot be read leaves both uncertain, never sent again, as
-    the executor reads one (§4.7). A row whose reading says nothing yet of the item leaves it `sending` for the
-    engine's rule 1, which reads the row every 5 s: one `submitting` within its 90 s, one that a reply from Discord, the
-    pane or the standing policy holds, and one that went on with no reply."""
-    answer, tz = item["answer"] or {}, ctx.cfg.tz
-    winner = None if row is None else row_winner(row.reply, row.choice, now)
-    settled = (("uncertain", "uncertain") if row is None
-               else settle_from_row(row, now, _written_at(ctx.db, item), launcher_dead=False))
-    if row is None or row.status in OPEN_ROWS or (
-            winner is not None and holds_answer(item, winner.get("device_id"), winner.get("answer_id"))):
-        receipt = None if settled is None else line_receipt(settled[0], None, now, tz)
-    elif winner is None:
-        receipt = line_receipt("refused", "changed", now, tz)
-    else:
-        names = {device["device_id"]: device["name"] for device in roster(ctx.db)}
-        receipt = new_receipt("refused", "not_pending", already_answered_line(winner, names, tz), now)
-    state, out = None if settled is None else settled[1], item
-    if state == "answered":
-        variant, args = _answered(item, row, winner, now)
-        out = close(item, state, state, now, tz, variant=variant, **args)
-    elif state is not None:
-        out = close(item, state, state, now, tz)
-    if receipt is not None:
-        out = with_receipt(out, answer.get("device_id"), answer.get("answer_id"), receipt)
-        record_receipt(ctx.db, answer.get("device_id"), answer.get("answer_id"), receipt)
-    if out is not item:
-        put_item(ctx.db, out, now, ctx.tag_key)
 
 
 async def _settle_steward_answers(ctx: Context, now: float) -> None:
@@ -251,10 +207,10 @@ async def _settle_steward_answers(ctx: Context, now: float) -> None:
 
 
 async def _settle_messages(ctx: Context, now: float) -> None:
-    """Each message of John's still `sending`, settled from its route's record, which its row of `answers` names: a
-    discussion's from its turn's row in the discussion store (`executors.discussion.settle_cut_off`, C8.4), and a
-    conductor's that no send of the conductor route names, which agent-deck was therefore never called for, `refused`,
-    `Not sent`, as the route's settle of a send cut off before its baseline gives it (`_never_sent`); the conductor
+    """Each message of John's still `sending`, settled by the route that its row of `answers` names, from that route's
+    record: a discussion's from its turn's row in the discussion store (`executors.discussion.settle_cut_off`, C8.4),
+    and a conductor's that no send of the conductor route names, which agent-deck was therefore never called for, as
+    the route settles a send cut off before its baseline (`executors.conductor.settle_cut_off_message`); the conductor
     route's settle gave each message that a send carried its delivery already. One that cannot be settled is logged,
     and keeps no other from its settle."""
     rows = ctx.db.execute(
@@ -267,67 +223,24 @@ async def _settle_messages(ctx: Context, now: float) -> None:
         try:
             if route == "discussion":
                 await discussion.settle_cut_off(ctx, row["chat_id"], message)
-            elif route == "conductor" and not _sent_by_conductor(ctx, message):
-                _never_sent(ctx, row["chat_id"], message, now)
-            elif route != "conductor":
+            elif route == "conductor":
+                conductor.settle_cut_off_message(ctx, row["chat_id"], message, now)
+            else:
                 log_event("startup.message_unrouted", chat=row["chat_id"], message=message["message_id"])
         except Exception as error:
             log_event("startup.settle_failed", chat=row["chat_id"], message=message["message_id"],
                       error=type(error).__name__.lower())
 
 
-def _sent_by_conductor(ctx: Context, message: dict) -> bool:
-    """Whether a send of the conductor route carries John's `message`: its row of `conductor_sends`, written before
-    agent-deck is ever called for it."""
-    return ctx.db.execute("SELECT 1 FROM conductor_sends WHERE message_id = ? AND device_id = ? LIMIT 1",
-                          (message["message_id"], message["device_id"])).fetchone() is not None
-
-
-def _never_sent(ctx: Context, chat_id: str, message: dict, now: float) -> None:
-    """In one transaction: John's `message`, `sending` still as the store held it, `refused`, `Not sent`, its code
-    `not_sent`, on the message and on its row of `answers`, the message announced withheld for a Positron chat and for
-    a chat no longer stored (C1.6), and the chat's `parked` as the turn's end leaves it (`discussion.repark`)."""
-    given = discussion.delivery("refused", discussion.NOT_SENT_LINE)
-    key = discussion.turn_key(discussion.app_event(message["device_id"], message["message_id"]))
-    with txn(ctx.db):
-        stored = discussion.stored_message(ctx.db, key)
-        if stored is None or stored["seq"] != message["seq"]:
-            return
-        discussion.record_delivery(ctx.db, message["device_id"], message["message_id"], given, "not_sent", now)
-        chat = get_item(ctx.db, chat_id)
-        put_message(ctx.db, {**stored, "delivery": given}, now, key, True if chat is None else chat["positron"])
-        discussion.repark(ctx, chat_id, now)
-
-
 def _settle_held(ctx: Context, now: float) -> int:
-    """Each item still `held` that no pending hold names, `uncertain`, and how many: its hold was applied, but the stop
-    came before its applier moved it out of `held`, which each applier does before its first await, so its record
-    does not say how far the write went (the coordinator's ruling carried to Task 38). It stays in its run with a Check
-    badge (C1.4), its answer's receipt `uncertain` on the item and on the answer's row while that is unsettled, as a
-    failed applier leaves the items it held (`Holds._uncertain`). Each in a transaction of its own; one that cannot be
-    settled is logged, and keeps no other from its settle."""
-    named: set[str] = set()
-    for row in ctx.db.execute("SELECT target, targets FROM holds WHERE state = 'held'"):
-        named |= {row["target"], *json.loads(row["targets"] or "[]")}
-    receipt = line_receipt("uncertain", None, now, ctx.cfg.tz)
-    settled = 0
-    for row in ctx.db.execute("SELECT id FROM items WHERE state = 'held' ORDER BY seq").fetchall():
-        if row["id"] in named:
-            continue
-        try:
-            with txn(ctx.db):
-                item = get_item(ctx.db, row["id"])
-                if item is None or item["state"] != "held":
-                    continue
-                answer = item["answer"] or {}
-                out = close(item, "uncertain", "uncertain", now, ctx.cfg.tz)
-                put_item(ctx.db, with_receipt(out, answer.get("device_id"), answer.get("answer_id"), receipt), now,
-                         ctx.tag_key)
-                record_receipt(ctx.db, answer.get("device_id"), answer.get("answer_id"), receipt, unsettled_only=True)
-            settled += 1
-        except Exception as error:
-            log_event("startup.settle_failed", item=row["id"], error=type(error).__name__.lower())
-    return settled
+    """Each item still `held`, `uncertain`, through the hold that holds it, as a failed applier leaves its items, its
+    record `hold-uncertain` with the code `cut_off` (`Holds.settle_cut_off`); and how many. A settle that fails whole
+    is logged, and the start goes on."""
+    try:
+        return ctx.holds.settle_cut_off(now)
+    except Exception as error:
+        log_event("startup.settle_failed", work="held", error=type(error).__name__.lower())
+        return 0
 
 
 def _upkeep(ctx: Context, now: float) -> int:

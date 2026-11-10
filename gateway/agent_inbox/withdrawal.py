@@ -39,8 +39,8 @@ from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, wit
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
-from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, events_after, get_item, items_by_ids, open_items,
-                               set_return_at, txn)
+from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, get_item, items_by_ids, open_items, set_return_at, txn,
+                               written_at)
 from agent_inbox.vocab import VIA_WORDS
 
 OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
@@ -193,7 +193,7 @@ class Withdrawal:
                 first = timed[seen] = self._row_first_seen.get(seen, snap.now)
             called_at = first
             if row.status == "submitting" and item["state"] == "sending":
-                entered = _written_at(self.ctx.db, item)
+                entered = written_at(self.ctx.db, item)
                 called_at = first if entered is None else entered
             settled = settle_from_row(row, snap.now, called_at, launcher_dead=False)  # rule 1 reads no row still open
             if settled is None:  # submitting, within 90 s; or a status outside C8.1's seven, which says nothing
@@ -527,12 +527,6 @@ def _session_ended(row: RouterRow, snap: Snapshot) -> bool:
         return False
     session = snap.sessions.get(session_id)
     return session is None or session.status == "stopped"
-
-
-def _written_at(db, item: dict) -> float | None:
-    """When the item took its stored form: the time of its latest event, whose seq it carries."""
-    events = events_after(db, item["seq"] - 1, 1)
-    return parse_ts(events[0]["at"]) if events and events[0]["seq"] == item["seq"] else None
 
 
 def _asked(item: dict) -> tuple[str, tuple[str, ...]]:

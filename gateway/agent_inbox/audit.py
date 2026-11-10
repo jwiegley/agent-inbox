@@ -113,6 +113,23 @@ def audit_summaries(db: sqlite3.Connection, after: int, limit: int = 1000) -> di
             "more": len(rows) > limit, "base": {"seq": base[0], "hash": base[1]}}
 
 
+def cut_off_recorded(db: sqlite3.Connection, op: str, device_id: str | None, *, answer_id: str | None = None,
+                     message_id: str | None = None) -> bool:
+    """Whether a record of `op` with the reason `cut_off` names `device_id`'s answer `answer_id`, or its message
+    `message_id`, by the record's columns: the record of a call that a stop cut off before it was heard, which a settle
+    at startup makes once for each call (`executors.router.settle_cut_off`, `executors.discussion.settle_cut_off`), so
+    that a later start that finds the call's answer or message still in flight, its owner's record having said nothing
+    yet, makes none again. An answer or a message whose outcome is not known is never sent again (§4.7), so that the
+    stop cuts off one call of it at most. False when neither id is given. It reads the audit by columns that no index
+    covers, so it serves the startup's settles alone."""
+    column, value = ("answer_id", answer_id) if answer_id is not None else ("message_id", message_id)
+    if value is None:
+        return False
+    found = db.execute(f"SELECT 1 FROM audit WHERE op = ? AND {column} = ? AND device_id IS ? "
+                       "AND json_extract(body, '$.reason') = 'cut_off' LIMIT 1", (op, value, device_id)).fetchone()
+    return found is not None
+
+
 def approvals(db: sqlite3.Connection, op: str) -> list[dict]:
     """The bodies of the records of one kind of approval, `router-approve` or `build-approve`, oldest first, each
     with its seq, those that prune keeps below the base whatever their age included. The record of a request for one

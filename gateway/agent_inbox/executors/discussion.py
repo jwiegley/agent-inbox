@@ -24,7 +24,8 @@ since R2 may have saved the turn, so that no `Not sent` is told of a turn that m
 ruling on Task 33, in 35c, which takes back the drop of the ruling on Task 14); a row that R2 did insert takes the
 message over at the engine's next read of the store, and the gateway's startup settles a message left `sending` from its
 turn's row in the same way (`settle_cut_off`). Every call is recorded in the audit as `discussion-call`, with the
-discussion, the status and the reason, never text.
+discussion, the status and the reason, never text; a call that a stop cut off before it was heard, once, at the startup
+that settles it, with the status `error` and the reason `cut_off`, as `_reply` names a call that gave no reply.
 
 The delivery written goes on the message only while the message is still as its applier left it, by its `seq`: one
 that the engine settled meanwhile from the turn's own row keeps what the engine gave it, and its hold, which took
@@ -39,7 +40,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from agent_inbox import routercopy
-from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.audit import append_audit, audit_body, cut_off_recorded
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors.router import writable_copy  # the three routes' one check of the copy and the path
@@ -148,10 +149,7 @@ async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Out
         return _refused(refusal)
     result = await call_launcher(ctx.cfg, copy_dir, "discussion-submit", payload, R2_TIMEOUT_S, run=ctx.run)
     status, reason = _reply(result, payload["event_id"])
-    now = ctx.clock.now()
-    append_audit(ctx.db, audit_body("discussion-call", now, device_id=message["device_id"],
-                                    message_id=message["message_id"], target=chat["id"],
-                                    discussion_id=payload["discussion_id"], status=status, reason=reason), now)
+    _record_call(ctx, chat["id"], message, status, reason, ctx.clock.now())
     if status in ("saved", "duplicate"):
         return _SAVED
     if status == "refused":
@@ -160,16 +158,40 @@ async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Out
     return await _by_row(ctx, chat["id"], message["message_id"], payload["event_id"])
 
 
+def _record_call(ctx: Context, chat_id: str, message: dict, status: str, reason: str | None, now: float) -> None:
+    """The `discussion-call` record of a submit of John's `message` to its discussion, its `binding`, for the chat
+    `chat_id`, in the caller's transaction when it has one (§12.9): the ids, R2's status and reason, or the gateway's
+    for a call that gave none of C8.4's shape (`_reply`; `cut_off` for one that a stop cut off, `settle_cut_off`),
+    never text."""
+    append_audit(ctx.db, audit_body("discussion-call", now, device_id=message["device_id"],
+                                    message_id=message["message_id"], target=chat_id,
+                                    discussion_id=message["binding"], status=status, reason=reason), now)
+
+
 async def settle_cut_off(ctx: Context, chat_id: str, message: dict) -> dict | None:
     """John's `message` in the chat `chat_id`, left `sending` when the gateway stopped, its submit's outcome never
     heard, settled at the gateway's startup from its turn's row as a submit that told nothing is (`_by_row`), never by a
     new call (§4.7, UX-16): the message's new delivery, `saved` when the discussion store holds the turn and `refused`,
     `Not sent`, when it holds none, which a row that R2 inserts after all takes over at the engine's next read of the
-    store, as its source key is the turn's. None, nothing written, while the store cannot be read: the message stays
-    `sending`."""
+    store, as its source key is the turn's. It is written with the submit's `discussion-call` record, its status
+    `error` and its reason `cut_off`, in one transaction (`_write`). None while the store cannot be read: the message
+    stays `sending`, and only the record is written. A later start that finds the message `sending` still makes no
+    second record of the one submit (`audit.cut_off_recorded`)."""
     event = app_event(message["device_id"], message["message_id"])
     outcome = await _by_row(ctx, chat_id, message["message_id"], event)
-    return None if outcome is None else _write(ctx, chat_id, message, outcome, ctx.clock.now())
+    now = ctx.clock.now()
+    if outcome is None:
+        with txn(ctx.db):
+            _record_cut_off(ctx, chat_id, message, now)
+        return None
+    return _write(ctx, chat_id, message, outcome, now, cut_off=True)
+
+
+def _record_cut_off(ctx: Context, chat_id: str, message: dict, now: float) -> None:
+    """In the caller's transaction: the `discussion-call` record of the submit of John's `message` that a stop cut
+    off, status `error`, reason `cut_off`, unless a start before this one made it (`audit.cut_off_recorded`)."""
+    if not cut_off_recorded(ctx.db, "discussion-call", message["device_id"], message_id=message["message_id"]):
+        _record_call(ctx, chat_id, message, "error", "cut_off", now)
 
 
 def _refused(refusal: GatewayError) -> _Outcome:
@@ -210,16 +232,19 @@ async def _by_row(ctx: Context, chat_id: str, message_id: str, event: str) -> _O
     return _REFUSED if found is None else _SAVED
 
 
-def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: float) -> dict:
+def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: float, *, cut_off: bool = False) -> dict:
     """The delivery of `outcome` written, in one transaction, and returned: on the message's row of `answers`, and on
     the message while it is still as its applier left it, its `seq` unchanged, announced withheld for a Positron chat,
     and for a chat no longer stored, which the gateway can no longer tell (C1.6), and the chat's `parked` as the turn's
-    end leaves it (`repark`). A message that changed meanwhile, which only the engine's reading of the turn's row does,
+    end leaves it (`repark`); with `cut_off`, at the startup's settle, the record of the submit that the stop cut off
+    (`_record_cut_off`). A message that changed meanwhile, which only the engine's reading of the turn's row does,
     keeps what it was given, and that delivery is returned: R2 saved that turn, so its hold took effect."""
     given = delivery(outcome.state, outcome.line, saved_at=ts(now) if outcome.state == "saved" else None)
     key = turn_key(app_event(message["device_id"], message["message_id"]))
     db = ctx.db
     with txn(db):
+        if cut_off:
+            _record_cut_off(ctx, chat_id, message, now)
         record_delivery(db, message["device_id"], message["message_id"], given, outcome.code, now)
         stored = stored_message(db, key)
         if stored is None or stored["seq"] != message["seq"]:

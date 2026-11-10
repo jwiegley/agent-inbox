@@ -1,6 +1,7 @@
 # gateway/tests/test_audit.py
 from agent_inbox.store import open_store
-from agent_inbox.audit import chain_link, append_audit, audit_body, verify_chain, audit_summaries, approvals
+from agent_inbox.audit import (chain_link, append_audit, audit_body, verify_chain, audit_summaries, approvals,
+                               cut_off_recorded)
 from agent_inbox.cli import main
 import sqlite3
 import pytest
@@ -535,3 +536,23 @@ def test_a_kept_entry_above_the_base_is_passed_over(tmp_path):
     assert verify_chain(db) == (True, None, 2)
     prune(db, T0)
     assert (audit_kept(db), verify_chain(db)) == (named, (True, None, 2))
+
+
+def test_a_cut_off_record_is_found_by_its_op_its_device_and_its_answer_or_message(tmp_path):
+    # A settle at startup records a call that a stop cut off once (`executors.router.settle_cut_off`,
+    # `executors.discussion.settle_cut_off`): it asks whether that record is made already, never of another call.
+    db = open_store(tmp_path / "inbox.sqlite3")
+    other = "5d4c3b2a1f0e"
+    append_audit(db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER, status="error", reason="timeout"),
+                 T0)
+    assert not cut_off_recorded(db, "router-call", DEVICE, answer_id=ANSWER)  # a call heard to time out is no cut-off
+    append_audit(db, audit_body("router-call", T0, device_id=DEVICE, answer_id=ANSWER, status="error", reason="cut_off"),
+                 T0)
+    append_audit(db, audit_body("discussion-call", T0, device_id=DEVICE, message_id=ANSWER, status="error",
+                                reason="cut_off"), T0)
+    assert cut_off_recorded(db, "router-call", DEVICE, answer_id=ANSWER)
+    assert cut_off_recorded(db, "discussion-call", DEVICE, message_id=ANSWER)
+    assert not cut_off_recorded(db, "discussion-call", DEVICE, answer_id=ANSWER)  # by the column that names it
+    assert not cut_off_recorded(db, "router-call", other, answer_id=ANSWER)
+    assert not cut_off_recorded(db, "conductor-send", DEVICE, answer_id=ANSWER)
+    assert not cut_off_recorded(db, "router-call", DEVICE)  # no answer and no message: none named

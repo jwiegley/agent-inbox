@@ -30,7 +30,9 @@ of a move that a request made keeps the request's signature.
   items that left it (`Applier.drop_when_resolved`). `drop_pending_at_start` drops every hold still pending when the
   gateway starts, as `Not sent: gateway restarted`, so that a hold that fell due while the gateway was down is settled
   from the store and never applied by guess (C3.1, UX-16); each in a transaction of its own, so that one whose items
-  cannot be read is dropped alone, its op's `on_drop` told of it even so.
+  cannot be read is dropped alone, its op's `on_drop` told of it even so. `settle_cut_off` then settles each item
+  still `held`, whose hold's applier the stop cut off before it moved the item, `uncertain` through that hold, as a
+  failed applier leaves its items, recorded as `hold-uncertain` with the code `cut_off`.
 
 A cancel or a drop returns each item the hold names to its run of the stream only while the hold holds it (`_holds`):
 while the item is still `held`, so that one the engine has closed meanwhile stays closed, and held by this hold, so
@@ -301,7 +303,7 @@ class Holds:
                 outcome = await apply_hold(self.ctx, hold)
             except Exception as error:
                 log_event("holds.apply_failed", hold=hold["hold_id"], op=hold["op"], error=type(error).__name__.lower())
-                self._uncertain(hold, self.ctx.clock.now(), error)
+                self._uncertain(hold, self.ctx.clock.now(), type(error).__name__.lower())
             else:
                 if isinstance(outcome, NotSent):
                     self._unsent(hold, outcome, self.ctx.clock.now())
@@ -317,16 +319,59 @@ class Holds:
         with txn(self.ctx.db):
             self._drop(hold["hold_id"], "not_sent", outcome.text, now, moving="applied")
 
-    def _uncertain(self, hold: dict, now: float, error: Exception) -> None:
-        """After a failed applier, at `now`: each item of `hold` that the hold left in flight in state `uncertain`,
-        which keeps it in its run with a Check badge (C1.4), its answer's receipt `uncertain` on the item and on the
-        answer's row while that is unsettled: an item still `held` by the hold (`_holds`), and one `sending` with the
-        hold's own answer, as its applier leaves it before its first await. An item the applier settled before it failed
-        is left as it is, and so is one in flight with another write, as an answer given to a question while its More
-        waits (the review of Task 34). The record, `hold-uncertain`, names the error's class as its code, so that the
-        answer's trail does not end at `hold-apply` (§12.9; the coordinator's ruling on Task 29)."""
+    def settle_cut_off(self, now: float) -> int:
+        """At a start, once every pending hold is dropped (`drop_pending_at_start`): each item still `held`, settled
+        `uncertain` through the hold that holds it (`_holding`), as a failed applier leaves its items (`_uncertain`),
+        with its record `hold-uncertain` and the code `cut_off`; and how many items moved. Each applier moves its items
+        out of `held` before its first await, so an item still `held` at a start is one whose hold was applied, but the
+        stop came before its applier moved it, or one that the drop of its hold at this start could not give back
+        (`drop_pending_at_start`'s drop alone): its record does not say how far the write went (the coordinator's
+        ruling on Task 29, carried to Task 38). The receipt goes to the answer that the hold carries, by the hold's ids,
+        never to an answer that the item holds from before, as a Mark read of an uncertain or refused item has it (the
+        review of Task 38). Each hold is settled in a transaction of its own, so that one that cannot be is logged as
+        `holds.cut_off_failed` and keeps no other from its settle. An item `held` that no hold names, which no write
+        leaves, since each places its hold with its item's change in one transaction, is logged as `holds.unheld` and
+        left as it is, since no hold says what was being done with it."""
+        db = self.ctx.db
+        holding: dict[str, dict] = {}
+        for row in db.execute("SELECT id FROM items WHERE state = 'held' ORDER BY seq").fetchall():
+            hold = self._holding(row["id"])
+            if hold is None:
+                log_event("holds.unheld", item=row["id"])
+            elif hold["state"] != "held":  # a pending one is the loop's to apply, and none is pending after the drop
+                holding.setdefault(hold["hold_id"], _as_given(hold))
+        settled = 0
+        for hold in holding.values():
+            try:
+                settled += self._uncertain(hold, now, "cut_off")
+            except Exception as error:
+                log_event("holds.cut_off_failed", hold=hold["hold_id"], error=type(error).__name__.lower())
+        return settled
+
+    def _holding(self, item_id: str) -> sqlite3.Row | None:
+        """The hold that holds the item `item_id`, `held`: the newest that names it, as its target or among a batch's
+        targets, whose op holds the items it names (`appliers.holds_target`), since an item takes a second write only
+        while the first holds none of it (the coordinator's ruling on Task 29) and a hold that holds no item, a chat's
+        message or a More among them, may be placed beside it; None when none does."""
+        for row in self.ctx.db.execute(
+                "SELECT * FROM holds WHERE target = ? OR EXISTS (SELECT 1 FROM json_each(holds.targets) "
+                "WHERE value = ?) ORDER BY rowid DESC", (item_id, item_id)):
+            if holds_target(row["op"]):
+                return row
+        return None
+
+    def _uncertain(self, hold: dict, now: float, code: str) -> int:
+        """After a failed applier, or at a start that finds its applier cut off (`settle_cut_off`), at `now`: each item
+        of `hold` that the hold left in flight in state `uncertain`, which keeps it in its run with a Check badge
+        (C1.4), its answer's receipt `uncertain` on the item and on the answer's row while that is unsettled: an item
+        still `held` by the hold (`_holds`), and one `sending` with the hold's own answer, as its applier leaves it
+        before its first await; and how many items moved. An item the applier settled before it failed is left as it
+        is, and so is one in flight with another write, as an answer given to a question while its More waits (the
+        review of Task 34). The record, `hold-uncertain`, names `code`, a failed applier's error's class or `cut_off`,
+        so that the answer's trail does not end at `hold-apply` (§12.9; the coordinator's ruling on Task 29)."""
         receipt = new_receipt("uncertain", None, _UNCERTAIN, now)
         db = self.ctx.db
+        moved = 0
         with txn(db):
             for item in items_by_ids(db, [hold["target"], *(hold["targets"] or ())]):
                 if ((item["state"] == "held" and self._holds(hold, item))
@@ -334,8 +379,10 @@ class Holds:
                     out = close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz)
                     put_item(db, with_receipt(out, hold["device_id"], hold["answer_id"], receipt), now,
                              self.ctx.tag_key)
+                    moved += 1
             record_receipt(db, hold["device_id"], hold["answer_id"], receipt, unsettled_only=True)
-            self._record("hold-uncertain", self._row(hold["hold_id"]), now, code=type(error).__name__.lower())
+            self._record("hold-uncertain", self._row(hold["hold_id"]), now, code=code)
+        return moved
 
     def _drop(self, hold_id: str, code: str, text: str, now: float, *, restart: bool = False,
               release: bool = True, moving: str = "held") -> dict | None:
