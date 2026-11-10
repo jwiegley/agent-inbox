@@ -25,17 +25,22 @@ public protocol LocalNetworkProbing: Sendable {
 /// the polls are signed with keys hera holds; the key ring adopts a later pairing's staged keys only at `.paired`
 /// (`KeyRing.commitPairing()`), and drops them on every way an attempt fails (`KeyRing.discardPairing()`): until then the
 /// pairing in force, its keys and its stored record stay as they were (ruling 10b). Once hera has taken the device, the
-/// pairing in force ends before the commit, and a revocation of it on its way runs to its end, so that nothing of it discards
-/// the keys hera took or wipes the pairing kept for them (`InboxApp.endPairingInForce()`). The staged keys live in memory,
-/// so a relaunch between the 202 and `.paired` starts the pairing over, and hera drops the pending device 10 minutes on.
+/// pairing in force ends before the commit, and a revocation of it on its way, or one it meets as it ends, runs to its end,
+/// so that nothing of it discards the keys hera took or wipes the pairing kept for them
+/// (`InboxApp.endPairingInForce(before:)`). The staged keys live in memory, so a relaunch between the 202 and `.paired`
+/// starts the pairing over, and hera drops the pending device 10 minutes on. Keys a revocation could not discard
+/// (`MetaKey.keysToDiscard`) are discarded before any keys are taken, so that a pairing never takes revoked keys (ruling on
+/// Task 31's keys, Task 35b).
 ///
 /// When the stored pairing has the code's pin and Face ID's enrolment has changed since it (the `faceid` alarm was raised for
 /// the enrolment saved then, acknowledged or not), the link is a rekey (C6.4): the same `sig`, a new `roster`, signed
 /// `<device>.sig`. hera keeps the device active meanwhile, so the rekey ends when the device's own roster entry holds the new
-/// `roster` key, which hera puts there at the terminal's confirmation (C6.5's `rekey_pending`).
+/// `roster` key, which hera puts there at the terminal's confirmation (C6.5's `rekey_pending`). The device stays the same, so
+/// its connection, and the flow with every write it tracks, stays too.
 ///
-/// A link that comes while an attempt runs replaces it, unless it is the same link again, which is left alone, or the
-/// attempt is past hera's confirmation and keeping its keys, which nothing stops.
+/// A link that comes while an attempt runs replaces it once it parses, unless it is the same link again, which is left alone,
+/// or the attempt is past hera's confirmation and keeping its keys, which nothing stops; a link that does not parse leaves
+/// the attempt as it is (ruling on Task 31's links, Task 35b).
 @MainActor @Observable
 public final class PairingFlow {
     public let app: InboxApp
@@ -71,24 +76,28 @@ public final class PairingFlow {
     /// match stores Face ID's state now and shows the code. A refusal shows hera's line; no listener answering shows
     /// `Lines.pairingCertificateMismatch` for a certificate the code does not pin, else `Lines.pairingHeraDidNotAnswer` when
     /// the probe reached the LAN listener and `Lines.allowLocalNetwork` when it did not.
+    ///
+    /// The link is parsed before an attempt in flight ends: one the build refuses, malformed or expired, leaves that attempt
+    /// to go on, and shows its line only when no attempt runs (ruling on Task 31's links, Task 35b). Keys a revocation could
+    /// not discard go before any keys are taken (`InboxApp.discardKeysLeftOver()`), and while they cannot go, the pairing
+    /// takes fresh keys, never the keychain's.
     public func handle(_ url: URL) async {
-        if let current = attempt {
-            guard !current.committing, current.link != url else { return }
-            end(current)
-        }
+        if let current = attempt, current.committing || current.link == url { return }
         let invite: PairingInvite
         do {
             invite = try PairingInvite.parse(url, now: app.now(), buildEnv: app.platform.env)
         } catch {
-            fail(Self.line(refusing: error))
+            if attempt == nil { fail(Self.line(refusing: error)) }
             return
         }
+        if let current = attempt { end(current) }
         let attempt = Attempt(link: url)
         self.attempt = attempt
         comparisonCode = nil
         show(.posting)
         attempt.probed = await probe.probe(invite.lan)
         guard self.attempt === attempt else { return }
+        let leftOver = app.discardKeysLeftOver()
         let stored = try? app.store.meta(.pairing, as: Pairing.self)
         let rekeyOf = stored.flatMap { $0.pin == invite.pin && app.faceIDChangedSincePairing ? $0.deviceId : nil }
         let keys: DeviceKeys
@@ -97,7 +106,8 @@ public final class PairingFlow {
             if rekeyOf != nil {
                 keys = try app.keys.keysForRekey()
             } else {
-                keys = try app.keys.keysForPairing(enrolledBefore: stored?.keysEnrolled == true || keychainHoldsKeys())
+                let enrolledBefore = leftOver || stored?.keysEnrolled == true || keychainHoldsKeys()
+                keys = try app.keys.keysForPairing(enrolledBefore: enrolledBefore)
             }
         } catch {
             fail(Lines.pairingKeysUnusable)
@@ -140,17 +150,19 @@ public final class PairingFlow {
     /// the 202's device id, and shows hera's line (`.waiting`) while it answers `device_pending`, or, for a rekey, which hera
     /// answers while the device's roster entry still holds its old `roster` key, `Lines.confirmTheCodeOnHera`.
     ///
-    /// Once hera takes the device, the pairing in force ends, a revocation of it on its way running to its end first
-    /// (`InboxApp.endPairingInForce()`); then the key ring commits the staged keys, retried every 2 s while it throws and never
-    /// dropped then, since hera holds them (ruling 10b); the pairing is stored with Face ID's state, a pairing's known devices
-    /// become hera's whole roster as that answer gives it, the `faceid` alarm of the enrolment it replaced is acknowledged
-    /// and the next is numbered on (`InboxApp.faceIDEnrolmentReplaced()`); then `.paired`, and the app takes the pairing
-    /// (`InboxApp.completePairing()`).
+    /// Once hera takes the device, the pairing in force ends, unless it is the one kept next, as a rekey's is, a revocation of
+    /// it on its way or met as it ends running to its end first (`InboxApp.endPairingInForce(before:)`); then the key ring
+    /// commits the staged keys, retried every 2 s while it throws and never dropped then, since hera holds them (ruling 10b);
+    /// the pairing is stored with Face ID's state, a pairing's known devices become hera's whole roster as that answer gives
+    /// it, the `faceid` alarm of the enrolment it replaced is acknowledged and the next is numbered on
+    /// (`InboxApp.faceIDEnrolmentReplaced()`); then `.paired`, and the app takes the pairing (`InboxApp.completePairing()`).
     ///
-    /// A refusal ends it with hera's line, and no listener answering as `handle(_:)` says. 10 minutes after the POST, by
-    /// which time hera has dropped the pending device or rekey, it ends with `Lines.pairCodeInvalid` (C6.3). Without an
-    /// attempt at the code, or while one waits already, it returns at once; a wait the platform's sleep ends leaves the
-    /// attempt to a later call.
+    /// A refusal ends it with hera's line, and an answer that cannot be read as `handle(_:)` says. A poll no listener
+    /// answers is polled again 2 s on, since hera keeps the pending device or rekey for 10 minutes, so that a blip of the
+    /// network neither ends the wait nor drops keys hera may be taking (ruling on Task 31's polls, Task 35b). 10 minutes after
+    /// the POST, by which time hera has dropped it, the wait ends with `Lines.pairCodeInvalid` (C6.3). Without an attempt at
+    /// the code, or while one waits already, it returns at once; a wait the platform's sleep ends leaves the attempt to a
+    /// later call.
     public func awaitConfirmation() async {
         guard let attempt, let accepted = attempt.accepted, !attempt.polling, !attempt.committing else { return }
         attempt.polling = true
@@ -176,6 +188,9 @@ public final class PairingFlow {
             } catch GatewayError.refused(_, let body) where body.error.code == "device_pending" {
                 guard self.attempt === attempt else { return }
                 show(.waiting(line: body.error.reason))
+            } catch GatewayError.transport {
+                // No listener answered: the step stays, and the next poll asks again.
+                guard self.attempt === attempt else { return }
             } catch {
                 guard self.attempt === attempt else { return }
                 fail(Self.line(for: error, probed: attempt.probed))
@@ -191,14 +206,17 @@ public final class PairingFlow {
 
     // MARK: The attempt's end
 
-    /// hera took the device: the pairing in force ends first, a revocation of it on its way running to its end
-    /// (`InboxApp.endPairingInForce()`), so that nothing of it discards the keys hera now holds or wipes the pairing kept for
-    /// them (ruling 10b); then the staged keys are committed and the pairing kept, both retried every 2 s while either
-    /// throws, and the attempt is no longer replaced meanwhile; then `.paired`, and the app takes the pairing. A wait the
-    /// platform's sleep ends leaves the attempt to a later `awaitConfirmation()`.
+    /// hera took the device: the pairing in force ends first, unless it is the one kept next, as a rekey's is, and a
+    /// revocation of it on its way or met as it ends runs to its end (`InboxApp.endPairingInForce(before:)`), so that nothing
+    /// of it discards the keys hera now holds or wipes the pairing kept for them (ruling 10b); then the staged keys are
+    /// committed and the pairing kept, both retried every 2 s while either throws, and meanwhile neither is the attempt
+    /// replaced nor a leftover key discarded (`InboxApp.committingPairing`); then `.paired`, and the app takes the pairing. A
+    /// stored pairing the app cannot read back fails with `Lines.storeCouldNotOpen`, which the next launch reads again. A
+    /// wait the platform's sleep ends leaves the attempt to a later `awaitConfirmation()`.
     private func paired(_ attempt: Attempt, _ accepted: Accepted, roster: [Device]) async {
         attempt.committing = true
-        await app.endPairingInForce()
+        await app.endPairingInForce(before: accepted.pairing)
+        app.committingPairing = true
         while true {
             do {
                 try app.keys.commitPairing()
@@ -208,15 +226,17 @@ public final class PairingFlow {
                 do {
                     try await app.sleep(Self.pollInterval)
                 } catch {
+                    app.committingPairing = false
                     attempt.committing = false
                     return
                 }
             }
         }
+        app.committingPairing = false
         self.attempt = nil
         comparisonCode = nil
         show(.paired)
-        await app.completePairing()
+        if await !app.completePairing() { show(.failed(line: Lines.storeCouldNotOpen)) }
     }
 
     /// Stores what a pairing keeps (C6.2, §13.3): the pairing; Face ID's state, which the next launch compares; for a

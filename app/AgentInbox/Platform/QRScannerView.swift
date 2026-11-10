@@ -4,9 +4,11 @@ import VisionKit
 
 /// The camera's scanner for the pairing QR code (C6.1): VisionKit's `DataScannerViewController`, recognizing QR codes only.
 /// It hands the first payload that is a pairing link, `agentinbox://pair?…`, to `onLink`, once, and passes over every other
-/// code.
+/// code. A scanner that cannot start, as without the camera's permission, says so to `unavailable`, once, so that the sheet
+/// is not left empty (ruling on Task 31's scanner, Task 35b).
 struct QRScannerView: UIViewControllerRepresentable {
     let onLink: (URL) -> Void
+    let unavailable: @MainActor () -> Void
 
     /// Whether this device can scan: the scanner needs a camera and the Neural Engine, which the Simulator has not.
     static var isSupported: Bool {
@@ -20,10 +22,15 @@ struct QRScannerView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-        guard !scanner.isScanning else { return }
-        // `startScanning()` throws while the scanner is unavailable, as without the camera's permission: the sheet then shows
-        // nothing, and the Camera app still opens the link.
-        try? scanner.startScanning()
+        guard !scanner.isScanning, !context.coordinator.unavailable else { return }
+        do {
+            try scanner.startScanning()
+        } catch {
+            // The scanner is unavailable, as without the camera's permission: the screen says so, once the update is over.
+            context.coordinator.unavailable = true
+            let unavailable = self.unavailable
+            Task { @MainActor in unavailable() }
+        }
     }
 
     static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
@@ -38,6 +45,8 @@ struct QRScannerView: UIViewControllerRepresentable {
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         private let onLink: (URL) -> Void
         private var handed = false
+        /// Whether the scanner could not start, which is said once.
+        var unavailable = false
 
         init(onLink: @escaping (URL) -> Void) {
             self.onLink = onLink

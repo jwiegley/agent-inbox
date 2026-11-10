@@ -17,7 +17,9 @@ enum Destination: Hashable {
 /// The app's window: pairing while the app's route is pairing (§13.3), else the stream (§5) at the root of a navigation stack
 /// over `Destination`. A link the app follows to an item opens its screen, or its chat's, over the stream, and one to the
 /// stream goes back to it (C7.1), each time one comes (`InboxApp.routeRequests`): also when the route already names it, as
-/// for a second link to an item John went back from, or the stream's while he is in an item he opened from its row.
+/// for a second link to an item John went back from, or the stream's while he is in an item he opened from its row. A
+/// pairing link that comes while the device keeps a pairing asks `Lines.confirmReplacePairing` over whatever is shown, and
+/// only Replace goes on with it (`InboxApp.pairingLinkToConfirm`; ruling on Task 31's links, Task 35b).
 struct RootView: View {
     let app: InboxApp
     @State private var path: [Destination] = []
@@ -47,6 +49,31 @@ struct RootView: View {
             }
         }
         .onChange(of: app.routeRequests) { follow(app.route) }
+        .confirmationDialog(
+            Text(verbatim: Lines.confirmReplacePairing), isPresented: replacingPairing, titleVisibility: .visible,
+            presenting: app.pairingLinkToConfirm
+        ) { link in
+            Button(role: .destructive) {
+                Task { await app.answerPairingLink(link, replace: true) }
+            } label: {
+                Text(verbatim: Lines.replace)
+            }
+            Button(role: .cancel) {
+                Task { await app.answerPairingLink(link, replace: false) }
+            } label: {
+                Text(verbatim: Lines.cancel)
+            }
+        }
+    }
+
+    /// Whether a pairing link waits for John's answer; the dialog's closing without one, as by a tap outside it, is Cancel.
+    private var replacingPairing: Binding<Bool> {
+        Binding(
+            get: { app.pairingLinkToConfirm != nil },
+            set: { shown in
+                guard !shown, let link = app.pairingLinkToConfirm else { return }
+                Task { await app.answerPairingLink(link, replace: false) }
+            })
     }
 
     /// Shows what `route` names: the stream alone, or the item or chat over it. Pairing is the window's other branch.

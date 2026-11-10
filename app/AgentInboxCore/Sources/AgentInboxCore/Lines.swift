@@ -391,6 +391,17 @@ public enum Lines {
     /// A pairing whose keys could not be made or could not sign, as in a Secure Enclave that refuses them (§13.3).
     public static let pairingKeysUnusable = "Pairing failed: this device's keys could not be used"
 
+    /// What the pairing screen shows in place of the scanner when the camera may not be used, its permission denied or
+    /// restricted: the Camera app still opens the code's link (C6.1; ruling on Task 31's scanner, Task 35b, an appendix A row).
+    public static let cameraDenied = "Allow Camera for Agent Inbox in Settings to scan the pairing code."
+
+    /// The question a pairing link asks while the device keeps a pairing, before anything of it changes: a link can come from
+    /// anywhere, as an `https` link that redirects to `agentinbox://pair` (ruling on Task 31's links, Task 35b, an appendix A
+    /// row).
+    public static let confirmReplacePairing = "Replace this device's pairing?"
+    /// The question's button that goes on with the pairing link, a control's word that appendix A does not list.
+    public static let replace = "Replace"
+
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 
     // The device's line for each held write, shown from the tap until the gateway's `receipt.text` replaces it. `title` is the

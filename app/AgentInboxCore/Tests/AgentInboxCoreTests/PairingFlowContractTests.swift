@@ -578,16 +578,37 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try await failed(reaches: true, [(.lan, .pinMismatch), (.wg, .notConnected)]) == .failed(line: foreign))
     }
 
-    @Test func aPollNoListenerAnswersEndsThePairing() async throws {
+    /// A poll no listener answers is asked again 2 s on, as long as hera keeps the pending device, and only the 10 minutes
+    /// end the wait (ruling on Task 31's polls, Task 35b; this test pinned the end at the first such poll before it).
+    @Test func aPollNoListenerAnswersIsAskedAgainUntilTenMinutesAfterThePost() async throws {
         let r = try rig()
         try r.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
-        let enrolled = try r.app.keys.current()
+        _ = try r.app.keys.current()
         await r.flow.handle(invite())
+        guard case .confirm(let code) = r.flow.step else { Issue.record("\(r.flow.step)"); return }
+        let body = try pairBody(r.fake)
+        // A blip of the network: the wait goes on, the code still shown, and its next poll asks again.
         r.fake.fail(.lan, with: .notConnected, times: 1)
         r.fake.fail(.wg, with: .lost, times: 1)
+        r.sleeper.stopPolls(1)
         await r.flow.awaitConfirmation()
-        #expect(r.flow.step == .failed(line: "Pairing failed: hera did not answer"))
-        #expect(try points(r.app.keys.current()) == points(enrolled))
+        #expect(r.flow.step == .confirm(code: code) && r.flow.comparisonCode == code)
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(try r.flow.step == .paired && points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+
+        let s = try rig()
+        try s.app.store.setMeta(.pairing, pairing("aaaaaaaaaaaa"))
+        let enrolled = try s.app.keys.current()
+        await s.flow.handle(invite())
+        s.fake.fail(.lan, with: .notConnected, times: 1)
+        s.fake.fail(.wg, with: .notConnected, times: 1)
+        s.sleeper.stopPolls(1)
+        await s.flow.awaitConfirmation()
+        s.clock.advance(by: 600)
+        await s.flow.awaitConfirmation()
+        #expect(s.flow.step == .failed(line: "Pairing code invalid or expired: run agent-inbox pair again."))
+        #expect(try points(s.app.keys.current()) == points(enrolled))
     }
 
     // MARK: Links (§3.3, C6.1)
@@ -604,6 +625,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         defer { r.app.pairingFlow = nil }
         r.sleeper.stopPolls(1)
         await r.app.open(invite())
+        // The device keeps a pairing, so the link waits for John's Replace (ruling on Task 31's links, Task 35b).
+        await r.app.answerPairingLink(invite(), replace: true)
         #expect(r.app.route == .pairing && r.flow.step == .waiting(line: "Confirm the code on hera."))
         r.fake.confirmPairing()
         await r.flow.awaitConfirmation()
@@ -638,6 +661,127 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(r.flow.step == .failed(line: "Request refused: unknown key."))
         // The state the pairing in force saved, not the one the replaced attempt stored, and the keys it enrolled.
         #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([9]) && points(r.app.keys.current()) == points(enrolled))
+    }
+
+    // MARK: The pairing's edges (rulings on Task 31, Task 35b)
+
+    @Test func aLinkThatDoesNotParseLeavesTheAttemptInFlight() async throws {
+        let r = try rig()
+        await r.flow.handle(invite())
+        guard case .confirm(let code) = r.flow.step else { Issue.record("\(r.flow.step)"); return }
+        let body = try pairBody(r.fake)
+        // A malformed code and an expired one, opened while John compares the code: the attempt goes on as it was.
+        await r.flow.handle(invite(code: "short"))
+        await r.flow.handle(invite(exp: 1_794_090_005))
+        #expect(r.flow.step == .confirm(code: code) && r.flow.comparisonCode == code)
+        #expect(requests(r.fake, to: "/v1/pair").count == 1)
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(try r.flow.step == .paired && points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+    }
+
+    @Test func keysARevocationCouldNotDiscardGoBeforeAPairingTakesAny() async throws {
+        // A revocation whose discard failed left its keys in the keychain and its note in the store, and no pairing.
+        let secrets = MemorySecretStore()
+        let left = try KeyRing(store: secrets, factory: SoftwareKeyFactory()).current()
+        let r = try rig(secrets: secrets)
+        try r.app.store.setMeta(.keysToDiscard, true)
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        // The revoked keys went first, and the pairing took keys of the ring's own, made then.
+        #expect(try r.app.store.meta(.keysToDiscard, as: Bool.self) == nil)
+        #expect(try point(body, "sig_key") != left.sig.publicKeyX963 && point(body, "roster_key") != left.roster.publicKeyX963)
+        #expect(try points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+    }
+
+    @Test func noLeftoverKeyIsDiscardedWhileACommitIsRetried() async throws {
+        let secrets = FlakySecrets()
+        let (r, _) = try await laterRig(secrets: secrets)
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        // hera revokes the pairing in force while John walks to the terminal, and its keys cannot be discarded.
+        secrets.failDeletes(1)
+        r.fake.script("GET", "/v1/sync", status: 403, json: refusal(403, "device_revoked", "This device was revoked."))
+        await r.app.networkChanged()
+        let revoked = try secrets.read(KeySlot.sig.rawValue)
+        #expect(try r.app.store.meta(.keysToDiscard, as: Bool.self) == true && revoked != nil)
+        // hera takes the later pairing, whose commit throws and waits 2 s to try again: a foreground meanwhile discards
+        // nothing, since the keychain may hold the keys hera took before their pairing is kept.
+        secrets.failSigWrites(1)
+        r.fake.confirmPairing()
+        r.sleeper.holdNextPoll()
+        let waiting = Task { await r.flow.awaitConfirmation() }
+        try await until { r.sleeper.holding }
+        await r.app.foreground()
+        #expect(try secrets.read(KeySlot.sig.rawValue) == revoked && r.app.store.meta(.keysToDiscard, as: Bool.self) == true)
+        r.sleeper.release()
+        await waiting.value
+        // Once the pairing is kept, its foreground lets the note go, and the keys hera took stay.
+        #expect(try r.flow.step == .paired && points(r.app.keys.current()) == [point(body, "sig_key"), point(body, "roster_key")])
+        #expect(try r.app.store.meta(.keysToDiscard, as: Bool.self) == nil)
+    }
+
+    @Test func aRekeyKeepsTheFlowAndTheUndoOfAWriteItTracks() async throws {
+        let (r, _) = try await rekeyRig()
+        await r.app.networkChanged()
+        let flow = try #require(r.app.flow)
+        let item = try #require(try r.app.store.item(id: "qna:2b3b5c56de32"))
+        let held = await flow.write(.read, item: item)
+        guard case .held(let holdId) = held else { Issue.record("\(held)"); return }
+        #expect(flow.strip?.undoable == true)
+        await r.flow.handle(invite())
+        let rosterKey = try point(try pairBody(r.fake), "roster_key")
+        r.fake.confirmPairing()
+        r.fake.script("GET", "/v1/sync", status: 200, json: syncBody(roster: [device(paired, rosterKey: SHA256.hash(data: rosterKey).hex)]))
+        await r.flow.awaitConfirmation()
+        // The device, its `sig` and its listeners are the same: the connection stays, its flow with it, and the write's Undo.
+        #expect(r.flow.step == .paired && r.app.route == .stream && r.app.flow === flow && flow.strip?.undoable == true)
+        await r.app.undo()
+        #expect(requests(r.fake, to: "/v1/holds/\(holdId)").count == 1 && flow.strip == nil)
+    }
+
+    @Test func aRevocationMetAsTheConnectionInForceEndsStillRunsItsCourse() async throws {
+        let (r, enrolled) = try await laterRig()
+        await r.flow.handle(invite())
+        let body = try pairBody(r.fake)
+        let staged = [try point(body, "sig_key"), try point(body, "roster_key")]
+        // A sync of the pairing in force meets hera's revocation: the engine wipes the store and clears the badge, which is
+        // held, so that its report comes once hera has taken the later pairing and the app is ending that connection.
+        r.badge.holdClearings()
+        r.fake.script("GET", "/v1/sync", status: 403, json: refusal(403, "device_revoked", "This device was revoked."))
+        let revoking = Task { await r.app.networkChanged() }
+        try await until { r.badge.heldClearings == 1 }
+        r.fake.confirmPairing()
+        let waiting = Task { await r.flow.awaitConfirmation() }
+        try await until { polled(r.fake) && r.app.client == nil }
+        r.badge.releaseClearings()
+        await revoking.value
+        await waiting.value
+        // The revocation ran its course, its Positron text purged, before the keys hera took were kept, which stay.
+        #expect(await r.app.positron.epoch == 1)
+        #expect(r.flow.step == .paired && r.app.route == .stream && r.app.pairing == pairing(paired))
+        #expect(try r.app.store.meta(.pairing, as: Pairing.self) == pairing(paired) && points(r.app.keys.current()) == staged)
+        #expect(try points(r.app.keys.current()) != points(enrolled) && r.app.store.meta(.keysToDiscard, as: Bool.self) == nil)
+    }
+
+    @Test func aPairingLinkWhileAPairingIsKeptAsksBeforeAnythingChanges() async throws {
+        let (r, enrolled) = try await laterRig()
+        r.app.pairingFlow = r.flow
+        defer { r.app.pairingFlow = nil }
+        let sent = r.fake.requests.count
+        await r.app.open(invite())
+        // Nothing goes, and nothing changes, until John answers `Replace this device's pairing?`.
+        #expect(r.app.pairingLinkToConfirm == invite() && r.app.route == .stream && r.flow.step == .scan)
+        #expect(try r.fake.requests.count == sent && r.probe.asked.isEmpty && points(r.app.keys.current()) == points(enrolled))
+        // Cancel lets the link go.
+        await r.app.answerPairingLink(invite(), replace: false)
+        #expect(r.app.pairingLinkToConfirm == nil && r.app.route == .stream && r.fake.requests.count == sent)
+        // Replace runs the flow on it.
+        await r.app.open(invite())
+        r.sleeper.stopPolls(1)
+        await r.app.answerPairingLink(invite(), replace: true)
+        #expect(r.app.pairingLinkToConfirm == nil && r.app.route == .pairing)
+        #expect(r.flow.step == .waiting(line: "Confirm the code on hera.") && requests(r.fake, to: "/v1/pair").count == 1)
     }
 }
 
@@ -819,15 +963,20 @@ final class ProbeLog: LocalNetworkProbing, Sendable {
     }
 }
 
-/// A `MemorySecretStore` whose next writes of `sig` fail, as a keychain does while the device locks.
+/// A `MemorySecretStore` whose next writes of `sig`, or next deletes, fail, as a keychain does while the device locks.
 final class FlakySecrets: SecretStore, Sendable {
     struct Refused: Error {}
 
     private let secrets = MemorySecretStore()
     private let failures = Mutex(0)
+    private let deleteFailures = Mutex(0)
 
     func failSigWrites(_ n: Int) {
         failures.withLock { $0 = n }
+    }
+
+    func failDeletes(_ n: Int) {
+        deleteFailures.withLock { $0 = n }
     }
 
     func read(_ account: String) throws -> Data? {
@@ -845,6 +994,12 @@ final class FlakySecrets: SecretStore, Sendable {
     }
 
     func delete(_ account: String) throws {
+        let fail = deleteFailures.withLock { failures in
+            guard failures > 0 else { return false }
+            failures -= 1
+            return true
+        }
+        if fail { throw Refused() }
         try secrets.delete(account)
     }
 }

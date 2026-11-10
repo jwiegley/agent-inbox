@@ -1,14 +1,19 @@
+import AVFoundation
 import AgentInboxCore
 import SwiftUI
 
 /// Pairing (§13.1, §13.3; C6): the line of the step the pairing is at, the comparison code kept beside the waiting line, and,
 /// while no pairing is in flight, Scan, which opens the camera's scanner; a pairing link the scanner reads goes to
-/// `InboxApp.open`, as one the Camera app opens does. While the device keeps a pairing, as during a rekey, the stream's title
-/// leads back to the stream. Every line is `PairingFlow`'s or hera's, shown as it stands.
+/// `InboxApp.open`, as one the Camera app opens does. A camera the app may not use shows `Lines.cameraDenied` in place of
+/// the scanner, asked for first when John has not yet been asked, rather than an empty sheet (ruling on Task 31's scanner,
+/// Task 35b). While the device keeps a pairing, as during a rekey, the stream's title leads back to the stream. Every line
+/// is `PairingFlow`'s or hera's, shown as it stands.
 struct PairingView: View {
     let app: InboxApp
     let flow: PairingFlow
     @State private var scanning = false
+    /// Whether the camera turned out not to be the app's to use, so that the screen says how to allow it.
+    @State private var cameraDenied = false
 
     /// The stream's link, which the way back follows.
     private static let streamLink = URL(string: "agentinbox://stream")!
@@ -19,13 +24,19 @@ struct PairingView: View {
             stepLines
             if scanAllowed {
                 Button {
-                    scanning = true
+                    Task { await scan() }
                 } label: {
                     Text(verbatim: "Scan")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(!QRScannerView.isSupported)
+                if cameraDenied {
+                    Text(verbatim: Lines.cameraDenied)
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
             Spacer()
             if app.pairing != nil {
@@ -42,9 +53,25 @@ struct PairingView: View {
             QRScannerView { link in
                 scanning = false
                 Task { await app.open(link) }
+            } unavailable: {
+                scanning = false
+                cameraDenied = true
             }
             .ignoresSafeArea()
         }
+    }
+
+    /// Scan: the scanner once the camera is the app's to use, after the system has asked John when it has not yet; else the
+    /// line that says how to allow it.
+    private func scan() async {
+        let allowed: Bool
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: allowed = true
+        case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .video)
+        default: allowed = false
+        }
+        cameraDenied = !allowed
+        scanning = allowed
     }
 
     /// The step's lines: none before a code, a spinner while the keys go, the code to compare, the code and the line that

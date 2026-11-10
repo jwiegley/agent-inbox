@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import Synchronization
 
 /// What the app runs on (§3.3, §13.1, §13.3, §13.7): where it keeps its keys and its store, how it reaches hera, what the build
 /// and the device are, and its clock. The app target's `AppPlatform` makes the app's; the tests and the fixture mode make their
@@ -154,6 +155,15 @@ public final class InboxApp {
     /// The pairing the app target sets up, with its Local Network probe, which a pairing link runs (`open(_:)`, Task 31).
     /// The flow holds the app and the app holds the flow, so that the two live as long as the app runs.
     public var pairingFlow: PairingFlow?
+    /// A pairing link that came while the device keeps a pairing, which waits for John's answer to
+    /// `Lines.confirmReplacePairing` before anything of the pairing in force, or of an attempt in flight, is touched
+    /// (`answerPairingLink(_:replace:)`); `nil` while none waits. A link from anywhere can be a pairing link, as an `https`
+    /// link that redirects to `agentinbox://pair` (ruling on Task 31's links, Task 35b).
+    public private(set) var pairingLinkToConfirm: URL?
+    /// Whether the pairing flow is committing the keys hera has taken and keeping their pairing, retried while either throws:
+    /// meanwhile no leftover key is discarded (`discardKeysLeftOver()`), since the keychain may then hold the keys hera took
+    /// before the pairing kept for them is stored (ruling on Task 31's commit, Task 35b).
+    var committingPairing = false
 
     /// hera's line for the last sync it refused, `nil` once a sync succeeds (the engine's).
     private var lastRefusalLine: String?
@@ -171,8 +181,12 @@ public final class InboxApp {
     /// The token of the stored pairing, which every call of it carries; closed once `revoked()` begins.
     @ObservationIgnored private var token: PairingToken?
     /// The rest of the revocation on its way, from the wait for its pairing's syncs to the wipe (`revoked()`), which a later
-    /// pairing hera has taken lets end before its keys are committed (`endPairingInForce()`).
+    /// pairing hera has taken lets end before its keys are committed (`endPairingInForce(before:)`).
     @ObservationIgnored private var revocation: Task<Void, Never>?
+    /// Notes a revocation the engine of the connection in force reports, as it reports it, so that one it meets while a
+    /// later pairing ends that connection, whose report the app no longer takes, still runs its course
+    /// (`endPairingInForce(before:)`).
+    @ObservationIgnored private var revocationNote: RevocationNote?
     /// One model per chat opened, kept while its screen is open, and once it has closed while a hold of its is pending, so
     /// that the hold settles into it and text the flow puts back reaches it (rulings on text put back into a chat, Task 25b,
     /// and on Task 30's chat models, Task 30b).
@@ -303,7 +317,9 @@ public final class InboxApp {
     /// Follows a link to the app (C7.1, C2.4): an item's syncs first, then shows the item whose tag it names, or the stream
     /// when none has it; the stream's shows the stream. Without a pairing, or once the sync has met a revocation, both are
     /// left for pairing. A pairing link shows pairing and runs `pairingFlow` on it: `handle(_:)`, then `awaitConfirmation()`
-    /// (C6; Task 31). Without a flow it is left alone.
+    /// (C6; Task 31); while the device keeps a pairing, it first waits for John to answer `Lines.confirmReplacePairing`
+    /// (`pairingLinkToConfirm`), and nothing else happens until he does (ruling on Task 31's links, Task 35b). Without a flow
+    /// it is left alone.
     public func open(_ url: URL) async {
         switch DeepLink.parse(url) {
         case .item(let tag):
@@ -319,11 +335,41 @@ public final class InboxApp {
             route = .stream
         case .pair(let link):
             guard let pairingFlow else { return }
-            route = .pairing
-            await pairingFlow.handle(link)
-            await pairingFlow.awaitConfirmation()
+            if keepsAPairing {
+                pairingLinkToConfirm = link
+                return
+            }
+            await pair(link, with: pairingFlow)
         case nil:
             break
+        }
+    }
+
+    /// John answered `Lines.confirmReplacePairing` for `link`, the pairing link the question asked about
+    /// (`pairingLinkToConfirm`), which no longer waits: Replace shows pairing and runs the flow on it, as a link does while
+    /// no pairing is kept; Cancel lets it go, and the pairing in force, and any attempt in flight, stay as they were. The
+    /// answer names its link, so that whichever of a dialog's button and its closing comes first, Replace goes on.
+    public func answerPairingLink(_ link: URL, replace: Bool) async {
+        if pairingLinkToConfirm == link { pairingLinkToConfirm = nil }
+        guard replace, let pairingFlow else { return }
+        await pair(link, with: pairingFlow)
+    }
+
+    /// Shows pairing and runs `flow` on the pairing link `link`.
+    private func pair(_ link: URL, with flow: PairingFlow) async {
+        route = .pairing
+        await flow.handle(link)
+        await flow.awaitConfirmation()
+    }
+
+    /// Whether the device keeps a pairing: the one in force, or one the store holds, as before the launch connects it. A store
+    /// that cannot be read is taken to hold one, so that no link replaces a pairing unasked.
+    private var keepsAPairing: Bool {
+        if pairing != nil { return true }
+        do {
+            return try store.meta(.pairing, as: Pairing.self) != nil
+        } catch {
+            return true
         }
     }
 
@@ -477,9 +523,13 @@ public final class InboxApp {
             transport: platform.transport(pairing), identity: PairedDevice(id: pairing.deviceId, ring: keys, token: token),
             journal: store, now: now, token: token)
         let (reported, reports) = AsyncStream.makeStream(of: SyncChange.self)
+        let note = RevocationNote()
         let engine = SyncEngine(
             client: client, store: store, build: build, deviceName: pairing.name, badge: platform.badge, now: now, sleep: sleep,
-            onChange: { reports.yield($0) })
+            onChange: { change in
+                if change.revoked { note.note() }
+                reports.yield(change)
+            })
         let flow = AnswerFlow(
             client: client, outbox: outbox,
             holdMs: { [weak self] in self?.holdMs ?? HoldPolicy.holdMs(seconds: Settings().holdSeconds, voiceOver: false) },
@@ -495,6 +545,7 @@ public final class InboxApp {
         self.engine = engine
         self.flow = flow
         self.reports = reports
+        revocationNote = note
         applying = Task { [weak self] in
             for await change in reported {
                 await self?.apply(change, from: engine)
@@ -503,45 +554,70 @@ public final class InboxApp {
         watchMarks(of: flow)
     }
 
-    /// hera has taken a later pairing, or a rekey, whose keys the pairing flow commits next (`PairingFlow`, Task 31): a
-    /// revocation of the pairing in force on its way ends first, its keys discarded and the store wiped; otherwise the
-    /// connection of the pairing in force goes as at a revocation, the store and the keys staying, and its syncs, live loop
-    /// and flush stop. So nothing of the pairing in force discards the keys the flow then commits or wipes the pairing it
-    /// keeps for them (ruling 10b): neither the revocation's discard and wipe, nor the engine's own wipe at a revocation that
-    /// a sync on its way meets. Nothing of it begins afterwards: without its connection it syncs no more, and what its
-    /// engine reported reaches no later connection (`apply(_:from:)`).
-    func endPairingInForce() async {
+    /// hera has taken a later pairing, or a rekey, whose keys the pairing flow commits next (`PairingFlow`, Task 31), and
+    /// `next` is the pairing it keeps for them. A revocation of the pairing in force on its way ends first, its keys discarded
+    /// and the store wiped.
+    ///
+    /// When `next` is the pairing in force itself, as a rekey's is whose code names the same listeners, the connection stays:
+    /// the device's id, its `sig` and its gateway are the same, so its flow keeps every write it tracks, with its Undo, and
+    /// only a revocation closes a flow (ruling on Task 31's rekey, Task 35b). Otherwise the connection of the pairing in force
+    /// goes as at a revocation, the store and the keys staying, and its syncs, live loop and flush stop; a revocation that
+    /// one of them met meanwhile, whose report the app no longer takes once the connection has gone, then runs its course,
+    /// keys, wipe and purge, as `revoked()` does (ruling on Task 31's hand-over, Task 35b).
+    ///
+    /// So nothing of the pairing in force discards the keys the flow then commits or wipes the pairing it keeps for them
+    /// (ruling 10b): neither the revocation's discard and wipe, nor the engine's own wipe at a revocation that a sync on its
+    /// way meets. Nothing of it begins afterwards: without its connection it syncs no more, and what its engine reported
+    /// reaches no later connection (`apply(_:from:)`).
+    func endPairingInForce(before next: Pairing) async {
         await revocation?.value
-        guard engine != nil else { return }
+        guard engine != nil, pairing != next else { return }
         visits += 1
+        let note = revocationNote
         dropConnection()
         await stopTalking()
+        if note?.isNoted == true { await forgetRevocation() }
     }
 
     /// The pairing flow stored a pairing hera has taken (`PairingFlow`, Task 31), once the pairing in force had ended
-    /// (`endPairingInForce()`, which runs again here and finds nothing to end): the stored pairing's client, engine and flow
-    /// are built, and the app shows the stream from the store. While the app is in front it then catches up as a foreground
-    /// does, else the next foreground does that; last, it asks once for the badge (§9.8).
-    func completePairing() async {
-        await endPairingInForce()
-        guard let pairing = try? store.meta(.pairing, as: Pairing.self) else { return }
-        connect(pairing)
+    /// (`endPairingInForce(before:)`, which runs again here and finds nothing to end): the stored pairing's client, engine
+    /// and flow are built, unless its connection stands, as a rekey's does, and the app shows the stream from the store. While
+    /// the app is in front it then catches up as a foreground does, else the next foreground does that; last, it asks once
+    /// for the badge (§9.8).
+    ///
+    /// Returns `false` when the stored pairing cannot be read back: the app then shows pairing, for the flow's line, rather
+    /// than a window with no connection (ruling on Task 31's completion, Task 35b).
+    func completePairing() async -> Bool {
+        guard let pairing = try? store.meta(.pairing, as: Pairing.self) else {
+            route = .pairing
+            return false
+        }
+        await endPairingInForce(before: pairing)
+        if engine == nil { connect(pairing) }
         route = .stream
         refresh()
         if inFront { await foreground() }
         await platform.badge.requestAuthorization()
+        return true
     }
 
     /// hera revoked the device, and the engine wiped the store (§13.7): the pairing's connection goes at once
     /// (`dropConnection()`), so that nothing of the pairing signs, sends or keeps anything from now on, and every reply on its
-    /// way is dropped; the app shows pairing at once, its stream empty and nothing in it departed. The rest is `revocation`
-    /// while it runs (`forgetRevokedPairing()`), so that a later pairing hera takes meanwhile lets it end before its keys are
-    /// committed, and the discard and the wipe never follow that commit (`endPairingInForce()`; ruling 10b). Nothing of the
-    /// old pairing stays in memory. It reacts once, and only to the engine's `.revoked` or a change's `revoked`.
+    /// way is dropped; then the revocation runs its course (`forgetRevocation()`). It reacts once, and only to the engine's
+    /// `.revoked` or a change's `revoked`.
     private func revoked() async {
         guard engine != nil else { return }
         visits += 1
         dropConnection()
+        await forgetRevocation()
+    }
+
+    /// A revocation's course once its pairing's connection has gone (`revoked()`, and `endPairingInForce(before:)` for one
+    /// the ending connection met): the app shows pairing at once, its stream empty and nothing in it departed. The rest is
+    /// `revocation` while it runs (`forgetRevokedPairing()`), so that a later pairing hera takes meanwhile lets it end before
+    /// its keys are committed, and the discard and the wipe never follow that commit (`endPairingInForce(before:)`; ruling
+    /// 10b). Nothing of the old pairing stays in memory.
+    private func forgetRevocation() async {
         ticking?.cancel()
         ticking = nil
         counts = nil
@@ -596,18 +672,26 @@ public final class InboxApp {
         unreadableLine = nil
         swipes = []
         undoneSwipes = []
+        revocationNote = nil
     }
 
     /// Discards the keys a revocation could not (`MetaKey.keysToDiscard`), unless a pairing is stored, which has made its own
     /// since, and then only the note goes. A discard that fails again, or a store that cannot be read, keeps the note for the
-    /// next launch or foreground (ruling on Task 30's discard, Task 30b).
-    private func discardKeysLeftOver() {
+    /// next launch, foreground or pairing (ruling on Task 30's discard, Task 30b). Nothing is discarded while the pairing flow
+    /// commits the keys hera has taken (`committingPairing`), which the keychain may hold before their pairing is stored
+    /// (ruling on Task 31's commit, Task 35b). Returns whether keys may be left to discard: the note stands, or the store
+    /// cannot say, or a commit kept it from running; a pairing then takes fresh keys (`PairingFlow.handle(_:)`).
+    @discardableResult
+    func discardKeysLeftOver() -> Bool {
+        guard !committingPairing else { return true }
         do {
-            guard try store.meta(.keysToDiscard, as: Bool.self) == true else { return }
+            guard try store.meta(.keysToDiscard, as: Bool.self) == true else { return false }
             if try store.meta(.pairing, as: Pairing.self) == nil { try keys.discard() }
             try store.setMeta(.keysToDiscard, nil as Bool?)
+            return false
         } catch {
             // The store or the keychain failed: the note stays.
+            return true
         }
     }
 
@@ -1014,6 +1098,21 @@ private struct StreamInput: Equatable {
     var counts: Counts?
     var health: Health?
     var local: LocalState
+}
+
+/// Whether the engine of one connection has reported a revocation (`SyncChange.revoked`), noted on the engine's executor as
+/// it reports it, before the sync that met it ends: so that once that sync has stopped, the app knows of the revocation
+/// whether or not it still takes the engine's reports (`InboxApp.endPairingInForce(before:)`).
+private final class RevocationNote: Sendable {
+    private let noted = Mutex(false)
+
+    var isNoted: Bool {
+        noted.withLock { $0 }
+    }
+
+    func note() {
+        noted.withLock { $0 = true }
+    }
 }
 
 /// The device as its pairing names it, signing with the key ring's keys (C4.4): `sig` alone through `KeyRing.signingKey()`
