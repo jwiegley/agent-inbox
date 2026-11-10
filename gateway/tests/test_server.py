@@ -1,0 +1,566 @@
+# gateway/tests/test_server.py
+import json, plistlib, subprocess
+from pathlib import Path
+from agent_inbox.server import startup
+from agent_inbox.store import put_item, get_item
+from agent_inbox.readers.routerstore import RouterRow
+from tests.helpers import run, make_ctx, router_row
+
+FIX = Path(__file__).parent / "fixtures"
+T0 = 1794090010.0
+PLIST = Path(__file__).parents[1] / "launchd/org.newartisans.agent-inbox.plist"
+
+def d1(ctx, item_id, router_id, state):
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item.update(id=item_id, seq=0, rev=0, display_digest="", tag="", state=state, stream=None)
+    item["native"] = {**item["native"], "router_id": router_id}
+    return put_item(ctx.db, item, T0, ctx.tag_key)
+
+def test_restart_drops_holds_and_settles_sends_without_calling(tmp_path):
+    ctx = make_ctx(tmp_path); calls = []
+    d1(ctx, "qna:000000000001", "000000000001", "held")
+    ctx.holds.place("7c1e2b9a40d3", "answer", "qna:000000000001", 3000, T0)
+    d1(ctx, "qna:000000000002", "000000000002", "sending")
+    d1(ctx, "qna:000000000003", "000000000003", "sending")
+    rows = {"000000000002": router_row(id="000000000002", status="recorded", choice=1,
+                                       reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"),
+            "000000000003": router_row(id="000000000003", status="submitting", created=T0 - 200,
+                                       reply="app:7c1e2b9a40d3:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")}
+    ctx.read_row = lambda qid: RouterRow(**rows[qid])
+    async def no_calls(argv, **kw):
+        calls.append(argv)
+        raise AssertionError("startup must not call an owner")
+    ctx.run = no_calls
+    ctx.clock.advance(100)
+    report = run(startup(ctx))
+    assert (report["holds_dropped"], report["sends_settled"]) == (1, 2) and calls == []
+    assert get_item(ctx.db, "qna:000000000001")["reason"]["text"] == "Not sent: gateway restarted"
+    assert get_item(ctx.db, "qna:000000000002")["state"] == "answered"
+    assert get_item(ctx.db, "qna:000000000003")["state"] == "uncertain"
+
+def test_plist():
+    subprocess.run(["plutil", "-lint", str(PLIST)], check=True, capture_output=True)
+    doc = plistlib.loads(PLIST.read_bytes())
+    assert doc["Label"] == "org.newartisans.agent-inbox" and doc["KeepAlive"] is True
+    assert doc["ProgramArguments"][-1].endswith("/gateway/bin/agent-inbox serve")
+    assert doc["EnvironmentVariables"]["PYTHONNOUSERSITE"] == "1"
+
+
+# Beyond the brief: each settle of the startup and its order; the context that build_context makes; serving, its loops
+# and its stop on SIGTERM, the streams ended at shutdown; the command; and the plist's values as Task 38 gives them.
+# The row of 000000000002 above carries the choice that R1 keyed when it recorded the answer (`submissions`, C8.2), the
+# one change to the brief's test: its item holds no answer, so without it C1.5's `Answered {key} · {secs} s` has no key.
+
+import asyncio, dataclasses, logging, os, signal, sqlite3, ssl, sys, time
+import aiohttp
+import pytest
+from aiohttp import web
+from yarl import URL
+from agent_inbox import cli, server
+from agent_inbox.clock import ts
+from agent_inbox.config import load_config
+from agent_inbox.engine import Engine
+from agent_inbox.executors.discussion import SENDING_LINE, app_event, delivery, turn_key
+from agent_inbox.executors.router import settle_from_row
+from agent_inbox.health import Health
+from agent_inbox.ids import new_token
+from agent_inbox.logrule import setup_logging
+from agent_inbox.model import blank_message
+from agent_inbox.pairing import begin_pairing, issue_pair_code
+from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.discussions import Turn, find_turn
+from agent_inbox.readers.routerstore import RouterUnavailable, read_row
+from agent_inbox.routercopy import CopyGuard
+from agent_inbox.sources import LiveSources
+from agent_inbox.store import get_messages, put_message
+from agent_inbox.tlsid import ensure_tls, leaf_pin, server_context
+from tests.helpers import CTX_NOW, b64url, enrol, fake_runner, point_of, sign_headers
+from tests.test_discussion_chat import CHAT, chat
+from tests.test_steward_answers import STQ, cut_off_send, in_flight
+
+DEVICE = "7c1e2b9a40d3"
+ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+OWN = f"app:{DEVICE}:screen:{ANSWER_ID}"  # the reply that names the card's own answer (C8.2's message)
+CARD, ROW = "qna:000000000004", "000000000004"
+SENDING = {"state": "sending", "code": None, "text": "Sending 1", "at": ts(T0)}
+UNCERTAIN = {"state": "uncertain", "code": None, "text": "Uncertain: check the session", "at": ts(T0)}
+GATEWAY = Path(__file__).parents[1]
+
+
+@pytest.fixture(autouse=True)
+def pristine_logging():
+    """The logging that setup_logging, which a test or `serve` calls, leaves, put back as test_foundation does."""
+    yield
+    logger = logging.getLogger("agent_inbox")
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        handler.close()
+    logger.setLevel(logging.NOTSET)
+    logger.propagate = True
+    logging.getLogger("aiohttp.access").disabled = False
+
+
+def logged(tmp_path, event=None):
+    """The log's lines, those of `event` alone when given."""
+    path = tmp_path / "gateway.log"
+    lines = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [line for line in lines if event is None or line["event"] == event]
+
+
+def card(ctx, at=T0, item_id=CARD, router_id=ROW):
+    """d1 `sending` with the app's answer, its choice 1, given at `at`, its receipt `Sending 1`, and the answer's row of
+    `answers`, as the answer call and its applier leave them (Tasks 29 and 31)."""
+    item = json.loads((FIX / "item_d1.json").read_text())
+    item.update(id=item_id, seq=0, rev=0, display_digest="", tag="", state="sending", stream=None, answer={
+        "answer_id": ANSWER_ID, "by": "app", "device_id": DEVICE, "via": None, "path": "screen", "choice": "1",
+        "condition": None, "text": None, "given_at": ts(at), "hold_id": None, "due_at": None, "receipt": SENDING,
+        "decision": None})
+    item["native"] = {**item["native"], "router_id": router_id}
+    put_item(ctx.db, item, at, ctx.tag_key)
+    ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'answer', ?, ?, NULL, 'sending', ?, '{}', NULL, ?)",
+                   (DEVICE, ANSWER_ID, item_id, "0" * 64, json.dumps(SENDING), at))
+    return item_id
+
+
+def receipt_of(ctx, answer_id=ANSWER_ID):
+    """The receipt on the answer's row of `answers`, its `state` checked to be the receipt's."""
+    row = ctx.db.execute("SELECT state, receipt FROM answers WHERE answer_id = ?", (answer_id,)).fetchone()
+    receipt = json.loads(row["receipt"])
+    assert row["state"] == receipt["state"]
+    return receipt
+
+
+def refusing():
+    """A runner that no call may reach: startup and the serving tests run no program."""
+    return fake_runner({}, [])
+
+
+# Cards left `sending`, from their router rows (C8.2, §4.7, P-F3; the coordinator's ruling on Task 30).
+
+@pytest.mark.parametrize("status", ["pending", "publishing", None])
+def test_a_card_whose_row_is_still_open_or_cannot_be_read_is_uncertain_with_its_answer(tmp_path, status):
+    # The stopped gateway's launcher may outlive it and claim an open row yet; a row that cannot be read tells nothing
+    # of what was pressed. Either way the answer is never sent again, and John is asked to check.
+    ctx = make_ctx(tmp_path); card(ctx)
+    def read(qid):
+        if status is None:
+            raise RouterUnavailable("locked")
+        return RouterRow(**router_row(id=qid, status=status))
+    ctx.read_row = read
+    assert run(startup(ctx))["sends_settled"] == 1
+    item = get_item(ctx.db, CARD)
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("uncertain", "blocking", UNCERTAIN["text"])
+    assert item["answer"]["receipt"] == receipt_of(ctx) == UNCERTAIN
+
+def test_a_publishing_row_is_uncertain_only_when_its_launcher_may_outlive_the_gateway():
+    row = RouterRow(**router_row(status="publishing"))
+    at_startup, in_the_executor = (settle_from_row(row, T0, None, launcher_dead=dead) for dead in (False, True))
+    assert (at_startup, in_the_executor) == (("uncertain", "uncertain"), None)  # the executor waits it out (C8.2)
+
+def test_a_card_whose_row_recorded_its_own_answer_is_answered_from_the_tap(tmp_path):
+    ctx = make_ctx(tmp_path); card(ctx, at=T0 - 30)
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
+    run(startup(ctx))
+    item = get_item(ctx.db, CARD)
+    assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered", None, "Answered 1 · 30 s")
+    recorded = {"state": "recorded", "code": None, "text": "✓ Recorded", "at": ts(T0)}
+    assert item["answer"]["receipt"] == receipt_of(ctx) == recorded
+
+@pytest.mark.parametrize("reply,state,line", [
+    ("1435990000000000000", "sending", "Already answered on Discord: 2."),  # the item follows the row: rule 1's
+    ("app:5d4c3b2a1f0e:screen:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "answered",
+     "Already answered on another device: 2."),
+])
+def test_an_answer_whose_row_another_reply_holds_was_never_typed_and_is_refused_not_pending(tmp_path, reply, state,
+                                                                                           line):
+    # R1 claims a row with its answer's reply before it presses any key (C8.2), so this answer was never typed.
+    ctx = make_ctx(tmp_path); card(ctx)
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=reply, choice=2))
+    run(startup(ctx))
+    item = get_item(ctx.db, CARD)
+    refused = {"state": "refused", "code": "not_pending", "text": line, "at": ts(T0)}
+    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == (state, refused, refused)
+
+def test_an_answer_whose_row_went_on_with_no_reply_is_refused_changed_and_the_item_follows_the_row(tmp_path):
+    ctx = make_ctx(tmp_path); card(ctx)
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="resolved_elsewhere"))
+    report = run(startup(ctx))
+    assert (get_item(ctx.db, CARD)["state"], report["sends_settled"]) == ("sending", 0)  # rule 1 closes it, gone
+    assert (receipt_of(ctx)["state"], receipt_of(ctx)["code"]) == ("refused", "changed")
+
+@pytest.mark.parametrize("after,state", [(89, "sending"), (90, "uncertain")])
+def test_a_submitting_rows_90_s_count_from_the_items_entry_into_sending_never_from_the_rows_created(tmp_path, after,
+                                                                                                    state):
+    ctx = make_ctx(tmp_path); card(ctx)  # it went `sending` at T0, its row created an hour before
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="submitting", reply=OWN, created=T0 - 3600))
+    ctx.clock.advance(after)
+    run(startup(ctx))
+    assert (get_item(ctx.db, CARD)["state"], receipt_of(ctx)["state"]) == (state, state)
+
+
+# Steward answers, messages and held items (the coordinator's rulings on Tasks 33 to 35, carried to Task 38).
+
+@pytest.mark.parametrize("send,state,text", [(None, "refused", "Not sent"),
+                                             ("sending", "uncertain", "Uncertain: check the session")])
+def test_a_cut_off_steward_answer_is_settled_from_its_send_row_after_the_conductor_routes_settle(tmp_path, send, state,
+                                                                                                text):
+    # No send's id kept on its row: nothing was typed. A send cut off after its baseline may have landed: uncertain.
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    ctx.run = refusing()
+    in_flight(ctx)
+    if send is not None:
+        cut_off_send(ctx, send)
+    assert run(startup(ctx))["sends_settled"] == 1
+    item = get_item(ctx.db, STQ)
+    assert (item["state"], item["answer"]["receipt"]["text"], receipt_of(ctx)["text"]) == (state, text, text)
+    (record,) = [json.loads(r["body"]) for r in ctx.db.execute("SELECT body FROM audit WHERE op = 'steward-answer'")]
+    assert (record["state"], record["code"]) == (state, "cut_off")
+
+def johns_sending(ctx, message_id, route):
+    """John's message `message_id` in CHAT, `sending` as its applier leaves it, and its row of `answers`, which names
+    the route that carries it (C3.4)."""
+    message = blank_message(CHAT, message_id, "john", ts(T0))
+    message.update(via="app", device_id=DEVICE, text="Append speed most.", delivery=delivery("sending", SENDING_LINE))
+    put_message(ctx.db, message, T0, turn_key(app_event(DEVICE, message_id)), False)
+    sending = {"state": "sending", "code": None, "text": SENDING_LINE, "at": ts(T0)}
+    ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'message', ?, ?, NULL, 'sending', ?, ?, NULL, ?)",
+                   (DEVICE, message_id, CHAT, "0" * 64, json.dumps(sending), json.dumps({"route": route}), T0))
+
+def test_messages_left_sending_are_settled_from_their_routes_records(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
+    saved, unsaved, cut, unsent = ("4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d",
+                                   "6e4f1c3a-ad5f-4b8c-9e3a-4f5a6b7c8d9e", "7f5a2d4b-be6a-4c9d-8f4b-5a6b7c8d9e0f")
+    johns_sending(ctx, saved, "discussion"); johns_sending(ctx, unsaved, "discussion")
+    johns_sending(ctx, cut, "conductor"); johns_sending(ctx, unsent, "conductor")
+    ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, "
+                   "baseline, sent_at, state, reply_message_id, hold_id, device_id) VALUES (?, ?, ?, ?, NULL, "
+                   "'message', ?, '{}', NULL, 'sending', NULL, NULL, ?)",
+                   ("0c4f7d2e-8a1b-4e3c-9f5d-6b7a8c9d0e1f", "c3d4e5f6-1794010000", CHAT, cut, "Append speed most.",
+                    DEVICE))  # its baseline kept: the text may have landed
+    turns = {app_event(DEVICE, saved): Turn(app_event(DEVICE, saved), "9a8b7c6d5e4f3a2b1c0d9e8f", "Append speed most.",
+                                            "received", T0, None, None, None, None, None, None)}
+    ctx.find_turn = turns.get  # R2 saved one turn of the two; the other it never inserted
+    assert run(startup(ctx))["sends_settled"] == 4
+    states = {m["message_id"]: (m["delivery"]["state"], m["delivery"]["line"])
+              for m in get_messages(ctx.db, CHAT, None, 10)[0]}
+    assert states == {saved: ("saved", "Saved"), unsaved: ("refused", "Not sent"),
+                      cut: ("held_uncertain", "Held: input may have landed; check the session"),
+                      unsent: ("refused", "Not sent")}
+    assert [receipt_of(ctx, mid)["state"] for mid in (saved, unsaved, cut, unsent)] == [
+        "saved", "refused", "held_uncertain", "refused"]
+
+def test_a_discussion_message_whose_store_cannot_be_read_stays_sending(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx)
+    johns_sending(ctx, "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "discussion")  # make_ctx's discussion store is not there
+    assert run(startup(ctx))["sends_settled"] == 0
+    (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
+    assert message["delivery"]["state"] == "sending"  # R2 may have saved it: no Not sent is told
+
+def test_a_held_item_that_no_pending_hold_names_is_uncertain_and_one_a_hold_names_is_dropped(tmp_path):
+    # An applied hold whose applier the stop cut off before it moved its item out of `held` (the ruling carried to Task
+    # 38); a pending hold's item comes back as every restart's does.
+    ctx = make_ctx(tmp_path)
+    d1(ctx, "qna:000000000001", "000000000001", "held")
+    ctx.holds.place(DEVICE, "answer", "qna:000000000001", 3000, T0)
+    card(ctx)
+    item = get_item(ctx.db, CARD)
+    held_receipt = {"state": "held", "code": None, "text": "Answered 1 · Undo", "at": ts(T0)}
+    item.update(state="held", stream=None, answer={**item["answer"], "receipt": held_receipt})
+    put_item(ctx.db, item, T0, ctx.tag_key)
+    ctx.db.execute("UPDATE answers SET state = 'held', receipt = ?", (json.dumps(held_receipt),))
+    applied = ctx.holds.place(DEVICE, "answer", CARD, 0, T0, answer_id=ANSWER_ID)
+    ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (applied["hold_id"],))
+    assert run(startup(ctx))["holds_dropped"] == 1
+    assert get_item(ctx.db, "qna:000000000001")["reason"]["code"] == "not_sent_restart"
+    item = get_item(ctx.db, CARD)
+    assert (item["state"], item["stream"], item["answer"]["receipt"], receipt_of(ctx)) == (
+        "uncertain", "blocking", UNCERTAIN, UNCERTAIN)
+
+def test_importing_the_server_registers_every_held_ops_applier():
+    # In a fresh interpreter, as `agent-inbox serve` starts: the restart's drop then tells each op's on_drop, and no due
+    # hold is dropped as having no applier (the coordinators' rulings on Tasks 30c, 31 and 33).
+    code = ("import agent_inbox.server; from agent_inbox.appliers import HOLD_APPLIERS; "
+            "print(' '.join(sorted(HOLD_APPLIERS)))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=GATEWAY, env={**os.environ, "PYTHONPATH": str(GATEWAY)},
+                         check=True, capture_output=True, text=True).stdout.split()
+    assert out == sorted(["answer", "read", "read-batch", "unread", "more", "drop", "message", "done", "digest",
+                          "undo-decision"])
+
+def test_a_message_held_at_the_restart_is_not_sent_by_its_ops_on_drop(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx)
+    message = blank_message(CHAT, "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "john", ts(T0))
+    hold = ctx.holds.place(DEVICE, "message", CHAT, 3000, T0)
+    message.update(via="app", device_id=DEVICE, text="Append speed most.",
+                   delivery=delivery("in_hold", None, hold_id=hold["hold_id"], due_at=hold["due_at"]))
+    put_message(ctx.db, message, T0, turn_key(app_event(DEVICE, message["message_id"])), False)
+    ctx.db.execute("INSERT INTO answers VALUES (?, ?, 'message', ?, ?, ?, 'in_hold', ?, ?, NULL, ?)",
+                   (DEVICE, message["message_id"], CHAT, "0" * 64, hold["hold_id"],
+                    json.dumps({"state": "in_hold", "code": None, "text": None, "at": ts(T0)}),
+                    json.dumps({"route": "discussion"}), T0))
+    run(startup(ctx))
+    (stored,) = get_messages(ctx.db, CHAT, None, 10)[0]
+    assert (stored["delivery"]["state"], stored["delivery"]["line"]) == ("refused", "Not sent: gateway restarted")
+
+def test_a_drop_that_cannot_be_made_stops_the_start_before_anything_else(tmp_path):
+    ctx = make_ctx(tmp_path); card(ctx)
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="recorded", reply=OWN, choice=1))
+    def fails(now):
+        raise sqlite3.OperationalError("database is locked")
+    ctx.holds.drop_pending_at_start = fails
+    with pytest.raises(sqlite3.OperationalError):
+        run(startup(ctx))
+    assert get_item(ctx.db, CARD)["state"] == "sending"  # fail closed: nothing settled, no hold loop
+
+def test_a_broken_audit_chain_is_logged_with_its_seq_and_the_start_goes_on(tmp_path):
+    ctx = make_ctx(tmp_path); setup_logging(tmp_path / "gateway.log")
+    ctx.holds.place(DEVICE, "read", CARD, 3000, T0)  # hold-place, then the restart's hold-drop
+    ctx.db.execute("UPDATE audit SET body = replace(body, 'read', 'reed') WHERE seq = 1")
+    report = run(startup(ctx))
+    assert report["holds_dropped"] == 1
+    assert [line["seq"] for line in logged(tmp_path, "audit.broken")] == [1]
+
+def test_startup_drops_the_devices_and_rekeys_still_pending_after_ten_minutes(tmp_path):
+    ctx = make_ctx(tmp_path)
+    early = T0 - 601
+    s = b64url(point_of(1))
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, early).code, "name": "iPhone", "platform": "ios",
+            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
+            "roster_key": b64url(point_of(2)), "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
+    begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, early)
+    assert run(startup(ctx))["pending_expired"] == 1
+
+def test_startup_checks_the_copys_files_then_its_stores_once_what_was_in_flight_is_settled(tmp_path):
+    ctx = make_ctx(tmp_path); card(ctx); checked = []
+    ctx.read_row = lambda qid: RouterRow(**router_row(id=qid, status="pending"))
+    class Guard:
+        def check_files(self, now):
+            checked.append(("files", get_item(ctx.db, CARD)["state"], now))
+            return True
+        async def check_stores(self, now):
+            checked.append(("stores", get_item(ctx.db, CARD)["state"], now))
+            return []
+    ctx.copy = Guard()
+    run(startup(ctx))
+    assert checked == [("files", "uncertain", T0), ("stores", "uncertain", T0)]
+
+
+# The context (design §12.2), in development, which reads no keychain.
+
+def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_and_holds(tmp_path):
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = "{tmp_path / "c"}"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    ctx = server.build_context(cfg)
+    try:
+        assert ctx.engine.sources is ctx.sources and isinstance(ctx.sources, LiveSources)  # CC-22: the fleet's reader
+        assert (isinstance(ctx.copy, CopyGuard), isinstance(ctx.catalog, Catalog),
+                isinstance(ctx.health_checks, Health), ctx.health()["gateway"]["env"]) == (True, True, True, "dev")
+        assert ctx.tag_key == (tmp_path / "tag.key").read_bytes() and len(ctx.tag_key) == 32  # the development key
+        assert ctx.pin == leaf_pin(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), time.time()))
+        director = tmp_path / "fleet/director"  # the development fleet's stores, never the live conductor's
+        assert (ctx.read_row.func, ctx.read_row.args) == (read_row, (director / "discord-qna.sqlite3",))
+        assert (ctx.find_turn.func, ctx.find_turn.args) == (find_turn, (director / "direct-threads.sqlite3",))
+        held = ctx.holds.place(DEVICE, "read", CARD, 3000, T0)
+        for listener in ctx.engine.listeners:  # the holds hear the engine: an item it closes drops its holds
+            listener(CARD, None)
+        (state,) = ctx.db.execute("SELECT state FROM holds WHERE hold_id = ?", (held["hold_id"],)).fetchone()
+        assert state == "dropped"
+    finally:
+        ctx.db.close()
+    assert (tmp_path.stat().st_mode & 0o777, cfg.store_path.stat().st_mode & 0o777) == (0o700, 0o600)
+
+
+# Serving (§12.1, §12.2): one app on both listeners, the loops, and the stop.
+
+async def until(done, timeout=10.0):
+    async with asyncio.timeout(timeout):
+        while not done():
+            await asyncio.sleep(0.01)
+
+def serving_ctx(tmp_path, monkeypatch):
+    """A context as build_context makes one, over the fixture fleet, whose every program is refused: its engine,
+    holds, health and catalog, and both listeners on 127.0.0.1, each on a free port. The runner that the serving
+    starts is kept in `ctx.runners`."""
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    ctx.cfg = dataclasses.replace(ctx.cfg, wg="127.0.0.1", port=0)
+    ctx.run = refusing()
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.holds.attach(ctx.engine)
+    ctx.attach_health(Health(ctx))
+    ctx.runners = []
+    listen = server.start_listeners
+    async def listening(app, cfg, ssl_ctx):
+        ctx.runners.append(await listen(app, cfg, ssl_ctx))
+        return ctx.runners[-1]
+    monkeypatch.setattr(server, "start_listeners", listening)
+    setup_logging(tmp_path / "gateway.log")
+    return ctx
+
+def test_serving_recovers_first_then_one_app_answers_on_both_listeners_until_sigterm(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    device = enrol(ctx)
+    d1(ctx, "qna:000000000001", "000000000001", "held")
+    pending = ctx.holds.place(device, "answer", "qna:000000000001", 0, T0)  # due already: dropped, never applied
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners)
+        ports = [address[1] for address in ctx.runners[0].addresses]
+        trust = ssl.create_default_context(cafile=paths.ca)
+        async with aiohttp.ClientSession() as session:
+            for port in ports:
+                async with session.get(f"https://127.0.0.1:{port}/v1/sync", ssl=trust) as r:
+                    assert (r.status, (await r.json())["error"]["code"]) == (401, "signature_missing")
+            headers = sign_headers("GET", "/v1/stream", "after=0", b"", device + ".sig", 1, int(CTX_NOW), new_token())
+            url = URL(f"https://127.0.0.1:{ports[0]}/v1/stream?after=0", encoded=True)
+            async with session.get(url, headers=headers, ssl=trust) as stream:
+                assert stream.status == 200 and (await stream.content.readline()).startswith(b"id: ")
+                assert signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, None)  # the serving's own handler
+                os.kill(os.getpid(), signal.SIGTERM)
+                async with asyncio.timeout(server.STREAMS_END_S + 3):  # ended by the bus, not aiohttp's minute
+                    await stream.content.read()
+        async with asyncio.timeout(server.WIND_DOWN_S + 5):
+            await serving
+        with pytest.raises(OSError):  # the listeners are closed
+            await asyncio.open_connection("127.0.0.1", ports[0])
+    run(go())
+    row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (pending["hold_id"],)).fetchone()
+    assert (row["state"], json.loads(row["reason"])["code"]) == ("dropped", "restart")
+    assert [line["event"] for line in logged(tmp_path) if line["event"].startswith("server.")] == [
+        "server.recovered", "server.started", "server.stopped"]
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL  # put back
+
+def test_serving_reads_the_results_and_drops_pending_devices_each_minute_and_prunes_each_hour(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "RESULTS_S", 0.05)
+    monkeypatch.setattr(server, "MAINTENANCE_S", 0.05)
+    s = b64url(point_of(1))
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, T0).code, "name": "iPhone", "platform": "ios",
+            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
+            "roster_key": b64url(point_of(2)), "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
+    begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, T0)  # pending, and not yet 10 minutes old at the start
+    ctx.db.execute("INSERT INTO seen_nonces VALUES ('k', 'n', ?)", (T0 + 1,))
+    results = ctx.cfg.refresh_dir / "results"
+    results.mkdir(parents=True)
+    (results / "run-1.json").write_text("{}")  # out of C9.3's shape: moved to done/ all the same
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    def pending():
+        return ctx.db.execute("SELECT COUNT(*) FROM devices WHERE state = 'pending'").fetchone()[0]
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners)
+        assert pending() == 1
+        ctx.clock.advance(700)  # the device's 10 minutes and the nonce's are past
+        await until(lambda: pending() == 0 and (results / "done/run-1.json").exists()
+                    and ctx.db.execute("SELECT COUNT(*) FROM seen_nonces").fetchone()[0] == 0)
+        os.kill(os.getpid(), signal.SIGTERM)
+        await serving
+    run(go())
+
+def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_path, monkeypatch):
+    # `serve` whole, as `agent-inbox --env dev serve` runs it, its agent-deck and conductor this test's own, so that no
+    # call reaches the live fleet. Each listener takes a free port: the two addresses are one here, which a fixed port
+    # cannot serve twice, and 127.0.0.2 is not this host's.
+    conductor, agent_deck = tmp_path / "conductor", tmp_path / "no-agent-deck"
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.1"\nconductor_dir = "{conductor}"\n'
+                                           f'agent_deck = "{agent_deck}"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    runners = []
+    listen = server.start_listeners
+    async def listening(app, cfg, ssl_ctx):
+        runners.append(await listen(app, dataclasses.replace(cfg, port=0), ssl_ctx))
+        return runners[-1]
+    monkeypatch.setattr(server, "start_listeners", listening)
+    async def probe():
+        try:
+            await until(lambda: runners)
+            trust = ssl.create_default_context(cafile=cfg.tls_dir / "ca.pem")
+            async with aiohttp.ClientSession() as session:
+                for _, port in runners[0].addresses:
+                    async with session.get(f"https://127.0.0.1:{port}/v1/sync", ssl=trust) as r:
+                        assert (r.status, (await r.json())["error"]["code"]) == (401, "signature_missing")
+        finally:
+            if signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, None):  # still serving: stop it
+                os.kill(os.getpid(), signal.SIGTERM)
+    async def main():
+        probing = asyncio.create_task(probe())
+        await server.serve(cfg)  # the main task, as under the command: what it leaves at work it cancels
+        probing.result()
+    run(main())
+    assert [line["event"] for line in logged(tmp_path) if line["event"].startswith("server.")] == [
+        "server.recovered", "server.started", "server.stopped"]
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name in ("tls", "tag.key", "inbox.sqlite3")) == [
+        "inbox.sqlite3", "tag.key", "tls"]
+    assert not conductor.exists()  # nothing of the gateway's own reached a conductor directory
+
+def test_a_loop_that_fails_ends_the_serving_so_that_launchd_starts_it_again(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    class Broken:
+        async def run(self, stop):
+            raise ValueError("a fault")
+    ctx.engine = Broken()
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    with pytest.raises(RuntimeError):
+        run(server.serve_context(ctx, server_context(paths)))
+    failed = [(line["loop"], line["error"]) for line in logged(tmp_path, "server.loop_failed")]
+    assert failed == [("engine", "valueerror")]
+    assert ctx.runners[0].addresses == []  # the listeners were closed before the fault was raised
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+def test_a_stream_that_the_bus_cannot_end_is_cancelled_at_shutdown_within_its_bound(tmp_path):
+    ctx = make_ctx(tmp_path)
+    async def stuck(request):
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(b": open\n\n")
+        await asyncio.Event().wait()  # hears no bus, as a write waiting on a reader that stopped reading
+    app = web.Application()
+    app.router.add_get("/stream", stuck)
+    server.end_streams_at_shutdown(app, ctx)
+    async def go():
+        runner = web.AppRunner(app)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        port = runner.addresses[0][1]
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"http://127.0.0.1:{port}/stream") as r:
+                assert await r.content.readline() == b": open\n"
+                begun = time.monotonic()
+                await runner.cleanup()
+                return time.monotonic() - begun
+    took = run(go())
+    assert server.STREAMS_END_S <= took < server.STREAMS_END_S + 2
+
+
+# The command (C3.0's `agent-inbox serve`), and the LaunchAgent as Task 38 gives it.
+
+def test_the_command_serves_the_environment_it_is_given_and_reports_a_fault_by_its_class(tmp_path, monkeypatch,
+                                                                                          capsys):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    served = []
+    async def serve(cfg):
+        served.append(cfg)
+    monkeypatch.setattr(cli, "serve", serve)
+    assert cli.main(["--env", "dev", "--state-dir", str(tmp_path), "serve"]) == 0
+    assert [(cfg.env, cfg.port, cfg.state_dir) for cfg in served] == [("dev", 7444, tmp_path)]
+    async def fails(cfg):
+        setup_logging(cfg.log_path)
+        raise OSError(49, "Can't assign requested address")
+    monkeypatch.setattr(cli, "serve", fails)
+    assert cli.main(["--state-dir", str(tmp_path), "serve"]) == 1
+    assert capsys.readouterr().err == "agent-inbox serve: OSError: Can't assign requested address\n"
+    assert [line["error"] for line in logged(tmp_path, "server.failed")] == ["oserror"]
+
+def test_the_plist_has_task_38s_values_and_nothing_else():
+    assert plistlib.loads(PLIST.read_bytes()) == {
+        "Label": "org.newartisans.agent-inbox",
+        "ProgramArguments": ["/bin/sh", "-c", "/bin/wait4path /nix/store && exec "
+                             "/Users/johnw/src/sys/agent-inbox/gateway/bin/agent-inbox serve"],
+        "EnvironmentVariables": {"HOME": "/Users/johnw",
+                                 "PATH": "/etc/profiles/per-user/johnw/bin:/usr/local/bin:/opt/homebrew/bin:"
+                                         "/usr/bin:/bin:/usr/sbin:/sbin",
+                                 "PYTHONNOUSERSITE": "1", "PYTHONUNBUFFERED": "1"},
+        "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Interactive", "ThrottleInterval": 10,
+        "WorkingDirectory": "/Users/johnw",
+        "StandardOutPath": "/Users/johnw/.local/share/agent-inbox/launchd.log",
+        "StandardErrorPath": "/Users/johnw/.local/share/agent-inbox/launchd.log",
+    }

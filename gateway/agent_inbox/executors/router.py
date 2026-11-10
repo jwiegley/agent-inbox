@@ -121,14 +121,16 @@ def settle_from_row(row: RouterRow, now: float, called_at: float | None, *,
     claimed: with `launcher_dead`, the launcher that ran R1 for the answer exited, or was killed and reaped at its
     timeout, as the executor's own call is, so no key was or will be pressed and the answer was refused; else, as at the
     settle at startup (Task 38), whose dead gateway's launcher may outlive it, the answer is uncertain until the row
-    changes (the coordinator's ruling on Task 30). A row whose `app:` reply has settled maps through OUTCOMES; one that
+    changes (the coordinator's ruling on Task 30), and so it is while the row is still `publishing`, which that
+    launcher may yet find `pending` and claim (the carried ruling of the director stream); the executor, whose launcher
+    is dead, waits out `publishing` itself (C8.2). A row whose `app:` reply has settled maps through OUTCOMES; one that
     is still `submitting` under an `app:` reply is uncertain once R1's 90 s have passed since `called_at`, at once when
     the call's start is not known (`called_at` None), and is never sent again (§4.7, P-F3); and one that an `app:` reply
     claimed and that then went `resolved_elsewhere` leaves the answer uncertain, the item following the row (the
     coordinator's ruling on Task 30). Whether the reply is the caller's own answer is the caller's to tell. The
     executor's settle, withdrawal's rule 1 for the app's answers and the settle at startup all read a row through here,
     so that the mapping has one copy."""
-    if row.status == "pending":
+    if row.status == "pending" or (row.status == "publishing" and not launcher_dead):
         return ("refused", "refused") if launcher_dead else ("uncertain", "uncertain")
     named = winner_of(row.reply)
     if named is None or named["by"] not in _APP:

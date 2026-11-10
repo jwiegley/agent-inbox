@@ -1,5 +1,6 @@
 """The command-line tool: the global options, and the registry that each task's commands join."""
 import argparse
+import asyncio
 import json
 import sqlite3
 import stat
@@ -21,9 +22,11 @@ from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
+from agent_inbox.logrule import log_event
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import approve, router_status
+from agent_inbox.server import serve
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
@@ -420,6 +423,22 @@ def _count(text: str) -> int:
     if value < 0:
         raise argparse.ArgumentTypeError(f"must be 0 or more, not {value}")
     return value
+
+
+@command("serve", "run the gateway: settle what a stop left in flight, then serve the app until SIGTERM")
+def serve_command(args: argparse.Namespace, cfg: Config) -> int:
+    """Run the gateway (`server.serve`), as its LaunchAgent does: what a stop left in flight settled from its owners'
+    records, then the app on hera's two addresses from gateway.toml and the loops, until SIGTERM, or SIGINT at a
+    terminal; with `--env dev`, the development gateway, in its own state directory. Return 0 once it has stopped.
+    A gateway that cannot start, or that stops on a fault, is logged as `server.failed` by the fault's class alone,
+    says what the fault was on stderr, and returns 1; under launchd, KeepAlive starts it again."""
+    try:
+        asyncio.run(serve(cfg))
+    except Exception as err:
+        log_event("server.failed", error=type(err).__name__.lower())
+        print(f"agent-inbox serve: {type(err).__name__}: {_why(err)}", file=sys.stderr)
+        return 1
+    return 0
 
 
 @command("risk-report", "measure what share of the router's cards the risk rules mark protected, read-only",

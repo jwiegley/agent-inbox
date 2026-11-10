@@ -75,7 +75,7 @@ Then check it, with John at the keyboard:
 
 Touch ID or the Watch is asked. The exit is 0 after an approval and 1 after Cancel, or at once when nothing can be asked, with the system's reason on stderr.
 
-**What hera offers.** hera is a Mac Studio, which has no Touch ID reader of its own. On 2026-11-08 the check above, run from a background session, exited 1 at once, saying `Biometric accessory is not paired.`, so no Touch ID keyboard is paired, and `canEvaluatePolicy` for a companion device alone answered `No companion device was discovered.`, so no Watch was found. Until a check at the keyboard, with the Watch on and near, shows the helper asking for it, hera offers neither, and its `gateway.toml` should say `factor = "yubikey"`.
+**What hera offers.** hera is a Mac Studio, which has no Touch ID reader of its own. On 2026-11-08 the check above, run from a background session, exited 1 at once, saying `Biometric accessory is not paired.`, so no Touch ID keyboard is paired, and `canEvaluatePolicy` for a companion device alone answered `No companion device was discovered.`, so no Watch was found from there. John's decision of 2026-11-08 is that hera's factor is `localauth`, so its `gateway.toml` says `factor = "localauth"`, and the first check at the keyboard, the one above with the Watch on and near, is his at install (below, "Setting up hera"). Until that check shows the helper asking for the factor, no pairing on hera can be confirmed; `factor = "yubikey"` is the other choice.
 
 ### A YubiKey (`yubikey`)
 
@@ -86,3 +86,63 @@ ykman otp chalresp --touch --generate 2
 ```
 
 The gateway keeps no secret, so it cannot check the answer: it trusts the exit status and the output of whichever `ykman` the PATH finds. The touch is the factor, and the slot waits for a finger only because of `--touch`.
+
+## Setting up hera
+
+What John does once, at hera itself, in this order (the design's §16.0 and §18). Each step is his alone: no plan and no session takes one for him, and the agent is loaded with `launchctl` by him alone.
+
+1. **`gateway.toml`**, in the state directory, with hera's two addresses, the one on the home network and its WireGuard one, the only two that the listeners bind, and the factor of John's decision 18:
+
+   ```sh
+   mkdir -p -m 700 ~/.local/share/agent-inbox
+   cat > ~/.local/share/agent-inbox/gateway.toml <<'TOML'
+   lan = "192.168.1.20"   # hera on the home network
+   wg = "10.6.0.1"        # hera on WireGuard
+   factor = "localauth"
+   TOML
+   ```
+
+   The addresses here are placeholders: the file takes hera's own. The leaf certificate carries them, so a change of address means the gateway issues it again at its next start, keeping its key and so its pin.
+
+2. **The tag key**, in the login keychain, with `/usr/bin/security` on its access list, so that the gateway reads it under launchd with no prompt (§18):
+
+   ```sh
+   security add-generic-password -s agent-inbox-tag-key -a johnw -T /usr/bin/security -w "$(head -c 32 /dev/urandom | base64)"
+   ```
+
+   The gateway reads it once at each start. It names every item's tag (C7.1), so it is made once and kept.
+
+3. **Hera's factor**: the helper built and installed, then its first check at the keyboard, which must exit 0 after an approval and 1 after Cancel (above, "Touch ID or the Apple Watch").
+
+4. **The first router commit**, approved at the terminal, which shows the commit and its six files and asks before it approves: `gateway/bin/agent-inbox approve-router`. Until then every write path stays paused (§16.0).
+
+5. **The check under launchd, then the agent loaded for good**, at hera's screen. From the repository's root:
+
+   ```sh
+   cp gateway/launchd/org.newartisans.agent-inbox.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.newartisans.agent-inbox.plist
+   ```
+
+   The agent starts at once, and at every login after (`RunAtLoad`), and again whenever it stops (`KeepAlive`, at most every 10 s). At its first start, check that nothing asks anything on hera's screen: not the keychain for the tag key, not the firewall for the listeners, and not Local Network for the subprocesses' ssh to the hosts on the LAN (§18). One that asks is answered there, the keychain's with Always Allow (§16.0), and the agent started again with `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`, until a start asks nothing. `~/.local/share/agent-inbox/gateway.log` then shows `server.started`, and `launchd.log` beside it, the agent's stdout and stderr, stays empty.
+
+**Rolling back** is stopping the gateway (§12.11):
+
+```sh
+launchctl bootout gui/$(id -u)/org.newartisans.agent-inbox
+```
+
+Discord goes on as before. R1 and R2 change Discord's own paths too, so they roll back by their own reverts, with John's word before the reload.
+
+## Serving
+
+`agent-inbox serve` runs the gateway, which is what the LaunchAgent runs. `bin/agent-inbox --env dev serve` runs the development gateway instead, from its own state directory, on port 7444.
+
+At each start, before any hold is applied and before anything is served, it settles what the last stop left in flight, each thing from its owner's record and never by a new call (the design's §4.7, UX-16):
+
+- every hold still pending is dropped, `Not sent: gateway restarted`, and its item comes back to the stream;
+- a card that was being sent is settled from its router row: recorded, awaiting confirmation or unconfirmed as the row says, and `uncertain` while the row is still open or cannot be read, since the stopped gateway's launcher may still have pressed a key, or press one yet; a `submitting` row is `uncertain` 90 s after the card was sent;
+- a steward answer from DECISIONS.md and then its send's row, and a chat message from its discussion turn or its send's row;
+- an item left `held` with no hold pending is `uncertain`.
+
+It then drops the devices and rekeys still pending 10 minutes after their request, compacts the event log, prunes the store, verifies the audit chain, and checks the router copy. A break in the chain is logged as `audit.broken` with its seq, and the gateway serves all the same; `agent-inbox audit verify` says where it is.
+
+While it serves, the engine ticks every 5 s; agent-deck is read every 10 s for hera's sessions, every 60 s for each remote's and every 30 s for the conductors; each hold is applied at its due time; the refresh results are read, and the pending devices dropped, every minute; and the log is compacted and the store pruned every hour. SIGTERM, which `launchctl bootout` sends, stops it, and so does Ctrl-C at a terminal: it stops listening first and ends the open event streams, then gives its loops 10 s, and what is still at work then is cut off, to be settled at the next start. A gateway that cannot start, or stops on a fault, writes `server.failed` to its log and one line to stderr, and launchd starts it again.

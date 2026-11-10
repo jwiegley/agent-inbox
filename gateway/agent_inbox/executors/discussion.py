@@ -22,8 +22,9 @@ has exited, or been killed and reaped, by then (C8.4). A row is `saved`, none is
 then says neither, and its cause is logged: the message stays `sending`, as its applier left it, and its hold applied,
 since R2 may have saved the turn, so that no `Not sent` is told of a turn that may have been sent (the coordinator's
 ruling on Task 33, in 35c, which takes back the drop of the ruling on Task 14); a row that R2 did insert takes the
-message over at the engine's next read of the store, and the gateway's startup settles a message left `sending`. Every
-call is recorded in the audit as `discussion-call`, with the discussion, the status and the reason, never text.
+message over at the engine's next read of the store, and the gateway's startup settles a message left `sending` from its
+turn's row in the same way (`settle_cut_off`). Every call is recorded in the audit as `discussion-call`, with the
+discussion, the status and the reason, never text.
 
 The delivery written goes on the message only while the message is still as its applier left it, by its `seq`: one
 that the engine settled meanwhile from the turn's own row keeps what the engine gave it, and its hold, which took
@@ -157,6 +158,18 @@ async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Out
         log_event("discussion.refused", chat=chat["id"], message=message["message_id"], reason=reason)
         return _Outcome("refused", NOT_SENT_LINE, reason or "not_sent")
     return await _by_row(ctx, chat["id"], message["message_id"], payload["event_id"])
+
+
+async def settle_cut_off(ctx: Context, chat_id: str, message: dict) -> dict | None:
+    """John's `message` in the chat `chat_id`, left `sending` when the gateway stopped, its submit's outcome never
+    heard, settled at the gateway's startup from its turn's row as a submit that told nothing is (`_by_row`), never by a
+    new call (§4.7, UX-16): the message's new delivery, `saved` when the discussion store holds the turn and `refused`,
+    `Not sent`, when it holds none, which a row that R2 inserts after all takes over at the engine's next read of the
+    store, as its source key is the turn's. None, nothing written, while the store cannot be read: the message stays
+    `sending`."""
+    event = app_event(message["device_id"], message["message_id"])
+    outcome = await _by_row(ctx, chat_id, message["message_id"], event)
+    return None if outcome is None else _write(ctx, chat_id, message, outcome, ctx.clock.now())
 
 
 def _refused(refusal: GatewayError) -> _Outcome:
