@@ -1008,3 +1008,77 @@ def test_approve_router_warns_of_an_altered_diff_before_it_asks(tmp_path, store,
     commit_file(cfg.conductor_dir, "notify_discord.py", "# notify_discord.py at D\n", "D")
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"]) == 1
     assert "Warning" in capsys.readouterr().out  # the diff from the copy to HEAD still holds it
+
+
+# M3, M16 and M46 of the whole-branch review (the coordinator's ruling): the phone's router approval runs its git and
+# the copy's files in a thread, one approval at a time, the store read before and written after on the loop, as the
+# build's does; and the review takes no HEAD, which would run its git for nothing. M35: the approval meets the kill
+# switch and the breaker first, and a refusal by them is recorded under its own op.
+
+import asyncio, threading
+
+
+def test_a_phone_approval_runs_its_git_off_the_event_loop_and_one_at_a_time(tmp_path, store, monkeypatch):
+    ctx, a, b = app_ctx(tmp_path, store)
+    d = enrol(ctx)
+    approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
+    run(ctx.copy.check_stores(NOW))
+    begun, release, real, inside = threading.Event(), threading.Event(), gitrepo.run_git, []
+    def slow(where, *args):
+        inside.append(args[0])
+        begun.set()
+        release.wait(5)  # past this, a git on the event loop would answer at last, and the test fail
+        return real(where, *args)
+    monkeypatch.setattr(gitrepo, "run_git", slow)
+    def approval(c):
+        return asyncio.ensure_future(signed(c, "POST", "/v1/router/approve", keyid=d + ".sig", scalar=1, created=NOW,
+                                            body=json.dumps({"commit": b}).encode()))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            first = approval(c)
+            assert await asyncio.to_thread(begun.wait, 5)  # its git is under way
+            second = approval(c)
+            r = await signed(c, "POST", "/v1/presence", keyid=d + ".sig", scalar=1, created=NOW,
+                             body=b'{"foreground": true, "touched_at": null}')
+            assert (r.status, first.done(), second.done()) == (204, False, False)  # answered while git ran
+            assert len(inside) == 1  # the second waits for the first, from its checks to its record
+            monkeypatch.setattr(gitrepo, "run_git", real)
+            release.set()
+            return [(r.status, await r.json()) for r in (await first, await second)]
+    (status, body), (again, refused) = run(go())
+    assert (status, body["commit"], again, refused["error"]["code"]) == (200, b, 409, "already_approved")
+    assert current(ctx.db, ctx.cfg).commit == b
+
+
+def test_the_router_review_takes_no_head(tmp_path, store, monkeypatch):
+    ctx, a, b = app_ctx(tmp_path, store)
+    d = enrol(ctx)
+    ran = []
+    monkeypatch.setattr(gitrepo, "run_git", lambda *args: ran.append(args))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "HEAD", "/v1/router", keyid=d + ".sig", scalar=1, created=NOW)
+            return r.status
+    assert run(go()) == 404 and ran == []
+
+
+@pytest.mark.parametrize("switch", ["kill switch", "breaker"])
+def test_a_router_approval_meets_the_switches_first_and_a_roster_call_does_not(tmp_path, store, switch):
+    ctx, a, b = app_ctx(tmp_path, store)
+    d = enrol(ctx)
+    approve(ctx.db, ctx.cfg, a, "terminal", NOW, listed_only=False)
+    meta_set(ctx.db, "breaker", json.dumps({"tripped": True, "since": ts(NOW), "cause": "roster"}))
+    if switch == "kill switch":
+        ctx.cfg.kill_switch_path.touch()
+    code = "writes_disabled" if switch == "kill switch" else "breaker_tripped"
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", "/v1/router/approve", keyid=d + ".sig", scalar=1, created=NOW,
+                             body=json.dumps({"commit": b}).encode())
+            refused = (r.status, (await r.json())["error"]["code"])
+            r = await signed(c, "POST", "/v1/breaker/reset", keyid=d + ".roster", scalar=2, created=NOW, body=b"{}")
+            return refused, r.status
+    assert run(go()) == ((503, code), 200)  # the breaker's reset, a roster call, stays exempt (§13.8, §13.10)
+    assert current(ctx.db, ctx.cfg).commit == a
+    (body,) = [body for body in records(ctx.db, "router-approve") if body["verdict"] == "refused"]
+    assert (body["code"], body["commit"], body["by"], body["keyid"]) == (code, b, f"device:{d}", f"{d}.sig")

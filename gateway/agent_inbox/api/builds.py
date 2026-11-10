@@ -4,7 +4,8 @@ unlocked phone with its `sig` key, the HEAD that the review shows, while its dif
 no other (`builds.approve_build_async`); and `POST /v1/refresh`, a device's request for a refresh while it is home
 (`builds.request_refresh`). The review's and the approval's git runs in a thread, each command within its 10 s, so that
 the event loop, and every stream with it, goes on meanwhile, and one approval is made at a time (the coordinator's
-ruling on Task 37, in 40c).
+ruling on Task 37, in 40c). The approval and the request meet the kill switch and the breaker before anything else is
+asked of them (§12.7 check 3; M35 of the whole-branch review, ruled by the coordinator).
 
 Each call that writes is recorded with the request's signature (§12.9, which records every request; the coordinator's
 rulings on Task 12 and on Task 37, in 40c): an approval under `build-approve` and a request under `refresh`, each with
@@ -37,8 +38,9 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 
     async def approve_commit(request: web.Request) -> web.Response:
         """C3.5: `{"commit"}` approved for install, in the signing device's name. A body without a commit of C0.5's
-        form is `malformed`; then `unknown_commit` and `already_approved`, as `builds.approve_build` refuses them, from
-        the phone before the terminal's first approval included."""
+        form is `malformed`; then, once no other approval is under way, the switches, `writes_disabled` and
+        `breaker_tripped`; then `unknown_commit`, `review_stale`, `review_altered` and `already_approved`, as
+        `builds.approve_build` refuses them, from the phone before the terminal's first approval included."""
         by = f"device:{request[DEVICE]['device_id']}"
         with _refusal_recorded(ctx, request, "build-approve", commit=None, by=by):
             commit = json_body(request).get("commit")
@@ -46,6 +48,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
                 raise GatewayError("malformed")
         async with approving:
             with _refusal_recorded(ctx, request, "build-approve", commit=commit, by=by):
+                ctx.switches.check_writes(ctx.clock.now())
                 try:
                     approved = await approve_build_async(ctx.db, ctx.cfg, commit, by, ctx.clock.now(),
                                                          listed_only=True, request_sig=request_sig(request))
@@ -56,14 +59,15 @@ def routes(ctx: Context) -> list[web.RouteDef]:
 
     async def refresh(request: web.Request) -> web.Response:
         """C3.5: a refresh of the signing device's build, 202 `{"request_id", "requested_at"}`. A body that is not an
-        object, or whose `profile_expires_at` is neither a timestamp nor null, is `malformed`; then `not_home`,
-        `refresh_too_soon` and `refresh_running`, as `builds.request_refresh` refuses them. Each is recorded as
-        `refresh`, with the device."""
+        object, or whose `profile_expires_at` is neither a timestamp nor null, is `malformed`; then the switches,
+        `writes_disabled` and `breaker_tripped`; then `not_home`, `refresh_too_soon` and `refresh_running`, as
+        `builds.request_refresh` refuses them. Each is recorded as `refresh`, with the device."""
         device = request[DEVICE]
         with _refusal_recorded(ctx, request, "refresh", device_id=device["device_id"]):
             expires = json_body(request).get("profile_expires_at")
             if expires is not None and not is_timestamp(expires):
                 raise GatewayError("malformed")
+            ctx.switches.check_writes(ctx.clock.now())
             accepted = request_refresh(ctx.db, ctx.cfg, device, listener_of(request), ctx.clock.now(),
                                        request_sig=request_sig(request))
         return json_response(accepted, 202)

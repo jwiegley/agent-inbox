@@ -97,7 +97,7 @@ from agent_inbox.clock import local_hhmm, ts
 from agent_inbox.config import replace_file
 from agent_inbox.health import Health
 from agent_inbox.pairing import revoke_device, roster
-from agent_inbox.store import get_item, head_seq, meta_get, txn
+from agent_inbox.store import get_item, head_seq, meta_get, meta_set, txn
 from tests.helpers import client_for, enrol, run, signed
 
 NOW = int(T0)
@@ -1091,3 +1091,35 @@ def test_approve_build_warns_of_an_altered_diff_before_it_asks(tmp_path, monkeyp
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"Warning: the diff of app holds masked or invisible content, which the phone cannot approve: read it whole "
         f"with git -C {repo} diff --no-ext-diff --no-textconv {first} {second} -- app")
+
+
+# M35 of the whole-branch review (the coordinator's ruling): the build's approval and a refresh request meet the kill
+# switch and the breaker first, each refusal recorded under its own op, `build-approve` or `refresh`.
+
+@pytest.mark.parametrize("switch", ["kill switch", "breaker"])
+def test_a_build_approval_and_a_refresh_meet_the_switches_first(tmp_path, switch):
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    d = enrol(ctx)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two")
+    meta_set(ctx.db, "breaker", json.dumps({"tripped": True, "since": ts(T0), "cause": "roster"}))
+    if switch == "kill switch":
+        ctx.cfg.kill_switch_path.touch()
+    code = "writes_disabled" if switch == "kill switch" else "breaker_tripped"
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = []
+            for path, body in (("/v1/builds/approve", {"commit": second}),
+                               ("/v1/refresh", {"profile_expires_at": None})):
+                r = await signed(c, "POST", path, keyid=d + ".sig", scalar=1, created=NOW,
+                                 body=json.dumps(body).encode())
+                got.append((r.status, (await r.json())["error"]["code"]))
+            return got
+    assert run(go()) == [(503, code), (503, code)]
+    assert [b["commit"] for b in approvals(ctx.db, "build-approve")] == [first]
+    assert not (ctx.cfg.refresh_dir / "request.json").exists() or json.loads(
+        (ctx.cfg.refresh_dir / "request.json").read_text())["trigger"] == "approval"  # the terminal's own request
+    assert [(b["verdict"], b.get("code"), b["commit"]) for b in records(ctx, "build-approve")] == [
+        ("accepted", None, first), ("refused", code, second)]
+    assert [(b["verdict"], b["code"], b["device_id"]) for b in records(ctx, "refresh")] == [("refused", code, d)]

@@ -198,18 +198,46 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
     `review_altered`; the approved commit while its files still match their hashes, `already_approved` (a copy that
     drifted is taken again); then `vendor`'s `unknown_commit`. The first checks are a build's too
     (`gitrepo.check_approval`)."""
+    info, intact = _checked_copy(cfg, current(db, cfg), commit, by, listed_only=listed_only)
+    return _record_approval(db, cfg, commit, by, now, info, intact, request_sig)
+
+
+async def approve_async(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *, listed_only: bool,
+                        request_sig: dict | None = None) -> dict:
+    """`approve` for the phone's call, `POST /v1/router/approve`: its checks, which run git, and `vendor`, which runs
+    git and writes the copy's files, in a thread (`asyncio.to_thread`), each git command within
+    `gitrepo.GIT_TIMEOUT_S`, so that the event loop, and every stream with it, goes on meanwhile (M3, M16 and M46 of
+    the whole-branch review, ruled as the build's approval is, `builds.approve_build_async`); the store, whose
+    connection is the loop's, read before them and written after them on the loop. Its caller makes one approval at
+    a time, so that none lands between another's checks and its record (`api.router`)."""
     approved = current(db, cfg)
+    info, intact = await asyncio.to_thread(_checked_copy, cfg, approved, commit, by, listed_only=listed_only)
+    return _record_approval(db, cfg, commit, by, now, info, intact, request_sig)
+
+
+def _checked_copy(cfg: Config, approved: CopyInfo | None, commit: str, by: str, *,
+                  listed_only: bool) -> tuple[CopyInfo, bool]:
+    """`approve`'s refusals of `commit`, in its order, against `approved`, the approved copy or None; then the copy
+    taken (`vendor`) and whether its files match their hashes (`verify`). It reads no store, so that the phone's
+    approval runs it in a thread (`approve_async`)."""
     check_approval(cfg.conductor_dir, PATHSPECS, commit, by, None if approved is None else approved.commit,
                    listed_only=listed_only)
     if approved is not None and approved.commit == commit and verify(approved):
         raise GatewayError("already_approved")
     info = vendor(cfg.conductor_dir, commit, cfg.router_copy_dir)
+    return info, verify(info)
+
+
+def _record_approval(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, info: CopyInfo,
+                     intact: bool, request_sig: dict | None) -> dict:
+    """The approval of `commit`, its checks passed and its copy taken (`_checked_copy`), written in one transaction
+    as `approve` says: its record, `meta.router_copy` and the settled paths. C3.5's body."""
     with txn(db):
         seq, _ = append_audit(db, audit_body("router-approve", now, request_sig=request_sig, commit=commit, by=by,
                                              sha256=info.sha256, verdict="accepted"), now)
         meta_set(db, COPY_KEY, _json({"commit": commit, "sha256": info.sha256, "approved_at": ts(now),
                                       "approved_by": by, "audit_seq": seq}))
-        _settle(db, Switches(db, cfg), info, verify(info), now)
+        _settle(db, Switches(db, cfg), info, intact, now)
     return {"commit": commit, "approved_at": ts(now), "audit_seq": seq}
 
 
