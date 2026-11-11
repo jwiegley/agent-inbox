@@ -54,6 +54,9 @@ struct ChatView: View {
     @State private var unfolded: Set<String> = []
     /// Counts the screen's openings, after each of which it scrolls to where reading resumes.
     @State private var openings = 0
+    /// Counts the app's returns to the front while the screen is shown, each of which loads the chat again, in a task tied to
+    /// the screen's life (M34).
+    @State private var returns = 0
     /// Whether the app is in front, as the scene last said.
     @State private var inFront = true
     /// The pinned Positron questions' whole copies, in memory only (C1.6), and the version of each pinned question the screen
@@ -137,6 +140,16 @@ struct ChatView: View {
         }
         .sensoryFeedback(.impact(weight: .light), trigger: answers)
         .task { await open() }
+        // Back in front: the model loads again, or a chat that could not be opened is tried again. SwiftUI cancels the task
+        // with the screen, so that a screen gone meanwhile takes no model (M34).
+        .task(id: returns) {
+            guard returns > 0 else { return }
+            if let model {
+                await model.load()
+            } else {
+                await open()
+            }
+        }
         .task(id: WholeLoad(positron, inFront: inFront, live: isLive)) { await loadWhole(positron, drawn: pinned) }
         // The pinned questions follow the stream's updates, each of which follows every change to the items.
         .onChange(of: PinnedSource(chat: chat?.id, generation: app.stream.generation), initial: true) { refreshPinned() }
@@ -410,8 +423,8 @@ struct ChatView: View {
     }
 
     /// The app left the front: a Positron chat's text goes from its model, the pinned Positron questions' from memory, and a
-    /// reply sheet on a Positron question closes (C1.6, §13.13). Back in front, the model loads again, and the questions are
-    /// fetched again (`WholeLoad`).
+    /// reply sheet on a Positron question closes (C1.6, §13.13). Back in front, the model loads again (`returns`), and the
+    /// questions are fetched again (`WholeLoad`).
     private func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
@@ -422,11 +435,7 @@ struct ChatView: View {
         case .active:
             guard !inFront else { return }
             inFront = true
-            if let model {
-                Task { await model.load() }
-            } else {
-                Task { await open() }
-            }
+            returns += 1
         default:
             break
         }
@@ -541,10 +550,8 @@ struct ChatView: View {
         }
         var pager = ItemPager(first: chatId)
         pager.skip()
-        let walk = pager.walk(
-            order: app.stream.orderedIDs, items: (try? app.store.unreadItems()) ?? [], sending: app.flow?.sending ?? [],
-            queued: app.flow?.queued ?? [], unreachable: app.counts?.unreachable ?? [:])
-        path = pager.next(in: walk).map { [.item($0)] } ?? []
+        // The stream's rows, as the pager walks them, never a read of the store whose failure left the walk empty (M18).
+        path = pager.next(in: app.walk(of: pager)).map { [.item($0)] } ?? []
     }
 
     // MARK: The keys (§11)

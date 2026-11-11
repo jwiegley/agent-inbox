@@ -181,9 +181,7 @@ struct ItemPagerView: View {
     /// items of the stream's rows (`StreamModel.rows`), never read from the store at each drawing (ruling on Task 33's walk,
     /// Task 35b), and the gateway's count of items on each unreachable host.
     private func walk() -> ItemPager.Walk {
-        pager.walk(
-            order: app.stream.orderedIDs, items: app.stream.rows, sending: app.flow?.sending ?? [],
-            queued: app.flow?.queued ?? [], unreachable: app.counts?.unreachable ?? [:])
+        app.walk(of: pager)
     }
 
     /// The store's snapshot of `id`, from the walk when the item is in the stream.
@@ -592,6 +590,17 @@ struct ItemPagerView: View {
     /// A steward question's q-id, as its Drop names it.
     private static func qId(of item: Item) -> String {
         item.native.qId ?? Ids.shortId(item.id)
+    }
+}
+
+extension InboxApp {
+    /// The stream as `pager`'s pass walks it now (§5.7): the stream's true order without what the flow is sending or holds
+    /// queued, the items of the stream's rows (`StreamModel.rows`), never read from the store (ruling on Task 33's walk, Task
+    /// 35b), and the gateway's count of items on each unreachable host. The pager's walk and a chat's Next read it alike (M18).
+    func walk(of pager: ItemPager) -> ItemPager.Walk {
+        pager.walk(
+            order: stream.orderedIDs, items: stream.rows, sending: flow?.sending ?? [], queued: flow?.queued ?? [],
+            unreachable: counts?.unreachable ?? [:])
     }
 }
 
