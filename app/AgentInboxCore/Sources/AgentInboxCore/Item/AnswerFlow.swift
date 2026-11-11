@@ -561,27 +561,28 @@ public final class AnswerFlow {
     /// The feed is the holds each change of the engine brought, not the stored ones (`InboxApp.refresh`): a stored hold fed
     /// again could hand a hold that is long over to an Undo that waits.
     ///
-    /// A held answer hold on the item of an answer whose Undo waits for a sync is taken for that answer's, and its DELETE
-    /// goes at once (ruling on Task 23's lost Undo, Task 25b). Only the device that placed a hold can drop it (C3.1), so
-    /// were it another device's, hera would answer 404 and the write would end, rightly, since hera takes one answer to an
-    /// item. A held answer hold on the item of an answer still waiting for the reply to its call is kept for that answer, on
-    /// the same terms, so that an Undo that then waits for a sync takes it at once (`awaitSync`): a sync brings each state of
-    /// a hold once, and after `held` the next is its end, so a cancelled end of the hold kept lets go of it, since a write
-    /// with no hold id has sent no DELETE. A hold the flow has learned is its own, from a 202 or by taking one, is never taken
-    /// again for a later answer, however late a lagging stream brings it (ruling on Task 25b's N-1, Task 30b). Other holds the
-    /// flow did not place are not its own and are passed over.
+    /// A held answer hold on the item of an answer whose Undo waits for a sync, placed by this device, is taken for that
+    /// answer's, and its DELETE goes at once (ruling on Task 23's lost Undo, Task 25b); another device's is never taken, as a
+    /// lost answer that may not wait sends no DELETE whose 404 would set it right (the re-review of slice C). A held answer
+    /// hold on the item of an answer still waiting for the reply to its call is kept for that answer, on the same terms, so
+    /// that an Undo that then waits for a sync takes it at once (`awaitSync`): a sync brings each state of a hold once, and
+    /// after `held` the next is its end, so a cancelled end of the hold kept lets go of it, since a write with no hold id has
+    /// sent no DELETE. A hold the flow has learned is its own, from a 202 or by taking one, is never taken again for a later
+    /// answer, however late a lagging stream brings it (ruling on Task 25b's N-1, Task 30b). Other holds the flow did not place
+    /// are not its own and are passed over.
     ///
-    /// Every other held write takes the same path (ruling on F23): a held hold of the write's op on its target, the ids of
-    /// a batch, or for a Digest or `D-n undo`, whose hold names the steward's chat, on any target, and placed by this device
-    /// (`deviceId`), is the write's own, kept while its call is out and taken, its DELETE going at once, once its Undo waits
-    /// for a sync. A sync served at least 60 s after the request of such a write whose Undo waits, `serverTime` as
-    /// `itemsChanged` takes it, that has brought no such hold drops it, since no answer on an item says its fate.
+    /// Every other held write takes the same path (ruling on F23): a held hold of the write's op on its target, the ids of a
+    /// batch, or for a Digest or `D-n undo`, whose hold names the steward's chat, on any target while no other write of its op
+    /// waits for its 202 (the re-review of slice C), and placed by this device (`deviceId`), is the write's own, kept while its
+    /// call is out and taken, its DELETE going at once, once its Undo waits for a sync. A sync served at least 60 s after the
+    /// request of such a write whose Undo waits, `serverTime` as `itemsChanged` takes it, that has brought no such hold drops
+    /// it, since no answer on an item says its fate.
     public func holdsChanged(_ holds: [Hold], serverTime: WireTime? = nil) {
         for hold in holds {
             if let write = writes.first(where: { $0.holdId == hold.holdId }) {
                 ended(write, hold)
             } else if hold.state == .held, !ownHolds.contains(hold.holdId) {
-                if let waiting = writes.first(where: { $0.holdUnknown && $0.places(hold, deviceId: deviceId) }) {
+                if let waiting = writes.first(where: { $0.holdUnknown && mayTake(hold, for: $0) }) {
                     takeHold(waiting, holdId: hold.holdId, dueAt: hold.dueAt)
                 } else {
                     for write in awaitingReply(placing: hold) {
@@ -608,7 +609,17 @@ public final class AnswerFlow {
 
     /// The writes still waiting for the reply to their call that `hold` could be the hold of.
     private func awaitingReply(placing hold: Hold) -> [TrackedWrite] {
-        writes.filter { $0.mayBeHeldUnseen && $0.places(hold, deviceId: deviceId) }
+        writes.filter { $0.mayBeHeldUnseen && mayTake(hold, for: $0) }
+    }
+
+    /// Whether `write` may take `hold`, a held hold the flow has not learned is its own (`TrackedWrite.places`). A Digest or a
+    /// `D-n undo`, whose hold names the steward's chat, which the device cannot know, takes one only while no other write of
+    /// its op waits for its 202, so that a hold that may be that write's is never taken, nor dropped by an Undo John did not
+    /// ask of it (the re-review of slice C).
+    private func mayTake(_ hold: Hold, for write: TrackedWrite) -> Bool {
+        guard write.places(hold, deviceId: deviceId) else { return false }
+        guard write.answerId == nil, write.opTargets == nil else { return true }
+        return !writes.contains { $0 !== write && $0.op == write.op && $0.awaitsAcceptance }
     }
 
     /// Drops each write other than an answer whose Undo waits for a sync, once a sync served at `serverTime`, at least 60 s
@@ -1429,12 +1440,13 @@ private final class TrackedWrite {
     }
 
     /// Whether `hold`, a held hold the flow has not learned is its own, can be this write's: of its op, and on its item for
-    /// an answer; for any other write also placed by `deviceId`, this device, on its targets, the same ids for a batch, or
-    /// on any for a write that names none (ruling on F23). A device whose id the flow was not given takes no hold of another
-    /// write's for its own.
+    /// an answer, placed by `deviceId`, this device, wherever the flow knows its id (the re-review of slice C), so that a lost
+    /// answer that sends no DELETE never takes another device's answer as its own; for any other write also placed by this
+    /// device, on its targets, the same ids for a batch, or on any for a write that names none (ruling on F23). A device whose
+    /// id the flow was not given takes no hold of another write's for its own.
     func places(_ hold: Hold, deviceId: String?) -> Bool {
         guard hold.op == op else { return false }
-        if answerId != nil { return marks.contains(hold.target) }
+        if answerId != nil { return marks.contains(hold.target) && (deviceId.map { hold.deviceId == $0 } ?? true) }
         guard let deviceId, hold.deviceId == deviceId else { return false }
         guard let opTargets else { return true }
         if op == .readBatch { return Set(hold.targets ?? [hold.target]) == Set(opTargets) }

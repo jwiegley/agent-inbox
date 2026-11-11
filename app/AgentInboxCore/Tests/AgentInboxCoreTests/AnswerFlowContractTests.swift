@@ -229,6 +229,57 @@ import AgentInboxFixtures
         #expect(deletes(w) == ["/v1/holds/\(holdId)"])
     }
 
+    /// The re-review of slice C: a lost answer that may not wait takes only a hold this device placed. Another device's held
+    /// answer hold on its item is not its own, nor is that hold's end; the other device's answer, recorded, shows the item
+    /// without this one, so a sync 60 s on drops it, and its item leaves `sending`, with no DELETE.
+    @Test func aLostUncertainAnswerTakesNoOtherDevicesHold() async throws {
+        let risky = "qna:4a5b6c7d8e9f", theirs = "0a1b2c3d4e5f", holdId = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, _, _) = try make(t)
+        #expect(await f.answer(item(risky), key: "1", condition: nil, path: .screen) == .uncertain(line: "Uncertain: check the session"))
+        var other = hold(holdId, .answer, risky, .held)
+        other.deviceId = theirs
+        f.holdsChanged([other])
+        other.state = .applied
+        f.holdsChanged([other])
+        var answered = settled(risky, answerId: "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a", .recorded, "\u{2713} Recorded")
+        answered.answer?.deviceId = theirs
+        f.itemsChanged([answered], serverTime: syncedAfter(59))
+        #expect(f.sending == [risky], "a sync 59 s on keeps it")
+        f.itemsChanged([answered], serverTime: syncedAfter(60))
+        #expect(f.sending.isEmpty && deletes(t).isEmpty)
+    }
+
+    /// The re-review of slice C: a Digest names no target the device can know, so while another Digest waits for its 202, a
+    /// held Digest hold may be that one's, and an undone Digest whose call was lost does not take it, nor DELETE it. Once no
+    /// other waits, its own hold is taken, and its DELETE goes.
+    @Test func anUndoneLostDigestTakesNoHoldWhileAnotherDigestAwaitsItsReply() async throws {
+        let mine = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", sibling = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        let t = ScriptedTransport()
+        let first = t.gate("POST", "/v1/stewards/nix-steward/digest"), second = t.gate("POST", "/v1/stewards/mail-steward/digest")
+        t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        t.on("POST", "/v1/stewards/mail-steward/digest", status: 202,
+             json: accepted(sibling, op: "digest", target: "chat:mail-steward-1794000000"))
+        t.on("DELETE", "/v1/holds/\(sibling)", status: 200, json: cancelledHold(sibling, op: "digest", target: "chat:mail-steward-1794000000"))
+        t.on("DELETE", "/v1/holds/\(mine)", status: 200, json: cancelledHold(mine, op: "digest", target: "chat:nix-steward-1794000000"))
+        let (f, _, _) = try make(t)
+        let undone = Task { await f.write(.digest(steward: "nix-steward")) }
+        try await first.arrived()
+        await f.undo()
+        let other = Task { await f.write(.digest(steward: "mail-steward")) }
+        try await second.arrived()
+        first.open()
+        _ = await undone.value
+        f.holdsChanged([hold(sibling, .digest, "chat:mail-steward-1794000000", .held)])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(deletes(t).isEmpty, "the sibling's hold is not the undone Digest's")
+        second.open()
+        _ = await other.value
+        f.holdsChanged([hold(mine, .digest, "chat:nix-steward-1794000000", .held)])
+        try await until { deletes(t).count == 1 }
+        #expect(deletes(t) == ["/v1/holds/\(mine)"])
+    }
+
     /// Ruling on F8: a live answer whose call is lost keeps its write under the Queued strip, its `answer_id`, its request's
     /// start and the hold hera reported meanwhile, its item `queued` and no longer `sending`. Its Undo takes it out of the
     /// outbox and waits for a sync, its item `sending` again, so that a hold hera placed for the lost request is undone once
