@@ -5,8 +5,8 @@ import SwiftUI
 /// it, `Answered 1 · ares-pipeline · Undo` while the write is held, then its outcome or why it was refused, shown as it stands;
 /// with `Undo` while the strip offers it, which undoes through `InboxApp.undo()`, so that the time log sees a correction
 /// (§5.6). While the button shows, the line's own ` · Undo` is left off, since the button is that Undo (`Strip.line`; ruling
-/// on Task 33's strip, Task 35b). A success taps and a warning buzzes as they come (§15); green stays beside a confirmed
-/// receipt alone. Its caller gives it its margins from the screen's edges.
+/// on Task 33's strip, Task 35b). A success taps and a warning buzzes as they come (§15), and VoiceOver hears each new line,
+/// its ` · Undo` with it, at a low priority, after what it is saying (M54); green stays beside a confirmed receipt alone. Its caller gives it its margins from the screen's edges.
 ///
 /// On the iPad a screen of the content column draws none while the detail column's screen draws its own beside it
 /// (`stripShownBeside`), so that the line and its Undo show once, and the Undo is the one the pager takes back to the item.
@@ -25,6 +25,14 @@ struct StripView: View {
             }
         }
         .animation(Theme.fade, value: app.flow?.strip)
+        // Each new line is announced to VoiceOver, politely, after what it is saying, as the haptic marks it: the advance
+        // moves VoiceOver's context to the next item, and the strip's line, its Undo and its outcome would go unheard (M54).
+        .onChange(of: app.flow?.strip?.text) { _, text in
+            guard !shownBeside, let text else { return }
+            var announcement = AttributedString(text)
+            announcement.accessibilitySpeechAnnouncementPriority = .low
+            AccessibilityNotification.Announcement(announcement).post()
+        }
         .sensoryFeedback(trigger: app.flow?.strip) { old, new in
             guard !shownBeside, let new, old?.text != new.text || old?.tone != new.tone else { return nil }
             switch new.tone {
