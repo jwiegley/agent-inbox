@@ -37,6 +37,11 @@ GATE_LINE = "Answer in the pane or on Discord: the steward has not read the app'
 
 # The steward's recommendation in its detail: the word in any case, then a capital letter, which only an option's is.
 _RECOMMENDATION = re.compile(r"(?i:recommend\w*):?\s+([A-D])\b")
+# What negates a recommendation in its own clause, before the word, in any case: `not`, `n't` with either apostrophe,
+# `never`, `cannot`, `no`, `nor` and `neither` (the whole-branch review's F18), the clause running from the last end of
+# a sentence or a line before the word.
+_NEGATION = re.compile(r"(?i)\b(?:not|never|cannot|no|nor|neither)\b|n['\u2019]t\b")
+_CLAUSE_END = re.compile(r"[.;!?\n]")
 _WAITING = ("blocked", "waiting-john")  # the Items states in which a row that names a question waits on it (§4.5)
 # The risk a row's `protected` cell gives as written (§4.6); any other cell is unparsed, and fails closed.
 _PROTECTION = {"yes": ("protected", "steward-protected"), "no": ("routine", None)}
@@ -72,13 +77,20 @@ def steward_detail(last_response: str | None, q_id: str) -> str | None:
 
 
 def recommendation(detail: str | None) -> str | None:
-    """The letter a detail recommends, as written: the first capital A to D after `recommend`, `recommended` or
-    `recommendation` in any case, an optional colon and white space. A small letter is none, so that "I recommend a
-    pin" recommends nothing (a false mark would arm the full swipe, §5.6). None for no detail, or none named."""
+    """The letter a detail recommends, as written: a capital A to D after `recommend`, `recommended` or
+    `recommendation` in any case, an optional colon and white space, which no negation in its own clause before the
+    word takes back (`_NEGATION`: "I don't recommend A", "Not recommended: A"), and the only letter so recommended. A
+    small letter is none, so that "I recommend a pin" recommends nothing, and so are two letters, since a false mark
+    would arm the full swipe (§5.6): no star is the reading that fails closed (the whole-branch review's F18). None for
+    no detail, or none named."""
     if detail is None:
         return None
-    found = _RECOMMENDATION.search(detail)
-    return None if found is None else found[1]
+    letters = set()
+    for found in _RECOMMENDATION.finditer(detail):
+        ends = [end.end() for end in _CLAUSE_END.finditer(detail, 0, found.start())]
+        if not _NEGATION.search(detail, ends[-1] if ends else 0, found.start()):
+            letters.add(found[1])
+    return letters.pop() if len(letters) == 1 else None
 
 
 def _blocks(steward: StewardFiles, q_id: str) -> int:

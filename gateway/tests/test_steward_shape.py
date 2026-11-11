@@ -229,12 +229,24 @@ def test_the_recommendation_is_the_details_and_marks_only_its_letter(tmp_path):
     assert not any(o["recommended"] for o in build(f, detail="Recommendation: D")["options"])  # no option D
     summary_only = build(f, row=dataclasses.replace(nix4(f), summary="recommend A"))  # no detail: no recommendation
     assert not any(o["recommended"] for o in summary_only["options"])
+    # The whole-branch review's F18: a steward that warns against an option makes it no one-gesture answer.
+    warned = build(f, detail="I don't recommend A; B is safer.")
+    assert not any(o["recommended"] for o in warned["options"])
 
 
 @pytest.mark.parametrize("text,letter", [
     ("I recommend B.", "B"), ("Recommended: C", "C"), ("RECOMMENDATION:  D", "D"), ("recommendation:\nA", "A"),
-    ("I recommend A; others recommend B", "A"), ("recommend E", None), ("recommend Apple", None),
-    ("recommend a", None), ("recommendation:A", None), ("no recommendation here", None), ("", None), (None, None)])
+    # amended for the whole-branch review's F18: two letters recommended is no star (Task 20's precedent: a star only
+    # where exactly one option is marked)
+    ("I recommend A; others recommend B", None), ("recommend E", None), ("recommend Apple", None),
+    ("recommend a", None), ("recommendation:A", None), ("no recommendation here", None), ("", None), (None, None),
+    # F18: a recommendation that its own clause negates names no option, in any of the negations' forms
+    ("I don't recommend A; B is safer.", None), ("Not recommended: A (it rewrites the lock). B holds.", None),
+    ("We cannot recommend A without a review.", None), ("I would not recommend B here. My recommendation: A.", "A"),
+    ("No recommendation: A and B are equal.", None), ("I don\u2019t recommend A", None),
+    ("I do not recommend C.", None), ("I never recommend D", None), ("Neither recommended: A nor B", None),
+    ("Nor would I recommend B", None), ("I can't recommend A. Recommended: B", "B"),
+    ("A is fast; I recommend B.", "B"), ("Not A. I recommend B.", "B")])
 def test_recommendation(text, letter):
     assert recommendation(text) == letter
 
