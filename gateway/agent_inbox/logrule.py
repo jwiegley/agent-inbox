@@ -77,9 +77,11 @@ def setup_logging(path: Path) -> None:
     """Make `path` the one place the gateway's lines go, through one rotating handler (§12.9): `log_event`'s, from the
     gateway's logger at INFO, and every other logger's at WARNING and above, aiohttp's and asyncio's among them,
     through the root logger, whose level is WARNING, so that none of them reaches stderr, which under launchd is
-    launchd.log, by logging's last resort (the coordinator's ruling on Task 38, in 40c); `_Lines` writes each. Calling
-    it again moves the log there, from both loggers, and closes the handler it made before; a path that cannot be
-    opened is that OSError, and the log stays where it was."""
+    launchd.log, by logging's last resort (the coordinator's ruling on Task 38, in 40c); and each warning that Python
+    shows, by the `py.warnings` logger (`logging.captureWarnings`; the coordinator's ruling on Task 40c), which the
+    warning's own text, its source's name and line among it, reaches by its length and SHA-256 alone. `_Lines` writes
+    each. Calling it again moves the log there, from both loggers, and closes the handler it made before; a path that
+    cannot be opened is that OSError, and the log stays where it was."""
     handler = logging.handlers.RotatingFileHandler(path, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8")
     handler.setFormatter(_Lines())
     handler.addFilter(lambda record: _gateways(record) or record.levelno >= logging.WARNING)
@@ -93,4 +95,5 @@ def setup_logging(path: Path) -> None:
     logger.propagate = False
     root.addHandler(handler)
     root.setLevel(logging.WARNING)
+    logging.captureWarnings(True)
     logging.getLogger("aiohttp.access").disabled = True

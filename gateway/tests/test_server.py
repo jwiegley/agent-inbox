@@ -936,6 +936,32 @@ def test_a_warning_on_aiohttps_server_logger_reaches_the_gateways_handler_and_no
     assert "Push" not in raw and "10.6.0.2" not in raw and "Traceback" not in raw
 
 
+WARNING_LINES = """\
+import sys, warnings
+from pathlib import Path
+from agent_inbox.logrule import log_event, setup_logging
+setup_logging(Path(sys.argv[1]))
+warnings.simplefilter("always")  # the interpreter runs under -W error, as the suite does: this one is shown
+warnings.warn("Push the fix to ares-pipeline?", RuntimeWarning)
+log_event("check.done")
+"""
+
+
+def test_a_python_warning_reaches_the_gateways_handler_as_a_line_of_its_own_and_not_stderr(tmp_path):
+    # The coordinator's ruling on Task 40c (in the final wave): logging.captureWarnings, so that a warning that Python
+    # shows goes through the one handler, by the py.warnings logger, its text by its length and SHA-256, rather than to
+    # stderr, which under launchd is launchd.log.
+    out = subprocess.run([sys.executable, "-B", "-W", "error", "-c", WARNING_LINES, str(tmp_path / "gateway.log")],
+                         cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(GATEWAY)}, capture_output=True, text=True,
+                         timeout=60)
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+    raw = (tmp_path / "gateway.log").read_text()
+    lines = [json.loads(line) for line in raw.splitlines()]
+    assert [(line["event"], line.get("logger"), sorted(line.get("message", {}))) for line in lines] == [
+        ("log.warning", "py.warnings", ["len", "sha256"]), ("check.done", None, [])]
+    assert "Push" not in raw and "RuntimeWarning" not in raw
+
+
 def test_setup_logging_gives_the_root_logger_its_one_handler_at_warning_and_moves_it_on_both(tmp_path):
     root, gateway = logging.getLogger(), logging.getLogger("agent_inbox")
     setup_logging(tmp_path / "a.log"); setup_logging(tmp_path / "gateway.log")
