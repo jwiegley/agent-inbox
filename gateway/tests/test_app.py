@@ -31,7 +31,8 @@ from tests.helpers import sign_headers
 PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 NOW = 1794090005
 
-def make_ctx(tmp_path, store):
+def app_ctx(tmp_path, store):
+    # Named apart from tests.helpers.make_ctx, which it is not (the whole-branch review's M64).
     # The coordinator's ruling on Task 10c: the store is the `store` fixture's, at cfg.store_path, closed when the
     # test ends, rather than one opened here and left to the garbage collector under -W error.
     (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
@@ -41,7 +42,7 @@ def make_ctx(tmp_path, store):
                    switches=Switches(db, cfg), addresses=AddressLimiter())
 
 def test_auth_order_and_key_types(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -70,7 +71,7 @@ def test_auth_order_and_key_types(tmp_path, store):
     run(go())
 
 def test_pairing_and_device_calls_over_http(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     first = enrol(ctx)
     s4, r5 = b64url(point_of(4)), b64url(point_of(5))
     body = json.dumps({"code": issue_pair_code(ctx.db, ctx.cfg, PIN, NOW).code, "name": "iPad",
@@ -136,7 +137,7 @@ async def status_line(c, data):
         await writer.wait_closed()
 
 def test_the_request_line_and_headers_take_at_most_8_kib_before_any_signature(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     def request(pad):
         return f"POST /v1/breaker/reset HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\nX-Pad: {'a' * pad}\r\n\r\n".encode()
     at_cap = 8192 - len(request(0))
@@ -151,7 +152,7 @@ def test_the_request_line_and_headers_take_at_most_8_kib_before_any_signature(tm
     run(go())
 
 def test_bodies_take_at_most_64_kib_and_a_pairing_4_kib_however_they_are_sent(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -173,7 +174,7 @@ def test_bodies_take_at_most_64_kib_and_a_pairing_4_kib_however_they_are_sent(tm
     run(go())
 
 def test_requests_per_address_are_limited_before_any_signature(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     ctx.addresses = AddressLimiter(20, 2)  # a request every 3 s, bursts of 2
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -191,7 +192,7 @@ def test_requests_per_address_are_limited_before_any_signature(tmp_path, store):
     run(go())
 
 def test_home_assistants_calls_are_not_found_on_this_slices_listeners_even_when_signed(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -202,7 +203,7 @@ def test_home_assistants_calls_are_not_found_on_this_slices_listeners_even_when_
     run(go())
 
 def test_a_call_no_route_takes_is_a_sig_call_then_not_found(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -216,7 +217,7 @@ def test_a_call_no_route_takes_is_a_sig_call_then_not_found(tmp_path, store):
     run(go())
 
 def test_each_call_takes_its_one_key_type(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     s4 = b64url(point_of(4))
     async def go():
@@ -235,7 +236,7 @@ def test_each_call_takes_its_one_key_type(tmp_path, store):
     run(go())
 
 def test_a_digest_that_differs_and_a_signature_over_another_target_are_refused(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -259,7 +260,7 @@ def test_a_digest_that_differs_and_a_signature_over_another_target_are_refused(t
     run(go())
 
 def test_only_a_verified_request_takes_a_place_in_the_nonce_cache(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -273,7 +274,7 @@ def test_only_a_verified_request_takes_a_place_in_the_nonce_cache(tmp_path, stor
     run(go())
 
 def test_failed_roster_signatures_trip_the_breaker_and_a_roster_key_clears_it(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -293,7 +294,7 @@ def test_failed_roster_signatures_trip_the_breaker_and_a_roster_key_clears_it(tm
 def test_a_roster_signature_over_a_target_outside_ascii_counts_toward_the_breaker(tmp_path, store):
     # aiohttp's C parser refuses such a target with its own 400 before any middleware runs, so the request here is a
     # stand-in carrying only what the check reads, as the pure-Python parser would pass it on.
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     key = lookup_key(ctx.db, d + ".roster")
     sig = parse_sig_headers(sign_headers("POST", "/v1/breaker/reset", "", b"{}", d + ".roster", 2, NOW, new_token()))
@@ -307,7 +308,7 @@ def test_a_roster_signature_over_a_target_outside_ascii_counts_toward_the_breake
     assert ctx.switches.breaker()["cause"] == "roster"
 
 def test_a_pending_device_signs_only_the_sync_poll_and_hears_what_it_awaits(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     enrol(ctx)
     second = second_device(ctx)
     async def go():
@@ -337,7 +338,7 @@ def test_a_pending_device_signs_only_the_sync_poll_and_hears_what_it_awaits(tmp_
     run(go())
 
 def test_a_waiting_rekey_holds_back_the_roster_key_but_not_the_sig_key(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -359,7 +360,7 @@ def test_a_waiting_rekey_holds_back_the_roster_key_but_not_the_sig_key(tmp_path,
     run(go())
 
 def test_a_revocation_needs_its_confirmation_and_then_holds_on_every_call(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     first = enrol(ctx)
     second = second_device(ctx)
     confirm_pairing(ctx.db, second, NOW)
@@ -381,7 +382,7 @@ def test_a_revocation_needs_its_confirmation_and_then_holds_on_every_call(tmp_pa
     run(go())
 
 def test_approval_takes_only_a_device_that_awaits_it(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     first = enrol(ctx)
     second = second_device(ctx)
     async def go():
@@ -413,7 +414,7 @@ async def post_signed(c, path, body, keyid, scalar):
                "content_digest": headers["Content-Digest"]}
 
 def test_the_record_of_each_roster_call_keeps_its_signature_whole_and_names_its_verdict(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     first = enrol(ctx)  # records 1 and 2
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -445,7 +446,7 @@ def test_the_record_of_each_roster_call_keeps_its_signature_whole_and_names_its_
     run(go())
 
 def test_a_handlers_refusal_is_recorded_when_an_enrolled_device_signed_the_call_and_only_then(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     first = enrol(ctx)
     roster_key, unissued = (first + ".roster", 2), "AAAAAAAAAAAAAAAAAAAAAA"
     refusals = [  # the path, the body, the key, and the status and the fields of the record the refusal leaves
@@ -481,7 +482,7 @@ def test_a_refused_pairing_that_no_enrolled_device_signed_is_logged_once_and_nev
     # The coordinator's ruling on Task 15c: a pair: key vouches for no one, so its refusal writes no audit record (each
     # would live a year in a chain every device syncs); it is logged once, as pair.refused with its code alone.
     caplog.set_level(logging.INFO, logger="agent_inbox")
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     first = enrol(ctx)
     unissued, key = "AAAAAAAAAAAAAAAAAAAAAA", b64url(point_of(7))
     async def go():
@@ -502,7 +503,7 @@ def test_a_refused_pairing_that_no_enrolled_device_signed_is_logged_once_and_nev
     run(go())
 
 def test_a_body_is_a_json_object_of_integers_in_utf_8(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -520,7 +521,7 @@ def test_a_body_is_a_json_object_of_integers_in_utf_8(tmp_path, store):
     run(go())
 
 def test_a_handler_finds_the_signer_its_headers_and_the_listener(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def echo(request):
         return json_response({"keyid": request[KEYID], "device": request[DEVICE], "headers": request[SIG_HEADERS],
@@ -548,7 +549,7 @@ def test_a_handler_finds_the_signer_its_headers_and_the_listener(tmp_path, store
     run(go())
 
 def test_refusals_name_a_winning_device_and_keep_a_positron_items_words_out_of_args(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     winner = {"by": "app", "device_id": d, "via": None, "choice": "1", "at": "2026-11-07T22:19:58.000Z"}
     async def answered(request):
@@ -566,7 +567,7 @@ def test_refusals_name_a_winning_device_and_keep_a_positron_items_words_out_of_a
     run(go())
 
 def test_any_other_fault_is_internal_and_logs_only_its_class(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     setup_logging(tmp_path / "gateway.log")
     async def fails(request):
@@ -589,7 +590,7 @@ def test_any_other_fault_is_internal_and_logs_only_its_class(tmp_path, store):
     assert all(set(line) == {"at", "event", "error"} for line in lines) and "Push" not in raw
 
 def test_the_listeners_serve_tls_1_3_on_both_addresses_with_no_access_log(tmp_path, store, caplog, monkeypatch):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     paths = ensure_tls(tmp_path / "tls", ("127.0.0.1", "10.6.0.1"), float(NOW))
     # amended for the coordinator's ruling on Task 39 (in 40d): the one address this host has, named for both, is bound
     # once, on a free port
@@ -624,7 +625,7 @@ def test_the_listeners_serve_tls_1_3_on_both_addresses_with_no_access_log(tmp_pa
 def test_an_address_named_for_both_listeners_is_bound_once_and_served_on_its_port(tmp_path, store):
     # The coordinator's ruling on Task 39 (in 40d): the development gateway's lan and wg are both 127.0.0.1, where the
     # Simulator reaches it on 7444, and a second bind of that one address and port would fail.
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     paths = ensure_tls(tmp_path / "tls", ("127.0.0.1", "127.0.0.1"), float(NOW))
     with socket.socket() as probe:  # a port free a moment ago, fixed for both listeners as gateway.toml's port is
         probe.bind(("127.0.0.1", 0))
@@ -642,7 +643,7 @@ def test_an_address_named_for_both_listeners_is_bound_once_and_served_on_its_por
     assert run(go()) == ([("127.0.0.1", port)], (401, "signature_missing"))
 
 def test_a_listener_that_cannot_start_leaves_none_running(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     paths = ensure_tls(tmp_path / "tls", ("127.0.0.1", "10.6.0.1"), float(NOW))
     with socket.socket() as probe:  # a port free a moment ago, so that the LAN listener can be looked for after
         probe.bind(("127.0.0.1", 0))
@@ -681,7 +682,7 @@ async def closed_after(reader):
 
 def test_a_body_that_trickles_past_the_bound_is_closed_with_no_answer(tmp_path, store, monkeypatch):
     monkeypatch.setattr(api_app, "PRE_AUTH_READ_S", 0.5)
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     app = build_app(ctx)
     async def go():
         async with client_for(app) as c:
@@ -698,7 +699,7 @@ def test_a_body_that_trickles_past_the_bound_is_closed_with_no_answer(tmp_path, 
 
 def test_a_head_that_trickles_past_the_bound_is_closed(tmp_path, store, monkeypatch):
     monkeypatch.setattr(api_app, "PRE_AUTH_READ_S", 0.5)
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     async def go():
         async with client_for(build_app(ctx)) as c:
             reader, writer = await asyncio.open_connection(c.server.host, c.server.port)
@@ -712,7 +713,7 @@ def test_a_head_that_trickles_past_the_bound_is_closed(tmp_path, store, monkeypa
 
 
 def test_an_address_with_requests_in_flight_before_authentication_is_refused_one_more(tmp_path, store):
-    ctx = make_ctx(tmp_path, store)
+    ctx = app_ctx(tmp_path, store)
     app = build_app(ctx)
     async def go():
         async with client_for(app) as c:

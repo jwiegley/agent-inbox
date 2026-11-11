@@ -140,10 +140,7 @@ def records(ctx, *ops):
     return [json.loads(row["body"]) for row in ctx.db.execute(
         "SELECT body FROM audit WHERE op IN (SELECT value FROM json_each(?)) ORDER BY seq", (json.dumps(ops),))]
 
-async def until(done, timeout=5.0):
-    async with asyncio.timeout(timeout):
-        while not done():
-            await asyncio.sleep(0.01)
+from tests.helpers import until  # the whole-branch review's M64
 
 # Placing a hold.
 

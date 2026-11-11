@@ -172,11 +172,7 @@ def approve_stub_copy(cfg, stubs):
     return dataclasses.replace(cfg, conductor_python=Path(sys.executable))
 
 
-def until(done, timeout=10.0):
-    deadline = time.monotonic() + timeout
-    while not done():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.05)
+from tests.helpers import until_sync  # the whole-branch review's M64
 
 
 # The configuration.
@@ -537,12 +533,12 @@ def test_the_menu_pane_moves_on_the_arrows_and_records_on_enter_and_the_composer
         for key in ("Down", "Down", "Up", "Enter"):
             subprocess.run(["tmux", "send-keys", "-t", target, key], env=env, check=True, timeout=10)
             time.sleep(0.2)
-        until(lambda: "RECORDED 2" in fleet.capture(cfg, "dev-menu"))
+        until_sync(lambda: "RECORDED 2" in fleet.capture(cfg, "dev-menu"))
         out = subprocess.run([cfg.agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-", "--",
                               STEWARD_ID], input="dev-1 A", capture_output=True, text=True,
                              env={**env, "TMUX": DECOY_TMUX}, timeout=30)
         assert out.returncode == 0 and json.loads(out.stdout)["delivery"] == "submitted"
-        until(lambda: "> dev-1 A" in fleet.capture(cfg, "conductor-dev-steward"))
+        until_sync(lambda: "> dev-1 A" in fleet.capture(cfg, "conductor-dev-steward"))
         pane = json.loads(subprocess.run([cfg.agent_deck, "session", "output", "--pane", "--json", MENU_ID],
                                          capture_output=True, text=True, env=env, timeout=30).stdout)
         assert pane["role"] == "pane" and "RECORDED 2" in pane["content"]

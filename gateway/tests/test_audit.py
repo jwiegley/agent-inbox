@@ -11,23 +11,8 @@ from agent_inbox.store import AUDIT_ID_COLUMNS, audit_kept, meta_get, meta_set, 
 import json
 
 
-@pytest.fixture(autouse=True)
-def stores_closed_after_each_test(monkeypatch):
-    """Close every store a test opens once the test ends, pass or fail, as test_store.py does: a connection the
-    garbage collector closes at no fixed time fails whichever test runs then under `-W error`. The tests call
-    `open_store` as written; for each test the name is bound to a wrapper that keeps what the real one returns."""
-    opened = []
-    real = open_store
-
-    def open_and_keep(path):
-        db = real(path)
-        opened.append(db)
-        return db
-
-    monkeypatch.setitem(globals(), "open_store", open_and_keep)
-    yield
-    for db in opened:
-        db.close()
+# Every store a test opens is closed when it ends (conftest's `stores_closed`; the whole-branch review's M64).
+pytestmark = pytest.mark.usefixtures("stores_closed")
 
 
 T0 = 1794090000.0

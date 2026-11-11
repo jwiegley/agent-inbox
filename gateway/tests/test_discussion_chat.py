@@ -188,10 +188,7 @@ def turn(d, state="received", mid=MID, **changes):
 def events(ctx, kind):
     return [event["data"] for event in events_after(ctx.db, 0, 500) if event["type"] == kind]
 
-async def until(done, timeout=5.0):
-    async with asyncio.timeout(timeout):
-        while not done():
-            await asyncio.sleep(0.01)
+from tests.helpers import until  # the whole-branch review's M64
 
 # The message's acceptance (C3.1, C3.4).
 

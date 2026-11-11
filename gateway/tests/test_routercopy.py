@@ -80,14 +80,13 @@ from agent_inbox.clock import FakeClock, ts
 from agent_inbox.context import Context
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import AddressLimiter, Switches
-from agent_inbox.pairing import begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.readers.routerstore import RouterUnavailable, table_columns
 from agent_inbox.readers.run import RunResult
 from agent_inbox.gitrepo import DIFF_CAP
 from agent_inbox.routercopy import CopyGuard, CopyInfo, current
 from agent_inbox.store import meta_get, meta_set, open_store
-from tests.helpers import (DISCUSSION_DDL, ROUTER_DDL, b64url, client_for, fake_runner, make_discussion_db,
-                           make_router_db, point_of, run, signed)
+from tests.helpers import (DISCUSSION_DDL, ROUTER_DDL, client_for, fake_runner, make_discussion_db, make_router_db,
+                           run, signed)
 
 BY_DEVICE = "device:7c1e2b9a40d3"
 SIG = {"keyid": "7c1e2b9a40d3.sig", "signature": "inbox=:x:", "signature_input": "inbox=(...)",
@@ -773,14 +772,7 @@ def app_ctx(tmp_path, store):
                   switches=switches, addresses=AddressLimiter(), copy=copy)
     return ctx, a, b
 
-def enrol(ctx):
-    s, r = b64url(point_of(1)), b64url(point_of(2))
-    body = {"code": issue_pair_code(ctx.db, ctx.cfg, PIN, NOW).code, "name": "iPhone", "platform": "ios",
-            "model": "iPhone17,1", "os": "26.2", "key_storage": "secure-enclave", "sig_key": s, "roster_key": r,
-            "build": {"commit": "dev", "profile_expires_at": None}, "rekey": None}
-    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, PIN, NOW)["device_id"]
-    confirm_pairing(ctx.db, device, NOW)
-    return device
+from tests.helpers import enrol  # its first device, the context's iPhone (the whole-branch review's M64)
 
 def test_the_review_and_an_approval_over_http(tmp_path, store):
     ctx, a, b = app_ctx(tmp_path, store)

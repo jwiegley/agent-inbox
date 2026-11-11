@@ -208,7 +208,6 @@ def test_positron_receipt_leaves_out_the_title(tmp_path):
 # own reason; a form's later tab; the steward's gate and the condition, typed by Task 35's executor; and the device's
 # rate, taken last.
 
-import asyncio
 import hashlib
 from agent_inbox.api import writes
 from agent_inbox.api.writes import binding_sha256
@@ -261,10 +260,7 @@ def post_to(c, d, item_id, scalar=1, **kw):
     return signed(c, "POST", f"/v1/items/{item_id}/answer", body=body(**kw), keyid=d + ".sig", scalar=scalar,
                   created=NOW)
 
-async def until(done, timeout=5.0):
-    async with asyncio.timeout(timeout):
-        while not done():
-            await asyncio.sleep(0.01)
+from tests.helpers import until  # the whole-branch review's M64
 
 # The body, the binding and the 202.
 

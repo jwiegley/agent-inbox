@@ -506,10 +506,7 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
 
 # Serving (§12.1, §12.2): one app on both listeners, the loops, and the stop.
 
-async def until(done, timeout=10.0):
-    async with asyncio.timeout(timeout):
-        while not done():
-            await asyncio.sleep(0.01)
+from tests.helpers import until  # the whole-branch review's M64
 
 def serving_ctx(tmp_path, monkeypatch):
     """A context as build_context makes one, over the fixture fleet, whose every program is refused: its engine,
@@ -538,7 +535,7 @@ def test_serving_recovers_first_then_one_app_answers_on_both_listeners_until_sig
     paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     async def go():
         serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
-        await until(lambda: ctx.runners)
+        await until(lambda: ctx.runners, timeout=10.0)
         ports = [address[1] for address in ctx.runners[0].addresses]
         trust = ssl.create_default_context(cafile=paths.ca)
         async with aiohttp.ClientSession() as session:
@@ -582,11 +579,11 @@ def test_serving_reads_the_results_and_drops_pending_devices_each_minute_and_pru
         return ctx.db.execute("SELECT COUNT(*) FROM devices WHERE state = 'pending'").fetchone()[0]
     async def go():
         serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
-        await until(lambda: ctx.runners)
+        await until(lambda: ctx.runners, timeout=10.0)
         assert pending() == 1
         ctx.clock.advance(700)  # the device's 10 minutes and the nonce's are past
         await until(lambda: pending() == 0 and (results / "done/run-1.json").exists()
-                    and ctx.db.execute("SELECT COUNT(*) FROM seen_nonces").fetchone()[0] == 0)
+                    and ctx.db.execute("SELECT COUNT(*) FROM seen_nonces").fetchone()[0] == 0, timeout=10.0)
         os.kill(os.getpid(), signal.SIGTERM)
         await serving
     run(go())
@@ -607,7 +604,7 @@ def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_pat
     monkeypatch.setattr(server, "start_listeners", listening)
     async def probe():
         try:
-            await until(lambda: runners)
+            await until(lambda: runners, timeout=10.0)
             trust = ssl.create_default_context(cafile=cfg.tls_dir / "ca.pem")
             async with aiohttp.ClientSession() as session:
                 for _, port in runners[0].addresses:
@@ -821,7 +818,7 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
     paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
     async def go():
         serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
-        await until(lambda: ctx.runners)
+        await until(lambda: ctx.runners, timeout=10.0)
         os.kill(os.getpid(), signal.SIGTERM)
         with pytest.raises(RuntimeError):
             await serving

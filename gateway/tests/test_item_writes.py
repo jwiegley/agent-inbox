@@ -62,7 +62,6 @@ def test_reply_and_chat(tmp_path):
 # marked; a batch of notices as one hold; the records of every call; no typed token spent; Reply's checks; Chat on an
 # item; and the noise command.
 
-import asyncio
 import pytest
 from pathlib import Path
 from agent_inbox.api import writes
@@ -112,10 +111,7 @@ def hold_states(ctx):
 def rewrite(ctx, item_id, **changes):
     return put_item(ctx.db, {**get_item(ctx.db, item_id), **changes}, float(NOW), ctx.tag_key)
 
-async def until(done, timeout=5.0):
-    async with asyncio.timeout(timeout):
-        while not done():
-            await asyncio.sleep(0.01)
+from tests.helpers import until  # the whole-branch review's M64
 
 # Mark read and Not a question.
 

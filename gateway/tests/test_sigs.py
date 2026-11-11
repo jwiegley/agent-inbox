@@ -11,23 +11,8 @@ from agent_inbox.sigs import check_digest
 from tests.helpers import TEST_SCALARS
 
 
-@pytest.fixture(autouse=True)
-def stores_closed_after_each_test(monkeypatch):
-    """Close every store a test opens once the test ends, pass or fail, as test_store.py does: a connection the
-    garbage collector closes at no fixed time fails whichever test runs then under `-W error`. The tests call
-    `open_store` as written; for each test the name is bound to a wrapper that keeps what the real one returns."""
-    opened = []
-    real = open_store
-
-    def open_and_keep(path):
-        db = real(path)
-        opened.append(db)
-        return db
-
-    monkeypatch.setitem(globals(), "open_store", open_and_keep)
-    yield
-    for db in opened:
-        db.close()
+# Every store a test opens is closed when it ends (conftest's `stores_closed`; the whole-branch review's M64).
+pytestmark = pytest.mark.usefixtures("stores_closed")
 
 
 S1_BODY = (b'{"answer_id":"0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10","choice":"1","condition":null,'

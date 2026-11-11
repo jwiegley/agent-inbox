@@ -13,3 +13,24 @@ def store(tmp_path):
     db = open_store(tmp_path / "inbox.sqlite3")
     yield db
     db.close()
+
+
+@pytest.fixture
+def stores_closed(request, monkeypatch):
+    """Close every store that a test of the requesting module opens through that module's `open_store` once the test
+    ends, pass or fail: a connection that the garbage collector closes at no fixed time fails whichever test runs then
+    under `-W error`. The tests call `open_store` as written; for each test, the module's name is bound to a wrapper
+    that keeps what the real one returns (`request.module`), so that a module takes it whole with
+    `pytestmark = pytest.mark.usefixtures("stores_closed")`."""
+    opened = []
+    real = request.module.open_store
+
+    def open_and_keep(path):
+        db = real(path)
+        opened.append(db)
+        return db
+
+    monkeypatch.setattr(request.module, "open_store", open_and_keep)
+    yield
+    for db in opened:
+        db.close()

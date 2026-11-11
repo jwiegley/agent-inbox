@@ -19,23 +19,8 @@ from agent_inbox.store import events_after
 from agent_inbox.tlsid import ensure_tls, leaf_pin
 
 
-@pytest.fixture(autouse=True)
-def stores_closed_after_each_test(monkeypatch):
-    """Close every store a test opens once the test ends, pass or fail, as test_store.py does: a connection the
-    garbage collector closes at no fixed time fails whichever test runs then under `-W error`. The tests call
-    `open_store` as written; for each test the name is bound to a wrapper that keeps what the real one returns."""
-    opened = []
-    real = open_store
-
-    def open_and_keep(path):
-        db = real(path)
-        opened.append(db)
-        return db
-
-    monkeypatch.setitem(globals(), "open_store", open_and_keep)
-    yield
-    for db in opened:
-        db.close()
+# Every store a test opens is closed when it ends (conftest's `stores_closed`; the whole-branch review's M64).
+pytestmark = pytest.mark.usefixtures("stores_closed")
 
 
 PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"

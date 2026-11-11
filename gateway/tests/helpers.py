@@ -541,6 +541,24 @@ def enrol(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -
     return device
 
 
+async def until(done: Callable[[], object], timeout: float = 5.0, interval: float = 0.01) -> None:
+    """Wait, looking every `interval` seconds, until `done()` is true: a TimeoutError once `timeout` seconds have
+    passed without it. The one wait that the test modules share, its timeout a parameter (the whole-branch review's
+    M64)."""
+    async with asyncio.timeout(timeout):
+        while not done():
+            await asyncio.sleep(interval)
+
+
+def until_sync(done: Callable[[], object], timeout: float = 10.0, interval: float = 0.05) -> None:
+    """`until` for a test that waits outside an event loop, on the development fleet's processes: an AssertionError,
+    "timed out", once `timeout` seconds have passed without `done()`."""
+    deadline = time.monotonic() + timeout
+    while not done():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(interval)
+
+
 def open_ids(ctx: Context) -> list[str]:
     """The ids of the items open in `ctx`'s store (`store.open_items`): in the stream, or out of it while their answer
     is on its way, in the order of their last change (Task 36)."""
