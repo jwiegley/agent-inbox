@@ -9,7 +9,8 @@ the write's call put on the hold (`Holds.place`), so that nothing of a write wai
 None, or a `NotSent` when it sent nothing, as the answer's applier does for an item its hold no longer holds: the hold
 manager then drops the hold `not_sent` after `applied`, through the release that every drop makes (the coordinator's
 ruling on Tasks 30c and 31, in 35c); what an executor it called made of the write is that executor's outcome, and
-leaves the hold applied; `on_drop`, None or a
+leaves the hold applied, but for a steward call's, whose hold is all the app is told of it: a call that the conductor
+route refused before typing anything sent nothing, and says so (`executors.conductor.apply_typed`); `on_drop`, None or a
 function that the hold manager calls with the context and the hold, in its new state, whenever the hold ends without
 taking effect, cancelled, dropped on outside evidence or dropped at a restart, within the transaction that ends it, so
 that what the op left waiting on the hold is settled with it (Task 34's message, whose delivery is `in_hold`);

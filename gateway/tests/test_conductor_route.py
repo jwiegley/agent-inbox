@@ -1976,3 +1976,74 @@ def test_a_chat_done_for_now_while_johns_send_is_made_is_unparked_when_the_send_
     assert (parked["chat"]["parked"], receipt["state"]) == (True, ends)
     chat = get_item(ctx.db, STEWARD_CHAT)
     assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, False)
+
+
+# The whole-branch review's F3: a steward call that the conductor route refuses before anything is typed sent nothing,
+# and says so, so that its hold, the only thing the app is told of the call, is dropped `not_sent` with C11.2's line,
+# never left `applied`; one whose text may have landed, or was sent, stays `applied`.
+
+def hold_end(ctx, hold_id):
+    """The hold's state and reason, and the `hold` events the app was told of it, oldest first."""
+    row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (hold_id,)).fetchone()
+    told = [e["data"] for e in events_after(ctx.db, 0, 1000) if e["type"] == "hold" and e["data"]["hold_id"] == hold_id]
+    return row["state"], None if row["reason"] is None else json.loads(row["reason"]), told
+
+
+@pytest.mark.parametrize("call", ["more", "drop", "digest", "undo"])
+@pytest.mark.parametrize("refusal,code", [
+    ("stopped", "session_changed"), ("error", "session_changed"), ("stopped_before", "session_changed"),
+    ("paused", "router_drift"), ("no_identity", "session_changed"), ("no_baseline", "session_changed"),
+    ("not_found", "not_sent"), ("menu_open", "not_sent")])
+def test_a_steward_call_refused_before_typing_drops_its_hold_not_sent(tmp_path, call, refusal, code):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    paths = {"more": (f"/v1/items/{STQ}/more", {"hold_ms": 3000}),
+             "drop": (f"/v1/items/{STQ}/drop", {"display_digest": get_item(ctx.db, STQ)["display_digest"],
+                                                "confirmed": True, "hold_ms": 3000}),
+             "digest": ("/v1/stewards/nix-steward/digest", {"hold_ms": 3000}),
+             "undo": ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 3000})}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            if refusal == "stopped_before":  # the most reachable: no call's acceptance reads the session's status
+                await relisted(ctx, status="stopped")
+            r = await post(c, d, *paths[call])
+            assert r.status == 202, await r.json()
+            if refusal in ("stopped", "error"):
+                await relisted(ctx, status=refusal)
+            elif refusal == "paused":
+                ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            elif refusal == "no_identity":
+                ctx.run = answering(ctx.calls, identity={"error": "no such session"})
+            elif refusal == "no_baseline":
+                ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+            elif refusal == "not_found":
+                ctx.run = answering(ctx.calls, sent=failed(2, NOT_FOUND))
+            elif refusal == "menu_open":
+                ctx.run = answering(ctx.calls, sent=failed(1, delivery_failed("menu_open", NO_KEYS_TYPED)))
+            await ctx.holds.tick(NOW + 3)
+            return (await r.json())["hold_id"]
+    hold_id = run(go())
+    state, reason, told = hold_end(ctx, hold_id)
+    line = {"code": "not_sent", "text": "Not sent"}  # C11.2's `dropped`/`not_sent`
+    assert (state, {name: reason[name] for name in line}) == ("dropped", line)
+    assert [(e["state"], e["reason"] and {name: e["reason"][name] for name in line}) for e in told][-2:] == [
+        ("applied", None), ("dropped", line)]
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
+    assert [r["code"] for r in records(ctx, "hold-drop")] == ["not_sent"]
+    # nothing typed: agent-deck was not called, or it says that it typed nothing
+    assert len(sends(ctx)) == (1 if refusal in ("not_found", "menu_open") else 0)
+
+
+@pytest.mark.parametrize("sent,state", [(SENT, "sent"), ({**SENT, "tagged": True}, "uncertain"),
+                                        (failed(1, delivery_failed("typed_not_submitted", "Enter lost")), "uncertain")])
+def test_a_steward_call_sent_or_perhaps_typed_keeps_its_hold_applied(tmp_path, sent, state):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls, sent=sent)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, f"/v1/items/{STQ}/more", {"hold_ms": 3000})
+            await ctx.holds.tick(NOW + 3)
+            return (await r.json())["hold_id"]
+    hold_id = run(go())
+    assert hold_end(ctx, hold_id)[:2] == ("applied", None)
+    assert [r["state"] for r in records(ctx, "conductor-send")] == [state] and len(sends(ctx)) == 1

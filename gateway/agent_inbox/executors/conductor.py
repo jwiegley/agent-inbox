@@ -535,18 +535,23 @@ def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, n
 async def apply_typed(ctx: Context, hold: dict) -> NotSent | None:
     """`HOLD_APPLIERS` of `more`, `drop`, `digest` and `undo-decision`: the steward's own line that the call types, made
     now from its op and its target (`_typed`), sent once (`send`), changing no item (§6.6: More answers nothing, and a
-    Drop, a Digest or an undo is the steward's to apply); the outcome is the send's row and record. A hold whose line
-    cannot be made, its steward no longer a conductor that the catalog names or its target out of form, types
-    nothing, is logged as `conductor.not_typed`, and says so (`NOT_SENT`), so that the hold manager drops its hold
-    `not_sent` (the coordinator's ruling on Tasks 30c and 31, in 35c)."""
+    Drop, a Digest or an undo is the steward's to apply); the outcome is the send's row and record. A call changes no
+    item and carries no message, so its hold is all the app is told of it: a hold whose line cannot be made, its
+    steward no longer a conductor that the catalog names or its target out of form, types nothing, is logged as
+    `conductor.not_typed`, and says so (`NOT_SENT`), and so does one whose send the route refused before anything was
+    typed, `refused` whatever its code (the session stopped, gone or changed, no identity or baseline, the copy's or
+    the switches' refusal at the call, or agent-deck's own refusal before typing), so that the hold manager drops its
+    hold `not_sent` with C11.2's line, never leaving it `applied` (the coordinator's ruling on Tasks 30c and 31, in
+    35c; the whole-branch review's F3). A send that was made, or whose text may have landed, leaves the hold
+    applied."""
     typed = _typed(ctx, hold)
     if typed is None:
         log_event("conductor.not_typed", hold=hold["hold_id"], op=hold["op"])
         return NOT_SENT
     session_id, text, item_id = typed
-    await _send(ctx, session_id, text, chat_id=f"chat:{session_id}", op=hold["op"], item_id=item_id, message_id=None,
-                device_id=hold["device_id"], hold_id=hold["hold_id"])
-    return None
+    sent = await _send(ctx, session_id, text, chat_id=f"chat:{session_id}", op=hold["op"], item_id=item_id,
+                       message_id=None, device_id=hold["device_id"], hold_id=hold["hold_id"])
+    return NOT_SENT if sent["state"] == "refused" else None
 
 
 def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None] | None:
