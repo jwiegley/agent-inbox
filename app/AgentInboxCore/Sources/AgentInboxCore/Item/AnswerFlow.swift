@@ -281,15 +281,16 @@ public final class AnswerFlow {
 
     /// Shows the Undo strip `text` for a write another model placed, a chat message (§7.2), and undoes it as the flow's own:
     /// `onCancel` runs once hera has dropped it.
+    /// A replay whose hold hera no longer keeps (`dueAt` `nil`, M1) is over: there is nothing to undo, and no strip shows.
     public func track(_ accepted: HoldAccepted, text: String, onCancel: @escaping @MainActor () -> Void) {
-        guard !closed else { return }
+        guard !closed, let dueAt = accepted.dueAt?.date else { return }
         let write = TrackedWrite(marks: [], answerId: nil, target: accepted.target, onCancel: onCancel)
         write.holdId = accepted.holdId
-        write.dueAt = accepted.dueAt.date
+        write.dueAt = dueAt
         ownHolds.insert(accepted.holdId)
         writes.append(write)
         let strip = Strip(
-            text: text, undoable: true, tone: .neutral, target: accepted.target, until: accepted.dueAt.date,
+            text: text, undoable: true, tone: .neutral, target: accepted.target, until: dueAt,
             holdId: accepted.holdId)
         show(strip, owner: write)
     }
@@ -849,8 +850,9 @@ public final class AnswerFlow {
     /// 202; then the Undo John asked for meanwhile. A hold that ended dropped or cancelled leaves nothing to undo; any other
     /// is asked to be dropped, and hera's answer says whether it was, or why not.
     private func accept(_ write: TrackedWrite, _ accepted: HoldAccepted) async {
+        guard let dueAt = accepted.dueAt?.date else { return acceptedLongAgo(write, accepted) }
         write.holdId = accepted.holdId
-        write.dueAt = accepted.dueAt.date
+        write.dueAt = dueAt
         write.target = accepted.target
         ownHolds.insert(accepted.holdId)
         // A line whose Positron title has been withheld stays so (`withholdPositronTitles()`).
@@ -859,7 +861,7 @@ public final class AnswerFlow {
             let text = accepted.receipt?.text ?? shown.text
             show(
                 Strip(
-                    text: text, undoable: true, tone: .neutral, target: accepted.target, until: accepted.dueAt.date,
+                    text: text, undoable: true, tone: .neutral, target: accepted.target, until: dueAt,
                     holdId: accepted.holdId),
                 owner: write)
         }
@@ -872,6 +874,24 @@ public final class AnswerFlow {
         if let early { ended(write, early) }
         guard write.undoRequested, early?.state != .dropped, early?.state != .cancelled else { return }
         await cancel(write)
+    }
+
+    /// hera's replay of `write` whose hold it no longer keeps (`due_at` null, M1, M42): the hold ended long ago, so the write
+    /// can no longer be undone and shows no countdown. An answer settles by its receipt when that is final, and otherwise
+    /// stays `sending` until a sync settles it; any other write is over, its items leave `sending`. The strip shows the
+    /// receipt's text, or the write's own line, as an outcome for 2 s, unless a newer write's Undo strip is live.
+    private func acceptedLongAgo(_ write: TrackedWrite, _ accepted: HoldAccepted) {
+        write.target = accepted.target
+        earlyEnds[accepted.holdId] = nil
+        defer { if !writes.contains(where: \.awaitsAcceptance) { earlyEnds = [:] } }
+        if let text = accepted.receipt?.text, write.line != write.withheldLine { write.line = text }
+        if let answerId = write.answerId, let receipt = accepted.receipt, Self.finalReceiptStates.contains(receipt.state),
+           let itemId = write.marks.first {
+            return settle(itemId: itemId, answerId: answerId, receipt: receipt)
+        }
+        if write.answerId == nil { end(write) } else { forget(write) }
+        guard !undoStripIsLive else { return }
+        show(outcome: write.line, tone: .neutral, target: accepted.target)
     }
 
     /// `write` is over: it is no longer tracked, and its items leave `sending`. A write that has settled already is left as

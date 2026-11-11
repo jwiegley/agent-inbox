@@ -281,12 +281,12 @@ import AgentInboxFixtures
         try #require(after.map(\.seq) == [1013, 1014, 1015] && after.map(\.type.rawValue) == ["item", "item", "hold"])
         let answered = try #require(after[1].item)
         #expect(answered.state == .answered && answered.stream == nil && answered.rev == 3 && answered.seq == 1014)
-        #expect(answered.reason == Reason(code: "answered", text: "Answered 1 · 3 s", at: hold.dueAt))
+        #expect(answered.reason == Reason(code: "answered", text: "Answered 1 · 3 s", at: hold.dueAt!))
         #expect(answered.answer?.receipt == Receipt(state: .recorded, code: nil, text: "✓ Recorded", at: hold.dueAt))
         #expect(answered.answer?.holdId == nil && answered.answer?.dueAt == nil && answered.answer?.answerId == hold.answerId)
         guard case .hold(let applied) = after[2].payload else { Issue.record("hold event"); return }
         #expect(applied == Hold(holdId: hold.holdId, deviceId: "7c1e2b9a40d3", op: .answer, target: poll, targets: nil,
-                                state: .applied, dueAt: hold.dueAt, reason: nil))
+                                state: .applied, dueAt: hold.dueAt!, reason: nil))
         let replay = try await c.call(.answer(itemId: poll, body: answer(clock, id: hold.answerId ?? "")))
         #expect(replay.replayed && replay.receipt?.state == .recorded && replay.receipt?.text == "✓ Recorded")
         let late = await refused { try await c.call(.answer(itemId: poll, body: answer(clock, key: "2"))) }
@@ -367,8 +367,8 @@ import AgentInboxFixtures
         #expect(before.state == .open && before.stream == .rest)
         advance(fake, clock, 3.1)
         let a = try #require(try await latest(c, notice)), b = try #require(try await latest(c, clioNotice))
-        #expect(a.state == .markedRead && a.stream == nil && a.reason == Reason(code: "marked_read", text: "Marked read", at: read.dueAt))
-        #expect(b.state == .markedRead && b.stream == nil && b.reason == Reason(code: "noise", text: "Noise", at: noise.dueAt))
+        #expect(a.state == .markedRead && a.stream == nil && a.reason == Reason(code: "marked_read", text: "Marked read", at: read.dueAt!))
+        #expect(b.state == .markedRead && b.stream == nil && b.reason == Reason(code: "noise", text: "Noise", at: noise.dueAt!))
         let back = try await c.call(.read(itemId: notice, body: ReadBody(read: false, reason: nil, holdMs: 3000)))
         #expect(back.op == .unread)
         advance(fake, clock, 3.1)
@@ -399,7 +399,7 @@ import AgentInboxFixtures
         advance(fake, clock, 3.1)
         let done = try #require(try await latest(c, discussion))
         #expect(done.state == .doneForNow && done.stream == nil &&
-                done.reason == Reason(code: "done_for_now", text: "Done for now 14:20", at: hold.dueAt))
+                done.reason == Reason(code: "done_for_now", text: "Done for now 14:20", at: hold.dueAt!))
     }
     @Test func moreDropDigestAndUndoChangeNoItem() async throws {
         let (fake, c, clock) = setup()

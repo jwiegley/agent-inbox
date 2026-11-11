@@ -50,7 +50,9 @@ public struct HistoryResponse: Codable, Hashable, Sendable {
 /// The 202 of every held write (C3.1): where the hold ends, and what it carries.
 public struct HoldAccepted: Codable, Hashable, Sendable {
     public var holdId: String
-    public var dueAt: WireTime
+    /// When the hold ends; `nil` on a replay whose hold hera no longer keeps, pruned 30 days after it was placed (M1, M42):
+    /// that hold ended long ago, so there is nothing to count down to or undo.
+    public var dueAt: WireTime?
     public var op: HoldOp
     /// An item or chat id (C2.3).
     public var target: String
@@ -64,7 +66,7 @@ public struct HoldAccepted: Codable, Hashable, Sendable {
     public var receipt: Receipt?
 
     public init(
-        holdId: String, dueAt: WireTime, op: HoldOp, target: String, answerId: String?, messageId: String?, replayed: Bool,
+        holdId: String, dueAt: WireTime?, op: HoldOp, target: String, answerId: String?, messageId: String?, replayed: Bool,
         receipt: Receipt?
     ) {
         self.holdId = holdId

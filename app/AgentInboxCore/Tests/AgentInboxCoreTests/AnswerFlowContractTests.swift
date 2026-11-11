@@ -427,7 +427,7 @@ import AgentInboxFixtures
         let (f, _, _) = try make(t)
         f.track(held, text: "Message to ingest-worker-3 · Undo") { calls.count += 1 }
         // The tracked write's strip names its hold (ruling on Task 34's Undo, Task 35b).
-        #expect(f.strip == Strip(text: "Message to ingest-worker-3 · Undo", undoable: true, tone: .neutral, target: chat, until: held.dueAt.date,
+        #expect(f.strip == Strip(text: "Message to ingest-worker-3 · Undo", undoable: true, tone: .neutral, target: chat, until: held.dueAt?.date,
                                  holdId: id))
         await f.undo()
         #expect(calls.count == 1 && f.strip == nil && t.sent.map(\.request.path) == ["/v1/holds/\(id)"])
@@ -1521,5 +1521,30 @@ import AgentInboxFixtures
         #expect(Lines.messageTo("ingest-worker-3") == "Message to ingest-worker-3 · Undo")
         #expect(Lines.riskyPath == "Risky: answer it on the item screen." && Lines.riskyOutbox == "Offline: answer it when hera is reachable.")
         #expect(Lines.answerInThePane == "Answer in the pane." && Lines.nothingToSend == "Nothing to send.")
+    }
+
+    // MARK: A replay whose hold hera no longer keeps (M1, M42)
+
+    /// M1, M42: hera's replay of a write whose hold it has pruned carries `due_at` null. The 202 is read, not taken for one the
+    /// device cannot read: an answer settles by its final receipt, and the strip offers no Undo and shows no countdown.
+    @Test func aReplayedAnswerWhoseHoldIsGoneSettlesByItsReceipt() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: #"{"hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "due_at": null, "op": "answer", "target": "\#(poll)", "answer_id": null, "message_id": null, "replayed": true, "receipt": {"state": "recorded", "code": null, "text": "\u2713 Recorded", "at": null}}"#)
+        let (f, _, _) = try make(t)
+        let result = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
+        #expect(result == .held(holdId: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        #expect(f.strip?.text == "\u{2713} Recorded" && f.strip?.undoable == false && f.strip?.tone == .success)
+        #expect(f.sending.isEmpty && f.strip?.until == clock.now.addingTimeInterval(2))
+    }
+
+    /// M1, M42: a write other than an answer replayed so is over: no Undo, no countdown to a hold that ended long ago, and its
+    /// items leave `sending`.
+    @Test func aReplayedWriteWhoseHoldIsGoneOffersNoUndo() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/items/\(poll)/read", status: 202, json: #"{"hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "due_at": null, "op": "read", "target": "\#(poll)", "answer_id": null, "message_id": null, "replayed": true, "receipt": null}"#)
+        let (f, _, _) = try make(t)
+        #expect(await f.write(.read, item: item(poll)) == .held(holdId: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        #expect(f.strip?.undoable == false && f.strip?.until == clock.now.addingTimeInterval(2) && f.sending.isEmpty)
+        #expect(f.strip?.text.hasPrefix("Marked read") == true)
     }
 }
