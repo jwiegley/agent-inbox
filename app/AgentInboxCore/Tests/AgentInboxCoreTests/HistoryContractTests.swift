@@ -295,15 +295,29 @@ import AgentInboxFixtures
         }
     }
 
+    /// M8: Chat only where the item's chat escape is enabled, as the stream's row offers it; the fixture's answered poll has
+    /// it disabled, and every case here but the first enables it.
     @Test func anAnsweredItemOffersChatAndAStewardsDecisionItsUndo() {
         let at = "2026-11-07T21:40:00.000Z"
+        #expect(self.left("answered", at: at, 1).escapes.chat?.enabled == false)
+        #expect(History.actions(for: self.left("answered", at: at, 1)).isEmpty)
+        #expect(History.actions(for: self.left("answered", at: at, 1) { $0.escapes.chat = nil }).isEmpty)
+        let chat = Escape(enabled: true, via: .conductor, reason: nil)
+        func left(_ code: String, at time: String, _ number: Int, change: (inout Item) -> Void = { _ in }) -> Item {
+            self.left(code, at: time, number) {
+                $0.escapes.chat = chat
+                change(&$0)
+            }
+        }
         #expect(History.actions(for: left("answered", at: at, 1)) == [.chat])
         #expect(History.actions(for: left("answered_text", at: at, 2)) == [.chat])
         #expect(History.actions(for: left("answered", at: at, 3) { $0.answer = nil }) == [.chat])
-        // Both the decision and the steward are needed.
+        // Both the decision and the steward are needed, and the decision's undo needs no chat.
         #expect(History.actions(for: left("answered", at: at, 4) { $0.answer?.decision = "D-3" }) == [.chat])
         #expect(History.actions(for: left("answered", at: at, 5) { $0.asker.steward = "nix-steward" }) == [.chat])
         let both: (inout Item) -> Void = { $0.answer?.decision = "D-3"; $0.asker.steward = "nix-steward" }
+        #expect(History.actions(for: self.left("answered", at: at, 9, change: both))
+                == [.undoDecision(steward: "nix-steward", decision: "D-3")])
         #expect(History.actions(for: left("answered", at: at, 6, change: both))
                 == [.chat, .undoDecision(steward: "nix-steward", decision: "D-3")])
         // The steward is the asker's, and a Positron item's withheld form keeps both.
@@ -381,8 +395,9 @@ import AgentInboxFixtures
             "qna:e1e2e3e4e5e6", "stq:nix-steward:nix-3", "page:8899aabbccddeeff0011223344556677",
             "page:ccddeeff00112233445566778899aabb",
         ])
+        // The answered poll's chat escape is disabled, so it offers no Chat (M8).
         #expect(items.map(History.actions(for:)) == [
-            [.chat], [.chat, .undoDecision(steward: "nix-steward", decision: "D-3")], [.markUnread], [.markUnread],
+            [], [.chat, .undoDecision(steward: "nix-steward", decision: "D-3")], [.markUnread], [.markUnread],
         ])
         let days = History.days(items, now: now, timeZone: tz)
         #expect(days.map(\.title) == ["Today", "Yesterday"] && ids(days).map(\.count) == [3, 1])

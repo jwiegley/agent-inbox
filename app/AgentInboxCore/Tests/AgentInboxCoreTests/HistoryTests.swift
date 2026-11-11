@@ -27,7 +27,11 @@ import AgentInboxFixtures
         #expect(History.actions(for: read) == [.markUnread])
         var cleared = left("cleared", hoursAgo: 1); cleared.state = .cleared
         #expect(History.actions(for: cleared) == [])
-        #expect(History.actions(for: left("answered", hoursAgo: 1, decision: "D-3")) == [.chat, .undoDecision(steward: "nix-steward", decision: "D-3")])
+        // The fixture's poll has its chat escape disabled, so Chat is offered only once it is enabled (M8).
+        var decided = left("answered", hoursAgo: 1, decision: "D-3")
+        #expect(History.actions(for: decided) == [.undoDecision(steward: "nix-steward", decision: "D-3")])
+        decided.escapes.chat = Escape(enabled: true, via: .conductor, reason: nil)
+        #expect(History.actions(for: decided) == [.chat, .undoDecision(steward: "nix-steward", decision: "D-3")])
         #expect(History.undoConfirmation("D-3") == "Confirm: undo decision D-3.")
     }
     @Test func batches() {

@@ -257,13 +257,17 @@ final class HistoryUITests: XCTestCase {
     }
 
     /// Mark unread is offered for an item John marked read and for nothing John answered, and goes through the flow: the strip
-    /// reads as every held write does, with its Undo. The long press and the swipe offer the same.
+    /// reads as every held write does, with its Undo. The long press and the swipe offer the same. A poll whose chat escape is
+    /// disabled offers no Chat (M8).
     func testMarkUnreadIsForWhatJohnMarkedReadAndGoesThroughTheFlow() {
         openHistoryOfEachKind()
-        row("Answered 2 · 9 s").press(forDuration: 1.2)
+        row("Answered A · D-3").press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Mark unread"].exists || app.buttons["Undo D-3"].exists)
+        XCTAssertFalse(app.buttons["Mark unread"].exists)
         app.tap()
+        XCTAssertTrue(app.buttons["Chat"].waitForNonExistence(timeout: 5))
+        row("Answered 2 · 9 s").swipeLeft()
+        XCTAssertFalse(app.buttons["Chat"].waitForExistence(timeout: 2) || app.buttons["Mark unread"].exists)
         row("Marked read").swipeLeft()
         XCTAssertTrue(app.buttons["Mark unread"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Chat"].exists)
@@ -289,13 +293,12 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["D-3 undo · nix-steward"].waitForExistence(timeout: 5))
     }
 
-    /// Chat from the history is hera's: a steward's question opens the steward's chat, and a poll whose session has none stays
-    /// on the history, hera's refusal, which shows for 2 s, being too brief a line for a test to wait for.
+    /// Chat from the history is hera's: a steward's question opens the steward's chat, and a poll whose chat escape is
+    /// disabled offers none (M8; it offered one hera refused before).
     func testChatFromTheHistoryOpensTheStewardsChat() {
         openHistoryOfEachKind()
         row("Answered 2 · 9 s").swipeLeft()
-        app.buttons["Chat"].tap()
-        XCTAssertFalse(app.textFields["composer"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["Chat"].waitForExistence(timeout: 2))
         XCTAssertTrue(app.staticTexts["Today"].exists)
         row("Answered A · D-3").swipeLeft()
         app.buttons["Chat"].tap()
