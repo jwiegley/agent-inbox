@@ -451,6 +451,36 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(bodies(f, to: "/v1/items/\(poll)/answer").map { $0.contains(#""outbox":true"#) } == [true])
     }
 
+    /// M37: a foreground whose network change the app's background overtook stops there: no sync, no live loop, nothing
+    /// after the background's stop.
+    @Test func aForegroundOvertakenByTheBackgroundSyncsNothing() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        let syncs = requests(f, to: "/v1/sync").count
+        let coming = Task.immediate { await a.foreground() }
+        await a.background()
+        await coming.value
+        #expect(requests(f, to: "/v1/sync").count == syncs && requests(f, to: "/v1/stream").isEmpty)
+    }
+
+    /// M37: while the app is not in front, a change applied, as from the sync an item link makes, starts no flush: the
+    /// outbox's due answers wait for the foreground, or for a network change, which sends them itself.
+    @Test func aChangeAppliedWhileNotInFrontFlushesNothing() async throws {
+        let f = fake()
+        let a = try await launched(platform(f)) { app in
+            try app.outbox.enqueueAnswer(
+                item: item(0), key: "1", condition: nil, path: .swipe, answerId: Ids.newUUID(), givenAt: WireTime(date: t0 - 60),
+                holdMs: 3000)
+        }
+        await a.open(URL(string: "agentinbox://item/2805c8d5d9dfcc11")!)
+        f.emit(archiveMigrated)
+        await a.open(URL(string: "agentinbox://item/2805c8d5d9dfcc11")!)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try requests(f, to: "/v1/items/\(poll)/answer").isEmpty && a.outbox.all().count == 1)
+        await a.networkChanged()
+        #expect(requests(f, to: "/v1/items/\(poll)/answer").count == 1)
+    }
+
     @Test func aForegroundSendsTheOutboxsDueAnswersBeforeItEnds() async throws {
         let f = fake()
         let a = try await launched(platform(f)) { app in
@@ -996,12 +1026,9 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         f.script("GET", "/v1/sync", status: 403, json: revokedBody)
         await a.networkChanged()
         #expect(a.route == .pairing)
-        // The change that reports the revocation may run `revoked()` past the sync's return: wait for its purge.
-        let deadline = ContinuousClock.now + .seconds(60)
-        while await a.positron.count != 0 {
-            try #require(ContinuousClock.now < deadline, "the revocation left the cache full for 60 s")
-            try await Task.sleep(for: .milliseconds(2))
-        }
+        // M36: a sync that met the revocation returns once the revocation has run its course, its purge included, however
+        // the change that reports it and the sync's return are ordered (this waited for the purge before).
+        #expect(await a.positron.count == 0)
         held.release()
         _ = await reading.value
         #expect(await a.positron.count == 0)

@@ -283,6 +283,8 @@ public final class InboxApp {
         guard let client else { return }
         try? store.prune(now: WireTime(date: now()))
         await client.networkChanged()
+        // The background may have run its stop during that hop: nothing more starts (M37).
+        guard visit == visits else { return }
         let outcome = await sync()
         guard visit == visits else { return }
         startLive()
@@ -755,7 +757,9 @@ public final class InboxApp {
     // MARK: Syncs and changes
 
     /// Syncs once, then brings the app into step with the store and the engine; `nil` without a pairing, and when the sync
-    /// was stopped, as when the app leaves the front, or the pairing went while it ran.
+    /// was stopped, as when the app leaves the front, or the pairing went while it ran. A sync whose pairing went because a
+    /// revocation began, which the change that reports it may have begun first, returns once that revocation has run its
+    /// course, its discard, wipe and purge included (M36).
     @discardableResult
     private func sync() async -> SyncOutcome? {
         guard let engine else { return nil }
@@ -764,7 +768,10 @@ public final class InboxApp {
         syncing[id] = task
         let outcome = await task.value
         syncing[id] = nil
-        guard !task.isCancelled, self.engine === engine else { return nil }
+        guard !task.isCancelled, self.engine === engine else {
+            if self.engine !== engine { await revocation?.value }
+            return nil
+        }
         if outcome == .revoked {
             await revoked()
         } else {
@@ -916,7 +923,11 @@ public final class InboxApp {
         if flushing == task { flushing = nil }
     }
 
+    /// Starts a flush of the outbox, while the app is in front: one asked for meanwhile waits for the foreground, whose own
+    /// flush sends it, or for a network change, which flushes itself (`syncRequested()`), so that nothing goes after the
+    /// background's stop (M37).
     private func startFlush() {
+        guard inFront else { return }
         Task { await flushOutbox() }
     }
 
