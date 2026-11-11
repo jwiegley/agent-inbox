@@ -37,13 +37,12 @@ the items and messages that it took out of `sending`, and the devices and rekeys
 and then serves one app, so one set of reads with one read budget for each device, on hera's two addresses
 (`api.app.start_listeners`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches
 the conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
-scheduler of each (ruling F-10); the catalog's
-three cadences; the holds; the refresh results and the pending devices every minute; and compaction and pruning every
-hour. It stops on SIGTERM, or SIGINT at a terminal: it stops listening first, ending the event streams at once
-(`end_streams_at_shutdown`), and gives a request still at work `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled;
-then it gives the loops WIND_DOWN_S to end, the holds' appliers at work among them, and cuts off what is left, which
-the next start settles. All of it fits the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills
-the gateway (the coordinator's ruling on Task 38, in 40c)."""
+scheduler of each (ruling F-10); the catalog's three cadences; the holds; the refresh results and the pending devices
+every minute; and compaction and pruning every hour. It stops on SIGTERM, or SIGINT at a terminal: it stops listening
+first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
+`api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
+work among them, and cuts off what is left, which the next start settles. All of it fits the 60 s that the LaunchAgent
+gives a stop (`ExitTimeOut`) before launchd kills the gateway (the coordinator's ruling on Task 38, in 40c)."""
 import asyncio
 import contextlib
 import fcntl
