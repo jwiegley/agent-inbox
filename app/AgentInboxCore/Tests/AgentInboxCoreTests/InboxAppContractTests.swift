@@ -1564,7 +1564,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     /// The re-review of slice A (M37): the background's stop ends a chat's refill on its way, leaving the chat to be refilled;
     /// out of the front, a change starts no refill; back in front, hera heard refills the chat.
     @Test func aChatsRefillStartsOnlyInFrontAndStopsWithTheBackground() async throws {
-        let f = fake(), path = "/v1/chats/\(item(8).id)/messages", h = Holding(f, holding: path)
+        let f = fake(), path = "/v1/chats/\(item(8).id)/messages", h = Holding(f, holding: path, cancellable: true)
         let a = try await launched(platform(h))
         await a.foreground()
         let chat = try #require(a.chatModel(for: item(8)))
@@ -1641,15 +1641,19 @@ final class Holding: HTTPTransport, Sendable {
     private let path: String
     private let after: Int
     private let accepting: Bool
+    private let cancellable: Bool
     private let state = Mutex(State())
 
     /// With `accepting`, hera takes the held request before it is held, so that a release `failing` loses hera's reply to a
-    /// request hera accepted, as a connection that drops after the request went does (F25).
-    init(_ gateway: FakeGateway, holding path: String, after: Int = 0, accepting: Bool = false) {
+    /// request hera accepted, as a connection that drops after the request went does (F25). With `cancellable`, a task
+    /// cancelled while its request is held stops waiting (`hold()`); without it, the request ends only at `release`, as one
+    /// whose end the app must wait for.
+    init(_ gateway: FakeGateway, holding path: String, after: Int = 0, accepting: Bool = false, cancellable: Bool = false) {
         self.gateway = gateway
         self.path = path
         self.after = after
         self.accepting = accepting
+        self.cancellable = cancellable
     }
 
     func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
@@ -1704,25 +1708,29 @@ final class Holding: HTTPTransport, Sendable {
         }
     }
 
-    /// Waits for `release`. A task cancelled while it waits stops waiting and throws `CancellationError`, as a cancelled call
-    /// on the network does, so that the app's stop of a request held here ends (the re-review of slice A).
+    /// Waits for `release`. With `cancellable`, a task cancelled while it waits stops waiting and throws `CancellationError`,
+    /// as a cancelled call on the network does, so that the app's stop of a request held here ends (the re-review of
+    /// slice A).
     private func hold() async throws -> Result<Void, TransportError> {
+        let cancellable = self.cancellable
         let outcome = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let outcome = state.withLock { state in
                     state.arrived = true
-                    if state.outcome == nil && !Task.isCancelled { state.waiting = continuation }
-                    return state.outcome ?? (Task.isCancelled ? .failure(.lost) : nil)
+                    let stopped = cancellable && Task.isCancelled
+                    if state.outcome == nil && !stopped { state.waiting = continuation }
+                    return state.outcome ?? (stopped ? .failure(.lost) : nil)
                 }
                 if let outcome { continuation.resume(returning: outcome) }
             }
         } onCancel: {
+            guard cancellable else { return }
             state.withLock { state in
                 defer { state.waiting = nil }
                 return state.waiting
             }?.resume(returning: .failure(.lost))
         }
-        try Task.checkCancellation()
+        if cancellable { try Task.checkCancellation() }
         return outcome
     }
 }
