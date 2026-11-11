@@ -77,9 +77,10 @@ DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its 
 RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on, each day before it settled
 RECONCILE_DAYS = 7  # the reconciliation's window: the ended days a check reconciles at most, those before today
 CHECKED_KEY = "unsigned_checked"  # meta: the router rows' `app:` replies checked, as `[row, reply]` pairs
-_UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's hold untaken (`_signed`)
-# The records of an answer that the gateway applied (`_signed`): its hold's `hold-apply`, and its call of R1 begun,
-# `router-call` with the status `calling`, which only an applied hold's applier makes.
+_UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's hold untaken (`_judged`)
+# The records of an answer that the gateway applied (`_judged`): its hold's `hold-apply`, and its call of R1 begun,
+# `router-call` with the status `calling`, which only an applied hold's applier makes; and, of the call, its outcome's
+# record, `router-call` with R1's status and `replayed`.
 _APPLIED_OPS = ("hold-apply", "router-call")
 _NOT_READ = "unreadable"  # C10.1's state of a source that no snapshot has read yet
 _GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose commit the snapshot names
@@ -660,17 +661,21 @@ class Health:
     def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
         """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer
         of the app's accounts for: `app:<device>:<path>:<answer_id>` that no answer of that device and id signs for
-        that row (`_signed`); any `app:ha:` reply, since slice 1 consumes no nonce of Home Assistant's; and an `app:`
+        that row (`_judged`); any `app:ha:` reply, since slice 1 consumes no nonce of Home Assistant's; and an `app:`
         reply of neither form. Each row is checked once for each reply, the rows the engine has read at this tick, and
         the pairs checked are kept in `meta.unsigned_checked` (CHECKED_KEY), each with the notice it raised in one
         transaction, so that a restart raises nothing twice (the coordinator's ruling on Task 36, in 40c); a pair is
         forgotten once its row leaves the rows the engine reads, those created in the last 7 days
-        (`sources.ROUTER_WINDOW_S`) and those an open item names. A store that could not be read is checked at the
-        next tick, and a tick that finds nothing new writes nothing."""
+        (`sources.ROUTER_WINDOW_S`) and those an open item names. A pair that nothing yet refuses, while its row has
+        keyed no option or its answer's call of R1 has no outcome recorded, is judged again at the next tick and not
+        kept (the residual round's ruling on F6's extras). A store that could not be read is checked at the next tick,
+        and a tick that finds nothing new writes nothing."""
         if snap.router_rows is None:
             return
         db = self.ctx.db
-        present = {(row.id, row.reply) for row in snap.router_rows if row.reply and row.reply.startswith("app:")}
+        rows = {(row.id, row.reply): row.choice for row in snap.router_rows
+                if row.reply and row.reply.startswith("app:")}
+        present = set(rows)
         value = meta_get(db, CHECKED_KEY)
         checked = set() if value is None else {(row_id, reply) for row_id, reply in json.loads(value)}
         kept = checked & present
@@ -678,13 +683,16 @@ class Health:
         if not fresh and kept == checked:
             return
         with txn(db):
-            signed = _signed(db, fresh, now)
+            signed, unjudged = _judged(db, {key: rows[key] for key in fresh}, now)
             for key in fresh:
+                if key in unjudged:
+                    continue
                 if key not in signed:
                     self.notices.once("answer-unsigned", now, name=self._named(winner_of(key[1])))
                 kept.add(key)
-            meta_set(db, CHECKED_KEY, json.dumps(sorted([row_id, reply] for row_id, reply in kept),
-                                                 separators=(",", ":")))
+            if kept != checked:
+                meta_set(db, CHECKED_KEY, json.dumps(sorted([row_id, reply] for row_id, reply in kept),
+                                                     separators=(",", ":")))
 
     def _named(self, who: dict) -> str:
         """The device an unsigned answer was recorded in the name of: an app device by its name in the roster, else by
@@ -718,23 +726,35 @@ class Health:
             self.notices.clear("roster-unseen", now)
 
 
-def _signed(db: sqlite3.Connection, keys: list[tuple[str, str]], now: float) -> set[tuple[str, str]]:
-    """Those of `keys`, the router rows' `(row, reply)` pairs, whose `app:<device>:<path>:<answer_id>` reply an answer
-    of the app's signs (the coordinator's ruling on Task 36, in 40c): an `answer` record of that device and id whose
-    verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the form's item that showed the row as
-    its current step over the router rows' window (`_qna_ids`), so that a reply copied onto another row is signed by
-    nothing; that the gateway applied after the first such record, a `hold-apply` or `calling` record of the answer
-    following it (`_APPLIED_OPS`), since R1 is called for an answer only once its hold is applied, so that a reply
-    seen while the answer is still held is one that no call of the gateway's wrote, and is unsigned at once, no
-    premature signature kept (the whole-branch review's F6); and which the audit does not show undone after that first
-    record. The audit names an undone answer by the record that ended its hold untaken, whose `device_id` and
+def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
+            now: float) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """Of `keys`, the router rows' `(row, reply)` pairs, each with the option the router keyed for its row
+    (`RouterRow.choice`, from `submissions`) or None, those whose `app:<device>:<path>:<answer_id>` reply an answer of
+    the app's signs, and those that are judged again later; every other is unsigned.
+
+    An answer signs (the coordinator's ruling on Task 36, in 40c, and the residual round's on F6's extras): an `answer`
+    record of that device and id whose verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the
+    form's item that showed the row as its current step over the router rows' window (`_qna_ids`), so that a reply
+    copied onto another row is signed by nothing; that the gateway applied after the first such record, a `hold-apply`
+    or `calling` record of the answer following it (`_APPLIED_OPS`), since R1 is called for an answer only once its
+    hold is applied, so that a reply seen while the answer is still held is one that no call of the gateway's wrote,
+    and is unsigned at once, no premature signature kept (the whole-branch review's F6); which the audit does not show
+    undone after that first record; whose calls of R1 none was a replay, `replayed` true on its outcome's record, since
+    the gateway calls R1 a second time only after a `publishing` refusal, which writes no reply, so that a replay is a
+    reply that another process wrote first in the answer's name; and whose own choice, the option its row of `answers`
+    carries, is the one that the router keyed for the row, which a reply that another process wrote with another
+    option is not. The audit names an undone answer by the record that ended its hold untaken, whose `device_id` and
     `answer_id` are the answer's (`_UNDONE_OPS`): `hold-cancel`, John's Undo (C3.3), and `hold-drop`, the gateway's
     Not sent, after which R1 was never called for it, an applied hold's included. Once undone an answer stays so, a
-    replay's record after the undo included, since a replay places no hold again."""
+    replay's record after the undo included, since a replay places no hold again.
+
+    A pair that none of these refuses is judged again later, and not signed yet, while its row has keyed no option, as
+    while R1 is at work, or once it failed before it keyed one, or while its answer's newest call of R1 has no outcome
+    recorded, or no call was made: what keys the row, and the call's `replayed`, may yet refuse it."""
     answers = {key: (who["device_id"], who["answer_id"]) for key in keys
                if (who := winner_of(key[1]))["by"] == "app"}
     if not answers:
-        return set()
+        return set(), set()
     ids = json.dumps(sorted({answer_id for _, answer_id in answers.values()}))
     accepted: dict[tuple[str, str], list[tuple[int, object]]] = {}
     for row in db.execute("SELECT seq, device_id, answer_id, body FROM audit WHERE op = 'answer' "
@@ -747,20 +767,37 @@ def _signed(db: sqlite3.Connection, keys: list[tuple[str, str]], now: float) -> 
         "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
         (json.dumps(_UNDONE_OPS), ids))}
     applied: dict[tuple[str, str], int] = {}
-    for row in db.execute("SELECT seq, op, device_id, answer_id, json_extract(body, '$.status') AS status FROM audit "
+    replayed: set[tuple[str, str]] = set()
+    heard: dict[tuple[str, str], bool] = {}  # whether the answer's newest call of R1 has its outcome recorded
+    for row in db.execute("SELECT seq, op, device_id, answer_id, json_extract(body, '$.status') AS status, "
+                          "json_extract(body, '$.replayed') AS replayed FROM audit "
                           "WHERE op IN (SELECT value FROM json_each(?)) "
-                          "AND answer_id IN (SELECT value FROM json_each(?))", (json.dumps(_APPLIED_OPS), ids)):
+                          "AND answer_id IN (SELECT value FROM json_each(?)) ORDER BY seq",
+                          (json.dumps(_APPLIED_OPS), ids)):
+        answer = (row["device_id"], row["answer_id"])
         if row["op"] == "hold-apply" or row["status"] == CALLING:
-            answer = (row["device_id"], row["answer_id"])
             applied[answer] = max(row["seq"], applied.get(answer, 0))
+        if row["op"] == "router-call":
+            heard[answer] = row["status"] != CALLING
+            if row["replayed"] == 1:
+                replayed.add(answer)
+    chosen = {(row["device_id"], row["answer_id"]): row["choice"] for row in db.execute(
+        "SELECT device_id, answer_id, json_extract(payload, '$.choice') AS choice FROM answers WHERE op = 'answer' "
+        "AND answer_id IN (SELECT value FROM json_each(?))", (ids,))}
     steps = _qna_ids(db, now - ROUTER_WINDOW_S)
-    signed = set()
+    signed, unjudged = set(), set()
     for key, answer in answers.items():
         targets = {"qna:" + key[0], steps.get(key[0])}
         records = [seq for seq, target in accepted.get(answer, ()) if target in targets]
-        if records and undone.get(answer, 0) < min(records) < applied.get(answer, 0):
+        keyed = keys[key]
+        if (not records or not undone.get(answer, 0) < min(records) < applied.get(answer, 0)
+                or answer in replayed or (keyed is not None and chosen.get(answer) != str(keyed))):
+            continue
+        if keyed is None or not heard.get(answer, False):
+            unjudged.add(key)
+        else:
             signed.add(key)
-    return signed
+    return signed, unjudged
 
 
 # The measurements (§16.1, "Measurement from the first day").

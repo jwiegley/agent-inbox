@@ -697,8 +697,13 @@ def test_a_hold_of_a_device_the_roster_does_not_hold_active_is_void(tmp_path, mo
     assert run(ctx.holds.tick(T0 + 3)) == [] and calls == []
     assert hold_events(ctx)[-1]["reason"] == {"code": "revoked", "text": "Not sent", "at": ts(T0 + 3)}
 
-def test_the_engine_settling_the_apps_own_answer_leaves_its_hold(tmp_path):
+@pytest.mark.parametrize("status", ["resolved_elsewhere", "recorded"])
+def test_the_engine_settling_the_apps_own_answer_leaves_its_hold(tmp_path, status):
     # Rule 1 reads the router's row of the answer that this hold carries: its own reply is no answer that won over it.
+    # Amended for the residual round's ruling on F6's extras: while the item is still `held`, a row that left `pending`
+    # under its own answer's reply, `recorded`, credits that answer nothing, since no call of the gateway's wrote it,
+    # and the item is answered in the pane with no winner, which drops the answer's hold too; a row gone
+    # `resolved_elsewhere` under that reply still names the answer as the winner, and its hold is left.
     ctx = make_ctx(tmp_path)
     engine = Engine(ctx, FakeSources(now=T0, router_rows=[RouterRow(**router_row())]))
     ctx.holds.attach(engine)
@@ -711,11 +716,16 @@ def test_the_engine_settling_the_apps_own_answer_leaves_its_hold(tmp_path):
               "decision": None}
     put_item(ctx.db, {**get_item(ctx.db, ITEM), "state": "held", "stream": None, "answer": answer}, T0, ctx.tag_key)
     reply = f"app:{DEVICE}:screen:{ANSWER_ID}"
-    engine.sources = FakeSources(now=T0 + 1, router_rows=[RouterRow(**router_row(status="recorded", reply=reply,
+    engine.sources = FakeSources(now=T0 + 1, router_rows=[RouterRow(**router_row(status=status, reply=reply,
                                                                                     choice=1))])
     run(engine.tick())
-    assert get_item(ctx.db, ITEM)["state"] == "answered"
-    assert holds_of(ctx) == {own["hold_id"]: "held", other["hold_id"]: "dropped"}
+    item = get_item(ctx.db, ITEM)
+    if status == "recorded":
+        assert (item["state"], item["reason"]["code"]) == ("resolved_elsewhere", "answered_in_pane")
+        assert holds_of(ctx) == {own["hold_id"]: "dropped", other["hold_id"]: "dropped"}
+    else:
+        assert item["state"] == "resolved_elsewhere"
+        assert holds_of(ctx) == {own["hold_id"]: "held", other["hold_id"]: "dropped"}
 
 def test_the_loops_failed_look_is_logged_and_the_next_look_tries_again(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")

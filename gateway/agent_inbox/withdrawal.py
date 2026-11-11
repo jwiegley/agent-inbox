@@ -174,12 +174,15 @@ class Withdrawal:
         item is sending from the start of this process's call of R1 for its own answer, while one is in flight
         (`executors.router.call_age`, on the monotonic clock; M44 of the whole-branch review), else from the item's
         entry into `sending` (its latest event), and else from the first tick that saw the row submitting, never from
-        the row's `created` (P-F3). When the reply names the item's own answer, that answer takes
-        the receipt of the same reading (C11.2), as it would from the executor, so the strip follows the row (§12.4 A
-        step 7). The first sight of a timed status is kept in `timed` for the next tick. A reply that names no one the
-        router knows is answered in the pane, as C11 reads an unknown winner, and so is a row with no reply, whose
-        listeners are told of no winner (F-7; the coordinator's ruling on Task 26). An item never goes back: an
-        uncertain one stays so while its row waits, since `awaiting_confirmation` begins only before any outcome."""
+        the row's `created` (P-F3). When the reply names the item's own answer, that answer takes the receipt of the
+        same reading (C11.2), as it would from the executor, so the strip follows the row (§12.4 A step 7); but while
+        the item is still `held` such a reply credits the answer nothing, since R1 is called for an answer only once
+        its hold is applied and no call of the gateway's wrote it: the item is answered in the pane, with no winner,
+        so that the listeners drop the answer's hold at once, Not sent (the residual round's ruling on F6's extras).
+        The first sight of a timed status is kept in `timed` for the next tick. A reply that names no one the router
+        knows is answered in the pane, as C11 reads an unknown winner, and so is a row with no reply, whose listeners
+        are told of no winner (F-7; the coordinator's ruling on Task 26). An item never goes back: an uncertain one
+        stays so while its row waits, since `awaiting_confirmation` begins only before any outcome."""
         winner = row_winner(row.reply, row.choice, snap.now)
         if row.status == "resolved_elsewhere":
             code = ("superseded" if _newer_at(row, snap.router_rows) else
@@ -199,6 +202,12 @@ class Withdrawal:
         elif named["by"] not in ("app", "ha"):
             outcome = "resolved_elsewhere", "answered_in_pane", 0 if named["choice"] is None else 1, {
                 "key": named["choice"]}
+        elif item["state"] == "held" and holds_answer(item, named.get("device_id"), named.get("answer_id")):
+            # A reply in the name of the item's own answer while its hold is pending, which no call of the gateway's
+            # wrote, since R1 is called for an answer only once its hold is applied: the gateway never pressed, so the
+            # answer is credited nothing, and the item resolved elsewhere with no winner, which drops its hold, Not
+            # sent (the residual round's ruling on F6's extras).
+            return "resolved_elsewhere", "answered_in_pane", None, 0, {}, None
         else:  # an answer of the app's: its state is one of C1.5's codes too
             first = None
             if row.status in _TIMED:

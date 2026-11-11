@@ -1080,3 +1080,91 @@ def test_a_pages_first_showing_is_looked_for_within_the_reconciliations_window(t
     put_item(ctx.db, {**recent, "ask": "Ship it later?"}, T0, ctx.tag_key)
     start, end = health_module._day_bounds(date(2026, 11, 7), TZ)
     assert health_module._held_first_in(ctx.db, start, end) == {"k" * 64}
+
+
+# F6's extras (the residual round's ruling on the final fix wave's re-review of slice B, with standing F7's verifier):
+# a reply is signed only when the option that the router keyed for its row is the answer's own choice, and never by an
+# answer whose call of R1 was a replay, since the gateway calls R1 a second time only after a `publishing` refusal,
+# which writes no reply; and a pair is judged again later, not kept, while its row has keyed no option yet or its
+# answer's newest call of R1 has no outcome recorded.
+
+def given(ctx, device, answer_id, target, choice="1"):
+    """The answer's row of `answers`, the option it chose in its payload, as `api.writes._accept` writes it."""
+    ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
+                   "payload, signature, created_at) VALUES (?, ?, 'answer', ?, ?, NULL, 'held', '{}', ?, NULL, ?)",
+                   (device, answer_id, target, "0" * 64, json.dumps({"choice": choice}), T0))
+
+
+def heard(ctx, device, answer_id, target, *, replayed=False, status="recorded"):
+    """The outcome's record of the answer's call of R1, as the router executor writes it once R1 has answered."""
+    append_audit(ctx.db, audit_body("router-call", T0, device_id=device, answer_id=answer_id, target=target,
+                                    question_id=target.removeprefix("qna:"), status=status, reason=None,
+                                    replayed=replayed), T0)
+
+
+def applied_and_called(ctx, device, answer_id, target, choice="1", **outcome):
+    """An answer accepted, its hold applied and R1 called for it, as a legitimate answer leaves the audit; with
+    `outcome`, R1's reply heard (`heard`), else the call still at work."""
+    answered(ctx, device, answer_id, target)
+    given(ctx, device, answer_id, target, choice)
+    applied(ctx, device, answer_id, target)
+    applied(ctx, device, answer_id, target, "router-call")
+    if outcome:
+        heard(ctx, device, answer_id, target, **outcome)
+
+
+def recorded_row(device, answer_id, choice, row_id="aaaaaaaaaaaa"):
+    """The router's row `row_id` recorded under the app's reply of `device`'s answer, `choice` the option it keyed."""
+    return RouterRow(**router_row(id=row_id, status="recorded", reply=f"app:{device}:screen:{answer_id}",
+                                  choice=choice))
+
+
+def kept_pairs(ctx):
+    value = meta_get(ctx.db, CHECKED_KEY)
+    return [] if value is None else json.loads(value)
+
+
+@pytest.mark.parametrize("keyed,replayed,raised", [(1, False, False), (2, False, True), (1, True, True),
+                                                   (2, True, True)])
+def test_a_reply_is_signed_only_by_its_answers_own_choice_and_never_by_a_replay(tmp_path, keyed, replayed, raised):
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)
+    applied_and_called(ctx, device, COPIED, "qna:aaaaaaaaaaaa", choice="1", replayed=replayed)
+    row = recorded_row(device, COPIED, keyed)
+    check(Health(ctx), T0, router_rows=[row])
+    assert unsigned(ctx) == (["pipe:answer-unsigned:1"] if raised else [])
+    assert kept_pairs(ctx) == [[row.id, row.reply]]  # judged once and for all, signed or not
+
+
+def test_a_pair_is_judged_again_while_its_row_keyed_no_option_or_its_call_has_no_outcome(tmp_path):
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)
+    applied_and_called(ctx, device, COPIED, "qna:aaaaaaaaaaaa", choice="1")  # R1 at work, the row claimed
+    h = Health(ctx)
+    check(h, T0, router_rows=[recorded_row(device, COPIED, None)])  # no option keyed yet
+    check(h, T0 + 5, router_rows=[recorded_row(device, COPIED, 1)])  # the option keyed, the call still at work
+    assert (unsigned(ctx), kept_pairs(ctx)) == ([], [])
+    heard(ctx, device, COPIED, "qna:aaaaaaaaaaaa", replayed=True)  # R1 replayed it: another process wrote it first
+    check(h, T0 + 10, router_rows=[recorded_row(device, COPIED, 1)])
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]
+    assert kept_pairs(ctx) == [["aaaaaaaaaaaa", f"app:{device}:screen:{COPIED}"]]
+
+
+def test_a_reply_whose_keyed_option_is_not_the_answers_is_unsigned_while_its_call_is_still_at_work(tmp_path):
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)
+    applied_and_called(ctx, device, COPIED, "qna:aaaaaaaaaaaa", choice="1")
+    check(Health(ctx), T0, router_rows=[recorded_row(device, COPIED, 2)])  # a forger's 2 in John's name
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1"] and len(kept_pairs(ctx)) == 1
+
+
+def test_a_reply_keyed_by_r1_for_an_answer_that_left_no_option_and_no_outcome_is_never_raised(tmp_path):
+    # R1 claimed the row and failed before it keyed an option, `unconfirmed`: no submission, so the row keys none, and
+    # the pair is judged at each check and never raised, nor kept.
+    ctx = make_ctx(tmp_path)
+    device = enrol(ctx)
+    applied_and_called(ctx, device, COPIED, "qna:aaaaaaaaaaaa", choice="1", status="unconfirmed")
+    h = Health(ctx)
+    for at in (T0, T0 + 5, T0 + 10):
+        check(h, at, router_rows=[recorded_row(device, COPIED, None)])
+    assert (unsigned(ctx), kept_pairs(ctx)) == ([], [])
