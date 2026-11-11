@@ -253,11 +253,19 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// Keeps `messages`, the chat `chatId`'s from `GET /v1/chats/{id}/messages`, merged with those stored by message id: a
     /// message stored with a higher `seq`, as a sync or the stream may have brought meanwhile, stays. Then, when `epoch` is
     /// still the store's resync epoch, the chat counts as refilled at it; a resync since leaves it to be refilled again.
-    public func refill(_ messages: [ChatMessage], chatId: String, epoch: Int) throws {
+    ///
+    /// A chat whose stored item retention has cut, or whose `leftAt` is more than 7 days before `now`, keeps its messages
+    /// withheld, their `text` and `ask` blanked, as `Retention` leaves them, in the refill's own transaction: a chat opened
+    /// from the history after its content's days does not get its text back on disk (§13.7; the re-review of slice A).
+    public func refill(_ messages: [ChatMessage], chatId: String, epoch: Int, now: WireTime) throws {
         let encoded = try messages.filter { $0.chatId == chatId }.map { ($0, try StoredJSON.text($0)) }
         try writer.write { db in
+            let contentIsOver = try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM item WHERE id = ? AND (pruned = 1 OR leftAt < ?))",
+                arguments: [chatId, now.millis - Retention.content]) ?? false
             for (whole, json) in encoded {
-                let (message, kept) = try Self.storedForm(of: whole, json: json, in: db)
+                let (message, kept) = contentIsOver
+                    ? try Self.withheldForm(of: whole, json: json) : try Self.storedForm(of: whole, json: json, in: db)
                 try db.execute(
                     sql: """
                         INSERT INTO message (chatId, messageId, seq, at, json) VALUES (?, ?, ?, ?, ?)
@@ -587,6 +595,11 @@ public final class InboxStore: AnswerJournal, Sendable {
     ) throws -> (message: ChatMessage, json: String) {
         let sql = "SELECT positron FROM item WHERE id = ?"
         guard try Bool.fetchOne(db, sql: sql, arguments: [message.chatId]) == true else { return (message, json) }
+        return try withheldForm(of: message, json: json)
+    }
+
+    /// `message`, whose JSON is `json`, withheld, its `text` and `ask` blanked, with its JSON.
+    private static func withheldForm(of message: ChatMessage, json: String) throws -> (message: ChatMessage, json: String) {
         if message.withheld && message.text == nil && message.ask == nil { return (message, json) }
         var withheld = message
         withheld.text = nil

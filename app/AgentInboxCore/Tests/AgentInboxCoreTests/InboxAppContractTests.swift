@@ -1550,7 +1550,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     @Test func anOpenChatIsRefilledAfterAResync() async throws {
         let f = fake()
         let a = try await launched(platform(f))
-        await a.networkChanged()
+        // A refill starts only while the app is in front (the re-review of slice A): the app comes to the front first.
+        await a.foreground()
         let chat = try #require(a.chatModel(for: item(8)))
         await chat.load()
         f.script("GET", "/v1/sync", status: 410, json: #"{"error": {"code": "resync", "reason": "Too far behind: reloading.", "args": {"oldest": 900, "head": 1012}, "retry_after_s": null}}"#)
@@ -1558,6 +1559,34 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try await until { chat.entries.contains { $0.id == "m-1000" } }
         #expect(requests(f, to: "/v1/chats/\(item(8).id)/messages").count >= 1)
         #expect(try a.store.messages(chatId: item(8).id).contains { $0.messageId == "m-1000" })
+        await a.background()
+    }
+
+    /// The re-review of slice A (M37): the background's stop ends a chat's refill on its way, leaving the chat to be refilled;
+    /// out of the front, a change starts no refill; back in front, hera heard refills the chat.
+    @Test func aChatsRefillStartsOnlyInFrontAndStopsWithTheBackground() async throws {
+        let f = fake(), path = "/v1/chats/\(item(8).id)/messages", h = Holding(f, holding: path)
+        let a = try await launched(platform(h))
+        await a.foreground()
+        let chat = try #require(a.chatModel(for: item(8)))
+        await chat.load()
+        f.script("GET", "/v1/sync", status: 410, json: #"{"error": {"code": "resync", "reason": "Too far behind: reloading.", "args": {"oldest": 900, "head": 1012}, "retry_after_s": null}}"#)
+        await a.networkChanged()
+        try await h.arrived()
+        await a.background()
+        #expect(try a.store.refillEpoch(chatId: item(8).id) != nil && a.store.messages(chatId: item(8).id).isEmpty)
+        f.emit(archiveMigrated)
+        await a.networkChanged()
+        // The chat gets its message only from the change, after hera heard: the change has then been applied. The 200 ms
+        // check is of something that must not happen (F27).
+        try await until { chat.entries.contains { $0.id == "m-2000" } }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(h.listeners(to: path).count == 1, "no refill starts out of the front")
+        await a.foreground()
+        try await until { chat.entries.contains { $0.id == "m-1000" } }
+        #expect(h.listeners(to: path).count == 2)
+        #expect(try a.store.refillEpoch(chatId: item(8).id) == nil)
+        await a.background()
     }
 
     /// F22 (as amended): a resync and the refill after it, end to end against the fake with nothing scripted. A cursor above
@@ -1567,7 +1596,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     @Test func aResyncTheFakeAsksForIsFollowedByTheChatsRefill() async throws {
         let f = fake()
         let a = try await launched(platform(f))
-        await a.networkChanged()
+        // A refill starts only while the app is in front (the re-review of slice A): the app comes to the front first.
+        await a.foreground()
         #expect(try a.store.messages(chatId: item(8).id).map(\.messageId).sorted() == fixtureMessages.sorted())
         try a.store.apply(SyncBatch(
             items: [], messages: [], holds: [], roster: nil, next: 2000, counts: nil, health: nil, audit: nil))
@@ -1581,6 +1611,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try await until { chat.entries.map(\.id) == all }
         #expect(requests(f, to: "/v1/chats/\(item(8).id)/messages").count == 1)
         #expect(try a.store.messages(chatId: item(8).id).count == 6)
+        await a.background()
     }
 
     @Test func everyOpenChatGetsItsMessagesAfterEachChange() async throws {
@@ -1674,15 +1705,26 @@ final class Holding: HTTPTransport, Sendable {
         }
     }
 
-    private func hold() async -> Result<Void, TransportError> {
-        await withCheckedContinuation { continuation in
-            let outcome = state.withLock { state in
-                state.arrived = true
-                if state.outcome == nil { state.waiting = continuation }
-                return state.outcome
+    /// Waits for `release`. A task cancelled while it waits stops waiting and throws `CancellationError`, as a cancelled call
+    /// on the network does, so that the app's stop of a request held here ends (the re-review of slice A).
+    private func hold() async throws -> Result<Void, TransportError> {
+        let outcome = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let outcome = state.withLock { state in
+                    state.arrived = true
+                    if state.outcome == nil && !Task.isCancelled { state.waiting = continuation }
+                    return state.outcome ?? (Task.isCancelled ? .failure(.lost) : nil)
+                }
+                if let outcome { continuation.resume(returning: outcome) }
             }
-            if let outcome { continuation.resume(returning: outcome) }
+        } onCancel: {
+            state.withLock { state in
+                defer { state.waiting = nil }
+                return state.waiting
+            }?.resume(returning: .failure(.lost))
         }
+        try Task.checkCancellation()
+        return outcome
     }
 }
 

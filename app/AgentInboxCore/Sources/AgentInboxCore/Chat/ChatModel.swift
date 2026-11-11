@@ -98,6 +98,8 @@ public final class ChatModel {
     private let outbox: Outbox
     private let now: @Sendable () -> Date
     private let timeZone: TimeZone
+    /// Whether the app is in front, which a refill needs to start (`refillIfNeeded()`; M37, the re-review of slice A).
+    private let inFront: @MainActor () -> Bool
 
     /// The chat's messages as the store last gave them. A Positron chat's are withheld, and say only what hera has (C1.6).
     private var stored: [ChatMessage] = []
@@ -127,18 +129,20 @@ public final class ChatModel {
     private var fetchAgain = false
     /// Whether a Positron chat's last fetch of its text failed, so that hera heard again fetches it again (`heardHera()`).
     private var fetchFailed = false
-    /// The refill of a personal chat's messages after a resync on its way (F12), and whether the last one failed, so that
-    /// hera heard again runs it again (`heardHera()`).
+    /// The refill of a personal chat's messages after a resync on its way (F12), and whether one is owed: the last failed,
+    /// was stopped when the app left the front, or could not start out of the front, so that hera heard again runs it again
+    /// (`heardHera()`).
     private var refilling: Task<Void, Never>?
-    private var refillFailed = false
+    private var refillOwed = false
     /// The most messages a page of the refill asks for (C3.2).
     nonisolated private static let refillPageLimit = 200
 
     /// A chat for `chat`, the item as its row or `InboxApp.whole(_:)` gave it. `now` stamps what John sends, and `timeZone`
-    /// is the zone of the dividers' times.
+    /// is the zone of the dividers' times. `inFront` says whether the app is in front, so that no refill starts after it has
+    /// left (`InboxApp` gives its own; a model on its own counts as in front).
     public init(
         chat: Item, client: GatewayClient, store: InboxStore, flow: AnswerFlow, outbox: Outbox,
-        now: @escaping @Sendable () -> Date, timeZone: TimeZone
+        now: @escaping @Sendable () -> Date, timeZone: TimeZone, inFront: @escaping @MainActor () -> Bool = { true }
     ) {
         self.chat = chat
         self.client = client
@@ -147,6 +151,7 @@ public final class ChatModel {
         self.outbox = outbox
         self.now = now
         self.timeZone = timeZone
+        self.inFront = inFront
     }
 
     // MARK: What the screen shows
@@ -199,7 +204,8 @@ public final class ChatModel {
     // MARK: Reading
 
     /// Reads the chat as it stands, and where John's reading resumes. A personal chat's messages, its newer snapshot and its
-    /// draft come from the store, its messages refilled from hera first when a resync emptied them (`refillIfNeeded()`, F12).
+    /// draft come from the store, and are listed at once; when a resync emptied its messages, they are then refilled from hera
+    /// (`refillIfNeeded()`, F12), and the chat is listed again once the refill ends (the re-review of slice A).
     /// A Positron chat's text is fetched into memory, the chat itself too when the copy held is
     /// withheld or older than the store's: the chat view calls this again when the app comes back to the foreground, after
     /// `forgetPositronText`. A fetch hera refuses shows its `error.reason`, and one that gets no answer the offline line, until
@@ -212,6 +218,8 @@ public final class ChatModel {
             takeStoredSnapshot()
             if let messages = try? store.messages(chatId: chat.id) { stored = messages }
             if draft.isEmpty, let kept = try? store.draft(chatId: chat.id) { draft = kept }
+            firstUnreadID = firstUnread()
+            rebuild()
             await refillIfNeeded().value
         }
         firstUnreadID = firstUnread()
@@ -250,7 +258,7 @@ public final class ChatModel {
     public func heardHera() {
         clearConnectionLine()
         if fetchFailed, holdsText { fetchText() }
-        if refillFailed { refillIfNeeded() }
+        if refillOwed { refillIfNeeded() }
     }
 
     // MARK: The refill after a resync (C3.2, F12)
@@ -260,10 +268,16 @@ public final class ChatModel {
     /// `before` the oldest `seq` read so far while `more`, keeps the pages through `InboxStore.refill`, which merges them with
     /// what a sync brought meanwhile, and lists the chat again. A refill hera refuses or that gets no answer shows the line a
     /// failed fetch shows, leaves the chat to be refilled, and runs again once hera is heard. A Positron chat is never
-    /// refilled: its text is held in memory only, the latest page of it (`fetchOnce()`). Returns the refill on its way.
+    /// refilled: its text is held in memory only, the latest page of it (`fetchOnce()`). A refill starts only while the app is
+    /// in front; out of it, the refill is owed, and runs once hera is heard in front again (M37, the re-review of slice A).
+    /// Returns the refill on its way.
     @discardableResult
     public func refillIfNeeded() -> Task<Void, Never> {
         if let refilling { return refilling }
+        guard inFront() else {
+            if !chat.positron, (try? store.refillEpoch(chatId: chat.id)) != nil { refillOwed = true }
+            return Task {}
+        }
         let task = Task { [weak self] in
             guard let self else { return }
             await refillOnce()
@@ -286,14 +300,25 @@ public final class ChatModel {
                 guard page.more, let oldest = messages.map(\.seq).min(), oldest < before ?? Int.max else { break }
                 before = oldest
             }
-            try store.refill(pages, chatId: chat.id, epoch: epoch)
-            refillFailed = false
+            // A refill stopped as the app left the front keeps nothing, and the chat stays to be refilled.
+            try Task.checkCancellation()
+            try store.refill(pages, chatId: chat.id, epoch: epoch, now: WireTime(date: now()))
+            refillOwed = false
             if let messages = try? store.messages(chatId: chat.id) { stored = messages }
             rebuild()
         } catch {
-            refillFailed = true
-            setConnectionLine(line(for: error))
+            refillOwed = true
+            if !Task.isCancelled { setConnectionLine(line(for: error)) }
         }
+    }
+
+    /// The app left the front: the refill on its way, if any, stops, and this returns once it has ended. The chat is left to
+    /// be refilled, its resync epoch unmarked, at its next load or once hera is heard in front again (M37, the re-review of
+    /// slice A).
+    public func stopRefilling() async {
+        guard let refilling else { return }
+        refilling.cancel()
+        await refilling.value
     }
 
     /// The connection's line goes: hera was heard.

@@ -488,7 +488,9 @@ public final class InboxApp {
         chatScreens[chat.id, default: 0] += 1
         closedChats.remove(chat.id)
         if let model = chats[chat.id] { return model }
-        let model = ChatModel(chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: now, timeZone: timeZone)
+        let model = ChatModel(
+            chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: now, timeZone: timeZone,
+            inFront: { [weak self] in self?.inFront ?? false })
         chats[chat.id] = model
         return model
     }
@@ -1086,8 +1088,8 @@ public final class InboxApp {
         moveExpiredMessages()
     }
 
-    /// Stops the live loop, the syncs and the flush on their way, and waits for each to end, so that nothing more reaches
-    /// hera or the store until the next foreground.
+    /// Stops the live loop, the syncs, the flush and the chats' refills on their way, and waits for each to end, so that
+    /// nothing more reaches hera or the store until the next foreground.
     private func stopTalking() async {
         let running = [live, flushing].compactMap { $0 }
         let syncs = Array(syncing.values)
@@ -1099,6 +1101,9 @@ public final class InboxApp {
         }
         for task in syncs {
             _ = await task.value
+        }
+        for chat in chats.values {
+            await chat.stopRefilling()
         }
     }
 

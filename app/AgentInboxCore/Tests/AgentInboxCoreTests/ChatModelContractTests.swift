@@ -50,10 +50,11 @@ import AgentInboxFixtures
         return item
     }
 
-    /// A chat model for `chat` over `t`, its store holding `messages`, loaded unless `load` is false.
+    /// A chat model for `chat` over `t`, its store holding `messages`, loaded unless `load` is false; `inFront` says whether
+    /// the app is in front.
     func open(
         _ chat: Item, _ t: any HTTPTransport, messages: [ChatMessage] = [], store: InboxStore? = nil, knobs: Knobs? = nil,
-        load: Bool = true
+        load: Bool = true, inFront: @escaping @MainActor () -> Bool = { true }
     ) async throws -> Chat {
         let clock = self.clock, knobs = knobs ?? Knobs(.live(lastHeard: clock.now))
         let store = try store ?? InboxStore.inMemory(), outbox = Outbox(store: store)
@@ -62,7 +63,9 @@ import AgentInboxFixtures
         let flow = AnswerFlow(
             client: client, outbox: outbox, holdMs: { knobs.holdMs }, connection: { knobs.connection }, now: { clock.now },
             timeZone: zone)
-        let model = ChatModel(chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: { clock.now }, timeZone: zone)
+        let model = ChatModel(
+            chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: { clock.now }, timeZone: zone,
+            inFront: inFront)
         if load { await model.load() }
         return Chat(model: model, store: store, outbox: outbox, flow: flow, knobs: knobs)
     }
@@ -1236,6 +1239,74 @@ import AgentInboxFixtures
         #expect(queries.count == 2 && !queries[0].contains("before=") && queries[1].contains("before=2"))
         _ = try await open(item(chatId), t, store: store)
         #expect(gets(t).count == 2)
+    }
+
+    /// The re-review of slice A: a chat that left the stream more than 7 days ago, opened from the history after a resync,
+    /// is refilled withheld: no text or ask of its messages reaches the store (§13.7), whether or not retention has run since.
+    @Test func aChatPastItsContentDaysIsRefilledWithheld() async throws {
+        for pruneFirst in [false, true] {
+            let t = ScriptedTransport(), store = try InboxStore.inMemory()
+            let old = item(chatId) {
+                $0.stream = nil
+                $0.reason = Reason(code: "marked_read", text: "Marked read", at: WireTime(date: clock.now - 8 * 86_400))
+            }
+            try store.replaceAll(open: [], history: [old], head: 10)
+            if pruneFirst { try store.prune(now: WireTime(date: clock.now)) }
+            t.on("GET", messagesPath, status: 200, json: page([message("m-1", seq: 1), message("m-2", seq: 2)]))
+            _ = try await open(old, t, store: store)
+            #expect(gets(t) == [messagesPath])
+            let kept = try store.messages(chatId: chatId)
+            #expect(kept.map(\.messageId) == ["m-1", "m-2"], "pruned first: \(pruneFirst)")
+            #expect(kept.allSatisfy { $0.withheld && $0.text == nil && $0.ask == nil }, "pruned first: \(pruneFirst)")
+        }
+    }
+
+    /// The re-review of slice A: a chat lists the messages the store holds at once, while the refill after a resync is on
+    /// its way, and lists the refilled ones when it ends.
+    @Test func aChatListsItsStoredMessagesWhileItsRefillIsOnItsWay() async throws {
+        let t = ScriptedTransport(), store = try InboxStore.inMemory()
+        try store.replaceAll(open: [], history: [], head: 10)
+        let m1 = message("m-1", seq: 1, at: time(1)), m2 = message("m-2", seq: 2, at: time(2))
+        try keep([m2], in: store)
+        let gate = t.gate("GET", messagesPath)
+        t.on("GET", messagesPath, status: 200, json: page([m2, m1], more: false))
+        let c = try await open(item(chatId), t, store: store, load: false)
+        let loading = Task { await c.model.load() }
+        try await gate.arrived()
+        #expect(c.model.entries.map(\.id) == ["m-2"])
+        gate.open()
+        await loading.value
+        #expect(c.model.entries.map(\.id) == ["m-1", "m-2"])
+    }
+
+    /// The re-review of slice A (M37): a refill starts only while the app is in front; out of it, the chat is owed one, which
+    /// runs once hera is heard in front. A refill stopped as the app leaves the front keeps nothing, shows no line, and leaves
+    /// the chat's resync epoch unmarked, so that it runs again.
+    @Test func aRefillStartsOnlyInFrontAndStopsWhenTheAppLeaves() async throws {
+        @MainActor final class Front { var isIn = false }
+        let t = ScriptedTransport(), store = try InboxStore.inMemory(), front = Front()
+        try store.replaceAll(open: [], history: [], head: 10)
+        let m1 = message("m-1", seq: 1, at: time(1))
+        let c = try await open(item(chatId), t, store: store, inFront: { front.isIn })
+        c.model.messagesChanged([])
+        c.model.heardHera()
+        #expect(gets(t).isEmpty)
+        // In front, hera heard runs the refill owed; the app leaves while it is on its way. The page still comes back, as
+        // hera's answer to a request already sent would, and the stopped refill keeps nothing of it.
+        front.isIn = true
+        t.on("GET", messagesPath, status: 200, json: page([m1], more: false), delay: .seconds(60))
+        c.model.heardHera()
+        try await eventually { gets(t).count == 1 }
+        front.isIn = false
+        await c.model.stopRefilling()
+        #expect(try store.refillEpoch(chatId: chatId) != nil && store.messages(chatId: chatId).isEmpty)
+        #expect(c.model.entries.isEmpty && c.model.line == nil)
+        // In front again, the next load refills it.
+        front.isIn = true
+        t.on("GET", messagesPath, status: 200, json: page([m1], more: false))
+        await c.model.load()
+        #expect(c.model.entries.map(\.id) == ["m-1"])
+        #expect(try store.refillEpoch(chatId: chatId) == nil)
     }
 
     /// F12: a chat no resync emptied fetches nothing on opening; a refill that fails leaves the chat marked, shows the line,
