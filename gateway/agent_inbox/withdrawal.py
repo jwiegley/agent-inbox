@@ -176,9 +176,11 @@ class Withdrawal:
         entry into `sending` (its latest event), and else from the first tick that saw the row submitting, never from
         the row's `created` (P-F3). When the reply names the item's own answer, that answer takes the receipt of the
         same reading (C11.2), as it would from the executor, so the strip follows the row (§12.4 A step 7); but while
-        the item is still `held` such a reply credits the answer nothing, since R1 is called for an answer only once
-        its hold is applied and no call of the gateway's wrote it: the item is answered in the pane, with no winner,
-        so that the listeners drop the answer's hold at once, Not sent (the residual round's ruling on F6's extras).
+        the item is still `held` by the answer's own hold, pending (`_own_hold_pending`), such a reply credits the
+        answer nothing, since R1 is called for an answer only once its hold is applied and no call of the gateway's
+        wrote it: the item is answered in the pane, with no winner, so that the listeners drop the answer's hold at
+        once, Not sent (the residual round's ruling on F6's extras); an item that a later Mark read or Done holds after
+        the answer's hold was applied is read as above (the R2 round's ruling).
         The first sight of a timed status is kept in `timed` for the next tick. A reply that names no one the router
         knows is answered in the pane, as C11 reads an unknown winner, and so is a row with no reply, whose listeners
         are told of no winner (F-7; the coordinator's ruling on Task 26). An item never goes back: an uncertain one
@@ -202,11 +204,13 @@ class Withdrawal:
         elif named["by"] not in ("app", "ha"):
             outcome = "resolved_elsewhere", "answered_in_pane", 0 if named["choice"] is None else 1, {
                 "key": named["choice"]}
-        elif item["state"] == "held" and holds_answer(item, named.get("device_id"), named.get("answer_id")):
+        elif (item["state"] == "held" and holds_answer(item, named.get("device_id"), named.get("answer_id"))
+              and _own_hold_pending(self.ctx.db, item)):
             # A reply in the name of the item's own answer while its hold is pending, which no call of the gateway's
             # wrote, since R1 is called for an answer only once its hold is applied: the gateway never pressed, so the
             # answer is credited nothing, and the item resolved elsewhere with no winner, which drops its hold, Not
-            # sent (the residual round's ruling on F6's extras).
+            # sent (the residual round's ruling on F6's extras). An item that a later Mark read or Done holds, its
+            # answer's hold applied, is read as any answer of the app's (the R2 round's ruling).
             return "resolved_elsewhere", "answered_in_pane", None, 0, {}, None
         else:  # an answer of the app's: its state is one of C1.5's codes too
             first = None
@@ -815,6 +819,20 @@ def send_reply(db: sqlite3.Connection, send_id: str) -> tuple[str | None, str | 
     if send is None:
         return None, None
     return send["state"], None if send["data"] is None else json.loads(send["data"])["text"]
+
+
+def _own_hold_pending(db: sqlite3.Connection, item: dict) -> bool:
+    """Whether the hold of the answer that `item` holds is still pending: the answer's row of `answers` still `held`,
+    or the hold that the item's answer, or else that row, names still `held` in `holds`; read in the caller's
+    transaction. False once the hold is applied, dropped or cancelled, whatever later write holds the item."""
+    answer = item["answer"] or {}
+    row = db.execute("SELECT hold_id, state FROM answers WHERE device_id = ? AND answer_id = ?",
+                     (answer.get("device_id"), answer.get("answer_id"))).fetchone()
+    if row is not None and row["state"] == "held":
+        return True
+    hold_id = answer.get("hold_id") or (None if row is None else row["hold_id"])
+    hold = None if hold_id is None else db.execute("SELECT state FROM holds WHERE hold_id = ?", (hold_id,)).fetchone()
+    return hold is not None and hold["state"] == "held"
 
 
 def _closed_by_reply(db: sqlite3.Connection, item: dict) -> str | None:
