@@ -1,4 +1,5 @@
 # gateway/tests/test_answer.py
+import copy
 import json
 from pathlib import Path
 import pytest
@@ -7,7 +8,10 @@ from agent_inbox.store import put_item, get_item
 from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.stewards import StewardReader, parse_q_line
 from agent_inbox.engine import Engine
+from agent_inbox.shape.cards import join_claude, shape_card
+from agent_inbox.shape.steward import shape_steward_question
 from tests.fakes import FakeSources
 from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, router_row
 
@@ -78,6 +82,40 @@ def test_risky_paths_and_switches(tmp_path):
             assert (r.status, (await r.json())["error"]["code"]) == (503, "writes_disabled")
     run(go())
 
+@pytest.mark.parametrize("which", ["card", "steward"])
+def test_an_item_protected_by_a_word_in_one_option_alone_refuses_the_swipe(tmp_path, which):
+    # M56: the shapers' own risk, from a word of VOCAB in one option alone, carried through POST /answer: a swipe is a
+    # risky path (§12.7 check 8) and nothing is held, while the same answer from the screen is taken.
+    ctx, d, _ = setup(tmp_path)
+    if which == "card":
+        snapshot = copy.deepcopy(router_row()["snapshot"])
+        snapshot["options"]["2"] = "Delete skipped lanes"
+        transcript = json.loads((FIX / "transcript_menu.json").read_text())
+        transcript["pending_questions"][0]["questions"][0]["options"][1]["label"] = "Delete skipped lanes"
+        shaped = shape_card(RouterRow(**router_row(id="5a5a5a5a5a5a", snapshot=snapshot)),
+                            join=join_claude(snapshot, transcript), session=None, positron_hosts=())
+        item_id, choice = "qna:5a5a5a5a5a5a", "1"
+    else:
+        steward = StewardReader(ctx.cfg.conductor_dir).scan()["nix-steward"]
+        line = parse_q_line("Q nix-4: settle the pin: A push it to origin, B hold?")
+        shaped = shape_steward_question(steward, q_id="nix-4", row=next(q for q in steward.ledger.questions
+                                                                        if q.q == "nix-4"),
+                                        qline=line, page=None, detail=None, session=None, positron_hosts=(),
+                                        first_seen=float(NOW))
+        item_id, choice = "stq:nix-steward:nix-4", "A"
+    assert shaped["risk"]["level"] == "protected" and shaped["risk"]["rule"] in ("vocab:delete", "vocab:push")
+    shaped.update(seq=0, rev=0, display_digest="", tag="")
+    digest = put_item(ctx.db, shaped, float(NOW), ctx.tag_key)["display_digest"]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, item_id, choice=choice, display_digest=digest, path="swipe")
+            assert await refusal(r) == (422, "risky_path")
+            assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0
+            r = await post_to(c, d, item_id, choice=choice, display_digest=digest)
+            assert r.status == 202, await r.text()
+    run(go())
+
+
 def test_hold_dropped_when_router_row_leaves_pending(tmp_path):
     ctx, d, _ = setup(tmp_path)
     discord = RouterRow(**router_row(status="recorded", reply="1435990000000000000", choice=2))
@@ -107,15 +145,24 @@ def test_second_device_inside_hold_gets_409_with_winner(tmp_path):
             assert len(routed(ctx)) == 1
     run(go())
 
-def test_answer_refused_on_unreachable_host(tmp_path):
-    ctx, d, _ = setup(tmp_path, asker={**json.loads((FIX / "item_d1.json").read_text())["asker"], "host": "clio"})
-    ctx.catalog.set_hosts({"hera": HostState(True, 0.0, NOW), "clio": HostState(False, NOW - 600, None)})
+@pytest.mark.parametrize("host", ["clio", "hera"])
+def test_answer_refused_on_unreachable_host(tmp_path, host):
+    # M58: refused for an item of any host whose last listing failed: a card on clio, and the fixture's steward
+    # question, whose host is hera, while hera's own listing has failed. Nothing is held, bound or sent.
+    asker = {**json.loads((FIX / "item_d1.json").read_text())["asker"], "host": "clio"}
+    ctx, d, _ = setup(tmp_path, **({"asker": asker} if host == "clio" else {}))
+    item_id, choice = (ITEM, "1") if host == "clio" else ("stq:nix-steward:nix-4", "A")
+    digest = D1 if host == "clio" else steward_question(ctx)
+    up, down = HostState(True, 0.0, NOW), HostState(False, NOW - 600, None)
+    ctx.catalog.set_hosts({"hera": down if host == "hera" else up, "clio": down if host == "clio" else up})
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await post(c, d)
+            r = await post_to(c, d, item_id, choice=choice, display_digest=digest)
             got = await r.json()
-            assert (r.status, got["error"]["code"], got["error"]["args"]["host"]) == (503, "host_unreachable", "clio")
+            assert (r.status, got["error"]["code"], got["error"]["args"]["host"]) == (503, "host_unreachable", host)
     run(go())
+    assert ctx.calls == [] and answers(ctx) == []
+    assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0
 
 def test_permission_dialog_needs_the_pane(tmp_path):
     three = [option("1", "Yes"), option("2", "Yes, and don't ask again for git push commands"), option("3", "No")]

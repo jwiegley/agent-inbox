@@ -390,3 +390,11 @@ def test_the_line_and_the_detail_of_a_question_in_the_last_response(response, li
     # The engine takes both from one scan (the coordinator's ruling on Task 21): the line found, the detail above it.
     assert steward_line_and_detail(response, "nix-4") == (None if line is None else parse_q_line(line), detail)
     assert steward_detail(response, "nix-4") == (None if line is None else detail)  # the detail alone, as before
+
+
+def test_a_word_in_one_option_alone_protects_a_steward_question(tmp_path):
+    # M56: the steward shaper hands its options to assess: the line's ask and the row's summary hold no word of VOCAB,
+    # option A's words alone hold `push`.
+    item = build(files(tmp_path), qline=parse_q_line("Q nix-4: settle the pin: A push it to origin, B hold?"))
+    assert (item["ask"], [o["label"] for o in item["options"]]) == ("settle the pin", ["push it to origin", "hold"])
+    assert item["risk"] == {"level": "protected", "rule": "vocab:push", "context_word": None}

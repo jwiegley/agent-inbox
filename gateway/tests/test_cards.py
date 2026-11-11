@@ -544,3 +544,22 @@ def test_only_a_claude_menu_or_review_takes_its_pane_context():
                          "confirmation": True, "command_permission": True, "fingerprint": "a" * 64})
     item = shape_card(perm, join=None, session=SESSION, positron_hosts=(), capture=AGENT + MENU_BLOCK)
     assert item["context"] == perm.snapshot["body"].strip("\n")  # a dialog's context is its command, as the body
+
+
+# M56: the shaper hands a card's options to assess, so a word of VOCAB in one option's label alone, or in its
+# description alone, protects the card; no other text of the card holds it, so it is no context mark either.
+
+def test_a_word_in_one_options_label_or_description_alone_protects_a_card():
+    snapshot = copy.deepcopy(row().snapshot)
+    snapshot["options"]["2"] = "Delete skipped lanes"
+    labelled = copy.deepcopy(TRANSCRIPT)
+    labelled["pending_questions"][0]["questions"][0]["options"][1]["label"] = "Delete skipped lanes"
+    item = shape_card(row(snapshot=snapshot), join=join_claude(snapshot, labelled), session=SESSION,
+                      positron_hosts=())
+    assert [(o["label"], o["enabled"]) for o in item["options"]] == [("Strict", True), ("Delete skipped lanes", True)]
+    assert item["risk"] == {"level": "protected", "rule": "vocab:delete", "context_word": None}
+    described = copy.deepcopy(TRANSCRIPT)
+    described["pending_questions"][0]["questions"][0]["options"][1]["description"] = "Report them, then rm -rf build."
+    item = shape_card(row(), join=join_claude(row().snapshot, described), session=SESSION, positron_hosts=())
+    assert item["options"][1]["description"] == "Report them, then rm -rf build."
+    assert item["risk"] == {"level": "protected", "rule": "vocab:rm -rf", "context_word": None}
