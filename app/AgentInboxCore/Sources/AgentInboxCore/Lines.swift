@@ -421,6 +421,10 @@ public enum Lines {
     /// not list.
     public static let scan = "Scan"
 
+    /// The pairing screen's line above Scan, which says what to scan and where it comes from (M57; an appendix A row the docs
+    /// pass adds).
+    public static let scanHint = "Run agent-inbox pair on hera, then scan its code."
+
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 
     // The device's line for each held write, shown from the tap until the gateway's `receipt.text` replaces it. `title` is the
@@ -1015,10 +1019,12 @@ public enum Lines {
     // MARK: A store that cannot open (§13.7)
 
     /// The window's line while the app's model cannot be made because its store does not open: a protection that cannot be
-    /// set, a migration that fails on a full disk, or a damaged store that cannot be moved aside. The app tries again each
-    /// time it comes to the front, and at each link it is opened with; the error itself goes to the unified log, never to the
-    /// screen (review 1 of Task 30b; a line appendix A does not list yet).
-    public static let storeCouldNotOpen = "Store could not open: tries again each time the app opens"
+    /// set, a migration that fails on a full disk, or a damaged store that cannot be moved aside; and the pairing screen's
+    /// once a pairing hera took cannot be read back from the store. The next launch tries again in both; the window also
+    /// tries at each return to the front and at each link, the pairing screen not, so the line claims the launch alone
+    /// (ruling on Task 35b's claim). The error itself goes to the unified log, never to the screen (review 1 of Task 30b; a
+    /// line appendix A does not list yet).
+    public static let storeCouldNotOpen = "Store could not open: tries again at the app's next launch"
 
     /// The 2 s line of a sheet whose read of the store failed, as while the device locks (§13.7): `Not sent ({n}) · Review`'s
     /// answers, or the filter's choices, which then show as they were (ruling on Task 32's reads, Task 35b; a line appendix A

@@ -68,5 +68,9 @@ import Testing
         #expect(Lines.clearTheBreaker == "Clear the breaker" && Lines.reviewRouter == "Review router" && Lines.reviewBuilds == "Review builds")
         #expect(Lines.exportTimeLog == "Export time log" && Lines.stewardDigest == "Digest")
         #expect(Lines.diffTruncated == "Diff truncated at 256 KiB")
+        // M57: the pairing screen's line above Scan.
+        #expect(Lines.scan == "Scan" && Lines.scanHint == "Run agent-inbox pair on hera, then scan its code.")
+        // Ruling on Task 35b's claim: the line promises the next launch alone, which both of its screens try again at.
+        #expect(Lines.storeCouldNotOpen == "Store could not open: tries again at the app's next launch")
     }
 }

@@ -15,7 +15,7 @@ final class LaunchUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AIFixture", "unopenable", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["Store could not open: tries again each time the app opens"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Store could not open: tries again at the app's next launch"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.state, .runningForeground)
     }
 }

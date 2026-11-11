@@ -3,7 +3,8 @@ import AgentInboxCore
 import SwiftUI
 
 /// Pairing (§13.1, §13.3; C6): the line of the step the pairing is at, the comparison code kept beside the waiting line, and,
-/// while no pairing is in flight, Scan, which opens the camera's scanner; a pairing link the scanner reads goes to
+/// while no pairing is in flight, `Run agent-inbox pair on hera, then scan its code.` over Scan, which opens the camera's
+/// scanner (M57); a pairing link the scanner reads goes to
 /// `InboxApp.open`, as one the Camera app opens does. A camera the app may not use shows `Lines.cameraDenied` in place of
 /// the scanner, asked for first when John has not yet been asked, rather than an empty sheet (ruling on Task 31's scanner,
 /// Task 35b). While the device keeps a pairing, as during a rekey, the stream's title leads back to the stream. Every line
@@ -23,6 +24,10 @@ struct PairingView: View {
             Spacer()
             stepLines
             if scanAllowed {
+                Text(verbatim: Lines.scanHint)
+                    .font(.body)
+                    .foregroundStyle(Theme.secondary)
+                    .multilineTextAlignment(.center)
                 Button {
                     Task { await scan() }
                 } label: {
