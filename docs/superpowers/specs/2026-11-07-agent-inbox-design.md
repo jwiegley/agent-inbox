@@ -1076,9 +1076,9 @@ The drafter's call (d1, d2, d3, with P-F12 and P-F15). Everything is JSON over H
 | `POST /v1/chats/<id>/done` | Done for now | `hold_ms` → 202 with `hold_id` |
 | `POST /v1/stewards/<name>/digest` | `digest` in the steward's chat | `hold_ms` → 202 with `hold_id` |
 | `POST /v1/decisions/<steward>/<D-n>/undo` | `D-<n> undo`, after a confirmation | `hold_ms` → 202 with `hold_id` |
-| `GET /v1/router` | The router copy: its approved commit, the director's commits since to its six files, and their diffs (§12.1) | → commits, files, diffs |
+| `GET /v1/router` | The router copy: its approved commit, the director's commits since to its six files, and their diffs (§12.1) | → approved, head, commits, files with each diff and whether the sanitizer altered it |
 | `POST /v1/router/approve` | Refresh the copy to the review's head, which John has read, signed with `sig` on his unlocked phone (John, answer 5) | `commit` → 200 |
-| `GET /v1/builds` | The app's commits since the last one approved for install, with their diffs (§14.3) | → commits, diffs |
+| `GET /v1/builds` | The app's commits since the last one approved for install, with their diffs (§14.3) | → approved, head, commits, the diff and whether the sanitizer altered it |
 | `POST /v1/builds/approve` | Approve the review's head for hera's refresh to install, signed with `sig` on his unlocked phone (§14.3) | `commit` → 200 |
 | `POST /v1/refresh` | Ask hera to re-sign and reinstall this device's build, sent at home when 3 days or fewer remain (§14.3) | → 202 |
 | `GET /v1/fleet` | The dashboard's snapshot (slice 4) | → snapshot |
@@ -1262,7 +1262,7 @@ John chose the exposures his answers bring. Whoever holds his phone unlocked ans
 Positron sessions' text reaches John's devices only as he decided on 2026-11-07: "Positron text fetched on demand, never cached" (answer 11). Discord carries a card's question and options as the pane shows them, and the NEED lines (u2 F4); the app would add live panes, whole contexts, every session's last response and chats with any session (SEC-13). An item is Positron's when its session sits in agent-deck's Positron group or on a Positron-only host, and when the gateway cannot tell, it treats the item as Positron's (the drafter's call). For those items:
 - **Notifications** carry only the words "Positron item", the opaque tag, Later and Open, so neither Home Assistant's relay nor anyone else sees their text; Open loads the item over his network (§9.3, §14.1).
 - **The device** stores only the item's id, kind, host, age, state and marks. The asker's title, the ask, the options, the context, the pane, chat messages and the dashboard's "said" lines are fetched when they are shown, held in memory, and dropped when the app leaves the foreground. Nothing of them is written to the cache or the outbox: the store keeps a Positron chat's messages without their text or ask, whatever a page brings, as it keeps the item itself. The navigation title of a Positron item or chat is `Positron item` everywhere, on the item screen, the chat and a chat's own window, its text fetched or not, since iPadOS hands a window's title to App Exposé, the window switcher and the Window menu; the asker shows in the screen's content instead.
-- **Offline**, a Positron row reads `POLL · Positron item · hera · 12m`, takes no swipe, and its item cannot be answered until hera is reachable (§9.5). Search reaches its text on hera (§12.5).
+- **Offline**, a Positron row reads `POLL · Positron item · hera · 12m`, takes no full swipe and no answer from its leading edge, which offers only Open (§5.6), and its item cannot be answered until hera is reachable (§9.5). Search reaches its text on hera (§12.5).
 
 Personal groups are cached as §13.7 describes. R2 keeps the app's own turns off Discord (§7.4).
 
