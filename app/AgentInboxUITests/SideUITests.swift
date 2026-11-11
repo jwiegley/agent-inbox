@@ -168,8 +168,8 @@ final class SideUITests: XCTestCase {
         openTheRouterReview()
         app.buttons["Approve"].tap()
         XCTAssertTrue(app.staticTexts["Approve 9e8d7c6?"].waitForExistence(timeout: 5))
-        let confirm = app.buttons["confirm-approve"]
-        if confirm.exists { confirm.tap() } else { app.buttons.matching(NSPredicate(format: "label == 'Approve'")).allElementsBoundByIndex.last?.tap() }
+        // iOS 26 may draw the dialog's button more than once, as a sheet's and its popover's: the first is tapped.
+        app.buttons.matching(identifier: "confirm-approve").firstMatch.tap()
         XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].waitForNonExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Approve"].exists)
         XCTAssertFalse(app.staticTexts["2f9b1d6"].exists)
