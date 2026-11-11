@@ -97,11 +97,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     """Run the command that `argv` names on the gateway.toml of its environment, or, for a command that reads none,
     `disable` and `enable`, on its state directory's paths alone. A gateway.toml that cannot be read, as one not there,
-    or that `load_config` refuses, as one that is not TOML, one with a key not listed or one whose address is not
-    unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`); so is a store that is the
-    other environment's (`store.WrongEnvironment`), which no command acts on; and so, before anything is read or made,
-    is a `--state-dir` that is the other environment's own state directory (`config.StatePaths.of`; M29's second
-    half, the residual round's ruling)."""
+    or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not listed or one whose
+    address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`); so is a
+    store that is the other environment's (`store.WrongEnvironment`), which no command acts on; and so, before
+    anything is read or made, is a `--state-dir` that is the other environment's own state directory
+    (`config.StatePaths.of`; M29's second half, the residual round's ruling)."""
     args = build_parser().parse_args(argv)
     try:
         paths = StatePaths.of(args.env, args.state_dir)
@@ -128,6 +128,8 @@ def _config_refused(args: argparse.Namespace, paths: StatePaths, err: OSError | 
     what was wrong with it; and exit 2."""
     if isinstance(err, OSError):
         line = f"cannot read {paths.config_path}: {_why(err)}"
+    elif isinstance(err, UnicodeDecodeError):  # tomllib decodes the bytes before it parses them
+        line = f"{paths.config_path} is not UTF-8: {err}"
     elif isinstance(err, tomllib.TOMLDecodeError):
         line = f"{paths.config_path} is not TOML: {err}"
     else:

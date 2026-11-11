@@ -149,8 +149,8 @@ def _unicast_ipv4(raw: dict, key: str) -> str:
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
     A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
-    type, or refused are each a ValueError, as is a file that is not TOML (`tomllib.TOMLDecodeError`); a file that
-    cannot be read is that OSError."""
+    type, or refused are each a ValueError, as is a file that is not UTF-8 (`UnicodeDecodeError`) or not TOML
+    (`tomllib.TOMLDecodeError`); a file that cannot be read is that OSError."""
     paths = StatePaths.of(env, state_dir)
     state_dir = paths.state_dir
     with open(paths.config_path, "rb") as f:

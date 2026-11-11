@@ -405,7 +405,9 @@ def test_report_refuses_days_out_of_its_range_by_naming_the_range(tmp_path, caps
 # a `server.failed` line in the log first, where the log can be opened and no other gateway serves the directory; and
 # `disable` and `enable` read no gateway.toml at all, the kill switch's path being the state directory's.
 BROKEN = {"missing": None, "not TOML": 'lan = "192.168.1.20\n',
-          "not unicast": 'lan = "192.168.1.300"\nwg = "10.6.0.1"\n', "a directory": "dir"}
+          "not unicast": 'lan = "192.168.1.300"\nwg = "10.6.0.1"\n', "a directory": "dir",
+          # the residual round's ruling on the re-review of slice D: a file of bytes that are no UTF-8 names the file
+          "not UTF-8": b'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "\xff"\n'}
 
 
 def broken_toml(tmp_path, case):
@@ -417,6 +419,9 @@ def broken_toml(tmp_path, case):
         return f"agent-inbox: cannot read {path}: Is a directory"
     if text is None:
         return f"agent-inbox: cannot read {path}: No such file or directory"
+    if isinstance(text, bytes):
+        path.write_bytes(text)
+        return f"agent-inbox: {path} is not UTF-8: "  # then Python's words, which name the byte and its place
     path.write_text(text)
     if case == "not TOML":
         return f"agent-inbox: {path} is not TOML: "  # then tomllib's own words, which name the line and the column
@@ -447,7 +452,7 @@ def test_serve_logs_a_gateway_toml_it_cannot_take_as_server_failed_before_its_li
     assert main(["--env", "dev", "--state-dir", str(tmp_path), "serve"]) == 2
     assert lines.getvalue().startswith(said) and lines.getvalue().count("\n") == 1
     error = {"missing": "filenotfounderror", "not TOML": "tomldecodeerror", "not unicast": "valueerror",
-             "a directory": "isadirectoryerror"}[case]
+             "a directory": "isadirectoryerror", "not UTF-8": "unicodedecodeerror"}[case]
     assert [(line["event"], line["error"], set(line)) for line in failed()] == [
         ("server.failed", error, {"at", "event", "error"})]
     assert logged_first and all(len(seen) == 1 for seen in logged_first)  # logged before the line on stderr
