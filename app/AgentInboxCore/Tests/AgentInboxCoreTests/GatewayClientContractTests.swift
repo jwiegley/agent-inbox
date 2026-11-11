@@ -98,11 +98,12 @@ import Testing
         request.headers["Signature-Input"]?.firstMatch(of: /keyid="([^"]+)"/).map { String($0.1) }
     }
 
-    /// Waits, 1 ms at a time and for at most 5 s, until `ready` holds, for a call on its way in a task of its own.
+    /// Waits, 1 ms at a time and for at most 60 s, until `ready` holds, for a call on its way in a task of its own. The bound
+    /// only ends a test that would hang (F27).
     func until(_ ready: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !ready() {
-            try #require(ContinuousClock.now < deadline, "waited 5 s")
+            try #require(ContinuousClock.now < deadline, "waited 60 s")
             try await Task.sleep(for: .milliseconds(1))
         }
     }

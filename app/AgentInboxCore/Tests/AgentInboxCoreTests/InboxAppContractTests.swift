@@ -88,11 +88,12 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try await until { !requests(fake, to: "/v1/stream").isEmpty }
     }
 
-    /// Waits, 2 ms at a time and for at most 5 s, until `ready` holds, for what the app does in a task of its own.
+    /// Waits, 2 ms at a time and for at most 60 s, until `ready` holds, for what the app does in a task of its own. The bound
+    /// only ends a test that would hang; under load a shorter one failed tests falsely (F27).
     func until(_ ready: () throws -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while try !ready() {
-            try #require(ContinuousClock.now < deadline, "waited 5 s")
+            try #require(ContinuousClock.now < deadline, "waited 60 s")
             try await Task.sleep(for: .milliseconds(2))
         }
     }
@@ -972,9 +973,9 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         await a.networkChanged()
         #expect(a.route == .pairing)
         // The change that reports the revocation may run `revoked()` past the sync's return: wait for its purge.
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while await a.positron.count != 0 {
-            try #require(ContinuousClock.now < deadline, "the revocation left the cache full for 5 s")
+            try #require(ContinuousClock.now < deadline, "the revocation left the cache full for 60 s")
             try await Task.sleep(for: .milliseconds(2))
         }
         held.release()
@@ -1329,11 +1330,11 @@ final class Holding: HTTPTransport, Sendable {
         try await gateway.lines(request, via: listener)
     }
 
-    /// Returns once the held request has arrived; fails after 5 s.
+    /// Returns once the held request has arrived; fails after 60 s, a bound for a hung test only (F27).
     func arrived() async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !state.withLock({ $0.arrived }) {
-            try #require(ContinuousClock.now < deadline, "no request to \(path) within 5 s")
+            try #require(ContinuousClock.now < deadline, "no request to \(path) within 60 s")
             try await Task.sleep(for: .milliseconds(1))
         }
     }
@@ -1393,7 +1394,7 @@ final class Ticks: Sendable {
         }
     }
 
-    /// Returns once a sleep is under way; fails after 5 s.
+    /// Returns once a sleep is under way; fails after 60 s, a bound for a hung test only (F27).
     func sleeping() async throws {
         try await until { $0.sleeping != nil }
     }
@@ -1415,9 +1416,9 @@ final class Ticks: Sendable {
     }
 
     private func until(_ ready: (State) -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !state.withLock({ ready($0) }) {
-            try #require(ContinuousClock.now < deadline, "the ticks did not move within 5 s")
+            try #require(ContinuousClock.now < deadline, "the ticks did not move within 60 s")
             try await Task.sleep(for: .milliseconds(1))
         }
     }

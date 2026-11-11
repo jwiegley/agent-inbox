@@ -714,6 +714,24 @@ import AgentInboxFixtures
         let lan = try await send(.lan), wg = try await send(.wg)
         #expect(lan == 200 && wg == 200 && fake.requests.count == 2)
     }
+    /// M27: a request a gate holds stops waiting when its task is cancelled, and throws as a cancelled call does, so that a
+    /// test that ends before it opens the gate leaves no task waiting for ever; one the gate let through is answered.
+    @Test(.timeLimit(.minutes(1))) func aGatedRequestWhoseTaskIsCancelledStopsWaiting() async throws {
+        let t = ScriptedTransport()
+        t.on("GET", "/v1/fleet", status: 200, json: "{}")
+        let request = HTTPRequest(method: "GET", path: "/v1/fleet", query: "", headers: [:], body: Data())
+        let held = t.gate("GET", "/v1/fleet")
+        let call = Task { try await t.send(request, via: .lan, timeout: .seconds(1)).status }
+        try await held.arrived()
+        call.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await call.value }
+        held.open()
+        let opened = t.gate("GET", "/v1/fleet")
+        let through = Task { try await t.send(request, via: .lan, timeout: .seconds(1)).status }
+        try await opened.arrived()
+        opened.open()
+        #expect(try await through.value == 200)
+    }
     @Test func aStreamAttemptThatFailsOrIsScriptedIsAnswered() async throws {
         let (fake, _, _) = setup()
         fake.fail(.wg, with: .lost, times: 1)

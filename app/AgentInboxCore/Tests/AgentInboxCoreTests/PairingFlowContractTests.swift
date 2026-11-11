@@ -128,11 +128,12 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         [keys.sig.publicKeyX963, keys.roster.publicKeyX963]
     }
 
-    /// Waits, 2 ms at a time and for at most 5 s, until `ready` holds, for what the flow does in a task of its own.
+    /// Waits, 2 ms at a time and for at most 60 s, until `ready` holds, for what the flow does in a task of its own. The bound
+    /// only ends a test that would hang (F27).
     func until(_ ready: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !ready() {
-            try #require(ContinuousClock.now < deadline, "waited 5 s")
+            try #require(ContinuousClock.now < deadline, "waited 60 s")
             try await Task.sleep(for: .milliseconds(2))
         }
     }

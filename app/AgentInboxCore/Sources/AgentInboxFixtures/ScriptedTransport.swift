@@ -35,7 +35,8 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
         private struct State {
             var arrived = false
             var open = false
-            var awaitingOpening: [CheckedContinuation<Void, Never>] = []
+            var awaitingOpening: [Int: CheckedContinuation<Void, Never>] = [:]
+            var nextWaiter = 0
         }
 
         fileprivate let method: String
@@ -48,8 +49,9 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
         }
 
         /// Returns once the request this gate holds has arrived, and at once when it already has. Throws `NeverArrived` when
-        /// it has not within `limit`.
-        public func arrived(within limit: Duration = .seconds(5)) async throws {
+        /// it has not within `limit`, which only bounds a test that would otherwise hang: 60 s, so that a machine under load
+        /// never fails a test falsely (F27).
+        public func arrived(within limit: Duration = .seconds(60)) async throws {
             let deadline = ContinuousClock.now + limit
             while !state.withLock({ $0.arrived }) {
                 guard ContinuousClock.now < deadline else {
@@ -63,8 +65,8 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
         public func open() {
             let waiting = state.withLock { state in
                 state.open = true
-                defer { state.awaitingOpening = [] }
-                return state.awaitingOpening
+                defer { state.awaitingOpening = [:] }
+                return state.awaitingOpening.values
             }
             for request in waiting {
                 request.resume()
@@ -75,16 +77,27 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
             request.method == method && request.path.hasPrefix(path)
         }
 
-        /// The request has arrived, which `arrived()` sees, and it waits until the gate is open.
-        fileprivate func pass() async {
-            state.withLock { $0.arrived = true }
-            await withCheckedContinuation { continuation in
-                let open = state.withLock { state in
-                    if !state.open { state.awaitingOpening.append(continuation) }
-                    return state.open
-                }
-                if open { continuation.resume() }
+        /// The request has arrived, which `arrived()` sees, and it waits until the gate is open. A request whose task is
+        /// cancelled before then stops waiting and throws `CancellationError`, as a cancelled call on the network does, so
+        /// that a test that ends before it opens the gate leaves no task waiting for ever (M27).
+        fileprivate func pass() async throws {
+            let waiter = state.withLock { state in
+                state.arrived = true
+                defer { state.nextWaiter += 1 }
+                return state.nextWaiter
             }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    let goOn = state.withLock { state in
+                        if !state.open && !Task.isCancelled { state.awaitingOpening[waiter] = continuation }
+                        return state.open || Task.isCancelled
+                    }
+                    if goOn { continuation.resume() }
+                }
+            } onCancel: {
+                state.withLock { $0.awaitingOpening.removeValue(forKey: waiter) }?.resume()
+            }
+            guard state.withLock({ $0.open }) else { throw CancellationError() }
         }
     }
 
@@ -155,7 +168,7 @@ public final class ScriptedTransport: HTTPTransport, Sendable {
         }
         var response = scripted
         if let gate {
-            await gate.pass()
+            try await gate.pass()
             response = try script.withLock { script in try Self.next(for: request, via: listener, in: &script) }
         }
         guard let response else { return (404, Self.notFound) }

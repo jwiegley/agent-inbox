@@ -122,9 +122,11 @@ import AgentInboxFixtures
 
     func gets(_ t: ScriptedTransport) -> [String] { t.sent.map(\.request).filter { $0.method == "GET" }.map(\.path) }
 
-    /// Waits up to 2 s for `condition`, which a fetch in the background makes true.
+    /// Waits up to 60 s for `condition`, which a fetch in the background makes true. The bound only ends a test that would
+    /// hang; the expectations after it say what failed (F27).
     func eventually(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }

@@ -88,12 +88,12 @@ import AgentInboxFixtures
         return (f, outbox, t)
     }
 
-    /// Waits, 2 ms at a time and for at most 5 s, until `ready` holds, so that a test acts once a request has gone and while
-    /// its answer is on its way, rather than after a guessed sleep.
+    /// Waits, 2 ms at a time and for at most 60 s, until `ready` holds, so that a test acts once a request has gone and while
+    /// its answer is on its way, rather than after a guessed sleep. The bound only ends a test that would hang (F27).
     func until(_ ready: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(60)
         while !ready() {
-            try #require(ContinuousClock.now < deadline, "waited 5 s")
+            try #require(ContinuousClock.now < deadline, "waited 60 s")
             try await Task.sleep(for: .milliseconds(2))
         }
     }
