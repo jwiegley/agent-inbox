@@ -180,13 +180,15 @@ struct StreamView: View {
     }
 
     /// An item's row, showing its Positron copy when memory holds one at its `rev` (`PositronMerge.display`), and acting on
-    /// the item as it shows it. Each of its rows on screen is counted, since a row drawn anew can come on screen before the
-    /// one it replaces goes (`PositronRowFetch`).
-    private func itemRow(_ stored: Item) -> some View {
+    /// the item as it shows it, with Open only when it is drawn in its unreachable host's group, `hostUnreachable` (M7). Each
+    /// of its rows on screen is counted, since a row drawn anew can come on screen before the one it replaces goes
+    /// (`PositronRowFetch`).
+    private func itemRow(_ stored: Item, hostUnreachable: Bool = false) -> some View {
         let item = PositronMerge.display(stored, cached: copies[stored.id])
+        let actions = RowActions.make(
+            item: item, local: app.local, fullSwipeEnabled: app.fullSwipeEnabled, hostUnreachable: hostUnreachable)
         return StreamRowView(
-            item: item, local: app.local,
-            actions: RowActions.make(item: item, local: app.local, fullSwipeEnabled: app.fullSwipeEnabled), now: app.now,
+            item: item, local: app.local, actions: actions, now: app.now,
             timeZone: app.timeZone, perform: { action, full in perform(action, on: item, full: full) }
         )
         .tag(stored.id)
@@ -210,7 +212,7 @@ struct StreamView: View {
             })
         return DisclosureGroup(isExpanded: open) {
             ForEach(items.map { (key: drawn.key(of: $0.id), item: $0) }, id: \.key) { row in
-                itemRow(row.item)
+                itemRow(row.item, hostUnreachable: true)
                     .transition(.opacity)
             }
         } label: {

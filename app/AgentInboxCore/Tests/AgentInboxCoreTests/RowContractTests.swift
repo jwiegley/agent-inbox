@@ -533,6 +533,23 @@ import AgentInboxFixtures
         #expect(actions(poll(), local: others) == actions(poll()))
     }
 
+    /// M7: a row drawn in its unreachable host's group (UX-8), which hera would refuse with `host_unreachable`, offers Open
+    /// alone on its leading edge and no full swipe on either; Read, Chat and the menu's own entries stay, and the same item
+    /// drawn elsewhere is not touched.
+    @Test func aRowInAnUnreachableHostsGroupOffersOpenAndNoFullSwipe() {
+        let chatClosing = item(chatId) { $0.ask = nil }
+        for fullSwipe in [true, false] {
+            let a = RowActions.make(item: poll(), local: none, fullSwipeEnabled: fullSwipe, hostUnreachable: true)
+            #expect(a.leading == [.open] && !a.leadingFullSwipe && a.trailing == [.read] && !a.trailingFullSwipe)
+            #expect(a.menu == [.open, .read, .openPane, .notAQuestion, .copyId])
+        }
+        let notice = RowActions.make(item: item(noticeId), local: none, fullSwipeEnabled: true, hostUnreachable: true)
+        #expect(notice.trailing == [.read] && !notice.trailingFullSwipe)
+        let chat = RowActions.make(item: chatClosing, local: none, fullSwipeEnabled: true, hostUnreachable: true)
+        #expect(chat.trailing == [.doneForNow, .chat] && !chat.trailingFullSwipe)
+        #expect(RowActions.make(item: poll(), local: none, fullSwipeEnabled: true, hostUnreachable: false) == actions(poll()))
+    }
+
     // MARK: The menu
 
     @Test func theMenuIsBothSwipesThenOpenPaneNotAQuestionAndCopyId() {
