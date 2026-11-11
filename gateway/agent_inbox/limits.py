@@ -1,0 +1,351 @@
+"""Rate limits and switches (design §12.7 checks 0 and 3, §13.9, §13.10): the requests per source address, which
+every request passes before authentication; the pace of each device's item, history and pane reads, and its one capture
+of a pane in flight; and the switches every write passes: the typed operations per device, the global breaker, the
+kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the sessions whose answers are paused
+after the router refused them.
+
+The breaker and the paused paths are kept in the store's `meta` table, so they hold across a restart, and each trip
+and reset of the breaker is recorded in the audit with the change (§12.9). The kill switch is a file that only the
+terminal sets or clears. The buckets, the captures in flight, the counts that trip the breaker and the sessions' pauses
+are kept in memory, and start again at a restart.
+"""
+import json
+import math
+import os
+import sqlite3
+from collections import deque
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+from agent_inbox import ids
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.clock import ts
+from agent_inbox.config import Config
+from agent_inbox.store import meta_get, meta_set, txn
+from agent_inbox.vocab import GatewayError
+
+TYPED_PER_MINUTE, TYPED_BURST = 15, 5  # §13.9: a device's typed operations
+RISKY_PER_MINUTE, RISKY_BURST = 2, 2  # §13.9: a device's risky answers
+READS_PER_MINUTE, READS_BURST = 30, 30  # §13.9: a device's item reads, and its pane reads (`ReadPacer`)
+HISTORY_PER_MINUTE, HISTORY_BURST = 10, 10  # a device's history pages (the coordinator's ruling on Task 28)
+PANE_GAP_PER_MINUTE = 60  # C3.2: a device's pane reads one a second, a bucket that holds one
+IN_FLIGHT_RETRY_S = 1  # the `retry_after_s` of a pane read refused while the device's capture is in flight
+BREAKER_MINUTE_MAX = 30  # typed operations across devices within 60 s; one more trips the breaker
+BREAKER_HOUR_MAX = 300  # and within 3,600 s
+STRIKES, STRIKES_WITHIN_S = 3, 600  # roster failures, or digest mismatches, that trip it
+REFUSALS, REFUSALS_WITHIN_S = 3, 600  # the router's refusals for one session that pause answers to it
+TARGET_PAUSE_S = 600  # for this long from the refusal that made them three
+PATHS = ("router", "discussion", "conductor")  # C10.1's write paths, in its order
+PAUSE_CAUSE = "router_drift"  # C10.1's one cause for a paused path
+UNTRIPPED = {"tripped": False, "since": None, "cause": None}
+MS_PER_MINUTE = 60_000
+
+
+class TokenBucket:
+    """`burst` tokens to begin with and at most, and `per_minute` more each minute, earned continuously; an
+    operation spends one. The level is kept in whole units, a token being 60,000 of them and each millisecond earning
+    `per_minute`, so that a boundary is decided exactly and never by a sum of fractions. A clock that steps back
+    earns nothing for the step and costs nothing either."""
+
+    def __init__(self, per_minute: int, burst: int) -> None:
+        self.per_minute, self.burst = per_minute, burst
+        self._level = burst * MS_PER_MINUTE
+        self._last_ms: int | None = None
+
+    def can_take(self, now: float) -> bool:
+        """Whether a token is there at `now`, spending none."""
+        ms = round(now * 1000)
+        if self._last_ms is not None:
+            earned = max(0, ms - self._last_ms) * self.per_minute
+            self._level = min(self.burst * MS_PER_MINUTE, self._level + earned)
+        self._last_ms = ms
+        return self._level >= MS_PER_MINUTE
+
+    def take(self, now: float) -> bool:
+        """Spend a token at `now` if there is one, and say whether there was."""
+        if not self.can_take(now):
+            return False
+        self._level -= MS_PER_MINUTE
+        return True
+
+    def wait_s(self, now: float) -> float:
+        """The seconds from `now` until a token is there, 0 when one is there now; it spends none."""
+        if self.can_take(now):
+            return 0.0
+        return math.ceil((MS_PER_MINUTE - self._level) / self.per_minute) / 1000
+
+
+class AddressLimiter:
+    """Requests per source address, counted before authentication (§12.7 check 0, SEC-17): `per_minute` a minute
+    with bursts of `burst`, in a bucket for each address. The listeners are bound to hera's LAN and WireGuard
+    addresses alone (§13.1), so the addresses are the home network's and the peers', and the buckets stay few."""
+
+    def __init__(self, per_minute: int = 300, burst: int = 60) -> None:
+        self.per_minute, self.burst = per_minute, burst
+        self._buckets: dict[str, TokenBucket] = {}
+
+    def take(self, address: str, now: float) -> bool:
+        return _bucket(self._buckets, address, self.per_minute, self.burst).take(now)
+
+
+class ReadPacer:
+    """§13.9's paced reads, for each device (the coordinator's ruling on Task 11): its item reads, 30 a minute with a
+    minute's worth at once; its history pages, apart from those, 10 a minute likewise, since a page with a search reads
+    every item out of the stream (the coordinator's ruling on Task 28); and its pane reads, apart from both, 30 a
+    minute likewise and no two within a second (C3.2). The pane has a budget of its own because the app reads it every
+    2 s while it is shown (§6.9), which is all of 30 a minute. A read beyond them is `rate_limited`, its `n` and
+    `retry_after_s` the whole seconds until it would be taken, and spends nothing. A device has one capture of a pane in
+    flight at a time (`pane_read`). The buckets and the captures in flight are kept in memory, one set for each device,
+    and start again at a restart."""
+
+    def __init__(self) -> None:
+        self._items: dict[str, TokenBucket] = {}
+        self._history: dict[str, TokenBucket] = {}
+        self._panes: dict[str, TokenBucket] = {}
+        self._pane_gaps: dict[str, TokenBucket] = {}
+        self._capturing: set[str] = set()  # the devices whose capture of a pane is in flight
+
+    def take_item_read(self, device_id: str, now: float) -> None:
+        """Count one item read of the device at `now`, or refuse it."""
+        _take_all([_bucket(self._items, device_id, READS_PER_MINUTE, READS_BURST)], now)
+
+    def take_history_page(self, device_id: str, now: float) -> None:
+        """Count one page of the history read by the device at `now`, or refuse it."""
+        _take_all([_bucket(self._history, device_id, HISTORY_PER_MINUTE, HISTORY_BURST)], now)
+
+    def take_pane_read(self, device_id: str, now: float) -> None:
+        """Count one pane read of the device at `now`, or refuse it."""
+        _take_all([_bucket(self._panes, device_id, READS_PER_MINUTE, READS_BURST),
+                   _bucket(self._pane_gaps, device_id, PANE_GAP_PER_MINUTE, 1)], now)
+
+    @contextmanager
+    def pane_read(self, device_id: str, now: float) -> Iterator[None]:
+        """One pane read of the device at `now`, its capture in flight while the block runs, however the block ends. A
+        read while another capture of the device's is in flight is refused `rate_limited` with `retry_after_s` 1 and
+        spends nothing (the coordinator's ruling on Task 28), so that captures of a host that hangs, each given up to
+        30 s over ssh, never pile up; any other read is counted as `take_pane_read` counts it, or refused."""
+        if device_id in self._capturing:
+            raise GatewayError("rate_limited", retry_after_s=IN_FLIGHT_RETRY_S, n=IN_FLIGHT_RETRY_S)
+        self.take_pane_read(device_id, now)
+        self._capturing.add(device_id)
+        try:
+            yield
+        finally:
+            self._capturing.discard(device_id)
+
+
+class Switches:
+    """The switches of the write path. `on_trip(cause, now)` is told when the breaker trips, once the trip is
+    written, for the `breaker` notice (C11.8); it may be set after the switches are made."""
+
+    def __init__(self, db: sqlite3.Connection, cfg: Config,
+                 on_trip: Callable[[str, float], None] | None = None) -> None:
+        self.db, self.cfg, self.on_trip = db, cfg, on_trip
+        self._typed: dict[str, TokenBucket] = {}
+        self._risky: dict[str, TokenBucket] = {}
+        self._minute = _Latest(BREAKER_MINUTE_MAX + 1, 60)
+        self._hour = _Latest(BREAKER_HOUR_MAX + 1, 3600)
+        self._roster = _Latest(STRIKES, STRIKES_WITHIN_S)
+        self._digest = _Latest(STRIKES, STRIKES_WITHIN_S)
+        # One entry for each session the router has refused an answer to since the gateway started: refusals are
+        # rare (a question that changed in the pane), so the tables stay small.
+        self._refusals: dict[str, _Latest] = {}
+        self._target_until: dict[str, float] = {}
+
+    def kill_switch_on(self) -> bool:
+        """Whether the kill switch is set (§13.10): whether anything is at `cfg.kill_switch_path`, a link to nothing
+        included, looked at afresh on each call. A path that cannot be looked at counts as set, so writes stay
+        refused while hera cannot tell."""
+        try:
+            os.lstat(self.cfg.kill_switch_path)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            pass
+        return True
+
+    def check_writes(self, now: float, path: str | None = None) -> None:
+        """Refuse a write while a switch stands against it, in this order: `writes_disabled` while the kill switch is
+        set, `breaker_tripped` while the breaker is, and `router_drift`, with `args.path`, while `path` is paused.
+        `path` is one of C10.1's three, or None for a write that takes none of them; any other is a ValueError. None of
+        the three switches depends on `now`, the time of the write."""
+        if path is not None:
+            _check_path(path)
+        if self.kill_switch_on():
+            raise GatewayError("writes_disabled")
+        if self.breaker()["tripped"]:
+            raise GatewayError("breaker_tripped")
+        if path is not None and path in self._paused_paths():
+            raise GatewayError("router_drift", path=path)
+
+    def take_typed(self, device_id: str, risky: bool, now: float) -> None:
+        """Count one typed operation of a device (§13.9): an answer, a reply, a chat message or a steward send. It
+        spends a token of the device's 15 a minute, with bursts of 5, and when `risky`, for a risky answer, one of
+        its 2 a minute as well; a protected answer counts only in the first limit (§13.9), so it comes with `risky`
+        false. Without the tokens it is `device_rate`, and spends neither. A spent operation counts toward the
+        breaker, which trips at more than 30 typed operations across devices within 60 s or more than 300 within
+        3,600 s. The operation that trips it is taken all the same: the next write meets the breaker."""
+        buckets = [_bucket(self._typed, device_id, TYPED_PER_MINUTE, TYPED_BURST)]
+        if risky:
+            buckets.append(_bucket(self._risky, device_id, RISKY_PER_MINUTE, RISKY_BURST))
+        if not all(bucket.can_take(now) for bucket in buckets):
+            raise GatewayError("device_rate")
+        for bucket in buckets:
+            bucket.take(now)
+        over_minute, over_hour = self._minute.add(now), self._hour.add(now)
+        if over_minute:
+            self._trip("rate-minute", now)
+        elif over_hour:
+            self._trip("rate-hour", now)
+
+    def note_roster_failure(self, now: float) -> None:
+        """Count a request whose `roster` signature failed; the third within 600 s trips the breaker (§13.9)."""
+        if self._roster.add(now):
+            self._trip("roster", now)
+
+    def note_digest_mismatch(self, now: float) -> None:
+        """Count an answer refused for its display digest; the third within 600 s trips the breaker (§13.9)."""
+        if self._digest.add(now):
+            self._trip("digest", now)
+
+    def breaker(self) -> dict:
+        """C10.1's `writes.breaker`, as `meta.breaker` keeps it: `tripped`, `since`, the C0.3 time of the trip, and
+        `cause`, `rate-minute`, `rate-hour`, `roster` or `digest`, the two null while it is not tripped."""
+        value = meta_get(self.db, "breaker")
+        return dict(UNTRIPPED) if value is None else json.loads(value)
+
+    def reset_breaker(self, now: float, *, by: str, request_sig: dict | None = None) -> dict:
+        """Clear the tripped breaker, as an enrolled device does with its `roster` key (C3.6), and return it as it
+        then is. `by` is who cleared it, which its record names: the device's id, or `terminal`; any other is a
+        ValueError (the coordinator's ruling on Task 11). The record names its verdict, `accepted`, and keeps
+        `request_sig`, the signature of a device's request (`audit_body`). The counts behind it start again, so the
+        operations that tripped it do not trip it at once again. A breaker that is not tripped is
+        `breaker_not_tripped`. The kill switch is never touched here: no device clears it (§13.10)."""
+        if by != "terminal" and not ids.DEVICE_ID.fullmatch(by):
+            raise ValueError(f"a breaker is reset by the terminal or by a device's id, not {by!r}")
+        with txn(self.db):
+            if not self.breaker()["tripped"]:
+                raise GatewayError("breaker_not_tripped")
+            meta_set(self.db, "breaker", _json(UNTRIPPED))
+            append_audit(self.db, audit_body("breaker", now, request_sig=request_sig, tripped=False, by=by,
+                                             verdict="accepted"), now)
+        for latest in (self._minute, self._hour, self._roster, self._digest):
+            latest.clear()
+        return self.breaker()
+
+    def pause_path(self, path: str, cause: str, now: float) -> None:
+        """Pause the writes on `path`, one of C10.1's `router`, `discussion` and `conductor`, for `cause`, which C10.1
+        makes `router_drift`; any other path or cause is a ValueError. A path paused already keeps the time its
+        pause began. The pause is kept in `meta.paused_paths` until `resume_path`."""
+        _check_path(path)
+        if cause != PAUSE_CAUSE:
+            raise ValueError(f"a write path is paused for {PAUSE_CAUSE}, not {cause!r}")
+        with txn(self.db):
+            paused = self._paused_paths()
+            if path not in paused:
+                paused[path] = {"cause": cause, "since": ts(now)}
+                meta_set(self.db, "paused_paths", _json(paused))
+
+    def resume_path(self, path: str) -> None:
+        """Let the writes on `path` go on again; a path that is not paused stays as it is."""
+        _check_path(path)
+        with txn(self.db):
+            paused = self._paused_paths()
+            if paused.pop(path, None) is not None:
+                meta_set(self.db, "paused_paths", _json(paused))
+
+    def paused(self) -> list[dict]:
+        """C10.1's `writes.paused`: each paused path, with its cause and the C0.3 time its pause began, in C10.1's
+        order of the paths."""
+        paused = self._paused_paths()
+        return [{"path": path, **paused[path]} for path in PATHS if path in paused]
+
+    def note_refusal(self, session_id: str, now: float) -> None:
+        """Count the router's refusal of an answer to a session (§13.9: a router refusal pauses answers to that
+        session, not every write). The third within 600 s pauses answers to the session for 600 s from itself."""
+        refusals = self._refusals.get(session_id)
+        if refusals is None:
+            refusals = self._refusals[session_id] = _Latest(REFUSALS, REFUSALS_WITHIN_S)
+        if refusals.add(now):
+            self._target_until[session_id] = now + TARGET_PAUSE_S
+
+    def target_paused(self, session_id: str, now: float) -> bool:
+        """Whether answers to the session are paused at `now`; the caller refuses one as `target_paused`."""
+        return now < self._target_until.get(session_id, now)
+
+    def _trip(self, cause: str, now: float) -> None:
+        """Trip the breaker for `cause`: `meta.breaker` and its audit record in one transaction, then `on_trip`. The
+        record names no verdict, since no request asked for the trip. A breaker tripped already keeps the time and the
+        cause of its trip, and nothing is written or told. Called while the caller holds a transaction open, the trip
+        joins it and commits only with it, though `on_trip` is told at once."""
+        with txn(self.db):
+            if self.breaker()["tripped"]:
+                return
+            meta_set(self.db, "breaker", _json({"tripped": True, "since": ts(now), "cause": cause}))
+            append_audit(self.db, audit_body("breaker", now, tripped=True, cause=cause), now)
+        if self.on_trip is not None:
+            self.on_trip(cause, now)
+
+    def _paused_paths(self) -> dict[str, dict]:
+        value = meta_get(self.db, "paused_paths")
+        return {} if value is None else json.loads(value)
+
+
+def make_kill_switch(cfg: Config) -> bool:
+    """Set the kill switch, as `agent-inbox disable` does (§13.10): make the file `cfg.kill_switch_path`, empty and
+    mode 0600 whatever the umask, and say whether it was made. Something at the path already, a link to nothing
+    included, is the switch on, and is left as it is. Nothing here touches the store: `disable` records the change
+    once the file is made, so that a store that cannot be opened or written never stands in the way of the stop."""
+    try:
+        fd = os.open(cfg.kill_switch_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+    return True
+
+
+class _Latest:
+    """The times of the latest `n` events, which tell whether `n` of them fell within `span` seconds."""
+
+    def __init__(self, n: int, span: float) -> None:
+        self.span = span
+        self._times: deque[float] = deque(maxlen=n)
+
+    def add(self, now: float) -> bool:
+        """Note an event at `now`, and say whether it makes `n` within the `span` seconds that end with it."""
+        self._times.append(now)
+        return len(self._times) == self._times.maxlen and now - self._times[0] < self.span
+
+    def clear(self) -> None:
+        self._times.clear()
+
+
+def _bucket(buckets: dict[str, TokenBucket], key: str, per_minute: int, burst: int) -> TokenBucket:
+    """The bucket of `key`, made full on first use."""
+    bucket = buckets.get(key)
+    if bucket is None:
+        bucket = buckets[key] = TokenBucket(per_minute, burst)
+    return bucket
+
+
+def _take_all(buckets: list[TokenBucket], now: float) -> None:
+    """Spend a token of each of `buckets` at `now`; when one of them has none, spend none and refuse the request as
+    `rate_limited`, with the whole seconds until each has one as its `n` and its `retry_after_s`."""
+    wait = max(bucket.wait_s(now) for bucket in buckets)
+    if wait > 0:
+        seconds = math.ceil(wait)
+        raise GatewayError("rate_limited", retry_after_s=seconds, n=seconds)
+    for bucket in buckets:
+        bucket.take(now)
+
+
+def _check_path(path: str) -> None:
+    if path not in PATHS:
+        raise ValueError(f"a write path is router, discussion or conductor, not {path!r}")
+
+
+def _json(doc: dict) -> str:
+    return json.dumps(doc, separators=(",", ":"))

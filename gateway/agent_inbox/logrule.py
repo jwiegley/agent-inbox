@@ -1,0 +1,99 @@
+"""The logging rule (design §12.9, SEC-11): one handler, one JSON object a line, and field values that are
+ids, codes, counts or hashes. Nothing a session or a device said is logged, only its length and SHA-256."""
+import hashlib
+import json
+import logging
+import logging.handlers
+import re
+import time
+from pathlib import Path
+
+from agent_inbox import ids
+from agent_inbox.clock import ts
+
+LOGGER = "agent_inbox"
+MAX_BYTES = 10 * 1024 * 1024
+BACKUPS = 5
+
+_CODE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
+# C0.5 names twelve identifiers and each may be logged but the nonce: "Nonces never appear in a log" (C7.5),
+# and a pairing code (C6.1) has a nonce's shape.
+_LOGGABLE = (_CODE, *(pattern for pattern in ids.PATTERNS if pattern is not ids.NONCE))
+
+
+def safe_value(value: object) -> bool:
+    """True for a value that may be logged as it stands."""
+    if value is None or isinstance(value, (bool, int)):
+        return True
+    return isinstance(value, str) and any(pattern.fullmatch(value) for pattern in _LOGGABLE)
+
+
+def _clean(value: object) -> object:
+    if safe_value(value):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        data, length = bytes(value), len(value)
+    else:
+        text = value if isinstance(value, str) else str(value)
+        data, length = text.encode("utf-8", "surrogatepass"), len(text)
+    return {"len": length, "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def log_event(event: str, **fields: object) -> None:
+    record = {"at": ts(time.time()), "event": _clean(event)}
+    for name, value in fields.items():
+        record.setdefault(name, _clean(value))  # a field never takes the place of the time or the event
+    logging.getLogger(LOGGER).info(json.dumps(record, separators=(",", ":")))
+
+
+def _gateways(record: logging.LogRecord) -> bool:
+    """Whether `record` is the gateway's own, from its logger or one below it: a line that `log_event` made."""
+    return record.name == LOGGER or record.name.startswith(LOGGER + ".")
+
+
+class _Lines(logging.Formatter):
+    """The one handler's lines: `log_event`'s as it made them, and any other logger's record, aiohttp's or asyncio's,
+    as `log_event` would write it, the event `log.<level>` with the logger's name, the message by its length and
+    SHA-256 as any text is, and the class of the exception it carries, never the exception's text nor its traceback,
+    which may quote what a session or a device said (§12.9). A message whose arguments do not fit it is given as it
+    stands, unformatted, so that the record is written all the same and no error of the logging's reaches stderr."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        if _gateways(record):
+            return record.getMessage()
+        try:
+            message = record.getMessage()
+        except Exception:
+            message = str(record.msg)
+        line = {"at": ts(record.created), "event": _clean(f"log.{record.levelname.lower()}"),
+                "logger": _clean(record.name), "message": _clean(message)}
+        kind = record.exc_info[0] if isinstance(record.exc_info, tuple) else None
+        if kind is not None:
+            line["error"] = _clean(kind.__name__.lower())
+        return json.dumps(line, separators=(",", ":"))
+
+
+def setup_logging(path: Path) -> None:
+    """Make `path` the one place the gateway's lines go, through one rotating handler (§12.9): `log_event`'s, from the
+    gateway's logger at INFO, and every other logger's at WARNING and above, aiohttp's and asyncio's among them,
+    through the root logger, whose level is WARNING, so that none of them reaches stderr, which under launchd is
+    launchd.log, by logging's last resort (the coordinator's ruling on Task 38, in 40c); and each warning that Python
+    shows, by the `py.warnings` logger (`logging.captureWarnings`; the coordinator's ruling on Task 40c), which the
+    warning's own text, its source's name and line among it, reaches by its length and SHA-256 alone. `_Lines` writes
+    each. Calling it again moves the log there, from both loggers, and closes the handler it made before; a path that
+    cannot be opened is that OSError, and the log stays where it was."""
+    handler = logging.handlers.RotatingFileHandler(path, maxBytes=MAX_BYTES, backupCount=BACKUPS, encoding="utf-8")
+    handler.setFormatter(_Lines())
+    handler.addFilter(lambda record: _gateways(record) or record.levelno >= logging.WARNING)
+    logger, root = logging.getLogger(LOGGER), logging.getLogger()
+    for old in list(logger.handlers):
+        logger.removeHandler(old)
+        root.removeHandler(old)
+        old.close()
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    root.addHandler(handler)
+    root.setLevel(logging.WARNING)
+    logging.captureWarnings(True)
+    logging.getLogger("aiohttp.access").disabled = True

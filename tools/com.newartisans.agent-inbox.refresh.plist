@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.newartisans.agent-inbox.refresh</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/etc/profiles/per-user/johnw/bin/python3</string>
+		<string>-I</string>
+		<string>/Users/johnw/src/sys/agent-inbox/tools/agent_inbox_refresh.py</string>
+		<string>--repo</string>
+		<string>/Users/johnw/src/sys/agent-inbox</string>
+		<string>--state-dir</string>
+		<string>/Users/johnw/.local/share/agent-inbox</string>
+		<string>--developer-dir</string>
+		<string>/Applications/Xcode.app/Contents/Developer</string>
+		<string>--xcode-version</string>
+		<string>27.2</string>
+		<string>--xcode-build</string>
+		<string>27B52</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>3</integer>
+		<key>Minute</key>
+		<integer>30</integer>
+	</dict>
+	<key>WatchPaths</key>
+	<array>
+		<string>/Users/johnw/.local/share/agent-inbox/refresh/request.json</string>
+	</array>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>/Users/johnw/.local/share/agent-inbox/refresh/launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/johnw/.local/share/agent-inbox/refresh/launchd.log</string>
+</dict>
+</plist>

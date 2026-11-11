@@ -1,0 +1,681 @@
+"""Helpers the test modules share. Each name is added by the task that first needs it and reused, never redefined."""
+import asyncio
+import atexit
+import base64
+import copy
+import dataclasses
+import functools
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import textwrap
+import threading
+import time
+import weakref
+from collections.abc import Awaitable, Callable
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+from aiohttp import ClientResponse, web
+from aiohttp.test_utils import TestClient, TestServer
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from yarl import URL
+
+from agent_inbox.clock import Clock, FakeClock, ts
+from agent_inbox.config import Config, load_config
+from agent_inbox.context import Context
+from agent_inbox.holds import Holds
+from agent_inbox.ids import new_token
+from agent_inbox.launch import LAUNCHER, data_dir
+from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
+from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
+from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.discussions import find_turn
+from agent_inbox.readers.routerstore import read_row
+from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.transcripts import Transcripts
+from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
+from agent_inbox.sigs import content_digest, signature_base
+from agent_inbox.sources import LiveSources
+from agent_inbox.store import SCHEMA, meta_set, open_items, open_ro, open_store, put_item, txn
+from tests.fakes import FIXTURES
+
+
+def run(coro):
+    """Drive a coroutine to its result: there is no pytest-asyncio, so async code is tested through this."""
+    return asyncio.run(coro)
+
+
+# C12's test keys, the private scalars 1, 2 and 3, which must never be used for anything but tests. Scalar 1 signs
+# vector S1 and is P1's sig_key, 2 is P1's roster_key, and 3 is P1's leaf key.
+TEST_SCALARS = (1, 2, 3)
+
+
+def point_of(scalar: int) -> bytes:
+    """The 65-byte uncompressed point of the P-256 key whose private scalar is `scalar`."""
+    key = ec.derive_private_key(scalar, ec.SECP256R1())
+    return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+
+
+def b64url(point: bytes) -> str:
+    """`point` in base64url without padding, as a pairing's keys and its `pair:` key id carry it (C0.5, C6.2)."""
+    return base64.urlsafe_b64encode(point).rstrip(b"=").decode("ascii")
+
+
+def sign_headers(method: str, path: str, query: str, body: bytes, keyid: str, scalar: int, created: int,
+                 nonce: str) -> dict[str, str]:
+    """The three headers of C4.1 for a request signed as the app signs it, by the key whose private scalar is
+    `scalar`. `path` and `query` are the request target as sent, the query without its `?`; `created` and `nonce`
+    are the caller's. ECDSA here is randomized, so two calls with the same arguments give two signatures, each of
+    which verifies."""
+    digest = content_digest(body)
+    params = f'("@method" "@path" "@query" "content-digest");created={created};keyid="{keyid}";nonce="{nonce}"'
+    key = ec.derive_private_key(scalar, ec.SECP256R1())
+    r, s = decode_dss_signature(key.sign(signature_base(method, path, query, digest, params),
+                                         ec.ECDSA(hashes.SHA256())))
+    signature = base64.b64encode(r.to_bytes(32, "big") + s.to_bytes(32, "big")).decode("ascii")
+    return {"Content-Digest": digest, "Signature-Input": f"inbox={params}", "Signature": f"inbox=:{signature}:"}
+
+
+def client_for(app: web.Application) -> TestClient:
+    """A client of `app`, which is served on an ephemeral port of 127.0.0.1 while `async with` holds the client."""
+    return TestClient(TestServer(app))
+
+
+def signed(client: TestClient, method: str, path: str, *, keyid: str, scalar: int, created: int, body: bytes = b"",
+           query: str = "", nonce: str | None = None) -> Awaitable[ClientResponse]:
+    """Send a request signed as the app signs it (C4), by the key whose private scalar is `scalar`, under a fresh
+    nonce unless `nonce` is given. `path` and `query` (without its `?`) go out exactly as they were signed: the
+    target is not encoded again on its way."""
+    headers = sign_headers(method, path, query, body, keyid, scalar, created, nonce or new_token())
+    if body:
+        headers["Content-Type"] = "application/json"
+    target = URL(path + ("?" + query if query else ""), encoded=True)
+    return client.request(method, target, data=body, headers=headers)
+
+
+# The director's two stores as its own code makes them: the scripts of connect() in discord_qna.py:89-99 and
+# direct_threads.py:26-40, copied verbatim (the conductor repository at 5c7dd70; the same bytes at 9ee41da).
+ROUTER_DDL = """
+        CREATE TABLE IF NOT EXISTS questions (
+          id TEXT PRIMARY KEY, location TEXT, identity TEXT, snapshot TEXT,
+          fingerprint TEXT, status TEXT, created REAL, reply TEXT, result TEXT);
+        CREATE TABLE IF NOT EXISTS messages (
+          message TEXT PRIMARY KEY, question TEXT, channel TEXT);
+        CREATE INDEX IF NOT EXISTS question_location ON questions(location);
+        CREATE TABLE IF NOT EXISTS presentation (question TEXT PRIMARY KEY, status TEXT);
+        CREATE TABLE IF NOT EXISTS submissions (
+          question TEXT PRIMARY KEY, choice INTEGER, enter_sent INTEGER);
+    """
+DISCUSSION_DDL = '''
+    CREATE TABLE IF NOT EXISTS discussions (
+      id TEXT PRIMARY KEY, location TEXT, identity TEXT, context TEXT,
+      state TEXT, thread TEXT UNIQUE, created REAL, error TEXT);
+    CREATE TABLE IF NOT EXISTS turns (
+      event TEXT PRIMARY KEY, discussion TEXT, body TEXT, prompt TEXT,
+      state TEXT, baseline TEXT, send TEXT, created REAL, result TEXT);
+    CREATE TABLE IF NOT EXISTS posts (
+      key TEXT PRIMARY KEY, channel TEXT, body TEXT, state TEXT,
+      message TEXT, attempted REAL, error TEXT);
+    CREATE TABLE IF NOT EXISTS request_owners (
+      discussion TEXT PRIMARY KEY, request TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS turn_requests (
+      event TEXT PRIMARY KEY, request TEXT NOT NULL);
+    '''
+
+# A real Claude menu pane, the director's own test fixture: director/test_discord_qna.py:20-33, verbatim (the plan
+# cites :21-33; the assignment spans :20-33 in the live tree and at 9ee41da, byte for byte).
+MENU = """Private transcript must not be posted
+ ☐ Policy
+│ Which policy should be used for this
+│ evaluation?
+
+❯ 1. Strict (Recommended)
+     Reject skipped lanes.
+  2. Permissive
+     Report skipped lanes.
+  3. Type something.
+──────────────────────
+  4. Chat about this
+Enter to select · ↑/↓ to navigate · Esc to cancel
+"""
+# MENU from its tab header down: the block alone, with nothing of the agent's above it (the whole-branch review's F9).
+MENU_BLOCK = MENU.split("\n", 1)[1]
+
+# What discord_qna.parse() gives for MENU (director/test_discord_qna.py:20-33) asked "Which policy should be used for
+# this evaluation?", worked by hand from discord_qna.py:401-436: the body is the menu from its boxed question down to
+# the line above "Enter to select", each line trimmed, the box's │ and the rule dropped; the fingerprint is the
+# SHA-256 of those lines without the blank one.
+_MENU_SNAPSHOT = {
+    "body": "Which policy should be used for this\nevaluation?\n\n1. Strict (Recommended)\nReject skipped lanes.\n"
+            "2. Permissive\nReport skipped lanes.\n3. Type something.\n4. Chat about this",
+    "question": "Which policy should be used for this evaluation?",
+    "options": {"1": "Strict (Recommended)", "2": "Permissive", "3": "Type something.", "4": "Chat about this"},
+    "selected": 1,
+    "fingerprint": "20a2305e9e8d16aa448b531c013fe6263a7d72d9fd6b0b3f09c886508c10c3fe",
+}
+_ROUTER_IDENTITY = {"session": "0a1b2c3d-1794000000", "target": "ares-pipeline",
+                    "thread": "11111111-2222-4333-8444-555555555555", "host": None, "remote": "local",
+                    "pane": "%1:4242:$1"}
+
+
+def router_row(*, id: str = "2b3b5c56de32", location: str = "local/ares-pipeline", identity: dict | None = None,
+               snapshot: dict | None = None, fingerprint: str | None = None, status: str = "pending",
+               created: float = 1794089290.0, reply: str | None = None, result: str | None = None,
+               choice: int | None = None) -> dict:
+    """A router row as a dict of exactly RouterRow's ten fields and no other key (ruling F-15), for
+    `RouterRow(**router_row(...))` and `make_router_db`. A field not named is a pending card for MENU at
+    local/ares-pipeline; `identity` and `snapshot` are fresh copies at each call, and `fingerprint` is the
+    snapshot's unless named."""
+    identity = copy.deepcopy(_ROUTER_IDENTITY if identity is None else identity)
+    snapshot = copy.deepcopy(_MENU_SNAPSHOT if snapshot is None else snapshot)
+    return {"id": id, "location": location, "identity": identity, "snapshot": snapshot,
+            "fingerprint": snapshot.get("fingerprint") if fingerprint is None else fingerprint, "status": status,
+            "created": created, "reply": reply, "result": result, "choice": choice}
+
+
+def make_router_db(path: Path, rows: list[dict]) -> Path:
+    """A router store at `path`, made by ROUTER_DDL and holding `rows` (router_row's dicts) as the router writes
+    them: `identity` and `snapshot` as JSON (discord_qna.py:547, :559), and a `choice` as its row of `submissions`,
+    keyed and Enter sent (:776, :780). Closed before it returns."""
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(ROUTER_DDL)
+        for row in rows:
+            db.execute("INSERT INTO questions VALUES (?,?,?,?,?,?,?,?,?)",
+                       (row["id"], row["location"], json.dumps(row["identity"], sort_keys=True),
+                        json.dumps(row["snapshot"]), row["fingerprint"], row["status"], row["created"], row["reply"],
+                        row["result"]))
+            if row["choice"] is not None:
+                db.execute("INSERT INTO submissions VALUES (?,?,1)", (row["id"], row["choice"]))
+    return path
+
+
+def make_discussion_db(path: Path, discussions: list[dict], turns: list[dict], r2: bool = False) -> Path:
+    """A discussion store at `path`, made by DISCUSSION_DDL, with R2's four turn columns added when `r2`, as R2's
+    migration adds them (C8.4). Each discussion and turn is a dict of its columns, any it leaves out NULL; a
+    discussion's `identity` is stored as JSON, as direct_threads.save() stores it, and a `request` goes to
+    `request_owners` or `turn_requests`. Closed before it returns."""
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(DISCUSSION_DDL)
+        if r2:
+            for name, declared in (("wait", "TEXT"), ("wait_at", "REAL"), ("sent_at", "REAL"), ("hold", "TEXT")):
+                db.execute(f"ALTER TABLE turns ADD COLUMN {name} {declared}")
+        for discussion in discussions:
+            columns = {**discussion, "identity": json.dumps(discussion["identity"])}
+            if (request := columns.pop("request", None)) is not None:
+                db.execute("INSERT INTO request_owners VALUES (?,?)", (discussion["id"], request))
+            _insert(db, "discussions", columns)
+        for turn in turns:
+            columns = dict(turn)
+            if (request := columns.pop("request", None)) is not None:
+                db.execute("INSERT INTO turn_requests VALUES (?,?)", (turn["event"], request))
+            _insert(db, "turns", columns)
+    return path
+
+
+def _insert(db: sqlite3.Connection, table: str, columns: dict) -> None:
+    """One row of `table` with `columns` named, every other column NULL."""
+    db.execute(f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+               tuple(columns.values()))
+
+
+def before_native_kind(item: dict) -> dict:
+    """`item` as the gateway wrote it before Task 30c: its `native` without `kind`, which version 3 of the store adds to
+    every item (the coordinator's ruling on Task 26; the review of Task 30c)."""
+    return {**item, "native": {name: value for name, value in item["native"].items() if name != "kind"}}
+
+
+def version_2_store(path: Path, items: list[dict], now: float) -> Path:
+    """A store at `path` as its schema's version 2 left it, holding `items` as the gateway wrote them then: the schema
+    without the holds' two indexes that version 3 adds and the audit's that version 5 adds (Task 40c), and each item,
+    and the event that announced it, without `native.kind` (`before_native_kind`), stored at `now` under `make_ctx`'s
+    tag key. Closed before it returns."""
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        db.row_factory = sqlite3.Row
+        for statement in SCHEMA.split(";"):
+            if statement.strip() and not any(f"CREATE INDEX {name}" in statement for name in ("holds_", "audit_op")):
+                db.execute(statement)
+        meta_set(db, "schema_version", "2")
+        for item in items:
+            put_item(db, before_native_kind(item), now, bytes(range(32)))
+    return path
+
+
+def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult]]:
+    """An async stand-in for `run_json` that appends each call to `calls` as `(argv, stdin)` and answers it as a
+    program that exits 0 and prints its reply as JSON, `data` a fresh copy each time. A call to the launcher is
+    answered by `replies[<its subcommand>]`, the last word of its command line; any other, to agent-deck, by the
+    longest key of `replies` that is a prefix of the tuple of its words after the program that do not begin with `-`,
+    so `("session", "output")` answers any session. A call that no key answers is a KeyError: the test's mistake,
+    never a program's failure."""
+    async def fake(argv: list[str], *, stdin: str | None = None, timeout: float,
+                   env: dict[str, str] | None = None) -> RunResult:
+        calls.append((list(argv), stdin))
+        if str(LAUNCHER) in argv:
+            key = argv[-1]
+        else:
+            words = tuple(word for word in argv[1:] if not word.startswith("-"))
+            prefixes = [prefix for prefix in replies if isinstance(prefix, tuple) and words[:len(prefix)] == prefix]
+            if not prefixes:
+                raise KeyError(words)
+            key = max(prefixes, key=len)
+        stdout = json.dumps(replies[key]).encode("utf-8")
+        return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+    return fake
+
+
+# What `make_ctx` gives Task 12's context: the leaf certificate's pin of C12's vector P1, as tests/test_app.py has it,
+# and a clock standing at 2026-11-07T22:20:10Z, the time the engine's tests stand at.
+PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
+CTX_NOW = 1794090010.0
+
+# The router copy that `make_ctx` records as approved (Task 30; the rulings S2130-05, self3140-16 and F-9): a commit of
+# C0.5's form, whose six files are not vendored, since nothing runs them.
+APPROVED_COPY = "0123456789abcdef0123456789abcdef01234567"
+
+
+class ApprovedCopy:
+    """The router copy's guard as `make_ctx` gives it: the copy in `meta.router_copy` approved, its files intact and
+    its stores read against it with no drift, so that no write path is paused. Each check is defined whole and none runs
+    a program, so a test whose every `ctx.run` raises can check the copy (Tasks 36 and 38)."""
+
+    def check_files(self, now: float) -> bool:
+        return True
+
+    async def check_stores(self, now: float) -> list[str]:
+        return []
+
+    def status(self) -> dict:
+        """C10.1's `router_copy`: the approved commit, nothing committed since, no drift."""
+        return {"commit": APPROVED_COPY, "approved_at": ts(CTX_NOW), "commits_since": 0, "files_changed": 0,
+                "drift": False}
+
+
+def approve_copy(ctx: Context) -> None:
+    """Record APPROVED_COPY in `meta.router_copy` in `routercopy`'s own format, so that `routercopy.current` returns it,
+    its directory under the state directory's `router/`. No audit record is written, as `approve` would write one, so
+    that the store's audit stays the test's own: its `audit_seq` is 0, before any record."""
+    record = {"commit": APPROVED_COPY, "sha256": {name: hashlib.sha256(b"").hexdigest() for name in COPY_FILES},
+              "approved_at": ts(CTX_NOW), "approved_by": "terminal", "audit_seq": 0}
+    with txn(ctx.db):
+        meta_set(ctx.db, COPY_KEY, json.dumps(record, separators=(",", ":")))
+
+
+# The stores of contexts that the collector freed in a thread other than the one that opened them, each with that
+# thread's id: SQLite lets only the opening thread close a connection, and a context that holds its Holds is in a
+# reference cycle, freed whenever the collector runs, in a worker of `asyncio.to_thread` as readily as anywhere. Each
+# waits here, so that its own finalizer never runs in the wrong thread, until the next `make_ctx`, or the interpreter's
+# exit, closes it from the thread that opened it.
+_LEFT_OPEN: list[tuple[sqlite3.Connection, int]] = []
+
+
+def _close_store(db: sqlite3.Connection, opened_in: int) -> None:
+    """Close a context's store as the context goes: at once in the thread that opened it, else later (`_LEFT_OPEN`)."""
+    if threading.get_ident() == opened_in:
+        db.close()
+    else:
+        _LEFT_OPEN.append((db, opened_in))
+
+
+def _close_left_open() -> None:
+    """Close each store in `_LEFT_OPEN` that this thread opened."""
+    here = threading.get_ident()
+    for entry in [entry for entry in _LEFT_OPEN if entry[1] == here]:
+        _LEFT_OPEN.remove(entry)
+        entry[0].close()
+
+
+atexit.register(_close_left_open)
+
+
+def router_store_of(cfg: Config, tmp_path: Path) -> Path:
+    """The router store that `make_ctx`'s `read_row` reads for a context whose state directory is `tmp_path`: the one
+    `launch.data_dir` names while that lies under `tmp_path` (the fixture fleet's, which `with_fixture_fleet` makes
+    the conductor, or a development context's), else the place the fixture fleet's would be, which holds none. A
+    production context without the fleet keeps the default `conductor_dir`, the live conductor's on hera, whose store
+    no test may read."""
+    return _test_director(cfg, tmp_path) / STORES["router"]
+
+
+def discussion_store_of(cfg: Config, tmp_path: Path) -> Path:
+    """The discussion store that `make_ctx`'s `find_turn` reads (Task 33): beside `router_store_of`'s router store, by
+    the same rule, so that no test reads the live conductor's either."""
+    return _test_director(cfg, tmp_path) / STORES["discussion"]
+
+
+def _test_director(cfg: Config, tmp_path: Path) -> Path:
+    """The director directory whose stores a context under `tmp_path` reads: `launch.data_dir` while that lies under
+    `tmp_path`, else `tmp_path / "conductor" / "director"` (`router_store_of`)."""
+    director = data_dir(cfg)
+    return director if director.is_relative_to(tmp_path) else tmp_path / "conductor" / "director"
+
+
+def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = False,
+             app_repo: Path | None = None) -> Context:
+    """Task 12's context in `env` over a fresh store, its state directory `tmp_path`, made if need be: a `gateway.toml`
+    with `lan = "127.0.0.1"`, a FakeClock at CTX_NOW, the test tag key, and the holds (Task 29), which no engine is
+    attached to: a test that runs one attaches it (`Holds.attach`). Task 30 adds the approved router copy, recorded in
+    the store (`approve_copy`) and guarded by `ApprovedCopy`, and `read_row`, which reads a router store under
+    `tmp_path`, never the live conductor's (`router_store_of`): the fixture fleet's under `with_fixture_fleet`, else one
+    that is not there, so that a read fails closed (`missing`) on every host, and a test that leads the executor to
+    read a row gives `ctx.read_row` its own rows, or makes that store. Task 33 adds `find_turn` likewise, which reads
+    the discussion store beside that router store (`discussion_store_of`). The store is closed when the context is
+    collected, at the latest when the interpreter exits, and always in the thread that opened it (`_close_store`), so a
+    test that drops the context leaves no connection for the garbage collector to warn about under `-W error`, as the
+    `store` fixture leaves none; a test keeps the context, not only its `db`, for as long as it uses the store.
+
+    `with_fixture_fleet` (Task 28) adds the fixture fleet: `tests/fixtures/conductor` copied to
+    `tmp_path / "conductor"`, which `gateway.toml` makes `conductor_dir`, where a production context reads its stewards
+    (`sources.stewards_dir`), so that a test may write into the stewards' files and none writes into the fixtures; a
+    Catalog (`fixture_catalog`) that has read the fixtures' sessions and conductors; and, from Task 30c, the sources
+    that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files.
+
+    `app_repo` (Task 37) is written into `gateway.toml` as the app's repository, whose commits the builds' review and
+    approval read; without it a context keeps the default, John's own checkout on hera, which no test reads.
+
+    Its runner, `ctx.run`, refuses every program, as `fixture_sources` does (a call is a KeyError), so that no path of
+    the gateway reaches agent-deck by PATH, the launcher or the live conductor's python by default: a test that runs a
+    program through the context opts in, with `fake_runner`'s replies or the real `run_json` (the whole-branch
+    review's M57)."""
+    _close_left_open()
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+    if with_fixture_fleet:
+        conductor = tmp_path / "conductor"
+        shutil.copytree(FIXTURES / "conductor", conductor)
+        settings += f"conductor_dir = {json.dumps(str(conductor))}\n"  # a JSON string is a TOML basic string
+    if app_repo is not None:
+        settings += f"app_repo = {json.dumps(str(app_repo))}\n"
+    (tmp_path / "gateway.toml").write_text(settings)
+    cfg = load_config(env, state_dir=tmp_path)
+    db = open_store(cfg.store_path)
+    ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
+                  switches=Switches(db, cfg), addresses=AddressLimiter(), run=fake_runner({}, []))
+    weakref.finalize(ctx, _close_store, db, threading.get_ident())
+    ctx.holds = Holds(ctx)
+    approve_copy(ctx)
+    ctx.copy = ApprovedCopy()
+    ctx.read_row = functools.partial(read_row, router_store_of(cfg, tmp_path))
+    ctx.find_turn = functools.partial(find_turn, discussion_store_of(cfg, tmp_path))
+    if with_fixture_fleet:
+        ctx.catalog = fixture_catalog(cfg, ctx.clock)
+        ctx.sources = fixture_sources(ctx)
+    return ctx
+
+
+def fixture_sources(ctx: Context) -> LiveSources:
+    """The LiveSources of `ctx`'s configuration and catalog, as Task 38 makes them for the engine and the context. No
+    program is ever run through them: a call is a KeyError (`fake_runner` with no replies), so that none reaches the
+    live agent-deck or the launcher."""
+    refuse = fake_runner({}, [])
+    return LiveSources(ctx.cfg, ctx.catalog, Transcripts(ctx.cfg, lambda: ctx.cfg.router_copy_dir, run=refuse),
+                       run=refuse)
+
+
+# The approved copy as a stub that answers each executor's call through the real launcher as the director answers it
+# (the whole-branch review's M61): R1 with C8.2's `recorded`, R2 with C8.4's `saved`, the launcher's `identity` with
+# C8.3's identity of the one row that its listing, a stand-in that runs nothing, holds, the steward's conductor session
+# of the fixture fleet; and a transcript read with a state, as the conductor route's baseline takes it.
+STUB_COPY = {
+    "monitor_sessions.py": textwrap.dedent("""\
+        from pathlib import Path
+        CWD = Path(__file__).resolve().parent
+        STATE = CWD / "state.json"
+        LOG = CWD / "task-log.md"
+        def load_json_cmd(argv):
+            assert argv == ["agent-deck", "list", "--json"], argv
+            return [{"id": "5e6f7a8b-1794003600", "title": "conductor-nix-steward", "tool": "claude"}]
+        def listify(rows):
+            return rows
+        def id_of(row):
+            return row["id"]
+        """),
+    "discord_qna.py": textwrap.dedent("""\
+        import json, sys
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "q.sqlite3"
+        def main():
+            event = json.load(sys.stdin)
+            print(json.dumps({"handled": True, "principal": event["principal"], "question_id": event["question_id"],
+                              "status": "recorded", "reason": None, "row_status": "recorded", "winner": None,
+                              "replayed": False, "enter_sent": True,
+                              "response": f"Q:{event['question_id']}: selected {event['text']}. The menu advanced."}))
+        """),
+    "direct_threads.py": textwrap.dedent("""\
+        import json, sys
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "d.sqlite3"
+        def submit_main():
+            event = json.load(sys.stdin)
+            print(json.dumps({"status": "saved", "reason": None, "event_id": event["event_id"],
+                              "discussion_id": event["discussion_id"], "state": "received"}))
+        def identity_for(where, row):
+            return {"session": row["id"], "where": where, "tool": row["tool"]}
+        def transcript(identity, request):
+            return {"outcome": "pending", "state": {"cursor": 1}}
+        """),
+}
+# agent-deck's stand-in for those calls: each call's argv and stdin noted, one JSON line in `<its name>.calls`, and a
+# send answered as agent-deck 1.16.38 answers one that it typed and submitted; any other call exits 2, as a flag it
+# refuses does, with no JSON.
+STUB_AGENT_DECK = textwrap.dedent("""\
+    import json, sys
+    from pathlib import Path
+    text = sys.stdin.read()
+    with open(Path(__file__).with_suffix(".calls"), "a") as calls:
+        calls.write(json.dumps({"argv": sys.argv[1:], "stdin": text}) + "\\n")
+    if sys.argv[1:3] != ["session", "send"]:
+        raise SystemExit(2)
+    print(json.dumps({"success": True, "submitted": True, "tagged": False}))
+    """)
+
+
+def real_launcher(ctx: Context, tmp_path: Path) -> Path:
+    """`ctx`, a context of the fixture fleet under `tmp_path`, made to carry each write through the real launcher (the
+    whole-branch review's M61): the copy that `make_ctx` approved laid out as STUB_COPY, the conductor venv's python
+    this interpreter, `ctx.run` the real `run_json`, and agent-deck STUB_AGENT_DECK under `tmp_path`, whose calls'
+    file is returned. The live data is the fixture fleet's, so that nothing reaches the live conductor."""
+    assert ctx.cfg.conductor_dir.is_relative_to(tmp_path), "the real launcher runs against the fixture fleet only"
+    copy_dir = tmp_path / "router" / APPROVED_COPY / "director"
+    copy_dir.mkdir(parents=True)
+    for name, text in STUB_COPY.items():
+        (copy_dir / name).write_text(text)
+    stub = tmp_path / "bin" / "agent-deck"
+    stub.parent.mkdir()
+    stub.write_text(f"#!{sys.executable} -I\n" + STUB_AGENT_DECK)
+    stub.chmod(0o755)
+    ctx.cfg = dataclasses.replace(ctx.cfg, conductor_python=Path(sys.executable), agent_deck=str(stub))
+    ctx.run = run_json
+    return stub.with_suffix(".calls")
+
+
+def fixture_catalog(cfg: Config, clock: Clock, conductors: list[dict] | None = None) -> Catalog:
+    """A Catalog that has read `catalog_list.json` as hera's sessions and `conductor_status.json`'s conductors, or
+    `conductors` in their place, as agent-deck's rows, at `clock`'s time, so that hera is reachable. Its runner is a
+    stand-in that answers only those two calls, so that a later refresh reads the same and nothing reaches the live
+    agent-deck."""
+    status = json.loads((FIXTURES / "conductor_status.json").read_text())
+    if conductors is not None:
+        status["conductors"] = conductors
+    replies = {("list",): json.loads((FIXTURES / "catalog_list.json").read_text()), ("conductor", "status"): status}
+    catalog = Catalog(cfg, clock, run=fake_runner(replies, []))
+
+    async def read() -> None:
+        await catalog.refresh_local()
+        await catalog.refresh_conductors()
+
+    run(read())
+    return catalog
+
+
+def enrol(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -> str:
+    """Task 12's device, moved here from tests/test_app.py by Task 27: an iPhone paired with the keys whose private
+    scalars are `sig` and `roster` and confirmed at the terminal, both at the context's clock, so that it is active.
+    Its id. The store takes two `roster` events and two audit records. While a device is active already, the new one
+    is a second device, an iPad, which the first active device then approves, as C6.4 requires, with one more of each
+    (Task 31). It pairs reporting the build `commit`, C9.4's, with no profile's expiry: by default `dev`, a Simulator's
+    or a development build's (Task 37)."""
+    now = ctx.clock.now()
+    approver = next((device["device_id"] for device in roster_of(ctx.db) if device["state"] == "active"), None)
+    name, platform, model = ("iPhone", "ios", "iPhone17,1") if approver is None else ("iPad", "ipados", "iPad16,3")
+    s, r = b64url(point_of(sig)), b64url(point_of(roster))
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, ctx.pin, now).code, "name": name, "platform": platform,
+            "model": model, "os": "26.2", "key_storage": "secure-enclave", "sig_key": s,
+            "roster_key": r, "build": {"commit": commit, "profile_expires_at": None}, "rekey": None}
+    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, ctx.pin, now)["device_id"]
+    confirm_pairing(ctx.db, device, now)
+    if approver is not None:
+        approve_device(ctx.db, device, approver, now)
+    return device
+
+
+async def until(done: Callable[[], object], timeout: float = 5.0, interval: float = 0.01) -> None:
+    """Wait, looking every `interval` seconds, until `done()` is true: a TimeoutError once `timeout` seconds have
+    passed without it. The one wait that the test modules share, its timeout a parameter (the whole-branch review's
+    M64)."""
+    async with asyncio.timeout(timeout):
+        while not done():
+            await asyncio.sleep(interval)
+
+
+def recording_sites(monkeypatch) -> list[str | None]:
+    """Make each listener that the gateway starts (`api.app.start_listeners`) bind 127.0.0.1, whatever address it
+    names, and return the list that records, in order, the address each one named: so that a test serves the
+    production shape, two addresses, the LAN's and WireGuard's, on a host that holds only the loopback one, each on a
+    port of its own when the port is 0 (the coordinator's rulings on Task 39, in 40d, and on M33 of the whole-branch
+    review)."""
+    named: list[str | None] = []
+
+    class Recorded(web.TCPSite):
+        def __init__(self, runner, host=None, port=None, **options):
+            named.append(host)
+            super().__init__(runner, "127.0.0.1", port, **options)
+
+    monkeypatch.setattr(web, "TCPSite", Recorded)
+    return named
+
+
+def until_sync(done: Callable[[], object], timeout: float = 10.0, interval: float = 0.05) -> None:
+    """`until` for a test that waits outside an event loop, on the development fleet's processes: an AssertionError,
+    "timed out", once `timeout` seconds have passed without `done()`."""
+    deadline = time.monotonic() + timeout
+    while not done():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(interval)
+
+
+def open_ids(ctx: Context) -> list[str]:
+    """The ids of the items open in `ctx`'s store (`store.open_items`): in the stream, or out of it while their answer
+    is on its way, in the order of their last change (Task 36)."""
+    return [item["id"] for item in open_items(ctx.db)]
+
+
+def approved_copy(cfg: Config | None = None) -> CopyInfo:
+    """The router copy approved in the production store (Task 39), or in `cfg`'s when given, `routercopy.current` read
+    through a connection that writes nothing and makes nothing beside the store, so that nothing of production's is
+    made or changed (the coordinator's ruling on Task 39, in 40d): `immutable=1` while no `inbox.sqlite3-wal` stands
+    beside the store, since no writer then holds it open and SQLite gives a store read so no sidecar file, and `mode=ro`
+    otherwise (`store.open_ro`), its sidecar files there already. The test is skipped, by a reason that says which,
+    while there is no production configuration, no store, a store that cannot be read, or no copy approved in it."""
+    if cfg is None:
+        try:
+            cfg = load_config("prod")
+        except (OSError, ValueError) as error:
+            pytest.skip(f"no production configuration to read the approved router copy from ({type(error).__name__})")
+    path = cfg.store_path
+    if not path.exists():
+        pytest.skip(f"no production store at {path}")
+    try:
+        with closing(_reader_making_nothing(path)) as db:
+            approved = current(db, cfg)
+    except (OSError, ValueError, sqlite3.Error) as error:
+        pytest.skip(f"the production store at {path} cannot be read ({type(error).__name__})")
+    if approved is None:
+        pytest.skip("no router copy is approved in the production store")
+    return approved
+
+
+def _reader_making_nothing(path: Path) -> sqlite3.Connection:
+    """A connection to the store at `path` that makes nothing beside it: immutable while it has no `-wal` file, and
+    `store.open_ro`'s once its sidecar files are there, as `approved_copy` reads production's."""
+    if path.with_name(path.name + "-wal").exists():
+        return open_ro(path)
+    db = sqlite3.connect(f"file:{quote(str(path))}?immutable=1", uri=True, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
+    """A development configuration whose state directory is `tmp_path`, for the tests on hera's fixture fleet (Tasks 39
+    and 40): a gateway.toml, `lan` and `wg` both `127.0.0.1`, whose `conductor_dir` is the real one, production's, or
+    the one production takes by default while it has no gateway.toml, whose git objects the router copy is taken from;
+    and in its own store `commit`, or with none given the commit John approved in the production store
+    (`approved_copy`, which skips a test that has none to take), approved as the terminal approves one
+    (`routercopy.approve(..., "terminal", listed_only=False)`), so that `routercopy.current` finds it (the
+    coordinator's ruling on Task 39, in 40d). The fixture fleet's tmux directory is kept short enough for its socket
+    (`short_tmux_dir`)."""
+    if commit is None:
+        commit = approved_copy().commit
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    # the Simulator's address for both, bound once (the coordinator's ruling on Task 39, in 40d)
+    settings = 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n'
+    try:  # a JSON string is a TOML basic string
+        settings += f"conductor_dir = {json.dumps(str(load_config('prod').conductor_dir))}\n"
+    except OSError:  # no production gateway.toml: the conductor_dir that it would take, the default
+        pass
+    (tmp_path / "gateway.toml").write_text(settings)
+    cfg = load_config("dev", state_dir=tmp_path)
+    short_tmux_dir(cfg)
+    with closing(open_store(cfg.store_path)) as db:
+        approve(db, cfg, commit, "terminal", time.time(), listed_only=False)
+    return cfg
+
+
+# The receipts of a write still on its way: an answer's `held` and `sending`, a chat message's `in_hold` and `sending`.
+ON_ITS_WAY = ("held", "in_hold", "sending")
+SETTLED_POLL_S = 0.05
+
+
+async def settled(ctx: Context, device_id: str, write_id: str, *, timeout_s: float = 30) -> dict:
+    """The receipt of `device_id`'s write `write_id`, an answer or a chat message, as its row of `answers` keeps it,
+    once it has left its hold and `sending` (ON_ITS_WAY), read from the store every SETTLED_POLL_S (the coordinator's
+    ruling on Task 40, in 40d): a hold of 0 applies on its own tick, and its applier's call of R1, R2 or agent-deck on
+    a task of the hold manager's, which a test's `holds.tick` does not await. A TimeoutError once `timeout_s` seconds
+    have passed without it."""
+    async with asyncio.timeout(timeout_s):
+        while True:
+            row = ctx.db.execute("SELECT receipt FROM answers WHERE device_id = ? AND answer_id = ?",
+                                 (device_id, write_id)).fetchone()
+            receipt = None if row is None else json.loads(row["receipt"])
+            if receipt is not None and receipt["state"] not in ON_ITS_WAY:
+                return receipt
+            await asyncio.sleep(SETTLED_POLL_S)
+
+
+# The bytes of a unix socket's path that macOS takes: its sockaddr_un holds 104, the NUL among them (Linux's 108).
+SOCKET_PATH_MAX = 103
+
+
+def short_tmux_dir(cfg: Config) -> None:
+    """Make the fixture fleet's tmux directory, `<state>/tmux`, a link to a new private directory with a short path,
+    when the server's socket under it would be longer than a socket's path may be: tmux takes the real path of its
+    TMUX_TMPDIR, then `tmux-<uid>/default`, and pytest's tmp_path on hera makes that 129 bytes, which tmux refuses as
+    too long. The calls still name `<state>/tmux`, which tmux follows. The directory goes when the interpreter exits."""
+    socket = os.path.join(os.path.realpath(cfg.tmux_tmpdir), f"tmux-{os.getuid()}", "default")
+    if len(os.fsencode(socket)) <= SOCKET_PATH_MAX:
+        return
+    short = tempfile.mkdtemp(prefix="aif-")  # mode 0700
+    atexit.register(shutil.rmtree, short, ignore_errors=True)
+    cfg.tmux_tmpdir.symlink_to(short, target_is_directory=True)

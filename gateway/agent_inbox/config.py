@@ -1,0 +1,281 @@
+"""Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6) and the tag key."""
+import base64
+import ipaddress
+import os
+import re
+import secrets
+import stat
+import subprocess
+import tempfile
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+PORTS = {"prod": 7443, "dev": 7444}  # CC-1: defaults, which `gateway.toml` may override
+STATE_DIRS = {"prod": "agent-inbox", "dev": "agent-inbox-dev"}  # under ~/.local/share
+FACTORS = ("localauth", "yubikey")  # what production accepts; development has none (C4.6)
+# The development gateway's agent-deck: the fixture fleet's stand-in (Task 39), in the gateway's own `devbin/`.
+DEV_AGENT_DECK = Path(__file__).resolve().parents[1] / "devbin" / "agent-deck"
+KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agent-inbox-tag-key", "-w")
+KEYCHAIN_TIMEOUT_S = 30  # an access prompt on hera's screen would wait for no one under launchd
+HELPER_SHA256_KEY = "factor_helper_sha256"
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_HELPER_SHA256_LINE = re.compile(rf"""[ \t]*(["']?){HELPER_SHA256_KEY}\1[ \t]*=""")  # the key, bare or quoted
+_TABLE_HEADER = re.compile(r"[ \t]*\[")
+# The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
+# misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
+# coordinator's ruling on the whole-branch review's triage).
+KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
+                  "app_repo", "agent_deck", "remote_delivery_proven"})
+
+
+@dataclass(frozen=True)
+class StatePaths:
+    """A gateway's state directory and the paths in it, which its environment and `--state-dir` name alone, with
+    nothing read of its gateway.toml: what the kill switch's commands take, so that a gateway.toml mistyped never
+    stands in the way of the stop (the coordinator's ruling on the whole-branch review's triage)."""
+    env: str  # "prod" or "dev"
+    state_dir: Path
+
+    @classmethod
+    def of(cls, env: str = "prod", state_dir: Path | None = None) -> "StatePaths":
+        """The state directory `state_dir` of `env`, or with none given the environment's own; an `env` that is
+        neither prod nor dev is a ValueError, and so is the other environment's own state directory, by whatever name
+        it is given (`_same_directory`), so that the development gateway's commands never begin their work in
+        production's directory, nor the reverse (M29's second half, the residual round's ruling)."""
+        if env not in PORTS:
+            raise ValueError(f"env must be prod or dev, not {env!r}")
+        if state_dir is None:
+            return cls(env, default_state_dir(env))
+        other = next(name for name in PORTS if name != env)
+        if _same_directory(Path(state_dir), default_state_dir(other)):
+            raise ValueError(f"{state_dir} is the {other} gateway's state directory, not the {env} gateway's: give "
+                             f"--env {other}, or the {env} gateway's own --state-dir")
+        return cls(env, Path(state_dir))
+
+    @property
+    def config_path(self) -> Path:
+        return self.state_dir / "gateway.toml"
+
+    @property
+    def store_path(self) -> Path:
+        return self.state_dir / "inbox.sqlite3"
+
+    @property
+    def tls_dir(self) -> Path:
+        return self.state_dir / "tls"
+
+    @property
+    def kill_switch_path(self) -> Path:
+        return self.state_dir / "WRITES-DISABLED"
+
+    @property
+    def router_copy_dir(self) -> Path:
+        return self.state_dir / "router"
+
+    @property
+    def refresh_dir(self) -> Path:
+        return self.state_dir / "refresh"
+
+    @property
+    def builds_dir(self) -> Path:
+        return self.state_dir / "builds"
+
+    @property
+    def log_path(self) -> Path:
+        return self.state_dir / "gateway.log"
+
+    @property
+    def bin_dir(self) -> Path:
+        return self.state_dir / "bin"
+
+
+def default_state_dir(env: str) -> Path:
+    """`env`'s own state directory, under the home directory's `.local/share`."""
+    return Path.home() / ".local/share" / STATE_DIRS[env]
+
+
+def _same_directory(given: Path, other: Path) -> bool:
+    """Whether `given` names the directory `other`: the same path once each is resolved, or, where both exist, the
+    same file, since a volume that folds case, as hera's does, or a link gives one directory another name."""
+    first, second = given.expanduser().resolve(), other.resolve()
+    if first == second:
+        return True
+    try:
+        return os.path.samefile(first, second)
+    except OSError:  # either is not there: the resolved names alone decide
+        return False
+
+
+@dataclass(frozen=True)
+class Config(StatePaths):
+    name: str
+    lan: str
+    wg: str
+    port: int
+    conductor_dir: Path
+    conductor_python: Path
+    app_repo: Path
+    tz: str
+    positron_hosts: tuple[str, ...]
+    factor: str  # "localauth", "yubikey" or "none"
+    factor_helper_sha256: str | None  # bin/hera-factor's SHA-256 as `agent-inbox factor install` recorded it
+    agent_deck: str  # gateway.toml's in production; in development always the fixture fleet's stand-in
+    tmux_tmpdir: Path | None  # in development `<state>/tmux`, the fixture fleet's tmux server's; None in production
+    remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
+
+
+def _setting(raw: dict, key: str, kind: type, default):
+    value = raw.get(key, default)
+    # True is an int in Python, and a TOML `true` must not pass for a port
+    if not isinstance(value, kind) or (isinstance(value, bool) and kind is not bool):
+        raise ValueError(f"gateway.toml: {key} must be of type {kind.__name__}")
+    return value
+
+
+def _unicast_ipv4(raw: dict, key: str) -> str:
+    if key not in raw:
+        raise ValueError(f"gateway.toml: {key} is required")
+    value = _setting(raw, key, str, None)
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise ValueError(f"gateway.toml: {key} must be an IPv4 address, not {value!r}") from None
+    if address.is_unspecified or address.is_multicast:
+        raise ValueError(f"gateway.toml: {key} must be a unicast address, not {value!r}")
+    return str(address)
+
+
+def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
+    """Read `gateway.toml` from the state directory (the environment's own unless one is given).
+    A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
+    type, or refused are each a ValueError, as is a file that is not UTF-8 (`UnicodeDecodeError`) or not TOML
+    (`tomllib.TOMLDecodeError`); a file that cannot be read is that OSError."""
+    paths = StatePaths.of(env, state_dir)
+    state_dir = paths.state_dir
+    with open(paths.config_path, "rb") as f:
+        raw = tomllib.load(f)
+    unknown = sorted(set(raw) - KEYS)
+    if unknown:
+        raise ValueError(f"gateway.toml: {'keys' if len(unknown) > 1 else 'key'} not listed: {', '.join(unknown)}")
+    port = _setting(raw, "port", int, PORTS[env])
+    if not 1 <= port <= 65535:
+        raise ValueError(f"gateway.toml: port must be between 1 and 65535, not {port}")
+    hosts = raw.get("positron_hosts", [])
+    if not isinstance(hosts, list) or not all(isinstance(host, str) for host in hosts):
+        raise ValueError("gateway.toml: positron_hosts must be a list of strings")
+    if env == "dev":
+        factor = "none"  # C4.6, whatever gateway.toml says
+        # Every agent-deck and tmux call reaches the fixture fleet, the router copy's too, whatever gateway.toml says
+        agent_deck, tmux_tmpdir = str(DEV_AGENT_DECK), state_dir / "tmux"
+    else:
+        factor = _setting(raw, "factor", str, "localauth")
+        if factor not in FACTORS:
+            raise ValueError(f"gateway.toml: factor must be one of {', '.join(FACTORS)} in production, not {factor!r}")
+        agent_deck, tmux_tmpdir = _setting(raw, "agent_deck", str, "agent-deck"), None
+    helper_sha256 = raw.get(HELPER_SHA256_KEY)
+    if helper_sha256 is not None and not (isinstance(helper_sha256, str) and _SHA256_HEX.fullmatch(helper_sha256)):
+        raise ValueError(f"gateway.toml: {HELPER_SHA256_KEY} must be a SHA-256 in lowercase hex")
+    conductor_dir = Path(_setting(raw, "conductor_dir", str, "~/.local/share/agent-deck/conductor")).expanduser()
+    return Config(
+        env=env,
+        state_dir=state_dir,
+        name=_setting(raw, "name", str, "hera"),
+        lan=_unicast_ipv4(raw, "lan"),
+        wg=_unicast_ipv4(raw, "wg"),
+        port=port,
+        conductor_dir=conductor_dir,
+        conductor_python=conductor_dir / "venv/bin/python3",
+        app_repo=Path(_setting(raw, "app_repo", str, "/Users/johnw/src/sys/agent-inbox")).expanduser(),
+        tz=_setting(raw, "tz", str, "America/Los_Angeles"),
+        positron_hosts=tuple(hosts),
+        factor=factor,
+        factor_helper_sha256=helper_sha256,
+        agent_deck=agent_deck,
+        tmux_tmpdir=tmux_tmpdir,
+        remote_delivery_proven=_setting(raw, "remote_delivery_proven", bool, False),
+    )
+
+
+def ensure_state_dir(cfg: Config) -> None:
+    """The state directory exists and is mode 0700, whatever mode it had."""
+    cfg.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    cfg.state_dir.chmod(0o700)
+
+
+def replace_file(path: Path, data: bytes, mode: int) -> None:
+    """Make `data` the file at `path`, with `mode`: written whole and flushed beside it, then renamed over it, so
+    that a reader finds the old file or the new one and never a part."""
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def record_factor_helper_sha256(cfg: Config, digest: str) -> None:
+    """Set `factor_helper_sha256` in gateway.toml to `digest`, as `agent-inbox factor install` does once it has
+    copied the helper (the coordinator's ruling on Task 9). The line takes the place of the one there, or else
+    follows the file's other top-level keys; every other line stays as it was, and the file keeps its mode. The
+    result must read back as the file did with that one key set, or nothing is written and it is a ValueError."""
+    if not _SHA256_HEX.fullmatch(digest):
+        raise ValueError(f"{HELPER_SHA256_KEY} is a SHA-256 in lowercase hex")
+    path = cfg.config_path
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    top = next((i for i, line in enumerate(lines) if _TABLE_HEADER.match(line)), len(lines))  # the first table's
+    line = f'{HELPER_SHA256_KEY} = "{digest}"\n'
+    found = [i for i in range(top) if _HELPER_SHA256_LINE.match(lines[i])]
+    if found:
+        lines[found[0]] = line
+    else:
+        if top and not lines[top - 1].endswith("\n"):
+            lines[top - 1] += "\n"
+        lines.insert(top, line)
+    written = "".join(lines)
+    try:
+        same = tomllib.loads(written) == {**tomllib.loads(text), HELPER_SHA256_KEY: digest}
+    except tomllib.TOMLDecodeError:
+        same = False
+    if not same:  # a line that only looked like the key, inside a multi-line string, or a key spelt another way
+        raise ValueError(f"gateway.toml: {HELPER_SHA256_KEY} cannot be written in place; "
+                         f'set {HELPER_SHA256_KEY} = "{digest}" by hand')
+    replace_file(path, written.encode("utf-8"), stat.S_IMODE(path.stat().st_mode))
+
+
+def _keychain_tag_key(run) -> bytes:
+    try:
+        done = run(list(KEYCHAIN_ARGV), capture_output=True, text=True, timeout=KEYCHAIN_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("the keychain did not give up the tag key in time") from None
+    if done.returncode != 0:
+        raise RuntimeError("the keychain would not give up the tag key")
+    try:
+        return base64.b64decode(done.stdout.strip(), validate=True)
+    except ValueError:
+        raise RuntimeError("the keychain's tag key is not base64") from None
+
+
+def _dev_tag_key(path: Path) -> bytes:
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_bytes(32))
+    return path.read_bytes()
+
+
+def load_tag_key(cfg: Config, run=subprocess.run) -> bytes:
+    """The key that turns an item id into its tag: the login keychain's in production, a file in development."""
+    key = _keychain_tag_key(run) if cfg.env == "prod" else _dev_tag_key(cfg.state_dir / "tag.key")
+    if len(key) != 32:
+        raise RuntimeError("the tag key must be 32 bytes")
+    return key

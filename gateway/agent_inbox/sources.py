@@ -1,0 +1,181 @@
+"""What the engine reads (design §12.2 item 1, §4.8; contracts C8.1, C8.3, C10.1): one snapshot of its sources a tick,
+and the three reads it makes of one session when it needs them; and the stewards' files, which the fleet (CC-22) reads
+through the engine's sources (`Context.sources`), so that the two share one reader and its last good reads (C8.5; the
+coordinator's ruling on Task 28).
+
+`LiveSources` reads the router's store, the discussion store and `state.json` from `launch.data_dir(cfg)`, and the
+stewards' files, each in a thread, off the event loop: a store's read waits out a writer's lock for up to 1.4 s
+(`routerstore.read_ro`), and a tick must not hold the loop meanwhile. A store that cannot be read is `None` in the
+snapshot, with its cause in C10.1's terms, never an empty store, so that nothing reads its rows as gone (§4.8). The
+sessions and the hosts are the catalog's, which keeps itself fresh (Task 13). Everything here is read as its source
+wrote it; the shapers sanitize it (§12.2 item 2).
+"""
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from agent_inbox.config import Config
+from agent_inbox.launch import data_dir, development_env
+from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Catalog, HostState, Session
+from agent_inbox.readers.discussions import Discussion, Turn, read_discussions
+from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_rows
+from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.scanstate import StateReader, StateView
+from agent_inbox.readers.stewards import StewardFiles, StewardReader
+from agent_inbox.readers.transcripts import Transcripts
+
+ROUTER_STORE = "discord-qna.sqlite3"
+DISCUSSION_STORE = "direct-threads.sqlite3"
+STATE_FILE = "state.json"
+ROUTER_WINDOW_S = 7 * 86400  # the router rows read by age; an older row is read only when an open item names it
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    now: float
+    router_rows: list[RouterRow] | None  # None when the store could not be read
+    router_source: str  # C10.1's `sources.router_store`: ok, locked or unreadable
+    discussions: tuple[list[Discussion], list[Turn]] | None  # None when the store could not be read
+    state: StateView | None  # the latest good view of state.json; None before any read of it worked
+    state_changed: bool  # this snapshot read a new state.json
+    stewards: dict[str, StewardFiles]
+    sessions: dict[str, Session]
+    hosts: dict[str, HostState]
+    discussion_source: str = "ok"  # C10.1's `sources.discussion_store`: ok, locked or unreadable
+    state_source: str = "ok"  # C10.1's `sources.state_json`: ok, stale (the last good view stands) or unreadable
+
+
+class Sources(Protocol):
+    async def snapshot(self, now: float, router_ids: Iterable[str] = ()) -> Snapshot:
+        """The sources as they stand at `now`; `router_ids` are the router rows that open items name (§4.8)."""
+
+    async def question(self, identity: dict, tool: str | None) -> dict:
+        """`thread_transcript.py`'s `question` for the session that `identity` binds (Task 17)."""
+
+    async def last_response(self, session: Session) -> str | None:
+        """The session's last response, as agent-deck parses it from its transcript; None when there is none."""
+
+    async def pane(self, session: Session) -> str | None:
+        """The session's pane as it stands, escape sequences and all; None when it could not be captured."""
+
+    async def stewards(self) -> dict[str, StewardFiles]:
+        """The stewards' files as they stand, by the reader that the snapshots read them with."""
+
+    async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
+        """The discussions and their turns as they stand, read together, as a snapshot reads them; None for a store
+        that could not be read."""
+
+
+def stewards_dir(cfg: Config) -> Path:
+    """Where the stewards' directories are: the conductor's own in production, and in development the fixture fleet's
+    under the state directory (Task 39), as `launch.data_dir` places the director's data, since a development
+    gateway's `conductor_dir` is the real one, kept for the router copy's git objects."""
+    if cfg.env == "prod":
+        return cfg.conductor_dir
+    return cfg.state_dir / "fleet" / "conductor"
+
+
+def _cause(error: RouterUnavailable) -> str:
+    """A store's state in C10.1's terms: `locked` while a writer held it past the retries, else `unreadable`, which
+    is also a store not there at all."""
+    return "locked" if error.cause == "locked" else "unreadable"
+
+
+class LiveSources:
+    """The sources on hera, or in the development fleet. One snapshot at a time: `state.json` keeps its reader's
+    stamp, and the engine's ticks never overlap."""
+
+    def __init__(self, cfg: Config, catalog: Catalog, transcripts: Transcripts, run=run_json) -> None:
+        self._cfg, self._catalog, self._transcripts, self._run = cfg, catalog, transcripts, run
+        director = data_dir(cfg)
+        self._router_path = director / ROUTER_STORE
+        self._discussion_path = director / DISCUSSION_STORE
+        self._state = StateReader(director / STATE_FILE, cfg.tz)
+        self._stewards = StewardReader(stewards_dir(cfg))
+        self._responses: dict[str, tuple[str, str]] = {}  # each session's last response, by its content_version
+
+    async def snapshot(self, now: float, router_ids: Iterable[str] = ()) -> Snapshot:
+        """Read every source once: the router rows created in the last 7 days and every row `router_ids` names, the
+        discussions and their turns, `state.json` when its stamp has moved, and the stewards' files."""
+        try:
+            rows = await asyncio.to_thread(read_rows, self._router_path, now - ROUTER_WINDOW_S, list(router_ids))
+            router_source = "ok"
+        except RouterUnavailable as error:
+            rows, router_source = None, _cause(error)
+        try:
+            discussions = await asyncio.to_thread(read_discussions, self._discussion_path)
+            discussion_source = "ok"
+        except RouterUnavailable as error:
+            discussions, discussion_source = None, _cause(error)
+        view = await asyncio.to_thread(self._state.read)
+        stewards = await self.stewards()
+        return Snapshot(now, rows, router_source, discussions, self._state.last_good, view is not None, stewards,
+                        self._catalog.sessions(), self._catalog.hosts(), discussion_source, self._state.status)
+
+    async def question(self, identity: dict, tool: str | None) -> dict:
+        return await self._transcripts.question(identity, tool)
+
+    async def last_response(self, session: Session) -> str | None:
+        """`agent-deck session output --json` for the session, with `--if-version` once a read has given a
+        `content_version`: while the transcript has not moved, agent-deck answers `{"unchanged": true}` from a stat
+        alone, logs no read, and the response kept from before stands. An `unchanged` answer that names another version
+        than the one kept says nothing of the kept response, which is dropped, so that the next call reads in full.
+        None when the call fails or gives no text."""
+        known = self._responses.get(session.id)
+        result = await session_call(self._cfg, self._run, session,
+                                    ["session", "output", "--json", *(["--if-version", known[0]] if known else []),
+                                     session.id])
+        data = result.data
+        if result.code != 0 or not isinstance(data, dict):
+            return None
+        if data.get("unchanged") is True:
+            if known is not None and data.get("content_version") == known[0]:
+                return known[1]
+            self._responses.pop(session.id, None)
+            return None
+        content, version = data.get("content"), data.get("content_version")
+        if not isinstance(content, str):
+            return None
+        if isinstance(version, str) and version:
+            self._responses[session.id] = (version, content)
+        else:  # a response not parsed from one transcript file carries no version to ask after
+            self._responses.pop(session.id, None)
+        return content
+
+    async def pane(self, session: Session) -> str | None:
+        return await capture_pane(self._cfg, self._run, session)
+
+    async def stewards(self) -> dict[str, StewardFiles]:
+        """`StewardReader.scan` in a thread, off the event loop. The snapshots and the fleet each call it, and their
+        scans may overlap, as the reader allows."""
+        return await asyncio.to_thread(self._stewards.scan)
+
+    async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
+        """The discussion store's discussions and turns, read in one transaction in a thread, off the event loop
+        (`readers.discussions.read_discussions`), as `snapshot` reads them, for withdrawal's rule 5 to read again once
+        its `question` read is back (the whole-branch review's F12); None for a store that could not be read, never an
+        empty one (§4.8)."""
+        try:
+            return await asyncio.to_thread(read_discussions, self._discussion_path)
+        except RouterUnavailable:
+            return None
+
+
+async def capture_pane(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session) -> str | None:
+    """`agent-deck session output --pane --json` for the session, by `run`: its tmux pane, unstripped. None when the
+    call fails or gives no text. The engine reads a pane for a menu the scanner missed, and the app for its Pane view
+    (C3.2)."""
+    result = await session_call(cfg, run, session, ["session", "output", "--pane", "--json", session.id])
+    content = result.data.get("content") if result.code == 0 and isinstance(result.data, dict) else None
+    return content if isinstance(content, str) else None
+
+
+async def session_call(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session,
+                       args: list[str]) -> RunResult:
+    """agent-deck with `args`, by `run`, through `remote <name>` for a remote's session, which is given the longer
+    wait of a call over ssh; in development with `launch.development_env`, so that it reaches the fixture fleet."""
+    prefix = [] if session.remote is None else ["remote", session.remote]
+    return await run([cfg.agent_deck, *prefix, *args],
+                     timeout=LIST_TIMEOUT_S if session.remote is None else REMOTE_TIMEOUT_S, env=development_env(cfg))

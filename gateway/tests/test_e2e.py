@@ -1,0 +1,251 @@
+# gateway/tests/test_e2e.py
+import json, subprocess
+from contextlib import closing
+from pathlib import Path
+import pytest
+from agent_inbox.routercopy import vendor, COPY_FILES, current
+from agent_inbox.server import build_context, startup
+from agent_inbox.devfleet import fleet
+from agent_inbox.api.app import build_app
+from agent_inbox.store import get_item, get_messages, open_store
+from agent_inbox.readers.routerstore import read_row
+from agent_inbox.readers.discussions import find_turn
+from agent_inbox.launch import data_dir
+from agent_inbox.clock import ts
+from tests.helpers import run, client_for, signed, enrol, dev_config, settled
+# The live checks' own, below the brief's three tests
+import os, shutil
+from agent_inbox.clock import Clock
+from agent_inbox.config import Config, load_config
+from agent_inbox.engine import _steward_session  # the lookup the ruling on Task 32 names
+from agent_inbox.executors.conductor import REFUSED_EXIT, SEND_TIMEOUT_S, _outcome, send_argv
+from agent_inbox.ids import STEWARD
+from agent_inbox.readers.catalog import Catalog, parse_session
+from agent_inbox.readers.run import run_json
+from agent_inbox.readers.stewards import StewardReader
+
+ANSWER_ID = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+MESSAGE_ID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+
+CONDUCTOR = Path.home() / ".local/share/agent-deck/conductor"
+LAUNCHER = Path(__file__).parents[1] / "launcher.py"
+pytestmark = pytest.mark.hera
+# Amended for the coordinator's ruling on Task 40 (in 40d): every subprocess here has a bound, so that a hung git or
+# interpreter ends the run, and every interpreter runs as the gateway runs the launcher, `-I -B`.
+SUBPROCESS_TIMEOUT_S = 60
+
+def head():
+    return subprocess.run(["git", "-C", str(CONDUCTOR), "rev-parse", "HEAD"], check=True, capture_output=True,
+                          text=True, timeout=SUBPROCESS_TIMEOUT_S).stdout.strip()
+
+async def begun(ctx):
+    """The catalog read, hera's listing and the conductors, as the gateway's loops read it first, then the startup and
+    one tick of the engine, as test_devfleet's hera test begins one (the coordinator's ruling on Task 40, in 40d): so
+    that the fixture sessions are catalogued, and nothing is Positron's for want of its session."""
+    await ctx.catalog.refresh_local()
+    await ctx.catalog.refresh_conductors()
+    await startup(ctx)
+    await ctx.engine.tick()
+
+def skip_unless_r1r2(cfg):
+    with closing(open_store(cfg.store_path)) as db:  # a store left to the collector fails the run under -W error
+        copy = current(db, cfg)
+    assert copy is not None
+    director = copy.dir / "director"
+    if "principal" not in (director / "discord_qna.py").read_text() or \
+            "def submit_main" not in (director / "direct_threads.py").read_text():
+        pytest.skip("R1 and R2 are not yet in the approved router copy")
+
+def test_copy_and_live_tree_share_one_store(tmp_path):
+    if not ((CONDUCTOR / ".git").exists() and (CONDUCTOR / "venv/bin/python3").exists()):
+        pytest.skip("needs hera's conductor and its venv")  # off hera (the coordinator's ruling on Task 40, in 40d)
+    commit = head()
+    live = tmp_path / "live" / "director"; live.mkdir(parents=True)
+    for name in COPY_FILES:                     # the "live tree": the same files, from git objects, in another place
+        (live / name).write_bytes(subprocess.run(["git", "-C", str(CONDUCTOR), "show", f"{commit}:director/{name}"],
+                                                 check=True, capture_output=True, timeout=SUBPROCESS_TIMEOUT_S).stdout)
+    copy = vendor(CONDUCTOR, commit, tmp_path / "router")
+    # the columns named, so that one the conductor adds to the table at its HEAD breaks nothing here (40d's ruling)
+    scanner = ("import sys; sys.path.insert(0, sys.argv[1]); import discord_qna as q; db = q.connect(); "
+               "db.execute(\"INSERT INTO questions (id, location, identity, snapshot, fingerprint, status, created, "
+               "reply, result) VALUES ('0123456789ab','local/x','{}','{}','f','pending',1.0,NULL,NULL)\"); db.commit()")
+    subprocess.run([str(CONDUCTOR / "venv/bin/python3"), "-I", "-B", "-c", scanner, str(live)], check=True,
+                   timeout=SUBPROCESS_TIMEOUT_S)
+    out = subprocess.run([str(CONDUCTOR / "venv/bin/python3"), "-I", "-B", str(LAUNCHER), "--code",
+                          str(copy.dir / "director"), "--data", str(live), "probe"], check=True, capture_output=True,
+                         text=True, timeout=SUBPROCESS_TIMEOUT_S)
+    probe = json.loads(out.stdout)
+    assert probe["router_db"] == str(live / "discord-qna.sqlite3") and probe["question_ids"] == ["0123456789ab"]
+
+@pytest.mark.needs_r1r2
+def test_answer_through_the_copy_types_into_the_fixture_pane(tmp_path):
+    cfg = dev_config(tmp_path)
+    skip_unless_r1r2(cfg)
+    ctx = None
+    try:
+        fleet.up(cfg)
+        (row_id,) = fleet.register(cfg)
+        ctx = build_context(cfg); run(begun(ctx))
+        device = enrol(ctx)
+        item = get_item(ctx.db, f"qna:{row_id}")
+        # amended for the coordinator's ruling on Task 40 (in 40d): the menu's second option, not its default, so that
+        # what R1 keys is seen in the pane; and the receipt waited for, since the hold of 0 applies on its own tick
+        body = {"answer_id": ANSWER_ID, "choice": "2", "condition": None, "display_digest": item["display_digest"],
+                "given_at": ts(ctx.clock.now()), "hold_ms": 0, "outbox": False, "path": "screen"}
+        async def go():
+            async with client_for(build_app(ctx)) as c:
+                r = await signed(c, "POST", f"/v1/items/qna:{row_id}/answer", body=json.dumps(body).encode(),
+                                 keyid=device + ".sig", scalar=1, created=int(ctx.clock.now()))
+                assert r.status == 202
+                receipt = await settled(ctx, device, ANSWER_ID, timeout_s=30)
+                # The coordinator's ruling on M32 and M60 of the whole-branch review: `settled` returns the first
+                # receipt past the hold and `sending`, and no engine tick runs here to move `awaiting_confirmation` on
+                # (withdrawal's rule 1), so R1 itself must confirm the fixture menu, within its own call.
+                assert receipt["state"] == "recorded", (
+                    f"R1 must answer `recorded` for the fixture menu within its own call, not {receipt['state']}")
+        run(go())
+        assert "RECORDED 2" in fleet.capture(cfg, "dev-menu")
+        row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)
+        assert (row.status, row.reply) == ("recorded", f"app:{device}:screen:{ANSWER_ID}")
+        assert get_item(ctx.db, f"qna:{row_id}")["answer"]["receipt"]["state"] == "recorded"
+    finally:
+        fleet.down(cfg)
+        if ctx is not None:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+@pytest.mark.needs_r1r2
+def test_chat_turn_through_r2_submit(tmp_path):
+    cfg = dev_config(tmp_path)
+    skip_unless_r1r2(cfg)
+    ctx = None
+    try:
+        fleet.up(cfg)
+        fleet.bind_discussion(cfg, "dev-prose")
+        ctx = build_context(cfg); run(begun(ctx))
+        device = enrol(ctx)
+        chat_id = "chat:" + fleet.session_id(cfg, "dev-prose")
+        body = {"message_id": MESSAGE_ID, "text": "Append speed most.", "as_command": False, "confirm": None, "hold_ms": 0}
+        async def go():
+            async with client_for(build_app(ctx)) as c:
+                r = await signed(c, "POST", f"/v1/chats/{chat_id}/messages", body=json.dumps(body).encode(),
+                                 keyid=device + ".sig", scalar=1, created=int(ctx.clock.now()))
+                assert r.status == 202
+                await settled(ctx, device, MESSAGE_ID, timeout_s=30)  # its own tick: 40d's ruling on Task 40
+        run(go())
+        turn = find_turn(data_dir(cfg) / "direct-threads.sqlite3", f"app:{device}:{MESSAGE_ID}")
+        assert (turn.state, turn.body) == ("received", "Append speed most.")
+        john = [m for m in get_messages(ctx.db, chat_id, None, 20)[0] if m["from"] == "john"]
+        assert john[0]["delivery"]["state"] == "saved"
+    finally:
+        fleet.down(cfg)
+        if ctx is not None:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+
+# Beyond the brief's three tests: the live checks that the coordinator's rulings carry to Task 40 (progress.md, the
+# rulings on Tasks 32 and 34 and the entry that carries them here). The first runs the agent-deck that hera has
+# installed, the one a production gateway.toml names by default, in an environment of the test's own, where its profile
+# holds no session and its tmux has no server, so that nothing is there to be typed into and nothing of hera's is read
+# or written. The second reads hera's own listing, as the catalog reads it every 10 s, and the stewards' meta.json, and
+# writes nothing; it runs no `conductor status` (see its docstring).
+CONFIRMED_AGENT_DECK = "1.16.38"  # the agent-deck whose `session send` exits were read for REFUSED_EXIT
+UNKNOWN_SESSION = "00000000-0000000000"  # a session id of C0.5's form that no profile holds: made at the epoch
+SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def installed_agent_deck() -> str:
+    """The agent-deck on hera's PATH, which a production gateway.toml names by default (`agent-deck`)."""
+    found = shutil.which("agent-deck")
+    if found is None:
+        pytest.skip("agent-deck is not installed")
+    return found
+
+
+def production_config(state: Path, agent_deck: str) -> Config:
+    """A production configuration whose state directory is the test's own `state`, naming `agent_deck` as gateway.toml
+    names it, so that nothing of production's state directory is read or made."""
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.1"\nagent_deck = {json.dumps(agent_deck)}\n')
+    return load_config("prod", state_dir=state)
+
+
+def isolate(monkeypatch, tmp_path: Path) -> Path:
+    """Make this process's environment, for the test, one that leads agent-deck to nothing of hera's, and return the
+    tmux directory it names: HOME, TMPDIR and TMUX_TMPDIR directories of the test's, TMUX empty, as
+    `launch.development_env` makes it, the system's PATH, and no other variable but pytest's own, so that no XDG_*
+    directory, AGENTDECK_* setting or CLAUDE_CONFIG_DIR of the session running the tests leads it back to hera's profile
+    (agent-deck's own tests isolate it so: a new HOME and no XDG_* variable, internal/agentpaths/paths.go)."""
+    made = {name: tmp_path / name for name in ("home", "tmp", "tmux")}
+    for path in made.values():
+        path.mkdir()
+    for name in [name for name in os.environ if name != "PYTEST_CURRENT_TEST"]:
+        monkeypatch.delenv(name)
+    for name, value in {"HOME": made["home"], "TMPDIR": made["tmp"], "TMUX_TMPDIR": made["tmux"], "TMUX": "",
+                        "PATH": SYSTEM_PATH}.items():
+        monkeypatch.setenv(name, str(value))
+    return made["tmux"]
+
+
+def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_types(tmp_path, monkeypatch):
+    """agent-deck 1.16.38 exits 2, the conductor route's REFUSED_EXIT, for the route's own send (`send_argv`) to a
+    session it cannot find and for that send with a flag it does not take, each made through the gateway's runner as
+    `_locked` makes it; it answers the first with its JSON error, `NOT_FOUND`, which the runner keeps and the route
+    reads as `refused`, `not_sent`, and the second with its usage, no JSON error, which the route reads as `uncertain`,
+    failing closed (the coordinator's ruling on Task 40, in 40d); and it types nothing, its profile holding no session
+    and its tmux no server. For that argv its source exits 2 at those two alone, before anything is typed
+    (cmd/agent-deck/session_send_cmd.go:219-226, telemetry_features.go:185-194), but for a panic it does not recover;
+    and `--no-wait` sends in the call, never queued for agent-deck's own worker (session_send_cmd.go:260), so that its
+    exits 0 and 1 may follow typing, which the route reads by `submitted` and `delivery` (`conductor._outcome`)."""
+    agent_deck = installed_agent_deck()
+    cfg = production_config(tmp_path / "state", agent_deck)
+    tmux = isolate(monkeypatch, tmp_path)
+    # M65 of the whole-branch review: the version first, since every exit and outcome below is that version's
+    version = subprocess.run([agent_deck, "version", "--json"], capture_output=True, encoding="utf-8", timeout=60,
+                             check=True)
+    assert json.loads(version.stdout)["version"] == CONFIRMED_AGENT_DECK, (
+        "another agent-deck is installed: read its `session send` exits again before REFUSED_EXIT is trusted")
+    listed = subprocess.run([agent_deck, "list", "--json"], capture_output=True, encoding="utf-8", timeout=60,
+                            check=True)
+    assert json.loads(listed.stdout) == []  # the profile is the test's own, with no session in it: nothing is sent
+    argv = send_argv(cfg, parse_session({"id": UNKNOWN_SESSION}, cfg.name, None))
+    refused = run(run_json(argv, stdin="pause", timeout=SEND_TIMEOUT_S))
+    assert (refused.code, refused.timed_out, refused.data["success"], refused.data["code"]) == (
+        REFUSED_EXIT, False, False, "NOT_FOUND")
+    assert _outcome(refused, "test") == ("refused", "not_sent")
+    flagged = [*argv[:-2], "--not-a-flag", *argv[-2:]]  # ... "--require-input-prompt", "--not-a-flag", "--", <id>
+    unknown = run(run_json(flagged, stdin="pause", timeout=SEND_TIMEOUT_S))
+    assert (unknown.code, unknown.data, _outcome(unknown, "test")) == (REFUSED_EXIT, None, ("uncertain", None))
+    assert list(tmux.iterdir()) == []  # no tmux server came up under the test's TMUX_TMPDIR
+
+
+def test_each_stewards_conductor_session_is_found_by_the_stewards_name(tmp_path):
+    """Each steward of hera's conductor, by the name that StewardReader reads and `stq:<steward>:<q-id>` carries, is the
+    conductor that its meta.json names, which is the `name` that `agent-deck conductor status --json` gives it and
+    `conductor.conductor_session` matches; and hera's listing, read as the catalog reads it, lists the steward's
+    conductor session, titled `conductor-<steward>` as the scanner names its pane, as the one session of hera's whose
+    `conductor_name` is the steward's, so that the engine's `_steward_session` finds it. `conductor status` names that
+    same session, the one whose stored conductor name is its meta.json's (agent-deck's FindConductorInstance,
+    internal/session/conductor_identity.go:266-295), and is not run here: it first migrates the conductors' files
+    (cmd/agent-deck/conductor_cmd.go:119-138, 1373), which can write under the conductor. A steward for which agent-deck
+    lists no session has nothing to find."""
+    if not (CONDUCTOR / ".git").exists():
+        pytest.skip("needs hera's conductor")
+    cfg = production_config(tmp_path, installed_agent_deck())
+    names = sorted(StewardReader(CONDUCTOR).scan())
+    for name in names:
+        assert STEWARD.fullmatch(name) and json.loads((CONDUCTOR / name / "meta.json").read_text())["name"] == name
+    catalog = Catalog(cfg, Clock())
+    run(catalog.refresh_local())
+    assert catalog.status_of_source() == "ok"
+    sessions = catalog.sessions()
+    found = []
+    for name in names:
+        titled = [session.id for session in sessions.values() if session.title == f"conductor-{name}"]
+        named = [session.id for session in sessions.values() if session.conductor_name == name]
+        if not (titled or named):
+            continue
+        session = _steward_session(name, sessions)
+        assert session is not None and session.remote is None and titled == named == [session.id], name
+        found.append(name)
+    if not found:
+        pytest.skip("agent-deck lists no steward's conductor session")

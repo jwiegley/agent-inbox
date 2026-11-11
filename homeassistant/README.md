@@ -1,0 +1,247 @@
+# homeassistant: the notifier package (H1)
+
+The agent inbox reaches John's iPhone through Home Assistant. The gateway on hera posts each interrupting item to a local-only webhook. A fixed script checks the item and calls the iPhone's notify action. A tap on a button comes back through a second automation to the gateway, with a one-time nonce that the gateway issued (design §14.1, §14.2; contracts C7). This directory holds that YAML, as files to paste, and the test that holds its patterns to the contracts. It belongs to slice 2: slice 1 does not use it.
+
+| File | What it is |
+|---|---|
+| `packages/agent_inbox.yaml` | the package: two `rest_command`s, one script and three automations |
+| `secrets.example.yaml` | the five secrets that the package names, with placeholders; the package itself holds no address and no secret |
+| `tests/test_ha_package.py` | the unit tests: the field patterns against C7.2's rules and C7.5's vectors, the package's structure, and, when jinja2 can be imported, its templates |
+
+## What the package does
+
+| Piece | What it does |
+|---|---|
+| automation `agent_inbox_webhook` | takes the gateway's POST on the webhook, which accepts the local network only and POST only, and runs the script with the body as `call` |
+| script `agent_inbox_notify` | checks every field of `call` against C7.2's table. A call that fails a check is refused: nothing goes to the phone, hera is told (`invalid_call`, with the names of the fields and none of the text), and the script stops. Otherwise a `clear` becomes `clear_notification` for its tag, and a `notify` becomes one call of the iPhone's notify action, mapped as C7.2 says |
+| automation `agent_inbox_answer` | on a tapped notification action whose identifier matches the inbox's pattern, `Later` excluded (C7.3), calls hera through `rest_command.agent_inbox_answer` |
+| automation `agent_inbox_notify_failures` | reports to hera each warning and error that the companion app's notify module logs in Home Assistant's system log, for any device: `rate_limited` for a warning, `notify_failed` for an error. It cannot tell which notification failed, so it reports every one, the inbox's or not. It also reports, as `notify_failed`, each warning and error that the script and the answer automation log themselves, such as a notify action that no longer exists after the iPhone is renamed |
+
+When hera does not answer, or refuses an answer without having told John itself, the answer automation sends one passive notification under the item's tag, with no buttons (C7.3):
+
+- `Not sent: hera did not answer`, when the call fails, returns no status, or returns 500 or more without `"notified": true`;
+- `Not sent: hera refused the answer`, for a 4xx without `"notified": true`;
+- nothing otherwise: a reply that says `"notified": true` means the gateway has sent its own line.
+
+Every pattern ends in `\Z`, not `$`, so a final newline is refused. The script and the two automations that carry nonces store no traces and run queued, in order. Both `rest_command`s verify hera's certificate (`verify_ssl: true`) and time out after 20 s. The package holds no URL: the addresses live in `secrets.yaml`.
+
+For the gateway: the webhook body (C7.2) is posted as JSON, with a JSON `Content-Type`, to `/api/webhook/<agent_inbox_webhook_id>` on Home Assistant's LAN address, and answers arrive at hera's `/v1/ha/answer` with the header `X-Agent-Inbox-Secret`.
+
+## Before you start
+
+- Home Assistant 2024.10 or later: the package uses the `triggers:`, `conditions:` and `actions:` keys of that release.
+- The by-hand tests of design §16.2 are done. They settle what the answer event carries, which Home Assistant does not document (C7.3).
+- The companion app is on the iPhone. For step 4's check, hera's gateway is listening on its LAN address. Slice 1's gateway is enough: it answers `/v1/ha/*` with 404 until slice 2.
+
+## John's steps
+
+These are H1's steps (design §16.0, §18), for slice 2, before the notifier ships and after §16.2's tests. Do them in order on Home Assistant's host, except where a step says hera. `CONFIG_DIR` stands for Home Assistant's configuration directory, the one that holds `configuration.yaml`, in the commands below.
+
+### 1. Enable packages and copy the package
+
+`configuration.yaml` needs:
+
+```yaml
+homeassistant:
+  packages: !include_dir_named packages
+```
+
+If `homeassistant:` already has a `packages:` key, keep it and put the file where it looks. Copy `packages/agent_inbox.yaml` from this repository to `CONFIG_DIR/packages/agent_inbox.yaml`. The file holds no address and no secret.
+
+### 2. Add the five secrets
+
+Copy the five keys of `secrets.example.yaml` into Home Assistant's `secrets.yaml`, and replace each placeholder:
+
+| Key | Value |
+|---|---|
+| `agent_inbox_webhook_id` | `python3 -c 'import secrets; print(secrets.token_urlsafe(24))'`, 32 characters |
+| `agent_inbox_secret` | `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`, 43 characters from 32 bytes (C7.3) |
+| `agent_inbox_answer_url` | `https://<hera's LAN address>:7443/v1/ha/answer` |
+| `agent_inbox_report_url` | `https://<hera's LAN address>:7443/v1/ha/report` |
+| `agent_inbox_notify_action` | his iPhone's notify action: in Developer tools > Actions, search `notify.mobile_app_` and copy the iPhone's name, not the iPad's. It is not a secret: it keeps the iPhone's name out of the pasted package |
+
+Make the two random values on Home Assistant's host, so that the secret never exists on hera. hera's LAN address is the `lan` address in the gateway's `gateway.toml`, and 7443 is production's port (CC-1).
+
+Check that no placeholder is left. This prints nothing when none is:
+
+```sh
+grep -n -E 'replace-with|<hera|<iphone' CONFIG_DIR/secrets.yaml
+```
+
+An unedited `agent_inbox_webhook_id` would be a valid webhook id that this repository makes public, so the check matters most for it.
+
+### 3. Turn on the system log's events
+
+`agent_inbox_notify_failures` listens for `system_log_event`, which Home Assistant fires only with this in `configuration.yaml`:
+
+```yaml
+system_log:
+  fire_event: true
+```
+
+### 4. Trust hera's certificate
+
+The two `rest_command`s call hera over TLS 1.3 with `verify_ssl: true`; `verify_ssl: false` is not an option (design §18). Home Assistant must therefore trust the CA that signs the gateway's certificate: `ca.pem`, in the gateway's `tls/` directory on hera (`~/.local/share/agent-inbox/tls/ca.pem`). It is a public certificate. Never copy `leaf.key`.
+
+Home Assistant reads the bundle named by `REQUESTS_CA_BUNDLE` in its environment, so name one bundle that holds the public CAs and hera's `ca.pem` together. On a NixOS host:
+
+```nix
+security.pki.certificateFiles = [ ./agent-inbox-ca.pem ];  # hera's ca.pem
+systemd.services.home-assistant.environment.REQUESTS_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+```
+
+Check the bundle with Home Assistant's own interpreter, the same Python that runs it, with `REQUESTS_CA_BUNDLE` set to that file as it will be in the service's environment. Put hera's LAN address in place of `<hera LAN>`, in both places:
+
+```sh
+python3 -c 'import os, socket, ssl; c = ssl.create_default_context(cafile=os.environ["REQUESTS_CA_BUNDLE"]); s = c.wrap_socket(socket.create_connection(("<hera LAN>", 7443)), server_hostname="<hera LAN>"); print(s.version())'
+```
+
+It prints `TLSv1.3`. The restart of step 7 then applies the setting to the service itself. If the check fails:
+
+- `unable to get local issuer certificate`: the bundle does not hold `ca.pem`.
+- `CA cert does not include key usage extension`, `Basic Constraints of CA cert not marked critical`, `Missing Authority Key Identifier`, or `Subject empty and Subject Alt Name extension not critical`: Python 3.13 and later verify certificates strictly by default. They refuse a CA certificate that has no `keyUsage` extension or whose BasicConstraints is not marked critical, and a leaf that has no authority key identifier, or that has an empty subject and a subject alternative name extension that is not critical. The gateway's certificates have to carry what CC-2 names: a critical BasicConstraints on the CA, and a subject (`CN=hera`) on the leaf. Home Assistant has no setting for it.
+- a refused or timed-out connection: nothing listens at that address and port yet.
+
+### 5. Keep the nonces out of the recorder
+
+The script's calls and the tapped buttons carry one-time nonces, and Home Assistant's recorder would keep them in its database. The package already stores no traces for the script and the two automations that carry them. Add three event types to the recorder's exclusions in `configuration.yaml`, merged into the `recorder:` key that is there:
+
+```yaml
+recorder:
+  exclude:
+    event_types:
+      - call_service
+      - mobile_app_notification_action
+      - system_log_event
+```
+
+`call_service` holds the notify call's data, `mobile_app_notification_action` the identifier of the tapped button, and `system_log_event` the system log's lines.
+
+`rest_command` writes a call's payload into Home Assistant's own log, as a warning, whenever hera answers 400 or more, which hera does by design for a late tap on an answered item (409). That payload holds the nonce and any reply. So raise the level of that logger in `configuration.yaml`, merged into the `logger:` key that is there. This also silences those warnings for John's other `rest_command`s:
+
+```yaml
+logger:
+  logs:
+    homeassistant.components.rest_command: error
+```
+
+After the first refused answer, search Home Assistant's own log for an identifier (`grep -c AINBOX` on its log file, or on the journal where it runs under systemd). It should find none. If it finds any, the setting is not in effect: check it and restart. Until then, whoever can read that log file or that journal can read the nonces in it, and step 6 does not cover them.
+
+### 6. Check who can read Home Assistant's files
+
+Whoever can read Home Assistant's `secrets.yaml`, its `.storage/` directory or its database holds the secret, and can learn every nonce it forwards (design §13.12). hera must not reach them as johnw: only Home Assistant's service user, and root, may read them, and no account on that host that johnw on hera reaches over ssh may become either.
+
+On Home Assistant's host, each of these must be owned by the service user and closed to its group and to others (a mode such as 0600 or 0700):
+
+```sh
+ls -ld CONFIG_DIR CONFIG_DIR/secrets.yaml CONFIG_DIR/.storage CONFIG_DIR/home-assistant_v2.db
+```
+
+If `recorder:` names another database (`db_url`), check who reaches that one in the same way. Then, on hera as johnw, run this for each account that its ssh reaches on that host (the hosts and users are in `~/.ssh/config`):
+
+```sh
+ssh ACCOUNT@HOST 'for f in CONFIG_DIR CONFIG_DIR/secrets.yaml CONFIG_DIR/.storage CONFIG_DIR/home-assistant_v2.db; do if test -r "$f"; then echo "READABLE $f"; elif test -e "$f"; then echo "closed $f"; else echo "unreachable $f"; fi; done; if sudo -n true 2>/dev/null; then echo "SUDO"; else echo "no sudo"; fi; echo "checked"'
+```
+
+It prints one line for each path, then `SUDO` or `no sudo`, then `checked`; without `checked`, the check did not run. `closed` means the path exists and that account cannot read it. `unreachable` means that account cannot even see whether the path exists: for the three files inside a closed configuration directory, that is the answer wanted, but for `CONFIG_DIR` itself it means the path is mistyped, so correct it and run the check again. `READABLE` and `SUDO` are gaps: close each before the restart, by tightening the permissions, taking the account out of hera's ssh reach, or removing its `sudo`. Also confirm that no share of that host (NFS, Syncthing) puts the configuration directory within hera's reach.
+
+### 7. Check the configuration, then restart
+
+In Developer tools > YAML, run Check configuration, and then restart Home Assistant. Afterwards Settings > Automations & Scenes lists `Agent inbox notifications`, `Agent inbox answers` and `Agent inbox notify failures`, and its Scripts tab lists `Agent inbox notify`.
+
+### 8. Try the script by hand
+
+The unit tests run the package's templates in jinja2 only, with a stand-in for Home Assistant's engine, so this is their test in Home Assistant itself. In Developer tools > Actions, in YAML mode, run these in order. Each runs without a gateway.
+
+A quiet notification with no buttons. It lands in Notification Center, with no sound (level `passive`):
+
+```yaml
+action: script.agent_inbox_notify
+data:
+  call:
+    v: 1
+    op: notify
+    title: Agent inbox check
+    body: The script reached this phone.
+    level: passive
+    tag: "2805c8d5d9dfcc11"
+    group: health
+    url: agentinbox://stream
+    action_data:
+      tag: "2805c8d5d9dfcc11"
+    buttons: []
+```
+
+Its withdrawal, which is best effort on iOS (design §9.7):
+
+```yaml
+action: script.agent_inbox_notify
+data:
+  call:
+    v: 1
+    op: clear
+    tag: "2805c8d5d9dfcc11"
+```
+
+A refusal. Run the first call again with `level: critical`: nothing reaches the phone, and the script reports an `invalid_call` to hera, whose `/v1/ha/report` answers 404 until slice 2.
+
+Values that look like numbers. Home Assistant reads a rendered value that looks like a number, a boolean or `None` as one, so the package renders each notify call's data as one mapping, inside which strings stay strings. This call has a tag and a group of sixteen digits, the title `42` and the body `1.50`. It must arrive titled `42`, with the text `1.50`; then the withdrawal above, with this call's tag, must remove it:
+
+```yaml
+action: script.agent_inbox_notify
+data:
+  call:
+    v: 1
+    op: notify
+    title: "42"
+    body: "1.50"
+    level: passive
+    tag: "1234567890123456"
+    group: "6543210987654321"
+    url: agentinbox://stream
+    action_data:
+      tag: "1234567890123456"
+    buttons: []
+```
+
+When the gateway's slice 2 is running, answer one reply button with `1.50`: hera must record the text `1.50`, not the number 1.5.
+
+The failure report's names. `agent_inbox_notify_failures` listens for the script's own lines under the logger `homeassistant.components.script.agent_inbox_notify`, and the answer automation's under `homeassistant.components.automation.agent_inbox_answers`, the name that its alias gives it. To confirm the first, put a name that does not exist in `agent_inbox_notify_action` in `secrets.yaml`, reload scripts (Developer tools > YAML), run the first call again, and read the error in Settings > System > Logs: its logger must be that name. If it is another, put that one in the automation's trigger. Then restore the action and reload scripts again. To confirm the second, find the answer automation's entity id under Settings > Devices & services > Entities, by searching `Agent inbox answers`. It is `automation.agent_inbox_answers` unless that id was already taken, in which case Home Assistant adds a suffix such as `_2`, and it changes if the entity is renamed. The logger is `homeassistant.components.automation.` followed by the part after `automation.`. If that differs from the trigger's name, put it in the trigger.
+
+### 9. What hera then needs
+
+The gateway's own setup takes these four things, and its slice 2 setup says where each goes. The secret itself is not one of them: hera keeps only its hash, so that reading hera's files replays nothing (C7.3; design §13.12).
+
+1. **The webhook's address**: `https://<Home Assistant's LAN host>:8123/api/webhook/<agent_inbox_webhook_id>`, or `http://` on the LAN when Home Assistant serves no TLS. It goes into hera's login keychain, and it is a secret, since it carries the id. The gateway reads it once at start through `/usr/bin/security find-generic-password -w`, so the item is stored with `/usr/bin/security` on its access list, as the tag key is (design §18; gateway plan, setup).
+2. **The secret's SHA-256**, as 64 hexadecimal digits, like every digest the contracts store (C6.5, C7.5). Make it on Home Assistant's host, at a prompt that does not echo, and carry only the hash to hera:
+
+   ```sh
+   python3 -c 'import getpass, hashlib; print(hashlib.sha256(getpass.getpass("agent_inbox_secret: ").encode()).hexdigest())'
+   ```
+
+3. **John's Home Assistant user id**, the `user_id` of an event's context. The gateway refuses every other user (design §12.7, check H3).
+4. **The Watch's device id**, the `sourceDeviceID` of an action tapped on the Watch. The gateway records `watch` for that id and `iphone` for any other (CC-35).
+
+Developer tools > Events shows both ids. Listen to `mobile_app_notification_action`, send this notification from Developer tools > Actions (with the iPhone's name in place of `<iphone>`), and tap its button, once on the iPhone and once on the Watch:
+
+```yaml
+action: notify.mobile_app_<iphone>
+data:
+  message: Which device is this?
+  data:
+    actions:
+      - action: ID_CHECK
+        title: Tap
+```
+
+§16.2's tests settle which fields the event carries. The package ignores this button, because its identifier does not begin with `AINBOX`.
+
+## Tests
+
+```sh
+cd /Users/johnw/src/sys/agent-inbox && /etc/profiles/per-user/johnw/bin/python3 -I -m unittest discover -s homeassistant/tests -v
+```
+
+They need only Python and PyYAML. They hold the patterns to C7.2's field table and C7.5's vectors, and they check the package's structure: the webhook is local-only and POST-only, the answer automation's fields and its two fallback lines, no stored traces and queued runs where nonces pass, the secrets match `secrets.example.yaml`, and no address or `verify_ssl: false` sits in the package. They also pin how values travel: each answer field rendered with `to_json` and read back with `from_json`, the report's tag the same way, and each notify call's data as one mapping template.
+
+When jinja2 can be imported, four more tests run the package's templates in jinja2, with a stand-in for Home Assistant's reading of rendered values, and check that `42`, `1.50`, `True`, `None`, `-0`, ` 42 ` and a tag of sixteen digits arrive as the strings they were. Without jinja2 they are skipped. Step 8 runs the templates in Home Assistant itself.

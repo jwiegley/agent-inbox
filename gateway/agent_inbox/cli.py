@@ -1,0 +1,797 @@
+"""The command-line tool: the global options, and the registry that each task's commands join."""
+import argparse
+import asyncio
+import json
+import shlex
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+import tomllib
+from collections.abc import Callable
+from contextlib import closing, suppress
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+from agent_inbox.audit import append_audit, audit_body, verify_chain
+from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
+from agent_inbox.clock import is_timestamp, parse_ts, ts
+from agent_inbox.config import Config, StatePaths, load_config, record_factor_helper_sha256
+from agent_inbox.devfleet import fleet
+from agent_inbox.factor import factor_for, install_helper
+from agent_inbox.gitrepo import GitFailed, git_text, resolve_commit
+from agent_inbox.health import measurements
+from agent_inbox.launch import data_dir
+from agent_inbox.limits import make_kill_switch
+from agent_inbox.logrule import log_event, setup_logging
+from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
+from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
+from agent_inbox.routercopy import PATHSPECS, _blob, _hashes, approve, router_status
+from agent_inbox.sanitize import sanitize
+from agent_inbox.server import AlreadyServing, serve, serving
+from agent_inbox.shape.risk import risk_report
+from agent_inbox.store import WrongEnvironment, open_ro, open_store
+from agent_inbox.tlsid import ensure_tls, leaf_pin
+from agent_inbox.vocab import GatewayError, error_body
+
+Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
+QRENCODE_TIMEOUT_S = 10
+# What John types to say yes, when the codes match or to approve a commit; anything else, nothing included, is no
+CONFIRMATIONS = ("y", "yes")
+
+
+@dataclass(frozen=True)
+class Command:
+    help: str
+    arguments: tuple[tuple[tuple[str, ...], dict], ...]
+    fn: Handler
+    reads_config: bool = True  # False: `fn` takes the state directory's paths alone, and gateway.toml is never read
+
+
+COMMANDS: dict[str, Command] = {}
+
+
+def command(name: str, help: str, *arguments: tuple[tuple[str, ...], dict],
+            reads_config: bool = True) -> Callable[[Handler], Handler]:
+    """Register `fn(args, cfg) -> int` as `agent-inbox NAME`. A two-word name such as "audit verify" nests
+    under its first word. Each argument is the names and the keywords of one `add_argument` call. With `reads_config`
+    false, `cfg` is the state directory's `StatePaths`, from `--env` and `--state-dir` alone, and gateway.toml is not
+    read, so that a file that cannot be read stands in the command's way no more than an absent one."""
+    def register(fn: Handler) -> Handler:
+        COMMANDS[name] = Command(help, arguments, fn, reads_config)
+        return fn
+    return register
+
+
+def _add_command(subparsers, name: str, entry: Command) -> None:
+    parser = subparsers.add_parser(name, help=entry.help)
+    for names, options in entry.arguments:
+        parser.add_argument(*names, **options)
+    parser.set_defaults(fn=entry.fn, reads_config=entry.reads_config)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="agent-inbox", description="The agent inbox gateway's command-line tool.")
+    parser.add_argument("--env", choices=("prod", "dev"), default="prod",
+                        help="which gateway: prod (the default), or dev, with its own state directory")
+    parser.add_argument("--state-dir", type=Path, metavar="PATH",
+                        help="the state directory, with gateway.toml in it (default: the environment's own)")
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
+    groups: dict[str, list[tuple[str, Command]]] = {}
+    for name, entry in COMMANDS.items():
+        first, _, second = name.partition(" ")
+        if second:
+            groups.setdefault(first, []).append((second, entry))
+        else:
+            _add_command(commands, first, entry)
+    for first, members in groups.items():
+        group = commands.add_parser(first, help=", ".join(second for second, _ in members))
+        nested = group.add_subparsers(dest="subcommand", metavar="SUBCOMMAND", required=True)
+        for second, entry in members:
+            _add_command(nested, second, entry)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the command that `argv` names on the gateway.toml of its environment, or, for a command that reads none,
+    `disable` and `enable`, on its state directory's paths alone. A gateway.toml that cannot be read, as one not there,
+    or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not listed or one whose
+    address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`); so is a
+    store that is the other environment's (`store.WrongEnvironment`), which no command acts on; and so, before
+    anything is read or made, is a `--state-dir` that is the other environment's own state directory
+    (`config.StatePaths.of`; M29's second half, the residual round's ruling)."""
+    args = build_parser().parse_args(argv)
+    try:
+        paths = StatePaths.of(args.env, args.state_dir)
+    except ValueError as err:
+        print(f"agent-inbox: {err}", file=sys.stderr)
+        return 2
+    if not args.reads_config:
+        return args.fn(args, paths)
+    try:
+        cfg = load_config(args.env, args.state_dir)
+    except (OSError, ValueError) as err:
+        return _config_refused(args, paths, err)
+    try:
+        return args.fn(args, cfg)
+    except WrongEnvironment as err:  # the store is the other gateway's (`store.open_store`): nothing was done
+        print(f"agent-inbox: {err}", file=sys.stderr)
+        return 2
+
+
+def _config_refused(args: argparse.Namespace, paths: StatePaths, err: OSError | ValueError) -> int:
+    """The refusal of a gateway.toml that `err` stopped: for `serve`, first `server.failed` with the error's class in
+    the state directory's log, where the log can be opened and no other gateway serves that directory, whose log it is
+    (`server.serving`), as a fault of a start is logged (`serve_command`); then one line on stderr, naming the file and
+    what was wrong with it; and exit 2."""
+    if isinstance(err, OSError):
+        line = f"cannot read {paths.config_path}: {_why(err)}"
+    elif isinstance(err, UnicodeDecodeError):  # tomllib decodes the bytes before it parses them
+        line = f"{paths.config_path} is not UTF-8: {err}"
+    elif isinstance(err, tomllib.TOMLDecodeError):
+        line = f"{paths.config_path} is not TOML: {err}"
+    else:
+        line = str(err)  # load_config's own refusals name gateway.toml
+    if args.fn is serve_command:
+        with suppress(OSError):  # no log to write to, or no lock to look at: the line on stderr alone says it
+            if not serving(paths):
+                setup_logging(paths.log_path)
+                log_event("server.failed", error=type(err).__name__.lower())
+    print(f"agent-inbox: {line}", file=sys.stderr)
+    return 2
+
+
+@command("audit verify", "check the audit chain from its base to its head, and the records prune kept below its base")
+def audit_verify(args: argparse.Namespace, cfg: Config) -> int:
+    """Print `ok <n> records` and return 0, or `broken at <seq>`, naming the first record that does not hold, and
+    return 1."""
+    db = open_store(cfg.store_path, cfg.env)
+    try:
+        ok, broken, count = verify_chain(db)
+    finally:
+        db.close()
+    print(f"ok {count} records" if ok else f"broken at {broken}")
+    return 0 if ok else 1
+
+
+@command("factor install", "copy hera's factor helper into the state directory and record its SHA-256",
+         (("helper",), {"metavar": "HELPER", "type": Path, "help": "the helper built from factor/hera_factor.swift"}))
+def factor_install(args: argparse.Namespace, cfg: Config) -> int:
+    """Copy HELPER to the state directory's bin/hera-factor, then record its SHA-256 as `factor_helper_sha256` in
+    gateway.toml, which `localauth` checks before each run (the coordinator's ruling on Task 9). Print where it went
+    and the SHA-256 and return 0, or say what could not be done and return 1."""
+    try:
+        data = args.helper.read_bytes()
+    except OSError as err:
+        print(f"cannot read {args.helper}: {err.strerror or type(err).__name__}", file=sys.stderr)
+        return 1
+    try:
+        helper, digest = install_helper(data, cfg.bin_dir)
+    except OSError as err:  # nothing is recorded for a helper that is not in place
+        print(f"cannot install into {cfg.bin_dir}: {err.strerror or type(err).__name__}", file=sys.stderr)
+        return 1
+    try:
+        record_factor_helper_sha256(cfg, digest)
+    except ValueError as err:  # gateway.toml would read back otherwise than written: John sets the line himself
+        print(err, file=sys.stderr)
+        return 1
+    print(f"installed {helper}: SHA-256 {digest}")
+    return 0
+
+
+@command("pair", "pair a device, or with --rekey register an enrolled device's new roster key",
+         (("--name",), {"required": True, "help": "the device, as hera's factor names it"}),
+         (("--rekey",), {"metavar": "DEVICE", "help": "the active device whose roster key is replaced (C6.4)"}))
+def pair(args: argparse.Namespace, cfg: Config) -> int:
+    """Pair a device, or rekey one (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for
+    the device's request until the code expires, then the comparison code, which John confirms at the terminal and
+    with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
+    factor is asked for when its device is not active, and so is any pairing while no gateway serves the state
+    directory (`server.serving`), since the device's request reaches the store only through one. A factor helper
+    refused for its SHA-256 is recorded in the audit as `factor-mismatch`. A second device is confirmed here and
+    approved on an enrolled one within 10 minutes of its request (C6.4)."""
+    db = open_store(cfg.store_path, cfg.env)
+    try:
+        return _pair(db, cfg, args.name, args.rekey)
+    finally:
+        db.close()
+
+
+def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> int:
+    if rekey is not None and not any(d["device_id"] == rekey and d["state"] == "active" for d in roster(db)):
+        print(f"no active device {rekey} to rekey", file=sys.stderr)
+        return 1
+    # The device's request reaches the store only through a gateway that serves it: none asks nothing and issues no
+    # code, rather than waiting the code out (F17 of the whole-branch review, ruled by the coordinator).
+    try:
+        served = serving(cfg)
+    except OSError as err:
+        print(f"cannot tell whether a gateway serves {cfg.state_dir}: {_why(err)}", file=sys.stderr)
+        return 1
+    if not served:
+        how = "agent-inbox --env dev serve" if cfg.env == "dev" else "its LaunchAgent or agent-inbox serve"
+        print(f"no gateway serves {cfg.state_dir}: start it first, with {how}", file=sys.stderr)
+        return 1
+    factor = factor_for(cfg, on_mismatch=partial(_record_factor_mismatch, db, cfg))
+    reason = f"Pair {name} with the agent inbox"
+    if not factor.confirm(reason):
+        print("hera's factor was not given: nothing paired", file=sys.stderr)
+        return 1
+    now = time.time()
+    pin = leaf_pin(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now))
+    ticket = issue_pair_code(db, cfg, pin, now, rekey=rekey)
+    _show_link(ticket.url)
+    used = _wait_for_device(db, ticket)
+    if used is None:
+        print("the code expired: run agent-inbox pair again", file=sys.stderr)
+        return 1
+    device_id, shown = used
+    try:
+        answer = input(f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] ")
+    except EOFError:
+        answer = ""
+    # An unconfirmed rekey leaves its device active with the roster key it had (the coordinator's ruling on Task 10)
+    if answer.strip().lower() not in CONFIRMATIONS:
+        left = "keeps its old roster key" if rekey is not None else "stays pending until it is dropped"
+        print(f"not confirmed: {device_id} {left}", file=sys.stderr)
+        return 1
+    if not factor.confirm(reason):
+        left = "keeps its old roster key" if rekey is not None else "stays pending"
+        print(f"hera's factor was not given: {device_id} {left}", file=sys.stderr)
+        return 1
+    try:
+        device = confirm_pairing(db, device_id, time.time())
+    except GatewayError as err:  # the device was revoked, or dropped, while John looked
+        print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
+        return 1
+    if device["state"] == "active":
+        print(f"paired {device_id}")
+    else:
+        print(f"confirmed {device_id}: approve it from an enrolled device within 10 minutes of its request")
+    return 0
+
+
+def _record_factor_mismatch(db: sqlite3.Connection, cfg: Config, found: str | None) -> None:
+    """Append `factor-mismatch` to the audit when hera's factor refuses its helper for its SHA-256, beside the
+    factor's line on stderr, so that the refusal outlives the terminal (the coordinator's ruling on Task 10d): the
+    SHA-256 of the helper found, or None when it could not be read, and the one gateway.toml records, or None. A
+    record that cannot be written is said on stderr, and the factor refuses all the same."""
+    now = time.time()
+    try:
+        append_audit(db, audit_body("factor-mismatch", now, helper_sha256=found,
+                                    recorded_sha256=cfg.factor_helper_sha256), now)
+    except sqlite3.Error as err:  # the store busy past its timeout, or unwritable
+        print(f"the refusal could not be recorded in {cfg.store_path}: {_why(err)}", file=sys.stderr)
+
+
+def _show_link(url: str) -> None:
+    """The link as a QR code, when qrencode can draw it, then the link itself on its own line in any case (C6.1),
+    for a device without a camera, such as the Simulator. Both are flushed before the wait that follows, as output
+    to a pipe is otherwise held back."""
+    try:
+        drawn = subprocess.run(["qrencode", "-t", "ANSIUTF8", "-o", "-", url], stdout=subprocess.PIPE,
+                               encoding="utf-8", timeout=QRENCODE_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError, ValueError):  # missing, too slow, or not UTF-8
+        drawn = None
+    if drawn is not None and drawn.returncode == 0:
+        print(drawn.stdout, end="")
+    else:
+        print("qrencode could not draw the QR code: open the link on the device", file=sys.stderr)
+    print(url, flush=True)
+
+
+def _wait_for_device(db: sqlite3.Connection, ticket: PairTicket) -> tuple[str, str] | None:
+    """Look once a second for the device that used the code, until the code expires: its id and the comparison code,
+    or None. The last look comes after the expiry, so a device that posted in the code's last second is seen."""
+    while True:
+        used = code_used_by(db, ticket.code)
+        if used is not None or time.time() > ticket.expires_at:
+            return used
+        time.sleep(1)
+
+
+@command("revoke", "revoke a device at hera, which needs no factor",
+         (("device",), {"metavar": "DEVICE", "help": "the device's id"}))
+def revoke(args: argparse.Namespace, cfg: Config) -> int:
+    """Revoke DEVICE as the terminal (C3.6, design §13.8): print `revoked <id>` and return 0, or say that there is no
+    such device and return 1."""
+    db = open_store(cfg.store_path, cfg.env)
+    try:
+        device = revoke_device(db, args.device, "terminal", time.time())
+    except GatewayError as err:
+        if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
+            raise
+        print(f"no device {args.device}", file=sys.stderr)
+        return 1
+    finally:
+        db.close()
+    print(f"revoked {device['device_id']}")
+    return 0
+
+
+@command("disable", "set the kill switch: every write is refused, answers and messages alike, until enable",
+         reads_config=False)
+def disable(args: argparse.Namespace, cfg: StatePaths) -> int:
+    """Set the kill switch (§13.10), which only the terminal sets or clears, then record the change (§12.9). The
+    file comes first and the store only after it, so that a store that cannot be opened or written never stands in
+    the way of the stop: the switch is on all the same, and a line on stderr says that its record is not written.
+    gateway.toml is never read, since the switch's path is the state directory's, so that a file mistyped or missing
+    never stands in its way either (the coordinator's ruling on the whole-branch review's triage). Return 0 once the
+    switch is on and recorded, or when it was on already, and 1 otherwise; each failure's line names the file."""
+    path, now = cfg.kill_switch_path, time.time()
+    try:
+        made = make_kill_switch(cfg)
+    except OSError as err:
+        print(f"cannot set the kill switch: {path}: {_why(err)}", file=sys.stderr)
+        return 1
+    if not made:
+        print("the kill switch was already on")
+        return 0
+    # Said at once, before any wait for the store's lock
+    print("kill switch on: every write is refused until agent-inbox enable", flush=True)
+    try:
+        _record_kill_switch(cfg, True, now)
+    except Exception as err:  # whatever stops the record: the store busy, read-only, corrupt or of another version
+        print(f"the kill switch is on at {path}, but its record could not be written to {cfg.store_path}: "
+              f"{_why(err)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+@command("enable", "clear the kill switch that disable set", reads_config=False)
+def enable(args: argparse.Namespace, cfg: StatePaths) -> int:
+    """Clear the kill switch: record the change (§12.9), then remove the file. The record is committed before the
+    file goes, so that no clearing goes unrecorded: a record that cannot be written leaves the switch on. A removal
+    that fails after its record leaves the switch on as well, recorded as cleared, and its line says so. A
+    directory at the path, which nothing here removes, is refused before anything is recorded. Like `disable`, it
+    reads no gateway.toml. Return 0 once the switch is off, or when it was off already, and 1 while it stays on; each
+    failure's line names the file. The breaker and the paused paths stay as they are."""
+    path, now = cfg.kill_switch_path, time.time()
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        print("the kill switch was already off")
+        return 0
+    except OSError as err:  # what cannot be looked at counts as set (Switches.kill_switch_on), and stays so
+        print(f"cannot clear the kill switch: {path}: {_why(err)}", file=sys.stderr)
+        return 1
+    if stat.S_ISDIR(entry.st_mode):
+        print(f"cannot clear the kill switch: {path}: is a directory, which enable does not remove", file=sys.stderr)
+        return 1
+    try:
+        _record_kill_switch(cfg, False, now)
+    except Exception as err:  # whatever stops the record, as for disable: the switch stays on
+        print(f"cannot clear the kill switch at {path}: its record could not be written to {cfg.store_path}: "
+              f"{_why(err)}", file=sys.stderr)
+        return 1
+    try:
+        path.unlink(missing_ok=True)  # gone already, as by hand meanwhile, is as good as removed
+    except OSError as err:
+        print(f"cannot clear the kill switch: {path}: {_why(err)}; its clearing is recorded, but writes stay refused "
+              "until the file is gone", file=sys.stderr)
+        return 1
+    print("kill switch off")
+    return 0
+
+
+def _record_kill_switch(cfg: StatePaths, on: bool, now: float) -> None:
+    """Append `kill-switch` with `on` to the audit (§12.9), committed by the time this returns."""
+    db = open_store(cfg.store_path, cfg.env)
+    try:
+        append_audit(db, audit_body("kill-switch", now, on=on), now)
+    finally:
+        db.close()
+
+
+@command("approve-router", "approve a commit of the conductor's repository as the router copy",
+         (("commit",), {"metavar": "COMMIT", "nargs": "?", "default": "HEAD",
+                        "help": "the commit to approve (default: the conductor's HEAD)"}))
+def approve_router(args: argparse.Namespace, cfg: Config) -> int:
+    """Approve COMMIT as the router copy, as the terminal (design §12.1, §16.0): show the approved copy and the commits
+    and files changed since it, up to COMMIT, ask `Approve <commit>? [y/N]`, and on a yes approve it. Print `approved
+    <commit>` and return 0, or say why not and return 1. The terminal may approve any commit with the six files; the
+    phone only the HEAD that its review shows, while no file's diff is one the sanitizer altered, of which the review
+    here warns."""
+    return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve, PATHSPECS,
+                           files_at=_copy_files, lacking=_lacking_r1r2)
+
+
+# What a router copy needs of R1 and R2 for the app's answers and messages to be sent through it (F14 of the
+# whole-branch review, with the coordinator's ruling): each one's marker in its director file at the commit, and what
+# John sends that goes unsent through a copy that lacks it.
+R1R2 = (("R1", "discord_qna.py", '"principal"', "answers to cards"),
+        ("R2", "direct_threads.py", "def submit_main", "messages to discussions"))
+
+
+def _lacking_r1r2(repo: Path, commit: str) -> list[tuple[str, str, str, str]]:
+    """Each of R1 and R2, as R1R2 gives it, whose marker `commit`'s director file lacks: a file the commit lacks, or
+    whose content git cannot give, lacks it too."""
+    found = []
+    for change in R1R2:
+        _, name, marker, _ = change
+        data = _blob(repo, commit, name)
+        if data is None or marker.encode() not in data:
+            found.append(change)
+    return found
+
+
+@command("approve-build", "approve a commit of the app's repository for hera's refresh to install",
+         (("commit",), {"metavar": "COMMIT", "help": "the commit to approve: its id, or a name such as HEAD"}))
+def approve_build_command(args: argparse.Namespace, cfg: Config) -> int:
+    """Approve COMMIT of the app repository for hera's refresh to install, as the terminal (design §14.3): show the
+    approved build and the commits since it that change the app, up to COMMIT, ask `Approve <commit>? [y/N]`, and on
+    a yes approve it, which writes `builds/approved.json` and asks the refresh script to run (C9). Print `approved
+    <commit>` and return 0, or say why not and return 1. The terminal may approve any commit the repository holds;
+    the phone only the HEAD that its review shows, while its diff is not one the sanitizer altered, of which the
+    review here warns."""
+    return _approve_commit(cfg, args.commit, cfg.app_repo, "build", " that change the app", app_status,
+                           _approve_build_at_terminal, APP_PATHSPECS)
+
+
+def _approve_build_at_terminal(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *,
+                               listed_only: bool) -> dict:
+    """`builds.approve_build`, at the terminal: an approval whose refresh could not be asked for stands, and stderr
+    says so."""
+    try:
+        return approve_build(db, cfg, commit, by, now, listed_only=listed_only)
+    except RefreshUnasked as unasked:
+        print(f"the refresh was not asked for: {_why(unasked.error)}; the script builds {commit} at its next run",
+              file=sys.stderr)
+        return unasked.approved
+
+
+def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, status: Callable[..., dict],
+                    approve_fn: Callable[..., dict], pathspecs: tuple[str, ...], *,
+                    files_at: Callable[[Path, str], dict[str, str | None]] | None = None,
+                    lacking: Callable[[Path, str], list[tuple[str, str, str, str]]] | None = None) -> int:
+    """approve-router's and approve-build's dialogue, as the terminal: the commit that `rev` names in `repo`; the
+    review that `status` gives up to it of `pathspecs` (`_show_review`), and before the first approval the commit
+    itself and, with `files_at`, its files, or why git could not list it, as when the approved commit is gone from the
+    repository, after which John may approve all the same; with `lacking`, a warning of what the commit lacks
+    (`_warn_lacking`); `Approve <commit>? [y/N]`, and after a yes, when the commit lacks anything, `Approve <commit>
+    without <what>? [y/N]`; and on a yes the approval, `approve_fn`, with `listed_only` false, since the terminal may
+    approve any commit. `approved <commit>` and 0, or why not on stderr and 1."""
+    with closing(open_store(cfg.store_path, cfg.env)) as db:
+        try:
+            commit = resolve_commit(repo, rev)
+        except GitFailed as err:
+            print(f"cannot read {repo}: {err}", file=sys.stderr)
+            return 1
+        if commit is None:
+            print(f"no commit {rev} in {repo}", file=sys.stderr)
+            return 1
+        try:
+            _show_review(status(db, cfg, upto=commit), commit, noun, scope, repo, pathspecs, files_at)
+        except GitFailed as err:
+            print(f"cannot list the changes since the approved {noun}: {err}", file=sys.stderr)
+        missing = [] if lacking is None else _warn_lacking(lacking, repo, commit)
+        questions = [f"Approve {commit}? [y/N] "]
+        if missing:
+            questions.append(f"Approve {commit} without {' and '.join(change[0] for change in missing)}? [y/N] ")
+        for question in questions:
+            try:
+                answer = input(question)
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in CONFIRMATIONS:
+                print(f"not approved: {commit}", file=sys.stderr)
+                return 1
+        try:
+            approved = approve_fn(db, cfg, commit, "terminal", time.time(), listed_only=False)
+        except GatewayError as err:  # approved already, or not a commit that may be approved
+            print(error_body(err, cfg.tz)[1]["error"]["reason"], file=sys.stderr)
+            return 1
+        except (GitFailed, OSError) as err:  # nothing is recorded: a copy or a file that could not be written
+            print(f"cannot approve {commit}: {_why(err)}", file=sys.stderr)
+            return 1
+    print(f"approved {approved['commit']}")
+    return 0
+
+
+def _warn_lacking(lacking: Callable[[Path, str], list[tuple[str, str, str, str]]], repo: Path,
+                  commit: str) -> list[tuple[str, str, str, str]]:
+    """What `commit` lacks of R1 and R2 (`lacking`), each by its marker in its file, with a warning line, before the
+    question, of what goes unsent through a copy of it: John's answers to cards without R1, his messages to discussions
+    without R2. A commit whose files git cannot give is taken to lack both, and the line says why."""
+    try:
+        missing = lacking(repo, commit)
+    except GitFailed as err:
+        print(f"cannot tell whether {commit} carries R1 and R2: {err}", file=sys.stderr)
+        missing = list(R1R2)
+    if missing:
+        marks = " and ".join(f"{name} ('{marker}' in director/{file})" for name, file, marker, _ in missing)
+        unsent = " and ".join(what for _, _, _, what in missing)
+        print(f"Warning: {commit} lacks {marks}: through this copy, {unsent} are not sent, until a commit that "
+              f"carries {' and '.join(change[0] for change in missing)} is approved")
+    return missing
+
+
+def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, pathspecs: tuple[str, ...],
+                 files_at: Callable[[Path, str], dict[str, str | None]] | None = None) -> None:
+    """What approve-router and approve-build show before they ask, from C3.2's review: the approved {noun}; its drift,
+    when the review has one (the router copy's); the commits since it{scope}, up to `commit`, each subject as the
+    sanitizer leaves it; the files changed, when the review lists files (the router copy's six); and, last, a warning
+    line when a diff of the review is one the sanitizer altered (`diff_altered`), each file's when it lists files, else
+    that of `pathspecs`, which the phone cannot approve, with the git command that shows it whole (the whole-branch
+    review's finding on gitrepo.py:79). Before the first approval, which has nothing to compare, `commit` itself: its
+    committer time and its subject, as the sanitizer leaves it, and, with `files_at`, each file at it with its SHA-256,
+    `missing` for one it lacks (the router copy's six), so that John sees what he approves (F15 of the whole-branch
+    review)."""
+    approved = review["approved"]
+    if approved is None:
+        print(f"No {noun} is approved yet.")
+        seconds, _, subject = git_text(repo, "log", "-1", "--no-show-signature", "--format=%ct%x09%s", commit,
+                                       "--").removesuffix("\n").partition("\t")
+        print(f"Commit {commit}: {ts(float(seconds))} {sanitize(subject)}")
+        if files_at is not None:
+            print(f"Files at {commit[:12]}:")
+            for path, digest in files_at(repo, commit).items():
+                print(f"  {path} {digest or 'missing'}")
+        return
+    print(f"Approved: {approved['commit']}, {approved['approved_at']} by {approved['approved_by']}")
+    drifted = [kind for kind, drifting in review.get("drift", {}).items() if drifting]
+    if drifted:
+        print(f"Drift: {', '.join(drifted)}")
+    print(f"Commits since{scope}, up to {commit}: {len(review['commits'])}")
+    for entry in review["commits"]:
+        print(f"  {entry['commit'][:12]} {entry['at']} {entry['subject']}")
+    if "files" in review:
+        changed = [entry["path"] for entry in review["files"] if entry["head_sha256"] != entry["approved_sha256"]]
+        print(f"Files changed: {len(changed)}")
+        for path in changed:
+            print(f"  {path}")
+        altered = [entry["path"] for entry in review["files"] if entry["diff_altered"]]
+    else:
+        altered = list(pathspecs) if review["diff_altered"] else []
+    if altered:
+        print(f"Warning: the diff of {', '.join(altered)} holds masked or invisible content, which the phone cannot "
+              f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
+              f"{approved['commit']} {commit} -- {' '.join(shlex.quote(path) for path in altered)}")
+
+
+def _whole(text: str) -> int:
+    """A whole number for argparse, else a usage error."""
+    try:
+        return int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+
+
+def _copy_files(repo: Path, commit: str) -> dict[str, str | None]:
+    """The router copy's six files at `commit`, each by its path, `director/<name>`, with its SHA-256, None for one the
+    commit lacks (`routercopy._hashes`), as the first approve-router shows them."""
+    return {f"director/{name}": digest for name, digest in _hashes(repo, commit).items()}
+
+
+def _count(text: str) -> int:
+    """argparse's type for a count: a whole number of 0 or more, else a usage error, before anything is read."""
+    value = _whole(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, not {value}")
+    return value
+
+
+REPORT_DAYS_MOST = 3650  # `report --days`: ten years back at most, well within the times that C0.3 can write
+
+
+def _days(text: str) -> int:
+    """argparse's type for `report --days`: a whole number from 1 to REPORT_DAYS_MOST, else a usage error that names
+    that range, a negative count's included, before anything is read, so that no count reaches back past what a time
+    can be (the coordinator's rulings on Task 36 and on Task 40c)."""
+    value = _whole(text)
+    if not 1 <= value <= REPORT_DAYS_MOST:
+        raise argparse.ArgumentTypeError(f"must be 1 to {REPORT_DAYS_MOST}, not {value}")
+    return value
+
+
+@command("serve", "run the gateway: settle what a stop left in flight, then serve the app until SIGTERM")
+def serve_command(args: argparse.Namespace, cfg: Config) -> int:
+    """Run the gateway (`server.serve`), as its LaunchAgent does: what a stop left in flight settled from its owners'
+    records, then the app on hera's two addresses from gateway.toml and the loops, until SIGTERM, or SIGINT at a
+    terminal; with `--env dev`, the development gateway, in its own state directory. Return 0 once it has stopped.
+    A gateway that cannot start, or that stops on a fault, is logged as `server.failed` by the fault's class alone,
+    through the one handler, which is set up on the state directory's log here when the fault came before `serve` set
+    it up, and only then says what the fault was on stderr, and returns 1; under launchd, KeepAlive starts it again. A
+    log that cannot be opened leaves the line on stderr alone. One whose state directory another serve holds
+    (`server.AlreadyServing`) says so on stderr, naming the lock, and returns 1, its log the other serve's (the
+    coordinator's ruling on Task 38, in 40c)."""
+    try:
+        asyncio.run(serve(cfg))
+    except AlreadyServing as err:
+        print(f"agent-inbox serve: {err}", file=sys.stderr)
+        return 1
+    except Exception as err:
+        with suppress(OSError):  # no log to write to: the line on stderr alone says what went wrong
+            setup_logging(cfg.log_path)
+        log_event("server.failed", error=type(err).__name__.lower())
+        print(f"agent-inbox serve: {type(err).__name__}: {_why(err)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+@command("risk-report", "measure what share of the router's cards the risk rules mark protected, read-only",
+         (("--limit",), {"type": _count, "metavar": "N", "help": "only the N most recent rows (default: every row)"}),
+         (("--json",), {"action": "store_true", "help": "print the report as one line of JSON"}))
+def risk_report_command(args: argparse.Namespace, cfg: Config) -> int:
+    """Measure the risk rules (design §4.6) over the router's store, `discord-qna.sqlite3` in `launch.data_dir(cfg)`,
+    which is only read. Print the report as one line of JSON with --json, otherwise a line for each rule that fired,
+    the most frequent first, then a line for the protected share and, when rows out of form were left out, a last
+    line that counts them, and return 0. When the store cannot be read, say why on stderr and return 1. A negative
+    --limit is a usage error, exit 2."""
+    path = data_dir(cfg) / "discord-qna.sqlite3"
+    try:
+        report = risk_report(path, args.limit)
+    except RouterUnavailable as err:
+        print(f"cannot read {path}: {err.cause}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(report))
+    else:
+        for rule, count in report["by_rule"].items():
+            print(f"{count:>5} {rule}")
+        print(f"{report['share_protected']} protected: {report['protected']} of {report['cards']} cards")
+        if report["skipped"] > 0:
+            print(f"{report['skipped']} rows skipped")
+    return 0
+
+
+def _timestamp(text: str) -> float:
+    """argparse's type for a time: C0.3's timestamp, in Unix seconds, else a usage error, before anything is read."""
+    if not is_timestamp(text):
+        raise argparse.ArgumentTypeError(f"not a timestamp of the form YYYY-MM-DDTHH:MM:SS.mmmZ: {text!r}")
+    return parse_ts(text)
+
+
+@command("noise", "list John's Not a question reports for the director, read-only",
+         (("--json",), {"action": "store_true", "help": "print the reports as one line of JSON"}),
+         (("--since",), {"type": _timestamp, "metavar": "TIMESTAMP",
+                         "help": "only the reports made at or after TIMESTAMP, YYYY-MM-DDTHH:MM:SS.mmmZ"}))
+def noise(args: argparse.Namespace, cfg: Config) -> int:
+    """The Not a question reports (design §6.10), from the store, which is only read, through a connection that
+    cannot write: each report's item, the page's dedupe key and location as the scanner gave them, and when John made
+    it, oldest first. Print them as one line of JSON with --json, a list of `{"item_id", "dedupe_key", "location",
+    "at"}`, otherwise one line for each, `<at> <item id> <dedupe key> <location>`, `-` for a value the report lacks;
+    and return 0. When the store cannot be read, say why on stderr and return 1."""
+    try:
+        reports = _noise_reports(cfg.store_path, args.since)
+    except sqlite3.Error as err:  # no store yet, or one that cannot be opened or read
+        print(f"cannot read {cfg.store_path}: {_why(err)}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(reports, ensure_ascii=False))
+    else:
+        for report in reports:
+            print(f"{report['at']} {report['item_id']} {report['dedupe_key'] or '-'} {report['location'] or '-'}")
+    return 0
+
+
+def _noise_reports(path: Path, since: float | None) -> list[dict]:
+    """The rows of the store's `noise` table at `path`, those made at or after `since` when it is given, oldest
+    first, ties in the order they were written; a read-only connection, closed once they are read."""
+    with closing(connect_ro(path)) as db:
+        rows = db.execute("SELECT item_id, dedupe_key, location, at FROM noise WHERE ? IS NULL OR at >= ? "
+                          "ORDER BY at, rowid", (since, since)).fetchall()
+    return [{"item_id": item_id, "dedupe_key": dedupe_key, "location": location, "at": ts(at)}
+            for item_id, dedupe_key, location, at in rows]
+
+
+@command("report", "the measurements of the last days, from the store, read-only (§16.1)",
+         (("--days",), {"type": _days, "default": 14, "metavar": "N",
+                        "help": "the days the measurements cover, back from now, 1 to 3650 (default: 14)"}),
+         (("--json",), {"action": "store_true", "help": "print the report as one line of JSON"}))
+def report(args: argparse.Namespace, cfg: Config) -> int:
+    """The measurements of design §16.1 over the last --days days (`health.measurements`), read from the store in one
+    read transaction on a connection that cannot write: the resolve times by source, the waits at idle prose questions,
+    the Not a question reports, the menus the scanner missed, the risk rules that fired with the protected share, and
+    each day's reconciliation. Counts and times only, so that no item's text and no session's title is printed. Print
+    them as one line of JSON with --json, otherwise a few lines for each, and return 0; when the store cannot be read,
+    say why on stderr and return 1."""
+    try:
+        with closing(open_ro(cfg.store_path)) as db:
+            db.execute("BEGIN")
+            got = measurements(db, cfg.tz, time.time(), args.days)
+    except sqlite3.Error as err:  # no store yet, or one that cannot be opened or read
+        print(f"cannot read {cfg.store_path}: {_why(err)}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(got, ensure_ascii=False))
+    else:
+        _show_report(got, args.days)
+    return 0
+
+
+def _spread_line(spread: dict) -> str:
+    """`median <m> s, p90 <p> s` of a measured spread, `-` for a value that nothing was measured for."""
+    median, p90 = ("-" if spread[key] is None else f"{spread[key]} s" for key in ("median_s", "p90_s"))
+    return f"median {median}, p90 {p90}"
+
+
+def _show_report(got: dict, days: int) -> None:
+    """The report as lines, a section at a time, in the order of `measurements`."""
+    print(f"Resolve times of the items closed in the last {days} days, by source:")
+    for source, spread in got["resolve_times"].items():
+        print(f"{spread['count']:>7} {source}: {_spread_line(spread)}")
+    prose = got["prose_waits"]
+    print(f"Waits at idle prose questions: {prose['count']} left the stream ({_spread_line(prose)}), "
+          f"{prose['waiting']} still waiting")
+    print(f"Not a question reports: {got['noise']['count']}")
+    print(f"Menus the scanner missed: {got['missed_menus']}")
+    risk = got["risk"]
+    print(f"Risk: {risk['share_protected']} protected, {risk['protected']} of {risk['items']} items, "
+          f"{risk['risky']} risky")
+    for rule, count in risk["by_rule"].items():
+        print(f"{count:>7} {rule}")
+    print("Reconciliation, by day:")
+    for day in got["reconciliation"]:
+        print(f"  {day['date']}: Discord pages {day['discord_pages']} · in the app {day['app_items']} · "
+              f"missing {day['missing']} · in the app only {day['app_only']} · "
+              f"menus not read by the scanner {day['missed_menus']}")
+
+
+@command("dev-fleet up", "start the development gateway's fixture fleet on its own tmux server, through the approved "
+         "router copy")
+def dev_fleet_up(args: argparse.Namespace, cfg: Config) -> int:
+    """Start the fixture fleet (`devfleet.fleet.up`) of the development gateway (`--env dev`): its sessions on a tmux
+    server under the state directory's tmux/, its director stores made by the router copy approved at the terminal.
+    Print the fleet's status as one line of JSON and return 0, or say why not on stderr and return 1."""
+    return _dev_fleet(lambda: _print_json(fleet.up(cfg)))
+
+
+@command("dev-fleet down", "kill the fixture fleet's tmux server, and nothing else")
+def dev_fleet_down(args: argparse.Namespace, cfg: Config) -> int:
+    """Kill the fixture fleet's own tmux server (`devfleet.fleet.down`), leaving its files and stores. Print `fixture
+    fleet down` and return 0, or say why not on stderr and return 1."""
+    def down() -> int:
+        fleet.down(cfg)
+        print("fixture fleet down")
+        return 0
+    return _dev_fleet(down)
+
+
+@command("dev-fleet register", "register the fixture menu through the approved router copy, as the scanner would, and "
+         "page it")
+def dev_fleet_register(args: argparse.Namespace, cfg: Config) -> int:
+    """Register the fixture menu through the router copy's own `discord_qna.register` and write the pass result that
+    pages it (`devfleet.fleet.register`). Print the router rows the copy gave as one line of JSON, a list, and return
+    0; when it gave none, which leaves the page standing alone, say so on stderr and return 1, as when the fleet
+    refuses."""
+    def register() -> int:
+        rows = fleet.register(cfg)
+        print(json.dumps(rows))
+        if not rows:
+            print("the router copy registered no row for dev-menu: its page stands alone", file=sys.stderr)
+            return 1
+        return 0
+    return _dev_fleet(register)
+
+
+@command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")
+def dev_fleet_status(args: argparse.Namespace, cfg: Config) -> int:
+    """Print the fixture fleet's status (`devfleet.fleet.status`) as one line of JSON and return 0, or say why not on
+    stderr and return 1."""
+    return _dev_fleet(lambda: _print_json(fleet.status(cfg)))
+
+
+def _print_json(value: object) -> int:
+    print(json.dumps(value))
+    return 0
+
+
+def _dev_fleet(act: Callable[[], int]) -> int:
+    """A dev-fleet command's act, and the exit it gives; 1 when the fleet refuses the act, production's configuration
+    among the refusals, or a file or the store cannot be written, each said on stderr."""
+    try:
+        return act()
+    except fleet.FleetError as err:
+        print(err, file=sys.stderr)
+        return 1
+    except (OSError, sqlite3.Error) as err:
+        print(f"the fixture fleet: {_why(err)}", file=sys.stderr)
+        return 1
+
+
+def _why(err: Exception) -> str:
+    """What went wrong, for a line on stderr: an OSError's strerror, or else the error's own text."""
+    return getattr(err, "strerror", None) or str(err) or type(err).__name__
