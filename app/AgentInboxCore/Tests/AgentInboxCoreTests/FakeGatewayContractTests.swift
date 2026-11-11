@@ -443,6 +443,9 @@ import AgentInboxFixtures
         #expect(done.state == .doneForNow && done.stream == nil &&
                 done.reason == Reason(code: "done_for_now", text: "Done for now 14:20", at: hold.dueAt!))
     }
+    /// M20: a Digest's and a `D-n undo`'s holds name the steward's chat, `chat:<session>` of its conductor session, as hera's
+    /// `place_typed` targets them; a name the fleet does not list as a steward is 404 `not_a_steward`, a decision not of
+    /// C0.5's form 404 `unknown_decision`, and a `D-n undo` without `confirmed: true` 422 `needs_confirmation`.
     @Test func moreDropDigestAndUndoChangeNoItem() async throws {
         let (fake, c, clock) = setup()
         let holds = [
@@ -452,7 +455,7 @@ import AgentInboxFixtures
             try await c.call(.undoDecision(steward: "nix-steward", decision: "D-3", body: UndoDecisionBody(holdMs: 3000))),
         ]
         #expect(holds.map(\.op) == [.more, .drop, .digest, .undoDecision] &&
-                holds.map(\.target) == [steward, steward, "nix-steward", "nix-steward"])
+                holds.map(\.target) == [steward, steward, "chat:5e6f7a8b-1794003600", "chat:5e6f7a8b-1794003600"])
         // F25: each hold is announced as it is placed, and none takes an item.
         #expect(try await sync(c).head == 1016)
         advance(fake, clock, 3.1)
@@ -460,6 +463,17 @@ import AgentInboxFixtures
         #expect(after.map(\.type.rawValue) == Array(repeating: "hold", count: 8) && after.compactMap(\.item).isEmpty)
         let unknown = await refused { try await c.call(.more(itemId: "stq:ingest-steward:ingest-9", body: HoldBody(holdMs: 3000))) }
         #expect(unknown?.status == 404)
+        let notListed = await refused { try await c.call(.digest(steward: "ingest-steward", body: HoldBody(holdMs: 3000))) }
+        #expect(notListed?.status == 404 && notListed?.body.error.code == "not_a_steward" &&
+                notListed?.body.error.reason == "No such steward.")
+        let director = await refused {
+            try await c.call(.undoDecision(steward: "director", decision: "D-3", body: UndoDecisionBody(holdMs: 3000)))
+        }
+        #expect(director?.status == 404 && director?.body.error.code == "not_a_steward")
+        let badForm = try await raw(fake, "POST", "/v1/decisions/nix-steward/D-0/undo", body: #"{"hold_ms": 3000, "confirmed": true}"#)
+        let unconfirmed = try await raw(fake, "POST", "/v1/decisions/nix-steward/D-3/undo", body: #"{"hold_ms": 3000}"#)
+        #expect(badForm.status == 404 && String(decoding: badForm.body, as: UTF8.self).contains(#""unknown_decision""#))
+        #expect(unconfirmed.status == 422 && String(decoding: unconfirmed.body, as: UTF8.self).contains(#""needs_confirmation""#))
     }
 
     // MARK: Messages
@@ -531,13 +545,15 @@ import AgentInboxFixtures
 
     // MARK: Chats
 
+    /// F21: the chat a steward question opens is logged once, `created` true then, and is in the run the blocking rule puts it
+    /// in, `rest`, as hera's `new_chat` sets it (this pinned it in no run, and `created` false).
     @Test func aStewardQuestionOpensItsStewardsChatAndLogsItOnce() async throws {
         let (_, c, _) = setup()
         let opened = try await c.call(.chatFromItem(itemId: "stq:nix-steward:nix-4"))
-        #expect(opened == ChatOpened(chatId: "chat:5e6f7a8b-1794003600", created: false))
+        #expect(opened == ChatOpened(chatId: "chat:5e6f7a8b-1794003600", created: true))
         let chat = try await c.call(.item(id: opened.chatId)).item
-        #expect(chat.kind == .chat && chat.source == .conductor && chat.stream == nil && chat.state == .open && chat.seq == 1013 &&
-                chat.rev == 1)
+        #expect(chat.kind == .chat && chat.source == .conductor && chat.stream == .rest && chat.state == .open &&
+                chat.seq == 1013 && chat.rev == 1)
         #expect(chat.chat == ChatInfo(sessionId: "5e6f7a8b-1794003600", route: .conductor, binding: nil, turn: .john, parked: false,
                                       liveLine: nil, quickReplies: [], lastAgentAt: nil))
         #expect(chat.asker.title == "nix-steward" && chat.asker.steward == "nix-steward" && chat.asker.conductor == "nix-steward" &&
@@ -547,13 +563,15 @@ import AgentInboxFixtures
         #expect(Ids.isItemId(chat.id) && Ids.isTag(chat.tag) && !chat.hasUnknownValues && !chat.withheld)
         #expect(DisplayDigest.compute(for: chat) == chat.displayDigest)
         let again = try await c.call(.chatFromItem(itemId: "stq:nix-steward:nix-4")), head = try await sync(c).head
-        #expect(again == opened && head == 1013)
+        #expect(again == ChatOpened(chatId: opened.chatId, created: false) && head == 1013)
         let logged = try #require(try await latest(c, opened.chatId))
         #expect(logged == chat)
         let ingest = try await c.call(.chatFromItem(itemId: steward))
-        #expect(ingest == ChatOpened(chatId: "chat:6f7a8b9c-1794003700", created: false))
+        #expect(ingest == ChatOpened(chatId: "chat:6f7a8b9c-1794003700", created: true))
         #expect(try await c.call(.item(id: ingest.chatId)).item.asker.topic == "ingest")
     }
+    /// F22 point 4: an item that is no steward question opens the chat its session has stored, `chat:<session>`, when that
+    /// chat's source is `discussion`, as hera's `_discussion_chat` finds it.
     @Test func aDiscussionItemOpensItsSessionsChatAndAPollHasNone() async throws {
         let (_, c, _) = setup()
         #expect(try await c.call(.chatFromItem(itemId: discussion)) == ChatOpened(chatId: discussion, created: false))
@@ -566,21 +584,28 @@ import AgentInboxFixtures
         let unknown = await refused { try await c.call(.chatFromItem(itemId: "qna:ffffffffffff")) }
         #expect(unknown?.status == 404)
     }
+    /// F21: a conductor's chat is in the `rest` run once made, and a session the fleet does not name as a conductor's is 422
+    /// `chat_unavailable`, as hera's `POST /v1/chats` refuses it; one not of C0.5's form is 400 `malformed`.
     @Test func aConductorChatIsOpenedBySessionAndCreatedOnce() async throws {
-        let (_, c, _) = setup()
+        let (fake, c, _) = setup()
         let director = try await c.call(.openChat(session: "0d1e2c3f-1793990000"))
         #expect(director == ChatOpened(chatId: "chat:0d1e2c3f-1793990000", created: true))
         let chat = try await c.call(.item(id: director.chatId)).item
         #expect(chat.asker.title == "director" && chat.asker.conductor == "director" && chat.asker.steward == nil &&
                 chat.asker.host == "hera")
-        #expect(chat.chat?.route == .conductor && chat.chat?.turn == .john && chat.stream == nil &&
+        #expect(chat.chat?.route == .conductor && chat.chat?.turn == .john && chat.stream == .rest &&
                 DisplayDigest.compute(for: chat) == chat.displayDigest)
         let again = try await c.call(.openChat(session: "0d1e2c3f-1793990000")), head = try await sync(c).head
         #expect(again == ChatOpened(chatId: director.chatId, created: false) && head == 1013)
         let nix = try await c.call(.openChat(session: "5e6f7a8b-1794003600"))
         let nixChat = try await c.call(.item(id: nix.chatId)).item
-        #expect(nix.created && nixChat.asker.steward == "nix-steward" && nixChat.asker.topic == "nix")
+        #expect(nix.created && nixChat.asker.steward == "nix-steward" && nixChat.asker.topic == "nix-config")
         #expect(try await events(c, after: 1012).compactMap(\.item).map(\.id) == [director.chatId, nix.chatId])
+        let worker = await refused { try await c.call(.openChat(session: "48d63b54-1793914207")) }
+        #expect(worker?.status == 422 && worker?.body.error.code == "chat_unavailable")
+        let garbled = try await raw(fake, "POST", "/v1/chats", body: #"{"session": "not a session"}"#)
+        let headAfter = try await sync(c).head
+        #expect(garbled.status == 400 && headAfter == 1014)
     }
 
     // MARK: The side views
@@ -596,10 +621,15 @@ import AgentInboxFixtures
         #expect(fleet.fleetRev == 1 && fleet.at == WireTime(string: "2026-11-07T22:20:00.000Z"))
         #expect(fleet.conductors == [
             Conductor(name: "director", role: "director", sessionId: "0d1e2c3f-1793990000", title: "director", host: "hera", topic: nil,
-                      textVersion: nil, answersEnabled: false, running: true, chatId: nil),
+                      textVersion: nil, answersEnabled: false, running: true, chatId: "chat:0d1e2c3f-1793990000"),
             Conductor(name: "nix-steward", role: "steward", sessionId: "5e6f7a8b-1794003600", title: "nix-steward", host: "hera",
-                      topic: "nix", textVersion: nil, answersEnabled: false, running: true, chatId: nil),
+                      topic: "nix-config", textVersion: nil, answersEnabled: false, running: true,
+                      chatId: "chat:5e6f7a8b-1794003600"),
         ])
+        // M25: hera gives `chat:<session>` for a conductor with a session, and `text_ok` beside `text_version`.
+        let fleetFile = try JSONSerialization.jsonObject(with: Fixtures.data("fleet")) as? [String: Any]
+        let listed = fleetFile?["conductors"] as? [[String: Any]] ?? []
+        #expect(listed.count == 2 && listed.allSatisfy { $0.keys.contains("text_ok") })
         let router = try await c.call(.router())
         #expect(router.commits.map(\.subject) == ["fix(discord): route contextual prose questions into source discussions"] &&
                 router.files.isEmpty)

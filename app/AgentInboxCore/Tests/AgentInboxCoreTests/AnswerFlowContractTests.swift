@@ -414,6 +414,8 @@ import AgentInboxFixtures
     @Test func eachWriteCallsItsEndpointWithItsLine() async throws {
         let notices = ["page:0123456789abcdef0123456789abcdef", "page:00112233445566778899aabbccddeeff"]
         let digest = try #require(DisplayDigest.compute(for: item(stq)))
+        // M20: a Digest's and a `D-n undo`'s holds name the steward's chat, as hera's do (this named the steward).
+        let nixChat = "chat:5e6f7a8b-1794003600"
         let cases: [(WriteOp, Item?, String, String, String, String, Set<String>)] = [
             (.read, item("qna:7d0e4b1c9a2f"), "/v1/items/qna:7d0e4b1c9a2f/read", #"{"hold_ms":3000,"read":true,"reason":"read"}"#,
              "Marked read · Positron item · Undo", "qna:7d0e4b1c9a2f", ["qna:7d0e4b1c9a2f"]),
@@ -425,10 +427,10 @@ import AgentInboxFixtures
             (.drop, item(stq), "/v1/items/\(stq)/drop", #"{"confirmed":true,"display_digest":"\#(digest)","hold_ms":3000}"#,
              "Drop · ingest-2 · Undo", stq, []),
             (.undoDecision(steward: "nix-steward", decision: "D-3"), item("stq:nix-steward:nix-4"), "/v1/decisions/nix-steward/D-3/undo",
-             #"{"confirmed":true,"hold_ms":3000}"#, "D-3 undo · nix-steward · Undo", "nix-steward", []),
+             #"{"confirmed":true,"hold_ms":3000}"#, "D-3 undo · nix-steward · Undo", nixChat, []),
             (.done(chatId: chat), item(chat), "/v1/chats/\(chat)/done", #"{"hold_ms":3000}"#, "Done for now · ingest-worker-3 · Undo", chat, [chat]),
             (.digest(steward: "nix-steward"), nil, "/v1/stewards/nix-steward/digest", #"{"hold_ms":3000}"#, "Digest · nix-steward · Undo",
-             "nix-steward", []),
+             nixChat, []),
             (.readBatch(notices), nil, "/v1/items/read", #"{"hold_ms":3000,"ids":["\#(notices[0])","\#(notices[1])"]}"#,
              "Marked read: 2 notices · Undo", notices[0], Set(notices)),
         ]

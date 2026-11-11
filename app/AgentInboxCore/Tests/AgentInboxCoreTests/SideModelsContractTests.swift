@@ -611,7 +611,8 @@ import Testing
 
     // MARK: The conductors (§7.8, CC-22, C3.4)
 
-    /// The fleet's conductors come in its order, each whole.
+    /// The fleet's conductors come in its order, each whole: each with a session names its chat, `chat:<session>`, as hera's
+    /// `_conductor` does (M25).
     @Test func theFleetsConductorsAreListedWhole() async {
         let fake = FakeGateway(now: { Self.now })
         let m = ConductorsModel(client: client(fake))
@@ -620,9 +621,10 @@ import Testing
         #expect(m.line == nil)
         #expect(m.conductors == [
             Conductor(name: "director", role: "director", sessionId: Self.director, title: "director", host: "hera", topic: nil,
-                      textVersion: nil, answersEnabled: false, running: true, chatId: nil),
+                      textVersion: nil, answersEnabled: false, running: true, chatId: "chat:\(Self.director)"),
             Conductor(name: "nix-steward", role: "steward", sessionId: "5e6f7a8b-1794003600", title: "nix-steward", host: "hera",
-                      topic: "nix", textVersion: nil, answersEnabled: false, running: true, chatId: nil),
+                      topic: "nix-config", textVersion: nil, answersEnabled: false, running: true,
+                      chatId: "chat:5e6f7a8b-1794003600"),
         ])
         #expect(fake.requests.map(\.path) == ["/v1/fleet"] && fake.requests.map(\.method) == ["GET"])
     }

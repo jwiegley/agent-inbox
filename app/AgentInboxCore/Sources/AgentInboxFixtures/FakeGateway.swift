@@ -33,8 +33,10 @@ import Foundation
 ///   `…/drop`, `/v1/stewards/{name}/digest` and `/v1/decisions/{steward}/{decision}/undo`: 202 held, and no item changes.
 /// - `POST /v1/chats/{id}/messages`: 202, a `message` event from John, `in_hold`, then `sending` and `saved` when the hold is
 ///   due. `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the messages posted since.
-/// - `POST /v1/items/{id}/chat` and `POST /v1/chats`: the chat of a steward, a discussion or a conductor. The conductor's chat
-///   item is logged once.
+/// - `POST /v1/items/{id}/chat` and `POST /v1/chats`: the chat of a steward, of a session's stored discussion chat, or of a
+///   conductor the fleet names (422 `chat_unavailable` for any other session). A conductor's chat item is logged once, in the
+///   `rest` run, and `created` is true then (F21). Digest and `D-n undo` hold the steward's chat (M20), and a steward the fleet
+///   does not list is 404 `not_a_steward`.
 /// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), `/v1/fleet`, and `/v1/router` and `/v1/builds`, which start as
 ///   their files: the router's head is a commit it does not list, one outside the six files, and the builds' diff is altered.
 /// - `POST /v1/router/approve` and `/v1/builds/approve`: as hera judges the phone's (C3.5): the head alone, 409 `review_stale`
@@ -387,10 +389,8 @@ private struct Gateway {
             if path("v1/chats") != nil { return try openChat(request) }
             if let ids = path("v1/chats/*/messages") { return try postMessage(chat: ids[0], request) }
             if let ids = path("v1/chats/*/done") { return try done(ids[0], request) }
-            if let ids = path("v1/stewards/*/digest") { return try holdWrite("digest", ids[0], itemExists: false, request) }
-            if let ids = path("v1/decisions/*/*/undo") {
-                return try holdWrite("undo-decision", ids[0], itemExists: false, request)
-            }
+            if let ids = path("v1/stewards/*/digest") { return try digest(ids[0], request) }
+            if let ids = path("v1/decisions/*/*/undo") { return try undoDecision(ids[0], ids[1], request) }
         case "DELETE":
             if let ids = path("v1/holds/*") { return try cancelHold(ids[0]) }
         default:
@@ -638,6 +638,7 @@ private struct Gateway {
         return reply(200, obj(["device": obj([
             "device_id": .string(id), "name": .string("iPad"), "platform": .string("ipados"),
             "key_storage": .string("secure-enclave"), "state": .string(revoked ? "revoked" : "active"), "awaiting": .array([]),
+            "rekey_pending": .bool(false),
             "paired_at": stamp(currentTime), "revoked_at": revoked ? stamp(currentTime) : .null,
             "approved_by": .string("device:\(Self.deviceId)"), "sig_key_sha256": .string(sha("sig")),
             "roster_key_sha256": .string(sha("roster")), "build": .null,
@@ -915,38 +916,103 @@ private struct Gateway {
         return accept(hold.id)
     }
 
-    /// `POST /v1/items/{id}/chat`: a steward question opens its steward's chat, and an item with a discussion binding its
-    /// session's. The chat exists (`created` is false); the gateway logs the conductor's chat item the first time.
+    /// `POST /v1/items/{id}/chat`, as hera's `_open_chat` (C3.3; F22 point 4): a steward question opens its steward's conductor
+    /// chat, `chat:<session>` of the session the fake's catalog names for the steward its id names (`stewardSession`), made and
+    /// logged when the log holds none, and then `created` true (F21); any other item opens the chat its session has stored,
+    /// `chat:<session>`, when that chat's source is `discussion`; else 422 `chat_unavailable`.
     private mutating func chatFromItem(_ id: String) throws(Refusal) -> Reply {
         guard let item = snapshot(id) else { throw notFound }
-        guard let session = item["asker"]?["session_id"]?.stringValue else { throw chatUnavailable }
-        if item["native"]?["steward"]?.isNull == false {
-            let asker = item["asker"]
-            logConductorChat(
-                session: session, title: asker?["title"]?.stringValue ?? session, host: asker?["host"]?.stringValue ?? "hera",
-                conductor: asker?["conductor"]?.stringValue, steward: asker?["steward"]?.stringValue,
-                topic: asker?["topic"]?.stringValue)
-        } else if item["native"]?["discussion_ids"]?.arrayValue?.isEmpty != false {
-            throw chatUnavailable
+        if id.hasPrefix("stq:") {
+            let steward = String(id.split(separator: ":")[1])
+            guard let found = stewardSession(steward, asking: item) else { throw chatUnavailable }
+            let created = logConductorChat(
+                session: found.session, title: steward, host: found.host, conductor: steward, steward: steward,
+                topic: found.topic)
+            return reply(200, obj(["chat_id": .string("chat:\(found.session)"), "created": .bool(created)]))
         }
-        return reply(200, obj(["chat_id": .string("chat:\(session)"), "created": .bool(false)]))
+        guard let session = item["asker"]?["session_id"]?.stringValue,
+              let chat = snapshot("chat:\(session)"), chat["source"]?.stringValue == "discussion"
+        else { throw chatUnavailable }
+        return reply(200, obj(["chat_id": chat["id"] ?? .null, "created": .bool(false)]))
     }
 
-    /// `POST /v1/chats`: a chat with a conductor, found in the fleet by its session.
+    /// `POST /v1/chats`, as hera's `_open` (C3.4): a session of C0.5's form, else 400 `malformed`; one the fleet names as a
+    /// conductor's, else 422 `chat_unavailable` (F21); its chat made and logged when the log holds none, `created` saying so.
     private mutating func openChat(_ request: HTTPRequest) throws(Refusal) -> Reply {
-        guard let session = try object(of: request)["session"]?.stringValue else { throw malformed }
-        let fleet = parse(Fixtures.data("fleet"))["conductors"]?.arrayValue ?? []
-        let conductor = fleet.first { $0["session_id"]?.stringValue == session }
-        let name = conductor?["name"]?.stringValue
+        guard let session = try object(of: request)["session"]?.stringValue, Ids.isItemId("chat:\(session)") else {
+            throw malformed
+        }
+        guard let conductor = Self.conductors.first(where: { $0["session_id"]?.stringValue == session }),
+              let name = conductor["name"]?.stringValue
+        else { throw chatUnavailable }
+        let steward = conductor["role"]?.stringValue == "steward"
         let created = logConductorChat(
-            session: session, title: conductor?["title"]?.stringValue ?? session, host: conductor?["host"]?.stringValue ?? "hera",
-            conductor: name, steward: conductor?["role"]?.stringValue == "steward" ? name : nil,
-            topic: conductor?["topic"]?.stringValue)
+            session: session, title: conductor["title"]?.stringValue ?? name, host: conductor["host"]?.stringValue ?? "hera",
+            conductor: name, steward: steward ? name : nil, topic: conductor["topic"]?.stringValue)
         return reply(200, obj(["chat_id": .string("chat:\(session)"), "created": .bool(created)]))
     }
 
-    /// Logs the conductor's chat item (C1.3: source `conductor`, route `conductor`, John's turn, in no run) unless the log has
-    /// that chat; says whether it did.
+    /// The conductors of `fleet.json`, which stand for the conductor sessions of hera's catalog.
+    private static var conductors: [JSONValue] {
+        parse(Fixtures.data("fleet"))["conductors"]?.arrayValue ?? []
+    }
+
+    /// The conductor session of the steward `name`, as hera's `conductor_session` reads it from its catalog: the fleet's
+    /// conductor of that name, with its host and topic; else, for a steward the fleet does not list, the session that
+    /// `question`, one of its questions, names, which the fake's catalog holds too. `nil` for none.
+    private func stewardSession(_ name: String, asking question: JSONValue? = nil)
+        -> (session: String, host: String, topic: String?)?
+    {
+        if let conductor = Self.conductors.first(where: { $0["name"]?.stringValue == name }) {
+            return conductor["session_id"]?.stringValue.map {
+                ($0, conductor["host"]?.stringValue ?? "hera", conductor["topic"]?.stringValue)
+            }
+        }
+        guard let asker = question?["asker"], asker["steward"]?.stringValue == name,
+              let session = asker["session_id"]?.stringValue
+        else { return nil }
+        return (session, asker["host"]?.stringValue ?? "hera", asker["topic"]?.stringValue)
+    }
+
+    /// The chat a Digest or a `D-n undo` of the steward `name` holds (C2.3, C3.4; M20), as hera's `place_typed` targets it:
+    /// `chat:<session>` of the steward's conductor session. A name the fleet does not list as a steward is 404
+    /// `not_a_steward`; one listed with no session, 422 `chat_unavailable`.
+    private func stewardChat(_ name: String) throws(Refusal) -> String {
+        guard let conductor = Self.conductors.first(where: {
+            $0["name"]?.stringValue == name && $0["role"]?.stringValue == "steward"
+        }) else { throw refusal(404, "not_a_steward", "No such steward.") }
+        guard let session = conductor["session_id"]?.stringValue else { throw chatUnavailable }
+        return "chat:\(session)"
+    }
+
+    /// Digest from the steward `name` (C3.4; hera's `_digest`): `hold_ms`, then the steward (`stewardChat`); its hold holds
+    /// the steward's chat and changes no item.
+    private mutating func digest(_ name: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let ms = try holdMs(try object(of: request))
+        let chat = try stewardChat(name)
+        return hold(HoldRecord(op: "digest", target: chat, dueAt: due(in: ms), effect: .nothing))
+    }
+
+    /// `D-n undo` of the steward `steward`'s decision (C3.4; hera's `_undo`), refused in hera's order: `hold_ms`; the steward
+    /// (`stewardChat`, its chat's session checked last); a decision not of C0.5's form, 404 `unknown_decision` (which decisions
+    /// DECISIONS.md holds is hera's evidence, for `script`); and `confirmed: true`, else 422 `needs_confirmation`. Its hold
+    /// holds the steward's chat and changes no item.
+    private mutating func undoDecision(_ steward: String, _ decision: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        let ms = try holdMs(body)
+        guard Self.conductors.contains(where: { $0["name"]?.stringValue == steward && $0["role"]?.stringValue == "steward" })
+        else { throw refusal(404, "not_a_steward", "No such steward.") }
+        guard decision.wholeMatch(of: /D-[1-9][0-9]{0,5}/) != nil else {
+            throw refusal(404, "unknown_decision", "No such decision.")
+        }
+        guard body["confirmed"]?.boolValue == true else { throw refusal(422, "needs_confirmation", "Confirm first.") }
+        let chat = try stewardChat(steward)
+        return hold(HoldRecord(op: "undo-decision", target: chat, dueAt: due(in: ms), effect: .nothing))
+    }
+
+    /// Logs the conductor's chat item (C1.3: source `conductor`, route `conductor`, John's turn) unless the log has that chat;
+    /// says whether it did. It is open and in the run its blocking puts it in, `rest`, as hera's `new_chat` sets `stream_of`
+    /// (C1.4; F21).
     @discardableResult
     private mutating func logConductorChat(
         session: String, title: String, host: String, conductor: String?, steward: String?, topic: String?
@@ -973,7 +1039,7 @@ private struct Gateway {
             "form": .null,
             "chat": obj(["session_id": .string(session), "route": .string("conductor"), "binding": .null, "turn": .string("john"),
                          "parked": .bool(false), "live_line": .null, "quick_replies": .array([]), "last_agent_at": .null]),
-            "state": .string("open"), "stream": .null, "reason": .null, "answer": .null,
+            "state": .string("open"), "stream": .string("rest"), "reason": .null, "answer": .null,
             "marks": obj(["needs_pane": .null, "still_open": .bool(false), "reread_at": .null, "rereading": .bool(false),
                           "returned": .bool(false)]),
             "notice_action": .null, "tag": .string(String(SHA256.hash(data: Data(id.utf8)).hex.prefix(16))), "notified": .null,
