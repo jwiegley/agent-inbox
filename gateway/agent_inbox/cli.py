@@ -21,14 +21,15 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, record_factor_helper_sha256
 from agent_inbox.devfleet import fleet
 from agent_inbox.factor import factor_for, install_helper
-from agent_inbox.gitrepo import GitFailed, resolve_commit
+from agent_inbox.gitrepo import GitFailed, git_text, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import PATHSPECS, approve, router_status
+from agent_inbox.routercopy import PATHSPECS, _hashes, approve, router_status
+from agent_inbox.sanitize import sanitize
 from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
@@ -385,7 +386,8 @@ def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     <commit>` and return 0, or say why not and return 1. The terminal may approve any commit with the six files; the
     phone only the HEAD that its review shows, while no file's diff is one the sanitizer altered, of which the review
     here warns."""
-    return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve, PATHSPECS)
+    return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve, PATHSPECS,
+                           files_at=_copy_files)
 
 
 @command("approve-build", "approve a commit of the app's repository for hera's refresh to install",
@@ -414,13 +416,14 @@ def _approve_build_at_terminal(db: sqlite3.Connection, cfg: Config, commit: str,
 
 
 def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, status: Callable[..., dict],
-                    approve_fn: Callable[..., dict], pathspecs: tuple[str, ...]) -> int:
+                    approve_fn: Callable[..., dict], pathspecs: tuple[str, ...], *,
+                    files_at: Callable[[Path, str], dict[str, str | None]] | None = None) -> int:
     """approve-router's and approve-build's dialogue, as the terminal: the commit that `rev` names in `repo`; the
-    review that `status` gives up to it of `pathspecs` (`_show_review`), or why git could not list it, as when the
-    approved commit is
-    gone from the repository, after which John may approve all the same; `Approve <commit>? [y/N]`; and on a yes the
-    approval, `approve_fn`, with `listed_only` false, since the terminal may approve any commit. `approved <commit>`
-    and 0, or why not on stderr and 1."""
+    review that `status` gives up to it of `pathspecs` (`_show_review`), and before the first approval the commit
+    itself and, with `files_at`, its files, or why git could not list it, as when the approved commit is gone from the
+    repository, after which John may approve all the same; `Approve <commit>? [y/N]`; and on a yes the approval,
+    `approve_fn`, with `listed_only` false, since the terminal may approve any commit. `approved <commit>` and 0, or
+    why not on stderr and 1."""
     with closing(open_store(cfg.store_path, cfg.env)) as db:
         try:
             commit = resolve_commit(repo, rev)
@@ -431,7 +434,7 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
             print(f"no commit {rev} in {repo}", file=sys.stderr)
             return 1
         try:
-            _show_review(status(db, cfg, upto=commit), commit, noun, scope, repo, pathspecs)
+            _show_review(status(db, cfg, upto=commit), commit, noun, scope, repo, pathspecs, files_at)
         except GitFailed as err:
             print(f"cannot list the changes since the approved {noun}: {err}", file=sys.stderr)
         try:
@@ -453,16 +456,27 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
     return 0
 
 
-def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, pathspecs: tuple[str, ...]) -> None:
+def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, pathspecs: tuple[str, ...],
+                 files_at: Callable[[Path, str], dict[str, str | None]] | None = None) -> None:
     """What approve-router and approve-build show before they ask, from C3.2's review: the approved {noun}; its drift,
     when the review has one (the router copy's); the commits since it{scope}, up to `commit`, each subject as the
     sanitizer leaves it; the files changed, when the review lists files (the router copy's six); and, last, a warning
     line when a diff of the review is one the sanitizer altered (`diff_altered`), each file's when it lists files, else
     that of `pathspecs`, which the phone cannot approve, with the git command that shows it whole (the whole-branch
-    review's finding on gitrepo.py:79)."""
+    review's finding on gitrepo.py:79). Before the first approval, which has nothing to compare, `commit` itself: its
+    committer time and its subject, as the sanitizer leaves it, and, with `files_at`, each file at it with its SHA-256,
+    `missing` for one it lacks (the router copy's six), so that John sees what he approves (F15 of the whole-branch
+    review)."""
     approved = review["approved"]
     if approved is None:
         print(f"No {noun} is approved yet.")
+        seconds, _, subject = git_text(repo, "log", "-1", "--no-show-signature", "--format=%ct%x09%s", commit,
+                                       "--").removesuffix("\n").partition("\t")
+        print(f"Commit {commit}: {ts(float(seconds))} {sanitize(subject)}")
+        if files_at is not None:
+            print(f"Files at {commit[:12]}:")
+            for path, digest in files_at(repo, commit).items():
+                print(f"  {path} {digest or 'missing'}")
         return
     print(f"Approved: {approved['commit']}, {approved['approved_at']} by {approved['approved_by']}")
     drifted = [kind for kind, drifting in review.get("drift", {}).items() if drifting]
@@ -491,6 +505,12 @@ def _whole(text: str) -> int:
         return int(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+
+
+def _copy_files(repo: Path, commit: str) -> dict[str, str | None]:
+    """The router copy's six files at `commit`, each by its path, `director/<name>`, with its SHA-256, None for one the
+    commit lacks (`routercopy._hashes`), as the first approve-router shows them."""
+    return {f"director/{name}": digest for name, digest in _hashes(repo, commit).items()}
 
 
 def _count(text: str) -> int:

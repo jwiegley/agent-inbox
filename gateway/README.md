@@ -121,7 +121,7 @@ What John does once, at hera itself, in this order (the design's §16.0 and §18
 
 3. **Hera's factor**: the helper built and installed, then its first check at the keyboard, which must exit 0 after an approval and 1 after Cancel (above, "Touch ID or the Apple Watch").
 
-4. **The first router commit**, approved at the terminal, which shows the commit and its six files and asks before it approves: `gateway/bin/agent-inbox approve-router`. Until then every write path stays paused (§16.0).
+4. **The first router commit**, approved at the terminal: `gateway/bin/agent-inbox approve-router`. Before it asks, it shows `No router copy is approved yet.`, the commit's id with its committer time and its subject, and the six `director/` files at that commit, each with its SHA-256, or `missing`; John reads the commit itself with git before he answers. Until then every write path stays paused (§16.0).
 
 5. **The check under launchd, then the agent loaded for good**, at hera's screen. From the repository's root:
 

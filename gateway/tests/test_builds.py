@@ -863,7 +863,11 @@ def test_approve_build_at_the_terminal_shows_the_commits_and_asks(tmp_path, monk
     command = ["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "approve-build"]
     answer("yes")
     assert main([*command, first]) == 0                            # the first approval is the terminal's
-    assert capsys.readouterr().out == f"No build is approved yet.\napproved {first}\n"
+    # amended for F15 of the whole-branch review: the first approval shows the commit it approves, its committer time
+    # and its subject, before it asks
+    at = ts(float(subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%ct", first], check=True,
+                                 capture_output=True, text=True).stdout))
+    assert capsys.readouterr().out == f"No build is approved yet.\nCommit {first}: {at} app 1\napproved {first}\n"
     asked.clear()
     second = commit_to(repo, "app/Main.swift", "// 2\n", "app: two")
     answer("n")
