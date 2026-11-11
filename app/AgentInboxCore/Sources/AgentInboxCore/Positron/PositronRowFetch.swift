@@ -91,6 +91,15 @@ public struct PositronRowFetch: Sendable {
         inFlight.subtract(request.ids)
     }
 
+    /// `request` failed at `now` with `error`, which `client.call` threw: its ids may be asked for again, at the pace, and
+    /// after hera's 429 not before its `retry_after_s` (C3.2; M9), whatever fetch the refusal ended.
+    public mutating func failed(_ request: Request, error: any Error, now: Date) {
+        if case GatewayError.refused(429, let body) = error, let wait = body.error.retryAfterS {
+            pace.rateLimited(for: TimeInterval(wait), at: now)
+        }
+        failed(request)
+    }
+
     /// The app left the front (C1.6): nothing a fetch on its way brings back is shown, and every id may be asked for again
     /// once the app is back. The rows on screen stay as they are.
     public mutating func forget() {

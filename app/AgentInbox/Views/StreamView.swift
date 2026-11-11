@@ -539,7 +539,8 @@ struct StreamView: View {
 
     // MARK: Positron text (C1.6, C3.2)
 
-    /// About once a second while the app is in front, fetches the text of the Positron rows on screen whose text is withheld.
+    /// About once a second while the app is in front, fetches the text of the Positron rows on screen whose text is withheld,
+    /// as often as `VisibleFetch`'s pace lets it: once every 2 s at most, and not before a 429's `retry_after_s` (M9).
     private func followPositronText() async {
         guard scenePhase == .active else { return }
         while !Task.isCancelled {
@@ -561,8 +562,12 @@ struct StreamView: View {
         let rows = drawn.onScreen(fetching.rows.visible)
         guard let request = fetching.rows.due(rows, copies: copies, now: app.now()) else { return }
         let epoch = await app.positron.epoch
-        guard let reply = try? await client.call(.items(ids: request.ids)) else {
-            fetching.rows.failed(request)
+        let reply: ItemsResponse
+        do {
+            reply = try await client.call(.items(ids: request.ids))
+        } catch {
+            // After a 429 the rows wait its retry_after_s (M9), as Core decides.
+            fetching.rows.failed(request, error: error, now: app.now())
             return
         }
         guard fetching.rows.isCurrent(request) else { return }

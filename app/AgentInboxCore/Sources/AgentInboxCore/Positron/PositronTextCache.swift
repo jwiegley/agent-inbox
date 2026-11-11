@@ -60,15 +60,18 @@ public actor PositronTextCache {
 }
 
 /// Which Positron items' text the rows on screen fetch, and when (C1.6, C3.2): one `GET /v1/items?ids=` names at most 50 ids
-/// (CC-24), and the rows fetch at most once a second.
+/// (CC-24), and the rows fetch at most once every 2 s, so that they take at most half of hera's 30 a minute, which the
+/// three item reads share, and leave the rest to the item screen; after a 429 they wait its `retry_after_s` (M9).
 public struct VisibleFetch: Sendable {
     /// The most ids one fetch names (CC-24).
     private static let batchLimit = 50
-    /// The least time between two fetches, in seconds.
-    private static let pace: TimeInterval = 1
+    /// The least time between two fetches, in seconds (M9).
+    private static let pace: TimeInterval = 2
 
     /// When `due` last gave ids to fetch, `nil` before it first does.
     private var lastBatchAt: Date?
+    /// When hera last refused a fetch with 429, and for how long it asked the rows to wait.
+    private var limited: (at: Date, for: TimeInterval)?
 
     public init() {}
 
@@ -79,21 +82,27 @@ public struct VisibleFetch: Sendable {
     /// `rev`, or is on its way. The ids are those of the visible Positron items whose text is withheld and that `loaded` does not
     /// name, in the order of `visible`, at most 50 of them.
     ///
-    /// Within a second of the last time it gave ids, `due` gives `nil` and the rows wait, with no time to retry at: the caller
-    /// calls again a second later, about once a second while withheld Positron rows are visible, so that rows that come on
-    /// screen meanwhile are not left waiting. The second is measured either way, so a clock set back holds the fetches for less
-    /// than two seconds, not for as long as it went back. It also gives `nil` when no visible item needs its text, and such a
-    /// call does not start a second.
+    /// Within 2 s of the last time it gave ids, or within the `retry_after_s` of a 429 (`rateLimited(for:at:)`), `due` gives
+    /// `nil` and the rows wait, with no time to retry at: the caller calls again about once a second while withheld Positron
+    /// rows are visible, so that rows that come on screen meanwhile are not left waiting long. Each wait is measured either
+    /// way, so a clock set back holds the fetches for less than twice the wait, not for as long as it went back. It also gives
+    /// `nil` when no visible item needs its text, and such a call does not start the pace.
     ///
     /// The fetch of the ids given carries the cache's `epoch` from when it begins, which it hands to
     /// `PositronTextCache.store(_:epoch:)` with what comes back, so that a reply that comes back after a purge is dropped.
     public mutating func due(visible: [Item], loaded: Set<String>, now: Date) -> [String]? {
         if let lastBatchAt, abs(now.timeIntervalSince(lastBatchAt)) < Self.pace { return nil }
+        if let limited, abs(now.timeIntervalSince(limited.at)) < limited.for { return nil }
         let ids = Array(visible.lazy.filter { $0.positron && $0.withheld && !loaded.contains($0.id) }.map(\.id)
             .prefix(Self.batchLimit))
         guard !ids.isEmpty else { return nil }
         lastBatchAt = now
         return ids
+    }
+
+    /// hera refused a fetch at `now` with 429 and asked for `seconds` (its `retry_after_s`): no fetch goes before then (M9).
+    public mutating func rateLimited(for seconds: TimeInterval, at now: Date) {
+        limited = (now, seconds)
     }
 }
 

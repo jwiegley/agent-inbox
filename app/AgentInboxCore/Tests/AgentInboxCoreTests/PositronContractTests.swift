@@ -195,7 +195,7 @@ import AgentInboxFixtures
         }
     }
 
-    /// One fetch names at most 50 ids (CC-24), the first 50 in the rows' order; the rest go a second later.
+    /// One fetch names at most 50 ids (CC-24), the first 50 in the rows' order; the rest go 2 s later (M9: this said a second).
     @Test func aFetchNamesAtMostFiftyIds() {
         for (shown, named) in [(1, 1), (49, 49), (50, 50), (51, 50), (120, 50)] {
             var f = VisibleFetch()
@@ -205,19 +205,40 @@ import AgentInboxFixtures
         var f = VisibleFetch()
         let visible = (1...51).map { withheld($0) }
         #expect(f.due(visible: visible, loaded: [], now: t)?.count == 50)
-        #expect(f.due(visible: visible, loaded: Set(visible.prefix(50).map(\.id)), now: t + 1) == ["qna:000000000033"])
+        #expect(f.due(visible: visible, loaded: Set(visible.prefix(50).map(\.id)), now: t + 2) == ["qna:000000000033"])
     }
 
-    /// The rows fetch at most once a second, whatever they show: a call within the second of the last fetch gives `nil` and
-    /// does not move the second, and the fetch a second on starts the next.
-    @Test func theRowsFetchAtMostOnceASecond() {
+    /// M9 (amended: this was once a second, which outran hera's 30 a minute shared by the three item reads, C3.2): the rows
+    /// fetch at most once every 2 s, whatever they show: a call within 2 s of the last fetch gives `nil` and does not move
+    /// the pace, and the fetch 2 s on starts the next.
+    @Test func theRowsFetchAtMostOnceEveryTwoSeconds() {
         var f = VisibleFetch()
         #expect(f.due(visible: [withheld(1)], loaded: [], now: t) == ["qna:000000000001"])
-        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 0.5) == nil)
-        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 0.999) == nil)
-        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 1) == ["qna:000000000002"])
-        #expect(f.due(visible: [withheld(3)], loaded: [], now: t + 1.5) == nil)
-        #expect(f.due(visible: [withheld(3)], loaded: [], now: t + 2) == ["qna:000000000003"])
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 1) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 1.999) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 2) == ["qna:000000000002"])
+        #expect(f.due(visible: [withheld(3)], loaded: [], now: t + 3) == nil)
+        #expect(f.due(visible: [withheld(3)], loaded: [], now: t + 4) == ["qna:000000000003"])
+    }
+
+    /// M9: a fetch hera refused with 429 holds the rows' next fetch for its `retry_after_s`, measured either way as the pace
+    /// is; any other failure leaves only the pace.
+    @Test func aRateLimitedFetchWaitsItsRetryAfter() throws {
+        func refusal(_ status: Int, retryAfter: String) throws -> GatewayError {
+            let json = #"{"error": {"code": "rate_limited", "reason": "Too many requests: wait 7 s.", "args": {}, "retry_after_s": \#(retryAfter)}}"#
+            return .refused(status: status, body: try WireCoding.decoder.decode(GatewayErrorBody.self, from: Data(json.utf8)))
+        }
+        var f = PositronRowFetch()
+        let firstDue = f.due([withheld(1)], copies: [:], now: t)
+        let first = try #require(firstDue)
+        f.failed(first, error: try refusal(429, retryAfter: "7"), now: t + 0.5)
+        #expect(f.due([withheld(1)], copies: [:], now: t + 2) == nil)
+        #expect(f.due([withheld(1)], copies: [:], now: t + 7.4) == nil)
+        let secondDue = f.due([withheld(1)], copies: [:], now: t + 7.5)
+        let second = try #require(secondDue)
+        #expect(second.ids == ["qna:000000000001"])
+        f.failed(second, error: GatewayError.transport(.lost), now: t + 8)
+        #expect(f.due([withheld(1)], copies: [:], now: t + 9.5)?.ids == ["qna:000000000001"])
     }
 
     /// A call with nothing to fetch gives `nil` and starts no second, so rows that come on screen just after it fetch at once.
@@ -229,18 +250,18 @@ import AgentInboxFixtures
         #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 0.3) == ["qna:000000000002"])
     }
 
-    /// The second is measured either way. A clock set back by a second or more lets the next fetch go at once, so a clock set
-    /// back an hour does not stop the rows' text for an hour; one set back by less holds it until the clock is a second past
-    /// the last fetch.
-    @Test func aClockSetBackHoldsTheFetchesForUnderTwoSeconds() {
+    /// The pace is measured either way (M9: 2 s, where it was a second). A clock set back by 2 s or more lets the next fetch
+    /// go at once, so a clock set back an hour does not stop the rows' text for an hour; one set back by less holds it until
+    /// the clock is 2 s past the last fetch.
+    @Test func aClockSetBackHoldsTheFetchesForUnderFourSeconds() {
         var f = VisibleFetch()
         #expect(f.due(visible: [withheld(1)], loaded: [], now: t) == ["qna:000000000001"])
-        #expect(f.due(visible: [withheld(2)], loaded: [], now: t - 0.5) == nil)
-        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 0.9) == nil)
-        #expect(f.due(visible: [withheld(2)], loaded: [], now: t - 1) == ["qna:000000000002"])
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t - 1) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t + 1.9) == nil)
+        #expect(f.due(visible: [withheld(2)], loaded: [], now: t - 2) == ["qna:000000000002"])
         #expect(f.due(visible: [withheld(3)], loaded: [], now: t - 3600) == ["qna:000000000003"])
-        #expect(f.due(visible: [withheld(4)], loaded: [], now: t - 3599.5) == nil)
-        #expect(f.due(visible: [withheld(4)], loaded: [], now: t - 3599) == ["qna:000000000004"])
+        #expect(f.due(visible: [withheld(4)], loaded: [], now: t - 3599) == nil)
+        #expect(f.due(visible: [withheld(4)], loaded: [], now: t - 3598) == ["qna:000000000004"])
     }
 
     // MARK: The stream rows' fetches (rulings carried to Task 32)
@@ -273,11 +294,12 @@ import AgentInboxFixtures
         let request = try #require(requestDue)
         #expect(request.ids == ["qna:000000000003", "qna:000000000002"] && f.isCurrent(request))
         #expect(request.revs == ["qna:000000000003": 1, "qna:000000000002": 1])
-        #expect(f.due([withheld(3), withheld(2)], copies: [:], now: t + 1) == nil)
-        #expect(f.due([withheld(3), withheld(2), withheld(4)], copies: [:], now: t + 1)?.ids == ["qna:000000000004"])
+        // M9: the pace is 2 s (these steps were a second).
+        #expect(f.due([withheld(3), withheld(2)], copies: [:], now: t + 2) == nil)
+        #expect(f.due([withheld(3), withheld(2), withheld(4)], copies: [:], now: t + 2)?.ids == ["qna:000000000004"])
         f.failed(request)
-        #expect(f.due([withheld(3), withheld(2)], copies: [:], now: t + 1.5) == nil, "the pace")
-        #expect(f.due([withheld(3), withheld(2), withheld(4)], copies: [:], now: t + 2)?.ids == ["qna:000000000003", "qna:000000000002"])
+        #expect(f.due([withheld(3), withheld(2)], copies: [:], now: t + 3) == nil, "the pace")
+        #expect(f.due([withheld(3), withheld(2), withheld(4)], copies: [:], now: t + 4)?.ids == ["qna:000000000003", "qna:000000000002"])
     }
 
     /// A copy at least at the `rev` its id was asked for at is shown. An id the reply left out, or brought back older than
@@ -305,17 +327,18 @@ import AgentInboxFixtures
         let settlingDue = f.due([withheld(2)], copies: [:], now: t)
         let settling = try #require(settlingDue)
         #expect(f.received(settling, held: [:]).isEmpty)
-        let requestDue = f.due([withheld(1), withheld(2)], copies: [:], now: t + 1)
+        // M9: the pace is 2 s (these steps were a second).
+        let requestDue = f.due([withheld(1), withheld(2)], copies: [:], now: t + 2)
         let request = try #require(requestDue)
         #expect(request.ids == ["qna:000000000001"])
         f.forget()
         #expect(!f.isCurrent(request) && f.received(request, held: ["qna:000000000001": fetched(1)]).isEmpty)
         #expect(f.visible == ["qna:000000000001"])
-        let laterDue = f.due([withheld(1), withheld(2)], copies: [:], now: t + 2)
+        let laterDue = f.due([withheld(1), withheld(2)], copies: [:], now: t + 4)
         let later = try #require(laterDue)
         #expect(later.ids == ["qna:000000000001", "qna:000000000002"])
         f.failed(request)
-        #expect(f.due([withheld(1), withheld(2)], copies: [:], now: t + 3) == nil)
+        #expect(f.due([withheld(1), withheld(2)], copies: [:], now: t + 6) == nil)
         #expect(f.received(later, held: ["qna:000000000001": fetched(1)]) == ["qna:000000000001": fetched(1)])
     }
 
@@ -343,7 +366,7 @@ import AgentInboxFixtures
     /// The whole path on the fake gateway. The stream's one Positron row is fetched by itself, and the cache keeps its copy and
     /// nothing of the personal item hera returns beside it. The row then reads its text, and the digest computed from that copy
     /// is the snapshot's (C1.6), so the item can be answered. Opening it keeps its whole copy, context included, and so does a
-    /// row batch of the same `rev` that comes back after it. A purge brings the row back to `Positron item`, and a second later
+    /// row batch of the same `rev` that comes back after it. A purge brings the row back to `Positron item`, and 2 s later (M9)
     /// the rows fetch it again.
     @Test func heraFillsTheCacheAndTheRowsReadTheirText() async throws {
         let clock = TestClock()
@@ -382,7 +405,7 @@ import AgentInboxFixtures
         await cache.purge()
         let purged = await cache.item(stored.id)
         #expect(row(PositronMerge.display(stored, cached: purged)).title == "Positron item")
-        clock.advance(1)
+        clock.advance(2)
         #expect(fetch.due(visible: rows, loaded: [], now: clock.now) == [stored.id])
     }
 }

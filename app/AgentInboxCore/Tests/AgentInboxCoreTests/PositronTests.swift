@@ -23,7 +23,9 @@ import AgentInboxFixtures
         let visible = try (1...60).map { try positron($0) } + [Fixtures.streamBasicItems()[0]]
         #expect(f.due(visible: visible, loaded: [], now: t)?.count == 50)
         #expect(f.due(visible: visible, loaded: [], now: t + 0.5) == nil)
-        #expect(f.due(visible: visible, loaded: Set(visible.prefix(50).map(\.id)), now: t + 1)?.count == 10)
+        // M9: the pace is 2 s (this was a second on).
+        #expect(f.due(visible: visible, loaded: Set(visible.prefix(50).map(\.id)), now: t + 1) == nil)
+        #expect(f.due(visible: visible, loaded: Set(visible.prefix(50).map(\.id)), now: t + 2)?.count == 10)
     }
     @Test func aNewerSnapshotWinsOverAnOldCopy() throws {
         var stored = try positron(1); stored.rev = 2
