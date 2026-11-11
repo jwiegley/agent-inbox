@@ -75,6 +75,14 @@ public struct RowPresentation: Equatable, Sendable {
         self.accessibilityLabel = accessibilityLabel
     }
 
+    /// The navigation title of `item`'s screen, its pager's or its chat's, in the main window and in a chat's own: the row's
+    /// title, but `Positron item` for any Positron item, its text fetched or not, since iPadOS hands a scene's navigation
+    /// title to the system, to App Exposé, the window switcher and the Window menu, which C1.6 never lets Positron text reach
+    /// (F3). The asker shows in the screen's content instead.
+    public static func navigationTitle(of item: Item) -> String {
+        item.positron ? Lines.positronItem : (item.asker.title ?? "gateway")
+    }
+
     /// The row of `item` as of `now`. `timeZone` is the zone of the clock times it shows.
     ///
     /// `accessibilityLabel` is `{kind}, {blocking, }{risky, |protected, }{title}, on {host}, {age}. {line}`, then each mark's

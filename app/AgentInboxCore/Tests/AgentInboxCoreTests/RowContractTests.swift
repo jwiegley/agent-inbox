@@ -105,6 +105,21 @@ import AgentInboxFixtures
 
     // MARK: Marks
 
+    /// F3: a Positron item's screen is titled `Positron item` whether its text is fetched or withheld, since the title goes
+    /// to the system's window lists; any other item's screen carries the row's title, and the gateway's own `gateway`.
+    @Test func aPositronItemsScreenIsTitledPositronItemEvenWithItsText() {
+        let fetched = poll {
+            $0.positron = true
+            $0.withheld = false
+            $0.asker.title = "positron-billing"
+        }
+        #expect(RowPresentation.navigationTitle(of: fetched) == "Positron item")
+        #expect(RowPresentation.navigationTitle(of: fetched.withheldForm()) == "Positron item")
+        #expect(row(fetched).title == "positron-billing", "the row, which the cover hides, keeps the asker")
+        #expect(RowPresentation.navigationTitle(of: poll()) == "ares-pipeline")
+        #expect(RowPresentation.navigationTitle(of: poll { $0.asker.title = nil }) == "gateway")
+    }
+
     @Test func eachMarkReadsAsTheDesignWritesIt() {
         #expect(RowMark.deadline("17:00Z").text == "⏲ 17:00Z")
         #expect(RowMark.deadline("09:00").text == "⏲ 09:00")

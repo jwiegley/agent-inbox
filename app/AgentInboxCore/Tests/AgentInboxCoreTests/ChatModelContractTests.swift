@@ -329,6 +329,8 @@ import AgentInboxFixtures
         #expect(positron.model.title == "Positron item")
         await positron.model.load()
         #expect(positron.model.title == "ingest-worker-3")
+        // F3: the navigation bar's title, which iPadOS hands to the system, never names the asker of a Positron chat.
+        #expect(positron.model.navigationTitle == "Positron item" && personal.model.navigationTitle == "ingest-worker-3")
         positron.model.forgetPositronText()
         #expect(positron.model.title == "Positron item")
         let unnamed = try await open(item(chatId) { $0.asker.title = nil }, ScriptedTransport())

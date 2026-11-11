@@ -178,6 +178,12 @@ public final class ChatModel {
         AnswerFlow.title(of: chat)
     }
 
+    /// The title of the chat's navigation bar (`RowPresentation.navigationTitle(of:)`): `Positron item` for a Positron chat
+    /// whatever memory holds of it, so that no Positron title reaches the system's window lists (F3); else `title`.
+    public var navigationTitle: String {
+        chat.positron ? Lines.positronItem : title
+    }
+
     /// Why the chat takes no text from the device, or `nil` when it takes text. A value this build does not know reads C11.1's
     /// `Answer in the pane.`, checked first, so that nothing unknown is guessed at (C0.2). A chat whose route is `pane`, a
     /// `page:` chat's (C3.4), one without a chat part, which names no route, and one hera marks `needs_pane` read the mark's

@@ -145,7 +145,8 @@ struct ItemPagerView: View {
     /// The navigation bar, the reply sheet and Drop's confirmation around `content`.
     private func chrome(_ content: some View, shown: Item?, in walk: ItemPager.Walk) -> some View {
         content
-            .navigationTitle(Text(verbatim: shown.map(title) ?? ""))
+            // `Positron item` for a Positron item even with its text, since iPadOS hands the title to the system (F3).
+            .navigationTitle(Text(verbatim: shown.map(RowPresentation.navigationTitle(of:)) ?? ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(shown, in: walk) }
             .sheet(item: $replying) { request in
@@ -222,10 +223,6 @@ struct ItemPagerView: View {
         .offset(x: isCurrent || reduceMotion ? 0 : width)
         .zIndex(isCurrent ? 1 : 0)
         .transition(reduceMotion ? .opacity : .push(from: pager.forward ? .trailing : .leading))
-    }
-
-    private func title(_ item: Item) -> String {
-        RowPresentation.make(item: item, local: app.local, now: app.now(), timeZone: app.timeZone).title
     }
 
     @ToolbarContentBuilder
