@@ -62,7 +62,7 @@ The production tag key is read from the login keychain, once, at start: `/usr/bi
 
 Pairing a device asks for a factor, and so does the terminal's confirmation of its comparison code: Touch ID or an Apple Watch approval, or a touch on a YubiKey, which takes a person at hera. In production `factor` in `gateway.toml` chooses it, `localauth` or `yubikey`. The development gateway asks for none.
 
-What the gateway checks is a program's answer: the helper's exit status, or what `ykman` prints. So the factor proves that John is at hera only while hera is honest. A hostile process of John's can replace the helper, or put a `ykman` of its own first on the PATH, as it can take the gateway's TLS key, its store and the router copy (the design's §13.12 and §14.4). One thing narrows this for `localauth`: the helper runs only while its SHA-256 is the one `agent-inbox factor install` recorded in `gateway.toml`. A helper replaced by a program that does not know of the record is refused, and `factor_helper_mismatch` is logged; a program that rewrites the record too is not stopped.
+What the gateway checks is a program's answer: the helper's exit status, or what `ykman` prints. So the factor proves that John is at hera only while hera is honest. A hostile process of John's can replace the helper, or put a `ykman` of its own first on the PATH, as it can take the gateway's TLS key, its store and the router copy (the design's §13.12 and §14.4). One thing narrows this for `localauth`: the helper runs only while its SHA-256 is the one `agent-inbox factor install` recorded in `gateway.toml`. A helper replaced by a program that does not know of the record is refused unrun, said on stderr, and recorded in the audit as `factor-mismatch`, with the SHA-256 of the helper found and of the one recorded; a program that rewrites the record too is not stopped.
 
 ### Touch ID or the Apple Watch (`localauth`)
 
@@ -82,7 +82,7 @@ Then check it, with John at the keyboard:
 
 Touch ID or the Watch is asked. The exit is 0 after an approval and 1 after Cancel, or at once when nothing can be asked, with the system's reason on stderr.
 
-**What hera offers.** hera is a Mac Studio, which has no Touch ID reader of its own. On 2026-11-08 the check above, run from a background session, exited 1 at once, saying `Biometric accessory is not paired.`, so no Touch ID keyboard is paired, and `canEvaluatePolicy` for a companion device alone answered `No companion device was discovered.`, so no Watch was found from there. John's decision of 2026-11-08 is that hera's factor is `localauth`, so its `gateway.toml` says `factor = "localauth"`, and the first check at the keyboard, the one above with the Watch on and near, is his at install (below, "Setting up hera"). Until that check shows the helper asking for the factor, no pairing on hera can be confirmed; `factor = "yubikey"` is the other choice.
+**What hera offers.** hera is a Mac Studio, which has no Touch ID reader of its own. On 2026-11-08 the check above, run from a background session, exited 1 at once, saying `Biometric accessory is not paired.`, so no Touch ID keyboard is paired, and `canEvaluatePolicy` for a companion device alone answered `No companion device was discovered.`, so no Watch was found from there. John's decision of 2026-11-08 is that hera's factor is `localauth`, so its `gateway.toml` says `factor = "localauth"`, and the first check at the keyboard, the one above with the Watch on and near, is his at install (below, "Setting up hera"). For the Watch to be found, hera's System Settings must have "Use Apple Watch to unlock apps and your Mac" on (under Login Password on a Mac with no Touch ID reader, Touch ID & Password on one with), with the Watch unlocked on John's wrist. Until that check shows the helper asking for the factor, no pairing on hera can be confirmed; `factor = "yubikey"` is the other choice.
 
 ### A YubiKey (`yubikey`)
 
@@ -106,10 +106,15 @@ What John does once, at hera itself, in this order (the design's §16.0 and §18
    lan = "192.168.1.20"   # hera on the home network
    wg = "10.6.0.1"        # hera on WireGuard
    factor = "localauth"
+   # positron_hosts = ["andoria-08"]   # hosts whose every session is Positron work, whatever its group
    TOML
    ```
 
-   The addresses here are placeholders: the file takes hera's own. The leaf certificate carries them, so a change of address means the gateway issues it again at its next start, keeping its key and so its pin.
+   The addresses here are placeholders: the file takes hera's own. hera's LAN address must not change, so the home router gives it a DHCP reservation: the listeners bind it, the leaf certificate carries it, and each paired device keeps it from its pairing's QR code, so that at a new address no device reaches hera at home until it is paired again. (The gateway issues the leaf again at its next start for a changed address, keeping its key and so its pin.)
+
+   `positron_hosts` lists the hosts that run Positron work alone. An item is Positron's, its text fetched on demand and never cached on a device (§13.13), when its session sits in agent-deck's Positron group, or a group under it, or on a host this list names; so a host whose Positron sessions agent-deck does not group under Positron is listed here, or their text is cached like any other. A misspelt key is refused (above).
+
+   The gateway reads the file once, at its start: a change takes effect after `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`.
 
 2. **The tag key**, in the login keychain, with `/usr/bin/security` on its access list, so that the gateway reads it under launchd with no prompt (§18):
 
@@ -119,7 +124,7 @@ What John does once, at hera itself, in this order (the design's §16.0 and §18
 
    The gateway reads it once at each start. It names every item's tag (C7.1), so it is made once and kept.
 
-3. **Hera's factor**: the helper built and installed, then its first check at the keyboard, which must exit 0 after an approval and 1 after Cancel (above, "Touch ID or the Apple Watch").
+3. **Hera's factor**: the helper built and installed, then its first check at the keyboard, which must exit 0 after an approval and 1 after Cancel (above, "Touch ID or the Apple Watch"), with the Watch setting on (above, "What hera offers").
 
 4. **The first router commit, once R1 and R2 have landed**, in this order (§16.0, and the director plan's landing order):
 
@@ -141,13 +146,13 @@ What John does once, at hera itself, in this order (the design's §16.0 and §18
 
    `approve-router` checks the same two markers. Of a commit that lacks either it warns, naming what goes unsent, and after the first yes it asks again, `Approve <commit> without R1 and R2? [y/N]`: through such a copy, John's answers to cards (R1) and his messages to discussions (R2) read Not sent until a commit that carries them is approved, while steward answers and conductor chats go on. Before it asks, it shows `No router copy is approved yet.`, the commit's id with its committer time and its subject, and the six `director/` files at that commit, each with its SHA-256, or `missing`; John reads the commit itself with git before he answers. Until the first approval every write path stays paused (§16.0).
 
-5. **The check under launchd, then the agent loaded for good**, at hera's screen. From the repository's root:
+5. **The check under launchd, then the agent loaded for good**, at hera's screen. The plist runs `/Users/johnw/src/sys/agent-inbox/gateway/bin/agent-inbox`, which runs the venv beside it, so the venv is made in that checkout (above, "Set up and test"). From the repository's root:
 
    ```sh
    cp gateway/launchd/org.newartisans.agent-inbox.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.newartisans.agent-inbox.plist
    ```
 
-   The agent starts at once, and at every login after (`RunAtLoad`), and again whenever it stops (`KeepAlive`, at most every 10 s). At its first start, check that nothing asks anything on hera's screen: not the keychain for the tag key, not the firewall for the listeners, and not Local Network for the subprocesses' ssh to the hosts on the LAN (§18). One that asks is answered there, the keychain's with Always Allow (§16.0), and the agent started again with `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`, until a start asks nothing. `~/.local/share/agent-inbox/gateway.log` then shows `server.started`. `launchd.log` beside it, the agent's stdout and stderr, stays empty while the gateway serves: every logger's warnings, aiohttp's and asyncio's among them, and Python's own warnings, by the `py.warnings` logger, go to `gateway.log` as `log.warning` or `log.error` lines that name the logger and give its message by its length and SHA-256. A line there is a start that failed or a stop on a fault (below), or a traceback that no logger took.
+   The agent starts at once, and at every login after (`RunAtLoad`), and again whenever it stops (`KeepAlive`, at most every 10 s). At its first start, check that nothing asks anything on hera's screen: not the keychain for the tag key, not the firewall for the listeners, and not Local Network for the subprocesses' ssh to the hosts on the LAN (§18). One that asks is answered there, the keychain's with Always Allow (§16.0), and the agent started again with `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`, until a start asks nothing. `~/.local/share/agent-inbox/gateway.log` then shows `server.started`, and `server.listening` for each listener (below, "Serving", which says how to see both up). `launchd.log` beside it, the agent's stdout and stderr, stays empty while the gateway serves: every logger's warnings, aiohttp's and asyncio's among them, and Python's own warnings, by the `py.warnings` logger, go to `gateway.log` as `log.warning` or `log.error` lines that name the logger and give its message by its length and SHA-256. A line there is a start that failed or a stop on a fault (below), or a traceback that no logger took.
 
 ## Pairing a device
 
@@ -170,6 +175,20 @@ Each device is paired at hera's screen, once the agent serves (`server.started` 
 5. After a face is added to Face ID on a device, or Face ID is reset, the app says "Face ID changed: re-pair to approve or revoke devices", and `gateway/bin/agent-inbox pair --name iPhone --rekey <device id>`, with hera's factor, registers its new roster key (§13.3).
 
 A device's id is twelve lowercase hexadecimal digits: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select device_id, name, state from devices'` lists them.
+
+A device's first sync after its install from Xcode raises the notice "Installed build matches no approved commit", its context `iPhone reports build dev`: the build Xcode installed is no commit John approved. It is expected, and stays until John marks it read; once the refresh script installs the first approved commit (`tools/README.md`, step 5), the device reports that commit and raises no other.
+
+## When a device is lost
+
+In this order (the design's §13.8):
+
+1. Revoke it, from the other device with Face ID, or at hera, which needs no factor: `gateway/bin/agent-inbox revoke <device id>`. Its signatures are refused at once, and its outbox is void.
+2. Remove it from Home Assistant, once Home Assistant carries the notifications (slice 2), so that its Lock Screen and its Watch can answer nothing more.
+3. `gateway/bin/agent-inbox disable` at hera, which refuses every write until `gateway/bin/agent-inbox enable`, once John is sure. It reads no `gateway.toml`. Where the command cannot run, the switch is any file at its path, and is set by hand, unrecorded: `touch ~/.local/share/agent-inbox/WRITES-DISABLED`; `enable` clears it, with its record.
+4. Erase it with Find My, which destroys its keys.
+5. Remove its peer from the WireGuard configuration.
+
+A lost iPad is never notified, so step 1 is enough for it.
 
 ## Rolling back
 

@@ -83,10 +83,12 @@ If a commit is already approved, this run builds, and the prompt for the signing
 ### 5. Approve the first commit
 
 ```sh
-agent-inbox approve-build COMMIT
+/Users/johnw/src/sys/agent-inbox/gateway/bin/agent-inbox approve-build COMMIT
 ```
 
-`COMMIT` is a commit of this repository, in forty hexadecimal digits. The gateway writes `builds/approved.json`, and then `refresh/request.json` with the trigger `approval`. launchd watches that file, so the job starts by itself and builds the commit for every device. This is the first time anything is signed, so the keychain prompt comes now, on hera's screen: answer "Always Allow". Stay at the screen until `launchd.log` shows `installed` for each device. A prompt left unanswered holds the build until its 3,600-second limit.
+The wrapper is called by its full path: it is on no `PATH`, and a link to it would look for the venv beside the link. `COMMIT` is any name that git resolves to a commit of this repository, `HEAD` or an abbreviated id among them; `approve-build` shows the commit in full, with its committer time and subject, before John answers. The gateway writes `builds/approved.json`, and then `refresh/request.json` with the trigger `approval`. launchd watches that file, so the job starts by itself and builds the commit for every device. This is the first time anything is signed, so the keychain prompt comes now, on hera's screen: answer "Always Allow". Stay at the screen until `launchd.log` shows `installed` for each device. A prompt left unanswered holds the build until its 3,600-second limit.
+
+Until this step's build is installed, each device runs the build Xcode installed at setup, whose commit is `dev`, so its first sync with the gateway raises the notice "Installed build matches no approved commit", naming the device and that build (`iPhone reports build dev`). It is expected; once the approved commit is installed, the device reports it and raises no other.
 
 From here the job runs by itself: nightly, and on each request.
 
@@ -153,7 +155,7 @@ The plist agrees with that. It loads only in John's graphical login session (`Li
 
 The script builds the commit in `builds/approved.json` and no other. It checks that the commit is in the repository's objects, extracts that commit's tree with `git archive`, and builds from the extract, never from a working tree, staged files or edits that are not committed. `--repo` says only where the objects are read. The build embeds the commit in the app as `AIBuildCommit`, and the script refuses to install an app whose `AIBuildCommit` is another.
 
-John approves each commit before it is installed, from his unlocked phone or with `agent-inbox approve-build` at a terminal. The script itself is not part of the commit: launchd runs the copy in the checkout's working tree.
+John approves each commit before it is installed, from his unlocked phone or with `/Users/johnw/src/sys/agent-inbox/gateway/bin/agent-inbox approve-build` at a terminal. The script itself is not part of the commit: launchd runs the copy in the checkout's working tree.
 
 ## Taking an Xcode update
 
