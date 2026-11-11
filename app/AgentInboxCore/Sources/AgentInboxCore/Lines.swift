@@ -404,6 +404,17 @@ public enum Lines {
     /// anywhere, as an `https` link that redirects to `agentinbox://pair` (ruling on Task 31's links, Task 35b, an appendix A
     /// row).
     public static let confirmReplacePairing = "Replace this device's pairing?"
+    /// Under the question, when the link's pin is not the kept pairing's: the link is for another gateway (ruling on F7, an
+    /// appendix A row). `pairingLinkGateway(_:)` follows it.
+    public static let differentGateway =
+        "This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera."
+
+    /// The gateway a pairing link names, as data under `differentGateway`: its `gw`, as sent, and its two listeners, the LAN's
+    /// first, `hera · 192.168.1.10:7443 · 10.100.0.1:7443` (ruling on F7, an appendix A row).
+    public static func pairingLinkGateway(_ invite: PairingInvite) -> String {
+        "\(invite.gateway) · \(invite.lan.host):\(invite.lan.port) · \(invite.wg.host):\(invite.wg.port)"
+    }
+
     /// The question's button that goes on with the pairing link, a control's word that appendix A does not list.
     public static let replace = "Replace"
     /// The pairing screen's button that opens the camera's scanner of the pairing code, a control's word that appendix A does

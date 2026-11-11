@@ -9,8 +9,8 @@ final class PairingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
     }
 
-    /// While the device keeps a pairing, a pairing link asks before anything changes, and the dialog's closing, Cancel, leaves
-    /// the stream as it was (ruling on Task 31's links, Task 35b). iOS 26 draws the dialog over the screen with Replace alone:
+    /// While the device keeps a pairing, a pairing link asks before anything changes, and says when it is for another
+    /// gateway; the dialog's closing, Cancel, leaves the stream as it was (ruling on Task 31's links, Task 35b; F7). iOS 26 draws the dialog over the screen with Replace alone:
     /// a tap outside it is its Cancel.
     func testAPairingLinkWhilePairedAsksFirst() {
         let app = XCUIApplication()
@@ -18,6 +18,11 @@ final class PairingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
         XCUIDevice.shared.system.open(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305")!)
         XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForExistence(timeout: 10))
+        // The fixture's pairing has another pin than the link's: the dialog says so, with the gateway and listeners the link
+        // names (F7).
+        let warning = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH 'This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.' AND label CONTAINS 'hera · 192.168.1.10:7444 · 10.100.0.1:7444'"))
+        XCTAssertTrue(warning.firstMatch.exists)
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)
         XCTAssertTrue(app.buttons["Replace"].exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()

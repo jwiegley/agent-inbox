@@ -168,6 +168,11 @@ public final class InboxApp {
     /// (`answerPairingLink(_:replace:)`); `nil` while none waits. A link from anywhere can be a pairing link, as an `https`
     /// link that redirects to `agentinbox://pair` (ruling on Task 31's links, Task 35b).
     public private(set) var pairingLinkToConfirm: URL?
+    /// What the question about `pairingLinkToConfirm` says under `Lines.confirmReplacePairing` (ruling on F7):
+    /// `Lines.differentGateway` and the link's gateway and listeners (`Lines.pairingLinkGateway(_:)`), one under the other,
+    /// when the link's pin is not the kept pairing's, or the kept pairing cannot be read; `nil` while the pins are the same,
+    /// when the question stays as it is, and for a link the build cannot read, which Replace then refuses with its line.
+    public private(set) var pairingLinkWarning: String?
     /// Whether the pairing flow is committing the keys hera has taken and keeping their pairing, retried while either throws:
     /// meanwhile no leftover key is discarded (`discardKeysLeftOver()`), since the keychain may then hold the keys hera took
     /// before the pairing kept for them is stored (ruling on Task 31's commit, Task 35b).
@@ -352,6 +357,9 @@ public final class InboxApp {
         case .pair(let link):
             guard let pairingFlow else { return }
             if keepsAPairing {
+                // The first link waits for John's answer, and later ones are let go until he gives it (F7).
+                guard pairingLinkToConfirm == nil else { return }
+                pairingLinkWarning = warning(for: link)
                 pairingLinkToConfirm = link
                 return
             }
@@ -366,7 +374,10 @@ public final class InboxApp {
     /// no pairing is kept; Cancel lets it go, and the pairing in force, and any attempt in flight, stay as they were. The
     /// answer names its link, so that whichever of a dialog's button and its closing comes first, Replace goes on.
     public func answerPairingLink(_ link: URL, replace: Bool) async {
-        if pairingLinkToConfirm == link { pairingLinkToConfirm = nil }
+        if pairingLinkToConfirm == link {
+            pairingLinkToConfirm = nil
+            pairingLinkWarning = nil
+        }
         guard replace, let pairingFlow else { return }
         await pair(link, with: pairingFlow)
     }
@@ -376,6 +387,21 @@ public final class InboxApp {
         route = .pairing
         await flow.handle(link)
         await flow.awaitConfirmation()
+    }
+
+    /// The warning under the question about `link` (`pairingLinkWarning`): `nil` when the link names the kept pairing's pin,
+    /// or when it cannot be read for this build, at now.
+    private func warning(for link: URL) -> String? {
+        guard let invite = try? PairingInvite.parse(link, now: now(), buildEnv: platform.env) else { return nil }
+        guard (try? keptPairing())?.pin != invite.pin else { return nil }
+        return Lines.differentGateway + "\n" + Lines.pairingLinkGateway(invite)
+    }
+
+    /// The pairing the device keeps: the one in force, else the one the store holds; `nil` for none. Throws when the store
+    /// cannot be read.
+    private func keptPairing() throws -> Pairing? {
+        if let pairing { return pairing }
+        return try store.meta(.pairing, as: Pairing.self)
     }
 
     /// Whether the device keeps a pairing: the one in force, or one the store holds, as before the launch connects it. A store
@@ -647,6 +673,33 @@ public final class InboxApp {
         dropConnection()
         await stopTalking()
         if note?.isNoted == true { await forgetRevocation() }
+    }
+
+    /// hera has taken a later pairing, `next`, whose keys the pairing flow commits next, and the pairing in force has ended
+    /// (`endPairingInForce(before:)`). When `next`'s pin is not the kept pairing's, or the kept pairing cannot be read, the
+    /// device is pairing with another gateway, and nothing of the one it leaves goes to it (ruling on F7): the store is wiped
+    /// as a revocation wipes it, its items, chats, outbox, drafts, audit checkpoint and journal with every other table, the
+    /// damaged stores moved aside with it, and the Positron cache purged; the screens show nothing of it, from now on. With
+    /// the same pin, as a rekey's and a pairing again with the same hera, everything stays. Without a kept pairing there is
+    /// nothing to wipe. The keys stay: the flow commits the ones hera took next.
+    func forgetAnotherGateway(before next: Pairing) async {
+        do {
+            guard let kept = try store.meta(.pairing, as: Pairing.self), kept.pin != next.pin else { return }
+        } catch {
+            // A kept pairing that cannot be read counts as another gateway's.
+        }
+        try? store.wipe()
+        if let directory = platform.storeDirectory { try? InboxStore.removeBrokenStores(in: directory, before: nil) }
+        timing.discardOpenings()
+        counts = nil
+        health = nil
+        roster = []
+        alarms = []
+        connection = .offline(lastSynced: nil)
+        stream.filter = nil
+        show(StreamInput(items: [], counts: nil, health: nil, local: LocalState()))
+        stream.clearDeparted()
+        await positron.purge()
     }
 
     /// The pairing flow stored a pairing hera has taken (`PairingFlow`, Task 31), once the pairing in force had ended

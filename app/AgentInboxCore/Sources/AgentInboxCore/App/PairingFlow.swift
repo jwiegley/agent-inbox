@@ -208,14 +208,16 @@ public final class PairingFlow {
 
     /// hera took the device: the pairing in force ends first, unless it is the one kept next, as a rekey's is, and a
     /// revocation of it on its way or met as it ends runs to its end (`InboxApp.endPairingInForce(before:)`), so that nothing
-    /// of it discards the keys hera now holds or wipes the pairing kept for them (ruling 10b); then the staged keys are
-    /// committed and the pairing kept, both retried every 2 s while either throws, and meanwhile neither is the attempt
-    /// replaced nor a leftover key discarded (`InboxApp.committingPairing`); then `.paired`, and the app takes the pairing. A
-    /// stored pairing the app cannot read back fails with `Lines.storeCouldNotOpen`, which the next launch reads again. A
-    /// wait the platform's sleep ends leaves the attempt to a later `awaitConfirmation()`.
+    /// of it discards the keys hera now holds or wipes the pairing kept for them (ruling 10b); a pairing with another
+    /// gateway, whose pin is not the kept one's, wipes the store first (`InboxApp.forgetAnotherGateway(before:)`, F7); then
+    /// the staged keys are committed and the pairing kept, both retried every 2 s while either throws, and meanwhile neither
+    /// is the attempt replaced nor a leftover key discarded (`InboxApp.committingPairing`); then `.paired`, and the app takes
+    /// the pairing. A stored pairing the app cannot read back fails with `Lines.storeCouldNotOpen`, which the next launch
+    /// reads again. A wait the platform's sleep ends leaves the attempt to a later `awaitConfirmation()`.
     private func paired(_ attempt: Attempt, _ accepted: Accepted, roster: [Device]) async {
         attempt.committing = true
         await app.endPairingInForce(before: accepted.pairing)
+        await app.forgetAnotherGateway(before: accepted.pairing)
         app.committingPairing = true
         while true {
             do {

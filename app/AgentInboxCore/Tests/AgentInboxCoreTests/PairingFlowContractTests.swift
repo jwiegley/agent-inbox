@@ -768,6 +768,128 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try points(r.app.keys.current()) != points(enrolled) && r.app.store.meta(.keysToDiscard, as: Bool.self) == nil)
     }
 
+    // MARK: A link for another gateway (§13.1, §13.3; F7)
+
+    /// An app paired as `aaaaaaaaaaaa` with a gateway whose pin is not the invite's, launched, with the keys it enrolled.
+    func otherGatewayRig() async throws -> (Rig, DeviceKeys) {
+        let r = try rig()
+        try r.app.store.setMeta(.pairing, Pairing(
+            gateway: "hera", env: .dev, lan: lan, wg: HostPort(host: "10.100.0.1", port: 7444), pin: String(repeating: "a", count: 64),
+            deviceId: "aaaaaaaaaaaa", name: "Simulator", keysEnrolled: true))
+        let enrolled = try r.app.keys.current()
+        await r.app.launched()
+        return (r, enrolled)
+    }
+
+    /// While a pairing is kept, a link whose pin is not the kept pairing's says so under the question, with the gateway and
+    /// the listeners it names, as data; one with the kept pin asks the question alone.
+    @Test func aLinkForAnotherGatewaySaysSoUnderTheQuestion() async throws {
+        let (other, _) = try await otherGatewayRig()
+        other.app.pairingFlow = other.flow
+        defer { other.app.pairingFlow = nil }
+        await other.app.open(invite())
+        #expect(other.app.pairingLinkToConfirm == invite())
+        #expect(other.app.pairingLinkWarning == Lines.differentGateway + "\n" + "hera · 192.168.1.10:7444 · 10.100.0.1:7444")
+        #expect(Lines.differentGateway == "This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.")
+        await other.app.answerPairingLink(invite(), replace: false)
+        #expect(other.app.pairingLinkToConfirm == nil && other.app.pairingLinkWarning == nil)
+        let (same, _) = try await laterRig()
+        same.app.pairingFlow = same.flow
+        defer { same.app.pairingFlow = nil }
+        await same.app.open(invite())
+        #expect(same.app.pairingLinkToConfirm == invite() && same.app.pairingLinkWarning == nil)
+    }
+
+    /// The first link that waits for John's answer stays until he gives it: a later one, even for another gateway, is let go,
+    /// and asks nothing. Once he has answered, the next link asks.
+    @Test func theFirstLinkWaitingForAnAnswerIsKept() async throws {
+        let (r, _) = try await laterRig()
+        r.app.pairingFlow = r.flow
+        defer { r.app.pairingFlow = nil }
+        let later = URL(string: "agentinbox://pair?v=1&env=dev&gw=mallory&code=\(code)&lan=192.168.1.66:7444&wg=10.100.0.66:7444&pin=\(String(repeating: "b", count: 64))&exp=1794090305")!
+        await r.app.open(invite())
+        await r.app.open(later)
+        #expect(r.app.pairingLinkToConfirm == invite() && r.app.pairingLinkWarning == nil)
+        await r.app.answerPairingLink(later, replace: false)
+        #expect(r.app.pairingLinkToConfirm == invite())
+        await r.app.answerPairingLink(invite(), replace: false)
+        #expect(r.app.pairingLinkToConfirm == nil)
+        await r.app.open(later)
+        #expect(r.app.pairingLinkToConfirm == later)
+        #expect(r.app.pairingLinkWarning == Lines.differentGateway + "\n" + "mallory · 192.168.1.66:7444 · 10.100.0.66:7444")
+        #expect(requests(r.fake, to: "/v1/pair").isEmpty)
+    }
+
+    /// What the store holds of the gateway the device paired with before, with an outbox message, a draft, an audit
+    /// checkpoint and a journal row of its own.
+    func fill(_ r: Rig) async throws {
+        await r.app.networkChanged()
+        let chat = try #require(try r.app.store.item(id: "chat:48d63b54-1793914207"))
+        try r.app.outbox.enqueueMessage(chat: chat, messageId: "m-queued", text: "Queued for hera.", givenAt: WireTime(date: t0), holdMs: 3000)
+        try r.app.store.setDraft("A draft for hera.", chatId: chat.id)
+        try r.app.store.setMeta(.audit, AuditCheckpoint(seq: 905, hash: String(repeating: "c", count: 64)))
+        try r.app.store.record("a-journaled", kind: .answer, at: WireTime(date: t0))
+        #expect(try !r.app.store.unreadItems().isEmpty && r.app.outbox.all().count == 1)
+    }
+
+    /// At the commit of a pairing whose pin is not the kept pairing's, nothing of the gateway the device leaves goes to the one
+    /// it pairs with: the store, the outbox, the drafts, the audit checkpoint and the journal are wiped, as a revocation wipes
+    /// them, and the Positron cache purged; the pairing, its Face ID state and hera's roster as the known devices are then kept.
+    @Test func aPairingWithAnotherGatewayWipesTheStoreAtItsCommit() async throws {
+        let (r, _) = try await otherGatewayRig()
+        try await fill(r)
+        await r.flow.handle(invite())
+        // Until hera takes the device, the store stays as it was.
+        r.sleeper.stopPolls(1)
+        await r.flow.awaitConfirmation()
+        #expect(try !r.app.store.unreadItems().isEmpty && r.app.outbox.all().count == 1)
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.app.pairing == pairing(paired))
+        #expect(try r.app.store.unreadItems().isEmpty && r.app.store.historyItems(since: WireTime(millis: 0)).isEmpty)
+        #expect(try r.app.outbox.all().isEmpty && r.app.store.draft(chatId: "chat:48d63b54-1793914207") == nil)
+        #expect(try r.app.store.meta(.audit, as: AuditCheckpoint.self) == nil && !r.app.store.contains("a-journaled"))
+        #expect(try r.app.store.meta(.cursor, as: Int.self) == nil && r.app.store.meta(.lastSyncAt, as: WireTime.self) == nil)
+        #expect(try r.app.store.meta(.pairing, as: Pairing.self) == pairing(paired) && r.app.store.meta(.knownDevices, as: [String].self) == [])
+        #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([1, 2]))
+        #expect(await r.app.positron.epoch == 1)
+        #expect(r.app.stream.displayedIDs.isEmpty && r.app.counts == nil && r.app.health == nil)
+    }
+
+    /// A pairing again with the same gateway, its pin the kept pairing's, keeps everything the store holds.
+    @Test func aPairingWithTheSameGatewayKeepsTheStore() async throws {
+        let (r, _) = try await laterRig()
+        try await fill(r)
+        await r.flow.handle(invite())
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.app.pairing == pairing(paired))
+        #expect(try !r.app.store.unreadItems().isEmpty && r.app.outbox.all().count == 1)
+        #expect(try r.app.store.draft(chatId: "chat:48d63b54-1793914207") == "A draft for hera.")
+        #expect(try r.app.store.meta(.audit, as: AuditCheckpoint.self)?.seq == 905 && r.app.store.contains("a-journaled"))
+        #expect(await r.app.positron.epoch == 0)
+    }
+
+    /// The development gateway's link, its listeners on this Mac's loopback, pairs a Simulator build; a production code
+    /// naming the loopback, or any listener outside hera's ranges, is `pair_code_invalid` and sends nothing.
+    @Test func theDevelopmentGatewaysLoopbackLinkPairsAndNoOtherAddressDoes() async throws {
+        func link(env: String, lan: String, wg: String) -> URL {
+            URL(string: "agentinbox://pair?v=1&env=\(env)&gw=hera&code=\(code)&lan=\(lan)&wg=\(wg)&pin=\(pin)&exp=1794090305")!
+        }
+        let r = try rig()
+        await r.flow.handle(link(env: "dev", lan: "127.0.0.1:7444", wg: "127.0.0.2:7444"))
+        #expect(r.probe.asked == [HostPort(host: "127.0.0.1", port: 7444)] && requests(r.fake, to: "/v1/pair").count == 1)
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .paired && r.app.pairing?.lan == HostPort(host: "127.0.0.1", port: 7444))
+        let device = try rig(env: .prod)
+        await device.flow.handle(link(env: "prod", lan: "127.0.0.1:7443", wg: "10.100.0.1:7443"))
+        #expect(device.flow.step == .failed(line: Lines.pairCodeInvalid))
+        await device.flow.handle(link(env: "prod", lan: "192.168.1.10:7443", wg: "203.0.113.9:7443"))
+        #expect(device.flow.step == .failed(line: Lines.pairCodeInvalid))
+        #expect(device.fake.requests.isEmpty && device.probe.asked.isEmpty)
+    }
+
     @Test func aPairingLinkWhileAPairingIsKeptAsksBeforeAnythingChanges() async throws {
         let (r, enrolled) = try await laterRig()
         r.app.pairingFlow = r.flow

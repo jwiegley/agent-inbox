@@ -103,6 +103,11 @@ struct RootView: View {
             } label: {
                 Text(verbatim: Lines.cancel)
             }
+        } message: { _ in
+            // A link whose pin is not the kept pairing's says so, with the gateway and listeners it names (F7).
+            if let warning = app.pairingLinkWarning {
+                Text(verbatim: warning)
+            }
         }
     }
 

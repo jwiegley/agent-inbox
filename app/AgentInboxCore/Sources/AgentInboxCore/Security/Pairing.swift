@@ -40,8 +40,10 @@ public struct PairingInvite: Codable, Equatable, Sendable {
     /// `now`.
     ///
     /// Each of C6.1's fields appears exactly once: `v` is `1`; `env` is `prod` or `dev`; `gw` is not empty; `code` is 22
-    /// base64url characters; `lan` and `wg` are each `<ipv4>:<port>`, four octets from 0 to 255 and a port from 1 to 65535;
-    /// `pin` is 64 lowercase hex; `exp` is a number of seconds. Numbers are decimal, as the gateway writes them: no sign, and no
+    /// base64url characters; `lan` and `wg` are each `<ipv4>:<port>`, four octets from 0 to 255 and a port from 1 to 65535,
+    /// at an address hera can have, since the gateway is never reachable from the internet (§13.1; F7): in 10/8, 172.16/12,
+    /// 192.168/16 or 100.64/10, or, for `env` `dev`, the development gateway on this Mac, 127/8; `pin` is 64 lowercase hex;
+    /// `exp` is a number of seconds. Numbers are decimal, as the gateway writes them: no sign, and no
     /// leading zero, so each listener has one spelling (some address parsers read `010` as octal). Values are read
     /// percent-decoded, and fields C6.1 does not name are ignored, as unknown JSON keys are (C0.2).
     ///
@@ -67,8 +69,11 @@ public struct PairingInvite: Codable, Equatable, Sendable {
         let env = try field("env", GatewayEnv.init(rawValue:))
         let gateway = try field("gw") { $0.isEmpty ? nil : $0 }
         let code = try field("code") { text in text.wholeMatch(of: /[A-Za-z0-9_-]{22}/) == nil ? nil : text }
-        let lan = try field("lan", HostPort.init(listener:))
-        let wg = try field("wg", HostPort.init(listener:))
+        func listener(_ text: String) -> HostPort? {
+            HostPort(listener: text).flatMap { $0.isAnAddressHeraCanHave(env: env) ? $0 : nil }
+        }
+        let lan = try field("lan", listener)
+        let wg = try field("wg", listener)
         let pin = try field("pin") { Data(hex: $0)?.count == 32 ? $0 : nil }
         let expires = try field("exp") { decimal($0[...]) }
         guard env == buildEnv else { throw PairingInviteError.wrongEnvironment(env) }
@@ -190,6 +195,25 @@ extension HostPort {
               let port = decimal(parts[1]), (1...65_535).contains(port)
         else { return nil }
         self.init(host: String(parts[0]), port: Int(port))
+    }
+}
+
+extension HostPort {
+    /// Whether the listener is at an address hera can have (§13.1; F7): a private network's, 10/8, 172.16/12 or 192.168/16,
+    /// or the shared address space a tunnel may take its addresses from, 100.64/10; and, for the development gateway
+    /// (`env` `dev`), the loopback, 127/8, where it listens on this Mac. `host` is a dotted quad, as `init(listener:)` reads
+    /// it.
+    fileprivate func isAnAddressHeraCanHave(env: GatewayEnv) -> Bool {
+        let octets = host.split(separator: ".").compactMap { Int($0) }
+        guard octets.count == 4 else { return false }
+        switch (octets[0], octets[1]) {
+        case (10, _): return true
+        case (172, 16...31): return true
+        case (192, 168): return true
+        case (100, 64...127): return true
+        case (127, _): return env == .dev
+        default: return false
+        }
     }
 }
 

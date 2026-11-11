@@ -102,8 +102,41 @@ import AgentInboxCore
     }
 
     @Test func listenersAtTheEdgesOfTheirRanges() throws {
-        let i = try parse(invite(("lan=192.168.1.10:7443", "lan=255.255.255.255:65535"), ("wg=10.100.0.1:7443", "wg=0.0.0.0:1")))
-        #expect(i.lan == HostPort(host: "255.255.255.255", port: 65_535) && i.wg == HostPort(host: "0.0.0.0", port: 1))
+        // F7 changes this test: 255.255.255.255 and 0.0.0.0, which it took before, are no address hera can have.
+        let i = try parse(invite(("lan=192.168.1.10:7443", "lan=192.168.255.255:65535"), ("wg=10.100.0.1:7443", "wg=10.0.0.0:1")))
+        #expect(i.lan == HostPort(host: "192.168.255.255", port: 65_535) && i.wg == HostPort(host: "10.0.0.0", port: 1))
+    }
+
+    /// A listener is taken only at an address hera can have, since the gateway is never reachable from the internet (§13.1;
+    /// F7): in 10/8, 172.16/12, 192.168/16 or 100.64/10, and in 127/8 for the development gateway alone. Any other is
+    /// refused as malformed, `pair_code_invalid`'s line, for either listener.
+    @Test func listenersAreOnlyAtAddressesHeraCanHave() throws {
+        let taken = ["10.0.0.0", "10.255.255.255", "172.16.0.0", "172.31.255.255", "192.168.0.0", "192.168.255.255",
+                     "100.64.0.0", "100.127.255.255"]
+        let refused = ["9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "192.167.255.255", "192.169.0.0",
+                       "100.63.255.255", "100.128.0.0", "8.8.8.8", "203.0.113.9", "169.254.1.1", "0.0.0.0", "255.255.255.255",
+                       "224.0.0.1", "128.0.0.1", "126.255.255.255"]
+        for address in taken {
+            #expect(try parse(invite(("lan=192.168.1.10", "lan=\(address)"))).lan.host == address, "\(address)")
+            #expect(try parse(invite(("wg=10.100.0.1", "wg=\(address)"))).wg.host == address, "\(address)")
+        }
+        for address in refused + ["127.0.0.1", "127.255.255.255"] {
+            #expect(throws: PairingInviteError.malformed("lan"), "\(address)") { try parse(invite(("lan=192.168.1.10", "lan=\(address)"))) }
+            #expect(throws: PairingInviteError.malformed("wg"), "\(address)") { try parse(invite(("wg=10.100.0.1", "wg=\(address)"))) }
+        }
+        // The development gateway listens on this Mac's loopback, as its `env=dev` link says.
+        let dev = Self.invite.replacingOccurrences(of: "env=prod", with: "env=dev")
+        for address in ["127.0.0.1", "127.0.0.2", "127.255.255.255"] {
+            let link = dev.replacingOccurrences(of: "lan=192.168.1.10", with: "lan=\(address)")
+                .replacingOccurrences(of: "wg=10.100.0.1", with: "wg=\(address)")
+            let i = try parse(link, buildEnv: .dev)
+            #expect(i.lan.host == address && i.wg.host == address, "\(address)")
+        }
+        for address in refused {
+            #expect(throws: PairingInviteError.malformed("lan"), "\(address)") {
+                try parse(dev.replacingOccurrences(of: "lan=192.168.1.10", with: "lan=\(address)"), buildEnv: .dev)
+            }
+        }
     }
 
     @Test func theEnvironmentComesAfterTheFieldsAndBeforeTheExpiry() {
