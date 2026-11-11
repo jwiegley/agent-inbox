@@ -1280,3 +1280,94 @@ def test_each_drops_line_is_c11_2s_dropped_row(tmp_path, monkeypatch):
                      switched["hold_id"]: RECEIPTS[("dropped", "not_sent")],
                      pane["hold_id"]: line(RECEIPTS[("dropped", "resolved")], TZ, key="B"),
                      unnamed["hold_id"]: RECEIPTS[("dropped", "resolved")].partition(": ")[0]}
+
+
+# The residual round's ruling on the final fix wave's re-review of slice B (its Important regression on holds.py:424
+# and its Minor one on :483): the sweep of the holds applied here and the settle at a start take an item's hold as the
+# newest hold that names the item and holds the items it names, whatever its state, and settle a hold only while that
+# hold is it and the item is still `held`. A Mark read or a Done that holds the item later is that write's own, and a
+# newest hold that ended leaves the item held alone, which the start settles `uncertain` (`_unheld`).
+
+UNCERTAIN_LINE = "Uncertain: check the session"
+
+
+def wrote_uncertain():
+    """An answer's applier that wrote: the card `sending`, then R1's outcome `uncertain` within seconds, as R1 may
+    leave it, on the item and on the answer's row, the answer's `hold_id` None as the router executor leaves it."""
+    async def applier(c, hold):
+        now = c.clock.now()
+        item = get_item(c.db, hold["target"])
+        receipt = {"state": "uncertain", "code": None, "text": UNCERTAIN_LINE, "at": ts(now)}
+        settled = close(item, "uncertain", "uncertain", now, TZ)
+        put_item(c.db, {**settled, "answer": {**item["answer"], "hold_id": None, "due_at": None, "receipt": receipt}},
+                 now, c.tag_key)
+        c.db.execute("UPDATE answers SET state = 'uncertain', receipt = ? WHERE answer_id = ?",
+                     (json.dumps(receipt), ANSWER_ID))
+    return applier
+
+
+def write_held(ctx, op, hold_ms):
+    """John's Mark read (`read`) or Done (`done`) of the item, held `hold_ms`, as its call leaves it: the item `held`
+    by its hold, the state it had recorded on the hold."""
+    item = get_item(ctx.db, ITEM)
+    hold = ctx.holds.place(DEVICE, op, ITEM, hold_ms, ctx.clock.now(), note="read" if op == "read" else None,
+                           prior_state={ITEM: {"state": item["state"], "reason": item["reason"]}})
+    put_item(ctx.db, {**item, "state": "held", "stream": None}, ctx.clock.now(), ctx.tag_key)
+    return hold
+
+
+@pytest.mark.parametrize("op", ["read", "done"])
+def test_the_sweep_leaves_a_written_answers_hold_while_a_later_write_holds_its_item(tmp_path, monkeypatch, op):
+    from agent_inbox.api.writes import _apply_read  # the read call's own applier
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(wrote_uncertain()))
+    monkeypatch.setitem(HOLD_APPLIERS, "read", Applier(_apply_read))
+    monkeypatch.setitem(HOLD_APPLIERS, "done", Applier(recording([])))
+    answer = answer_held(ctx, hold_ms=0, now=ctx.clock.now())
+    run(ctx.holds.tick(ctx.clock.now()))
+    assert get_item(ctx.db, ITEM)["state"] == "uncertain"
+    ctx.clock.advance(25)  # John marks the uncertain card read, or is done with it, held 10 s
+    later = write_held(ctx, op, 10000)
+    ctx.clock.advance(holds_module.APPLIED_BOUND_S - 25)  # the sweep's look at the answer's hold, the write pending
+    run(ctx.holds.tick(ctx.clock.now()))
+    item = get_item(ctx.db, ITEM)
+    assert holds_of(ctx) == {answer["hold_id"]: "applied", later["hold_id"]: "held"}
+    assert (item["state"], item["answer"]["receipt"]["text"], receipt_of(ctx)["text"]) == (
+        "held", UNCERTAIN_LINE, UNCERTAIN_LINE)
+    assert records(ctx, "hold-drop") == []
+    ctx.clock.advance(10)  # the later write falls due, and takes the item that it holds
+    run(ctx.holds.tick(ctx.clock.now()))
+    assert holds_of(ctx) == {answer["hold_id"]: "applied", later["hold_id"]: "applied"}
+    if op == "read":
+        assert get_item(ctx.db, ITEM)["state"] == "marked_read"
+    assert receipt_of(ctx)["text"] == UNCERTAIN_LINE and records(ctx, "hold-drop") == []
+
+
+def test_at_a_start_a_mark_read_dropped_alone_leaves_its_item_held_alone_and_not_an_older_applied_answers(tmp_path):
+    ctx = make_ctx(tmp_path)
+    answer = answer_held(ctx)
+    ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (answer["hold_id"],))
+    run(wrote_uncertain()(ctx, {"target": ITEM}))  # its applier wrote: the answer `uncertain`
+    read = write_held(ctx, "read", 3000)
+    ctx.db.execute("UPDATE holds SET state = 'dropped' WHERE hold_id = ?", (read["hold_id"],))  # the restart's drop,
+    assert ctx.holds.settle_cut_off(T0 + 60) == 1                                   # alone: its item still `held`
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"]["text"]) == (
+        "uncertain", "uncertain", UNCERTAIN_LINE)
+    assert receipt_of(ctx)["text"] == UNCERTAIN_LINE
+    assert holds_of(ctx) == {answer["hold_id"]: "applied", read["hold_id"]: "dropped"}
+    assert records(ctx, "hold-drop") == []
+
+
+def test_holding_takes_the_newest_hold_that_holds_the_item_whatever_its_state(tmp_path):
+    ctx = make_ctx(tmp_path)
+    older = applied_hold(ctx, "answer", ITEM, answer_id=ANSWER_ID)
+    more = ctx.holds.place(DEVICE, "more", ITEM, 3000, T0)  # holds no item: never the item's hold
+    assert ctx.holds._holding(ITEM)["hold_id"] == older["hold_id"]
+    newer = ctx.holds.place(DEVICE, "read", ITEM, 3000, T0, note="read")
+    assert ctx.holds._holding(ITEM)["hold_id"] == newer["hold_id"]
+    ctx.holds.cancel(newer["hold_id"], DEVICE, T0 + 1)
+    assert ctx.holds._holding(ITEM) is None  # the newest ended: none holds the item, the older one no more
+    assert more["hold_id"] not in {row["hold_id"] for row in ctx.db.execute("SELECT hold_id FROM holds "
+                                                                            "WHERE state = 'cancelled'")}

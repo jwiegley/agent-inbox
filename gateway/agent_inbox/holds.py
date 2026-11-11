@@ -38,15 +38,17 @@ of a move that a request made keeps the request's signature.
   from the store and never applied by guess (C3.1, UX-16); each in a transaction of its own, so that one whose items
   cannot be read is dropped alone, its op's `on_drop` told of it even so. `settle_cut_off` then settles each item
   still `held`, whose hold's applier the stop cut off before it wrote anything, by dropping that hold after `applied`,
-  `restart`, the item back as a restart's drop gives it back, and one that no hold held or applied names `uncertain`
-  alone; and it drops an applied steward call that no send's row names, whose applier the stop cut off before it
-  typed; and `drop_cut_off` drops an applied hold whose applier wrote nothing, as the start finds a message's left
-  `in_hold`.
+  `restart`, the item back as a restart's drop gives it back, and one that no hold holds, its newest hold ended or
+  none naming it, `uncertain` alone; and it drops an applied steward call that no send's row names, whose applier the
+  stop cut off before it typed; and `drop_cut_off` drops an applied hold whose applier wrote nothing, as the start
+  finds a message's left `in_hold`.
 
 A cancel or a drop returns each item the hold names to its run of the stream only while the hold holds it (`_holds`):
-while the item is still `held`, so that one the engine has closed meanwhile stays closed, and held by this hold, so
-that one another write holds stays held: never by the hold of an op that holds no item (`Applier.holds_target`
-false), and never while the item holds an answer whose own hold, another, is still pending (the review of Task 34).
+while the item is still `held`, so that one the engine has closed meanwhile stays closed, and held by this hold, the
+newest that names it and holds what it names, so that one another write holds stays held: never by the hold of an op
+that holds no item (`Applier.holds_target` false), never while an answer given later holds it (the review of Task
+34), and never while a later Mark read or Done holds it, which carries no answer of its own (the residual round's
+ruling on the final fix wave's re-review).
 After a restart it comes back with the reason `not_sent_restart`. The item keeps its `marks.returned`, so that one
 that came back once after Mark read comes back no more. The answer the hold carries takes the receipt `cancelled`, or
 `dropped` with the drop's code (`resolved`, `restart`, `revoked` or `not_sent`) and text, on its row of `answers` and
@@ -468,9 +470,10 @@ class Holds:
         `held` at a start is one whose hold was applied but whose applier the stop cut off before it wrote anything:
         that hold (`_holding`) is dropped after `applied`, `restart`, `Not sent: gateway restarted`, its items back as
         the restart's drop of a pending hold gives them back, and its answer `dropped` (`drop_cut_off`; M41 of the
-        whole-branch review). An item `held` that no hold `held` or `applied` names, one that the drop of its hold at
-        this start could not give back (`drop_pending_at_start`'s drop alone), or whose hold an earlier failure left
-        and the prune took, is settled `uncertain` alone (`_unheld`), logged as `holds.unheld`, with no receipt and no
+        whole-branch review). An item `held` that no hold holds (`_holding`), one whose newest hold ended, as one that
+        the drop of its hold at this start could not give back (`drop_pending_at_start`'s drop alone), however an
+        older hold of it stands, or one that no hold names, whose hold an earlier failure left and the prune took, is
+        settled `uncertain` alone (`_unheld`), logged as `holds.unheld`, with no receipt and no
         hold's record, since no hold names an answer for it (the coordinator's ruling on Task 38, in 40c), so that it
         is no longer out of the stream for good. Then each applied steward call (`_TYPED`) that no send's row names,
         whose applier the stop cut off before it typed anything, is dropped the same way. Each hold, and each item
@@ -514,20 +517,28 @@ class Holds:
             return self._drop(hold_id, "restart", _RESTARTED, now, restart=True, moving="applied")
 
     def _holding(self, item_id: str) -> sqlite3.Row | None:
-        """The hold that holds the item `item_id`, `held`: the newest that names it, as its target or among a batch's
-        targets, still `held` or `applied`, whose op holds the items it names (`appliers.holds_target`), since an item
-        takes a second write only while the first holds none of it (the coordinator's ruling on Task 29) and a hold
-        that holds no item, a chat's message or a More among them, may be placed beside it; None when none does, a hold
-        cancelled or dropped holding nothing."""
+        """The hold that holds the item `item_id`, `held`: the newest hold that names it and holds the items it names
+        (`_newest`), while that hold is still `held` or `applied`; None when there is none, or when the newest ended,
+        cancelled or dropped, which leaves the item held by none, an older hold included (the residual round's ruling
+        on the final fix wave's re-review: an applied answer's hold never stands in for a Mark read dropped alone)."""
+        row = self._newest(item_id)
+        return row if row is not None and row["state"] in ("held", "applied") else None
+
+    def _newest(self, item_id: str) -> sqlite3.Row | None:
+        """The newest hold that names the item `item_id`, as its target or among a batch's targets, whose op holds the
+        items it names (`appliers.holds_target`), whatever its state; None for none. An item takes a second write only
+        while the first holds none of it (the coordinator's ruling on Task 29), so this is the one write that can hold
+        it; a hold that holds no item, a chat's message or a More among them, may be placed beside it, and is passed
+        over."""
         for row in self.ctx.db.execute(
-                "SELECT * FROM holds WHERE state IN ('held', 'applied') AND (target = ? OR EXISTS (SELECT 1 FROM "
-                "json_each(holds.targets) WHERE value = ?)) ORDER BY rowid DESC", (item_id, item_id)):
+                "SELECT * FROM holds WHERE target = ? OR EXISTS (SELECT 1 FROM json_each(holds.targets) "
+                "WHERE value = ?) ORDER BY rowid DESC", (item_id, item_id)):
             if holds_target(row["op"]):
                 return row
         return None
 
     def _unheld(self, item_id: str, now: float) -> int:
-        """At a start, the item `item_id`, `held` though no hold held or applied names it (`settle_cut_off`),
+        """At a start, the item `item_id`, `held` though no hold holds it (`settle_cut_off`, `_holding`),
         `uncertain` at `now`, in a transaction of its own; 1 when it moved, 0 when it was no longer `held`."""
         db = self.ctx.db
         with txn(db):
@@ -622,18 +633,17 @@ class Holds:
         on_drop(self.ctx, _as_given(row))
 
     def _holds(self, hold: sqlite3.Row | dict, item: dict) -> bool:
-        """Whether `item`, `held`, is held by `hold`, a row of `holds` or the Hold its applier got: not when the hold's
-        op holds no item (`appliers.holds_target`), and not when the item holds an answer whose own hold, another, is
-        still pending, since that answer's hold holds it. An item takes a second write only while the first holds none
-        of it (the coordinator's ruling on Task 29: a write on a `held` item is refused), so a held item that neither
-        rule gives to another is this hold's, an answer's stale `hold_id` from a hold that ended included."""
+        """Whether `item`, `held`, is held by `hold`, a row of `holds` or the Hold its applier got: only when the hold's
+        op holds the items it names (`appliers.holds_target`) and it is the newest hold that names the item and holds
+        what it names (`_newest`), whatever its state, since an item takes a second write only while the first holds
+        none of it (the coordinator's ruling on Task 29: a write on a `held` item is refused). So an item that a later
+        write holds is that write's, a Mark read's or a Done's that carries no answer of its own included, never an
+        earlier answer's whose `hold_id` it still holds, stale or None (the residual round's ruling on the final fix
+        wave's re-review); and an answer given while a hold that holds nothing waits, as a More, holds its item."""
         if not holds_target(hold["op"]):
             return False
-        owner = None if item["answer"] is None else item["answer"].get("hold_id")
-        if owner is None or owner == hold["hold_id"]:
-            return True
-        found = self._row(owner)
-        return found is None or found["state"] != "held"
+        newest = self._newest(item["id"])
+        return newest is not None and newest["hold_id"] == hold["hold_id"]
 
     def _resolved(self, winner: dict | None, target: str) -> str:
         """The text of a drop on `target`, which resolved during its hold with `winner` (`drop_for_target`): the head of
