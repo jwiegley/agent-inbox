@@ -42,8 +42,9 @@ import AgentInboxFixtures
         t.on("GET", "/v1/sync", status: 429, json: #"{"error": {"code": "rate_limited", "reason": "Too many requests: wait 5 s.", "args": {}, "retry_after_s": 5}}"#)
         t.on("GET", "/v1/sync", status: 200, json: Self.page([second], auditHead: 2, serverTime: verified))
         let e = engine(t, s, r, clock)
-        // The first sync verified the audit to record 1 of 2: no floor yet.
-        #expect(await e.syncNow() != .synced(head: 0))
+        // The first sync verified the audit to record 1 of 2, and the 429 ended it: no floor yet. The outcome is pinned
+        // exactly, so that an offline from an unrelated failure fails here (the re-review of slice A).
+        #expect(await e.syncNow() == .refused(code: "rate_limited", line: "Too many requests: wait 5 s."))
         #expect(try s.meta(.verifiedAuditAt, as: WireTime.self) == nil)
         #expect(await e.syncNow() == .synced(head: 0))
         #expect(try s.meta(.verifiedAuditAt, as: WireTime.self) == verified)
