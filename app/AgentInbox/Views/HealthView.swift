@@ -321,8 +321,8 @@ struct HealthView: View {
         }
     }
 
-    /// A device on the roster: Approve while it is pending and a device's approval is among those it still awaits (C6.5's
-    /// `awaiting`), and Revoke unless it is this device or revoked already.
+    /// A device on the roster: Approve while it is pending and awaits a device's approval alone (C6.5's `awaiting`;
+    /// `Device.awaitsADevicesApproval`, M53), and Revoke unless it is this device or revoked already.
     private func rosterRow(_ device: Device) -> some View {
         let isThisDevice = device.deviceId == app.pairing?.deviceId
         return VStack(alignment: .leading, spacing: 8) {
@@ -333,7 +333,7 @@ struct HealthView: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
             HStack(spacing: 8) {
-                if device.state == .pending, device.awaiting.contains("device") {
+                if device.awaitsADevicesApproval {
                     Button {
                         act(.roster) { await $0.approve(device) }
                     } label: {

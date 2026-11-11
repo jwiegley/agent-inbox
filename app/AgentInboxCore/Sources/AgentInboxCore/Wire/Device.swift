@@ -40,6 +40,15 @@ public struct Device: Codable, Hashable, Sendable {
     }
 }
 
+extension Device {
+    /// Whether the device waits for another device's approval and for nothing else: it is pending and `awaiting` is exactly
+    /// `["device"]`, which is when hera takes `POST /v1/devices/{id}/approve` (C6.4, C6.5); while the terminal is still
+    /// awaited hera refuses it with 409 `not_pending`. The roster offers Approve for such a device alone (M53).
+    public var awaitsADevicesApproval: Bool {
+        state == .pending && awaiting == ["device"]
+    }
+}
+
 /// The build a device runs, as it reports it (C6.5 `build`, C9.4): in the pairing request, in the roster, and as the
 /// `build` and `profile_expires` of every sync.
 public struct BuildReport: Codable, Hashable, Sendable {

@@ -966,6 +966,26 @@ import Testing
         #expect(t.sent.count == 2)
     }
 
+    /// Approve is offered only for a pending device that awaits a device's approval alone (M53): hera's `approve_device`
+    /// refuses one that still awaits the terminal with 409 `not_pending`, which would spend Face ID on a refusal (C6.4).
+    @Test func approveIsOfferedOnlyForAPendingDeviceThatAwaitsADevicesApprovalAlone() {
+        func device(_ state: DeviceState, _ awaiting: [String]) -> Device {
+            var device = self.device("111111111111", state: state)
+            device.awaiting = awaiting
+            return device
+        }
+        #expect(device(.pending, ["device"]).awaitsADevicesApproval)
+        #expect(!device(.pending, ["terminal", "device"]).awaitsADevicesApproval)
+        #expect(!device(.pending, ["device", "terminal"]).awaitsADevicesApproval)
+        #expect(!device(.pending, ["terminal"]).awaitsADevicesApproval)
+        #expect(!device(.pending, []).awaitsADevicesApproval)
+        #expect(!device(.pending, ["device", "device"]).awaitsADevicesApproval)
+        #expect(!device(.pending, ["Device"]).awaitsADevicesApproval)
+        #expect(!device(.active, ["device"]).awaitsADevicesApproval)
+        #expect(!device(.revoked, ["device"]).awaitsADevicesApproval)
+        #expect(!device(DeviceState(rawValue: "suspended"), ["device"]).awaitsADevicesApproval)
+    }
+
     /// The fake gateway takes the three acts.
     @Test func theFakeGatewayTakesTheThreeActs() async {
         let fake = FakeGateway(now: { Self.now })
