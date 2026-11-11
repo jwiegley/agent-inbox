@@ -329,13 +329,13 @@ public final class ChatModel {
     /// reached, or when its answer is lost, a personal chat's message waits in the outbox (`Queued: sends when hera
     /// answers`), and a Positron chat's stays in the composer (`Not sent · Send`).
     public func send() async {
-        await post(draft)
+        await post(draft, fromComposer: true)
     }
 
     /// Sends `text`, a chip's word, as John's own message (§7.2), by `send()`'s rules. A word kept as `Not sent · Send`, or
     /// whose hold John undoes, goes into the composer.
     public func sendQuickReply(_ text: String) async {
-        await post(text)
+        await post(text, fromComposer: false)
     }
 
     /// Sends the message `prompt` asks about again, under the same `message_id`, with `as_command` or the control's name in
@@ -384,8 +384,9 @@ public final class ChatModel {
         _ = await flow.write(chat.isChatId ? .done(chatId: chat.id) : .read, item: chat)
     }
 
-    /// Sends `text` as a new message, unless the device refuses it first.
-    private func post(_ text: String) async {
+    /// Sends `text` as a new message, unless the device refuses it first. `fromComposer` says it is the composer's text, which
+    /// leaves the composer once hera holds it or the outbox keeps it (M14).
+    private func post(_ text: String, fromComposer: Bool) async {
         guard !posting else { return }
         prompt = nil
         pending = nil
@@ -397,7 +398,7 @@ public final class ChatModel {
             setSendLine(Lines.textTooLong)
         } else {
             let id = unsent.flatMap { $0.text == text ? $0.id : nil } ?? Ids.newUUID()
-            await submit(OutgoingMessage(id: id, text: text))
+            await submit(OutgoingMessage(id: id, text: text, fromComposer: fromComposer))
         }
     }
 
@@ -440,7 +441,7 @@ public final class ChatModel {
     private func accepted(_ message: OutgoingMessage, _ hold: HoldAccepted) {
         unsent = nil
         echoes.append(echo(of: message, held: hold))
-        if draft == message.text { draft = "" }
+        if message.fromComposer { draft = Self.composer(afterSending: message.text, from: draft) }
         justSent = true
         rebuild()
         let flow = self.flow, chatId = chat.id, positron = chat.positron
@@ -488,6 +489,15 @@ public final class ChatModel {
         kept.isEmpty ? text : text + "\n" + kept
     }
 
+    /// A composer's text once `text`, sent from it, has left it while it holds `draft` (M14): what was typed while the message
+    /// was on its way stays, the sent text and the line break after it go. A draft that no longer begins with the sent text,
+    /// as one John edited meanwhile, stays as it is.
+    nonisolated static func composer(afterSending text: String, from draft: String) -> String {
+        guard draft.starts(with: text) else { return draft }
+        let rest = draft.dropFirst(text.count)
+        return String(rest.first?.isNewline == true ? rest.dropFirst() : rest)
+    }
+
     /// hera refused `message`, which binds nothing (C3.1). A confirmation it asks for becomes `prompt`, the message waiting for
     /// it under its id; any other refusal shows its `error.reason`.
     private func refused(_ message: OutgoingMessage, _ refusal: GatewayErrorBody) {
@@ -515,7 +525,7 @@ public final class ChatModel {
     private func keep(_ message: OutgoingMessage) {
         if !chat.positron && !message.isConfirmed && enqueue(message) {
             unsent = nil
-            if draft == message.text { draft = "" }
+            if message.fromComposer { draft = Self.composer(afterSending: message.text, from: draft) }
             justSent = true
             setSendLine(Lines.queued, queued: message.id)
         } else {
@@ -762,6 +772,8 @@ private struct OutgoingMessage {
     let id: String
     /// The text as John wrote or chose it, sent as it stands.
     let text: String
+    /// Whether it is the composer's text, rather than a chip's word (M14).
+    var fromComposer = false
     /// Sent as a command, once John has confirmed that.
     var asCommand = false
     /// The steward's control John confirmed, by name.

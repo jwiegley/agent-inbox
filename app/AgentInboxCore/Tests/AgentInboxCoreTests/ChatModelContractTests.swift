@@ -712,6 +712,45 @@ import AgentInboxFixtures
         #expect(t.arrived == 1 && c.model.draft.isEmpty && c.model.entries.count == 1)
     }
 
+    /// M14: text John types while a message from the composer is on its way stays in the composer; the sent text leaves it,
+    /// with the line break after it, once hera holds the message or the outbox keeps it. A draft John edited meanwhile, so
+    /// that it no longer begins with the sent text, stays whole; and a chip's word leaves the composer alone.
+    @Test func textTypedWhileAMessageIsOnItsWayStays() async throws {
+        let t = HeldBack()
+        t.script.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        t.script.on("POST", messagesPath, status: 202, json: accepted("h-2"))
+        let c = try await open(item(chatId), t)
+        c.model.draft = "Migrate it."
+        let sending = Task { await c.model.send() }
+        try await eventually { t.arrived == 1 }
+        c.model.draft = "Migrate it.\nAnd the archive."
+        t.release()
+        await sending.value
+        #expect(c.model.draft == "And the archive." && c.model.entries.count == 1)
+
+        c.model.draft = "Done?"
+        let again = Task { await c.model.send() }
+        try await eventually { t.arrived == 2 }
+        c.model.draft = "Is it done?"
+        t.release()
+        await again.value
+        #expect(c.model.draft == "Is it done?", "edited meanwhile: it stays whole")
+
+        // Kept by the outbox: the same.
+        let u = ScriptedTransport()
+        let posted = u.gate("POST", messagesPath)
+        u.fail(.lan, with: .lost)
+        u.fail(.wg, with: .lost)
+        let d = try await open(item(chatId), u)
+        d.model.draft = "Keep it greppable."
+        let keeping = Task { await d.model.send() }
+        try await posted.arrived()
+        d.model.draft = "Keep it greppable. Please"
+        posted.open()
+        await keeping.value
+        #expect(d.model.line == "Queued: sends when hera answers" && d.model.draft == " Please")
+    }
+
     // MARK: Offline and lost sends (§9.5, CC-18)
 
     @Test func offlineAPersonalMessageWaitsInTheOutbox() async throws {
