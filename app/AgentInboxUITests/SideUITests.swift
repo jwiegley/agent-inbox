@@ -32,6 +32,19 @@ final class SideUITests: XCTestCase {
         app.buttons["Review router"].tap()
         XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].waitForExistence(timeout: 5) && app.buttons["Approve"].exists)
     }
+    /// F19 and F22 (as amended): a health block with the nulls C10.1 allows, which `health-nulls` serves, shows a dash for
+    /// each, the gateway's commit, whether the scanner's last pass succeeded and how long it has been silent among them.
+    func testTheHealthBlocksNullsShowAsADash() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "health-nulls", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        app.buttons["freshness"].tap()
+        XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
+        let dash = app.staticTexts.matching(NSPredicate(format: "label == %@", "\u{2014}"))
+        XCTAssertTrue(dash.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(dash.count, 3)
+    }
     func testConductorsAndSettings() {
         app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
         app.staticTexts["director"].tap()

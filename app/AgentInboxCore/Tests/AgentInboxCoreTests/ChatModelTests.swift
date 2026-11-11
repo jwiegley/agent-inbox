@@ -18,7 +18,8 @@ import AgentInboxFixtures
 
     @Test func entriesUnreadAndBottom() async throws {
         let m = try await model("chat:48d63b54-1793914207", FakeGateway(now: { [clock] in clock.now }))
-        #expect(m.entries.count == 3 && m.firstUnreadID != nil && m.bottom == .doneForNow && m.quickReplies == ["Yes", "No"])
+        // The fixture's six messages: three only `GET /v1/chats/{id}/messages` serves, and the three the log carries (M46).
+        #expect(m.entries.count == 6 && m.firstUnreadID != nil && m.bottom == .doneForNow && m.quickReplies == ["Yes", "No"])
         m.draft = "Yes, migrate it."; #expect(m.bottom == .send && m.quickReplies.isEmpty)
         await m.send(); #expect(m.bottom == .next && m.draft.isEmpty)
         try m.markSeen(); await m.load(); #expect(m.firstUnreadID == nil)

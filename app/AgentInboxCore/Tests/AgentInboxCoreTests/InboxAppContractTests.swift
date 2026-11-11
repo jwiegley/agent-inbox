@@ -60,6 +60,10 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         return app
     }
 
+    /// The discussion chat's messages the fixture's log carries, which every sync from its start stores, in their place order
+    /// (M46).
+    let fixtureMessages = ["m-995", "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a", "m-999"]
+
     func fake(_ now: @escaping @Sendable () -> Date = { t0 }) -> FakeGateway {
         FakeGateway(now: now)
     }
@@ -595,7 +599,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         f.emit(archiveMigrated)
         await a.networkChanged()
         // The chat gets its message only from the change, after the flow: the change has then been applied.
-        try await until { chat.entries.map(\.id) == ["m-2000"] }
+        try await until { chat.entries.map(\.id) == fixtureMessages + ["m-2000"] }
         #expect(a.flow?.sending == [poll] && !a.stream.displayedIDs.contains(poll), "a sync 30 s on keeps it")
         clock.advance(30)
         await a.networkChanged()
@@ -914,7 +918,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         f.advance(to: t0 + 4)
         await a.networkChanged()
         // The chat gets its message only from the change, after the stream: the change has then been applied.
-        try await until { chat.entries.map(\.id) == ["m-2000"] }
+        try await until { chat.entries.map(\.id) == fixtureMessages + ["m-2000"] }
         await Task.yield()
         #expect(a.flow?.sending == [] && a.stream.departed == [elsewhere])
     }
@@ -1402,7 +1406,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         await named.load()
         let other = try #require(a.chatModel(for: item(9)))
         await other.load()
-        #expect(named.entries.isEmpty && other.entries.isEmpty)
+        #expect(named.entries.map(\.id) == fixtureMessages && other.entries.isEmpty)
         let note = #"""
             {"chat_id": "\#(item(9).id)", "message_id": "m-3000", "seq": 900, "rev": 1, "from": "agent", "via": null, "device_id": null, "at": "2026-11-07T22:19:00.000Z", "text": "Read it.", "format": "plain", "ask": null, "binding": null, "divider": null, "after_other_input": false, "delivery": null, "withheld": false}
             """#
@@ -1412,7 +1416,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
             audit: nil))
         f.emit(archiveMigrated)
         await a.networkChanged()
-        try await until { named.entries.map(\.id) == ["m-2000"] }
+        try await until { named.entries.map(\.id) == fixtureMessages + ["m-2000"] }
         #expect(other.entries.isEmpty, "a change that names neither its item nor its messages leaves it as it was")
     }
 
@@ -1441,7 +1445,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
             audit: nil))
         await a.networkChanged()
         try await until { chat.line == nil }
-        #expect(chat.entries.isEmpty, "a change that names neither its item nor its messages gives it none")
+        #expect(chat.entries.map(\.id) == fixtureMessages, "a change that names neither its item nor its messages gives it none")
     }
 
     /// A second swipe refused while the first is still out leaves the first's Undo counted: swipes are known by their answers,
@@ -1511,16 +1515,39 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try a.store.messages(chatId: item(8).id).contains { $0.messageId == "m-1000" })
     }
 
+    /// F22 (as amended): a resync and the refill after it, end to end against the fake with nothing scripted. A cursor above
+    /// hera's head is hera's own 410 `resync` (M23); the resync takes the open items and the head and empties the stored
+    /// messages, and the discussion chat, opened, pages its messages back from `GET /v1/chats/{id}/messages`: the three the
+    /// log carries and the three only that call serves, in their place order (M24, M46).
+    @Test func aResyncTheFakeAsksForIsFollowedByTheChatsRefill() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        #expect(try a.store.messages(chatId: item(8).id).map(\.messageId).sorted() == fixtureMessages.sorted())
+        try a.store.apply(SyncBatch(
+            items: [], messages: [], holds: [], roster: nil, next: 2000, counts: nil, health: nil, audit: nil))
+        await a.networkChanged()
+        try await until { try a.store.cursor() == 1012 }
+        #expect(requests(f, to: "/v1/items").contains { $0.query == "state=open" }, "the resync read the open items")
+        #expect(try a.store.messages(chatId: item(8).id).isEmpty, "the resync emptied the stored messages")
+        let chat = try #require(a.chatModel(for: item(8)))
+        await chat.load()
+        let all = ["m-995", "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a", "m-999", "m-996", "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "m-1000"]
+        try await until { chat.entries.map(\.id) == all }
+        #expect(requests(f, to: "/v1/chats/\(item(8).id)/messages").count == 1)
+        #expect(try a.store.messages(chatId: item(8).id).count == 6)
+    }
+
     @Test func everyOpenChatGetsItsMessagesAfterEachChange() async throws {
         let f = fake()
         let a = try await launched(platform(f))
         await a.networkChanged()
         let chat = try #require(a.chatModel(for: item(8)))
         await chat.load()
-        #expect(chat.entries.isEmpty)
+        #expect(chat.entries.map(\.id) == fixtureMessages)
         f.emit(archiveMigrated)
         await a.networkChanged()
-        try await until { chat.entries.map(\.id) == ["m-2000"] }
+        try await until { chat.entries.map(\.id) == fixtureMessages + ["m-2000"] }
     }
 }
 

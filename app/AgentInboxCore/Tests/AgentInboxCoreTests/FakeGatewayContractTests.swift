@@ -18,6 +18,7 @@ import AgentInboxFixtures
     let clioNotice = "page:00112233445566778899aabbccddeeff"
     let discussion = "chat:48d63b54-1793914207"
     let steward = "stq:ingest-steward:ingest-2"
+    let johnsFixtureMessage = "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a"
 
     func setup() -> (FakeGateway, GatewayClient, TestClock) {
         let clock = TestClock(); let fake = FakeGateway(now: { clock.now })
@@ -167,10 +168,30 @@ import AgentInboxFixtures
             date: "2026-11-07", discordPages: 142, appItems: 142, missing: 0, appOnly: 0, missedMenus: 1))
         #expect(health.routerCopy?.commitsSince == 1 && health.routerCopy?.drift == false && health.notifier?.state == "off")
     }
+    /// The log is the fixture's: its three chat messages first (M46: an agent's markdown, John's plain message with the same
+    /// metacharacters, and the agent's reply), each at its own `at`, then its twelve items.
+    /// F22 (as amended): `health-nulls` is `stream-basic` with every null C10.1 allows in its health block (the scanner before
+    /// a pass, the router copy before its first approval, a gateway's and a build's commit git could not read), for the UI
+    /// test that shows them; the block reads whole.
+    @Test func theHealthNullsFixtureServesTheLegalNulls() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "health-nulls", now: { clock.now })
+        let c = GatewayClient(transport: fake, identity: TestIdentity(), journal: nil, now: { clock.now })
+        let health = try #require(try await sync(c).health)
+        #expect(health.gateway?.commit == nil && health.gateway?.env == "dev")
+        #expect(health.scanner?.lastPassAt == nil && health.scanner?.lastPassOk == nil && health.scanner?.silentS == nil)
+        #expect(health.routerCopy?.commit == nil && health.routerCopy?.approvedAt == nil && health.builds?.first?.commit == nil)
+        #expect(try await sync(c).events.count == 15)
+    }
     @Test func everySnapshotCarriesItsEventsSeqAndNoContext() async throws {
-        let (_, c, _) = setup(); let events = try await events(c, after: 0)
-        #expect(events.map(\.seq) == Array(1001...1012))
-        for event in events {
+        let (_, c, _) = setup(); let all = try await events(c, after: 0)
+        #expect(all.map(\.seq) == [995, 997, 999] + Array(1001...1012))
+        let messages = all.prefix(3).compactMap(\.message)
+        #expect(messages.map(\.messageId) == ["m-995", johnsFixtureMessage, "m-999"] && messages.map(\.seq) == [995, 997, 999])
+        #expect(messages.map(\.from) == [.agent, .john, .agent] && messages.map(\.format) == [.markdown, .plain, .plain])
+        #expect(zip(all.prefix(3), messages).allSatisfy { $0.at == $1.at } && messages.allSatisfy { $0.chatId == discussion })
+        #expect(messages[0].text?.contains("**day segments**") == true && messages[0].text?.contains("](https://") == true)
+        #expect(messages[1].text == "Take **day segments**, as in [archive layouts](https://example.com/archive-layouts).")
+        for event in all.dropFirst(3) {
             let item = try #require(event.item)
             #expect(item.seq == event.seq && item.context == nil && event.at == item.since, "\(item.id)")
         }
@@ -657,8 +678,12 @@ import AgentInboxFixtures
         let (fake, c, clock) = setup()
         let page = try await c.call(.messages(chatId: discussion))
         let fixture = page.messages.compactMap(\.value)
-        #expect(!page.more && fixture.map(\.messageId) == ["m-1000", "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "m-996"])
-        #expect(fixture.map(\.from) == [.agent, .john, .agent] && fixture.map(\.seq) == [1000, 998, 996])
+        // The three of `chat-messages.json` that only this call serves, then the three the log carries too (M46).
+        #expect(!page.more && fixture.map(\.messageId) == [
+            "m-1000", "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "m-996", "m-999", johnsFixtureMessage, "m-995",
+        ])
+        #expect(fixture.map(\.from) == [.agent, .john, .agent, .agent, .john, .agent] &&
+                fixture.map(\.seq) == [1000, 998, 996, 999, 997, 995])
         #expect(fixture[1].delivery?.state == .sent && fixture[1].delivery?.line == "Sent 14:20:05")
         #expect(fixture[1].text == "Append speed most, size least. Keep it greppable.")
         #expect(fixture[0].at == WireTime(string: "2026-11-07T22:29:50.000Z") &&
@@ -674,15 +699,18 @@ import AgentInboxFixtures
         // M24 and F22 point 5: hera orders a chat's messages by their `at`, ties by seq, so John's message of 22:20:05, its
         // seq the newest, comes after the agent's of 22:29:50 (this ordered them by seq); `before` pages by the place of the
         // message it names.
-        #expect(sent.map(\.seq) == [1000, 1017, 998, 996] && sent[1].text == "Yes." && sent[1].delivery?.state == .saved)
+        #expect(sent.map(\.seq) == [1000, 1017, 998, 996, 999, 997, 995] && sent[1].text == "Yes." &&
+                sent[1].delivery?.state == .saved)
         let older = try await c.call(.messages(chatId: discussion, before: 998, limit: 1))
-        #expect(older.messages.compactMap(\.value).map(\.seq) == [996] && !older.more)
+        #expect(older.messages.compactMap(\.value).map(\.seq) == [996] && older.more)
+        let oldest = try await c.call(.messages(chatId: discussion, before: 997))
+        #expect(oldest.messages.compactMap(\.value).map(\.seq) == [995] && !oldest.more)
         let newer = try await c.call(.messages(chatId: discussion, before: 1000, limit: 1))
         #expect(newer.messages.compactMap(\.value).map(\.seq) == [1017] && newer.more)
         let carried = try await c.call(.messages(chatId: discussion, before: 1014, limit: 5))
-        #expect(carried.messages.compactMap(\.value).map(\.seq) == [998, 996] && !carried.more,
+        #expect(carried.messages.compactMap(\.value).map(\.seq) == [998, 996, 999, 997, 995] && !carried.more,
                 "an older seq of John's message, which its first event carried, still names its place")
-        #expect(try await c.call(.messages(chatId: discussion, before: 999)).messages.isEmpty)
+        #expect(try await c.call(.messages(chatId: discussion, before: 1001)).messages.isEmpty, "a seq that names no message")
         let zero = try await raw(fake, "GET", "/v1/chats/\(discussion)/messages", query: "limit=0")
         let tooMany = try await raw(fake, "GET", "/v1/chats/\(discussion)/messages", query: "limit=201")
         #expect(zero.status == 400 && tooMany.status == 400)

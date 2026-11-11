@@ -250,7 +250,8 @@ private struct Gateway {
     var reviews: [String: JSONValue]
 
     /// Reads the fixture's manifest: its events, each the item of a file with the event's `seq` as its own (C1.1), and the
-    /// context moved out of the snapshot (C2.1) and kept for the call that returns it.
+    /// context moved out of the snapshot (C2.1) and kept for the call that returns it; and its `messages`, each a message of
+    /// `chat-messages.json` named by its id, logged as a `message` event at the message's `at` (C2.2; M46).
     init(fixture: String, now: @escaping @Sendable () -> Date) {
         self.now = now
         reviews = ["router": parse(Fixtures.data("router")), "builds": parse(Fixtures.data("builds"))]
@@ -268,6 +269,14 @@ private struct Gateway {
             contexts[id] = item["context"]?.stringValue
             log.append(LoggedEvent(seq: seq, at: at, type: "item", data: item.setting("seq", num(seq)).setting("context", .null)))
         }
+        let messages = parse(Fixtures.data("chat-messages"))["messages"]?.arrayValue ?? []
+        for entry in manifest["messages"]?.arrayValue ?? [] {
+            guard let seq = entry["seq"]?.intValue, let message = messages.first(where: { $0["message_id"] == entry["message"] }),
+                  let at = message["at"]?.stringValue.flatMap(WireTime.init(string:))
+            else { preconditionFailure("FakeGateway: \(fixture).json names a message chat-messages.json does not hold") }
+            log.append(LoggedEvent(seq: seq, at: at, type: "message", data: message.setting("seq", num(seq))))
+        }
+        log.sort { $0.seq < $1.seq }
         self.log = log
         self.contexts = contexts
         self.counts = counts

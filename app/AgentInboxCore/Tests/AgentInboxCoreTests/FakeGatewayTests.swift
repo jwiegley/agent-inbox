@@ -22,7 +22,8 @@ final class TestClock: @unchecked Sendable {
 
     @Test func servesTheFixture() async throws {
         let (_, c, _) = setup(); let r = try await sync(c)
-        #expect(r.events.count == 12 && r.head == 1012 && r.counts.badge == 6 && r.counts.unreachable == ["clio": 2])
+        // Twelve items and the chat's three messages (M46).
+        #expect(r.events.count == 15 && r.head == 1012 && r.counts.badge == 6 && r.counts.unreachable == ["clio": 2])
         for e in r.events.compactMap(\.value) { if case .item(let i) = e.payload, !i.withheld { #expect(DisplayDigest.compute(for: i) == i.displayDigest, "\(i.id)") } }
         let page = try await c.call(.items(ids: ["qna:7d0e4b1c9a2f"]))
         let fetched = try #require(page.items.first?.value)

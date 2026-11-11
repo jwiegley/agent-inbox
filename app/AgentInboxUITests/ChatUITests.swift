@@ -54,6 +54,28 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Undo'")).count, 2)
     }
+    /// M46: the chat's messages, which `stream-basic` carries, show as their formats say. The agent's older message is
+    /// Markdown: its asterisks are read as emphasis and its link shows its words, and at 14 lines it folds to its first three,
+    /// which Show more opens whole. John's message is plain: its asterisks and brackets show as he sent them. Undo still shows
+    /// under a message of his in its hold.
+    func testTheChatsMessagesShowAsTheirFormatsSay() {
+        app.row("chat:48d63b54-1793914207").tap()
+        let rendered = NSPredicate(format: "label CONTAINS %@",
+                                   "Two layouts would work for the archive: day segments or one file per source.")
+        XCTAssertTrue(app.staticTexts.containing(rendered).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "**day segments** or")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Take **day segments**, as in [archive layouts](https://example.com/archive-layouts)."].exists)
+        XCTAssertTrue(app.staticTexts["Day segments it is."].exists)
+        let rest = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "rotation needs its own job")).firstMatch
+        XCTAssertFalse(rest.exists, "folded to its first three lines")
+        app.buttons["Show more"].tap()
+        XCTAssertTrue(rest.waitForExistence(timeout: 5))
+        let composer = app.textFields["composer"]
+        composer.tap(); composer.typeText("Yes, migrate it.")
+        app.buttons["send"].tap()
+        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Undo'")).count, 2)
+    }
     /// §15 (ruling on Task 34's Send, Task 35b): the Send control's hit area is at least 44 by 44 points.
     func testTheSendControlIsAtLeast44PointsSquare() {
         app.row("chat:48d63b54-1793914207").tap()

@@ -13,6 +13,11 @@
     {"seq": 1011, "item": "clio-notice"},
     {"seq": 1012, "item": "answered"}
   ],
+  "messages": [
+    {"seq": 995, "message": "m-995"},
+    {"seq": 997, "message": "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a"},
+    {"seq": 999, "message": "m-999"}
+  ],
   "counts": {"unread": 11, "blocking": 7, "rest": 4, "badge": 6, "check": 0, "unreachable": {"clio": 2}},
   "health": {
     "at": "2026-11-07T22:20:05.000Z",
