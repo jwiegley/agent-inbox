@@ -427,9 +427,17 @@ import AgentInboxFixtures
 
     /// The rows' items are the stream's true order, which `orderedIDs` names: the newest update's under the filter, a held
     /// arrival among them, each group's items in its place (ruling on Task 32's rows, Task 35b).
+    /// The rows' items in the stream's true order, pinned id by id, since `orderedIDs` is `rows`' own ids and comparing the
+    /// two held whatever the order (ruling on Task 35b's tautology): the blocking run then the rest, each unreachable group's
+    /// items last; a held arrival in its place though it is not displayed; and the filter's rows alone.
     @Test func theRowsItemsAreTheStreamsTrueOrder() throws {
         let m = model()
-        #expect(m.rows.map(\.id) == m.orderedIDs && m.rows.contains { $0.id == "qna:c1c2c3c4c5c6" })
+        let order = [
+            "qna:2b3b5c56de32", "qna:7d0e4b1c9a2f", "qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b", "stq:ingest-steward:ingest-2",
+            "stq:nix-steward:nix-4", "qna:c1c2c3c4c5c6", "page:0123456789abcdef0123456789abcdef", "chat:48d63b54-1793914207",
+            "page:fedcba9876543210fedcba9876543210", "page:00112233445566778899aabbccddeeff",
+        ]
+        #expect(m.rows.map(\.id) == order && m.orderedIDs == order)
         m.setHolding(true)
         let late = try arrival("qna:2b3b5c56de32", as: "qna:0c0c0c0c0c0c")
         update(m, Fixtures.streamBasicItems() + [late])
