@@ -26,7 +26,7 @@ bin/agent-inbox [--env {prod,dev}] [--state-dir PATH] COMMAND ...
 
 ## State and `gateway.toml`
 
-Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-inbox` in production and `~/.local/share/agent-inbox-dev` in development. Its configuration is the file `gateway.toml` in that directory. A key with a value of the wrong type is refused, as is anything but two unicast IPv4 addresses for `lan` and `wg`, and so is a key that is not listed, by its name: a misspelt `positron_hosts` stops the gateway and the command, rather than leaving the list empty. The command says what it refused on one line and exits 2.
+Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-inbox` in production and `~/.local/share/agent-inbox-dev` in development. Its configuration is the file `gateway.toml` in that directory. A key with a value of the wrong type is refused, as is anything but two unicast IPv4 addresses for `lan` and `wg`, and so is a key that is not listed, by its name: a misspelt `positron_hosts` stops the gateway and the command, rather than leaving the list empty. The command says what it refused on one line and exits 2, and so it does for a `gateway.toml` that is missing, cannot be read or is not TOML; `serve` first writes `server.failed`, with the error's class, to `gateway.log`, where the log can be opened. `disable` and `enable` read no `gateway.toml` at all: the kill switch is the state directory's, which `--env` and `--state-dir` name alone, so that a file mistyped never stands in the way of the stop.
 
 | Key | Default | Meaning |
 |---|---|---|

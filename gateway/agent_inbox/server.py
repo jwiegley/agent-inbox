@@ -61,7 +61,7 @@ from agent_inbox.api.app import build_app, start_listeners
 from agent_inbox.audit import verify_chain
 from agent_inbox.builds import read_results
 from agent_inbox.clock import Clock
-from agent_inbox.config import Config, ensure_state_dir, load_tag_key
+from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion, router, steward
@@ -117,6 +117,25 @@ def serve_lock(cfg: Config) -> Iterator[None]:
         yield
     finally:
         os.close(fd)
+
+
+def serving(paths: StatePaths) -> bool:
+    """Whether a gateway serves the state directory of `paths`: whether another process holds its `serve.lock`
+    (`serve_lock`), which a shared lock taken without waiting on it tells, released at once. No lock file is no
+    gateway; one is never made here. A lock file that cannot be opened otherwise is that OSError. While the shared lock
+    is held, a `serve` starting that instant finds the directory taken and exits, and launchd starts it again a
+    ThrottleInterval later."""
+    try:
+        fd = os.open(paths.state_dir / SERVE_LOCK, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
 
 
 def tls_identity(cfg: Config, now: float) -> TlsPaths:

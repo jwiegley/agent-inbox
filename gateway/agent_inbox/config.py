@@ -30,23 +30,24 @@ KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor",
 
 
 @dataclass(frozen=True)
-class Config:
+class StatePaths:
+    """A gateway's state directory and the paths in it, which its environment and `--state-dir` name alone, with
+    nothing read of its gateway.toml: what the kill switch's commands take, so that a gateway.toml mistyped never
+    stands in the way of the stop (the coordinator's ruling on the whole-branch review's triage)."""
     env: str  # "prod" or "dev"
     state_dir: Path
-    name: str
-    lan: str
-    wg: str
-    port: int
-    conductor_dir: Path
-    conductor_python: Path
-    app_repo: Path
-    tz: str
-    positron_hosts: tuple[str, ...]
-    factor: str  # "localauth", "yubikey" or "none"
-    factor_helper_sha256: str | None  # bin/hera-factor's SHA-256 as `agent-inbox factor install` recorded it
-    agent_deck: str  # gateway.toml's in production; in development always the fixture fleet's stand-in
-    tmux_tmpdir: Path | None  # in development `<state>/tmux`, the fixture fleet's tmux server's; None in production
-    remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
+
+    @classmethod
+    def of(cls, env: str = "prod", state_dir: Path | None = None) -> "StatePaths":
+        """The state directory `state_dir` of `env`, or with none given the environment's own; an `env` that is
+        neither prod nor dev is a ValueError."""
+        if env not in PORTS:
+            raise ValueError(f"env must be prod or dev, not {env!r}")
+        return cls(env, Path(state_dir) if state_dir is not None else Path.home() / ".local/share" / STATE_DIRS[env])
+
+    @property
+    def config_path(self) -> Path:
+        return self.state_dir / "gateway.toml"
 
     @property
     def store_path(self) -> Path:
@@ -81,6 +82,24 @@ class Config:
         return self.state_dir / "bin"
 
 
+@dataclass(frozen=True)
+class Config(StatePaths):
+    name: str
+    lan: str
+    wg: str
+    port: int
+    conductor_dir: Path
+    conductor_python: Path
+    app_repo: Path
+    tz: str
+    positron_hosts: tuple[str, ...]
+    factor: str  # "localauth", "yubikey" or "none"
+    factor_helper_sha256: str | None  # bin/hera-factor's SHA-256 as `agent-inbox factor install` recorded it
+    agent_deck: str  # gateway.toml's in production; in development always the fixture fleet's stand-in
+    tmux_tmpdir: Path | None  # in development `<state>/tmux`, the fixture fleet's tmux server's; None in production
+    remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
+
+
 def _setting(raw: dict, key: str, kind: type, default):
     value = raw.get(key, default)
     # True is an int in Python, and a TOML `true` must not pass for a port
@@ -105,11 +124,11 @@ def _unicast_ipv4(raw: dict, key: str) -> str:
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
     A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
-    type, or refused are each a ValueError."""
-    if env not in PORTS:
-        raise ValueError(f"env must be prod or dev, not {env!r}")
-    state_dir = Path(state_dir) if state_dir is not None else Path.home() / ".local/share" / STATE_DIRS[env]
-    with open(state_dir / "gateway.toml", "rb") as f:
+    type, or refused are each a ValueError, as is a file that is not TOML (`tomllib.TOMLDecodeError`); a file that
+    cannot be read is that OSError."""
+    paths = StatePaths.of(env, state_dir)
+    state_dir = paths.state_dir
+    with open(paths.config_path, "rb") as f:
         raw = tomllib.load(f)
     unknown = sorted(set(raw) - KEYS)
     if unknown:
@@ -182,7 +201,7 @@ def record_factor_helper_sha256(cfg: Config, digest: str) -> None:
     result must read back as the file did with that one key set, or nothing is written and it is a ValueError."""
     if not _SHA256_HEX.fullmatch(digest):
         raise ValueError(f"{HELPER_SHA256_KEY} is a SHA-256 in lowercase hex")
-    path = cfg.state_dir / "gateway.toml"
+    path = cfg.config_path
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines(keepends=True)
     top = next((i for i, line in enumerate(lines) if _TABLE_HEADER.match(line)), len(lines))  # the first table's

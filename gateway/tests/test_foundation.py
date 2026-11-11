@@ -1,4 +1,5 @@
-import asyncio, dataclasses, hashlib, json, logging, os, re, runpy, stat, subprocess, sys, time, types
+import asyncio, dataclasses, fcntl, hashlib, io, json, logging, os, re, runpy, stat, subprocess, sys, time, types
+from contextlib import closing
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import pytest
@@ -7,6 +8,7 @@ from agent_inbox.config import load_config, ensure_state_dir, load_tag_key
 from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, is_timestamp, local_hhmm, local_hhmmss, utc_hhmm
 from agent_inbox.logrule import setup_logging, log_event, safe_value
 from agent_inbox.cli import main
+from agent_inbox.store import open_store
 from tests.helpers import run
 
 GATEWAY = Path(__file__).resolve().parents[1]
@@ -396,3 +398,84 @@ def test_report_refuses_days_out_of_its_range_by_naming_the_range(tmp_path, caps
     assert exc.value.code == 2
     assert capsys.readouterr().err.splitlines()[-1].endswith(f"argument --days: must be 1 to 3650, not {days}")
     assert not (tmp_path / "inbox.sqlite3").exists()  # refused before anything is read
+
+
+# The coordinator's rulings on the whole-branch review's triage (Task 1's and Task 11's deferred lines): a gateway.toml
+# that is missing, unreadable, not TOML or refused is one line on stderr and exit 2, never a traceback, and for `serve`
+# a `server.failed` line in the log first, where the log can be opened and no other gateway serves the directory; and
+# `disable` and `enable` read no gateway.toml at all, the kill switch's path being the state directory's.
+BROKEN = {"missing": None, "not TOML": 'lan = "192.168.1.20\n', "not unicast": 'lan = "192.168.1.300"\nwg = "10.6.0.1"\n',
+          "a directory": "dir"}
+
+
+def broken_toml(tmp_path, case):
+    """`tmp_path`'s gateway.toml as `case` breaks it, and the line that the command says of it."""
+    path = tmp_path / "gateway.toml"
+    text = BROKEN[case]
+    if text == "dir":
+        path.mkdir()
+        return f"agent-inbox: cannot read {path}: Is a directory"
+    if text is None:
+        return f"agent-inbox: cannot read {path}: No such file or directory"
+    path.write_text(text)
+    if case == "not TOML":
+        return f"agent-inbox: {path} is not TOML: "  # then tomllib's own words, which name the line and the column
+    return "agent-inbox: gateway.toml: lan must be an IPv4 address, not '192.168.1.300'"
+
+
+@pytest.mark.parametrize("case", BROKEN)
+def test_a_gateway_toml_that_cannot_be_read_or_is_refused_is_one_line_and_exit_2(tmp_path, capsys, case):
+    said = broken_toml(tmp_path, case)
+    assert main(["--state-dir", str(tmp_path), "audit", "verify"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.endswith("\n") and out.err.count("\n") == 1 and out.err.startswith(said)
+    assert "Traceback" not in out.err and not (tmp_path / "inbox.sqlite3").exists()  # the command never ran
+
+
+@pytest.mark.parametrize("case", BROKEN)
+def test_serve_logs_a_gateway_toml_it_cannot_take_as_server_failed_before_its_line(tmp_path, monkeypatch, case):
+    said = broken_toml(tmp_path, case)
+    lines, logged_first = io.StringIO(), []
+    def failed():
+        log = tmp_path / "gateway.log"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    class Stderr(io.StringIO):
+        def write(self, text):
+            logged_first.append(failed())
+            return lines.write(text)
+    monkeypatch.setattr(sys, "stderr", Stderr())
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "serve"]) == 2
+    assert lines.getvalue().startswith(said) and lines.getvalue().count("\n") == 1
+    error = {"missing": "filenotfounderror", "not TOML": "tomldecodeerror", "not unicast": "valueerror",
+             "a directory": "isadirectoryerror"}[case]
+    assert [(line["event"], line["error"], set(line)) for line in failed()] == [
+        ("server.failed", error, {"at", "event", "error"})]
+    assert logged_first and all(len(seen) == 1 for seen in logged_first)  # logged before the line on stderr
+
+
+def test_serve_with_no_state_directory_or_another_serve_on_it_says_its_line_alone(tmp_path, capsys):
+    missing = tmp_path / "nowhere"
+    assert main(["--env", "dev", "--state-dir", str(missing), "serve"]) == 2
+    assert capsys.readouterr().err == f"agent-inbox: cannot read {missing / 'gateway.toml'}: No such file or directory\n"
+    assert not missing.exists()
+    lock = os.open(tmp_path / "serve.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the gateway that serves this directory: its log is its own
+        assert main(["--env", "dev", "--state-dir", str(tmp_path), "serve"]) == 2
+    finally:
+        os.close(lock)
+    assert capsys.readouterr().err.startswith("agent-inbox: cannot read ") and not (tmp_path / "gateway.log").exists()
+
+
+@pytest.mark.parametrize("case", BROKEN)
+def test_disable_and_enable_take_the_switch_from_the_state_directory_whatever_gateway_toml_says(tmp_path, capsys,
+                                                                                               case):
+    broken_toml(tmp_path, case)
+    switch = tmp_path / "WRITES-DISABLED"
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "disable"]) == 0 and switch.is_file()
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "enable"]) == 0 and not switch.exists()
+    assert capsys.readouterr() == ("kill switch on: every write is refused until agent-inbox enable\nkill switch off\n",
+                                   "")
+    with closing(open_store(tmp_path / "inbox.sqlite3")) as db:
+        assert [json.loads(row["body"])["on"] for row in db.execute("SELECT body FROM audit ORDER BY seq")] == [
+            True, False]

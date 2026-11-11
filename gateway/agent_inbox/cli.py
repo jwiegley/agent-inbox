@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import time
+import tomllib
 from collections.abc import Callable
 from contextlib import closing, suppress
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from pathlib import Path
 from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
-from agent_inbox.config import Config, load_config, record_factor_helper_sha256
+from agent_inbox.config import Config, StatePaths, load_config, record_factor_helper_sha256
 from agent_inbox.devfleet import fleet
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, resolve_commit
@@ -28,13 +29,13 @@ from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import PATHSPECS, approve, router_status
-from agent_inbox.server import AlreadyServing, serve
+from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
 from agent_inbox.vocab import GatewayError, error_body
 
-Handler = Callable[[argparse.Namespace, Config], int]
+Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
 # What John types to say yes, when the codes match or to approve a commit; anything else, nothing included, is no
 CONFIRMATIONS = ("y", "yes")
@@ -45,16 +46,20 @@ class Command:
     help: str
     arguments: tuple[tuple[tuple[str, ...], dict], ...]
     fn: Handler
+    reads_config: bool = True  # False: `fn` takes the state directory's paths alone, and gateway.toml is never read
 
 
 COMMANDS: dict[str, Command] = {}
 
 
-def command(name: str, help: str, *arguments: tuple[tuple[str, ...], dict]) -> Callable[[Handler], Handler]:
+def command(name: str, help: str, *arguments: tuple[tuple[str, ...], dict],
+            reads_config: bool = True) -> Callable[[Handler], Handler]:
     """Register `fn(args, cfg) -> int` as `agent-inbox NAME`. A two-word name such as "audit verify" nests
-    under its first word. Each argument is the names and the keywords of one `add_argument` call."""
+    under its first word. Each argument is the names and the keywords of one `add_argument` call. With `reads_config`
+    false, `cfg` is the state directory's `StatePaths`, from `--env` and `--state-dir` alone, and gateway.toml is not
+    read, so that a file that cannot be read stands in the command's way no more than an absent one."""
     def register(fn: Handler) -> Handler:
-        COMMANDS[name] = Command(help, arguments, fn)
+        COMMANDS[name] = Command(help, arguments, fn, reads_config)
         return fn
     return register
 
@@ -63,7 +68,7 @@ def _add_command(subparsers, name: str, entry: Command) -> None:
     parser = subparsers.add_parser(name, help=entry.help)
     for names, options in entry.arguments:
         parser.add_argument(*names, **options)
-    parser.set_defaults(fn=entry.fn)
+    parser.set_defaults(fn=entry.fn, reads_config=entry.reads_config)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -89,15 +94,39 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the command that `argv` names on the gateway.toml of its environment. A gateway.toml that `load_config`
-    refuses, a key not listed among them, is one line on stderr and exit 2, as a usage error is."""
+    """Run the command that `argv` names on the gateway.toml of its environment, or, for a command that reads none,
+    `disable` and `enable`, on its state directory's paths alone. A gateway.toml that cannot be read, as one not there,
+    or that `load_config` refuses, as one that is not TOML, one with a key not listed or one whose address is not
+    unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`)."""
     args = build_parser().parse_args(argv)
+    paths = StatePaths.of(args.env, args.state_dir)
+    if not args.reads_config:
+        return args.fn(args, paths)
     try:
         cfg = load_config(args.env, args.state_dir)
-    except ValueError as err:
-        print(f"agent-inbox: {err}", file=sys.stderr)
-        return 2
+    except (OSError, ValueError) as err:
+        return _config_refused(args, paths, err)
     return args.fn(args, cfg)
+
+
+def _config_refused(args: argparse.Namespace, paths: StatePaths, err: OSError | ValueError) -> int:
+    """The refusal of a gateway.toml that `err` stopped: for `serve`, first `server.failed` with the error's class in
+    the state directory's log, where the log can be opened and no other gateway serves that directory, whose log it is
+    (`server.serving`), as a fault of a start is logged (`serve_command`); then one line on stderr, naming the file and
+    what was wrong with it; and exit 2."""
+    if isinstance(err, OSError):
+        line = f"cannot read {paths.config_path}: {_why(err)}"
+    elif isinstance(err, tomllib.TOMLDecodeError):
+        line = f"{paths.config_path} is not TOML: {err}"
+    else:
+        line = str(err)  # load_config's own refusals name gateway.toml
+    if args.fn is serve_command:
+        with suppress(OSError):  # no log to write to, or no lock to look at: the line on stderr alone says it
+            if not serving(paths):
+                setup_logging(paths.log_path)
+                log_event("server.failed", error=type(err).__name__.lower())
+    print(f"agent-inbox: {line}", file=sys.stderr)
+    return 2
 
 
 @command("audit verify", "check the audit chain from its base to its head, and the records prune kept below its base")
@@ -255,13 +284,15 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-@command("disable", "set the kill switch: every write is refused, answers and messages alike, until enable")
-def disable(args: argparse.Namespace, cfg: Config) -> int:
+@command("disable", "set the kill switch: every write is refused, answers and messages alike, until enable",
+         reads_config=False)
+def disable(args: argparse.Namespace, cfg: StatePaths) -> int:
     """Set the kill switch (§13.10), which only the terminal sets or clears, then record the change (§12.9). The
     file comes first and the store only after it, so that a store that cannot be opened or written never stands in
     the way of the stop: the switch is on all the same, and a line on stderr says that its record is not written.
-    Return 0 once the switch is on and recorded, or when it was on already, and 1 otherwise; each failure's line names
-    the file."""
+    gateway.toml is never read, since the switch's path is the state directory's, so that a file mistyped or missing
+    never stands in its way either (the coordinator's ruling on the whole-branch review's triage). Return 0 once the
+    switch is on and recorded, or when it was on already, and 1 otherwise; each failure's line names the file."""
     path, now = cfg.kill_switch_path, time.time()
     try:
         made = make_kill_switch(cfg)
@@ -282,14 +313,14 @@ def disable(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-@command("enable", "clear the kill switch that disable set")
-def enable(args: argparse.Namespace, cfg: Config) -> int:
+@command("enable", "clear the kill switch that disable set", reads_config=False)
+def enable(args: argparse.Namespace, cfg: StatePaths) -> int:
     """Clear the kill switch: record the change (§12.9), then remove the file. The record is committed before the
     file goes, so that no clearing goes unrecorded: a record that cannot be written leaves the switch on. A removal
     that fails after its record leaves the switch on as well, recorded as cleared, and its line says so. A
-    directory at the path, which nothing here removes, is refused before anything is recorded. Return 0 once the
-    switch is off, or when it was off already, and 1 while it stays on; each failure's line names the file. The
-    breaker and the paused paths stay as they are."""
+    directory at the path, which nothing here removes, is refused before anything is recorded. Like `disable`, it
+    reads no gateway.toml. Return 0 once the switch is off, or when it was off already, and 1 while it stays on; each
+    failure's line names the file. The breaker and the paused paths stay as they are."""
     path, now = cfg.kill_switch_path, time.time()
     try:
         entry = path.lstat()
@@ -318,7 +349,7 @@ def enable(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-def _record_kill_switch(cfg: Config, on: bool, now: float) -> None:
+def _record_kill_switch(cfg: StatePaths, on: bool, now: float) -> None:
     """Append `kill-switch` with `on` to the audit (§12.9), committed by the time this returns."""
     db = open_store(cfg.store_path)
     try:
