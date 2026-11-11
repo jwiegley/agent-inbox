@@ -97,7 +97,12 @@ def test_answer_through_the_copy_types_into_the_fixture_pane(tmp_path):
                 r = await signed(c, "POST", f"/v1/items/qna:{row_id}/answer", body=json.dumps(body).encode(),
                                  keyid=device + ".sig", scalar=1, created=int(ctx.clock.now()))
                 assert r.status == 202
-                await settled(ctx, device, ANSWER_ID, timeout_s=30)
+                receipt = await settled(ctx, device, ANSWER_ID, timeout_s=30)
+                # The coordinator's ruling on M32 and M60 of the whole-branch review: `settled` returns the first
+                # receipt past the hold and `sending`, and no engine tick runs here to move `awaiting_confirmation` on
+                # (withdrawal's rule 1), so R1 itself must confirm the fixture menu, within its own call.
+                assert receipt["state"] == "recorded", (
+                    f"R1 must answer `recorded` for the fixture menu within its own call, not {receipt['state']}")
         run(go())
         assert "RECORDED 2" in fleet.capture(cfg, "dev-menu")
         row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)
@@ -194,6 +199,11 @@ def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_type
     agent_deck = installed_agent_deck()
     cfg = production_config(tmp_path / "state", agent_deck)
     tmux = isolate(monkeypatch, tmp_path)
+    # M65 of the whole-branch review: the version first, since every exit and outcome below is that version's
+    version = subprocess.run([agent_deck, "version", "--json"], capture_output=True, encoding="utf-8", timeout=60,
+                             check=True)
+    assert json.loads(version.stdout)["version"] == CONFIRMED_AGENT_DECK, (
+        "another agent-deck is installed: read its `session send` exits again before REFUSED_EXIT is trusted")
     listed = subprocess.run([agent_deck, "list", "--json"], capture_output=True, encoding="utf-8", timeout=60,
                             check=True)
     assert json.loads(listed.stdout) == []  # the profile is the test's own, with no session in it: nothing is sent
@@ -206,10 +216,6 @@ def test_agent_deck_refuses_the_conductor_routes_send_with_exit_2_before_it_type
     unknown = run(run_json(flagged, stdin="pause", timeout=SEND_TIMEOUT_S))
     assert (unknown.code, unknown.data, _outcome(unknown, "test")) == (REFUSED_EXIT, None, ("uncertain", None))
     assert list(tmux.iterdir()) == []  # no tmux server came up under the test's TMUX_TMPDIR
-    version = subprocess.run([agent_deck, "version", "--json"], capture_output=True, encoding="utf-8", timeout=60,
-                             check=True)
-    assert json.loads(version.stdout)["version"] == CONFIRMED_AGENT_DECK, (
-        "another agent-deck is installed: read its `session send` exits again before REFUSED_EXIT is trusted")
 
 
 def test_each_stewards_conductor_session_is_found_by_the_stewards_name(tmp_path):
