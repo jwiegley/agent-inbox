@@ -2,7 +2,7 @@
 import dataclasses, shutil
 from pathlib import Path
 from agent_inbox.executors.steward import answer_text, send_steward_answer, settle
-from agent_inbox.readers.stewards import StewardReader, parse_decisions, parse_status
+from agent_inbox.readers.stewards import StewardReader, parse_status
 from agent_inbox.model import blank_item
 from tests.helpers import run, make_ctx, fake_runner
 
