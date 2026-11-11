@@ -8,8 +8,8 @@ import SwiftUI
 /// number after the dot. Only this view reads Markdown; a `plain` or `pane` context, and every other string from the gateway,
 /// shows as sent (C0.4).
 ///
-/// The context is an agent's last response, so its links are the agent's: only an `https` link is a link, and a tap on one
-/// goes to the system; any other URL a tap could reach, the app's own `agentinbox:` links among them, is discarded, so that
+/// The context is an agent's last response, so its links are the agent's: only an `https` link is a link, drawn in the accent
+/// and underlined, since no colour carries a meaning alone (§15), and a tap on one goes to the system; any other URL a tap could reach, the app's own `agentinbox:` links among them, is discarded, so that
 /// no text from the gateway can start a pairing or act in another app (`MarkdownBlocks.opens`; review 1 of Task 33).
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
@@ -76,7 +76,7 @@ struct MarkdownView: View {
     /// cannot be read as Markdown.
     private static func inline(_ text: String) -> Text {
         guard let attributed = MarkdownBlocks.inline(text) else { return Text(verbatim: text) }
-        return Text(attributed)
+        return Text(attributed.underliningLinks())
     }
 
     /// A heading's text style by its level, 1 to 6, each a Dynamic Type style (§15).
@@ -107,7 +107,7 @@ struct FormattedText: View {
         switch format {
         case .some(.markdown):
             if let lines {
-                Text(MarkdownBlocks.folded(text))
+                Text(MarkdownBlocks.folded(text).underliningLinks())
                     .font(.body)
                     .lineLimit(lines)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,5 +128,17 @@ struct FormattedText: View {
     /// The type a text of `format` shows in as sent: SF Mono for `pane`, body type for any other.
     static func font(for format: ContextFormat?) -> Font {
         format == .pane ? Theme.mono : .body
+    }
+}
+
+extension AttributedString {
+    /// The text with each of its links underlined, so that a link is not marked by its colour alone (§15): the accent keeps
+    /// only about 3.2:1 against the body's text.
+    fileprivate func underliningLinks() -> AttributedString {
+        var underlined = self
+        for run in runs where run.link != nil {
+            underlined[run.range].underlineStyle = .single
+        }
+        return underlined
     }
 }
