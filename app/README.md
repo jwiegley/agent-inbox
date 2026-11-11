@@ -87,6 +87,10 @@ Under Increase Contrast the system's blue becomes (133, 202, 255): 6.1:1 to 11.9
 
 With any of them, a bordered button in a list, and under Reduce Transparency every bordered button on a panel, either takes a lighter blue for its words or becomes a borderless button on its cell or the panel's solid ground, 5.3:1 with the system's blue. Light mode waits on none of this.
 
+### Chats after a resync
+
+A `410 resync` (C2.5) replaces the cache and empties every chat's stored messages, and the syncs after it bring only the messages that change from then on. So a personal chat whose messages a resync emptied is refilled from `GET /v1/chats/{id}/messages` (C3.2) when it opens, or at once when the resync comes while it is open: newest first, a page of 200 at a time, with `before` the oldest `seq` read so far while `more`, merged with what the syncs brought meanwhile. A refill that fails shows the chat's offline or refusal line and runs again once hera is heard. A Positron chat's text never reaches the store (C1.6), so no resync empties it: it holds the latest page of up to 200 messages, in memory only, and in slice 1 is never paged further back.
+
 ### What fixture mode cannot run
 
 Fixture mode's stream changes only by the device's own writes, its clock stands still, so no hold falls due, and its gateway refuses nothing it is not scripted to. These checks therefore wait for Task 40: Step 1 against the development gateway, whose fixture sessions move, and Step 3 on the iPhone. Each was recorded on 2026-11-10 as not run here.

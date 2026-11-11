@@ -1158,6 +1158,49 @@ import AgentInboxFixtures
         #expect(gets(t).count == fetched)
     }
 
+    // MARK: The refill after a resync (C3.2, F12)
+
+    func page(_ messages: [ChatMessage], more: Bool) -> String {
+        json(MessagesPage(messages: messages.sorted { $0.seq > $1.seq }.map { Lossy(value: $0) }, more: more))
+    }
+
+    /// F12: a resync empties the stored messages, and a message the sync brings after it does not bring back those before. A
+    /// chat opened after the resync pages `GET /v1/chats/{id}/messages` with `before` while `more`, stores what comes, and
+    /// lists the conversation whole; opened again at the same resync, it fetches nothing.
+    @Test func aChatOpenedAfterAResyncIsRefilledPageByPage() async throws {
+        let t = ScriptedTransport(), store = try InboxStore.inMemory()
+        let m1 = message("m-1", seq: 1, at: time(1)), m2 = message("m-2", seq: 2, at: time(2)), m3 = message("m-3", seq: 3, at: time(3))
+        try keep([m1, m2], in: store)
+        try store.replaceAll(open: [], history: [], head: 10)
+        try keep([m3], in: store)
+        t.on("GET", messagesPath, status: 200, json: page([m3, m2], more: true))
+        t.on("GET", messagesPath, status: 200, json: page([m1], more: false))
+        let c = try await open(item(chatId), t, store: store)
+        #expect(c.model.entries.map(\.id) == ["m-1", "m-2", "m-3"])
+        #expect(try store.messages(chatId: chatId).map(\.messageId) == ["m-1", "m-2", "m-3"])
+        let queries = t.sent.map(\.request).filter { $0.method == "GET" }.map(\.query)
+        #expect(queries.count == 2 && !queries[0].contains("before=") && queries[1].contains("before=2"))
+        _ = try await open(item(chatId), t, store: store)
+        #expect(gets(t).count == 2)
+    }
+
+    /// F12: a chat no resync emptied fetches nothing on opening; a refill that fails leaves the chat marked, shows the line,
+    /// and runs again once hera is heard.
+    @Test func aChatIsRefilledOnlyAfterAResyncAndARefillThatFailedRunsAgain() async throws {
+        let t = ScriptedTransport(), store = try InboxStore.inMemory()
+        _ = try await open(item(chatId), t, messages: [message("m-1", seq: 1)], store: store)
+        #expect(gets(t).isEmpty)
+        try store.replaceAll(open: [], history: [], head: 10)
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        let c = try await open(item(chatId), t, store: store)
+        #expect(c.model.entries.isEmpty && c.model.line != nil)
+        t.on("GET", messagesPath, status: 200, json: page([message("m-1", seq: 1)], more: false))
+        c.model.heardHera()
+        try await eventually { c.model.entries.map(\.id) == ["m-1"] }
+        #expect(c.model.entries.map(\.id) == ["m-1"] && c.model.line == nil)
+    }
+
     @Test func leavingIsDoneForNowForAChatAndMarkReadForAPage() async throws {
         let fake = FakeGateway(now: { [clock] in clock.now })
         let chat = try await open(item(chatId), fake)

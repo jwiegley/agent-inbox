@@ -1280,6 +1280,21 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(a.local.opened.contains(poll), "opening it again changes nothing")
     }
 
+    /// F12: after a `410 resync`, an open chat pages its messages back from `GET /v1/chats/{id}/messages`, so that the
+    /// conversation the resync emptied from the store comes back.
+    @Test func anOpenChatIsRefilledAfterAResync() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        let chat = try #require(a.chatModel(for: item(8)))
+        await chat.load()
+        f.script("GET", "/v1/sync", status: 410, json: #"{"error": {"code": "resync", "reason": "Too far behind: reloading.", "args": {"oldest": 900, "head": 1012}, "retry_after_s": null}}"#)
+        await a.networkChanged()
+        try await until { chat.entries.contains { $0.id == "m-1000" } }
+        #expect(requests(f, to: "/v1/chats/\(item(8).id)/messages").count >= 1)
+        #expect(try a.store.messages(chatId: item(8).id).contains { $0.messageId == "m-1000" })
+    }
+
     @Test func everyOpenChatGetsItsMessagesAfterEachChange() async throws {
         let f = fake()
         let a = try await launched(platform(f))

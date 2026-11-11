@@ -127,6 +127,12 @@ public final class ChatModel {
     private var fetchAgain = false
     /// Whether a Positron chat's last fetch of its text failed, so that hera heard again fetches it again (`heardHera()`).
     private var fetchFailed = false
+    /// The refill of a personal chat's messages after a resync on its way (F12), and whether the last one failed, so that
+    /// hera heard again runs it again (`heardHera()`).
+    private var refilling: Task<Void, Never>?
+    private var refillFailed = false
+    /// The most messages a page of the refill asks for (C3.2).
+    nonisolated private static let refillPageLimit = 200
 
     /// A chat for `chat`, the item as its row or `InboxApp.whole(_:)` gave it. `now` stamps what John sends, and `timeZone`
     /// is the zone of the dividers' times.
@@ -187,7 +193,8 @@ public final class ChatModel {
     // MARK: Reading
 
     /// Reads the chat as it stands, and where John's reading resumes. A personal chat's messages, its newer snapshot and its
-    /// draft come from the store. A Positron chat's text is fetched into memory, the chat itself too when the copy held is
+    /// draft come from the store, its messages refilled from hera first when a resync emptied them (`refillIfNeeded()`, F12).
+    /// A Positron chat's text is fetched into memory, the chat itself too when the copy held is
     /// withheld or older than the store's: the chat view calls this again when the app comes back to the foreground, after
     /// `forgetPositronText`. A fetch hera refuses shows its `error.reason`, and one that gets no answer the offline line, until
     /// a send or a fetch that succeeds.
@@ -199,6 +206,7 @@ public final class ChatModel {
             takeStoredSnapshot()
             if let messages = try? store.messages(chatId: chat.id) { stored = messages }
             if draft.isEmpty, let kept = try? store.draft(chatId: chat.id) { draft = kept }
+            await refillIfNeeded().value
         }
         firstUnreadID = firstUnread()
         rebuild()
@@ -224,6 +232,7 @@ public final class ChatModel {
         }
         takeStoredSnapshot()
         rebuild()
+        if (try? store.refillEpoch(chatId: chat.id)) != nil { refillIfNeeded() }
     }
 
     /// hera was heard: a change came from a sync or the stream, whether or not it named this chat, so the connection's line,
@@ -235,6 +244,50 @@ public final class ChatModel {
     public func heardHera() {
         clearConnectionLine()
         if fetchFailed, holdsText { fetchText() }
+        if refillFailed { refillIfNeeded() }
+    }
+
+    // MARK: The refill after a resync (C3.2, F12)
+
+    /// Refills a personal chat's messages when a resync emptied the store's since the chat was last refilled
+    /// (`InboxStore.refillEpoch(chatId:)`), one refill at a time: it pages `GET /v1/chats/{id}/messages`, newest first, with
+    /// `before` the oldest `seq` read so far while `more`, keeps the pages through `InboxStore.refill`, which merges them with
+    /// what a sync brought meanwhile, and lists the chat again. A refill hera refuses or that gets no answer shows the line a
+    /// failed fetch shows, leaves the chat to be refilled, and runs again once hera is heard. A Positron chat is never
+    /// refilled: its text is held in memory only, the latest page of it (`fetchOnce()`). Returns the refill on its way.
+    @discardableResult
+    public func refillIfNeeded() -> Task<Void, Never> {
+        if let refilling { return refilling }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await refillOnce()
+            refilling = nil
+        }
+        refilling = task
+        return task
+    }
+
+    private func refillOnce() async {
+        guard !chat.positron, let epoch = try? store.refillEpoch(chatId: chat.id) else { return }
+        var pages: [ChatMessage] = []
+        var before: Int?
+        do {
+            while true {
+                let page = try await client.call(.messages(chatId: chat.id, before: before, limit: Self.refillPageLimit))
+                let messages = page.messages.compactMap(\.value)
+                pages += messages
+                // A page that brings nothing older than the last would be asked for again for ever.
+                guard page.more, let oldest = messages.map(\.seq).min(), oldest < before ?? Int.max else { break }
+                before = oldest
+            }
+            try store.refill(pages, chatId: chat.id, epoch: epoch)
+            refillFailed = false
+            if let messages = try? store.messages(chatId: chat.id) { stored = messages }
+            rebuild()
+        } catch {
+            refillFailed = true
+            setConnectionLine(line(for: error))
+        }
     }
 
     /// The connection's line goes: hera was heard.
@@ -611,6 +664,10 @@ public final class ChatModel {
 
     /// One fetch of a Positron chat's text into memory: the chat itself when the copy held is withheld or older than the
     /// store's, then its newest 200 messages. What comes back once the text may no longer be held is dropped.
+    ///
+    /// Only the latest page is held, in memory, and never paged further back (ruling on F12): a Positron chat's text never
+    /// reaches the store (C1.6), so no resync empties it, and the older messages of a long Positron chat stay on hera in
+    /// slice 1.
     private func fetchOnce() async {
         if chat.withheld || storedRev > chat.rev, let whole = try? await client.call(.item(id: chat.id)).item, holdsText,
            whole.id == chat.id, !whole.withheld, whole.rev >= chat.rev {

@@ -38,6 +38,12 @@ public enum MetaKey: String, Sendable {
     /// `KeyRing.discard()` fails at the revocation, after the wipe, and discards them at the next launch or foreground, while no
     /// pairing is stored (ruling on Task 30's discard, Task 30b).
     case keysToDiscard
+    /// An `Int`, 0 when none is kept: how many `410 resync`s replaced the cache, each emptying every chat's stored messages
+    /// (`InboxStore.replaceAll`). A chat whose messages were refilled at an earlier epoch, or never, is refilled when it
+    /// opens (C3.2, F12).
+    case resyncEpoch
+    /// A `[String: Int]`: for each chat refilled since the last resync, the resync epoch it was refilled at (F12).
+    case chatRefills
 }
 
 /// What one page of a sync, or one frame of the live stream, brings: `InboxStore.apply(_:)` writes it in one transaction.
@@ -161,8 +167,8 @@ public final class InboxStore: AnswerJournal, Sendable {
     }
 
     /// Replaces the cache after a `410 resync` (C2.5): clears the items, the chat messages and the holds, writes `open` and
-    /// `history`, and sets the cursor to `head`. The device's own marks, its journal, its alarms and the other meta values
-    /// stay.
+    /// `history`, and sets the cursor to `head`. Every chat now needs its messages refilled (F12): the resync epoch moves on
+    /// and no chat counts as refilled at it. The device's own marks, its journal, its alarms and the other meta values stay.
     public func replaceAll(open: [Item], history: [Item], head: Int) throws {
         try writer.write { db in
             try db.execute(sql: "DELETE FROM item; DELETE FROM message; DELETE FROM hold")
@@ -170,6 +176,42 @@ public final class InboxStore: AnswerJournal, Sendable {
                 try Self.write(item, in: db)
             }
             try Self.setMeta(.cursor, head, in: db)
+            let epoch = try Self.meta(.resyncEpoch, as: Int.self, in: db) ?? 0
+            try Self.setMeta(.resyncEpoch, epoch + 1, in: db)
+            try Self.setMeta(.chatRefills, [String: Int]?.none, in: db)
+        }
+    }
+
+    // MARK: The refill of a chat after a resync (C3.2, F12)
+
+    /// The resync epoch the chat `chatId` is to be refilled to, or `nil` when it needs no refill: no resync has emptied the
+    /// store's messages, or the chat was refilled since the last.
+    public func refillEpoch(chatId: String) throws -> Int? {
+        try writer.read { db in
+            let epoch = try Self.meta(.resyncEpoch, as: Int.self, in: db) ?? 0
+            let refills = try Self.meta(.chatRefills, as: [String: Int].self, in: db) ?? [:]
+            return epoch > 0 && refills[chatId] != epoch ? epoch : nil
+        }
+    }
+
+    /// Keeps `messages`, the chat `chatId`'s from `GET /v1/chats/{id}/messages`, merged with those stored by message id: a
+    /// message stored with a higher `seq`, as a sync or the stream may have brought meanwhile, stays. Then, when `epoch` is
+    /// still the store's resync epoch, the chat counts as refilled at it; a resync since leaves it to be refilled again.
+    public func refill(_ messages: [ChatMessage], chatId: String, epoch: Int) throws {
+        try writer.write { db in
+            for message in messages where message.chatId == chatId {
+                try db.execute(
+                    sql: """
+                        INSERT INTO message (chatId, messageId, seq, at, json) VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(chatId, messageId) DO UPDATE SET seq = excluded.seq, at = excluded.at, json = excluded.json
+                            WHERE excluded.seq >= message.seq
+                        """,
+                    arguments: [message.chatId, message.messageId, message.seq, message.at.millis, StoredJSON.text(message)])
+            }
+            guard try Self.meta(.resyncEpoch, as: Int.self, in: db) == epoch else { return }
+            var refills = try Self.meta(.chatRefills, as: [String: Int].self, in: db) ?? [:]
+            refills[chatId] = epoch
+            try Self.setMeta(.chatRefills, refills, in: db)
         }
     }
 
