@@ -26,10 +26,12 @@ public enum RefreshPolicy {
     ///
     /// `expires` is `nil` when the build has no profile, as in the Simulator, and then there is nothing to refresh.
     /// `lastRequestedAt` is when the device last asked, `nil` if it never has. A time in the future, which a clock set back
-    /// leaves, counts as a request in the last 6 hours until the clock catches up with it.
+    /// leaves, counts as a request in the last 6 hours while it is no more than 6 hours ahead of `now`; one further ahead, which
+    /// only a clock that was wrong when it stamped can leave, counts as no request, so that it never holds the refresh back
+    /// until the clock catches up (M4).
     public static func shouldRequest(expires: Date?, now: Date, isHome: Bool, lastRequestedAt: Date?) -> Bool {
         guard isHome, let expires, expires.timeIntervalSince(now) <= window else { return false }
-        guard let lastRequestedAt else { return true }
+        guard let lastRequestedAt, lastRequestedAt.timeIntervalSince(now) <= spacing else { return true }
         return now.timeIntervalSince(lastRequestedAt) >= spacing
     }
 }

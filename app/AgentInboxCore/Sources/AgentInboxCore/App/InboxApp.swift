@@ -1022,7 +1022,8 @@ public final class InboxApp {
 
     /// Asks hera to build the app again when `RefreshPolicy` says so (§14.3, C3.5), and keeps the time whenever hera answered,
     /// a refusal (`not_home`, `refresh_running`, `refresh_too_soon`, CC-23) included, so that the device asks again no sooner
-    /// than 6 hours on; with no answer it asks again at the next foreground.
+    /// than 6 hours on; with no answer it asks again at the next foreground, and with a 401, a signature hera did not take, as
+    /// `signature_stale` from a device whose clock is wrong, hera judged no request, and the device keeps no time (M4).
     private func requestRefreshIfDue(_ client: GatewayClient) async {
         guard let expires = build.profileExpiresAt else { return }
         let at = now()
@@ -1031,6 +1032,8 @@ public final class InboxApp {
         else { return }
         do {
             _ = try await client.call(.refresh(RefreshBody(profileExpiresAt: expires)))
+        } catch GatewayError.refused(status: 401, _) {
+            return
         } catch GatewayError.refused {
             // hera answered, and refused.
         } catch {

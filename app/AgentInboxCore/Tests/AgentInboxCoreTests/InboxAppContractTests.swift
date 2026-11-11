@@ -887,6 +887,20 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(requests(unanswered, to: "/v1/refresh").count == 1)
     }
 
+    /// A refresh refused 401, as `signature_stale` is when the device's clock is wrong, is no answer hera judged: no time is
+    /// kept, so the next foreground asks again (M4).
+    @Test func aRefreshRefused401KeepsNoTimeAndGoesAgain() async throws {
+        let f = fake()
+        f.script("POST", "/v1/refresh", status: 401, json: staleBody)
+        let a = try await launched(platform(f, expires: t0 + 86_400))
+        await a.foreground()
+        #expect(requests(f, to: "/v1/refresh").count == 1)
+        #expect(try a.store.meta(.lastRefreshRequestAt, as: WireTime.self) == nil)
+        await a.foreground()
+        #expect(requests(f, to: "/v1/refresh").count == 2)
+        #expect(try a.store.meta(.lastRefreshRequestAt, as: WireTime.self) == WireTime(date: t0))
+    }
+
     // MARK: Links, presence, ticks and the live loop (§5.5, §6.5, C2.4, CC-16)
 
     @Test func linksWaitForAPairing() async throws {

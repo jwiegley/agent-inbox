@@ -461,8 +461,11 @@ import AgentInboxFixtures
         #expect(!asks(left: 86_400, last: 0) && !asks(left: 86_400, last: 3_600) && !asks(left: 86_400, last: 21_599.999))
         #expect(asks(left: 86_400, last: 21_600) && asks(left: 86_400, last: 21_600.001))
         #expect(asks(left: 86_400, last: 7 * 3_600) && asks(left: 86_400, last: 30 * 86_400))
-        // A request stamped after the device's own clock, which a clock set back leaves, still counts as a recent one.
-        #expect(!asks(left: 86_400, last: -60) && !asks(left: 86_400, last: -86_400))
+        // A request stamped after the device's own clock, which a clock set back leaves, still counts as a recent one while it
+        // is no more than the 6 hours ahead; one stamped further ahead counts as no request at all, so that a clock that was
+        // wrong when it stamped does not hold the refresh back until it catches up (M4).
+        #expect(!asks(left: 86_400, last: -60) && !asks(left: 86_400, last: -21_600))
+        #expect(asks(left: 86_400, last: -21_600.001) && asks(left: 86_400, last: -86_400) && asks(left: 86_400, last: -400 * 86_400))
         #expect(asks(left: 86_400, last: nil))
     }
 
