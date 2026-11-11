@@ -121,7 +121,25 @@ What John does once, at hera itself, in this order (the design's §16.0 and §18
 
 3. **Hera's factor**: the helper built and installed, then its first check at the keyboard, which must exit 0 after an approval and 1 after Cancel (above, "Touch ID or the Apple Watch").
 
-4. **The first router commit**, approved at the terminal: `gateway/bin/agent-inbox approve-router`. Before it asks, it shows `No router copy is approved yet.`, the commit's id with its committer time and its subject, and the six `director/` files at that commit, each with its SHA-256, or `missing`; John reads the commit itself with git before he answers. Until then every write path stays paused (§16.0).
+4. **The first router commit, once R1 and R2 have landed**, in this order (§16.0, and the director plan's landing order):
+
+   1. the director reviews R1 and R2 and rebases them onto the conductor's main;
+   2. John gives his word for them;
+   3. the director fast-forwards the conductor's main to them, and reloads the bridge and the heartbeat together;
+   4. John approves that commit at the terminal, by its id, or with no argument once the conductor's HEAD is that commit:
+
+      ```sh
+      gateway/bin/agent-inbox approve-router <commit>
+      ```
+
+   Never the R1 and R2 branch's tip before its rebase: its base lies behind the live main. Before approving, check that the commit carries both, each command printing a count:
+
+   ```sh
+   git -C ~/.local/share/agent-deck/conductor grep -c '"principal"' <commit> -- director/discord_qna.py
+   git -C ~/.local/share/agent-deck/conductor grep -c 'def submit_main' <commit> -- director/direct_threads.py
+   ```
+
+   `approve-router` checks the same two markers. Of a commit that lacks either it warns, naming what goes unsent, and after the first yes it asks again, `Approve <commit> without R1 and R2? [y/N]`: through such a copy, John's answers to cards (R1) and his messages to discussions (R2) read Not sent until a commit that carries them is approved, while steward answers and conductor chats go on. Before it asks, it shows `No router copy is approved yet.`, the commit's id with its committer time and its subject, and the six `director/` files at that commit, each with its SHA-256, or `missing`; John reads the commit itself with git before he answers. Until the first approval every write path stays paused (§16.0).
 
 5. **The check under launchd, then the agent loaded for good**, at hera's screen. From the repository's root:
 

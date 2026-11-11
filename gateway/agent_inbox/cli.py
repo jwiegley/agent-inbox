@@ -28,7 +28,7 @@ from agent_inbox.limits import make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import PATHSPECS, _hashes, approve, router_status
+from agent_inbox.routercopy import PATHSPECS, _blob, _hashes, approve, router_status
 from agent_inbox.sanitize import sanitize
 from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
@@ -387,7 +387,26 @@ def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     phone only the HEAD that its review shows, while no file's diff is one the sanitizer altered, of which the review
     here warns."""
     return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve, PATHSPECS,
-                           files_at=_copy_files)
+                           files_at=_copy_files, lacking=_lacking_r1r2)
+
+
+# What a router copy needs of R1 and R2 for the app's answers and messages to be sent through it (F14 of the
+# whole-branch review, with the coordinator's ruling): each one's marker in its director file at the commit, and what
+# John sends that goes unsent through a copy that lacks it.
+R1R2 = (("R1", "discord_qna.py", '"principal"', "answers to cards"),
+        ("R2", "direct_threads.py", "def submit_main", "messages to discussions"))
+
+
+def _lacking_r1r2(repo: Path, commit: str) -> list[tuple[str, str, str, str]]:
+    """Each of R1 and R2, as R1R2 gives it, whose marker `commit`'s director file lacks: a file the commit lacks, or
+    whose content git cannot give, lacks it too."""
+    found = []
+    for change in R1R2:
+        _, name, marker, _ = change
+        data = _blob(repo, commit, name)
+        if data is None or marker.encode() not in data:
+            found.append(change)
+    return found
 
 
 @command("approve-build", "approve a commit of the app's repository for hera's refresh to install",
@@ -417,13 +436,15 @@ def _approve_build_at_terminal(db: sqlite3.Connection, cfg: Config, commit: str,
 
 def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, status: Callable[..., dict],
                     approve_fn: Callable[..., dict], pathspecs: tuple[str, ...], *,
-                    files_at: Callable[[Path, str], dict[str, str | None]] | None = None) -> int:
+                    files_at: Callable[[Path, str], dict[str, str | None]] | None = None,
+                    lacking: Callable[[Path, str], list[tuple[str, str, str, str]]] | None = None) -> int:
     """approve-router's and approve-build's dialogue, as the terminal: the commit that `rev` names in `repo`; the
     review that `status` gives up to it of `pathspecs` (`_show_review`), and before the first approval the commit
     itself and, with `files_at`, its files, or why git could not list it, as when the approved commit is gone from the
-    repository, after which John may approve all the same; `Approve <commit>? [y/N]`; and on a yes the approval,
-    `approve_fn`, with `listed_only` false, since the terminal may approve any commit. `approved <commit>` and 0, or
-    why not on stderr and 1."""
+    repository, after which John may approve all the same; with `lacking`, a warning of what the commit lacks
+    (`_warn_lacking`); `Approve <commit>? [y/N]`, and after a yes, when the commit lacks anything, `Approve <commit>
+    without <what>? [y/N]`; and on a yes the approval, `approve_fn`, with `listed_only` false, since the terminal may
+    approve any commit. `approved <commit>` and 0, or why not on stderr and 1."""
     with closing(open_store(cfg.store_path, cfg.env)) as db:
         try:
             commit = resolve_commit(repo, rev)
@@ -437,13 +458,18 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
             _show_review(status(db, cfg, upto=commit), commit, noun, scope, repo, pathspecs, files_at)
         except GitFailed as err:
             print(f"cannot list the changes since the approved {noun}: {err}", file=sys.stderr)
-        try:
-            answer = input(f"Approve {commit}? [y/N] ")
-        except EOFError:
-            answer = ""
-        if answer.strip().lower() not in CONFIRMATIONS:
-            print(f"not approved: {commit}", file=sys.stderr)
-            return 1
+        missing = [] if lacking is None else _warn_lacking(lacking, repo, commit)
+        questions = [f"Approve {commit}? [y/N] "]
+        if missing:
+            questions.append(f"Approve {commit} without {' and '.join(change[0] for change in missing)}? [y/N] ")
+        for question in questions:
+            try:
+                answer = input(question)
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in CONFIRMATIONS:
+                print(f"not approved: {commit}", file=sys.stderr)
+                return 1
         try:
             approved = approve_fn(db, cfg, commit, "terminal", time.time(), listed_only=False)
         except GatewayError as err:  # approved already, or not a commit that may be approved
@@ -454,6 +480,24 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
             return 1
     print(f"approved {approved['commit']}")
     return 0
+
+
+def _warn_lacking(lacking: Callable[[Path, str], list[tuple[str, str, str, str]]], repo: Path,
+                  commit: str) -> list[tuple[str, str, str, str]]:
+    """What `commit` lacks of R1 and R2 (`lacking`), each by its marker in its file, with a warning line, before the
+    question, of what goes unsent through a copy of it: John's answers to cards without R1, his messages to discussions
+    without R2. A commit whose files git cannot give is taken to lack both, and the line says why."""
+    try:
+        missing = lacking(repo, commit)
+    except GitFailed as err:
+        print(f"cannot tell whether {commit} carries R1 and R2: {err}", file=sys.stderr)
+        missing = list(R1R2)
+    if missing:
+        marks = " and ".join(f"{name} ('{marker}' in director/{file})" for name, file, marker, _ in missing)
+        unsent = " and ".join(what for _, _, _, what in missing)
+        print(f"Warning: {commit} lacks {marks}: through this copy, {unsent} are not sent, until a commit that "
+              f"carries {' and '.join(change[0] for change in missing)} is approved")
+    return missing
 
 
 def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, pathspecs: tuple[str, ...],

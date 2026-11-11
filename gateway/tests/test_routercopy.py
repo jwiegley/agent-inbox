@@ -873,9 +873,10 @@ def test_approve_router_at_the_terminal(tmp_path, store, monkeypatch, capsys):
     out = capsys.readouterr()
     assert prompts[-1] == f"Approve {b}? [y/N] " and out.err == f"not approved: {b}\n"
     approved_at, at = current_record(db)["approved_at"], router_status(db, cfg)["commits"][0]["at"]
+    # amended for F14 of the whole-branch review: the stub's commits carry neither R1 nor R2, which the review warns of
     assert out.out.splitlines() == [f"Approved: {a}, {approved_at} by terminal", f"Commits since, up to {b}: 1",
                                     f"  {b[:12]} {at} fix(discord): route prose", "Files changed: 1",
-                                    "  director/direct_threads.py"]
+                                    "  director/direct_threads.py", lacking_warning(b, "R1", "R2")]
     answer(None)
     assert approve_router() == 1 and capsys.readouterr().err == f"not approved: {b}\n"
     assert current(db, cfg).commit == a
@@ -896,7 +897,8 @@ def test_approve_router_at_the_terminal(tmp_path, store, monkeypatch, capsys):
     assert approve_router(c[:9]) == 1  # what changes up to C, not up to HEAD
     at = router_status(db, cfg, upto=c)["commits"][0]["at"]
     assert capsys.readouterr().out.splitlines()[1:] == [
-        f"Commits since, up to {c}: 1", f"  {c[:12]} {at} C", "Files changed: 1", "  director/notify_discord.py"]
+        f"Commits since, up to {c}: 1", f"  {c[:12]} {at} C", "Files changed: 1", "  director/notify_discord.py",
+        lacking_warning(c, "R1", "R2")]  # amended for F14 of the whole-branch review, as above
 
 
 
@@ -994,15 +996,62 @@ def test_a_diff_too_long_to_read_whole_is_altered_and_one_that_is_no_utf8_too(tm
     assert latin.altered is True and "\ufffd" in latin.text
 
 
+# F14 of the whole-branch review, with the coordinator's ruling: approve-router warns, and asks again, when the commit's
+# director files lack R1's marker (`"principal"` in director/discord_qna.py) or R2's (`def submit_main` in
+# director/direct_threads.py), since through such a copy John's answers to cards, or his messages to discussions, are
+# never sent; a commit that carries both is asked once.
+R1_LINE = 'event = {"principal": "app"}  # R1\n'
+R2_LINE = "def submit_main():  # R2\n    return 0\n"
+WHAT = {"R1": ("'\"principal\"' in director/discord_qna.py", "answers to cards"),
+        "R2": ("'def submit_main' in director/direct_threads.py", "messages to discussions")}
+
+
+def lacking_warning(commit, *lacking):
+    """The line that approve-router gives of `commit` lacking the R1 or R2 of `lacking`, in that order."""
+    marks = " and ".join(f"{name} ({WHAT[name][0]})" for name in lacking)
+    sent = " and ".join(WHAT[name][1] for name in lacking)
+    return (f"Warning: {commit} lacks {marks}: through this copy, {sent} are not sent, until a commit that carries "
+            f"{' and '.join(lacking)} is approved")
+
+
+@pytest.mark.parametrize("carries,lacking", [((), ("R1", "R2")), (("R1",), ("R2",)), (("R2",), ("R1",)),
+                                             (("R1", "R2"), ())])
+@pytest.mark.parametrize("second", ["y", "n"])
+def test_approve_router_warns_and_asks_again_of_a_commit_that_lacks_r1_or_r2(tmp_path, store, monkeypatch, capsys,
+                                                                            carries, lacking, second):
+    db, cfg, a, b = setup(tmp_path, store)
+    if "R1" in carries:
+        commit_file(cfg.conductor_dir, "discord_qna.py", "# discord_qna.py\n" + R1_LINE, "feat(discord): R1")
+    if "R2" in carries:
+        commit_file(cfg.conductor_dir, "direct_threads.py", "# direct_threads.py\n" + R2_LINE, "feat(discord): R2")
+    head = git(cfg.conductor_dir, "rev-parse", "HEAD")
+    prompts, replies = [], iter(["y", second])
+    monkeypatch.setattr(builtins, "input", lambda prompt: (prompts.append(prompt), next(replies))[1])
+    status = main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"])
+    out = capsys.readouterr()
+    if not lacking:
+        assert (status, prompts, current(db, cfg).commit) == (0, [f"Approve {head}? [y/N] "], head)
+        assert "Warning" not in out.out
+        return
+    assert out.out.splitlines()[-2 if second == "y" else -1] == lacking_warning(head, *lacking)
+    assert prompts == [f"Approve {head}? [y/N] ", f"Approve {head} without {' and '.join(lacking)}? [y/N] "]
+    if second == "y":
+        assert (status, current(db, cfg).commit) == (0, head)
+    else:
+        assert (status, out.err, current(db, cfg)) == (1, f"not approved: {head}\n", None)
+        assert approvals(db, "router-approve") == []
+
+
 def test_approve_router_warns_of_an_altered_diff_before_it_asks(tmp_path, store, monkeypatch, capsys):
     db, cfg, b = an_approved_copy(tmp_path, store)
     c = commit_file(cfg.conductor_dir, "discord_qna.py", HIDDEN_HUNK, "a hidden hunk")
     monkeypatch.setattr(builtins, "input", lambda prompt: "n")
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"]) == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[-1] == (f"Warning: the diff of director/discord_qna.py holds masked or invisible content, which the "
-                       f"phone cannot approve: read it whole with git -C {cfg.conductor_dir} diff --no-ext-diff "
-                       f"--no-textconv {b} {c} -- director/discord_qna.py")
+    # amended for F14 of the whole-branch review: the warning of a commit that lacks R1 and R2 follows the review's
+    assert out[-2:] == [f"Warning: the diff of director/discord_qna.py holds masked or invisible content, which the "
+                        f"phone cannot approve: read it whole with git -C {cfg.conductor_dir} diff --no-ext-diff "
+                        f"--no-textconv {b} {c} -- director/discord_qna.py", lacking_warning(c, "R1", "R2")]
     commit_file(cfg.conductor_dir, "notify_discord.py", "# notify_discord.py at D\n", "D")
     assert main(["--env", "prod", "--state-dir", str(tmp_path), "approve-router"]) == 1
     assert "Warning" in capsys.readouterr().out  # the diff from the copy to HEAD still holds it
