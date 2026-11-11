@@ -1368,6 +1368,53 @@ import AgentInboxFixtures
         #expect(try outbox.all().count == 2 && posts(t).count == 6 && f.strip?.text == "Queued: sends when hera answers")
     }
 
+    /// M11 and the ruling on F26: for each item in `sending` the flow carries the line its bar reads, from the oldest write on
+    /// its way to it: `Sending {key}` for an answer, live or from the outbox, and for any other write its own line, the
+    /// device's at the tap, then the 202's `receipt.text`, without the ` · Undo` the strip's button stands for. The line goes
+    /// when the item leaves `sending`.
+    @Test func theFlowCarriesTheBarsLineForEachItemOnItsWay() async throws {
+        let notice = "page:0123456789abcdef0123456789abcdef", read = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        let t = ScriptedTransport()
+        let answered = t.gate("POST", "/v1/items/\(poll)/answer"), marked = t.gate("POST", "/v1/items/\(notice)/read")
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        let receipt = #"{"state": "held", "code": null, "text": "Marked read · director (hera) · Undo", "at": null}"#
+        t.on("POST", "/v1/items/\(notice)/read", status: 202, json: accepted(read, op: "read", target: notice, receipt: receipt))
+        let (f, _, _) = try make(t)
+        let answering = Task { await f.answer(item(poll), key: "2", condition: nil, path: .screen) }
+        try await answered.arrived()
+        let marking = Task { await f.write(.read, item: item(notice)) }
+        try await marked.arrived()
+        #expect(f.sendingLines == [poll: "Sending 2", notice: "Marked read · director"])
+        marked.open()
+        _ = await marking.value
+        #expect(f.sendingLines[notice] == "Marked read · director (hera)", "the 202's receipt, without its Undo")
+        answered.open()
+        _ = await answering.value
+        f.holdsChanged([hold(read, .read, notice, .applied)])
+        #expect(f.sending == [poll] && f.sendingLines == [poll: "Sending 2"])
+
+        // From the outbox: `Sending {key}`, not its offline line.
+        let (g, _, u) = try await queuedAnswer()
+        clock.advance(2)
+        let flushed = u.gate("POST", "/v1/items/\(poll)/answer")
+        u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        let flushing = Task { await g.flush() }
+        try await flushed.arrived()
+        #expect(g.sendingLines == [poll: "Sending 1"] && g.strip?.text == "Sending 1, given 14:20 offline")
+        flushed.open()
+        await flushing.value
+    }
+
+    /// M12: a second answer to an item whose answer waits for review is refused with that answer's line under `Not sent
+    /// ({n}) · Review`, not `Queued: sends when hera answers`, which it will not.
+    @Test func aSecondAnswerToAnItemWaitingForReviewNamesItsReviewLine() async throws {
+        let (f, _, t) = try await queuedAnswer()
+        #expect(await f.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Queued: sends when hera answers"))
+        clock.advance(600)
+        #expect(await f.answer(item(poll), key: "2", condition: nil, path: .screen) == .refused(line: "Answer 1, given 14:20 offline"))
+        #expect(f.queued == [poll] && posts(t).count == 2)
+    }
+
     /// A 503 of C11.1's that names `args`.
     func paused(_ code: String, _ reason: String, args: String) -> String {
         #"{"error": {"code": "\#(code)", "reason": "\#(reason)", "args": \#(args), "retry_after_s": null}}"#

@@ -45,8 +45,15 @@ public struct Strip: Equatable, Sendable {
     /// ` · Undo` the held templates end in (C11.2, §6.6), so that Undo shows once, as the one control (ruling on Task 33's
     /// strip, Task 35b). A text that does not end so is drawn as it stands.
     public var line: String {
-        guard undoable, text.hasSuffix(Self.undoSuffix) else { return text }
-        return String(text.dropLast(Self.undoSuffix.count))
+        undoable ? Self.withoutUndo(text) : text
+    }
+
+    /// `text` without the ` · Undo` a held write's line ends in, and as it stands when it does not end so: the strip's line
+    /// beside its Undo button, and the answer bar's for an item whose write other than an answer is on its way, which has no
+    /// Undo of its own (M11).
+    static func withoutUndo(_ text: String) -> String {
+        guard text.hasSuffix(undoSuffix) else { return text }
+        return String(text.dropLast(undoSuffix.count))
     }
 
     /// The end of a held write's line, `Answered 1 · ares-pipeline · Undo`, which names the strip's Undo button.

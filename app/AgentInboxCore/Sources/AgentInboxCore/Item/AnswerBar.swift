@@ -85,6 +85,12 @@ extension AnswerBar {
     /// The bar of `item`, by the first rule that applies (§6.4, §6.8, C1.2, CC-12). `displayedDigest` is the digest of the
     /// version the screen shows, `nil` before it shows one, and `local` the device's own marks.
     ///
+    /// 0. Rule 7's first half, before every other (ruling on F26 and M11): an item the flow has a write on its way to, in
+    ///    `local.sending`, is `.settled` on the line the flow carries for it, `local.sendingLines`: `Sending {key}` for an
+    ///    answer, and the write's own line without its ` · Undo` for any other held write, whose Undo is the strip's. Without
+    ///    a carried line, it reads `Sending {key}` with the key of the app's answer the item names while that answer is held or
+    ///    on its way, else `Sending`. hera takes an item whose write is held out of the stream (C1.4), so this comes before
+    ///    rule 1, which would read it resolved on a receipt's line whose ` · Undo` has no control.
     /// 1. Out of the stream: `.resolved`, on the gateway's reason, else on its receipt's line, with Next as the primary button
     ///    (§6.8), the device's marks or not.
     /// 2. A shown version whose digest is not the item's: `.changed`, the device's marks or not, so that John sees the new
@@ -98,10 +104,10 @@ extension AnswerBar {
     /// 5. A notice: `.notice`, with its Chat.
     /// 6. A steward question whose options are all disabled: `.stewardNotReady`, under its first option's reason, in the
     ///    style its options would take.
-    /// 7. On its way, in place of the answers the item would otherwise offer (rulings on Task 21's screen, Task 25b, and on
-    ///    Task 25b's M-2, Task 30b): an item in `local.sending` is `.settled` on C11.2's `Sending {key}`, the key of the app's
-    ///    answer the item names while that answer is held or on its way, else `Sending`; one in `local.queued` is `.settled`
-    ///    on `Queued: sends when hera answers`. The row offers no answer for either, and a second answer would be refused.
+    /// 7. Queued, in place of the answers the item would otherwise offer (rulings on Task 21's screen, Task 25b, and on Task
+    ///    25b's M-2, Task 30b): one in `local.queued` is `.settled` on `Queued: sends when hera answers`, and one whose answer
+    ///    waits under `Not sent ({n}) · Review` on its line there, `local.reviewLines` (M12). The row offers no answer, and a
+    ///    second answer would be refused.
     /// 8. Otherwise `.options`. Past four options the buttons are the first three, then the first recommended option when it
     ///    is not among them, else the fourth, and the sheet lists them all (UX-17). A risky or protected yes/no puts its
     ///    refusing option, the one whose label begins with the word `no` or `cancel` in any case, first, its key unchanged.
@@ -112,6 +118,9 @@ extension AnswerBar {
     ///    now`; a disabled one keeps the gateway's reason. A `via` outside the escape's own list is a value this build does
     ///    not know, which rule 3 has sent to the pane (ruling on Task 21's `via`, Task 25b).
     static func make(item: Item, displayedDigest: String?, size: TypeSize, local: LocalState) -> AnswerBar {
+        if local.sending.contains(item.id) {
+            return .settled(line: local.sendingLines[item.id] ?? Lines.sending(key: appAnswerOnItsWay(of: item)?.choice))
+        }
         if item.stream == nil {
             return .resolved(line: item.reason?.text ?? item.answer?.receipt.text ?? "")
         }
@@ -143,11 +152,8 @@ extension AnswerBar {
                 reason: first.disabledReason ?? Lines.answerInThePane, buttons: buttons, more: more,
                 style: style(of: buttons, size: size))
         }
-        if local.sending.contains(item.id) {
-            return .settled(line: Lines.sending(key: appAnswerOnItsWay(of: item)?.choice))
-        }
         if local.queued.contains(item.id) {
-            return .settled(line: Lines.queued)
+            return .settled(line: local.reviewLines[item.id] ?? Lines.queued)
         }
         return .options(
             buttons: buttons,

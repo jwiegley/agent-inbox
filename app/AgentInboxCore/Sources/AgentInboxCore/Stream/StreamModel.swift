@@ -13,13 +13,24 @@ public struct LocalState: Equatable, Sendable {
     public var notSent: [StreamRun: Int]
     /// The items John has opened, whose rows lose the unopened dot (§5.2).
     public var opened: Set<String>
+    /// For an item in `sending`, the line its answer bar reads, as the write on its way gives it (`AnswerFlow.sendingLines`;
+    /// M11): `Sending {key}` for an answer, the write's own line without its ` · Undo` for any other.
+    public var sendingLines: [String: String]
+    /// For an item in `queued` whose answer waits under `Not sent ({n}) · Review`, the line its answer bar reads,
+    /// `Answer 1, given 14:02 offline` (M12).
+    public var reviewLines: [String: String]
 
     /// Each field defaults to empty, so that `LocalState()` is a device with no marks of its own.
-    public init(sending: Set<String> = [], queued: Set<String> = [], notSent: [StreamRun: Int] = [:], opened: Set<String> = []) {
+    public init(
+        sending: Set<String> = [], queued: Set<String> = [], notSent: [StreamRun: Int] = [:], opened: Set<String> = [],
+        sendingLines: [String: String] = [:], reviewLines: [String: String] = [:]
+    ) {
         self.sending = sending
         self.queued = queued
         self.notSent = notSent
         self.opened = opened
+        self.sendingLines = sendingLines
+        self.reviewLines = reviewLines
     }
 }
 

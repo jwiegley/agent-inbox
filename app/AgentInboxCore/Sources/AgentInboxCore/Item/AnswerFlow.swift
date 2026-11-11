@@ -71,6 +71,10 @@ public final class AnswerFlow {
     public private(set) var sending: Set<String> = []
     /// The items whose answer waits in the outbox, kept in step with it, those an earlier launch left there among them.
     public private(set) var queued: Set<String> = []
+    /// For each item in `sending`, the line its answer bar reads, from the oldest write on its way to it (M11; the ruling on
+    /// F26): `Sending {key}` for an answer, and the write's own line, the device's or the 202's `receipt.text`, without its
+    /// ` · Undo` for any other, whose Undo is the strip's.
+    public private(set) var sendingLines: [String: String] = [:]
     /// Puts text back into the composer of the chat `chatId` with `line`, `nil` for none, and says whether an open chat took
     /// it. `InboxApp` sets it (Task 30) and routes the text to the `ChatModel` it keeps open for that chat, through
     /// `ChatModel.takeBack(text:line:)`. The flow calls it for every text it puts back (§9.5): a message whose Undo hera
@@ -190,7 +194,7 @@ public final class AnswerFlow {
         guard item.deviceCanAct, let digest = DisplayDigest.compute(for: item) else {
             return refuse(Lines.answerInThePane, target: item.id)
         }
-        if queued.contains(item.id) { return .refused(line: Lines.queued) }
+        if queued.contains(item.id) { return .refused(line: queuedLine(item.id)) }
         if let first = firstOnItsWay(to: item.id) { return .refused(line: first.line) }
 
         let givenAt = WireTime(date: now()), holdMs = self.holdMs
@@ -1123,6 +1127,7 @@ public final class AnswerFlow {
         ownHolds.insert(accepted.holdId)
         // A line whose Positron title has been withheld stays so (`withholdPositronTitles()`).
         if let text = accepted.receipt?.text, write.line != write.withheldLine { write.line = text }
+        refreshSending()
         if stripOwner === write, let shown = strip {
             let text = accepted.receipt?.text ?? shown.text
             show(
@@ -1151,6 +1156,7 @@ public final class AnswerFlow {
         earlyEnds[accepted.holdId] = nil
         defer { if !writes.contains(where: \.awaitsAcceptance) { earlyEnds = [:] } }
         if let text = accepted.receipt?.text, write.line != write.withheldLine { write.line = text }
+        refreshSending()
         if let answerId = write.answerId, let receipt = accepted.receipt, Self.finalReceiptStates.contains(receipt.state),
            let itemId = write.marks.first {
             return settle(itemId: itemId, answerId: answerId, receipt: receipt)
@@ -1185,10 +1191,25 @@ public final class AnswerFlow {
         refreshSending()
     }
 
-    /// `sending` as the writes on their way mark it.
+    /// `sending` as the writes on their way mark it, and each item's line in `sendingLines`.
     private func refreshSending() {
         let marked = Set(onTheirWay.flatMap(\.marks))
         if marked != sending { sending = marked }
+        var lines: [String: String] = [:]
+        for write in onTheirWay {
+            let line = write.answerId == nil ? Strip.withoutUndo(write.line) : Lines.sending(key: write.key)
+            for itemId in write.marks where lines[itemId] == nil { lines[itemId] = line }
+        }
+        if lines != sendingLines { sendingLines = lines }
+    }
+
+    /// The line a second answer to `itemId`, whose answer waits in the outbox, is refused with: `Queued: sends when hera
+    /// answers`, or, once it waits under `Not sent ({n}) · Review`, its line there (M12).
+    private func queuedLine(_ itemId: String) -> String {
+        guard let entry = (try? outbox.review(now: WireTime(date: now())))?.first(where: { $0.target == itemId }),
+              let key = entry.key
+        else { return Lines.queued }
+        return Lines.notSentAnswer(key: key, givenAt: Lines.hm(entry.givenAt.date, timeZone))
     }
 
     /// The oldest write on its way that marks `itemId`, whose line refuses a second answer to it.
@@ -1224,6 +1245,7 @@ public final class AnswerFlow {
         for write in writes + onTheirWay {
             if let withheld = write.withheldLine { write.line = withheld }
         }
+        refreshSending()
     }
 
     /// The `answer_id` of the answer whose own line the strip shows, `nil` for any other strip: `InboxApp` counts an Undo of

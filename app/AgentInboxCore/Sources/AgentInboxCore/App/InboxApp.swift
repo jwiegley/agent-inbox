@@ -941,8 +941,15 @@ public final class InboxApp {
         do {
             let items = try store.unreadItems()
             let opened = try store.openedIds()
-            notSent = try outbox.notSentCounts(now: WireTime(date: now()))
-            let local = LocalState(sending: flow?.sending ?? [], queued: flow?.queued ?? [], notSent: notSent, opened: opened)
+            let at = WireTime(date: now())
+            notSent = try outbox.notSentCounts(now: at)
+            let reviewLines = try outbox.review(now: at).reduce(into: [String: String]()) { lines, entry in
+                guard let key = entry.key, lines[entry.target] == nil else { return }
+                lines[entry.target] = Lines.notSentAnswer(key: key, givenAt: Lines.hm(entry.givenAt.date, timeZone))
+            }
+            let local = LocalState(
+                sending: flow?.sending ?? [], queued: flow?.queued ?? [], notSent: notSent, opened: opened,
+                sendingLines: flow?.sendingLines ?? [:], reviewLines: reviewLines)
             show(StreamInput(items: items, counts: counts, health: health, local: local))
         } catch {
             // As in `refresh`: the stream stays as it is until the store can be read.
@@ -959,20 +966,25 @@ public final class InboxApp {
         stream.update(items: input.items, counts: input.counts, health: input.health, local: input.local)
     }
 
-    /// Shows the stream again each time the flow's `sending` or `queued` changes, in an update of its own as soon as it
-    /// changes (ruling on Task 20b), so that a row John just answered leaves as his own before any snapshot that settles it
-    /// arrives, and never reads as resolved elsewhere (`StreamModel.departed`). A change the stream has been shown since, as
-    /// when a change from hera settles a write, which `refresh` shows at once, needs no update, nor a read of the store. It
-    /// holds the flow weakly, so that it keeps no flow in memory once its pairing has gone (ruling on Task 30's watcher, Task
-    /// 30b).
+    /// Shows the stream again each time the flow's `sending`, `queued` or `sendingLines` changes, in an update of its own as
+    /// soon as it changes (ruling on Task 20b), so that a row John just answered leaves as his own before any snapshot that
+    /// settles it arrives, and never reads as resolved elsewhere (`StreamModel.departed`). A change the stream has been shown
+    /// since, as when a change from hera settles a write, which `refresh` shows at once, needs no update, nor a read of the
+    /// store. It holds the flow weakly, so that it keeps no flow in memory once its pairing has gone (ruling on Task 30's
+    /// watcher, Task 30b).
     private func watchMarks(of flow: AnswerFlow) {
         withObservationTracking {
             _ = flow.sending
             _ = flow.queued
+            _ = flow.sendingLines
         } onChange: { [weak self, weak flow] in
             Task { @MainActor [weak self, weak flow] in
                 guard let self, let flow, self.flow === flow else { return }
-                if flow.sending != streamInput?.local.sending || flow.queued != streamInput?.local.queued { updateStream() }
+                let shown = streamInput?.local
+                if flow.sending != shown?.sending || flow.queued != shown?.queued
+                    || flow.sendingLines != shown?.sendingLines {
+                    updateStream()
+                }
                 watchMarks(of: flow)
             }
         }

@@ -531,6 +531,9 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         await a.foreground()
         #expect(a.stream.blocking.first == .notSent(run: .blocking, count: 1) && a.flow?.queued == [poll])
         #expect(requests(f, to: "/v1/items/\(poll)/answer").isEmpty)
+        // M12: its item's bar reads its line under the review.
+        let given = Lines.hm(t0 - 700, a.timeZone)
+        #expect(a.local.reviewLines == [poll: "Answer 1, given \(given) offline"])
     }
 
     @Test func expiredMessagesGoBackToTheirChats() async throws {
