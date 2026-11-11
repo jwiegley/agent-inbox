@@ -196,9 +196,24 @@ def test_the_default_and_its_deadline_from_the_rows_cell(tmp_path):
                                      {"text": "skip", "by_text": "20261108T120000Z"})):
         item = build(f, row=dataclasses.replace(nix4(f), default_by=cell))
         assert (item["deadline"], item["default"]) == (deadline, default)
-    # `HH:MMZ` is the first such time at or after the item's `since`, which is `first_seen` (C1.1).
+    # `HH:MMZ` is the first such time at or after the question was asked, its row's `since` as the latest such time at
+    # or before the item's `since`, `first_seen` (C1.1; amended for M10 of the whole-branch review).
     later = build(f, first_seen=T0 + 86400)
     assert (later["since"], later["deadline"]) == (ts(T0 + 86400), "2026-11-09T17:00:00.000Z")
+
+
+@pytest.mark.parametrize("since,deadline", [
+    ("22:10Z", "2026-11-07T22:15:00.000Z"),  # asked at 22:10Z: its 22:15Z is that day's, past once first seen
+    ("22:18Z", "2026-11-08T22:15:00.000Z"),  # asked at 22:18Z: the next 22:15Z
+    ("soon", "2026-11-08T22:15:00.000Z"), ("-", "2026-11-08T22:15:00.000Z")])  # no time: from the first sight
+def test_a_defaults_hh_mm_counts_from_when_the_question_was_asked(tmp_path, since, deadline):
+    # M10 of the whole-branch review: a question first seen after its `HH:MMZ`, on a first start, after a restart or
+    # for a page the gateway missed, keeps its own day's deadline, not one a day later.
+    f = files(tmp_path)
+    row = dataclasses.replace(next(q for q in f.ledger.questions if q.q == "nix-4"), since=since,
+                              default_by="hold by 22:15Z")
+    item = build(f, row=row, first_seen=T0)  # first seen at 22:20Z
+    assert item["deadline"] == deadline and item["default"] == {"text": "hold", "by_text": "22:15Z"}
 
 
 def test_a_steward_that_is_not_ready_is_gated_whatever_holds_it_back(tmp_path):

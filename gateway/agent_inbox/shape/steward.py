@@ -30,6 +30,8 @@ from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.common import asker_block, needs_pane_escape
 from agent_inbox.shape.risk import assess
+# Withdrawal's one reading of a Questions row's `since` cell, which the deadline counts from too (M10).
+from agent_inbox.withdrawal import _row_since
 
 # The reason on the options, Reply and Drop of a steward that has not read S2 and S3 (C1.7). C11.1's refusal of an
 # answer to such a steward, `steward_not_ready`, is the same line with a period.
@@ -104,6 +106,15 @@ def _blocks(steward: StewardFiles, q_id: str) -> int:
                if sanitize(row.state) in _WAITING and any(token.search(sanitize(cell)) for cell in row.cells))
 
 
+def _asked_at(row: QuestionRow, first_seen: float) -> float:
+    """When the question of `row` was asked, from which a `default by` of `HH:MMZ` is counted: its `since` cell's
+    `HH:MMZ`, the latest UTC instant with that time at or before `first_seen`, as withdrawal reads the cell against a
+    question's lines (`withdrawal._row_since`), so that a question first seen after its deadline's time keeps its own
+    day's deadline (M10 of the whole-branch review); `first_seen` for a cell in any other form."""
+    asked = _row_since(sanitize(row.since), first_seen)
+    return first_seen if asked is None else asked
+
+
 def _escape(via: str, gate: str | None) -> dict:
     """An escape by `via`, open, or disabled with `gate` as its reason."""
     return {"enabled": gate is None, "via": via, "reason": gate}
@@ -119,7 +130,8 @@ def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow
     the steward's last response, None when neither holds it; at least one of the two is given. `page` is the
     scanner's page of the line, `detail` the text above the line in the last response (`steward_line_and_detail`),
     and `session` the catalog's row for the steward's own session, None when the catalog lacks it. `first_seen` is the
-    item's `since`, from which a `default by` of `HH:MMZ` is counted (C1.1).
+    item's `since` (C1.1); a `default by` of `HH:MMZ` is counted from when the row says the question was asked, read
+    against it (`_asked_at`).
 
     The ask is the line's text, else the row's summary; the options are the line's letters and words, none without
     a line, and the option the detail recommends is marked. The context is the detail, as Markdown, else the row's
@@ -170,7 +182,7 @@ def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow
         words = stamp = deadline = None
     else:
         floor, floor_rule = _PROTECTION.get(sanitize(row.protected), _UNPARSED)
-        words, stamp, deadline = parse_default_by(sanitize(row.default_by), first_seen)
+        words, stamp, deadline = parse_default_by(sanitize(row.default_by), _asked_at(row, first_seen))
     item.update(since=ts(first_seen), ask=ask, context=context, context_format=context_format, options=options,
                 deadline=None if deadline is None else ts(deadline),
                 default=None if words is None else {"text": words, "by_text": stamp},  # Default.text is never null
