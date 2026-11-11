@@ -556,6 +556,11 @@ def random_text(rng):
                            *rng.choice([[], [CHECKSUM]]), PGP_END]),
         lambda: "Authorization: Bearer " + rng.choice(values + ["authentication.", "token-based", "-abcdefg",
                                                                 "authentication.)"]),
+        # the residual round's: the rules with no minimum, and an Authorization header of a long scheme
+        lambda: rng.choice(["docker login --password ", "--password=", "curl -u john:", "curl --user=john:",
+                            "mysql -p", "mysqldump -p'"]) + rng.choice(values),
+        lambda: "Authorization: " + rng.choice(["Negotiate ", "Signature ", "AWS4-HMAC-SHA256 ", "Basic ", ""])
+        + rng.choice(values),
         lambda: f"https://user:{rng.choice(values + SYMBOL_PASSWORDS)}@host/path",
         lambda: f"redis://:{rng.choice(values + SYMBOL_PASSWORDS)}@host:6379/0",
         lambda: f"mailtos://user:{rng.choice(values + SYMBOL_PASSWORDS)}@smtp.example.com?to=me@x.test",
@@ -1100,6 +1105,20 @@ def test_a_format_character_inside_a_credential_hides_nothing(cp):
     ("authorization: bearer abcdefghijkl", "authorization: bearer ⟨masked 12⟩"),
     ('"Authorization": "Token abcdefghijkl"', '"Authorization": "Token ⟨masked 12⟩"'),
     ("AUTHORIZATION:abcdefghijkl", "AUTHORIZATION:⟨masked 12⟩"),
+    # the residual round's ruling on the re-review of slice A: a value of 16 or more, whose mask keeps a head, and a
+    # scheme of eight or more letters, each the same at a second pass as at the first
+    ("docker login --password s3cr3tvalue-0123456789", "docker login --password s3cr⟨masked 22⟩6789"),
+    ("docker login --password=s3cr3tvalue-0123456789", "docker login --password=s3cr⟨masked 22⟩6789"),
+    ("curl -u john:hunter2hunter2hunter2 https://x.test", "curl -u john:hunt⟨masked 21⟩ter2 https://x.test"),
+    ("curl --user=john:hunter2hunter2hunter2 https://x.test",
+     "curl --user=john:hunt⟨masked 21⟩ter2 https://x.test"),
+    ("mysql -h db -u root -phunter2hunter2hunter2 app", "mysql -h db -u root -phunt⟨masked 21⟩ter2 app"),
+    ("mysqldump -p'hunter2hunter2hunter2' app", "mysqldump -p'hunt⟨masked 21⟩ter2' app"),
+    ("Authorization: Negotiate YIIGhgYJKoZIhvcSAQICAQBuggZ1", "Authorization: Negotiate YIIG⟨masked 28⟩ggZ1"),
+    ("Authorization: Negotiate abcdefghij", "Authorization: Negotiate ⟨masked 10⟩"),
+    ("Authorization: Signature c2lnbmF0dXJlc2lnbmF0dXJl", "Authorization: Signature c2ln⟨masked 24⟩dXJl"),
+    ("Authorization: AWS4-HMAC-SHA256 Signature=fe5f80f77d5fa3beca038a248ff027d0",
+     "Authorization: AWS4-HMAC-SHA256 Sign⟨masked 42⟩27d0"),
 ])
 def test_the_credential_forms_that_m1_found_are_masked(text, masked):
     once = sanitize(text)

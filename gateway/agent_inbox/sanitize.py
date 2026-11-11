@@ -46,9 +46,17 @@ _BEARER_SHAPED = (rf"(?={_IN_VALUE}*(?:\d|[._]{_IN_VALUE}|-(?!{_LETTER}){_IN_VAL
 # in part (`_mask_key_lines`), the rules of `_CREDENTIALS`, the flags of a program's command line (`_COMMAND_FLAGS`)
 # and last the URL rule (`_URL_PASSWORD`). Each pattern has one group, the value that is masked; what the pattern
 # matches around the group stays. No value class admits "⟨", which opens every mask, so a second pass finds no value in
-# a mask: a mask's four-character head is under the eight that `_VALUE` needs, and the URL rule, which has no minimum,
-# refuses the head itself. A mask's four-character tail is another matter, since it can make a value of its own with
-# the text that follows it.
+# a mask: a mask's four-character head is under the eight that `_VALUE` needs, and the rules with no minimum, the URL
+# rule and the flags of a command line (`--password`, curl's and mysql's), refuse the head itself (`_NOT_A_HEAD`); the
+# Authorization rule's reading with no scheme refuses a word that a mask follows, a scheme that a first pass read
+# (`_NO_MASK_AFTER`). A mask's four-character tail is another matter, since it can make a value of its own with the
+# text that follows it.
+# A mask's head, the four characters that a value of 16 or more keeps at its start and then its "⟨", which a rule with
+# no minimum takes for no value of its own (the residual round's ruling on the final fix wave's re-review); and, for
+# the Authorization rule's reading with no scheme, a word that white space and then a mask, or a mask's head, follow:
+# the scheme that a first pass read, its value masked, which a second pass must not take for the value.
+_NOT_A_HEAD = r"""(?![^\s"'⟨]{4}⟨)"""
+_NO_MASK_AFTER = r"""(?![^\s"'⟨]*[ \t]+[^\s"'⟨]{0,4}⟨)"""
 _KEY_LABEL = r"[A-Z ]*PRIVATE KEY(?: BLOCK)?"  # PRIVATE KEY, RSA PRIVATE KEY, ..., PGP PRIVATE KEY BLOCK
 _KEY_BEGIN = re.compile(r"-----BEGIN " + _KEY_LABEL + r"-----")  # a block's first marker, wherever it stands
 _KEY_END = re.compile(r"-----END " + _KEY_LABEL + r"-----")  # and its last
@@ -78,7 +86,8 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     # the value after Bearer; then an Authorization header's, in any case and of any scheme (Basic, Bearer, Token and
     # the rest), after its colon and the scheme's word, which a header holds rather than prose
     r"Bearer " + _BEARER_SHAPED + _VALUE,
-    r"""(?i)(?<![A-Za-z0-9])authorization["']?[ \t]*:[ \t]*["']?(?:[a-z][a-z0-9._-]*[ \t]+)?""" + _VALUE,
+    r"""(?i)(?<![A-Za-z0-9])authorization["']?[ \t]*:[ \t]*["']?(?:[a-z][a-z0-9._-]*[ \t]+|""" + _NO_MASK_AFTER
+    + ")" + _VALUE,
     # the value after a key word, a quote that may close the key word, and its : or =; the value may stand in quotes,
     # double or single. Most key words have no letter or digit before them (as in DB_PASSWORD=); password, passwd and
     # secret may have one (PGPASSWORD=, mypassword:), since the : or = that follows them makes them no word of prose.
@@ -88,7 +97,7 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     r"""["']?[ \t]*[:=]\s*["']?""" + _VALUE,
     # the flag that names a password on a command line, `--password` with its = or a space, the value however short;
     # one that a space leaves before another flag is no value (`mysql --password -h db` asks for it)
-    r"""(?<![\w-])--password(?:[ \t]*=[ \t]*["']?|[ \t]+["']?(?!-))([^\s"'⟨]+)""",
+    r"""(?<![\w-])--password(?:[ \t]*=[ \t]*["']?|[ \t]+["']?(?!-))""" + _NOT_A_HEAD + r"""([^\s"'⟨]+)""",
     # the key word "token" in the same forms; it is a word of prose as well ("Which token: production", "unexpected
     # token: identifier"), so after its colon and white space a value with no quote needs a credential's shape
     r"""(?i)(?<![A-Za-z0-9])token["']?[ \t]*(?:=\s*["']?|:\s*["']|:|:\s+""" + _SHAPED + ")" + _VALUE,
@@ -97,10 +106,11 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
 # The flags that name a password on the command line of one program, read only on a line that names the program,
 # since the same flags mean other things elsewhere (`docker run -u 1000:1000`, `gcc -pedantic`): curl's `-u` and
 # `--user`, `user:password`, its password masked however short; and mysql's `-p`, its password glued to the flag, since
-# a space would make the word after it the name of a database. The value classes refuse "⟨", as `_VALUE` does.
+# a space would make the word after it the name of a database. The value classes refuse "⟨", as `_VALUE` does, and the
+# values, which have no minimum, a mask's head (`_NOT_A_HEAD`).
 _COMMAND_FLAGS = (
-    ("curl", re.compile(r"""(?<!\S)(?:-u|--user)(?:[ \t]*|=)["']?[^\s:"'⟨]*:([^\s"'⟨]+)""")),
-    ("mysql", re.compile(r"""(?<!\S)-p["']?([^\s"'⟨]+)""")),
+    ("curl", re.compile(r"""(?<!\S)(?:-u|--user)(?:[ \t]*|=)["']?[^\s:"'⟨]*:""" + _NOT_A_HEAD + r"""([^\s"'⟨]+)""")),
+    ("mysql", re.compile(r"""(?<!\S)-p["']?""" + _NOT_A_HEAD + r"""([^\s"'⟨]+)""")),
 )
 
 # What `_mask_key_lines` reads once every whole block is masked: a line that ends with a BEGIN or END marker, which has
