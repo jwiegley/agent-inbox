@@ -373,17 +373,19 @@ def _message_dropped(ctx: Context, hold: dict) -> None:
     else:
         reason = hold["reason"] or {}
         given, code = delivery("refused", reason.get("text") or NOT_SENT_LINE), reason.get("code")
-    _settle(ctx, bound, key, message, get_item(db, hold["target"]), given, code, now)
+    settle(ctx, key, message, get_item(db, hold["target"]), given, code, now)
 
 
-def _settle(ctx: Context, bound: sqlite3.Row, key: str, message: dict, chat: dict | None, given: dict,
-            code: str | None, now: float) -> None:
-    """In the caller's transaction: `message` given the delivery `given`, announced withheld for a Positron chat, and
-    for a chat no longer stored, which the gateway can no longer tell (C1.6); its row of `answers` given it too; and
-    the chat's `parked` as the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in
-    35c)."""
+def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict, code: str | None,
+           now: float) -> None:
+    """In the caller's transaction: John's `message`, stored under `key`, given the delivery `given`, announced
+    withheld for a Positron chat, and for a chat no longer stored, which the gateway can no longer tell (C1.6); its row
+    of `answers`, keyed by the message's own device and id, given it too, with `code` its receipt's; and the chat's
+    `parked` as the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in 35c). The one
+    settle of a message that never reached its route: a drop of its hold here, and the start's settle of one still
+    `in_hold` (`server._settle_in_hold`; the coordinator's ruling on Task 40c)."""
     put_message(ctx.db, {**message, "delivery": given}, now, key, True if chat is None else chat["positron"])
-    record_delivery(ctx.db, bound["device_id"], bound["answer_id"], given, code, now)
+    record_delivery(ctx.db, message["device_id"], message["message_id"], given, code, now)
     if chat is not None:
         repark(ctx, chat["id"], now)
 

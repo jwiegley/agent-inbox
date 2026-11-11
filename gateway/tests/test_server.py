@@ -57,6 +57,7 @@ import pytest
 from aiohttp import web
 from yarl import URL
 from agent_inbox import cli, server
+from agent_inbox.api import chats as chats_module
 from agent_inbox.clock import ts
 from agent_inbox.config import load_config
 from agent_inbox.engine import Engine
@@ -758,7 +759,8 @@ def johns_in_hold(ctx, message_id, hold_id):
 
 
 @pytest.mark.parametrize("state", ["applied", "dropped", "gone"])
-def test_a_message_in_hold_whose_hold_is_not_held_at_startup_is_not_sent_with_its_text_back(tmp_path, state):
+def test_a_message_in_hold_whose_hold_is_not_held_at_startup_is_not_sent_with_its_text_back(tmp_path, monkeypatch,
+                                                                                            state):
     # Its applier moves it `sending` before its first await, so a message still `in_hold` was never sent: its applier
     # was cut off first, or its hold's `on_drop` failed, or its hold is gone.
     ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing()
@@ -769,12 +771,20 @@ def test_a_message_in_hold_whose_hold_is_not_held_at_startup_is_not_sent_with_it
     else:
         ctx.db.execute("UPDATE holds SET state = ? WHERE hold_id = ?", (state, hold["hold_id"]))
     johns_in_hold(ctx, mid, hold["hold_id"])
+    # Amended for the coordinator's ruling on Task 40c (in the final wave): the settle is the chat module's own, which a
+    # drop of the message's hold makes, and the receipt's code C11.2's `restart`, one code for the one outcome.
+    shared = []
+    def settle(*args):
+        shared.append(args[1])
+        return settled_by_chats(*args)
+    settled_by_chats = chats_module.settle
+    monkeypatch.setattr(chats_module, "settle", settle)
     run(startup(ctx))
     (message,) = get_messages(ctx.db, CHAT, None, 10)[0]
     assert (message["delivery"]["state"], message["delivery"]["line"], message["text"]) == (
         "refused", "Not sent: gateway restarted", "Append speed most.")
-    assert (receipt_of(ctx, mid)["code"], receipt_of(ctx, mid)["text"]) == ("not_sent_restart",
-                                                                            "Not sent: gateway restarted")
+    assert (receipt_of(ctx, mid)["code"], receipt_of(ctx, mid)["text"]) == ("restart", "Not sent: gateway restarted")
+    assert shared == [turn_key(app_event(DEVICE, mid))]
     row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (hold["hold_id"],)).fetchone()
     if state == "applied":  # its trail ends at a drop, never at its hold-apply
         assert (row["state"], json.loads(row["reason"])["code"]) == ("dropped", "restart")

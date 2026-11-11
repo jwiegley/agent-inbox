@@ -66,7 +66,7 @@ from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_ke
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion, router, steward
-from agent_inbox.executors.discussion import delivery, record_delivery, repark
+from agent_inbox.executors.discussion import delivery
 from agent_inbox.health import Health
 from agent_inbox.holds import Holds
 from agent_inbox.launch import data_dir
@@ -79,7 +79,7 @@ from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import STORES, CopyGuard, current
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import compact, get_item, open_store, prune, put_message, txn
+from agent_inbox.store import compact, get_item, open_store, prune, txn
 from agent_inbox.tlsid import TlsPaths, ensure_tls, leaf_pin, server_context
 from agent_inbox.vocab import RECEIPTS
 
@@ -94,7 +94,7 @@ STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end wi
 WIND_DOWN_S = 10.0  # at a stop, the loops are given this long to end before what is left is cut off
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)  # launchd's stop, and Ctrl-C at a terminal
 SERVE_LOCK = "serve.lock"  # in the state directory: held by the one `serve` of that directory while it serves
-_RESTARTED = RECEIPTS[("dropped", "restart")]  # "Not sent: gateway restarted", C1.5's `not_sent_restart`
+_RESTARTED = RECEIPTS[("dropped", "restart")]  # "Not sent: gateway restarted", C11.2's line for the code `restart`
 
 
 class AlreadyServing(RuntimeError):
@@ -220,10 +220,11 @@ def _settle_in_hold(ctx: Context, now: float) -> int:
     """Each message of John's still `in_hold` once every pending hold is dropped (`Holds.drop_pending_at_start`), its
     hold therefore not `held`: applied, its applier cut off before it moved the message `sending`, which it does before
     its first await, so that nothing was sent; dropped, its `on_drop` having failed; or gone. Each is refused `Not
-    sent: gateway restarted`, its text back in the composer, with the code `not_sent_restart`, as an item whose hold
-    a restart dropped comes back (C1.5, UX-16; the coordinator's ruling on Task 38, in 40c): on the message, announced
-    withheld for a Positron chat or one no longer stored, and on its row of `answers`, the chat's `parked` as the
-    turn's end leaves it (`discussion.repark`); and an applied hold is dropped with it, after `applied`
+    sent: gateway restarted`, its text back in the composer, with C11.2's code `restart`, as a restart's drop of its
+    hold gives it (UX-16; the coordinator's rulings on Task 38 and on Task 40c), by the chat module's own settle of a
+    message, which that drop makes (`api.chats.settle`): on the message, announced withheld for a Positron chat or one
+    no longer stored, and on its row of `answers`, the chat's `parked` as the turn's end leaves it
+    (`discussion.repark`); and an applied hold is dropped with it, after `applied`
     (`Holds.drop_cut_off`), so that the hold's trail ends at its `hold-drop`. Each in a transaction of its own: one that
     cannot be settled, its row's data read whole among it, is logged as `startup.settle_failed` and keeps no other from
     its settle, and a row whose data is not JSON is passed over (`_json_at`), as `_log_unreadable` logs it. How many
@@ -240,12 +241,8 @@ def _settle_in_hold(ctx: Context, now: float) -> int:
                                                                    (hold_id,)).fetchone()
                 if hold is not None and hold["state"] == "held":  # the loop's to apply: none is, after the drop
                     continue
-                chat = get_item(ctx.db, row["chat_id"])
-                given = delivery("refused", _RESTARTED)
-                put_message(ctx.db, {**message, "delivery": given}, now, row["source_key"],
-                            True if chat is None else chat["positron"])
-                record_delivery(ctx.db, message["device_id"], message["message_id"], given, "not_sent_restart", now)
-                repark(ctx, row["chat_id"], now)
+                chats.settle(ctx, row["source_key"], message, get_item(ctx.db, row["chat_id"]),
+                             delivery("refused", _RESTARTED), "restart", now)
                 if hold is not None and hold["state"] == "applied":
                     ctx.holds.drop_cut_off(hold_id, now)
             settled += 1
