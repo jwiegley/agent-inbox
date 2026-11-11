@@ -566,3 +566,41 @@ def test_an_environments_own_default_and_any_other_directory_stay_its_own(tmp_pa
         assert cli.StatePaths.of(env, own).state_dir == own
         assert cli.StatePaths.of(env).state_dir == own
         assert cli.StatePaths.of(env, tmp_path / "elsewhere").state_dir == tmp_path / "elsewhere"
+
+
+# The residual round's ruling on the re-review of slice D (M29's README sentence): `serve` checks the store's
+# environment right after it takes serve.lock, before the TLS identity and the tag key, so that a serve of the other
+# environment's store leaves nothing of its own there but the lock and its `server.failed` line, and never reaches
+# production's keychain.
+
+@pytest.mark.parametrize("made,opened", [("prod", "dev"), ("dev", "prod")])
+def test_serve_refuses_a_store_of_the_other_environment_before_its_tls_identity_and_its_tag_key(tmp_path, monkeypatch,
+                                                                                               capsys, made, opened):
+    from agent_inbox import server
+    def reached(*args, **kwargs):
+        raise AssertionError("the serve went past the store's environment")
+    monkeypatch.setattr(server, "tls_identity", reached)
+    monkeypatch.setattr(server, "load_tag_key", reached)
+    write_toml(tmp_path, 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    open_store(tmp_path / "inbox.sqlite3", made).close()
+    assert main(["--env", opened, "--state-dir", str(tmp_path), "serve"]) == 1
+    assert capsys.readouterr().err.startswith(f"agent-inbox serve: WrongEnvironment: the store {tmp_path}")
+    logged = [json.loads(line) for line in (tmp_path / "gateway.log").read_text().splitlines()]
+    assert [(line["event"], line["error"]) for line in logged] == [("server.failed", "wrongenvironment")]
+    left = {path.name for path in tmp_path.iterdir() if not path.name.startswith("inbox.sqlite3-")}  # WAL's files
+    assert left == {"gateway.log", "gateway.toml", "inbox.sqlite3", "serve.lock"}  # no tls/, no tag.key
+
+
+@pytest.mark.parametrize("made,opened", [("prod", "dev"), ("dev", "prod")])
+def test_disable_sets_the_switch_and_enable_leaves_it_on_over_a_store_of_the_other_environment(tmp_path, capsys,
+                                                                                               made, opened):
+    # As the README says: the kill switch is the state directory's, so the stop holds whatever the store says; its
+    # record, and the record of its clearing, cannot be written to the other environment's store.
+    open_store(tmp_path / "inbox.sqlite3", made).close()
+    switch = tmp_path / "WRITES-DISABLED"
+    assert main(["--env", opened, "--state-dir", str(tmp_path), "disable"]) == 1 and switch.is_file()
+    assert "but its record could not be written to" in capsys.readouterr().err
+    assert main(["--env", opened, "--state-dir", str(tmp_path), "enable"]) == 1 and switch.is_file()
+    assert "its record could not be written to" in capsys.readouterr().err
+    with closing(open_store(tmp_path / "inbox.sqlite3", made)) as db:
+        assert db.execute("SELECT count(*) FROM audit").fetchone()[0] == 0

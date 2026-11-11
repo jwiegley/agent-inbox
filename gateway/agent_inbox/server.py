@@ -95,9 +95,10 @@ RESULTS_S = 60.0  # the refresh results are read, and the pending devices droppe
 MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
 LISTEN_RETRY_S = 30.0  # a listener whose address could not be bound is tried again this often (M25 and M69)
 STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end within this is cancelled
-# At a stop, the loops are given this long to end before what is left is cut off: long enough for an owner's call at
-# work then, a discussion submit's 25 s among them, to end rather than be killed mid-type, within ExitTimeOut's 60 s
-# beside the listeners' 12 s (M40 of the whole-branch review).
+# At a stop, the loops are given this long to end before what is left is cut off, within ExitTimeOut's 60 s beside the
+# listeners' 12 s (M40 of the whole-branch review): a discussion submit, whose R2 is given 25 s, ends within it, and so
+# does a call of R1 or of agent-deck that finishes within it, though each is given 90 s; one still at work then is cut
+# off, and the next start settles it.
 WIND_DOWN_S = 35.0
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)  # launchd's stop, and Ctrl-C at a terminal
 SERVE_LOCK = "serve.lock"  # in the state directory: held by the one `serve` of that directory while it serves
@@ -435,12 +436,15 @@ async def _check_copy(ctx: Context, now: float) -> None:
 async def serve(cfg: Config) -> None:
     """The gateway, as `agent-inbox serve` and its LaunchAgent run it: the state directory, made once; its lock, held
     while it serves (`serve_lock`), before anything of a stop is recovered or the store opened, so that a second serve
-    of the same directory is AlreadyServing and touches nothing, not even the log of the one that serves; its log
+    of the same directory is AlreadyServing and touches nothing, not even the log of the one that serves; the store's
+    environment, checked at once, so that a store of the other environment's is refused, WrongEnvironment, before the
+    TLS identity or the tag key is made or read (the residual round's ruling on M29's README sentence); its log
     (`logrule.setup_logging`); the TLS identity, made once; the context (`build_context`); and then `serve_context`
     with the identity's leaf, until SIGTERM. Once it returns, what is still at work in the event loop, an applier the
     wind-down cut off among it, is cancelled and waited for, so that nothing touches the store once it is closed."""
     ensure_state_dir(cfg)
     with serve_lock(cfg):
+        open_store(cfg.store_path, cfg.env).close()  # the store's environment, `store.WrongEnvironment` when not ours
         setup_logging(cfg.log_path)
         clock = Clock()
         tls = tls_identity(cfg, clock.now())
