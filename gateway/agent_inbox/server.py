@@ -34,18 +34,18 @@ its `hold-apply`. It returns `{"holds_dropped", "sends_settled", "pending_expire
 the items and messages that it took out of `sending`, and the devices and rekeys that `expire_pending` dropped.
 
 `serve` holds the state directory's lock while it serves, so that a second serve of it starts nothing (`serve_lock`),
-and then serves one app, so one set of reads with one read budget for each device, on each of hera's two addresses
-that can be bound, trying one that cannot again every LISTEN_RETRY_S, and failing at once, before the recovery, when
-neither can (`api.app.start_listeners`, `api.app.check_bindable`), and runs the loops: the engine's tick every 5 s,
-which checks the copy's stores, matches the conductor route's replies, settles the steward answers and John's
-discussion messages left `sending`, the one scheduler of each (ruling F-10); the catalog's three cadences; the holds;
-the refresh results and the pending devices every minute; compaction and pruning every hour; and the listeners'
-retry. It stops on SIGTERM, or SIGINT at a terminal: it stops listening
-first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
-`api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
-work among them, the holds beginning no further hold, and cuts off what is left, which the next start settles. All of
-it fits the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the gateway (the coordinator's
-ruling on Task 38, in 40c; M40 of the whole-branch review)."""
+and, once the catalog has listed hera's sessions and the conductors (`first_listing`), serves one app, so one set of
+reads with one read budget for each device, on each of hera's two addresses that can be bound, trying one that cannot
+again every LISTEN_RETRY_S, and failing at once, before the recovery, when neither can (`api.app.start_listeners`,
+`api.app.check_bindable`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
+conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
+scheduler of each (ruling F-10); the catalog's three cadences; the holds; the refresh results and the pending devices
+every minute; compaction and pruning every hour; and the listeners' retry. It stops on SIGTERM, or SIGINT at a
+terminal: it stops listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request
+still at work `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the
+holds' appliers at work among them, the holds beginning no further hold, and cuts off what is left, which the next
+start settles. All of it fits the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the
+gateway (the coordinator's ruling on Task 38, in 40c; M40 of the whole-branch review)."""
 import asyncio
 import contextlib
 import fcntl
@@ -460,11 +460,12 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
     applier (`api.app.build_app`), with its streams' end at shutdown (`end_streams_at_shutdown`); a check that one of
     hera's addresses at least can be bound, before anything is recovered, so that a start that could serve nothing
     fails at once, an OSError, and launchd starts it again at no cost (`api.app.check_bindable`; M25 of the
-    whole-branch review); the start's recovery (`startup`); then the app on each of hera's two addresses that can be
-    bound, one app for both (`api.app.start_listeners`), presenting `ssl_ctx`, logged as `server.started` with the
-    recovery's counts; and the loops (see the module's docstring), among them the retry, every LISTEN_RETRY_S, of a
-    listener whose address could not be bound (`_rebind`; the coordinator's ruling on M25 and M69). A stop is heard
-    from before the startup, and a stop heard during it serves nothing. At a stop the listeners close
+    whole-branch review); the start's recovery (`startup`); the catalog's first listing of hera's sessions and the
+    conductors (`first_listing`); then the app on each of hera's two addresses that can be bound, one app for both
+    (`api.app.start_listeners`), presenting `ssl_ctx`, logged as `server.started` with the recovery's counts; and the
+    loops (see the module's docstring), among them the retry, every LISTEN_RETRY_S, of a listener whose address could
+    not be bound (`_rebind`; the coordinator's ruling on M25 and M69). A stop is heard from before the startup, and a
+    stop heard during it or during the first listing serves nothing. At a stop the listeners close
     first, so that no request is taken while the loops wind down (`_wind_down`). A loop that ends before the stop, which
     none does unless it fails, ends the serving too, logged as `server.loop_failed`, and is raised as a RuntimeError, so
     that launchd starts the gateway again."""
@@ -477,6 +478,9 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
         end_streams_at_shutdown(app, ctx)
         check_bindable(ctx.cfg)
         report = await startup(ctx)
+        if stop.is_set():
+            return
+        await first_listing(ctx)
         if stop.is_set():
             return
         listeners = await start_listeners(app, ctx.cfg, ssl_ctx)
@@ -494,6 +498,22 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
     finally:
         for signum in STOP_SIGNALS:
             loop.remove_signal_handler(signum)
+
+
+async def first_listing(ctx: Context) -> None:
+    """hera's sessions and the conductors read once, together, after the start's recovery and before the loops begin,
+    each within the catalog's own bound, `readers.catalog.LIST_TIMEOUT_S`, so that the engine's first tick finds the
+    sessions it shapes, and marks no item Positron's for want of its session, nor shapes one for want of its
+    conductor's (M24 and M71 of the whole-branch review): the restart's open items are shaped again as they were. A
+    listing that fails leaves the catalog as it was, logged as `catalog.refresh_failed`, and the catalog's loop reads
+    again at its cadence. Each remote's listing is the loop's alone, since a remote that is down holds its call to
+    `readers.catalog.REMOTE_TIMEOUT_S`."""
+    if ctx.catalog is None:
+        return
+    done = await asyncio.gather(ctx.catalog.refresh_local(), ctx.catalog.refresh_conductors(), return_exceptions=True)
+    for source, result in zip(("local", "conductors"), done):
+        if isinstance(result, Exception):
+            log_event("catalog.refresh_failed", source=source, error=type(result).__name__.lower())
 
 
 def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str, Coroutine]:

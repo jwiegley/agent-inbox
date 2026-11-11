@@ -77,7 +77,8 @@ from agent_inbox.routercopy import CopyGuard
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import get_messages, put_message
 from agent_inbox.tlsid import ensure_tls, leaf_pin, server_context
-from tests.helpers import CTX_NOW, b64url, enrol, fake_runner, point_of, sign_headers
+from tests.helpers import (CTX_NOW, b64url, enrol, fake_runner, fixture_sources, make_router_db, point_of,
+                           router_store_of, sign_headers)
 from tests.test_discussion_chat import CHAT, DISC, chat
 from tests.test_steward_answers import STQ, cut_off_send, in_flight
 
@@ -622,6 +623,50 @@ def test_serving_binds_a_listener_it_could_not_once_its_address_can_be_trying_ag
     assert tries()[0] == ("server.listening", "lan") and tries()[-1] == ("server.listening", "wg")
     assert [line["error"] for line in logged(tmp_path, "server.listener_failed")][0] == "eaddrnotavail"
     assert ctx.runners[0].addresses == []  # both closed at the stop
+
+
+# M24 and M71 of the whole-branch review: the start reads hera's sessions and the conductors once, each within the
+# catalog's bound, before the loops begin, so that the engine's first tick shapes no item Positron's for want of its
+# session, nor registers one for want of its conductor's: a card served before the restart is shaped again as it was,
+# and the first tick writes no item event.
+
+def test_the_first_tick_after_a_start_follows_the_first_listing_and_writes_no_item_event(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    store = router_store_of(ctx.cfg, tmp_path)
+    store.parent.mkdir(parents=True, exist_ok=True)
+    # a pending card at local/ares-pipeline, a session of John's own group, from Codex, whose card rests on the router's
+    # parse alone, so that no program is run to shape it
+    make_router_db(store, [router_row(snapshot={**router_row()["snapshot"], "tool": "codex"})])
+    run(server.startup(ctx)); run(ctx.engine.tick())
+    assert (get_item(ctx.db, "qna:2b3b5c56de32")["state"], get_item(ctx.db, "qna:2b3b5c56de32")["positron"]) == (
+        "open", False)
+    head = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
+    replies = {("list",): json.loads((FIX / "catalog_list.json").read_text()), ("remote", "list"): [],
+               ("conductor", "status"): json.loads((FIX / "conductor_status.json").read_text())}
+    answer = fake_runner(replies, [])
+    async def slow(argv, **options):  # agent-deck, a moment long, as hera's own is
+        await asyncio.sleep(0.3)
+        return await answer(argv, **options)
+    ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=slow)  # the restart: nothing listed yet
+    ctx.sources = fixture_sources(ctx)
+    ctx.engine = Engine(ctx, ctx.sources)
+    ctx.holds.attach(ctx.engine)
+    first, tick = [], ctx.engine.tick
+    async def noted():
+        report = await tick()
+        if not first:
+            first.append([(row["type"], row["target"]) for row in ctx.db.execute(
+                "SELECT type, target FROM events WHERE seq > ?", (head,))])
+        return report
+    ctx.engine.tick = noted
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: first, timeout=10.0)
+        os.kill(os.getpid(), signal.SIGTERM)
+        await serving
+    run(go())
+    assert [event for event in first[0] if event[0] == "item"] == []
 
 
 def test_serving_reads_the_results_and_drops_pending_devices_each_minute_and_prunes_each_hour(tmp_path, monkeypatch):
