@@ -118,6 +118,8 @@ public final class StreamModel {
     /// applied, and a later return of the item is an arrival like any other (the re-review of slice D).
     private var takenByOwnWrite: Set<String> = []
     private var holding = false
+    /// Who holds the arrivals now (`setHolding(_:by:)`): the list holds while any of them does.
+    private var holders: Set<String> = []
     private var lastTouch: Date?
     /// The generation each of the last 100 updates' `departed` left the stream in, less the items that have come back into
     /// the stream since (`departed(since:)`). No view draws from it.
@@ -248,11 +250,14 @@ public final class StreamModel {
         filter = nil
     }
 
-    /// Holds arrivals while `holding` is true: while a touch is down, or while the list is scrolled away from its top
-    /// (§5.7). Turning it off shows them.
-    public func setHolding(_ holding: Bool) {
-        self.holding = holding
-        if !holding { releaseHeld() }
+    /// Holds arrivals while `holding` is true for `holder`: while a touch is down, or while the list is scrolled away from its
+    /// top (§5.7). Each holder, a window's touches or its list's scroll, says for itself, and the list holds while any of them
+    /// does, so that a lift in one of an iPad's windows lets in nothing a finger still holds in another (the re-review of
+    /// slice E). Once none holds, the held arrivals show.
+    public func setHolding(_ holding: Bool, by holder: String = "") {
+        if holding { holders.insert(holder) } else { holders.remove(holder) }
+        self.holding = !holders.isEmpty
+        if !self.holding { releaseHeld() }
     }
 
     /// Shows the held arrivals and clears the pill; holding stays as it is. With nothing held, nothing changes, and the rows

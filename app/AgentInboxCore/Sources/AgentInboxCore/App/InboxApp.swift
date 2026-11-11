@@ -423,12 +423,13 @@ public final class InboxApp {
         }
     }
 
-    /// A touch went down: it restarts the filter's idle clock (§5.5), holds the stream's arrivals until the screen releases
-    /// them (§5.7), and, at most once every 10 s, tells hera that John is here (CC-16).
-    public func touched() {
+    /// A touch went down: it restarts the filter's idle clock (§5.5), holds the stream's arrivals for `holder`, the window's
+    /// touches, until that window lets them go (`StreamModel.setHolding(_:by:)`, §5.7), and, at most once every 10 s, tells
+    /// hera that John is here (CC-16).
+    public func touched(by holder: String = "") {
         let at = now()
         stream.touched(at: at)
-        stream.setHolding(true)
+        stream.setHolding(true, by: holder)
         guard inFront, let client, let body = presence.touched(at: at) else { return }
         report(body, via: client)
     }

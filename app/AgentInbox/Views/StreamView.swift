@@ -620,9 +620,11 @@ private final class PositronFetching {
     var rows = PositronRowFetch()
 }
 
-/// Holds the stream's arrivals while a finger is down or the list is scrolled away from its top, and lets them in once neither
-/// is so (§5.7). `InboxApp.touched()` holds them as a touch goes down anywhere in the window; this lets them go. It reads the
-/// touches itself, so that a touch redraws it alone: redrawn at each touch, the screen's toolbar menu took no tap on its items.
+/// Holds the stream's arrivals while the list is scrolled away from its top, by the window's own name, and lets them go once it
+/// is back or the screen goes (§5.7). A finger down anywhere in the window holds them by another of the window's names
+/// (`InboxApp.touched(by:)`), which the window lets go of at the lift; the stream holds while any holder does, in this window
+/// or another (`StreamModel.setHolding(_:by:)`; the re-review of slice E). It reads the touches itself, so that a touch
+/// redraws it alone: redrawn at each touch, the screen's toolbar menu took no tap on its items.
 private struct HoldWhileTouched: View {
     let stream: StreamModel
     let scrolledAway: Bool
@@ -630,12 +632,8 @@ private struct HoldWhileTouched: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: touches.isDown, initial: true) { hold() }
-            .onChange(of: scrolledAway) { hold() }
-    }
-
-    private func hold() {
-        stream.setHolding(touches.isDown || scrolledAway)
+            .onChange(of: scrolledAway, initial: true) { stream.setHolding(scrolledAway, by: touches.scrollHolder) }
+            .onDisappear { stream.setHolding(false, by: touches.scrollHolder) }
     }
 }
 

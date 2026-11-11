@@ -2,10 +2,17 @@ import SwiftUI
 import UIKit
 
 /// Whether a finger is on the window, which the stream holds its arrivals for (§5.7): `TouchObserver` keeps it, and the
-/// screens read it from the environment.
+/// screens read it from the environment. Each window keeps its own, and holds the stream by its own names, so that the
+/// stream holds while any window does (`StreamModel.setHolding(_:by:)`; the re-review of slice E).
 @MainActor @Observable
 final class Touches {
     fileprivate(set) var isDown = false
+    /// The window's own, unique to it.
+    @ObservationIgnored private let window = UUID().uuidString
+    /// The holder a finger on the window holds the stream as.
+    var fingerHolder: String { "finger \(window)" }
+    /// The holder the window's stream list, scrolled away from its top, holds the stream as.
+    var scrollHolder: String { "scroll \(window)" }
 }
 
 /// A gesture recognizer on the whole window that never claims a touch: it reports when the first touch goes down and when

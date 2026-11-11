@@ -44,7 +44,8 @@ struct AgentInboxApp: App {
 /// A window over the app's model: what `content` draws of it once it is made, with the window's touches, and meanwhile the
 /// line of a store that cannot open. It is blurred whenever its scene is not active, and hands each link it gets to the model.
 /// Each window keeps its own finger state, so that a lift in one window does not release the arrivals a finger still holds
-/// in another (ruling on Task 38's touches).
+/// in another (ruling on Task 38's touches): a finger down holds the stream by the window's own name, and its lift, or the
+/// window's going, lets go of that hold alone (`StreamModel.setHolding(_:by:)`; the re-review of slice E).
 private struct AppWindow<Content: View>: View {
     let running: Running
     @ViewBuilder let content: (InboxApp) -> Content
@@ -56,7 +57,11 @@ private struct AppWindow<Content: View>: View {
             if let app = running.app {
                 content(app)
                     .environment(touches)
-                    .observingTouches(touches) { app.touched() }
+                    .observingTouches(touches) { app.touched(by: touches.fingerHolder) }
+                    .onChange(of: touches.isDown) { _, down in
+                        if !down { app.stream.setHolding(false, by: touches.fingerHolder) }
+                    }
+                    .onDisappear { app.stream.setHolding(false, by: touches.fingerHolder) }
             } else if running.failed {
                 Text(verbatim: Lines.storeCouldNotOpen)
                     .multilineTextAlignment(.center)

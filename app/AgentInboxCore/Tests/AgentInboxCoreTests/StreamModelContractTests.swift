@@ -346,6 +346,24 @@ import AgentInboxFixtures
         #expect(m.displayedIDs == model().orderedIDs && m.pill == nil)
     }
 
+    /// The re-review of slice E: the stream holds its arrivals while any holder holds, a finger in one window or another
+    /// window's list scrolled away from its top; a holder that lets go releases nothing while another still holds, and the
+    /// last to let go releases them.
+    @Test func arrivalsAreHeldWhileAnyHolderHolds() throws {
+        let m = model()
+        update(m, fixture(changing: "qna:2b3b5c56de32") { $0.stream = nil })
+        m.setHolding(true, by: "window A")
+        m.setHolding(true, by: "window B")
+        update(m, Fixtures.streamBasicItems())
+        #expect(m.pill == "1 new blocking ↑")
+        m.setHolding(false, by: "window B")
+        #expect(m.pill == "1 new blocking ↑", "window A still holds")
+        m.setHolding(false, by: "window B")
+        #expect(m.pill == "1 new blocking ↑")
+        m.setHolding(false, by: "window A")
+        #expect(m.pill == nil && m.displayedIDs == model().orderedIDs)
+    }
+
     /// A row the `sending` mark took away comes back in place at once when the mark is lifted (Undo, or a refusal): it never
     /// left the stream. An item that left the stream and comes back is an arrival, held like any other.
     @Test func whileHoldingALiftedSendingMarkReturnsItsRowAndAReturnToTheStreamIsHeld() throws {
