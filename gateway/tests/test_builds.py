@@ -545,18 +545,23 @@ def test_a_result_that_cannot_be_moved_records_nothing_and_is_read_again(tmp_pat
     done.unlink()
     assert len(take(ctx)) == 1 and len(records(ctx, "install")) == 1
 
-def test_a_request_that_no_result_names_within_two_hours_raises_the_refresh_notice(tmp_path):
-    # The coordinator's ruling from the tools stream: the bound is refresh_running's.
+def test_a_request_that_no_result_names_within_two_hours_raises_the_refresh_notice(tmp_path, caplog):
+    # The coordinator's ruling from the tools stream: the bound is refresh_running's. Amended for M51 of the final
+    # review: the failure's cause on the wire, and in the notice, is C9.3's `other`; `no_result` stays in the request's
+    # row and the log.
     ctx = make_ctx(tmp_path)
     d = enrol(ctx)
     set_build(ctx, d, "a" * 40, "2026-11-12T20:00:00.000Z")
     got = request_refresh(ctx.db, ctx.cfg, {"device_id": d, "name": "iPhone"}, "lan", T0)
     take(ctx, T0 + 2 * HOUR - 1)
     assert notices(ctx) == {}
+    caplog.set_level(logging.INFO, logger="agent_inbox")
     take(ctx, T0 + 2 * HOUR)
-    assert list(notices(ctx).values()) == ["Refresh failed on hera: no_result · the iPhone's build expires 2026-11-12"]
+    assert list(notices(ctx).values()) == ["Refresh failed on hera: other · the iPhone's build expires 2026-11-12"]
     assert ctx.db.execute("SELECT state FROM refresh_requests").fetchone()["state"] == NO_RESULT
-    assert last_refreshes(ctx.db)[d] == {"at": ts(T0 + 2 * HOUR), "status": "failed", "cause": NO_RESULT}
+    assert last_refreshes(ctx.db)[d] == {"at": ts(T0 + 2 * HOUR), "status": "failed", "cause": "other"}
+    assert [(e["event"], e["request"], e["device"]) for e in logged(caplog)] == [
+        ("refresh.no_result", got["request_id"], d)]
     assert request_refresh(ctx.db, ctx.cfg, {"device_id": "aaaaaaaaaaaa", "name": "iPad"}, "lan", T0 + 2 * HOUR + 1)
     put_result(ctx, "late.json", result(entry(device_id=d), request_id=got["request_id"], trigger="device"))
     take(ctx, T0 + 3 * HOUR)
@@ -614,7 +619,8 @@ def test_a_request_with_no_result_stands_until_its_own_device_installs(tmp_path)
     (item_id,) = notices(ctx)
     put_result(ctx, "pad.json", result(entry(device_id=IPAD, name="iPad")))     # a nightly run installs the iPad alone
     take(ctx, T0 + 2 * HOUR + 60)
-    assert notices(ctx) == {item_id: "Refresh failed on hera: no_result · the iPhone's build expires 2026-11-12"}
+    # Amended for M51 of the final review: C9.3's `other`, not the request row's `no_result`.
+    assert notices(ctx) == {item_id: "Refresh failed on hera: other · the iPhone's build expires 2026-11-12"}
     put_result(ctx, "phone.json", result(entry(device_id=d), run_id=RUN_2, finished_at="2026-11-09T10:05:00.000Z"))
     take(ctx, T0 + 3 * HOUR)
     assert notices(ctx) == {}

@@ -27,7 +27,9 @@ records every request; the coordinator's rulings on Task 12 and on Task 37, in 4
 writes its row and its `request.json`, and refused by the handler (`api.app._refusal_recorded`). That `request.json` is
 written in the transaction, last, since it names no commit: whatever starts the script, it builds the approved one.
 The row is `pending` until a result names it, `done` then; one that no result names within RUNNING_S is `no_result`, a
-failure of its device's refresh (the coordinator's ruling from the tools stream).
+failure of its device's refresh (the coordinator's ruling from the tools stream), which names C9.3's `other` as its
+cause, since C9.3's causes are the script's own and `no_result` is none of them, the row's state and the log saying
+which it was.
 
 Each result is read against C9.3, whose `commit`, `xcode.version`, `xcode.build`, `detail` and each device's
 `expires_at` may be null (CC-3; the coordinator's rulings F11 and from the tools stream); one out of that shape, or
@@ -79,7 +81,7 @@ APPROVED_KEY = "build_approved"  # meta: the approved build, `approved.json` but
 LAST_REFRESH_KEY = "refresh_last"  # meta: each device's last refresh by its id (`_refreshes`)
 TOO_SOON_S = 6 * 3600  # C3.5: a device's requests at least this far apart
 RUNNING_S = 2 * 3600  # C3.5's `refresh_running`: a request runs this long at most, and has no result after it
-NO_RESULT = "no_result"  # the cause, and the row's state, of a request that no result named within RUNNING_S
+NO_RESULT = "no_result"  # the state of the row of a request that no result named within RUNNING_S
 OTHER = "other"  # C9.3's cause of a failure that names none
 UNKNOWN_DATE = "unknown"  # the notice's `{date}` when neither the result nor the device's report gives an expiry
 DETAIL_MOST = 2000  # C9.3: a device's `detail`, the build's last lines, at most this many characters
@@ -305,7 +307,8 @@ def recount_refreshes(db: sqlite3.Connection, notices: Notices, now: float) -> N
 def last_refreshes(db: sqlite3.Connection) -> dict[str, dict]:
     """Each device's last refresh by its id, as C10.1's `builds[].last_refresh` gives it: `at`, the result's
     `finished_at`, or when its request was found to have no result; `status`, `ok` when it was installed and `failed`
-    when it was not; and `cause`, C9.3's, or `no_result`, or null. A device whose refresh was never tried has none."""
+    when it was not; and `cause`, C9.3's, `other` for a request that no result named, or null. A device whose refresh
+    was never tried has none."""
     return {device_id: {key: kept[key] for key in ("at", "status", "cause")}
             for device_id, kept in _refreshes(db).items()}
 
@@ -372,8 +375,8 @@ def _take(db: sqlite3.Connection, cfg: Config, notices: Notices, doc: dict, now:
 
 def _unanswered(db: sqlite3.Connection, cfg: Config, notices: Notices, now: float) -> None:
     """Each request still `pending` RUNNING_S after it was made, which no result has named: in one transaction, its
-    row `no_result`, and the device's last refresh failed with the cause `no_result`, under the device's name, with
-    the refresh notice (`_keep_refreshes`)."""
+    row `no_result`, and the device's last refresh failed with C9.3's cause `other`, under the device's name, with the
+    refresh notice (`_keep_refreshes`), the request and its device logged as `refresh.no_result`."""
     rows = db.execute("SELECT request_id, device_id FROM refresh_requests "
                       "WHERE state = 'pending' AND requested_at <= ? ORDER BY requested_at",
                       (now - RUNNING_S,)).fetchall()
@@ -384,10 +387,12 @@ def _unanswered(db: sqlite3.Connection, cfg: Config, notices: Notices, now: floa
         for row in rows:
             db.execute("UPDATE refresh_requests SET state = ? WHERE request_id = ?", (NO_RESULT, row["request_id"]))
             named = db.execute("SELECT name FROM devices WHERE device_id = ?", (row["device_id"],)).fetchone()
-            last[row["device_id"]] = {"at": ts(now), "status": "failed", "cause": NO_RESULT,
+            last[row["device_id"]] = {"at": ts(now), "status": "failed", "cause": OTHER,
                                       "name": row["device_id"] if named is None else named["name"],
                                       "expires_at": None, "detail": None}
         _keep_refreshes(db, cfg, notices, last, now)
+    for row in rows:
+        log_event("refresh.no_result", request=row["request_id"], device=row["device_id"])
 
 
 def _keep_refreshes(db: sqlite3.Connection, cfg: Config, notices: Notices, last: dict[str, dict], now: float) -> None:
