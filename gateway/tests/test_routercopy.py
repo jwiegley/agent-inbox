@@ -860,14 +860,16 @@ def test_approve_router_at_the_terminal(tmp_path, store, monkeypatch, capsys):
     answer("y")
     assert approve_router(a[:7]) == 0
     out = capsys.readouterr()
-    assert prompts[0] == f"Approve {a}? [y/N] "
     # amended for F15 of the whole-branch review: the first approval shows the commit it approves, its committer time
-    # and its subject, and the six files with their SHA-256 at it, before it asks
+    # and its subject, and the six files with their SHA-256 at it, before it asks; and for the residual round's ruling
+    # on the re-review of slice D: both questions and the whole output are pinned, the warning of a commit that lacks
+    # R1 and R2 (F14) between the files and the approval
+    assert prompts == [f"Approve {a}? [y/N] ", f"Approve {a} without R1 and R2? [y/N] "]
     at = ts(float(git(cfg.conductor_dir, "log", "-1", "--format=%ct", a)))
     files = [f"  director/{name} {hashlib.sha256(f'# {name} at A\n'.encode()).hexdigest()}" for name in COPY_FILES]
-    assert out.out.splitlines()[:3 + len(COPY_FILES)] == [
-        "No router copy is approved yet.", f"Commit {a}: {at} A", f"Files at {a[:12]}:", *files]
-    assert out.out.endswith(f"approved {a}\n")
+    assert out.out == "\n".join(["No router copy is approved yet.", f"Commit {a}: {at} A", f"Files at {a[:12]}:",
+                                 *files, lacking_warning(a, "R1", "R2"), f"approved {a}"]) + "\n"
+    assert out.err == ""
     answer("n")
     assert approve_router() == 1
     out = capsys.readouterr()
