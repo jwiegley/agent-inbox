@@ -2205,3 +2205,19 @@ def test_a_digest_or_an_undo_goes_only_to_the_conductor_it_was_accepted_for(tmp_
             return (await r.json())["hold_id"]
     hold_id = run(go())
     assert hold_end(ctx, hold_id)[0] == "dropped" and sends(ctx) == []
+
+
+# The coordinator's ruling on Task 40d (applied in the final wave): a reply that expires for want of a chat keeps the
+# request that its completed poll gave, so that the session's next reply reads its after_other_input mark (C2.2).
+
+def test_a_reply_that_expired_with_no_chat_keeps_the_request_its_poll_gave(tmp_path):
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    run(relisted(ctx, conductor_name=None))  # no conductor named for the session: no chat to begin
+    ctx.run = answering(ctx.calls, transcript={**completed("Digest: quiet."), "request_id": "req-1"})
+    assert ticked_at(ctx, 30) == 0 and rows(ctx)[0]["state"] == "sent"
+    assert ticked_at(ctx, 3601) == 0
+    (row,) = rows(ctx)
+    assert row["state"] == "held" and json.loads(row["baseline"])["request_id"] == "req-1"
+

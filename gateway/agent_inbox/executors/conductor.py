@@ -849,8 +849,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
         if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
             made = await _first_chat(ctx, row["session_id"], now)
             if made is None:  # no chat to take the reply yet: it waits, for the hour
-                if expired:
-                    _unmatched(ctx, row, now, event="conductor.no_chat")
+                if expired:  # keeping the request that the poll gave, for the session's next reply (C2.2)
+                    _unmatched(ctx, row, now, baseline=_learned(baseline, result), event="conductor.no_chat")
                 return 0
         return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=_learned(baseline, result),
                         observed=_observed_request(result))
