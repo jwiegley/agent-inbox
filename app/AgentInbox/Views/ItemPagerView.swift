@@ -101,6 +101,8 @@ struct ItemPagerView: View {
                 in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: armedKey != nil),
                 front: path.last == .item(first), active: path.last == .item(first),
                 screen: KeyResponder(commands) { keyCommand($0, on: screen, armedKey: armedKey, in: walk) })
+            // A shake of the window while the pager is in front is its Undo, which goes back to the item (§6.6, F1).
+            .background(ShakeTaker(active: path.last == .item(first)) { app.undoCommand(then: returnAfterUndo) })
             .onChange(of: due, initial: true) { _, move in take(move) }
             .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
@@ -460,8 +462,9 @@ struct ItemPagerView: View {
         try? app.timing.closed(id, outcome: outcome, key: nil, path: nil)
     }
 
-    /// Undo on the strip asked to undo the write to `target`, an item that opens on the item screen rather than a chat's: the
-    /// pager goes back to it once the stream has it again, unless John moves first (`ItemPager.returnTo`).
+    /// Undo on the strip, Z or ⌘Z, or a shake of the window, asked to undo the write to `target`, an item that opens on the
+    /// item screen rather than a chat's: the pager goes back to it once the stream has it again, unless John moves first
+    /// (`ItemPager.returnTo`).
     private func returnAfterUndo(_ target: String) {
         guard let item = app.items(ids: [target]).first, Destination.of(item) == .item(target) else { return }
         pager.returnTo(target)

@@ -126,7 +126,8 @@ private final class Running {
 }
 
 /// What reaches `InboxApp` from outside the window: `launched()` first, then each move to and from the front, each link, each
-/// change of network path, each shake (Undo, §6.6), and VoiceOver turning on or off, which doubles a write's hold (§6.6).
+/// change of network path, each shake (Undo, §6.6) that no item screen in front of the shaken window takes (`ShakeTakers`),
+/// and VoiceOver turning on or off, which doubles a write's hold (§6.6).
 @MainActor
 private final class Lifecycle {
     private let app: InboxApp
@@ -151,7 +152,12 @@ private final class Lifecycle {
             linksBeforeLaunch.forEach(open)
             linksBeforeLaunch = []
         }
-        shakes = ShakeDetector { Task { await app.undo() } }
+        // A shake the item screen in front of the shaken window takes goes back to the item it undid (F1); any other is
+        // the plain Undo.
+        shakes = ShakeDetector { window in
+            if ShakeTakers.take(in: window) { return }
+            Task { await app.undo() }
+        }
         app.voiceOverRunning = UIAccessibility.isVoiceOverRunning
         voiceOver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main

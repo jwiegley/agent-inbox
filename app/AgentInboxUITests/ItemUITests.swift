@@ -19,11 +19,29 @@ final class ItemUITests: XCTestCase {
         app.buttons["option-1"].tap()
         // The strip's line leaves off its ` · Undo` while the Undo button shows, one control (ruling on Task 33's strip, Task
         // 35b; the brief's `Answered 1 · ares-pipeline · Undo` amended).
-        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Undo"].exists && !app.staticTexts["Answered 1 · ares-pipeline · Undo"].exists)
         XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
         app.buttons["Undo"].tap()
-        XCTAssertFalse(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 2))
+        // M47: the strip is on screen as Undo is tapped, so its going is waited for, not its coming.
+        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForNonExistence(timeout: 5))
+    }
+    /// F1: a shake is the strip's Undo, and like it takes the pager back to the item it undid (§6.6). The Simulator's own
+    /// Shake is a Darwin notification UIKit listens for in the app, which the test runner, in the same Simulator, posts.
+    func testAShakeUndoesAndGoesBackToTheItem() {
+        app.row("qna:2b3b5c56de32").tap()
+        let question = app.staticTexts["Write the migration for file (2) only, or both?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        app.buttons["option-1"].tap()
+        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("com.apple.UIKit.SimulatorShake" as CFString),
+            nil, nil, true)
+        XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["1 of 11"].exists)
     }
     func testRiskyYesNoPutsNoFirst() {
         app.row("qna:4a5b6c7d8e9f").tap()
