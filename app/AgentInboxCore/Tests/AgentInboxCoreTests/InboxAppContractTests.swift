@@ -1125,15 +1125,14 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         a.touched()
         clock.advance(10)
         a.touched()
-        try await until { requests(f, to: "/v1/presence").count >= 2 }
-        // Each report goes in a task of its own, so under load they can reach hera in any order (F27's proof run saw it): the
-        // reports, not their order, are what this pins. The background's report, awaited, is the barrier, with no wait of a
+        // The reports go in one chain, so they reach hera in the order they were made, the background's last (the re-review of
+        // slice A restores the order this pinned before). The background's report, awaited, is the barrier, with no wait of a
         // fixed length (M49): a report the touch between the two had started would show as one more.
         await a.background()
-        #expect(bodies(f, to: "/v1/presence").sorted() == [
-            #"{"foreground":false,"touched_at":null}"#,
+        #expect(bodies(f, to: "/v1/presence") == [
             #"{"foreground":true,"touched_at":"2026-11-07T22:20:35.000Z"}"#,
             #"{"foreground":true,"touched_at":"2026-11-07T22:20:45.000Z"}"#,
+            #"{"foreground":false,"touched_at":null}"#,
         ])
     }
 

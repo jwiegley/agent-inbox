@@ -214,6 +214,9 @@ public final class InboxApp {
     /// The chats whose screens have all closed while a hold of theirs was pending: their models go once none is.
     @ObservationIgnored private var closedChats: Set<String> = []
     @ObservationIgnored private var presence = PresenceThrottle()
+    /// The last presence report on its way: each waits for the one before it, so that hera hears them in the order John made
+    /// them, and never hears him in front after he has left (`report(_:via:)`; the re-review of slice A).
+    @ObservationIgnored private var presenceReport: Task<Void, Never>?
     @ObservationIgnored private var inFront = false
     /// Counts each coming to and leaving the front, and each revocation, so that a foreground that waited can tell that the
     /// app has left the front since.
@@ -321,7 +324,7 @@ public final class InboxApp {
         guard visit == visits else { return }
         await stopTalking()
         guard visit == visits, let client else { return }
-        _ = try? await client.call(.presence(presence.leftForeground()))
+        await report(presence.leftForeground(), via: client).value
     }
 
     /// The device's network path changed: the next request tries the LAN first again (§13.1), and a sync relearns the order.
@@ -426,8 +429,22 @@ public final class InboxApp {
         let at = now()
         stream.touched(at: at)
         stream.setHolding(true)
-        guard inFront, let client, let report = presence.touched(at: at) else { return }
-        Task { _ = try? await client.call(.presence(report)) }
+        guard inFront, let client, let body = presence.touched(at: at) else { return }
+        report(body, via: client)
+    }
+
+    /// Sends the presence report `body` once every report made before it has gone, one chain of them, so that they reach hera
+    /// in the order they were made: the background's report, made last, is the last hera hears (CC-16; the re-review of
+    /// slice A). Returns the report on its way.
+    @discardableResult
+    private func report(_ body: PresenceBody, via client: GatewayClient) -> Task<Void, Never> {
+        let before = presenceReport
+        let task = Task {
+            await before?.value
+            _ = try? await client.call(.presence(body))
+        }
+        presenceReport = task
+        return task
     }
 
     // MARK: Items and chats
