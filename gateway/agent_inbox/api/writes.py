@@ -104,6 +104,9 @@ READ_BATCH_MOST = 200  # C3.3: the most notices that one batch marks read
 _ANSWERABLE = ("poll", "yesno")  # C3.3: the kinds that the answer call answers
 _DIGEST = re.compile(r"[0-9a-f]{64}")  # C5.1's display digest
 _IN_FLIGHT = ("held", "sending")  # an item whose hold or send is its pending answer: no other write takes it
+# The writes of John's that are no answer and whose holds hold their items `held` (`Applier.holds_target`): a 409 for
+# an item one of them holds names it as the winner (`_write_holding`).
+_HOLDING_WRITES = ("read", "read-batch", "done")
 # C1.4's states in which an answer the item holds is under way, or has decided it: that answer is the winner.
 _OWN_ANSWER = ("held", "sending", "answered", "awaiting_confirmation", "uncertain")
 # C1.4's states of an item that another than its own answer decided, whom its source names: a card's router row, or a
@@ -365,7 +368,7 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
         raise GatewayError("not_found")
     row = _row_of(item, row)
     if _taken(item, row, files, now):
-        raise _already_answered(item, row, files, now)
+        raise _already_answered(ctx.db, item, row, files, now)
     if item["kind"] not in _ANSWERABLE:
         raise GatewayError("not_answerable")
     mark = item["marks"]["needs_pane"]
@@ -420,22 +423,29 @@ def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: f
     return files is not None and steward_outcome(item, files, now) is not None
 
 
-def _already_answered(item: dict, row: RouterRow | None, files: StewardFiles | None, now: float) -> GatewayError:
+def _already_answered(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: StewardFiles | None,
+                      now: float) -> GatewayError:
     """C3.1's 409: `already_answered` with the winner beside it (`_winner`), and as args its choice, the item's default
-    and its Positron flag, from which C11.1's line is composed (`vocab.already_answered_line`; C11.0)."""
-    winner = _winner(item, row, files, now)
+    and its Positron flag, from which C11.1's line is composed (`vocab.already_answered_line`; C11.0). The one 409 of
+    every write that another holds or that is decided, the chats' (`api.chats._chat_taken`) among them."""
+    winner = _winner(db, item, row, files, now)
     default = None if item["default"] is None else item["default"]["text"]
     return GatewayError("already_answered", {"winner": winner}, key=winner["choice"], default=default,
                         positron=item["positron"])
 
 
-def _winner(item: dict, row: RouterRow | None, files: StewardFiles | None, now: float) -> dict:
-    """C3.1's winner of a taken item, its five keys present and `at` never null (the ruling F3): the answer the item
-    holds while it is held or being sent, or once it has decided the item, at its tap; else whom the item's source
-    names, its router row by its reply and the option the router keyed, at the time of the item's reason, or the
-    DECISIONS.md line that names its q-id, by its label and its letter, at its stamp, as the engine names it (F-7), so
-    that a default's line prints the default's own time; and an unknown winner, with no choice, where neither is read
-    or names one, at the time of the item's reason."""
+def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: StewardFiles | None, now: float) -> dict:
+    """C3.1's winner of a taken item, its five keys present and `at` never null (the ruling F3): a write of John's that
+    is no answer and holds the item, a Mark read, a batch read or a Done for now, by its hold's device
+    (`_write_holding`; M4 and M50 of the whole-branch review); the answer the item holds while it is held or being sent,
+    or once it has decided the item, at its tap; else whom the item's source names, its router row by its reply and the
+    option the router keyed, at the time of the item's reason, or the DECISIONS.md line that names its q-id, by its
+    label and its letter, at its stamp, as the engine names it (F-7), so that a default's line prints the default's own
+    time; and an unknown winner, with no choice, where neither is read or names one, at the time of the item's
+    reason."""
+    holding = _write_holding(db, item)
+    if holding is not None:
+        return holding
     answer = item["answer"]
     if item["state"] in _OWN_ANSWER and answer is not None:
         named, at = answer, answer["given_at"]
@@ -449,6 +459,24 @@ def _winner(item: dict, row: RouterRow | None, files: StewardFiles | None, now: 
     named = named or {"by": "unknown"}
     return {"by": named["by"], "device_id": named.get("device_id"), "via": named.get("via"),
             "choice": named.get("choice"), "at": at}
+
+
+def _write_holding(db: sqlite3.Connection, item: dict) -> dict | None:
+    """C3.1's winner of an item `held` by a write of John's that is no answer, a Mark read, a batch read or a Done for
+    now (`_HOLDING_WRITES`), while the item holds no answer in its own hold: the newest such hold still pending that
+    names it, as its target or among a batch's targets, by `app`, its device's id, no choice, at the time it was placed,
+    so that John's own pending write is never put down to the pane, nor to an old answer the item still holds (M4 and
+    M50 of the whole-branch review; the coordinator's ruling on Task 33, in 35c: C1.2's `by` has no `device`, and
+    `app` with the device's id names it). None for an item that no such hold holds."""
+    if item["state"] != "held" or (item["answer"] or {}).get("hold_id") is not None:
+        return None
+    ops = ", ".join("?" * len(_HOLDING_WRITES))
+    pending = db.execute(
+        f"SELECT device_id, created_at FROM holds WHERE state = 'held' AND op IN ({ops}) AND (target = ? OR EXISTS "
+        "(SELECT 1 FROM json_each(holds.targets) WHERE value = ?)) ORDER BY rowid DESC LIMIT 1",
+        (*_HOLDING_WRITES, item["id"], item["id"])).fetchone()
+    return None if pending is None else {"by": "app", "device_id": pending["device_id"], "via": None, "choice": None,
+                                         "at": ts(pending["created_at"])}
 
 
 def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, given: dict, binding: str,
@@ -591,7 +619,7 @@ def _mark(ctx: Context, request: web.Request, device_id: str, item_id: str, body
     now = ctx.clock.now()
     ctx.switches.check_writes(now)
     item = get_item(ctx.db, item_id)
-    _markable(item, read, now)
+    _markable(ctx.db, item, read, now)
     op, sig = "read" if read else "unread", request_sig(request)
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, op, item_id, hold_ms, now, request_sig=sig, note=reason,
@@ -634,7 +662,7 @@ def _read_given(body: dict) -> tuple[bool, str | None, int]:
     return read, reason, _hold_ms(body)
 
 
-def _markable(item: dict | None, read: bool, now: float) -> None:
+def _markable(db: sqlite3.Connection, item: dict | None, read: bool, now: float) -> None:
     """Whether `item` may be marked read, or with `read` false unread, refused in this order: `not_found`; a chat,
     which leaves the stream only by Done for now, `use_done`; an item held or being sent, whose hold or send is its
     pending answer, `already_answered` with the winner, as an answer to it would be (the coordinator's ruling on Task
@@ -647,12 +675,12 @@ def _markable(item: dict | None, read: bool, now: float) -> None:
     if item["id"].startswith("chat:"):
         raise GatewayError("use_done")
     if item["state"] in _IN_FLIGHT:
-        raise _already_answered(item, None, None, now)
+        raise _already_answered(db, item, None, None, now)
     if not read:
         if item["state"] != "marked_read":
             raise GatewayError("not_answerable")
     elif item["stream"] is None and item["state"] != "marked_read":
-        raise _already_answered(item, None, None, now)
+        raise _already_answered(db, item, None, None, now)
 
 
 def _held_by_write(item: dict) -> dict:
@@ -683,7 +711,7 @@ def _mark_batch(ctx: Context, request: web.Request, device_id: str, body: dict) 
     if any(item["kind"] != "notice" for item in items):
         raise GatewayError("notices_only")
     for item in items:
-        _markable(item, True, now)
+        _markable(ctx.db, item, True, now)
     sig = request_sig(request)
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, "read-batch", targets[0], hold_ms, now, targets=targets, request_sig=sig,
@@ -794,7 +822,7 @@ async def _reply(ctx: Context, item_id: str, body: dict) -> NoReturn:
         raise GatewayError("not_found")
     row = _row_of(item, row)
     if _taken(item, row, files, now):
-        raise _already_answered(item, row, files, now)
+        raise _already_answered(ctx.db, item, row, files, now)
     if in_answer_grammar(outbound(text)):
         raise GatewayError("use_answer_bar")
     raise GatewayError("not_answerable")
@@ -913,7 +941,7 @@ def _steward_question(ctx: Context, item_id: str, files: StewardFiles | None, no
     if not item_id.startswith("stq:"):
         raise GatewayError("not_answerable")
     if _taken(item, None, files, now):
-        raise _already_answered(item, None, files, now)
+        raise _already_answered(ctx.db, item, None, files, now)
     return item
 
 

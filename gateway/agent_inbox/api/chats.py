@@ -443,19 +443,12 @@ def _done(ctx: Context, request: web.Request, device_id: str, chat_id: str, body
 
 
 def _chat_taken(ctx: Context, chat: dict, now: float) -> GatewayError:
-    """C3.1's 409 for a write to `chat` that another write holds or that has left the stream: while a Done for now
-    still pending holds it, `already_answered` naming that hold's device as its winner, `by` `app` with no choice, at
-    the time the hold was placed, so that John's own Done is never put down to the pane (the coordinator's ruling on
-    Task 33, in 35c: C1.2's `by` has no `device`, and `app` with the device's id names it); else the winner that the
-    item writes name (`writes._already_answered`)."""
-    pending = None if chat["state"] != "held" else ctx.db.execute(
-        "SELECT device_id, created_at FROM holds WHERE target = ? AND op = 'done' AND state = 'held' "
-        "ORDER BY rowid DESC LIMIT 1", (chat["id"],)).fetchone()
-    if pending is None:
-        return _already_answered(chat, None, None, now)
-    winner = {"by": "app", "device_id": pending["device_id"], "via": None, "choice": None,
-              "at": ts(pending["created_at"])}
-    return GatewayError("already_answered", {"winner": winner}, key=None, default=None, positron=chat["positron"])
+    """C3.1's 409 for a write to `chat` that another write holds or that has left the stream, the item writes' one 409
+    (`writes._already_answered`): while a Done for now still pending holds it, `already_answered` naming that hold's
+    device as its winner, `by` `app` with no choice, at the time the hold was placed, so that John's own Done is never
+    put down to the pane (the coordinator's ruling on Task 33, in 35c: C1.2's `by` has no `device`, and `app` with the
+    device's id names it; `writes._write_holding`); else the winner that the item writes name."""
+    return _already_answered(ctx.db, chat, None, None, now)
 
 
 async def _apply_done(ctx: Context, hold: dict) -> None:

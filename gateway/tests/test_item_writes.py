@@ -891,3 +891,80 @@ def test_a_second_not_a_question_on_an_item_already_reported_writes_no_second_re
     run(go())
     assert get_item(ctx.db, QNA)["reason"]["code"] == "noise" and hold_states(ctx) == ["applied", "applied"]
     assert noise_rows(ctx) == [(QNA, DEDUPE, "local/ares-pipeline", d, float(NOW))]
+
+
+from agent_inbox.model import option
+
+STEWARD_ASKER = {"session_id": "5e6f7a8b-1794003600", "title": "nix-steward", "tool": "claude", "host": "hera",
+                 "group": "conductor", "conductor": "nix-steward", "steward": "nix-steward", "topic": "nix-config"}
+
+# M4 and M50 of the whole-branch review: an item that a Mark read or a batch read holds, with no answer of its own in
+# flight, is held by that write, and every call that it refuses names that hold's device as C3.1's winner, by `app`,
+# with no choice, at the hold's created_at, as a Done for now names its own (`chats._chat_taken`), never an unknown
+# winner and the pane's line: an answer, another read, a reply, More and Drop alike.
+
+def answer_body(item, **kw):
+    return {"answer_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "choice": "1", "condition": None,
+            "display_digest": item["display_digest"], "given_at": ts(NOW), "outbox": False, "path": "screen",
+            "hold_ms": 3000, **kw}
+
+
+def test_each_write_refused_by_a_mark_reads_hold_names_the_reads_device(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    card = add(ctx, QNA, "poll", options=[option("1", "Strict"), option("2", "Permissive")])
+    stq = add(ctx, STQ, "poll", options=[option("A", "pin")], asker={**STEWARD_ASKER})
+    stq["native"].update(steward="nix-steward", q_id="nix-4")
+    put_item(ctx.db, stq, float(NOW), ctx.tag_key)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = []
+            for item_id in (QNA, STQ):
+                assert (await read(c, d, item_id)).status == 202
+            placed = {row["target"]: row["created_at"] for row in ctx.db.execute("SELECT target, created_at FROM holds")}
+            for item_id, path, payload in (
+                    (QNA, f"/v1/items/{QNA}/answer", answer_body(get_item(ctx.db, QNA))),
+                    (QNA, f"/v1/items/{QNA}/read", {"read": True, "reason": "noise", "hold_ms": 0}),
+                    (QNA, f"/v1/items/{QNA}/reply", {"message_id": MESSAGE_ID, "text": "Use file (2).",
+                                                     "display_digest": "0" * 64, "hold_ms": 0}),
+                    (STQ, f"/v1/items/{STQ}/more", {"hold_ms": 0}),
+                    (STQ, f"/v1/items/{STQ}/drop", {"display_digest": get_item(ctx.db, STQ)["display_digest"],
+                                                    "confirmed": True, "hold_ms": 0})):
+                r = await post(c, d, path, payload)
+                body = await r.json()
+                got.append((r.status, body["error"]["code"], body["winner"], placed[item_id]))
+            return got
+    for status, code, winner, placed in run(go()):
+        assert (status, code) == (409, "already_answered")
+        assert winner == {"by": "app", "device_id": d, "via": None, "choice": None, "at": ts(placed)}
+
+
+def test_a_notice_that_a_batch_read_holds_names_the_batchs_device(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    add(ctx, PAGE, "notice"); add(ctx, "page:" + "5" * 32, "notice")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, "/v1/items/read", {"ids": [PAGE, "page:" + "5" * 32], "hold_ms": 3000})
+            assert r.status == 202
+            r = await read(c, d, "page:" + "5" * 32)  # the batch's second notice, not its target
+            return r.status, await r.json()
+    status, body = run(go())
+    (placed,) = [row["created_at"] for row in ctx.db.execute("SELECT created_at FROM holds")]
+    assert (status, body["error"]["code"], body["winner"]) == (
+        409, "already_answered", {"by": "app", "device_id": d, "via": None, "choice": None, "at": ts(placed)})
+
+
+def test_an_uncertain_item_with_an_old_answer_held_by_a_mark_read_names_the_read_not_the_old_answer(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    old = {"answer_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "by": "app", "device_id": "0123456789ab", "via": None,
+           "path": "screen", "choice": "2", "condition": None, "text": None, "given_at": ts(NOW - 600),
+           "hold_id": None, "due_at": None, "receipt": None, "decision": None}
+    add(ctx, QNA, "poll", state="uncertain", answer=old, options=[option("1", "Strict"), option("2", "Permissive")])
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await read(c, d, QNA)).status == 202
+            r = await post(c, d, f"/v1/items/{QNA}/answer", answer_body(get_item(ctx.db, QNA)))
+            return r.status, await r.json()
+    status, body = run(go())
+    (placed,) = [row["created_at"] for row in ctx.db.execute("SELECT created_at FROM holds")]
+    assert (status, body["winner"]) == (
+        409, {"by": "app", "device_id": d, "via": None, "choice": None, "at": ts(placed)})
