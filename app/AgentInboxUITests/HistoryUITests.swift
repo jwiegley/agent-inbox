@@ -54,7 +54,10 @@ final class HistoryUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["No deadline. The session waits."].exists)
         XCTAssertFalse(app.staticTexts["item-question"].exists)
         app.swipeTheDetail(up: true)
-        sleep(2)
+        // A Mark read puts its strip up as the write begins, which a scroll that marked the notice read would have done by
+        // the time XCTest has the app idle again after a second swipe, back down: no fixed wait decides it (M49).
+        app.swipeTheDetail(up: false)
+        XCTAssertTrue(app.staticTexts["notice-text"].exists)
         XCTAssertFalse(app.staticTexts["Marked read · director"].exists)
         app.backOnTheStack()
         XCTAssertTrue(app.row("page:0123456789abcdef0123456789abcdef").waitForExistence(timeout: 5))
@@ -297,11 +300,19 @@ final class HistoryUITests: XCTestCase {
     /// disabled offers none (M8; it offered one hera refused before).
     func testChatFromTheHistoryOpensTheStewardsChat() {
         openHistoryOfEachKind()
+        let chat = app.buttons["Chat"]
+        // M19: no wait for something not to come. The steward's row shows its Chat; the poll's row, swiped in turn, closes it
+        // and shows none of its own, which a Chat it offered would have shown as the swipe ended.
+        row("Answered A · D-3").swipeLeft()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
         row("Answered 2 · 9 s").swipeLeft()
-        XCTAssertFalse(app.buttons["Chat"].waitForExistence(timeout: 2))
+        XCTAssertTrue(chat.waitForNonExistence(timeout: 5))
+        row("Answered 2 · 9 s").swipeLeft()
+        XCTAssertFalse(chat.exists)
         XCTAssertTrue(app.staticTexts["Today"].exists)
         row("Answered A · D-3").swipeLeft()
-        app.buttons["Chat"].tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        chat.tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
     }
 
