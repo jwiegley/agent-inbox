@@ -39,7 +39,7 @@ class NotSent:
     text: str
 
 
-NOT_SENT = NotSent(RECEIPTS[("refused", "not_sent")])  # "Not sent"
+NOT_SENT = NotSent(RECEIPTS[("dropped", "not_sent")])  # C11.2's drop of an applier that sent nothing: "Not sent"
 
 
 @dataclass(frozen=True)

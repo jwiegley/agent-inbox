@@ -83,8 +83,13 @@ POLL_S = 0.25  # `run` looks for holds due this often, so a hold takes effect at
 # await, within the store's busy timeout; a hold applied here this long ago whose applier wrote nothing is settled as a
 # start settles one (`_settle_left`; M14 of the whole-branch review).
 APPLIED_BOUND_S = 30.0
-_NOT_SENT = RECEIPTS[("refused", "not_sent")]  # C11.2's and C11.5's plain "Not sent"
-_RESTARTED = RECEIPTS[("dropped", "restart")]  # "Not sent: gateway restarted"
+# The lines of a drop, C11.2's `dropped` rows, one source for each (M55 of the whole-branch review): a write that took
+# no effect, `not_sent` and `revoked`'s "Not sent"; the restart's "Not sent: gateway restarted"; and a resolved drop's
+# "Not sent", the head of C11.2's `resolved` row, which `_resolved` follows with C11.1's winner line, lowered.
+_DROPPED = {code: text for (state, code), text in RECEIPTS.items() if state == "dropped"}
+_NOT_SENT = _DROPPED["not_sent"]
+_RESTARTED = _DROPPED["restart"]
+_RESOLVED_HEAD = _DROPPED["resolved"].partition(": ")[0]
 _UNCERTAIN = RECEIPTS[("uncertain", None)]  # "Uncertain: check the session"
 # C8.6's steward calls that change no item: their applier, the conductor route's, writes the send's row of
 # `conductor_sends`, naming the hold, before it types anything (`executors.conductor.apply_typed`), so that an applied
@@ -315,7 +320,7 @@ class Holds:
             if row is None or row["state"] != "held":
                 return None
             if (void := self._void(row, now)) is not None:
-                self._drop(hold_id, void, _NOT_SENT, now)
+                self._drop(hold_id, void, _DROPPED[void], now)
                 hold = None
             elif not self._take(hold_id, "applied"):
                 return None
@@ -615,11 +620,13 @@ class Holds:
         return found is None or found["state"] != "held"
 
     def _resolved(self, winner: dict | None, target: str) -> str:
-        """The text of a drop on `target`, which resolved during its hold with `winner` (`drop_for_target`). A winner
-        that is no C3.1 winner, or whose line cannot be printed, is a fault of the gateway's own, logged as
-        `holds.bad_winner` with the error's class (the coordinator's ruling on Task 29), and gives `Not sent`."""
+        """The text of a drop on `target`, which resolved during its hold with `winner` (`drop_for_target`): the head of
+        C11.2's `resolved` row, `Not sent`, alone for no winner, and else followed by C11.1's line for the winner,
+        lowered, which for the pane's is that row whole. A winner that is no C3.1 winner, or whose line cannot be
+        printed, is a fault of the gateway's own, logged as `holds.bad_winner` with the error's class (the coordinator's
+        ruling on Task 29), and gives `Not sent`."""
         if winner is None:
-            return _NOT_SENT
+            return _RESOLVED_HEAD
         item = get_item(self.ctx.db, target)
         names = {device["device_id"]: device["name"] for device in roster(self.ctx.db)}
         try:
@@ -627,8 +634,8 @@ class Holds:
                                          positron=True if item is None else item["positron"])
         except (AttributeError, KeyError, TypeError, ValueError) as error:  # no dict, a `by` outside C1.2's, no line
             log_event("holds.bad_winner", target=target, error=type(error).__name__.lower())
-            return _NOT_SENT
-        return f"{_NOT_SENT}: {said[:1].lower()}{said[1:].removesuffix('.')}"
+            return _RESOLVED_HEAD
+        return f"{_RESOLVED_HEAD}: {said[:1].lower()}{said[1:].removesuffix('.')}"
 
     def _take(self, hold_id: str, state: str, reason: dict | None = None, *, moving: str = "held") -> bool:
         """Move the hold `hold_id` from `moving`, `held` but for `_unsent`'s move, to `state`, with `reason`, by

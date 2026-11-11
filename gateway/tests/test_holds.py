@@ -1257,3 +1257,29 @@ def test_a_hold_applied_here_whose_applier_wrote_is_left_as_it_is_once_its_bound
     run(ctx.holds.tick(ctx.clock.now()))
     assert (holds_of(ctx)[hold["hold_id"]], get_item(ctx.db, ITEM)["state"]) == ("applied", "sending")
     assert records(ctx, "hold-drop", "hold-uncertain") == []
+
+
+# M55 of the whole-branch review, its DRY half (the coordinator's ruling): the lines of a drop are C11.2's `dropped`
+# rows, one source, and a resolved drop's line is that row's head followed by C11.1's winner line, lowered, so that the
+# pane's winner gives the row whole.
+
+from agent_inbox.vocab import RECEIPTS, line
+
+def test_each_drops_line_is_c11_2s_dropped_row(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(recording([])))
+    revoked = ctx.holds.place("aaaaaaaaaaaa", "answer", "qna:000000000001", 0, T0)  # no device the roster holds
+    switched = ctx.holds.place(DEVICE, "answer", "qna:000000000002", 1000, T0)
+    pane = ctx.holds.place(DEVICE, "answer", "qna:000000000003", 3000, T0)
+    unnamed = ctx.holds.place(DEVICE, "answer", "qna:000000000004", 3000, T0)
+    run(ctx.holds.tick(T0))
+    ctx.cfg.kill_switch_path.touch()
+    run(ctx.holds.tick(T0 + 1))
+    ctx.holds.drop_for_target("qna:000000000003", {**WINNER, "by": "pane", "choice": "B"}, T0 + 2)
+    ctx.holds.drop_for_target("qna:000000000004", None, T0 + 2)
+    texts = {event["hold_id"]: event["reason"]["text"] for event in hold_events(ctx) if event["state"] == "dropped"}
+    assert texts == {revoked["hold_id"]: RECEIPTS[("dropped", "revoked")],
+                     switched["hold_id"]: RECEIPTS[("dropped", "not_sent")],
+                     pane["hold_id"]: line(RECEIPTS[("dropped", "resolved")], TZ, key="B"),
+                     unnamed["hold_id"]: RECEIPTS[("dropped", "resolved")].partition(": ")[0]}
