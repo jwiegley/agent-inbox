@@ -20,15 +20,16 @@ public enum RowAction: Equatable, Sendable {
     /// The action's name for VoiceOver (§15): `Answer 1: File (2) only, recommended`, `Mark read`, `Copy id`.
     public var accessibilityName: String {
         switch self {
-        case .answer(let key, _, let label, let recommended): "Answer \(key): \(label)" + (recommended ? ", recommended" : "")
+        case .answer(let key, _, let label, let recommended):
+            Lines.answerAction(key: key, label: label, recommended: recommended)
         case .more: Lines.moreOptions
-        case .open: "Open"
-        case .read: "Mark read"
-        case .doneForNow: "Done for now"
-        case .chat: "Chat"
-        case .openPane: "Open pane"
-        case .notAQuestion: "Not a question"
-        case .copyId: "Copy id"
+        case .open: Lines.openAction
+        case .read: Lines.markReadAction
+        case .doneForNow: Lines.doneForNowAction
+        case .chat: Lines.chatAction
+        case .openPane: Lines.openPaneAction
+        case .notAQuestion: Lines.notAQuestionAction
+        case .copyId: Lines.copyIdAction
         }
     }
 }
@@ -87,7 +88,7 @@ public struct RowActions: Equatable, Sendable {
             }
             leading = options.prefix(3).enumerated().map { place, option in
                 let label = option.label ?? option.key
-                let title = leadingFullSwipe && place == 0 ? "\(option.key) · \(label) ★" : option.key
+                let title = leadingFullSwipe && place == 0 ? Lines.fullSwipeTitle(key: option.key, label: label) : option.key
                 return .answer(key: option.key, title: title, label: label, recommended: option.recommended)
             }
             if options.count > 3 { leading.append(.more) }

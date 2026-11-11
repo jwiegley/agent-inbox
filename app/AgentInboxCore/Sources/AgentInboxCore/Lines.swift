@@ -1016,6 +1016,102 @@ public enum Lines {
         }
     }
 
+    // MARK: The rows' words (§5.2, §5.6, §15; M41, M55)
+
+    /// A row's mark for when the asker acts alone: `⏲ 17:00Z`, its own cell, or `⏲ 14:02`.
+    public static func deadlineMark(_ when: String) -> String {
+        "⏲ \(when)"
+    }
+
+    /// A row's mark for a time-sensitive item.
+    public static let timeSensitiveMark = "time-sensitive"
+    /// A row's mark for an answer that may not have landed (receipt state `uncertain`).
+    public static let checkMark = "Check"
+    /// A row's mark for a default that won before John's answer (receipt state `not_applied`).
+    public static let notAppliedMark = "Not applied"
+    /// A row's mark for a steward's 4-hour re-page.
+    public static let stillOpenMark = "still open 4h"
+
+    /// A row's mark for a question read again at `time` (UX-15): `re-read 14:02`.
+    public static func rereadMark(_ time: String) -> String {
+        "re-read \(time)"
+    }
+
+    /// A row's mark for an answer waiting in the outbox (§9.5).
+    public static let queuedMark = "queued"
+    /// A row's mark for an item that cannot be answered here.
+    public static let needsPaneMark = "needs the pane"
+
+    /// A kind's tag on its row, its header and the filter bar: `POLL`, `YES/NO`, `CHAT`, `NOTICE`, and a kind this build does
+    /// not know, uppercased.
+    public static func kindTag(_ kind: ItemKind) -> String {
+        switch kind {
+        case .poll: "POLL"
+        case .yesno: "YES/NO"
+        case .chat: "CHAT"
+        case .notice: "NOTICE"
+        default: kind.rawValue.uppercased()
+        }
+    }
+
+    /// A kind as VoiceOver says it on a row: `Poll`, `Yes or no`, `Chat`, `Notice`, and a kind this build does not know, as
+    /// the gateway wrote it.
+    public static func kindSpoken(_ kind: ItemKind) -> String {
+        switch kind {
+        case .poll: "Poll"
+        case .yesno: "Yes or no"
+        case .chat: "Chat"
+        case .notice: "Notice"
+        default: kind.rawValue
+        }
+    }
+
+    /// The item screen's header line: the kind's tag, with ` !` when its risk is not routine, then the title, the host, the
+    /// age and the short id, joined by ` · `: `POLL · ares-pipeline · hera · 11m · q-2b3b5c`.
+    public static func headerFirstLine(kindTag: String, bang: Bool, title: String, host: String, age: String, shortId: String)
+        -> String
+    {
+        [bang ? "\(kindTag) !" : kindTag, title, host, age, shortId].joined(separator: " · ")
+    }
+
+    /// A row's answer as VoiceOver and the menus name it: `Answer 1: File (2) only, recommended`.
+    public static func answerAction(key: String, label: String, recommended: Bool) -> String {
+        "Answer \(key): \(label)" + (recommended ? ", recommended" : "")
+    }
+
+    /// The full swipe's answer on its button, the recommended option's: `1 · File (2) only ★`.
+    public static func fullSwipeTitle(key: String, label: String) -> String {
+        "\(key) · \(label) ★"
+    }
+
+    /// A row's action that opens the item.
+    public static let openAction = "Open"
+    /// A row's action that marks a notice or a question read.
+    public static let markReadAction = "Mark read"
+    /// A row's action that closes a chat until the agent writes again.
+    public static let doneForNowAction = "Done for now"
+    /// A row's and a bar's action that opens the item's chat.
+    public static let chatAction = "Chat"
+    /// A row's action that opens the asking session's pane.
+    public static let openPaneAction = "Open pane"
+    /// A row's and a screen's action that marks an item noise (§6.10).
+    public static let notAQuestionAction = "Not a question"
+    /// A row's and a screen's action that copies the item's id.
+    public static let copyIdAction = "Copy id"
+
+    /// A steward question's Reply, which takes a letter and a condition (§6.4).
+    public static let replyWithCondition = "Reply (letter, condition)"
+    /// A yes/no's Chat whose session takes No, then a message (§6.4).
+    public static let chatAfterNo = "Chat (No, then chat)"
+
+    /// The filter bar's word for a filter on risky items.
+    public static let riskyFilterWord = "risky"
+
+    /// The filter bar's word for a filter on `topic`: `+nix-config`.
+    public static func topicFilterWord(_ topic: String) -> String {
+        "+\(topic)"
+    }
+
     // MARK: A store that cannot open (§13.7)
 
     /// The window's line while the app's model cannot be made because its store does not open: a protection that cannot be

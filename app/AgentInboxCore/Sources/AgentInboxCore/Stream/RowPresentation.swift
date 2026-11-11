@@ -22,14 +22,14 @@ public enum RowMark: Equatable, Sendable {
     /// The words the row shows and VoiceOver reads.
     public var text: String {
         switch self {
-        case .deadline(let when): "⏲ \(when)"
-        case .timeSensitive: "time-sensitive"
-        case .check: "Check"
-        case .notApplied: "Not applied"
-        case .stillOpen: "still open 4h"
-        case .reread(let time): "re-read \(time)"
-        case .queued: "queued"
-        case .needsPane: "needs the pane"
+        case .deadline(let when): Lines.deadlineMark(when)
+        case .timeSensitive: Lines.timeSensitiveMark
+        case .check: Lines.checkMark
+        case .notApplied: Lines.notAppliedMark
+        case .stillOpen: Lines.stillOpenMark
+        case .reread(let time): Lines.rereadMark(time)
+        case .queued: Lines.queuedMark
+        case .needsPane: Lines.needsPaneMark
         }
     }
 }
@@ -146,25 +146,13 @@ public struct RowPresentation: Equatable, Sendable {
 }
 
 extension ItemKind {
-    /// The row's tag (§5.2). `StreamFilter.label` spells the same four words for the filter bar.
+    /// The row's tag (§5.2), `Lines.kindTag`, which the filter bar spells alike.
     fileprivate var rowLabel: String {
-        switch self {
-        case .poll: "POLL"
-        case .yesno: "YES/NO"
-        case .chat: "CHAT"
-        case .notice: "NOTICE"
-        default: rawValue.uppercased()
-        }
+        Lines.kindTag(self)
     }
 
-    /// The kind as VoiceOver says it; a kind this build does not know, as the gateway wrote it.
+    /// The kind as VoiceOver says it, `Lines.kindSpoken`.
     fileprivate var spokenWord: String {
-        switch self {
-        case .poll: "Poll"
-        case .yesno: "Yes or no"
-        case .chat: "Chat"
-        case .notice: "Notice"
-        default: rawValue
-        }
+        Lines.kindSpoken(self)
     }
 }

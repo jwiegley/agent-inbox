@@ -35,10 +35,9 @@ public enum HeaderLines {
     /// other source has no status line.
     public static func make(item: Item, now: Date, timeZone: TimeZone) -> HeaderLine {
         let row = RowPresentation.make(item: item, local: noMarks, now: now, timeZone: timeZone)
-        let first = [
-            row.bang ? "\(row.kindLabel) !" : row.kindLabel, row.title, item.asker.host,
-            Ages.short(since: item.since, now: now), Ids.shortId(item.id),
-        ].joined(separator: " · ")
+        let first = Lines.headerFirstLine(
+            kindTag: row.kindLabel, bang: row.bang, title: row.title, host: item.asker.host,
+            age: Ages.short(since: item.since, now: now), shortId: Ids.shortId(item.id))
         return HeaderLine(
             first: first, status: status(of: item, now: now, timeZone: timeZone).joined(separator: " · "),
             contextMark: nonEmpty(item.risk.contextWord).map(Lines.contextMentions))

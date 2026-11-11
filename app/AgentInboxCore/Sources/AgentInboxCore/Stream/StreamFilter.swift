@@ -41,14 +41,13 @@ public struct StreamFilter: Equatable, Sendable {
     /// `YES/NO`, `CHAT` and `NOTICE` in that order, then any kind this build does not know, uppercased; then the host, the
     /// group, the steward, `+<topic>` and `risky`.
     public var label: String {
-        var parts = Self.kindLabels.filter { kinds.contains($0.kind) }.map(\.label)
-        parts += kinds.filter { !$0.isKnown }.map { $0.rawValue.uppercased() }.sorted()
-        parts += [host, group, steward, topic.map { "+\($0)" }].compactMap { $0 }
-        if riskyOnly { parts.append("risky") }
+        var parts = Self.knownKinds.filter(kinds.contains).map(Lines.kindTag)
+        parts += kinds.filter { !$0.isKnown }.map(Lines.kindTag).sorted()
+        parts += [host, group, steward, topic.map(Lines.topicFilterWord)].compactMap { $0 }
+        if riskyOnly { parts.append(Lines.riskyFilterWord) }
         return parts.joined(separator: ", ")
     }
 
-    private static let kindLabels: [(kind: ItemKind, label: String)] = [
-        (.poll, "POLL"), (.yesno, "YES/NO"), (.chat, "CHAT"), (.notice, "NOTICE"),
-    ]
+    /// The kinds this build knows, in the order the filter bar names them, each by its tag (`Lines.kindTag`).
+    private static let knownKinds: [ItemKind] = [.poll, .yesno, .chat, .notice]
 }

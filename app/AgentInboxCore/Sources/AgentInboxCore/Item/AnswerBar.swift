@@ -238,16 +238,16 @@ extension AnswerBar {
     }
 
     private static func replyButton(_ escape: Escape) -> EscapeButton {
-        let title = escape.via == .stewardCondition ? "Reply (letter, condition)" : "Reply"
+        let title = escape.via == .stewardCondition ? Lines.replyWithCondition : Lines.reply
         return button(escape, title: title, carriedBy: [.stewardCondition])
     }
 
     private static func chatButton(_ escape: Escape) -> EscapeButton {
-        button(escape, title: escape.via == .noThenChat ? "Chat (No, then chat)" : "Chat", carriedBy: [.conductor, .discussion])
+        button(escape, title: escape.via == .noThenChat ? Lines.chatAfterNo : Lines.chatAction, carriedBy: [.conductor, .discussion])
     }
 
     private static func moreButton(_ escape: Escape) -> EscapeButton {
-        button(escape, title: "More", carriedBy: [.conductor])
+        button(escape, title: Lines.more, carriedBy: [.conductor])
     }
 
     /// `escape` as a button titled `title`: enabled only when the gateway enables it and it goes by one of `carriedBy`, the
