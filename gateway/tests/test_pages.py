@@ -9,6 +9,7 @@ from agent_inbox.readers.scanstate import host_of, parse_pass
 from agent_inbox.readers.catalog import parse_session
 from agent_inbox.shape.pages import shape_page, shape_pipe, shape_missed_menu, missed_menus, UNVERIFIED
 from agent_inbox.store import get_item, put_item
+from agent_inbox.sanitize import sanitize
 from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, REFUSALS
 
 FIX = Path(__file__).parent / "fixtures"
@@ -750,6 +751,18 @@ def test_the_asker_block_is_the_catalogs_else_what_the_source_recorded():
     assert common.asker_block(None, "local", {"session": "not an id"}) == {"session_id": None, "title": None,
                                                                          "tool": "claude"}
     assert common.asker_block(None, "local/x", None) == {} and common.asker_block(None) == {}
+
+
+def test_the_asker_blocks_group_and_conductor_are_served_sanitized():
+    # M34 of the whole-branch review: agent-deck's group and conductor_name are served text, sanitized as the title
+    # is; neither is in the display digest, and the Positron rule still reads the row's own group (`is_positron`).
+    key = "sk-ant-api03-" + "Ab3Xz9Qw" * 6
+    odd = dataclasses.replace(IDLE, group="work\u202e\x1b[2J " + key, conductor_name="x\u200bsteward\x07")
+    block = common.asker_block(odd)
+    assert (block["group"], block["conductor"]) == (sanitize("work\u202e\x1b[2J " + key),
+                                                    sanitize("x\u200bsteward\x07"))
+    assert key not in block["group"] and "\u202e" not in block["group"] and "\u200b" not in block["conductor"]
+    assert common.asker_block(dataclasses.replace(IDLE, group=None, conductor_name=None))["group"] is None
 
 
 def test_the_chat_object_and_the_needs_pane_escape():
