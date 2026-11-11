@@ -46,11 +46,6 @@ import AgentInboxFixtures
         History.todayLine(items, answerDurationsMs: durations, now: now, timeZone: zone ?? tz)
     }
 
-    /// Compiles only for a type that is `Equatable` and `Sendable`, which the brief makes the history's two value types.
-    func isEquatableAndSendable<T: Equatable & Sendable>(_ type: T.Type) -> Bool {
-        true
-    }
-
     // MARK: The days
 
     @Test func theFixtureHasOneItemInTheHistory() {
@@ -415,7 +410,8 @@ import AgentInboxFixtures
     // MARK: The types, and the store
 
     @Test func theTypesAreValuesTheAppCanBuild() {
-        #expect(isEquatableAndSendable(HistoryDay.self) && isEquatableAndSendable(HistoryAction.self))
+        // The history's two value types are `Equatable` and `Sendable`, as the brief makes them: this holds by compiling, without `@testable` (M52).
+        let _: [any (Equatable & Sendable).Type] = [HistoryDay.self, HistoryAction.self]
         let item = left("answered", at: "2026-11-07T21:40:00.000Z", 1)
         let start = date("2026-11-07T08:00:00.000Z")
         let day = HistoryDay(id: start, title: "Today", items: [item])

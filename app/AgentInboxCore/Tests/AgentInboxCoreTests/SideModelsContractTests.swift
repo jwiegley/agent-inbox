@@ -193,10 +193,12 @@ import Testing
     /// The models are main-actor classes, so a view reads them and its own task calls them: a main-actor class is `Sendable`,
     /// and none of these is otherwise. The review's `Kind` is `Sendable` by its declaration.
     @Test func theModelsBelongToTheMainActorAndTheKindIsSendable() {
-        func sendable(_ values: any Sendable...) -> Int { values.count }
         let t = ScriptedTransport()
-        #expect(sendable(paneModel(t).model, ConductorsModel(client: client(t)), ReviewModel(kind: .builds, client: client(t)),
-                         RosterModel(client: client(t), ownDeviceId: "7c1e2b9a40d3"), ReviewModel.Kind.router, ReviewModel.Kind.builds) == 6)
+        // Each is `Sendable`: this holds by compiling, without `@testable` (M52).
+        let _: [any Sendable] = [
+            paneModel(t).model, ConductorsModel(client: client(t)), ReviewModel(kind: .builds, client: client(t)),
+            RosterModel(client: client(t), ownDeviceId: "7c1e2b9a40d3"), ReviewModel.Kind.router, ReviewModel.Kind.builds,
+        ]
     }
 
     /// A view draws again when what it read from a model changes (`@Observable`): each model tells an observer of the property

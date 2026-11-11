@@ -77,11 +77,6 @@ import AgentInboxFixtures
         return pager
     }
 
-    /// Compiles only for a type that is `Equatable` and `Sendable`.
-    func isEquatableAndSendable<T: Equatable & Sendable>(_ type: T.Type) -> Bool {
-        true
-    }
-
     // MARK: The walk
 
     @MainActor @Test func theOrderTheseTestsWalkIsTheStreamModelsTrueOrder() {
@@ -97,7 +92,8 @@ import AgentInboxFixtures
         let pager = ItemPager(first: yesno)
         #expect(pager.current == yesno && pager.pass == Pass())
         #expect(pager == ItemPager(first: yesno) && pager != ItemPager(first: poll))
-        #expect(isEquatableAndSendable(ItemPager.self) && isEquatableAndSendable(ItemCopies.self))
+        // The pager and the copies are `Equatable` and `Sendable`: this holds by compiling, without `@testable` (M52).
+        let _: [any (Equatable & Sendable).Type] = [ItemPager.self, ItemCopies.self]
     }
 
     @Test func theWalkIsTheOrderWithoutWhatIsSendingOrQueuedAndWhatJohnJustAnsweredHere() {
