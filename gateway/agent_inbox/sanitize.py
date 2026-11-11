@@ -48,15 +48,20 @@ _BEARER_SHAPED = (rf"(?={_IN_VALUE}*(?:\d|[._]{_IN_VALUE}|-(?!{_LETTER}){_IN_VAL
 # matches around the group stays. No value class admits "⟨", which opens every mask, so a second pass finds no value in
 # a mask: a mask's four-character head is under the eight that `_VALUE` needs, and the rules with no minimum, the URL
 # rule and the flags of a command line (`--password`, curl's and mysql's), refuse the head itself (`_NOT_A_HEAD`); the
-# Authorization rule's reading with no scheme refuses a word that a mask follows, a scheme that a first pass read
-# (`_NO_MASK_AFTER`). A mask's four-character tail is another matter, since it can make a value of its own with the
+# Authorization rule's reading with no scheme refuses a scheme's word that a mask follows, a scheme that a first pass
+# read (`_NO_MASK_AFTER`). A mask's four-character tail is another matter, since it can make a value of its own with the
 # text that follows it.
 # A mask's head, the four characters that a value of 16 or more keeps at its start and then its "⟨", which a rule with
-# no minimum takes for no value of its own (the residual round's ruling on the final fix wave's re-review); and, for
-# the Authorization rule's reading with no scheme, a word that white space and then a mask, or a mask's head, follow:
-# the scheme that a first pass read, its value masked, which a second pass must not take for the value.
+# no minimum takes for no value of its own (the residual round's ruling on the final fix wave's re-review); the shape
+# of a scheme's word, letters and hyphens, a part ending in digits as well (Basic, Bearer, AWS4-HMAC-SHA256,
+# SCRAM-SHA-256), which the Authorization rule alone reads as a scheme, any other word after the colon being the value;
+# and, for the rule's reading with no scheme, a scheme's word that white space and then a mask, or a mask's head,
+# follow: the scheme that a first pass read, its value masked, which a second pass must not take for the value. A word
+# of another shape before a mask is the header's value, masked on the first pass, though another credential masked
+# before it follows it on the line (the R2 round's ruling on the re-review of slice R).
 _NOT_A_HEAD = r"""(?![^\s"'⟨]{4}⟨)"""
-_NO_MASK_AFTER = r"""(?![^\s"'⟨]*[ \t]+[^\s"'⟨]{0,4}⟨)"""
+_SCHEME = r"[A-Za-z]+\d*(?:-[A-Za-z]*\d*)*"
+_NO_MASK_AFTER = r"""(?!""" + _SCHEME + r"""[ \t]+[^\s"'⟨]{0,4}⟨)"""
 _KEY_LABEL = r"[A-Z ]*PRIVATE KEY(?: BLOCK)?"  # PRIVATE KEY, RSA PRIVATE KEY, ..., PGP PRIVATE KEY BLOCK
 _KEY_BEGIN = re.compile(r"-----BEGIN " + _KEY_LABEL + r"-----")  # a block's first marker, wherever it stands
 _KEY_END = re.compile(r"-----END " + _KEY_LABEL + r"-----")  # and its last
@@ -86,7 +91,7 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     # the value after Bearer; then an Authorization header's, in any case and of any scheme (Basic, Bearer, Token and
     # the rest), after its colon and the scheme's word, which a header holds rather than prose
     r"Bearer " + _BEARER_SHAPED + _VALUE,
-    r"""(?i)(?<![A-Za-z0-9])authorization["']?[ \t]*:[ \t]*["']?(?:[a-z][a-z0-9._-]*[ \t]+|""" + _NO_MASK_AFTER
+    r"""(?i)(?<![A-Za-z0-9])authorization["']?[ \t]*:[ \t]*["']?(?:""" + _SCHEME + r"""[ \t]+|""" + _NO_MASK_AFTER
     + ")" + _VALUE,
     # the value after a key word, a quote that may close the key word, and its : or =; the value may stand in quotes,
     # double or single. Most key words have no letter or digit before them (as in DB_PASSWORD=); password, passwd and

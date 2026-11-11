@@ -1119,6 +1119,14 @@ def test_a_format_character_inside_a_credential_hides_nothing(cp):
     ("Authorization: Signature c2lnbmF0dXJlc2lnbmF0dXJl", "Authorization: Signature c2ln⟨masked 24⟩dXJl"),
     ("Authorization: AWS4-HMAC-SHA256 Signature=fe5f80f77d5fa3beca038a248ff027d0",
      "Authorization: AWS4-HMAC-SHA256 Sign⟨masked 42⟩27d0"),
+    # the R2 round's ruling on the re-review of slice R: a header's value with no scheme, which another credential
+    # follows on the line, is masked on the first pass as well as the credential after it
+    ("Authorization: q8Zr2Lm9Xw4Tb7Nc ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",
+     "Authorization: q8Zr⟨masked 16⟩b7Nc ghp_⟨masked 40⟩Q7r8"),
+    ("Authorization: q8Zr2Lm9Xw4Tb7Nc sk-ant-a1B2c3D4e5f6G7h8I9j0K1l2M3",
+     "Authorization: q8Zr⟨masked 16⟩b7Nc sk-a⟨masked 33⟩l2M3"),
+    ("authorization: q8Zr2Lm9Xw4Tb7Nc AKIAABCDEFGHIJKLMNOP",
+     "authorization: q8Zr⟨masked 16⟩b7Nc AKIA⟨masked 20⟩MNOP"),
 ])
 def test_the_credential_forms_that_m1_found_are_masked(text, masked):
     once = sanitize(text)
