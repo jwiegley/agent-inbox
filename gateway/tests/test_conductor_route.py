@@ -1710,7 +1710,9 @@ def test_a_row_with_no_reply_an_hour_after_its_send_ends_held(tmp_path, caplog):
     logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
     assert [e["send"] for e in logged if e["event"] == "conductor.no_reply"] == [rows(ctx)[0]["send_id"]]
     count = len(polls(ctx))
-    assert run(match_replies(ctx, NOW + 3700)) == 0 and len(polls(ctx)) == count  # read no more
+    # amended for M22 of the whole-branch review: polled again only five minutes on (`test_a_reply_that_comes_after_
+    # the_hour_still_joins_the_chat`), so not here, 40 s after the hour's last poll
+    assert run(match_replies(ctx, NOW + 3700)) == 0 and len(polls(ctx)) == count
 
 
 def ticked_at(ctx, at):
@@ -2262,3 +2264,59 @@ def test_a_switch_set_while_the_copy_takes_the_identity_stops_the_send(tmp_path,
     (row,) = rows(ctx)
     assert (row["state"], row["baseline"]) == ("refused", None)  # never baselined: no cut-off reads it as typed
     assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
+
+
+# M22 of the whole-branch review (ruled): a row that ended `held` for want of a reply in its hour is polled again from
+# its kept baseline every 5 minutes, for up to a day after its send, so that a reply that comes after the hour, a
+# director's task that ran long, still joins the chat and John's message turns `replied`; a poll that the copy holds
+# still ends a row at once, and ends the later polls with it.
+
+COPY_HELD = {"outcome": "held", "reason": "Conversation changed or completion evidence unavailable"}
+
+
+def test_a_reply_that_comes_after_the_hour_still_joins_the_chat(tmp_path):
+    ctx, d = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls, transcript={"outcome": "pending", "state": {"cursor": 7}})
+    assert ticked_at(ctx, 3660) == 0 and rows(ctx)[0]["state"] == "held"
+    assert messages(ctx)[0]["delivery"]["state"] == "held_no_reply"
+    count = len(polls(ctx))
+    assert ticked_at(ctx, 3900) == 0 and len(polls(ctx)) == count  # within five minutes of the last poll
+    assert ticked_at(ctx, 3960) == 0 and len(polls(ctx)) == count + 1  # five minutes on, from its kept baseline
+    assert polls(ctx)[-1]["request"]["state"] == {"cursor": 7}
+    ctx.run = answering(ctx.calls, transcript=completed("Done at last: the rebuild took two hours."))
+    assert ticked_at(ctx, 4260) == 1 and rows(ctx)[0]["state"] == "replied"
+    john, reply = messages(ctx)
+    assert (john["delivery"]["state"], john["delivery"]["replied_at"], reply["from"], reply["text"]) == (
+        "replied", ts(NOW + 4260), "agent", "Done at last: the rebuild took two hours.")
+    assert json.loads(answers_row(ctx, d)["receipt"])["state"] == "replied"
+    count = len(polls(ctx))
+    assert ticked_at(ctx, 4600) == 0 and len(polls(ctx)) == count  # replied: read no more
+
+
+def test_a_row_with_no_reply_is_polled_for_a_day_and_no_longer(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls)
+    assert ticked_at(ctx, 3660) == 0
+    count = len(polls(ctx))
+    assert ticked_at(ctx, 86400 - 60) == 0 and len(polls(ctx)) == count + 1  # still within the day
+    assert ticked_at(ctx, 86400 + 600) == 0 and len(polls(ctx)) == count + 1  # past it: never again
+    assert rows(ctx)[0]["state"] == "held"
+
+
+def test_a_late_poll_that_the_copy_holds_ends_the_rows_polls(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls)
+    assert ticked_at(ctx, 3660) == 0
+    ctx.run = answering(ctx.calls, transcript=COPY_HELD)
+    assert ticked_at(ctx, 3960) == 0
+    count = len(polls(ctx))
+    assert ticked_at(ctx, 4300) == 0 and len(polls(ctx)) == count and rows(ctx)[0]["state"] == "held"
+    assert messages(ctx)[0]["delivery"]["state"] == "held_no_reply"
+
+
+def test_a_poll_the_launcher_failed_past_the_hour_is_polled_again_later(tmp_path):
+    ctx, _ = sent_message(tmp_path)
+    ctx.run = answering(ctx.calls, transcript={"outcome": "held", "reason": "launcher_failed"})
+    assert ticked_at(ctx, 3660) == 0 and rows(ctx)[0]["state"] == "held"
+    ctx.run = answering(ctx.calls, transcript=completed("Back."))
+    assert ticked_at(ctx, 3960) == 1 and rows(ctx)[0]["state"] == "replied"

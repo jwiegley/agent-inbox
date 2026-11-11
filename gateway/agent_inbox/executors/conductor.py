@@ -75,8 +75,11 @@ now back to the stream (§7.3); any reply is the chat's newest agent message, it
 C1.2). A row not settled an hour after its send ends `held`, as the discussion worker holds a turn after its hour
 (§7.6), so that no row is read for good (the coordinator's rulings on Task 34 and on Task 35c, in 40d): one whose poll
 is still pending or failed, logged as `conductor.no_reply`, and one whose reply has come, to a More or a Digest, for a
-steward whose chat cannot be begun, its session naming no conductor, logged once as `conductor.no_chat`. A poll that
-the launcher failed is made again a minute after the failure, on the monotonic clock, not at every tick.
+steward whose chat cannot be begun, its session naming no conductor, logged once as `conductor.no_chat`. The first is
+polled again from the baseline it kept, every five minutes for up to a day after its send, so that a reply that comes
+after the hour, a director's task that ran long, still joins the chat and John's message turns `replied`; a poll that
+the copy holds ends those polls as it ends a row within the hour (M22 of the whole-branch review). A poll that the
+launcher failed is made again a minute after the failure, on the monotonic clock, not at every tick.
 
 The reply is marked `after_other_input` when the poll saw another human request first (§7.5, C2.2): the newest request
 that the session took before the prompt, which the copy's snapshot finds and each poll carries in its state
@@ -154,6 +157,12 @@ _NOTHING_TYPED = "input prompt unavailable; no keys typed"
 POLLS_AT_ONCE = 2  # the replies' polls in flight at once, each up to the launcher's 30 s (`match_replies`)
 NO_REPLY_S = 3600.0  # a send whose reply has not come this long after it ends `held` (§7.6: the worker's own hour)
 POLL_RETRY_S = 60.0  # a poll that the launcher failed is made again this long after the failure, not at every tick
+LATE_POLL_S = 300.0  # a row held for want of a reply is polled again this long after its last poll (M22)
+LATE_REPLY_S = 86400.0  # ... for up to this long after its send, after which no late reply is looked for
+_LATE = "late"  # the baseline's mark of a row held for want of a reply in its hour, which is polled again (M22)
+# Whether a row's baseline bears that mark, read only from a baseline that is JSON, so that a row that cannot be read
+# fails no query of the others (CASE keeps the order of its tests, where AND need not).
+_MARKED_LATE = f"CASE WHEN json_valid(baseline) THEN json_extract(baseline, '$.{_LATE}') END = 1"
 _GONE = ("stopped", "deleted", "error")  # a session no longer active, as the copy's `Live.validate` reads one
 _BEGINS = ("more", "digest")  # the sends whose reply begins the steward's chat when it has none (§7.1)
 _JOHNS = ("message", "more", "digest")  # John's own asks, whose reply brings a chat done for now back (§7.3, §7.8)
@@ -237,6 +246,9 @@ _FLIGHTS: dict[str, _Flight] = {}
 # of the wall clock defers no poll (the coordinator's ruling on Task 35c, in 40d): the poll is made again only
 # POLL_RETRY_S after it. A restart forgets it, and polls at once.
 _POLL_FAILED: dict[str, float] = {}
+# When a row held for want of a reply was last polled, by the send's id, on the same clock: it is polled again only
+# LATE_POLL_S after (M22). A restart forgets it too, and polls at once.
+_LATE_POLLED: dict[str, float] = {}
 
 
 async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: str, item_id: str | None,
@@ -805,8 +817,9 @@ async def match_replies(ctx: Context, now: float) -> int:
     `Transcripts` from the approved copy; with none approved, nothing is read. A row that cannot be read or written is
     logged and left for the next tick."""
     settle_cut_off(ctx, now)
-    rows = [row for row in ctx.db.execute("SELECT * FROM conductor_sends WHERE state = 'sent' ORDER BY sent_at, rowid")
-            if _poll_due(ctx, row["send_id"])]
+    rows = [row for row in ctx.db.execute(
+        f"SELECT * FROM conductor_sends WHERE state = 'sent' OR (state = 'held' AND sent_at >= ? AND {_MARKED_LATE}) "
+        "ORDER BY sent_at, rowid", (now - LATE_REPLY_S,)) if _poll_due(ctx, row)]
     if not rows:
         return 0
     info = routercopy.current(ctx.db, ctx.cfg)
@@ -831,10 +844,14 @@ async def match_replies(ctx: Context, now: float) -> int:
     return replied
 
 
-def _poll_due(ctx: Context, send_id: str) -> bool:
-    """Whether the send's row is to be polled now: unless the launcher failed its last poll less than POLL_RETRY_S
-    before, on the context's monotonic clock (`_POLL_FAILED`)."""
-    failed = _POLL_FAILED.get(send_id)
+def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
+    """Whether the send's row is to be polled now, on the context's monotonic clock: a `sent` row unless the launcher
+    failed its last poll less than POLL_RETRY_S before (`_POLL_FAILED`); a row held for want of a reply, LATE_POLL_S
+    after its last poll (`_LATE_POLLED`)."""
+    if row["state"] == "held":
+        polled = _LATE_POLLED.get(row["send_id"])
+        return polled is None or ctx.clock.monotonic() - polled >= LATE_POLL_S
+    failed = _POLL_FAILED.get(row["send_id"])
     return failed is None or ctx.clock.monotonic() - failed >= POLL_RETRY_S
 
 
@@ -852,6 +869,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
     three, an hour after the send, ends the row `held` (`_unmatched`), the last logged as `conductor.no_chat`, once, so
     that the hour bounds every row not yet settled (the coordinator's ruling on Task 35c, in 40d); and a poll that the
     copy held, or that answered out of form, ends it at once."""
+    if row["state"] == "held":
+        return await _late(ctx, row, result, now)
     baseline = json.loads(row["baseline"])
     outcome = result.get("outcome")
     expired = row["sent_at"] is not None and now - row["sent_at"] > NO_REPLY_S
@@ -867,8 +886,9 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
                         observed=_observed_request(result))
     if outcome == "pending" and isinstance(result.get("state"), dict):
         kept = {**_learned(baseline, result), "state": result["state"]}
-        if expired:
-            _unmatched(ctx, row, now, baseline=kept, event="conductor.no_reply")
+        if expired:  # held, and polled again from what it kept for a reply that comes later (M22)
+            _unmatched(ctx, row, now, baseline={**kept, _LATE: True}, event="conductor.no_reply")
+            _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
         else:
             with txn(ctx.db):
                 ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'sent'",
@@ -876,12 +896,49 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
         return 0
     if outcome == "held" and result.get("reason") == LAUNCHER_FAILED["reason"]:
         log_event("conductor.poll_failed", send=row["send_id"])
-        if expired:
-            _unmatched(ctx, row, now, event="conductor.no_reply")
+        if expired:  # held, and polled again later (M22)
+            _unmatched(ctx, row, now, baseline={**baseline, _LATE: True}, event="conductor.no_reply")
+            _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
         else:
             _POLL_FAILED[row["send_id"]] = ctx.clock.monotonic()
         return 0
     _unmatched(ctx, row, now)
+    return 0
+
+
+async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int:
+    """What a poll `result` makes of a row held for want of a reply in its hour (M22 of the whole-branch review), 1
+    when the row turned `replied`, else 0, and the poll's time kept for the next (`_LATE_POLLED`): a completed one is
+    its reply, as within the hour (`_replied`), John's message `replied`, a reply to More or Digest whose chat cannot
+    be begun waiting for its next poll; a pending one keeps its state as the row's baseline; one that the launcher
+    failed is made again at the next; and one that the copy held, or that answered out of form, ends the polls, the
+    row staying `held`, as within the hour it ends the row at once."""
+    _LATE_POLLED[row["send_id"]] = ctx.clock.monotonic()
+    baseline = json.loads(row["baseline"])
+    outcome = result.get("outcome")
+    if outcome == "completed" and isinstance(result.get("content"), str):
+        made = None
+        if get_item(ctx.db, row["chat_id"]) is None and row["op"] in _BEGINS:
+            made = await _first_chat(ctx, row["session_id"], now)
+            if made is None:
+                return 0
+        replied = {key: value for key, value in _learned(baseline, result).items() if key != _LATE}
+        return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=replied,
+                        observed=_observed_request(result))
+    if outcome == "pending" and isinstance(result.get("state"), dict):
+        kept = {**_learned(baseline, result), "state": result["state"]}
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ? AND state = 'held'",
+                           (json.dumps(kept, ensure_ascii=False), row["send_id"]))
+        return 0
+    if outcome == "held" and result.get("reason") == LAUNCHER_FAILED["reason"]:
+        log_event("conductor.poll_failed", send=row["send_id"])
+        return 0
+    log_event("conductor.late_ended", send=row["send_id"])
+    with txn(ctx.db):
+        ctx.db.execute(f"UPDATE conductor_sends SET baseline = json_remove(baseline, '$.{_LATE}') WHERE send_id = ? "
+                       "AND state = 'held'", (row["send_id"],))
+    _LATE_POLLED.pop(row["send_id"], None)
     return 0
 
 
@@ -924,7 +981,7 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     this one; and the row, `replied`, its baseline `baseline`, which keeps the request that the poll gave."""
     db = ctx.db
     with txn(db):
-        if not _still_sent(db, row["send_id"]):
+        if not _awaiting(db, row["send_id"]):
             return 0
         chat = get_item(db, row["chat_id"])
         if chat is None and made is not None:
@@ -946,6 +1003,7 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
             put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=row["op"] in _JOHNS), now,
                      ctx.tag_key)
     _POLL_FAILED.pop(row["send_id"], None)
+    _LATE_POLLED.pop(row["send_id"], None)
     return 1
 
 
@@ -971,6 +1029,13 @@ def _still_sent(db: sqlite3.Connection, send_id: str) -> bool:
     """Whether the send's row still awaits its reply, read in the caller's transaction, so that a row is ended once."""
     return db.execute("SELECT 1 FROM conductor_sends WHERE send_id = ? AND state = 'sent'",
                       (send_id,)).fetchone() is not None
+
+
+def _awaiting(db: sqlite3.Connection, send_id: str) -> bool:
+    """Whether a reply may still be matched to the send's row, read in the caller's transaction, so that a reply is
+    written once: the row `sent`, or held for want of a reply in its hour and polled again (M22)."""
+    return db.execute(f"SELECT 1 FROM conductor_sends WHERE send_id = ? AND (state = 'sent' OR (state = 'held' AND "
+                      f"{_MARKED_LATE}))", (send_id,)).fetchone() is not None
 
 
 def _johns_delivery(ctx: Context, row: sqlite3.Row, state: str, line: str | None, now: float, positron: bool) -> None:
