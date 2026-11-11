@@ -46,6 +46,8 @@ _WORD = re.compile(r"(\w+(?:-\w+)*)(.*)", re.DOTALL)
 # `1)`), a quote's (`>`), a heading's (`#`), and emphasis (`*`, `_`, `~`, a backtick), each with its white space.
 _LEADING_MARKS = re.compile(r"(?:(?:[-+*>#_~`]|[0-9]+[.)](?=\s))\s*)+")
 _CLOSING_MARKS = "*_~`"  # the emphasis that may close a line, `**nix-4 a**`'s, which a reader takes for no part of it
+_OPENING_RUN = re.compile(r"[*_~`]+$")  # the emphasis or code mark that opens a line's first word, `**drop pi**`'s
+_WRAPPED = re.compile(r"([*_~`]+)(.+?)\1", re.DOTALL)  # a name in a balanced emphasis or code wrapper, `**pi**`
 _DECISION = re.compile(r"d-([0-9]+)", re.IGNORECASE)  # the `D-<n>` that begins `D-<n> undo`
 # A q-id's line as its reader may take it, failing closed: any run of characters that are neither letters nor digits
 # may stand between the q-id and its letter, `more` or `drop`, and the word ends at the first character that is neither,
@@ -77,7 +79,9 @@ def control_of(line: str) -> tuple[str, dict] | None:
     past the line's leading marks (`_LEADING_MARKS`), and without the emphasis that closes it, so that `- pause`,
     `> pause`, `**pause**` and `_pause_` are `pause` (the coordinator's ruling on Task 32, in 35c); and each word out of
     the emphasis or code that wraps it, so that `**D-4** undo` and `D-4 **undo**` are `undo`, and `**drop** pi` and
-    `**drop pi**` drop `pi` (the coordinator's ruling on Task 40d's wrappers)."""
+    `**drop pi**` drop `pi` (the coordinator's ruling on Task 40d's wrappers). A drop's name is read out of a balanced
+    wrapper alone, and only of one that wraps something (`_unwrapped`), so that any name after `drop` is a drop, one
+    made of marks alone as `drop *` included (the residual round's ruling on the final fix wave's re-review)."""
     stripped = line.strip()
     marks = _LEADING_MARKS.match(stripped)
     word = _WORD.match(stripped if marks is None else stripped[marks.end():])
@@ -88,13 +92,26 @@ def control_of(line: str) -> tuple[str, dict] | None:
         return first.casefold(), {}
     followed = rest[:1].isspace()  # by another word, which `drop` and `D-<n>` need
     if first.casefold() == "drop":
-        name = " ".join(rest.split()).strip(_CLOSING_MARKS).strip()  # `**drop nix-worker-1**` drops nix-worker-1
-        return ("drop", {"name": name}) if followed and name else None
+        name = " ".join(rest.split())
+        return ("drop", {"name": _unwrapped(name, "" if marks is None else marks[0])}) if followed and name else None
     decision = _DECISION.fullmatch(first)
     second = _WORD.match(rest.strip().lstrip(_CLOSING_MARKS)) if decision is not None and followed else None
     if second is not None and second[1].casefold() == "undo":
         return "undo", {"n": decision[1]}
     return None
+
+
+def _unwrapped(name: str, marks: str) -> str:
+    """`name`, a drop's, out of the balanced wrappers of emphasis or code that a reader takes for no part of it: the
+    run that closes the line as `marks`, the line's leading marks, opened it (`**drop pi**`), and the run around the
+    name itself (`drop **pi**`, ``drop `*` ``), each taken off only when what it wraps is not empty, so that a name of
+    marks alone, `*` in `drop *`, is the name as typed."""
+    opened = _OPENING_RUN.search(marks)
+    closing = "" if opened is None else opened[0][::-1]
+    if closing and name.endswith(closing) and len(name) > len(closing):
+        name = name[:-len(closing)].rstrip()
+    wrapped = _WRAPPED.fullmatch(name)
+    return name if wrapped is None else wrapped[2]
 
 
 def check_steward_text(text: str, confirm: str | None, *, steward: str, topic: str | None, tz: str) -> None:

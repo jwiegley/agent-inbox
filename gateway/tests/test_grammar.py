@@ -237,3 +237,24 @@ def test_a_control_past_an_addressee_or_in_a_wrapper_needs_its_confirmation(text
 def test_a_wrapped_drop_names_whom_it_drops_without_the_wrapper():
     assert refusal("**drop nix-worker-1**") == ("confirm_control", {
         "control": "drop", "effect": "drop nix-worker-1 from the topic and orphan its items"})
+
+
+# The final fix wave's re-review of slice A (its Important regression on grammar.py:91, ruled in the residual round): a
+# drop's name is read out of a balanced wrapper only, one around the name or one around the whole line, and only when
+# what it wraps is not empty, so that `drop` followed by any name, one made of marks alone included, is a drop that
+# needs its confirmation, as it was at 3bae3f4.
+
+@pytest.mark.parametrize("line,name", [("drop *", "*"), ("drop _", "_"), ("drop ~", "~"), ("drop `*`", "*"),
+                                       ("- drop *", "*"), ("drop **", "**"), ("drop ***", "*"), ("**drop **", "**"),
+                                       ("**drop ***", "*"), ("drop nix-*", "nix-*"), ("drop _pi_", "pi"),
+                                       ("_drop pi_", "pi"), ("> - **drop pi**", "pi")])
+def test_a_drop_whose_name_is_marks_alone_or_wrapped_reads_the_name_out_of_a_balanced_wrapper_only(line, name):
+    assert control_of(line) == ("drop", {"name": name})
+
+
+@pytest.mark.parametrize("text", ["drop *", "drop _", "drop ~", "drop `*`", "- drop *"])
+def test_a_drop_whose_name_is_marks_alone_needs_its_confirmation(text):
+    name = control_of(text)[1]["name"]
+    assert refusal(text) == ("confirm_control", {"control": "drop",
+                                                 "effect": f"drop {name} from the topic and orphan its items"})
+    assert passes(text, confirm="drop")
