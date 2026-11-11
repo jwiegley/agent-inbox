@@ -406,6 +406,9 @@ def test_a_cut_off_batch_hold_settles_each_item_it_holds_once_and_a_held_item_no
     (record,) = records(ctx, "hold-drop")
     assert (record["hold_id"], record["targets"], record["code"]) == (batch["hold_id"], [first, second], "restart")
     assert [line["item"] for line in logged(tmp_path, "holds.unheld")] == [stray]
+    # The start's line counts the held items settled, the two that the batch's drop gave back and the one settled
+    # alone, as `held_settled`: since M41 of the whole-branch review most come back Not sent, not `uncertain`.
+    assert [line["held_settled"] for line in logged(tmp_path, "server.recovered")] == [3]
 
 def test_importing_the_server_registers_every_held_ops_applier():
     # In a fresh interpreter, as `agent-inbox serve` starts: the restart's drop then tells each op's on_drop, and no due

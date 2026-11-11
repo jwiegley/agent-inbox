@@ -191,7 +191,7 @@ async def startup(ctx: Context) -> dict:
     _verify_audit(ctx)
     await _check_copy(ctx, now)
     log_event("server.recovered", holds_dropped=holds_dropped, in_hold_not_sent=in_hold, sends_settled=sends_settled,
-              sends_cut_off=cut_off, held_uncertain=held, pending_expired=pending_expired)
+              sends_cut_off=cut_off, held_settled=held, pending_expired=pending_expired)
     return {"holds_dropped": holds_dropped, "sends_settled": sends_settled, "pending_expired": pending_expired}
 
 
