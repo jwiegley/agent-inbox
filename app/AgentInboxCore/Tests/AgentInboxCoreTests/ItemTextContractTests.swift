@@ -28,7 +28,7 @@ import AgentInboxFixtures
         HeaderLines.make(item: item, now: now ?? t0, timeZone: zone ?? tz)
     }
 
-    func defaultLine(_ item: Item, at now: Date? = nil, zone: TimeZone? = nil) -> String {
+    func defaultLine(_ item: Item, at now: Date? = nil, zone: TimeZone? = nil) -> String? {
         DefaultLine.make(item: item, now: now ?? t0, timeZone: zone ?? tz)
     }
 
@@ -363,7 +363,7 @@ import AgentInboxFixtures
         for (now, millis) in [(Date(timeIntervalSince1970: 1_794_157_140.1239), Int64(1_794_157_140_124)),
                               (Date(timeIntervalSince1970: 1_794_157_140.1231), Int64(1_794_157_140_123))] {
             #expect(WireTime(date: now).millis == millis)
-            func line(deadlineIn ms: Int64) -> String {
+            func line(deadlineIn ms: Int64) -> String? {
                 defaultLine(item(stewardId) { $0.deadline = WireTime(millis: millis + ms) }, at: now)
             }
             #expect(line(deadlineIn: 60_000) == "Default by 17:00Z: hold · in 1 min", "\(millis)")
@@ -417,7 +417,8 @@ import AgentInboxFixtures
     }
 
     @Test func withoutDefaultOrDeadlineTheSessionWaitsWhateverTheClock() {
-        for id in [pollId, noticeId, "chat:48d63b54-1793914207", "qna:7d0e4b1c9a2f", "qna:9f3c0d1e2a4b"] {
+        // M43: the withheld Positron item, qna:7d0e4b1c9a2f, was listed here; it shows no line (below).
+        for id in [pollId, noticeId, "chat:48d63b54-1793914207", "qna:9f3c0d1e2a4b"] {
             for now in [t0, t0 + 86_400, Date(timeIntervalSince1970: 0)] {
                 #expect(defaultLine(item(id), at: now) == "No deadline. The session waits.", "\(id)")
             }
@@ -428,14 +429,23 @@ import AgentInboxFixtures
         let withheld = item(stewardId).withheldForm()
         #expect(withheld.defaultAction == nil && withheld.deadline == deadline)
         #expect(defaultLine(withheld) == "Deadline 09:00 · in 18 h 39 min")
-        #expect(defaultLine(item("qna:7d0e4b1c9a2f")) == "No deadline. The session waits.")
+    }
+
+    /// M43 (amended: this read `No deadline. The session waits.`): a withheld item's default is null because C1.6 withholds
+    /// it, not because it has none, so with no deadline it shows no default line at all, whatever the clock; with a deadline
+    /// it reads the deadline, above.
+    @Test func aWithheldItemWithNoDeadlineShowsNoDefaultLine() {
+        for now in [t0, t0 + 86_400, Date(timeIntervalSince1970: 0)] {
+            #expect(defaultLine(item("qna:7d0e4b1c9a2f"), at: now) == nil)
+            #expect(defaultLine(item(pollId).withheldForm(), at: now) == nil)
+        }
     }
 
     @Test func theDefaultsWordsAndItsCellAreShownAsTheGatewaySentThem() {
         let words = "**hold** `x` [a](b) _c_\u{2028}e\u{301} 𝔸"
         let cell = "17:00Z (≈ **noon**)\u{301}"
         let odd = item(stewardId) { $0.defaultAction = ItemDefault(text: words, byText: cell) }
-        #expect(utf8(defaultLine(odd)) == utf8("Default by \(cell): \(words) · in 18 h 39 min"))
+        #expect(utf8(defaultLine(odd) ?? "") == utf8("Default by \(cell): \(words) · in 18 h 39 min"))
     }
 
     // MARK: Markdown blocks: what the reader leaves as it was

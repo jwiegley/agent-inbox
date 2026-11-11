@@ -21,8 +21,8 @@ public struct ItemScreen: Equatable, Sendable {
     public let question: String?
     /// A permission dialog's command, shown whole under the question (§6.1, §6.7).
     public let command: Command?
-    /// What happens if John does nothing (§4.6).
-    public let defaultLine: String
+    /// What happens if John does nothing (§4.6); `nil` for a withheld item with no deadline, whose default is withheld (M43).
+    public let defaultLine: String?
     /// The answers, or the line in their place.
     public let bar: AnswerBar
     /// The scrolling Options block: every option in the producer's order, each with its whole description (C1.2, §6.2).
@@ -35,7 +35,7 @@ public struct ItemScreen: Equatable, Sendable {
     public let step: String?
 
     public init(
-        header: HeaderLine, question: String?, command: Command?, defaultLine: String, bar: AnswerBar,
+        header: HeaderLine, question: String?, command: Command?, defaultLine: String?, bar: AnswerBar,
         optionsBlock: [OptionButton], context: String?, contextFormat: ContextFormat?, step: String?
     ) {
         self.header = header

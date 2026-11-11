@@ -74,10 +74,12 @@ struct PinnedPanelView: View {
             if let command = screen.command {
                 CommandView(command: command)
             }
-            Text(verbatim: screen.defaultLine)
-                .font(.caption)
-                .foregroundStyle(hasDeadline ? Theme.deadline : Theme.secondary)
-                .accessibilityIdentifier("default-line")
+            if let defaultLine = screen.defaultLine {
+                Text(verbatim: defaultLine)
+                    .font(.caption)
+                    .foregroundStyle(hasDeadline ? Theme.deadline : Theme.secondary)
+                    .accessibilityIdentifier("default-line")
+            }
             if let notice {
                 Text(verbatim: notice)
                     .font(.footnote)
