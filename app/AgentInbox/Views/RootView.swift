@@ -462,6 +462,8 @@ struct ChatWindowView: View {
     @State private var windowCommands = WindowCommands()
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
+    /// The window the chat is in, whose scene `close()` ends.
+    @State private var place = WindowPlace()
 
     init(app: InboxApp, chatId: String) {
         self.app = app
@@ -477,17 +479,30 @@ struct ChatWindowView: View {
                 }
         }
         .onChange(of: path.first) { _, first in
-            if first != .chat(chatId) { dismissWindow() }
+            if first != .chat(chatId) { close() }
         }
         .onChange(of: app.route) { _, route in
-            if route == .pairing { dismissWindow() }
+            if route == .pairing { close() }
         }
+        .background(WindowReader(place: place))
         .environment(\.windowKeys, windowKeys)
         .focusedSceneValue(\.windowKeys, windowKeys)
         .sheet(item: $keySheet) { sheet in
             KeySheetContent(sheet: sheet, app: app, windowCommand: windowCommand) { path.append($0) }
         }
         .background(SceneCover(covered: scenePhase != .active))
+    }
+
+    /// Closes the window: UIKit ends its own scene's session (`requestSceneSessionDestruction`), and SwiftUI's
+    /// `dismissWindow` closes it while the window is not yet known. In the iPad Simulator, after the app's scene sessions had
+    /// outlived many launches, `dismissWindow` was seen to leave the chat's window open, its scene connected though the
+    /// app's open sessions did not list it (the re-review of slice E, its window test).
+    private func close() {
+        guard let session = place.window?.windowScene?.session else {
+            dismissWindow()
+            return
+        }
+        UIApplication.shared.requestSceneSessionDestruction(session, options: nil)
     }
 
     /// The window's own commands, which the chat's keys and the menu bar reach.
