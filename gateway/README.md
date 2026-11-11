@@ -171,13 +171,17 @@ Each device is paired at hera's screen, once the agent serves (`server.started` 
 
 A device's id is twelve lowercase hexadecimal digits: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select device_id, name, state from devices'` lists them.
 
-**Rolling back** is stopping the gateway (§12.11):
+## Rolling back
 
-```sh
-launchctl bootout gui/$(id -u)/org.newartisans.agent-inbox
-```
+Rolling back is stopping the gateway (§12.11), so that it stays stopped. `launchctl bootout` alone lasts only until the next login: the plist stays in `~/Library/LaunchAgents`, which launchd loads at every login, and with `RunAtLoad` and `KeepAlive` the gateway comes back, serving the app and carrying answers through the approved copy. So, in this order, from the repository's root:
 
-Discord goes on as before. R1 and R2 change Discord's own paths too, so they roll back by their own reverts, with John's word before the reload.
+1. `gateway/bin/agent-inbox disable`. The kill switch, `WRITES-DISABLED` in the state directory, refuses every write from the app from then on, and lasts across restarts, so that a gateway that comes back writes nothing; it reads no `gateway.toml`. The gateway still serves reads meanwhile.
+2. `launchctl bootout gui/$(id -u)/org.newartisans.agent-inbox`. launchd stops the gateway, with SIGTERM, and forgets the agent until the next login, which loads it again from the plist.
+3. `launchctl disable gui/$(id -u)/org.newartisans.agent-inbox`. launchd loads the agent no more, at a login or after a reboot, until it is enabled again; this is kept across reboots. Removing the plist from `~/Library/LaunchAgents` does the same.
+
+Each leaves the state directory as it is: the store, the paired devices, the approved router copy and the TLS identity, so that a gateway resumed serves the same devices through the same copy; meanwhile the devices find hera unreachable. To resume, the reverse: `launchctl enable gui/$(id -u)/org.newartisans.agent-inbox`, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.newartisans.agent-inbox.plist`, with the plist copied back first if it was removed (step 5 above), then `gateway/bin/agent-inbox enable` once the gateway has started.
+
+Discord goes on as before throughout. R1 and R2 change Discord's own paths too, so they roll back by their own reverts, with John's word before the reload.
 
 ## Serving
 
