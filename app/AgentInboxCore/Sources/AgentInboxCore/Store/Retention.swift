@@ -59,7 +59,8 @@ enum Retention {
             WHERE item.leftAt < :content
             """, arguments: cutoffs)
         for row in rows {
-            var message = try StoredJSON.value(ChatMessage.self, from: row["json"])
+            // A row that cannot be read is left to the next sync or resync, which replaces it (M10).
+            guard var message = try? StoredJSON.value(ChatMessage.self, from: row["json"]) else { continue }
             guard message.text != nil || message.ask != nil || !message.withheld else { continue }
             message.text = nil
             message.ask = nil
@@ -77,7 +78,7 @@ enum Retention {
         let rows = try Row.fetchAll(
             db, sql: "SELECT id, json FROM item WHERE leftAt < :content AND pruned = 0", arguments: cutoffs)
         for row in rows {
-            let withheld = try StoredJSON.value(Item.self, from: row["json"]).prunedForm()
+            guard let withheld = try? StoredJSON.value(Item.self, from: row["json"]).prunedForm() else { continue }
             let id: String = row["id"]
             try db.execute(sql: """
                 UPDATE item SET json = ?, context = NULL, contextFormat = NULL, contextRev = NULL, pruned = 1 WHERE id = ?

@@ -337,7 +337,11 @@ public final class TimingLog: Sendable {
                 db, sql: "SELECT rowid, json FROM timing WHERE itemId = ? AND openedAt >= ? ORDER BY rowid DESC",
                 arguments: [itemId, since])
             for row in rows {
-                var record = try StoredJSON.value(TimingRecord.self, from: row["json"])
+                // A record that cannot be read is skipped and counted (M10).
+                guard var record = try? StoredJSON.value(TimingRecord.self, from: row["json"]) else {
+                    store.noteUnreadable(1)
+                    continue
+                }
                 guard record.fullSwipe else { continue }
                 if !record.corrected {
                     record.corrected = true
@@ -351,13 +355,13 @@ public final class TimingLog: Sendable {
 
     // MARK: Reading the log
 
-    /// The records of items opened at `since` or later, oldest first.
+    /// The records of items opened at `since` or later, oldest first. A record that cannot be read is skipped and counted
+    /// in the store's `unreadableRows` (M10).
     public func records(since: WireTime) throws -> [TimingRecord] {
-        try store.dbWriter.read { db in
+        store.readable(TimingRecord.self, try store.dbWriter.read { db in
             try String.fetchAll(
-                db, sql: "SELECT json FROM timing WHERE openedAt >= ? ORDER BY openedAt, rowid", arguments: [since.millis]
-            ).map { try StoredJSON.value(TimingRecord.self, from: $0) }
-        }
+                db, sql: "SELECT json FROM timing WHERE openedAt >= ? ORDER BY openedAt, rowid", arguments: [since.millis])
+        })
     }
 
     /// What today's answers took, in milliseconds: the `activeMs` of each record of an answer from the item screen or the

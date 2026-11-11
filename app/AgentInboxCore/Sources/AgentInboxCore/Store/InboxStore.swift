@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 
 /// A key of the store's meta table, which keeps one value per key as JSON. The raw value is the key as stored.
 ///
@@ -88,6 +89,14 @@ public struct SyncBatch: Sendable {
 /// Each call reads or writes in one transaction.
 public final class InboxStore: AnswerJournal, Sendable {
     private let writer: any DatabaseWriter
+    private let skipped = Mutex(0)
+
+    /// How many stored rows a read skipped since the store was opened, because they could not be read, as a row a later
+    /// build wrote: each read skips such a row and counts it, so that the rest still reads, and the next sync or resync
+    /// replaces it (M10).
+    public var unreadableRows: Int {
+        skipped.withLock { $0 }
+    }
 
     /// A store over `writer`'s database, brought to the current schema first.
     public init(writer: any DatabaseWriter) throws {
@@ -426,11 +435,22 @@ public final class InboxStore: AnswerJournal, Sendable {
 
     // MARK: Rows
 
-    /// The values the query's one column holds as JSON, in its order.
+    /// The values the query's one column holds as JSON, in its order; a row that cannot be read is skipped and counted.
     private func values<T: Decodable>(_ type: T.Type, _ sql: String, _ arguments: StatementArguments = []) throws -> [T] {
-        try writer.read { db in
-            try String.fetchAll(db, sql: sql, arguments: arguments).map { try StoredJSON.value(type, from: $0) }
-        }
+        readable(type, try writer.read { db in try String.fetchAll(db, sql: sql, arguments: arguments) })
+    }
+
+    /// The values `texts` hold as JSON, in order: each that cannot be read is skipped and counted in `unreadableRows` (M10).
+    func readable<T: Decodable>(_ type: T.Type, _ texts: [String]) -> [T] {
+        let values = texts.compactMap { try? StoredJSON.value(type, from: $0) }
+        noteUnreadable(texts.count - values.count)
+        return values
+    }
+
+    /// Counts `count` rows that could not be read (`unreadableRows`).
+    func noteUnreadable(_ count: Int) {
+        guard count > 0 else { return }
+        skipped.withLock { $0 += count }
     }
 
     /// Writes `item` over any stored snapshot of it, with the columns the store looks it up by. A Positron item is written in

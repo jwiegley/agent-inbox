@@ -252,6 +252,30 @@ import AgentInboxFixtures
         #expect(RowPresentation.make(item: positronCut, local: none, now: now.date, timeZone: .gmt).title == "Positron item")
     }
 
+    /// M10: a stored row that cannot be read, as one a later build wrote, is skipped and counted, in the items, the holds
+    /// and the time log alike, so that the rest still reads; the next sync or resync replaces it.
+    @Test func aRowThatCannotBeReadIsSkippedAndCounted() throws {
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try store.apply(page(items: [try poll("qna:aaaaaaaaaaaa"), try poll("qna:bbbbbbbbbbbb")],
+                             holds: [hold("h-1", dueAt: ago(1)), hold("h-2", dueAt: ago(2))]))
+        let log = TimingLog(store: store, now: { [now] in now.date })
+        try log.opened(try poll("qna:aaaaaaaaaaaa"))
+        try log.closed("qna:aaaaaaaaaaaa", outcome: "left", key: nil, path: nil)
+        try log.opened(try poll("qna:bbbbbbbbbbbb"))
+        try log.closed("qna:bbbbbbbbbbbb", outcome: "left", key: nil, path: nil)
+        #expect(store.unreadableRows == 0)
+        _ = try Self.sql(path, "UPDATE item SET json = '{\"v\": 99}' WHERE id = 'qna:bbbbbbbbbbbb'")
+        _ = try Self.sql(path, "UPDATE hold SET json = 'not json' WHERE holdId = 'h-1'")
+        _ = try Self.sql(path, "UPDATE timing SET json = '[]' WHERE itemId = 'qna:aaaaaaaaaaaa'")
+        #expect(try store.unreadItems().map(\.id) == ["qna:aaaaaaaaaaaa"] && store.unreadableRows == 1)
+        #expect(try store.holds().map(\.holdId) == ["h-2"] && store.unreadableRows == 2)
+        #expect(try log.records(since: ago(1)).map(\.itemId) == ["qna:bbbbbbbbbbbb"] && store.unreadableRows == 3)
+        #expect(try store.item(id: "qna:bbbbbbbbbbbb") == nil && store.unreadableRows == 4)
+        try log.corrected(itemId: "qna:aaaaaaaaaaaa")
+        try store.prune(now: WireTime(millis: now.millis + 40 * day))
+    }
+
     /// A protection that cannot be set fails the open, and no database is created.
     @Test func aRefusedProtectionOpensNothing() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "InboxStoreContractTests-\(UUID().uuidString)")
