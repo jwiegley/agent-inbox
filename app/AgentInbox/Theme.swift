@@ -87,18 +87,17 @@ private struct PanelGlass<S: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
+    /// One view whatever Reduce Transparency says, its background and its glass following the setting, so that a change of
+    /// the setting while the app runs keeps the panel's content, and the composer's focus in it (ruling on Task 37's
+    /// PanelGlass).
     func body(content: Content) -> some View {
-        Group {
-            if reduceTransparency {
-                content.background(Color(uiColor: .secondarySystemBackground), in: shape)
-            } else {
-                content.glassEffect(.regular, in: shape)
+        content
+            .background(reduceTransparency ? Color(uiColor: .secondarySystemBackground) : Color.clear, in: shape)
+            .glassEffect(reduceTransparency ? .identity : .regular, in: shape)
+            .overlay {
+                if contrast == .increased {
+                    shape.stroke(.separator)
+                }
             }
-        }
-        .overlay {
-            if contrast == .increased {
-                shape.stroke(.separator)
-            }
-        }
     }
 }
