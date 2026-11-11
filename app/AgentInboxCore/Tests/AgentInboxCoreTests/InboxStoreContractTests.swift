@@ -253,7 +253,9 @@ import AgentInboxFixtures
     }
 
     /// M10: a stored row that cannot be read, as one a later build wrote, is skipped and counted, in the items, the holds
-    /// and the time log alike, so that the rest still reads; the next sync or resync replaces it.
+    /// and the time log alike, so that the rest still reads; the next sync or resync replaces it. An item or message row that
+    /// cannot be read goes, counted, once its chat's content is more than 7 days out of the stream, since retention cannot cut
+    /// it to its withheld form (the re-review of slice A).
     @Test func aRowThatCannotBeReadIsSkippedAndCounted() throws {
         let (store, path, directory) = try onDisk()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -273,6 +275,18 @@ import AgentInboxFixtures
         #expect(try log.records(since: ago(1)).map(\.itemId) == ["qna:bbbbbbbbbbbb"] && store.unreadableRows == 3)
         #expect(try store.item(id: "qna:bbbbbbbbbbbb") == nil && store.unreadableRows == 4)
         try log.corrected(itemId: "qna:aaaaaaaaaaaa")
+        let old = "chat:cccccccc-1794000000"
+        try store.apply(page(items: [try left(old, at: ago(8))],
+                             messages: [message(old, "m-1", at: ago(9)), message(old, "m-2", at: ago(9), seq: 2)]))
+        _ = try Self.sql(path, "UPDATE item SET json = '{\"v\": 99}' WHERE id = '\(old)'")
+        _ = try Self.sql(path, "UPDATE message SET json = 'not json' WHERE messageId = 'm-1'")
+        let before = store.unreadableRows
+        try store.prune(now: now)
+        #expect(store.unreadableRows == before + 2)
+        #expect(try Self.sql(path, "SELECT id FROM item WHERE id = '\(old)'").isEmpty)
+        #expect(try Self.sql(path, "SELECT messageId FROM message WHERE chatId = '\(old)'") == [["m-2"]])
+        let cut = try #require(try store.messages(chatId: old).first)
+        #expect(cut.withheld && cut.text == nil && cut.ask == nil)
         try store.prune(now: WireTime(millis: now.millis + 40 * day))
     }
 

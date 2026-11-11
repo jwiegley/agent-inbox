@@ -466,11 +466,13 @@ public final class InboxStore: AnswerJournal, Sendable {
 
     // MARK: Retention
 
-    /// Applies `Retention`'s rules at `now`, in one transaction.
+    /// Applies `Retention`'s rules at `now`, in one transaction. A row that cannot be read and that the rules delete is
+    /// counted in `unreadableRows`.
     public func prune(now: WireTime) throws {
-        try writer.write { db in
+        let unreadable = try writer.write { db in
             try Retention.prune(db, now: now, verifiedAuditAt: Self.meta(.verifiedAuditAt, as: WireTime.self, in: db))
         }
+        noteUnreadable(unreadable)
     }
 
     /// Empties every table, as the first sync after a revocation does (§13.7): the checkpoint and the journal go together.
