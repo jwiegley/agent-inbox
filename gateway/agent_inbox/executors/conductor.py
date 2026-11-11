@@ -98,7 +98,7 @@ import asyncio
 import copy
 import json
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -558,7 +558,8 @@ def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None] | None:
     """What the hold of a steward call types, made from its op and its target as the call placed them, never kept in
     the process (the coordinator's ruling on Task 34), as (the session, the text, the item it concerns): More and Drop,
     on `stq:<steward>:<q-id>`, type `<q-id> more` and `<q-id> drop` into the session of the conductor named after the
-    steward (`conductor_session`), about that question; Digest and D-n undo, on the steward's chat
+    steward (`conductor_session`), about that question, while that session is the question's own, its asker's, which
+    its display digest bound (§4.9); Digest and D-n undo, on the steward's chat
     `chat:<session>`, type `digest` and `D-<n> undo` into that session, the decision `D-<n>` the call kept in the
     hold's `note`. None for a hold whose line cannot be made."""
     op, target = hold["op"], hold["target"]
@@ -566,7 +567,10 @@ def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None] | None:
         kind, _, rest = target.partition(":")
         steward, _, q_id = rest.partition(":")
         session = conductor_session(ctx, steward) if kind == "stq" and q_id else None
-        return None if session is None else (session.id, f"{q_id} {op}", target)
+        question = None if session is None else get_item(ctx.db, target)
+        if question is None or question["asker"]["session_id"] != session.id:  # the question's own session only
+            return None
+        return session.id, f"{q_id} {op}", target
     session_id = target.removeprefix("chat:")
     if not (target.startswith("chat:") and ids.SESSION_ID.fullmatch(session_id)):
         return None
@@ -592,12 +596,18 @@ def new_chat(name: str, session: Session, files: StewardFiles | None, now: float
 
 def conductor_session(ctx: Context, name: str) -> Session | None:
     """The catalog's session of the conductor named `name`, into which the conductor route types a steward's answers
-    and its calls (More, Drop, Digest, D-n undo); None while the catalog's conductors name no session for it, or the
-    catalog lacks the session, or there is no catalog."""
-    if ctx.catalog is None:
-        return None
-    named = next((row for row in ctx.catalog.conductors() if row["name"] == name), None)
-    return None if named is None or named["session_id"] is None else ctx.catalog.session(named["session_id"])
+    and its calls (More, Drop, Digest, D-n undo), by the one evidence rule (`session_of_conductor`): the listing's own
+    `conductor_name`, never `conductor status`, which names no session for it (the coordinator's ruling on Task 35c,
+    in 40d, carried to the final wave); None while no row of the catalog names it, and with no catalog."""
+    return None if ctx.catalog is None else session_of_conductor(ctx.catalog.sessions().values(), name)
+
+
+def session_of_conductor(sessions: Iterable[Session], name: str) -> Session | None:
+    """The session of the conductor named `name` among `sessions`, by the one evidence rule (`conductor_name_of`),
+    which `conductor_session`, `conductor_of` and the engine's `_steward_session` read: of the rows that name it, the
+    first that is not stopped, deleted or in error, else the first, in the order given; None for none."""
+    named = [session for session in sessions if conductor_name_of(session) == name]
+    return next((session for session in named if session.status not in _GONE), named[0] if named else None)
 
 
 def conductor_name_of(session: Session | None) -> str | None:
@@ -605,8 +615,8 @@ def conductor_name_of(session: Session | None) -> str | None:
     on Task 35c, in 40d): a local session's `conductor_name`, which agent-deck 1.16.38 lists only for a session that it
     flags as a conductor's, from the name that `conductor setup` stamped, the conductor directory's meta.json or the
     session's title (`ListedConductorName`), so that a worker, which it never names so, is no conductor's. None for a
-    remote's session, for one listed without it, and for none. `conductor_of` and the engine's `_steward_session` read
-    a conductor's session by it."""
+    remote's session, for one listed without it, and for none. `conductor_of`, `conductor_session` and the engine's
+    `_steward_session` read a conductor's session by it (`session_of_conductor`)."""
     if session is None or session.remote is not None:
         return None
     return session.conductor_name or None

@@ -165,8 +165,9 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
         code, args = refused
         return _write(ctx, item["id"], answer, line_receipt("refused", code, now, ctx.cfg.tz, **args), "refused", now)
     session = conductor_session(ctx, steward)
-    if session is None:
-        log_event("steward.no_session", target=item["id"])
+    if session is None or session.id != item["asker"]["session_id"]:  # the question's own session, which its digest
+        # bound (§4.9), or nothing is typed (the coordinator's ruling on Task 35c, in 40d, carried to the final wave)
+        log_event("steward.no_session", target=item["id"], found=session is not None)
         return _write(ctx, item["id"], answer, line_receipt("refused", "not_sent", now, ctx.cfg.tz), "refused", now)
     send_id = _link(ctx.db, answer)  # nothing is awaited from here to the send's own row
     if send_id is None:  # settled meanwhile, by the engine past its executor's bound or by withdrawal: nothing is typed

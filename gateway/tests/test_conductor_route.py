@@ -789,7 +789,10 @@ def test_a_steward_call_that_falls_due_while_writes_are_disabled_types_nothing(t
                                           ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0})])
 def test_a_steward_call_to_a_steward_with_no_conductor_session_is_chat_unavailable(tmp_path, path, payload):
     ctx, d = setup(tmp_path)
-    run(relisted(ctx, conductors=[]))
+    # Amended for the coordinator's ruling on Task 40d (in the final wave): a conductor's session is found by its own
+    # row's `conductor_name` alone, so the steward has none once its row names no conductor, whatever `conductor status`
+    # says.
+    run(relisted(ctx, conductor_name=None))
     if "/drop" in path:
         payload = {**payload, "display_digest": get_item(ctx.db, STQ)["display_digest"]}
     async def go():
@@ -2047,3 +2050,55 @@ def test_a_steward_call_sent_or_perhaps_typed_keeps_its_hold_applied(tmp_path, s
     hold_id = run(go())
     assert hold_end(ctx, hold_id)[:2] == ("applied", None)
     assert [r["state"] for r in records(ctx, "conductor-send")] == [state] and len(sends(ctx)) == 1
+
+
+# The coordinator's ruling on Task 40d (applied in the final wave): `conductor_session` reads the listing's own
+# `conductor_name`, through the one evidence helper that `conductor_of` and the engine's `_steward_session` read too,
+# preferring a session that is not stopped where several rows name the conductor; `conductor status` names it no
+# session. An answer, a More or a Drop goes only into the session of the question it concerns, its asker's (§4.9).
+
+ARES = "0a1b2c3d-1794000000"  # catalog_list.json's worker, ares-pipeline
+
+
+def test_a_conductors_session_is_found_by_its_own_conductor_name_and_never_by_conductor_status(tmp_path):
+    ctx, _ = setup(tmp_path)
+    run(relisted(ctx, conductors=[]))  # `conductor status` names it no longer
+    assert conductor.conductor_session(ctx, "nix-steward") == ctx.catalog.session(SID) == conductor_of(ctx, SID)[1]
+    run(relisted(ctx, conductors=[conductor_row("nix-steward", ARES)]))  # `conductor status` names another session
+    assert conductor.conductor_session(ctx, "nix-steward") == ctx.catalog.session(SID)
+    run(relisted(ctx, conductor_name=None))  # its own row names no conductor: no session is the steward's
+    assert conductor.conductor_session(ctx, "nix-steward") is None and conductor_of(ctx, SID) is None
+    ctx.catalog = None
+    assert conductor.conductor_session(ctx, "nix-steward") is None
+
+
+def test_of_several_rows_that_name_a_conductor_one_not_stopped_is_its_session(tmp_path):
+    ctx, _ = setup(tmp_path)
+    run(relisted(ctx, status="stopped", others={ARES: {"conductor_name": "nix-steward"}}))
+    sessions = ctx.catalog.sessions()
+    assert conductor.conductor_session(ctx, "nix-steward") == sessions[ARES] == _steward_session("nix-steward", sessions)
+    run(relisted(ctx, others={ARES: {"conductor_name": "nix-steward", "status": "error"}}))
+    sessions = ctx.catalog.sessions()
+    assert conductor.conductor_session(ctx, "nix-steward") == sessions[SID] == _steward_session("nix-steward", sessions)
+    run(relisted(ctx, status="stopped", others={ARES: {"conductor_name": "nix-steward", "status": "stopped"}}))
+    sessions = ctx.catalog.sessions()  # none that is not: the first that names it, as the listing gives them
+    assert conductor.conductor_session(ctx, "nix-steward") == sessions[ARES] == _steward_session("nix-steward", sessions)
+
+
+@pytest.mark.parametrize("call", ["more", "drop"])
+def test_a_more_or_a_drop_goes_only_into_its_questions_own_session(tmp_path, call):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    payload = {"hold_ms": 3000} if call == "more" else {
+        "display_digest": get_item(ctx.db, STQ)["display_digest"], "confirmed": True, "hold_ms": 3000}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, f"/v1/items/{STQ}/{call}", payload)
+            assert r.status == 202
+            # the steward's conductor is now another session's, whose row names it: not the question's asker
+            await relisted(ctx, status="stopped", others={ARES: {"conductor_name": "nix-steward"}})
+            await ctx.holds.tick(NOW + 3)
+            return (await r.json())["hold_id"]
+    hold_id = run(go())
+    assert hold_end(ctx, hold_id)[0] == "dropped" and sends(ctx) == [] and rows(ctx) == []
+

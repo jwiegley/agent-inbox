@@ -73,7 +73,7 @@ from agent_inbox.executors import conductor
 from agent_inbox.executors.steward import sent_answer
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.model import option
-from agent_inbox.readers.catalog import parse_session
+from agent_inbox.readers.catalog import Catalog, parse_session
 from agent_inbox.readers.run import RunResult
 from agent_inbox.routercopy import COPY_KEY
 from agent_inbox.store import get_item, put_item, txn
@@ -1164,3 +1164,31 @@ def test_an_answer_refused_while_its_send_takes_the_sessions_identity_is_typed_b
     assert (refused["state"], refused["reason"]["code"], refused["answer"]["receipt"], got, heard) == (
         "resolved_elsewhere", "question_gone", not_sent, not_sent, [(STQ, None)])
     assert (sends(ctx.calls), [(r["state"], r["baseline"]) for r in send_rows(ctx)]) == ([], [("refused", None)])
+
+
+# The coordinator's ruling on Task 40d (applied in the final wave): the answer goes only into the session of the
+# question it answers, its asker's, the session the display digest bound (§4.9), whatever session the steward's
+# conductor name is found on now.
+
+@pytest.mark.parametrize("own", ["stopped", "waiting"])
+def test_an_answer_goes_only_into_its_questions_own_session(tmp_path, own):
+    ctx = make_ctx(tmp_path / "ctx", with_fixture_fleet=True); calls = []
+    answered = fake_runner({("session", "send"): {"success": True, "tagged": False, "submitted": True},
+                            "transcript": {"outcome": "pending", "state": {}}}, calls)
+    async def runner(argv, *, stdin=None, timeout, env=None):  # the identity of whichever session is asked for
+        if str(LAUNCHER) in argv and argv[-1] == "identity":
+            calls.append((list(argv), stdin))
+            reply = json.dumps({"session": json.loads(stdin)["session"]["id"], "tool": "claude"}).encode()
+            return RunResult(0, json.loads(reply), len(reply), hashlib.sha256(reply).hexdigest(), False)
+        return await answered(argv, stdin=stdin, timeout=timeout, env=env)
+    ctx.run = runner
+    listed = json.loads((FIXTURES / "catalog_list.json").read_text())
+    for row in listed:  # a row listed before the steward's own, named for the steward too
+        row.update(status=own) if row["id"] == "5e6f7a8b-1794003600" else None
+        row.update(conductor_name="nix-steward") if row["id"] == "0a1b2c3d-1794000000" else None
+    status = json.loads((FIXTURES / "conductor_status.json").read_text())
+    ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner({("list",): listed, ("conductor", "status"): status}, []))
+    run(ctx.catalog.refresh_local()); run(ctx.catalog.refresh_conductors())
+    got = run(send_steward_answer(ctx, stq(), ANSWER))
+    assert (got["state"], got["code"], got["text"]) == ("refused", "not_sent", "Not sent")
+    assert [c for c in calls if "send" in c[0]] == []
