@@ -354,7 +354,8 @@ def test_the_wrapper_imports_no_module_from_the_callers_directory(tmp_path):
     assert "-P -m agent_inbox" in (GATEWAY / "bin" / "agent-inbox").read_text()
 
 # M62 of the whole-branch review (the coordinator's ruling): a warning fails a test by the project's own settings, not
-# only under the -W error that the reviews pass by hand, so the README's plain `pytest` holds the suite to the same rule.
+# only under the -W error that the reviews pass by hand, so the README's plain `pytest` holds the suite to the same
+# rule.
 def test_the_projects_pytest_settings_make_a_warning_an_error():
     import tomllib
     settings = tomllib.loads((GATEWAY / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
@@ -553,7 +554,8 @@ def test_an_environment_refuses_the_other_ones_default_state_directory_before_an
     assert not (tmp_path / ".local").exists()  # nothing made
     theirs.mkdir(parents=True)
     (tmp_path / "theirs").symlink_to(theirs)
-    for named in (tmp_path / "theirs", Path(f"{theirs}/"), tmp_path / ".local" / "share" / ".." / "share" / theirs.name):
+    for named in (tmp_path / "theirs", Path(f"{theirs}/"),
+                  tmp_path / ".local" / "share" / ".." / "share" / theirs.name):
         assert main(["--env", env, "--state-dir", str(named), "disable"]) == 2
         assert capsys.readouterr().err.startswith("agent-inbox: ") and not (theirs / "WRITES-DISABLED").exists()
     assert sorted(theirs.iterdir()) == []

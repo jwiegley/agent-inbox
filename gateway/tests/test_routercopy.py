@@ -1,5 +1,7 @@
 # gateway/tests/test_routercopy.py
 import hashlib, re, stat, subprocess
+import asyncio
+import threading
 import pytest
 from agent_inbox.config import load_config
 from agent_inbox.audit import approvals
@@ -1063,8 +1065,6 @@ def test_approve_router_warns_of_an_altered_diff_before_it_asks(tmp_path, store,
 # the copy's files in a thread, one approval at a time, the store read before and written after on the loop, as the
 # build's does; and the review takes no HEAD, which would run its git for nothing. M35: the approval meets the kill
 # switch and the breaker first, and a refusal by them is recorded under its own op.
-
-import asyncio, threading
 
 
 def test_a_phone_approval_runs_its_git_off_the_event_loop_and_one_at_a_time(tmp_path, store, monkeypatch):

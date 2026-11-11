@@ -877,8 +877,9 @@ def test_a_version_4_stores_builds_checked_become_its_devices_judged_builds(tmp_
         assert meta_get(db, "build_checked") is None
 
 
-# M45 of the whole-branch review (the coordinator's ruling): on macOS fsync does not flush the drive's cache, so a commit
-# made before an act (a hold, an outcome, a call record) is made durable with F_FULLFSYNC, the WAL's checkpoints too.
+# M45 of the whole-branch review (the coordinator's ruling): on macOS fsync does not flush the drive's cache, so a
+# commit made before an act (a hold, an outcome, a call record) is made durable with F_FULLFSYNC, the WAL's checkpoints
+# too.
 def test_open_store_syncs_its_commits_and_checkpoints_fully(store):
     assert store.execute("PRAGMA fullfsync").fetchone()[0] == 1
     assert store.execute("PRAGMA checkpoint_fullfsync").fetchone()[0] == 1

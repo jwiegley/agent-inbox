@@ -4,8 +4,11 @@ import re
 import random
 import string
 import time
+import unicodedata
+from pathlib import Path
 import pytest
 from agent_inbox.sanitize import sanitize, mask_credentials, strip_ansi, outbound, looks_like_command
+from agent_inbox.sanitize import sanitize_visibly
 from agent_inbox.vocab import GatewayError, error_body
 
 FORBIDDEN = [0x00, 0x08, 0x0B, 0x0C, 0x0D, 0x1F, 0x7F, 0x85, 0x9F, 0x061C, 0x200B, 0x200D, 0x200F,
@@ -1039,9 +1042,6 @@ def test_a_header_line_that_is_a_begin_line_too_lets_the_key_lines_below_it_be_m
 # or in John's; the set is the contracts' list, and the list is every control but TAB and LF, every Cf code point of
 # the Unicode that the gateway's Python reads, and the whole Tags block.
 
-import unicodedata
-from pathlib import Path
-
 CONTRACTS = Path(__file__).parents[2] / "docs" / "superpowers" / "specs" / "2026-11-07-agent-inbox-contracts.md"
 
 
@@ -1156,8 +1156,6 @@ def test_an_nf_escape_beside_a_key_word_hides_no_credential():
 # coordinator's rulings): a review diff shows each code point that the sanitizer removes, in its place, as ⟨U+XXXX⟩,
 # so that a change made only of one is no pair of identical lines; but a credential that such a code point splits is
 # masked as `sanitize` masks it, and then the text is `sanitize`'s own.
-
-from agent_inbox.sanitize import sanitize_visibly
 
 
 def test_a_review_shows_each_code_point_the_sanitizer_removes_in_its_place():

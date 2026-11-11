@@ -306,11 +306,10 @@ class Withdrawal:
         (`_refused_in_sending`); but an answer that agent-deck is called for now, whose letter may land, is left
         `sending` by every close of rule 4's, the item_changed close and the decided close alike, for its executor's
         own receipt to settle first (`_answer_in_call`; the coordinator's rulings on Task 35c, in 40d, and on Task 40d).
-        The
-        app's own answer, typed, that John's line for its letter records is `applied` with the line's `D-<n>`, whatever
-        the item's state, the item answered (`_credited`); and a default stamped after such an answer was sent raises
-        the `not-applied` notice, once the close is written, as the settle raises it from `sending` (`_late_default`;
-        the coordinator's rulings on Task 35, C1 and C2, in 35c)."""
+        The app's own answer, typed, that John's line for its letter records is `applied` with the line's `D-<n>`,
+        whatever the item's state, the item answered (`_credited`); and a default stamped after such an answer was sent
+        raises the `not-applied` notice, once the close is written, as the settle raises it from `sending`
+        (`_late_default`; the coordinator's rulings on Task 35, C1 and C2, in 35c)."""
         written = []
         for item in open_items(self.ctx.db):
             files = snap.stewards.get(item["native"]["steward"]) if item["id"].startswith("stq:") else None

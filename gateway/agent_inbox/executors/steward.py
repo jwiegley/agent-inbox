@@ -41,8 +41,9 @@ the last look counts it: John's label, either relay label (C8.5), with the lette
 answer's `decision`; John's label with another letter, written in the pane, is withdrawal's rule 4's, which closes the
 item `Answered in the pane: {key}` and gives the answer, typed already, `uncertain`, since the steward may have recorded
 its letter as a change, or `closed` once the steward's reply says S2's line (the ruling self3140-10; the coordinator's
-ruling on Task 40d), so the settle takes only a line of John's whose letter is the one sent; `steward default`, before or after the send, `not_applied`, the item back
-in its run with its `Not applied` mark, the receipt C11.2's line, or Positron's fixed text for a Positron item
+ruling on Task 40d), so the settle takes only a line of John's whose letter is the one sent;
+`steward default`, before or after the send, `not_applied`, the item back in its run with its
+`Not applied` mark, the receipt C11.2's line, or Positron's fixed text for a Positron item
 (`vocab.positron_line`), and for a default stamped after the send the time-sensitive `not-applied` notice; a worker's
 line, or a label no one knows, `refused`, `closed`, `Already decided: D-<n>`, the item closed as rule 4 closes it on
 that line; then S2's `closed <q-id> D-<n>, nothing applied` (C8.5), refused the same, the item resolved in the session;

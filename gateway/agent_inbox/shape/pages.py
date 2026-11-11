@@ -169,8 +169,9 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         asker.update(asker_block(session))
     elif recorded is not None:  # the scanner's record names the session and no tool
         asker.update(session_id=recorded, title=location.partition("/")[2] or None)
-    # A page about no session, at a host's or the scanner's own where, is Positron's by its host alone; one at a session's
-    # location, its owner's row not given, cannot be told apart from Positron's (the whole-branch review's F10).
+    # A page about no session, at a host's or the scanner's own where, is Positron's
+    # by its host alone; one at a session's location, its owner's row not given,
+    # cannot be told apart from Positron's (the whole-branch review's F10).
     nameless = session is None and not page.session_id and not page.owner and not names_a_session(page.where)
     item["positron"] = (asker["host"] in positron_hosts if nameless
                         else is_positron(session, asker["host"], positron_hosts))

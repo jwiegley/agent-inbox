@@ -912,7 +912,7 @@ def answer_body(item, **kw):
 
 def test_each_write_refused_by_a_mark_reads_hold_names_the_reads_device(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    card = add(ctx, QNA, "poll", options=[option("1", "Strict"), option("2", "Permissive")])
+    add(ctx, QNA, "poll", options=[option("1", "Strict"), option("2", "Permissive")])
     stq = add(ctx, STQ, "poll", options=[option("A", "pin")], asker={**STEWARD_ASKER})
     stq["native"].update(steward="nix-steward", q_id="nix-4")
     put_item(ctx.db, stq, float(NOW), ctx.tag_key)

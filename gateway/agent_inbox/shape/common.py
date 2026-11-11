@@ -15,12 +15,12 @@ def asker_block(session: Session | None, location: str | None = None, identity: 
     """The fields of C1.2's asker that say whose an item is, to update the item's `asker` with; its host stays the
     item's own. From the catalog's row of the session when there is one: its id, its title, its tool, its group and its
     conductor, each text of them sanitized, as every served string is (M34 of the whole-branch review); the Positron
-    rule reads the row's own group (`is_positron`). Else from the identity that the item's source recorded (C8.1, C8.3): the session it
-    names, where that is a C0.5 id; the rest of `location`, which the caller has sanitized, as the title; and the tool
-    it names, Claude's when it names none or names it with no text, since the router and the director name a tool only
-    for Pi and Codex. A tool outside C1.2's three is served as null, from the row as from the identity, since the app
-    sends an item with a value it does not know to the pane (the coordinator's ruling on Task 25c). With no row and no
-    identity nothing names the asker: `{}`."""
+    rule reads the row's own group (`is_positron`). Else from the identity that the item's source recorded (C8.1, C8.3):
+    the session it names, where that is a C0.5 id; the rest of `location`, which the caller has sanitized, as the title;
+    and the tool it names, Claude's when it names none or names it with no text, since the router and the director name
+    a tool only for Pi and Codex. A tool outside C1.2's three is served as null, from the row as from the identity,
+    since the app sends an item with a value it does not know to the pane (the coordinator's ruling on Task 25c). With
+    no row and no identity nothing names the asker: `{}`."""
     if session is not None:
         return {"session_id": session.id, "title": _served(session.title),
                 "tool": session.tool if session.tool in _TOOLS else None, "group": _served(session.group),
