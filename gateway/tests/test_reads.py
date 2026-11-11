@@ -572,8 +572,15 @@ def test_with_no_catalog_the_fleet_has_no_conductors(tmp_path):
 
 # The context's runner and the fixture fleet.
 
+from agent_inbox.context import Context
+
+
 def test_the_context_runs_programs_with_run_json_unless_given_another(tmp_path):
-    assert make_ctx(tmp_path).run is run_json
+    # Amended for the whole-branch review's M57: `make_ctx` gives its context a runner that refuses every program, so
+    # that a test opts in to one; a Context given no runner runs programs with run_json.
+    assert {field.name: field.default for field in dataclasses.fields(Context)}["run"] is run_json
+    with pytest.raises(KeyError):
+        run(make_ctx(tmp_path).run(["agent-deck", "list", "--json"], timeout=15))
 
 def test_the_fixture_fleet_is_a_copy_of_the_conductor_fixtures_and_a_catalog_of_the_fixture_sessions(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)

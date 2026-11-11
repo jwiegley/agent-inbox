@@ -378,7 +378,12 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     that the engine would read (`fixture_sources`), through which the fleet reads the stewards' files.
 
     `app_repo` (Task 37) is written into `gateway.toml` as the app's repository, whose commits the builds' review and
-    approval read; without it a context keeps the default, John's own checkout on hera, which no test reads."""
+    approval read; without it a context keeps the default, John's own checkout on hera, which no test reads.
+
+    Its runner, `ctx.run`, refuses every program, as `fixture_sources` does (a call is a KeyError), so that no path of
+    the gateway reaches agent-deck by PATH, the launcher or the live conductor's python by default: a test that runs a
+    program through the context opts in, with `fake_runner`'s replies or the real `run_json` (the whole-branch
+    review's M57)."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
     settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
@@ -392,7 +397,7 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     cfg = load_config(env, state_dir=tmp_path)
     db = open_store(cfg.store_path)
     ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
-                  switches=Switches(db, cfg), addresses=AddressLimiter())
+                  switches=Switches(db, cfg), addresses=AddressLimiter(), run=fake_runner({}, []))
     weakref.finalize(ctx, _close_store, db, threading.get_ident())
     ctx.holds = Holds(ctx)
     approve_copy(ctx)
