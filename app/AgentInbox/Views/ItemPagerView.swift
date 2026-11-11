@@ -422,9 +422,11 @@ struct ItemPagerView: View {
     /// Shows `id`, `nil` for the end of the pass, sliding it in from the trailing edge when the pass goes on and from the
     /// leading edge when it goes back: at once, or, for a move that turns the direction, one update on, once the screens are
     /// drawn with it (`ItemPager.go(to:forward:byJohn:)`). John's moves are `byJohn`; the stream's never replace his.
-    private func go(to id: String?, forward: Bool, byJohn: Bool = true) {
-        guard case .now(let id) = pager.go(to: id, forward: forward, byJohn: byJohn) else { return }
-        withAnimation(Theme.advance) { pager.show(id) }
+    @discardableResult
+    private func go(to id: String?, forward: Bool, byJohn: Bool = true) -> ItemPager.Step {
+        let step = pager.go(to: id, forward: forward, byJohn: byJohn)
+        if case .now(let id) = step { withAnimation(Theme.advance) { pager.show(id) } }
+        return step
     }
 
     /// The move that waited for its direction, once the screens are drawn with it.
@@ -440,8 +442,10 @@ struct ItemPagerView: View {
         guard let move, move == pager.due(in: walk()) else { return }
         switch move {
         case .back(let id):
-            close(pager.current, .left)
-            go(to: id, forward: false, byJohn: false)
+            // The item shown closes only once the move is taken, not when John's move passes it over (ruling on Task 35b's
+            // take).
+            let shown = pager.current
+            if go(to: id, forward: false, byJohn: false) != .passedOver { close(shown, .left) }
         case .on(let id):
             go(to: id, forward: true, byJohn: false)
         }
