@@ -136,9 +136,15 @@ import AgentInboxCore
         store.failNextWriteOf.withLock { $0 = "sig" }
         #expect(throws: Refused.self) { try ring.commitPairing() }
         #expect(points(try ring.current()) == points(enrolled))
-        // When `roster` fails after it, the pair stays staged, and the next commit finishes the job.
+        // When `roster` fails after it, the enrolled `sig` is written back (M6): the ring, the store and a relaunch all find the
+        // enrolled pair between the failed commit and the next.
+        let enrolledSig = try store.read("sig")
         store.failNextWriteOf.withLock { $0 = "roster" }
         #expect(throws: Refused.self) { try ring.commitPairing() }
+        #expect(points(try ring.current()) == points(enrolled))
+        #expect(try store.read("sig") == enrolledSig)
+        #expect(points(try KeyRing(store: store, factory: SoftwareKeyFactory()).current()) == points(enrolled))
+        // The pair stays staged, and the next commit finishes the job.
         try ring.commitPairing()
         #expect(points(try ring.current()) == points(staged))
         #expect(points(try KeyRing(store: store, factory: SoftwareKeyFactory()).current()) == points(staged))
