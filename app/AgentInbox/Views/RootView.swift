@@ -161,7 +161,11 @@ struct RootView: View {
             if screen == nil, compactColumn == .detail { compactColumn = .content }
         }
         .onChange(of: compactColumn) { emptyTheDetailBehind() }
-        .onChange(of: sizeClass) { emptyTheDetailBehind() }
+        // iPadOS flips a regular window to compact and back for the app switcher's snapshot as the app leaves the front: only
+        // a change while the scene is active is a window that narrowed (ruling on Task 38's size-class flip).
+        .onChange(of: sizeClass) {
+            if scenePhase == .active { emptyTheDetailBehind() }
+        }
     }
 
     /// In a narrow window the columns are the phone's stack (§11), and the detail column keeps a screen only while it is in
