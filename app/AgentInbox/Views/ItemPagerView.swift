@@ -68,6 +68,9 @@ struct ItemPagerView: View {
     @State private var pageTurns: [String: PageTurn] = [:]
     /// The pager's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
+    /// The item kept open under a screen opened over the pager, which is closed as left if the pager goes without showing
+    /// again (`KeptOpen`).
+    @State private var kept = KeptOpenItem()
 
     init(
         app: InboxApp, first: String, path: Binding<[Destination]>, showing: @escaping @MainActor (String?) -> Void = { _ in }
@@ -107,6 +110,10 @@ struct ItemPagerView: View {
             .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
             .onChange(of: app.routeRequests) { followLink() }
+            .onAppear {
+                kept.state.pagerAppeared()
+                kept.close = { [app] id in try? app.timing.closed(id, outcome: .left, key: nil, path: nil) }
+            }
             .onDisappear(perform: disappeared)
     }
 
@@ -444,10 +451,13 @@ struct ItemPagerView: View {
     /// the item shown stays open with its clock stopped (`TimingLog.leftScreen`), and the clock runs on from where it stopped
     /// when the item's screen shows again, so that a look at the pane before an answer leaves one record, the answer's
     /// (review 1 of Task 36). Otherwise the pager has gone, back to the list, elsewhere by a link, or with the whole stack for
-    /// pairing, which leaves `path` ending on the pager, and the item is closed as `left`.
+    /// pairing, which leaves `path` ending on the pager, and the item is closed as `left`. An item kept open whose pager then
+    /// goes from the path without showing again, which tells the pager nothing more, is closed as `left` as the pager's state
+    /// goes (`KeptOpen`, `KeptOpenItem`).
     private func disappeared() {
-        guard path.contains(.item(first)), path.last != .item(first) else { return close(pager.current, .left) }
-        guard let current = pager.current else { return }
+        let covered = path.contains(.item(first)) && path.last != .item(first)
+        close(kept.state.pagerDisappeared(shown: pager.current, covered: covered), .left)
+        guard covered, let current = pager.current else { return }
         try? app.timing.leftScreen(current)
     }
 
@@ -661,5 +671,18 @@ private struct EndOfPass: View {
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// The pager's `KeptOpen`, held by reference so that the pager's going, which tells the view nothing, closes the item it
+/// kept open as `left` as its state goes (ruling on Task 36's kept-open item).
+@MainActor
+private final class KeptOpenItem {
+    var state = KeptOpen()
+    /// Closes an item as `left` in the time log.
+    var close: (@MainActor (_ id: String) -> Void)?
+
+    isolated deinit {
+        if let id = state.pagerWent() { close?(id) }
     }
 }

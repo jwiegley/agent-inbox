@@ -544,4 +544,20 @@ import AgentInboxFixtures
         copies.show(text)
         #expect(copies.version(of: positron) == text)
     }
+
+    /// The item kept open under a screen over the pager (ruling on Task 36's kept-open item): kept while covered, its own
+    /// screen's again when the pager shows, and closed as left, once, when the pager goes without showing again; a pager
+    /// that stops showing uncovered closes the item at once.
+    @Test func anItemKeptOpenUnderAScreenIsClosedWhenItsPagerGoes() {
+        var kept = KeptOpen()
+        #expect(kept.pagerDisappeared(shown: "qna:2b3b5c56de32", covered: true) == nil && kept.id == "qna:2b3b5c56de32")
+        kept.pagerAppeared()
+        #expect(kept.id == nil && kept.pagerWent() == nil)
+        #expect(kept.pagerDisappeared(shown: "qna:2b3b5c56de32", covered: true) == nil)
+        #expect(kept.pagerWent() == "qna:2b3b5c56de32")
+        #expect(kept.pagerWent() == nil)
+        #expect(kept.pagerDisappeared(shown: "qna:2b3b5c56de32", covered: false) == "qna:2b3b5c56de32")
+        #expect(kept.pagerWent() == nil)
+        #expect(kept.pagerDisappeared(shown: nil, covered: true) == nil && kept.pagerWent() == nil)
+    }
 }

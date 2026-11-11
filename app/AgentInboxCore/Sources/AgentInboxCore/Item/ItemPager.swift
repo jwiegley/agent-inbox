@@ -222,3 +222,37 @@ public struct ItemPager: Equatable, Sendable {
         returning = id
     }
 }
+
+/// The item the pager keeps open while a screen opened from it, the pane or a chat, lies over it (§6.12), and what closes it
+/// (review 1 of Task 36; ruling on its kept-open item). Under such a screen the item stays open with its clock stopped, so
+/// that a look at the pane before an answer leaves one record; it is closed as `left` when the pager stops showing in any
+/// other way, and also when the pager goes from the path without showing again, as when a link replaces the path or the
+/// back button's menu pops past it, which tells the pager nothing more than its going.
+public struct KeptOpen: Equatable, Sendable {
+    /// The item kept open under a screen over the pager, `nil` while none is.
+    public private(set) var id: String?
+
+    public init() {}
+
+    /// The pager stopped showing, `shown` on screen, under a screen opened from it when `covered`: the item to close as `left`
+    /// now, or `nil` while it is kept open, until the pager shows again (`pagerAppeared()`) or goes (`pagerWent()`).
+    public mutating func pagerDisappeared(shown: String?, covered: Bool) -> String? {
+        if covered {
+            id = shown
+            return nil
+        }
+        id = nil
+        return shown
+    }
+
+    /// The pager shows again: the item kept open is the screen's again, its clock running on.
+    public mutating func pagerAppeared() {
+        id = nil
+    }
+
+    /// The pager went without showing again: the item kept open, to close as `left`, once.
+    public mutating func pagerWent() -> String? {
+        defer { id = nil }
+        return id
+    }
+}
