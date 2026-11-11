@@ -734,8 +734,9 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         let clock = TestClock()
         let a = try await launched(platform(fake { clock.now }, now: { clock.now }))
         await a.networkChanged()
-        for index in [0, 4, 6] {
-            await a.swipeAnswer(item(index), key: "1", full: true)
+        // M21: each answer is one of its item's options, as hera refuses any other (the steward's question's are A and B).
+        for (index, key) in [(0, "1"), (4, "A"), (6, "1")] {
+            await a.swipeAnswer(item(index), key: key, full: true)
         }
         a.chatOpened(itemId: item(0).id)
         a.decisionUndone(itemId: item(4).id)

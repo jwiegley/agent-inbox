@@ -476,6 +476,113 @@ import AgentInboxFixtures
         #expect(unconfirmed.status == 422 && String(decoding: unconfirmed.body, as: UTF8.self).contains(#""needs_confirmation""#))
     }
 
+    /// The status, code and line of a refusal `raw` got, or `nil` for a reply that is none.
+    func refusal(_ response: HTTPResponse) -> (Int, String, String)? {
+        guard let body = try? WireCoding.decoder.decode(GatewayErrorBody.self, from: response.body) else { return nil }
+        return (response.status, body.error.code, body.error.reason)
+    }
+    func answerJSON(_ key: String, path: String = "screen", condition: String? = nil, outbox: Bool = false) -> String {
+        let condition = condition.map { #""\#($0)""# } ?? "null"
+        return #"{"answer_id": "\#(Ids.newUUID())", "choice": "\#(key)", "condition": \#(condition), "display_digest": "\#(digest)", "given_at": "2026-11-07T22:20:05.000Z", "outbox": \#(outbox), "path": "\#(path)", "hold_ms": 3000}"#
+    }
+
+    /// M21: the fake refuses, with hera's codes and C11.1's lines, what hera refuses on the body's shape or the item's kind
+    /// (`_given`, `_check_item`, `_markable`, `_mark_batch`, `_done`, `_check_chat`, `_steward_question`, `_reply`, `_resend`),
+    /// and changes nothing for it.
+    @Test func whatHeraRefusesOnTheShapeOrTheKindIsRefusedSo() async throws {
+        let (fake, c, _) = setup()
+        func post(_ path: String, _ body: String) async throws -> (Int, String, String)? {
+            refusal(try await raw(fake, "POST", path, body: body))
+        }
+        let answers: [(String, String, (Int, String, String))] = [
+            (notice, answerJSON("1"), (422, "not_answerable", "Needs the pane for now.")),
+            ("qna:9f3c0d1e2a4b", answerJSON("1"), (422, "needs_pane", "Answer in the pane.")),
+            (poll, answerJSON("9"), (422, "invalid_choice", "Not one of its options.")),
+            (poll, answerJSON("1", condition: "if green"), (422, "condition_not_allowed", "A condition goes only with a steward's letter.")),
+            ("qna:4a5b6c7d8e9f", answerJSON("1", path: "swipe"), (422, "risky_path", "Risky: answer it on the item screen.")),
+            ("qna:4a5b6c7d8e9f", answerJSON("1", outbox: true), (422, "risky_outbox", "Offline: answer it when hera is reachable.")),
+            (poll, answerJSON("1", path: "elsewhere"), (400, "malformed", "Malformed request.")),
+            (poll, #"{"answer_id": "not-a-uuid", "choice": "1", "hold_ms": 3000}"#, (400, "malformed", "Malformed request.")),
+        ]
+        for (id, body, expected) in answers {
+            let got = try await post("/v1/items/\(id)/answer", body)
+            #expect(got?.0 == expected.0 && got?.1 == expected.1 && got?.2 == expected.2, "\(id) \(body)")
+        }
+        let reads: [(String, String, String)] = [
+            ("/v1/items/\(discussion)/read", #"{"read": true, "reason": "read", "hold_ms": 3000}"#, "use_done"),
+            ("/v1/items/\(poll)/read", #"{"read": false, "reason": null, "hold_ms": 3000}"#, "item_changed"),
+            ("/v1/items/\(poll)/read", #"{"read": true, "reason": "later", "hold_ms": 3000}"#, "malformed"),
+            ("/v1/items/read", #"{"ids": ["\#(notice)", "\#(poll)"], "hold_ms": 3000}"#, "notices_only"),
+            ("/v1/items/read", #"{"ids": ["\#(notice)", "page:ffffffffffffffffffffffffffffffff"], "hold_ms": 3000}"#, "not_found"),
+            ("/v1/chats/\(poll)/done", #"{"hold_ms": 3000}"#, "not_found"),
+            // hera's `_chat` reads only a `chat:` id, so the prose page's chat is none to post to.
+            ("/v1/chats/page:fedcba9876543210fedcba9876543210/messages",
+             #"{"message_id": "\#(Ids.newUUID())", "text": "Yes.", "as_command": false, "confirm": null, "hold_ms": 3000}"#, "not_found"),
+            ("/v1/chats/\(poll)/messages",
+             #"{"message_id": "\#(Ids.newUUID())", "text": "Yes.", "as_command": false, "confirm": null, "hold_ms": 3000}"#, "not_found"),
+            ("/v1/items/\(poll)/more", #"{"hold_ms": 3000}"#, "not_answerable"),
+            ("/v1/items/\(steward)/drop", #"{"display_digest": "\#(digest)", "hold_ms": 3000}"#, "needs_confirmation"),
+            ("/v1/items/\(poll)/reply",
+             #"{"message_id": "\#(Ids.newUUID())", "text": "Ship it.", "display_digest": "\#(digest)", "hold_ms": 3000}"#, "not_answerable"),
+            ("/v1/chats/\(discussion)/messages/m-1000/resend", #"{"resend_id": "\#(Ids.newUUID())", "hold_ms": 3000}"#,
+             "resend_unavailable"),
+        ]
+        for (path, body, code) in reads {
+            let got = try await post(path, body)
+            #expect(got?.1 == code, "\(path): \(String(describing: got))")
+        }
+        #expect(try await sync(c).head == 1012, "nothing refused changes the log")
+
+        // A chat whose route is the pane's has no text path: `needs_pane`.
+        var paned = try await c.call(.item(id: discussion)).item
+        paned.id = "chat:aaaaaaaa-1794000000"; paned.seq = 1013; paned.tag = "aaaaaaaaaaaaaaaa"; paned.context = nil
+        paned.chat?.route = .pane
+        fake.emit(#"{"seq": 1013, "at": "2026-11-07T22:20:05.000Z", "type": "item", "data": "# +
+                  String(decoding: try WireCoding.encoder.encode(paned), as: UTF8.self) + "}")
+        let toPane = try await post("/v1/chats/\(paned.id)/messages",
+                                    #"{"message_id": "\#(Ids.newUUID())", "text": "Yes.", "as_command": false, "confirm": null, "hold_ms": 3000}"#)
+        #expect(toPane?.0 == 422 && toPane?.1 == "needs_pane" && toPane?.2 == "Answer in the pane.")
+
+        // A batch keeps each notice once; a second Mark read of a notice the first holds is the first's (`_write_holding`).
+        let batch = try await c.call(.readBatch(body: ReadBatchBody(ids: [notice, clioNotice, notice], holdMs: 3000)))
+        #expect(try await events(c, after: 1013).first?.hold?.targets == [notice, clioNotice] && batch.target == notice)
+        let again = await refused { try await c.call(.read(itemId: notice, body: ReadBody(read: true, reason: "read", holdMs: 3000))) }
+        #expect(again?.status == 409 && again?.body.error.code == "already_answered" &&
+                again?.body.error.reason == "Already answered on iPhone.")
+        #expect(again?.body.winner?.by == .app && again?.body.winner?.choice == nil && again?.body.winner?.deviceId == "7c1e2b9a40d3")
+    }
+
+    /// M22: the gateway's lines the fake composes are C11's: an item whose asker shows no title holds its answer as
+    /// `Answered {key} · Undo` (HELD_UNTITLED); `Answered {key} · {secs} s` counts from the tap to the due time; and
+    /// `already_answered` reads its winner's line, by its `by`, with the choice, the default and the Positron flag as args.
+    @Test func theGatewaysLinesAreC11s() async throws {
+        let (fake, c, clock) = setup()
+        var untitled = try await c.call(.item(id: poll)).item
+        untitled.id = "qna:aaaaaaaaaaaa"; untitled.seq = 1013; untitled.tag = "aaaaaaaaaaaaaaaa"; untitled.asker.title = nil
+        untitled.context = nil
+        fake.emit(#"{"seq": 1013, "at": "2026-11-07T22:20:05.000Z", "type": "item", "data": "# +
+                  String(decoding: try WireCoding.encoder.encode(untitled), as: UTF8.self) + "}")
+        var body = answer(clock)
+        body.givenAt = WireTime(date: clock.now - 2)
+        let held = try await c.call(.answer(itemId: untitled.id, body: body))
+        #expect(held.receipt?.text == "Answered 1 · Undo")
+        advance(fake, clock, 3.1)
+        #expect(try await latest(c, untitled.id)?.reason?.text == "Answered 1 · 5 s")
+
+        var discord = try await c.call(.item(id: "qna:e1e2e3e4e5e6")).item
+        discord.id = "qna:bbbbbbbbbbbb"; discord.seq = 1019; discord.tag = "bbbbbbbbbbbbbbbb"; discord.context = nil
+        discord.answer?.by = .discord
+        discord.answer?.deviceId = nil
+        discord.defaultAction = ItemDefault(text: "skip", byText: "17:00Z")
+        let head = try await sync(c).head
+        discord.seq = head + 1
+        fake.emit(#"{"seq": \#(head + 1), "at": "2026-11-07T22:20:05.000Z", "type": "item", "data": "# +
+                  String(decoding: try WireCoding.encoder.encode(discord), as: UTF8.self) + "}")
+        let lost = await refused { try await c.call(.answer(itemId: discord.id, body: answer(clock))) }
+        #expect(lost?.status == 409 && lost?.body.error.reason == "Already answered on Discord: 2.")
+        #expect(lost?.body.error.args == .object(["key": .string("2"), "default": .string("skip"), "positron": .bool(false)]))
+    }
+
     // MARK: Messages
 
     @Test func aMessageIsHeldThenSavedAndItsReplayIsTold() async throws {

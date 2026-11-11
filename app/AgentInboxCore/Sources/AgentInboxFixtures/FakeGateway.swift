@@ -182,6 +182,8 @@ private struct HoldRecord {
     /// its `Sending` line says.
     var givenAt: WireTime?
     var outbox = false
+    /// When it was placed, at which a write that holds an item and is no answer wins it (hera's `_write_holding`).
+    var placedAt = WireTime(millis: 0)
 
     init(op: String, target: String, dueAt: WireTime, effect: Effect) {
         id = Ids.newUUID()
@@ -239,6 +241,8 @@ private struct Gateway {
     var holdOrder: [String] = []
     var bindings: [String: Binding] = [:]
     var approvals = 0
+    /// The name the pairing gave this device, by which a 409 `already_answered` names it (C11.1).
+    var deviceName = "iPhone"
     /// The two reviews as `GET /v1/router` and `GET /v1/builds` serve them now, by name: their files at first, then as each
     /// approval leaves them (M45).
     var reviews: [String: JSONValue]
@@ -383,8 +387,10 @@ private struct Gateway {
             if let ids = path("v1/items/*/answer") { return try answerItem(ids[0], request) }
             if let ids = path("v1/items/*/read") { return try readItem(ids[0], request) }
             if path("v1/items/read") != nil { return try readBatch(request) }
-            if let ids = path("v1/items/*/more") { return try holdWrite("more", ids[0], itemExists: true, request) }
-            if let ids = path("v1/items/*/drop") { return try holdWrite("drop", ids[0], itemExists: true, request) }
+            if let ids = path("v1/items/*/more") { return try stewardCall("more", ids[0], request) }
+            if let ids = path("v1/items/*/drop") { return try stewardCall("drop", ids[0], request) }
+            if let ids = path("v1/items/*/reply") { return try replyItem(ids[0], request) }
+            if let ids = path("v1/chats/*/messages/*/resend") { return try resend(chat: ids[0], message: ids[1], request) }
             if let ids = path("v1/items/*/chat") { return try chatFromItem(ids[0]) }
             if path("v1/chats") != nil { return try openChat(request) }
             if let ids = path("v1/chats/*/messages") { return try postMessage(chat: ids[0], request) }
@@ -557,6 +563,15 @@ private struct Gateway {
     /// The messages of `chat`, newest first by `seq`, which `before` pages by (C3.2): those of `chat-messages.json` and those
     /// posted since.
     private func messages(chat: String, _ query: Query) -> Reply {
+        let before = query.int("before") ?? Int.max
+        let newest = messageList(chat: chat).filter { ($0["seq"]?.intValue ?? 0) < before }
+            .sorted { ($0["seq"]?.intValue ?? 0) > ($1["seq"]?.intValue ?? 0) }
+        let limit = min(max(query.int("limit") ?? 200, 1), 200)
+        return reply(200, obj(["messages": .array(Array(newest.prefix(limit))), "more": .bool(newest.count > limit)]))
+    }
+
+    /// The messages of `chat`, each in its newest copy: those of `chat-messages.json` and those the log carries.
+    private func messageList(chat: String) -> [JSONValue] {
         var byId: [String: JSONValue] = [:]
         let fixture = parse(Fixtures.data("chat-messages"))["messages"]?.arrayValue ?? []
         for message in fixture where message["chat_id"]?.stringValue == chat {
@@ -565,11 +580,7 @@ private struct Gateway {
         for event in log where event.type == "message" && event.data["chat_id"]?.stringValue == chat {
             byId[event.data["message_id"]?.stringValue ?? ""] = event.data
         }
-        let before = query.int("before") ?? Int.max
-        let newest = byId.values.filter { ($0["seq"]?.intValue ?? 0) < before }
-            .sorted { ($0["seq"]?.intValue ?? 0) > ($1["seq"]?.intValue ?? 0) }
-        let limit = min(max(query.int("limit") ?? 200, 1), 200)
-        return reply(200, obj(["messages": .array(Array(newest.prefix(limit))), "more": .bool(newest.count > limit)]))
+        return Array(byId.values)
     }
 
     /// `pane.json`, as captured now from the session named in the path.
@@ -587,6 +598,7 @@ private struct Gateway {
               let rosterKey = body["roster_key"]?.stringValue
         else { throw malformed }
         pairing = .pending
+        deviceName = body["name"]?.stringValue ?? deviceName
         return reply(202, obj([
             "device_id": .string(Self.deviceId), "state": .string("pending"), "awaiting": .array([.string("terminal")]),
             "comparison_code": .string(ComparisonCode.compute(code: code, sigKey: sigKey, rosterKey: rosterKey, pin: Self.pin)),
@@ -661,6 +673,8 @@ private struct Gateway {
     /// Takes the hold in and logs its `hold` event, `held`, as hera's `Holds.place` announces a hold before the write changes
     /// the items it takes (C2.1; F25): so the event comes ahead of each item it holds.
     private mutating func place(_ hold: HoldRecord) {
+        var hold = hold
+        hold.placedAt = currentTime
         holds[hold.id] = hold
         holdOrder.append(hold.id)
         append("hold", holdEvent(hold), at: currentTime)
@@ -703,29 +717,80 @@ private struct Gateway {
         }
     }
 
-    /// A held write that changes no item before its due time: its op, what it names, and what happens at its due time.
-    private mutating func holdWrite(
-        _ op: String, _ target: String, itemExists: Bool, _ request: HTTPRequest
-    ) throws(Refusal) -> Reply {
-        let ms = try holdMs(try object(of: request))
-        if itemExists, snapshot(target) == nil { throw notFound }
-        return hold(HoldRecord(op: op, target: target, dueAt: due(in: ms), effect: .nothing))
+    /// More or Drop on the steward question `id` (C3.3; hera's `_more`, `_drop`, `_steward_question`; M21), which hold it and
+    /// change no item, refused in hera's order: for a Drop, a `display_digest` that is no text, 400 `malformed`; `hold_ms`;
+    /// 404 `not_found`; an item that is no steward question, 422 `not_answerable`; one taken, 409 `already_answered`; for a
+    /// Drop, `confirmed: true`, else 422 `needs_confirmation`, and a digest not of C5.1's form, 400 `malformed`; and a steward
+    /// with no conductor session, 422 `chat_unavailable`. Whether the steward is ready, and the digest the item has, are hera's
+    /// evidence, for `script`.
+    private mutating func stewardCall(_ op: String, _ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        if op == "drop", body["display_digest"]?.stringValue == nil { throw malformed }
+        let ms = try holdMs(body)
+        guard let item = snapshot(id) else { throw notFound }
+        guard id.hasPrefix("stq:") else { throw refused("not_answerable") }
+        if taken(item) { throw alreadyAnswered(item) }
+        if op == "drop" {
+            guard body["confirmed"]?.boolValue == true else { throw refused("needs_confirmation") }
+            guard body["display_digest"]?.stringValue?.wholeMatch(of: /[0-9a-f]{64}/) != nil else { throw malformed }
+        }
+        guard stewardSession(String(id.split(separator: ":")[1]), asking: item) != nil else { throw chatUnavailable }
+        return hold(HoldRecord(op: op, target: id, dueAt: due(in: ms), effect: .nothing))
     }
 
-    /// Done for now (C3.4; hera's `_done`): an open chat is `held` while the hold lasts, and a chat in another state of its run
-    /// is left as it is (F26).
+    /// A reply (C3.3; hera's `_reply`), which no item takes in slice 1: the body's shape, 400 `malformed`; `hold_ms`; 404
+    /// `not_found`; a taken item, 409 `already_answered`; and then, whatever the text, 422 `not_answerable` (M21). Whether a
+    /// line is in a steward's answer grammar, `use_answer_bar`, is hera's to judge, for `script`.
+    private func replyItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard body["message_id"]?.stringValue.map(Ids.isUUID) == true, body["text"]?.stringValue != nil,
+              body["display_digest"]?.stringValue?.wholeMatch(of: /[0-9a-f]{64}/) != nil
+        else { throw malformed }
+        _ = try holdMs(body)
+        guard let item = snapshot(id) else { throw notFound }
+        if taken(item) { throw alreadyAnswered(item) }
+        throw refused("not_answerable")
+    }
+
+    /// Send again (C3.4, CC-20; hera's `_resend`), which slice 1 refuses: `resend_id` a UUID, else 400 `malformed`;
+    /// `hold_ms`; 404 `not_found` for no chat; then 422 `resend_needs_pane` for a message of the chat whose delivery offers
+    /// Send again, and 409 `resend_unavailable` for any other (M21).
+    private func resend(chat chatId: String, message messageId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard body["resend_id"]?.stringValue.map(Ids.isUUID) == true else { throw malformed }
+        _ = try holdMs(body)
+        guard chat(chatId) != nil else { throw notFound }
+        let offered = messageList(chat: chatId).first { $0["message_id"]?.stringValue == messageId }?["delivery"]?["resend"]
+        throw refused(offered?.boolValue == true ? "resend_needs_pane" : "resend_unavailable")
+    }
+
+    /// The chat `id` names, whole: an item whose id is a chat's and that carries `chat`; `nil` for any other.
+    private func chat(_ id: String) -> JSONValue? {
+        guard id.hasPrefix("chat:"), let item = snapshot(id), item["chat"]?.isNull == false else { return nil }
+        return item
+    }
+
+    /// Done for now (C3.4; hera's `_done`): `hold_ms`; 404 `not_found` for an id that names no chat; 409 `already_answered`
+    /// for a chat out of the stream, held or being sent among them (M21). An open chat is `held` while the hold lasts, and a
+    /// chat in another state of its run is left as it is (F26).
     private mutating func done(_ chatId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let ms = try holdMs(try object(of: request))
-        guard let chat = snapshot(chatId) else { throw notFound }
+        guard let chat = self.chat(chatId) else { throw notFound }
+        if chat["stream"]?.isNull != false { throw alreadyAnswered(chat) }
         let taking = chat["state"]?.stringValue == "open" ? [chatId] : []
         return hold(HoldRecord(op: "done", target: chatId, dueAt: due(in: ms), effect: .done), taking: taking)
     }
 
+    /// Mark read, Not a question, or with `read` false an unread (C3.3; hera's `_read_given`, `_markable`; M21): `read` true
+    /// with `reason` `read` or `noise`, or false with `reason` null, else 400 `malformed`; `hold_ms`; then the item
+    /// (`markable`).
     private mutating func readItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
         guard let read = body["read"]?.boolValue else { throw malformed }
+        let reason = body["reason"] ?? .null
+        guard read ? ["read", "noise"].contains(reason.stringValue ?? "") : reason.isNull else { throw malformed }
         let ms = try holdMs(body)
-        guard let item = snapshot(id) else { throw notFound }
+        let item = try markable(snapshot(id), read: read)
         let effect: HoldRecord.Effect = if !read {
             .unread
         } else if body["reason"]?.stringValue == "noise" {
@@ -739,18 +804,55 @@ private struct Gateway {
         return hold(HoldRecord(op: read ? "read" : "unread", target: id, dueAt: due(in: ms), effect: effect), taking: taking)
     }
 
+    /// Hera's `_markable`: 404 `not_found`; a chat, 422 `use_done`; an item held or being sent, 409 `already_answered`; for an
+    /// unread, an item no longer marked read, 409 `item_changed`; for a Mark read, an item neither in the stream nor marked
+    /// read already, 409 `already_answered`.
+    private func markable(_ item: JSONValue?, read: Bool) throws(Refusal) -> JSONValue {
+        guard let item else { throw notFound }
+        let state = item["state"]?.stringValue ?? ""
+        if item["id"]?.stringValue?.hasPrefix("chat:") == true { throw refused("use_done") }
+        if ["held", "sending"].contains(state) { throw alreadyAnswered(item) }
+        if !read, state != "marked_read" { throw refused("item_changed") }
+        if read, item["stream"]?.isNull != false, state != "marked_read" { throw alreadyAnswered(item) }
+        return item
+    }
+
+    /// A batch of notices marked read (C3.3; hera's `_batch_given`, `_mark_batch`; M21): `ids` a list of 1 to 200 strings,
+    /// each kept once in its order, else 400 `malformed`; `hold_ms`; then 404 `not_found` for any id that names no item, 422
+    /// `notices_only` for any that is no notice, and each `markable`.
     private mutating func readBatch(_ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
-        guard let ids = body["ids"]?.arrayValue?.compactMap(\.stringValue), let first = ids.first else { throw malformed }
-        var hold = HoldRecord(op: "read-batch", target: first, dueAt: due(in: try holdMs(body)), effect: .readBatch)
+        guard let given = body["ids"]?.arrayValue, (1...200).contains(given.count) else { throw malformed }
+        let strings = given.compactMap(\.stringValue)
+        guard strings.count == given.count, let first = strings.first else { throw malformed }
+        var seen: Set<String> = []
+        let ids = strings.filter { seen.insert($0).inserted }
+        let ms = try holdMs(body)
+        let items = ids.compactMap { snapshot($0) }
+        guard items.count == ids.count else { throw notFound }
+        guard items.allSatisfy({ $0["kind"]?.stringValue == "notice" }) else { throw refused("notices_only") }
+        for item in items { _ = try markable(item, read: true) }
+        var hold = HoldRecord(op: "read-batch", target: first, dueAt: due(in: ms), effect: .readBatch)
         hold.targets = ids
         let taking = ids.filter { snapshot($0).map { $0["state"]?.stringValue != "marked_read" } ?? false }
         return self.hold(hold, taking: taking)
     }
 
+    /// An answer, checked in hera's order (`_given`, `_check_item`; M21): the body's shape, 400 `malformed`, and its
+    /// `hold_ms`; a replay; then the item: 404 `not_found`; 409 `already_answered` for one held, being sent or decided
+    /// (`taken`); 422 `not_answerable` for a kind but poll and yes/no; a needs-pane mark, 409 `labels_differ` for the labels'
+    /// line, else 422 `needs_pane`; the choice, 422 `invalid_choice` for none of its options, and an option its own reason
+    /// disables refused by that reason; a condition on an item that is no steward question, 422 `condition_not_allowed`; and
+    /// for a risky or protected item a swipe, 422 `risky_path`, or the outbox, 422 `risky_outbox`. The display digest and a
+    /// steward's readiness are hera's evidence, which `script` stands for.
     private mutating func answerItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
-        guard let answerId = body["answer_id"]?.stringValue, let key = body["choice"]?.stringValue else { throw malformed }
+        guard let answerId = body["answer_id"]?.stringValue, Ids.isUUID(answerId), let key = body["choice"]?.stringValue,
+              body["condition"].map({ $0.isNull || $0.stringValue != nil }) ?? true,
+              let digest = body["display_digest"]?.stringValue, digest.wholeMatch(of: /[0-9a-f]{64}/) != nil,
+              body["given_at"]?.stringValue.flatMap(WireTime.init(string:)) != nil, body["outbox"]?.boolValue != nil,
+              let path = body["path"]?.stringValue, ["screen", "swipe", "keyboard"].contains(path)
+        else { throw malformed }
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(id), .string(key), body["condition"] ?? .null, body["display_digest"] ?? .null,
                                      body["path"] ?? .null])
@@ -759,15 +861,28 @@ private struct Gateway {
             return reply(202, accepted(hold, replayed: true))
         }
         guard let item = snapshot(id) else { throw notFound }
-        if let state = item["state"]?.stringValue, state == "held" || state == "answered" {
-            throw alreadyAnswered(item)
+        if taken(item) { throw alreadyAnswered(item) }
+        guard ["poll", "yesno"].contains(item["kind"]?.stringValue ?? "") else { throw refused("not_answerable") }
+        if let mark = item["marks"]?["needs_pane"]?.stringValue {
+            throw refused(mark == Self.labelsDiffer ? "labels_differ" : "needs_pane")
+        }
+        let options = withText(item, context: false)["options"]?.arrayValue ?? []
+        guard let chosen = options.first(where: { $0["key"]?.stringValue == key }) else { throw refused("invalid_choice") }
+        if chosen["enabled"]?.boolValue == false {
+            let reason = chosen["disabled_reason"]?.stringValue ?? ""
+            throw refused(Self.disabledBy[reason] ?? "choice_needs_pane")
+        }
+        if body["condition"]?.stringValue != nil, !id.hasPrefix("stq:") { throw refused("condition_not_allowed") }
+        if item["risk"]?["level"]?.stringValue != "routine" {
+            if path == "swipe" { throw refused("risky_path") }
+            if body["outbox"]?.boolValue == true { throw refused("risky_outbox") }
         }
         let positron = item["positron"] == .bool(true)
         // C1.6 withholds `asker.title` from every stored or pushed form, as C1.5 drops `{default}`, so the receipt of a Positron
-        // answer leaves the title out, in the 202 and in the stored `answer.receipt` (the gateway plan's reading of C11.2).
-        let text = positron
-            ? "Answered \(key) · Undo"
-            : "Answered \(key) · \(item["asker"]?["title"]?.stringValue ?? "gateway") · Undo"
+        // answer leaves the title out, in the 202 and in the stored `answer.receipt` (the gateway plan's reading of C11.2), and
+        // so does that of an item whose asker shows no title (hera's HELD_UNTITLED; M22).
+        let title = positron ? nil : item["asker"]?["title"]?.stringValue
+        let text = title.map { "Answered \(key) · \($0) · Undo" } ?? "Answered \(key) · Undo"
         var hold = HoldRecord(op: "answer", target: id, dueAt: due(in: ms), effect: .answer(key: key))
         hold.before[id] = item
         hold.answerId = answerId
@@ -790,15 +905,64 @@ private struct Gateway {
         return accept(hold.id)
     }
 
-    /// Whom an item was answered by already (C3.1): its own answer, as the winner.
+    /// C1.4's states in which an item's own answer is under way or has decided it, and those in which another decided it:
+    /// either is taken, as hera's `_taken` reads them (an item marked read stays answerable, its source being hera's evidence).
+    private static let ownAnswer = ["held", "sending", "answered", "awaiting_confirmation", "uncertain"]
+    private static let decidedElsewhere = ["not_applied", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy"]
+
+    /// Whether another write holds `item` or it is decided (hera's `_taken`, its source unread).
+    private func taken(_ item: JSONValue) -> Bool {
+        let state = item["state"]?.stringValue ?? ""
+        return Self.ownAnswer.contains(state) || Self.decidedElsewhere.contains(state)
+    }
+
+    /// C3.1's 409 for a taken `item` (hera's `_already_answered`): its winner beside it, and as args its choice, the item's
+    /// default and its Positron flag, a Positron item's default left out (C1.6); the line by the winner's `by`, C11.1's six
+    /// (M22). The winner is the Mark read, batch or Done for now that holds the item, by this device, with no choice; else the
+    /// answer the item holds or was decided by, at its tap; else an unknown one.
     private func alreadyAnswered(_ item: JSONValue) -> Refusal {
-        let answer = item["answer"]
-        let key = answer?["choice"]?.stringValue ?? ""
-        return refusal(409, "already_answered", "Already answered on iPhone: \(key).", args: obj(["key": .string(key)]), beside: [
-            "winner": obj(["by": answer?["by"] ?? .string("unknown"), "device_id": answer?["device_id"] ?? .null,
-                           "via": answer?["via"] ?? .null, "choice": answer?["choice"] ?? .null,
-                           "at": answer?["given_at"] ?? stamp(currentTime)]),
-        ])
+        let winner: JSONValue
+        let answer = item["answer"] ?? .null
+        if item["state"]?.stringValue == "held", answer["hold_id"]?.stringValue == nil,
+           let holding = holdOrder.reversed().compactMap({ holds[$0] }).first(where: {
+               $0.state == "held" && ["read", "read-batch", "done"].contains($0.op) && $0.named.contains(item["id"]?.stringValue ?? "")
+           }) {
+            winner = obj(["by": .string("app"), "device_id": .string(Self.deviceId), "via": .null, "choice": .null,
+                          "at": stamp(holding.placedAt)])
+        } else if Self.ownAnswer.contains(item["state"]?.stringValue ?? ""), !answer.isNull {
+            winner = obj(["by": answer["by"] ?? .string("unknown"), "device_id": answer["device_id"] ?? .null,
+                          "via": answer["via"] ?? .null, "choice": answer["choice"] ?? .null,
+                          "at": answer["given_at"] ?? stamp(currentTime)])
+        } else {
+            winner = obj(["by": .string("unknown"), "device_id": .null, "via": .null, "choice": .null,
+                          "at": item["reason"]?["at"] ?? stamp(currentTime)])
+        }
+        let positron = item["positron"] == .bool(true)
+        let key = winner["choice"]?.stringValue
+        let dflt = item["default"]?["text"]?.stringValue
+        var args: [String: JSONValue] = ["key": str(key), "positron": .bool(positron)]
+        if !positron { args["default"] = str(dflt) }
+        return refusal(409, "already_answered", winnerLine(winner, default: positron ? nil : dflt), args: .object(args),
+                       beside: ["winner": winner])
+    }
+
+    /// C11.1's line of `already_answered` for `winner` (hera's `already_answered_line`): by its `by`, the key left out when the
+    /// choice is unknown; this device named by the name its pairing gave, any other as `another device`.
+    private func winnerLine(_ winner: JSONValue, default dflt: String?) -> String {
+        let key = winner["choice"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        switch winner["by"]?.stringValue {
+        case "discord": return key.map { "Already answered on Discord: \($0)." } ?? "Already answered on Discord."
+        case "app":
+            let device = winner["device_id"]?.stringValue == Self.deviceId ? deviceName : "another device"
+            return key.map { "Already answered on \(device): \($0)." } ?? "Already answered on \(device)."
+        case "ha": return key.map { "Already answered from a notification: \($0)." } ?? "Already answered from a notification."
+        case "policy": return "Approved by your standing policy."
+        case "steward-default":
+            let at = winner["at"]?.stringValue.flatMap(WireTime.init(string:)) ?? currentTime
+            let hhmm = Lines.hm(at.date, TimeZone(identifier: "UTC")!)
+            return dflt.map { "Default applied \(hhmm)Z: \($0)." } ?? "Default applied \(hhmm)Z."
+        default: return key.map { "Already answered in the pane (\($0))." } ?? "Already answered in the pane."
+        }
     }
 
     private mutating func cancelHold(_ id: String) throws(Refusal) -> Reply {
@@ -890,16 +1054,27 @@ private struct Gateway {
 
     // MARK: Chats
 
+    /// John's message (C3.4; hera's `_message_given`, `_check_chat`; M21): the body's shape, 400 `malformed`; `hold_ms`; a
+    /// replay; then 404 `not_found` for an id that names no chat; 409 `already_answered` for a chat held or being sent; and 422
+    /// `needs_pane` for a chat with no text path, a `pane` route or a discussion that binds none. The text's own checks are
+    /// hera's (the sanitizer, a command, a steward's grammar), for `script`.
     private mutating func postMessage(chat chatId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
-        guard let messageId = body["message_id"]?.stringValue, let text = body["text"]?.stringValue else { throw malformed }
+        guard let messageId = body["message_id"]?.stringValue, Ids.isUUID(messageId), let text = body["text"]?.stringValue,
+              body["as_command"]?.boolValue != nil, body["confirm"].map({ $0.isNull || $0.stringValue != nil }) ?? true
+        else { throw malformed }
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(chatId), .string(text)])
         if let bound = bindings[messageId] {
             guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
             return reply(202, accepted(hold, replayed: true))
         }
-        guard let chat = snapshot(chatId) else { throw notFound }
+        guard let chat = self.chat(chatId) else { throw notFound }
+        if ["held", "sending"].contains(chat["state"]?.stringValue ?? "") { throw alreadyAnswered(chat) }
+        let route = chat["chat"]?["route"]?.stringValue
+        if route != "conductor" && !(route == "discussion" && chat["chat"]?["binding"]?.isNull == false) {
+            throw refused("needs_pane")
+        }
         var hold = HoldRecord(op: "message", target: chatId, dueAt: due(in: ms),
                               effect: .message(chatId: chatId, messageId: messageId))
         hold.messageId = messageId
@@ -1068,6 +1243,39 @@ private struct Gateway {
     private var chatUnavailable: Refusal {
         refusal(422, "chat_unavailable", "Chat with this session in the pane for now.")
     }
+
+    /// C11.1's status and line of each refusal the fake gives by its code alone (hera's `vocab.REFUSALS`).
+    private static let refusals: [String: (Int, String)] = [
+        "not_answerable": (422, "Needs the pane for now."),
+        "needs_pane": (422, "Answer in the pane."),
+        "labels_differ": (409, "Labels differ: answer in the pane."),
+        "steward_not_ready": (422, "Answer in the pane or on Discord: the steward has not read the app's label yet."),
+        "invalid_choice": (422, "Not one of its options."),
+        "choice_needs_pane": (422, "This option needs the pane."),
+        "condition_not_allowed": (422, "A condition goes only with a steward's letter."),
+        "risky_path": (422, "Risky: answer it on the item screen."),
+        "risky_outbox": (422, "Offline: answer it when hera is reachable."),
+        "use_done": (422, "A chat leaves with Done for now."),
+        "notices_only": (422, "Only notices can be marked read together."),
+        "item_changed": (409, "Item changed: look again."),
+        "needs_confirmation": (422, "Confirm first."),
+        "resend_needs_pane": (422, "Session restarted: answer in the pane."),
+        "resend_unavailable": (409, "Nothing to send again."),
+    ]
+
+    /// The refusal `code` with its line, and no args (C0.6).
+    private func refused(_ code: String) -> Refusal {
+        let (status, reason) = Self.refusals[code] ?? (400, "Malformed request.")
+        return refusal(status, code, reason)
+    }
+
+    /// The needs-pane mark, or an option's reason, where the labels differ (C8.2's `label_mismatch`), and the refusal of a
+    /// choice of an option by the reason that disables it (hera's `_DISABLED`).
+    private static let labelsDiffer = "Labels differ: answer in the pane"
+    private static let disabledBy = [
+        labelsDiffer: "labels_differ", "Answer in the pane": "needs_pane",
+        "Answer in the pane or on Discord: the steward has not read the app's label yet": "steward_not_ready",
+    ]
 
     private var pendingRefusal: Refusal {
         refusal(403, "device_pending", "Confirm the code on hera.", args: obj(["awaiting": .array([.string("terminal")])]))

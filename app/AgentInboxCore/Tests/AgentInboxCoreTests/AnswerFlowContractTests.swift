@@ -383,8 +383,10 @@ import AgentInboxFixtures
         #expect(f.sending.isEmpty)
         #expect(f.strip == Strip(text: "Not sent: gateway restarted", undoable: false, tone: .neutral, target: chat, until: clock.now + 2))
 
-        let noise = try #require(heldId(await f.write(.noise, item: item(notice))))
-        f.holdsChanged([hold(noise, .read, notice, .cancelled)])
+        // F26: the fake still holds the first notice under its Mark read, as hera would, so Not a question goes to the other.
+        let other = "page:00112233445566778899aabbccddeeff"
+        let noise = try #require(heldId(await f.write(.noise, item: item(other))))
+        f.holdsChanged([hold(noise, .read, other, .cancelled)])
         #expect(f.sending.isEmpty && f.strip == nil)
 
         let answer = try #require(heldId(await f.answer(item(poll), key: "1", condition: nil, path: .screen)))
@@ -436,6 +438,11 @@ import AgentInboxFixtures
         ]
         for (op, target, path, sent, line, heldTarget, marks) in cases {
             let f0 = fake(); let (f, _, _) = try make(f0)
+            if case .unread = op {
+                // M21: hera takes an unread only of an item marked read, so the poll is marked read first, at once.
+                let client = GatewayClient(transport: f0, identity: TestIdentity(), journal: nil, now: { [clock] in clock.now })
+                _ = try await client.call(.read(itemId: poll, body: ReadBody(read: true, reason: "read", holdMs: 0)))
+            }
             let held = heldId(await f.write(op, item: target))
             #expect(held != nil, "\(op)")
             let request = try #require(f0.requests.last)
