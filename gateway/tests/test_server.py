@@ -781,6 +781,33 @@ def test_a_message_in_hold_whose_hold_is_not_held_at_startup_is_not_sent_with_it
         assert [r["hold_id"] for r in records(ctx, "hold-drop")] == [hold["hold_id"]]
 
 
+# M27 of the whole-branch review, with the coordinator's ruling on Task 40c: a row of `messages` whose data is not JSON
+# keeps no other message from its settle, and fails no start. The startup's queries pass over it, where SQLite's
+# json_extract would raise for the whole statement, and it is logged once as `startup.row_unreadable`; each message's
+# decode is inside its own settle's guard.
+OTHER_CHAT = "chat:d4e5f6a7-1794010001"
+from agent_inbox.logrule import safe_value
+
+def test_a_message_row_that_is_not_json_keeps_no_other_from_its_settle_and_is_logged_once(tmp_path):
+    ctx = make_ctx(tmp_path); chat(ctx); ctx.run = refusing(); setup_logging(tmp_path / "gateway.log")
+    held, sent = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "5d3e0b2f-9c4e-4a7b-8d2f-3e4f5a6b7c8d"
+    hold = ctx.holds.place(DEVICE, "message", CHAT, 3000, T0)
+    ctx.db.execute("DELETE FROM holds WHERE hold_id = ?", (hold["hold_id"],))  # its hold gone: never sent
+    johns_in_hold(ctx, held, hold["hold_id"])
+    johns_sending(ctx, sent, "discussion")  # no `calling` record: its submit never began
+    ctx.db.execute("INSERT INTO messages VALUES (?, 'unreadable', 'x:unreadable', 999, 0, ?, '{not JSON')",
+                   (OTHER_CHAT, ts(T0)))
+    run(startup(ctx))
+    states = {row["message_id"]: json.loads(row["data"])["delivery"]["state"] for row in ctx.db.execute(
+        "SELECT message_id, data FROM messages WHERE chat_id = ?", (CHAT,))}
+    assert states == {held: "refused", sent: "refused"}
+    assert (receipt_of(ctx, held)["text"], receipt_of(ctx, sent)["text"]) == ("Not sent: gateway restarted", "Not sent")
+    chat_as_logged = OTHER_CHAT if safe_value(OTHER_CHAT) else said(OTHER_CHAT)  # an id, or its length and SHA-256
+    assert [(line["table"], line["chat"]) for line in logged(tmp_path, "startup.row_unreadable")] == [
+        ("messages", chat_as_logged)]
+    assert logged(tmp_path, "server.recovered")  # the start went on to its end
+
+
 def test_a_cut_off_call_that_has_its_own_record_takes_no_second(tmp_path):
     # The executor's own record of a call heard to fail (R1's exit, R2's timeout) left its card and its message
     # `sending`; the startup that settles them makes no second record of the one call (§4.7, §12.9). Amended for the

@@ -50,6 +50,7 @@ import functools
 import json
 import os
 import signal
+import sqlite3
 import ssl
 from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
@@ -198,6 +199,7 @@ async def startup(ctx: Context) -> dict:
     the start goes on: the paths the copy's checks hold stay paused as the store keeps them."""
     now = ctx.clock.now()
     holds_dropped = ctx.holds.drop_pending_at_start(now)
+    _log_unreadable(ctx)
     in_hold = _settle_in_hold(ctx, now)
     in_flight = _in_flight(ctx)
     cut_off = conductor.settle_cut_off(ctx, now)
@@ -223,14 +225,16 @@ def _settle_in_hold(ctx: Context, now: float) -> int:
     withheld for a Positron chat or one no longer stored, and on its row of `answers`, the chat's `parked` as the
     turn's end leaves it (`discussion.repark`); and an applied hold is dropped with it, after `applied`
     (`Holds.drop_cut_off`), so that the hold's trail ends at its `hold-drop`. Each in a transaction of its own: one that
-    cannot be settled is logged as `startup.settle_failed` and keeps no other from its settle. How many were."""
-    rows = ctx.db.execute("SELECT chat_id, source_key, data FROM messages "
-                          "WHERE json_extract(data, '$.delivery.state') = 'in_hold' ORDER BY seq").fetchall()
+    cannot be settled, its row's data read whole among it, is logged as `startup.settle_failed` and keeps no other from
+    its settle, and a row whose data is not JSON is passed over (`_json_at`), as `_log_unreadable` logs it. How many
+    were."""
+    rows = ctx.db.execute("SELECT chat_id, message_id, source_key, data FROM messages "
+                          f"WHERE {_json_at('data', '$.delivery.state')} = 'in_hold' ORDER BY seq").fetchall()
     settled = 0
     for row in rows:
-        message = json.loads(row["data"])
-        hold_id = message["delivery"]["hold_id"]
         try:
+            message = json.loads(row["data"])
+            hold_id = message["delivery"]["hold_id"]
             with txn(ctx.db):
                 hold = None if hold_id is None else ctx.db.execute("SELECT state FROM holds WHERE hold_id = ?",
                                                                    (hold_id,)).fetchone()
@@ -246,18 +250,38 @@ def _settle_in_hold(ctx: Context, now: float) -> int:
                     ctx.holds.drop_cut_off(hold_id, now)
             settled += 1
         except Exception as error:
-            log_event("startup.settle_failed", chat=row["chat_id"], message=message["message_id"],
+            log_event("startup.settle_failed", chat=row["chat_id"], message=row["message_id"],
                       error=type(error).__name__.lower())
     if settled:
         ctx.bus.notify()
     return settled
 
 
+def _json_at(column: str, path: str) -> str:
+    """SQL for the value at `path` in the JSON of `column`, as the startup's queries read a message: NULL for a row
+    whose data is not JSON, on which json_extract would raise for the whole statement, in a CASE, since SQLite may
+    evaluate an AND's terms in any order (M27 of the whole-branch review)."""
+    return f"CASE WHEN json_valid({column}) THEN json_extract({column}, '{path}') END"
+
+
+def _log_unreadable(ctx: Context) -> None:
+    """Each row of `messages` whose data is not JSON, logged once at the start as `startup.row_unreadable`, by its chat
+    and its id: the startup's settles pass over it (`_json_at`), and nothing else of the start depends on it. A
+    read that fails is logged as `startup.settle_failed`, and the start goes on."""
+    try:
+        rows = ctx.db.execute("SELECT chat_id, message_id FROM messages WHERE NOT json_valid(data) ORDER BY seq")
+        for row in rows.fetchall():
+            log_event("startup.row_unreadable", table="messages", chat=row["chat_id"], message=row["message_id"])
+    except Exception as error:
+        log_event("startup.settle_failed", work="unreadable", error=type(error).__name__.lower())
+
+
 def _in_flight(ctx: Context) -> set[str]:
-    """What is in flight: each item `sending`, by its id, and each message `sending`, by its source key."""
+    """What is in flight: each item `sending`, by its id, and each message `sending`, by its source key, a row whose
+    data is not JSON passed over."""
     items = ctx.db.execute("SELECT id FROM items WHERE state = 'sending'")
     messages = ctx.db.execute(
-        "SELECT source_key FROM messages WHERE json_extract(data, '$.delivery.state') = 'sending'")
+        f"SELECT source_key FROM messages WHERE {_json_at('data', '$.delivery.state')} = 'sending'")
     return {row[0] for row in items} | {row[0] for row in messages}
 
 
@@ -315,30 +339,32 @@ async def _settle_messages(ctx: Context, now: float) -> None:
     the route settles a send cut off before its baseline (`executors.conductor.settle_cut_off_message`); the conductor
     route's settle gave each message that a send carried its delivery already. A discussion's message whose call began
     less than R2's bound ago, whose turn the stopped gateway's R2 may insert yet, stays `sending` until the engine's
-    tick settles it once the bound has passed (`executors.discussion.settle_left`). One that cannot be settled is
-    logged, and keeps no other from its settle."""
-    for chat_id, message, route in _sending_messages(ctx):
+    tick settles it once the bound has passed (`executors.discussion.settle_left`). One that cannot be settled, its
+    row's data and its route read among it, is logged, and keeps no other from its settle."""
+    for row in _sending_messages(ctx):
+        chat_id = row["chat_id"]
         try:
+            message = json.loads(row["data"])
+            route = None if row["payload"] is None else json.loads(row["payload"]).get("route")
             if route == "discussion":
                 await discussion.settle_cut_off(ctx, chat_id, message)
             elif route == "conductor":
                 conductor.settle_cut_off_message(ctx, chat_id, message, now)
             else:
-                log_event("startup.message_unrouted", chat=chat_id, message=message["message_id"])
+                log_event("startup.message_unrouted", chat=chat_id, message=row["message_id"])
         except Exception as error:
-            log_event("startup.settle_failed", chat=chat_id, message=message["message_id"],
+            log_event("startup.settle_failed", chat=chat_id, message=row["message_id"],
                       error=type(error).__name__.lower())
 
 
-def _sending_messages(ctx: Context) -> list[tuple[str, dict, str | None]]:
-    """Each message of John's still `sending`, in the order of their last change: its chat, the message, and the route
-    that its row of `answers` names, None when it names none."""
-    rows = ctx.db.execute(
-        "SELECT m.chat_id, m.data, a.payload FROM messages AS m LEFT JOIN answers AS a "
-        "ON a.device_id = json_extract(m.data, '$.device_id') AND a.answer_id = m.message_id AND a.op = 'message' "
-        "WHERE json_extract(m.data, '$.delivery.state') = 'sending' ORDER BY m.seq").fetchall()
-    return [(row["chat_id"], json.loads(row["data"]),
-             None if row["payload"] is None else json.loads(row["payload"]).get("route")) for row in rows]
+def _sending_messages(ctx: Context) -> list[sqlite3.Row]:
+    """The row of each message of John's still `sending`, in the order of their last change: its chat, its id, its
+    data and the payload of its row of `answers`, which names its route, None when it has none; a row whose data is
+    not JSON passed over (`_json_at`)."""
+    return ctx.db.execute(
+        "SELECT m.chat_id, m.message_id, m.data, a.payload FROM messages AS m LEFT JOIN answers AS a "
+        f"ON a.device_id = {_json_at('m.data', '$.device_id')} AND a.answer_id = m.message_id AND a.op = 'message' "
+        f"WHERE {_json_at('m.data', '$.delivery.state')} = 'sending' ORDER BY m.seq").fetchall()
 
 
 def _settle_held(ctx: Context, now: float) -> int:
