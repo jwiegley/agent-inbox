@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Observation
 import Synchronization
+import os
 
 /// What the app runs on (§3.3, §13.1, §13.3, §13.7): where it keeps its keys and its store, how it reaches hera, what the build
 /// and the device are, and its clock. The app target's `AppPlatform` makes the app's; the tests and the fixture mode make their
@@ -97,6 +98,9 @@ public struct DeviceSummary: Equatable, Sendable {
 /// after the keys are discarded or writes after the wipe (ruling on Task 30's revocation, Task 30b).
 @MainActor @Observable
 public final class InboxApp {
+    /// Where the app's model notes what failed that the screens cannot say: ids, routes and error types, never an item's text.
+    private static let log = Logger(subsystem: "com.newartisans.agentinbox", category: "app")
+
     /// Pairing while no pairing is stored or after a revocation; else the stream, or the item an Open link named. Each time
     /// it is set, `routeRequests` moves on.
     public private(set) var route: Route = .stream {
@@ -457,12 +461,19 @@ public final class InboxApp {
                     } else if inFront {
                         await positron.store([item], epoch: epoch)
                     }
+                } else if item.id != id {
+                    Self.log.error("GET /v1/items/\(id, privacy: .public) answered another item, \(item.id, privacy: .public)")
                 }
             } catch GatewayError.refused(_, let refusal) {
                 line = refusal.error.reason
             } catch GatewayError.transport {
                 line = AnswerFlow.offlineLine(connection, timeZone: timeZone)
-            } catch {}
+            } catch {
+                // A 2xx that cannot be read, or a pairing that has ended: the screen shows nothing and says nothing, and the
+                // log says why (ruling on Task 35b's wholeOrLine). The error names codes and types, never the item's text.
+                Self.log.error(
+                    "GET /v1/items/\(id, privacy: .public) failed: \(String(describing: type(of: error)), privacy: .public)")
+            }
             if self.client !== client { line = nil }
         }
         let shown = await shown(id, fetched: fetched)
