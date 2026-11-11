@@ -433,9 +433,32 @@ import AgentInboxFixtures
         m.setHolding(true)
         let late = try arrival("qna:2b3b5c56de32", as: "qna:0c0c0c0c0c0c")
         update(m, Fixtures.streamBasicItems() + [late])
-        #expect(m.rows.contains(late) && !m.displayedIDs.contains(late.id) && m.rows.map(\.id) == m.orderedIDs)
+        #expect(m.rows.map(\.id) == ["qna:0c0c0c0c0c0c"] + order && m.displayedIDs == order)
         m.filter = StreamFilter(kinds: [], host: "andoria-08", group: nil, steward: nil, topic: nil, riskyOnly: false)
-        #expect(m.rows.allSatisfy { $0.asker.host == "andoria-08" } && m.rows.map(\.id) == m.orderedIDs)
+        #expect(m.rows.map(\.id) == ["qna:4a5b6c7d8e9f", "qna:9f3c0d1e2a4b"])
+    }
+
+    /// The keys' rows (ruling on Task 39's key target): J, K, O and Return pass over the items of an unreachable host's group
+    /// drawn closed, whose rows do not show, and move through them once John opens it.
+    @Test func theKeysPassOverAClosedUnreachableGroup() {
+        let m = model()
+        let clio = ["qna:c1c2c3c4c5c6", "page:00112233445566778899aabbccddeeff"]
+        let open = Set(["unreachable-blocking-clio", "unreachable-rest-clio"])
+        #expect(clio.allSatisfy(m.displayedIDs.contains))
+        #expect(m.keyedIDs(openGroups: []) == m.displayedIDs.filter { !clio.contains($0) })
+        #expect(m.keyedIDs(openGroups: open) == m.displayedIDs)
+        #expect(m.keyedIDs(openGroups: ["unreachable-rest-clio"]) == m.displayedIDs.filter { $0 != "qna:c1c2c3c4c5c6" })
+        // J from the last blocking row before clio's group: the rest's first row while the group is closed, clio's item once
+        // it is open; K back from the rest's first row likewise.
+        #expect(m.keyTarget(.next, from: "stq:nix-steward:nix-4", openGroups: []) == "page:0123456789abcdef0123456789abcdef")
+        #expect(m.keyTarget(.next, from: "stq:nix-steward:nix-4", openGroups: open) == "qna:c1c2c3c4c5c6")
+        #expect(m.keyTarget(.previous, from: "page:0123456789abcdef0123456789abcdef", openGroups: []) == "stq:nix-steward:nix-4")
+        // With none shown, or one the keys pass over, O opens the first; K before the first and J after the last open nothing.
+        #expect(m.keyTarget(.open, from: nil, openGroups: []) == "qna:2b3b5c56de32")
+        #expect(m.keyTarget(.open, from: "qna:c1c2c3c4c5c6", openGroups: []) == "qna:2b3b5c56de32")
+        #expect(m.keyTarget(.open, from: "qna:7d0e4b1c9a2f", openGroups: []) == "qna:7d0e4b1c9a2f")
+        #expect(m.keyTarget(.previous, from: "qna:2b3b5c56de32", openGroups: []) == nil)
+        #expect(m.keyTarget(.next, from: "page:fedcba9876543210fedcba9876543210", openGroups: []) == nil)
     }
 
     @Test func theNewestHeldUpdateIsTheOneShown() throws {

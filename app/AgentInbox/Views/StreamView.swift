@@ -503,16 +503,11 @@ struct StreamView: View {
         }
     }
 
-    /// The row `action` opens, in the order the rows show (`StreamModel.displayedIDs`): the selected one for Return or O,
-    /// the one after it for J and before it for K, and the first while none is selected; `nil` past either end.
+    /// The row `action` opens (`StreamModel.keyTarget`), among the rows shown, but those of an unreachable host's group drawn
+    /// closed, which the keys pass over as the eye does (ruling on Task 39's key target).
     private func keyTarget(_ action: KeyAction) -> Item? {
-        let ids = app.stream.displayedIDs
-        var target = ids.first
-        if let shown, let place = ids.firstIndex(of: shown) {
-            let step = action == .next ? 1 : action == .previous ? -1 : 0
-            target = ids.indices.contains(place + step) ? ids[place + step] : nil
-        }
-        return target.flatMap { id in app.stream.rows.first { $0.id == id } }
+        app.stream.keyTarget(action, from: shown, openGroups: expanded)
+            .flatMap { id in app.stream.rows.first { $0.id == id } }
     }
 
     // MARK: The rows that leave (§5.7)

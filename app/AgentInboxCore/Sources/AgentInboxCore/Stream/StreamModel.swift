@@ -197,6 +197,26 @@ public final class StreamModel {
         (blocking.items + rest.items).map(\.id)
     }
 
+    /// The ids of the items whose rows the keys move through (§11), in display order: `displayedIDs`, but the items of an
+    /// unreachable host's group that is drawn closed, whose rows do not show; a group is open when `openGroups` holds its
+    /// row's id (`StreamRow.id`, `unreachable-{run}-{host}`) (ruling on Task 39's key target).
+    public func keyedIDs(openGroups: Set<String>) -> [String] {
+        (blocking + rest).flatMap { row -> [String] in
+            if case .unreachable = row, !openGroups.contains(row.id) { return [] }
+            return row.items.map(\.id)
+        }
+    }
+
+    /// The item a key opens from the stream (§11), among `keyedIDs(openGroups:)`: for Return or O the one `shown`, the row the
+    /// iPad's detail shows, and for J (`.next`) the one after it, for K (`.previous`) the one before it; the first while
+    /// none is shown, or the one shown is not among them; `nil` past either end.
+    public func keyTarget(_ action: KeyAction, from shown: String?, openGroups: Set<String>) -> String? {
+        let ids = keyedIDs(openGroups: openGroups)
+        guard let shown, let place = ids.firstIndex(of: shown) else { return ids.first }
+        let step = action == .next ? 1 : action == .previous ? -1 : 0
+        return ids.indices.contains(place + step) ? ids[place + step] : nil
+    }
+
     /// `Filtered: {label} · {hidden} hidden ({hiddenBlocking} blocking) · Clear` while a filter is on, else `nil`.
     public var filterBar: String? {
         guard let filter else { return nil }
