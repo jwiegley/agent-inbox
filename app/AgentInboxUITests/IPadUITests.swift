@@ -152,6 +152,20 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["inspector-status"].exists)
     }
 
+    /// Ruling on Task 38's conductor chat: on the iPad a conductor's chat, opened beside the conductors, goes back to them at
+    /// Done for now, its detail left empty, where it went on to the pass's first item as a chat beside the stream does.
+    func testAConductorsChatGoesBackToTheConductors() {
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        sidebar("conductors").tap()
+        XCTAssertTrue(app.buttons["conductor-director"].waitForExistence(timeout: 5))
+        app.buttons["conductor-director"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
+        app.buttons["done-for-now"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["item-question"].exists, "Done for now opened a pass")
+        XCTAssertTrue(app.buttons["conductor-director"].exists)
+    }
+
     /// A chat's ⋯ opens it in a window of its own beside the stream's, and going on from it there closes that window.
     func testAChatOpensInAWindowOfItsOwn() {
         let chat = app.row("chat:48d63b54-1793914207")

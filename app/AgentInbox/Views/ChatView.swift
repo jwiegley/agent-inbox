@@ -42,6 +42,9 @@ struct ChatView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @Environment(\.openWindow) private var openWindow
+    /// Whether going on from the chat, opened alone on its stack, goes to the pass's next item: from the stream, yes; on the
+    /// iPad, from the conductors or the history beside it, no, it goes back to them.
+    @Environment(\.chatGoesOnToThePass) private var goesOnToThePass
 
     /// The chat as the screen opened it: its stored snapshot, or hera's copy while the store has none; of a Positron chat, the
     /// withheld form, whose text set only the model holds (C1.6). Its id, session and steward are what the screen reads.
@@ -540,11 +543,12 @@ struct ChatView: View {
     }
 
     /// Goes on from the chat (§5.7). Opened over another screen, as the item screen Chat was tapped on, it goes back to that
-    /// screen. Opened from the stream, it goes to the item screen of the first item a pass would come to, the chat passed
-    /// over (`ItemPager`), or back to the stream when none is left. A screen John has already left does nothing.
+    /// screen, and so it does on the iPad from the conductors or the history beside it, whose detail it leaves empty
+    /// (`chatGoesOnToThePass`). Opened from the stream, it goes to the item screen of the first item a pass would come to, the
+    /// chat passed over (`ItemPager`), or back to the stream when none is left. A screen John has already left does nothing.
     private func goOn() {
         guard path.last == .chat(chatId) else { return }
-        guard path.count == 1 else {
+        guard path.count == 1, goesOnToThePass else {
             path.removeLast()
             return
         }
@@ -644,4 +648,10 @@ struct ChatView: View {
 private struct PinnedReply: Identifiable {
     let item: Item
     var id: String { item.id }
+}
+
+extension EnvironmentValues {
+    /// Whether a chat opened alone on its stack goes on to the pass's next item at Done for now or Next (`ChatView.goOn()`):
+    /// on the iPhone's stack and beside the iPad's stream; not beside the iPad's conductors or history, where it goes back.
+    @Entry var chatGoesOnToThePass = true
 }

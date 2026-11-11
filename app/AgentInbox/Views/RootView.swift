@@ -141,6 +141,10 @@ struct RootView: View {
                         DestinationScreen(app: app, destination: screen, path: $path) { pagerShows = $0 }
                             .id(DetailScreenID(destination: screen, opened: opened))
                             .toolbar { inspectorToggle }
+                            // A chat opened beside the conductors or the history goes back to them at Done for now or
+                            // Next, as the iPhone's goes back to the screen under it; only one beside the stream goes on
+                            // to the pass's next item (ruling on Task 38's conductor chat).
+                            .environment(\.chatGoesOnToThePass, section == .inbox)
                     }
                 }
                 .navigationDestination(for: Destination.self) { destination in
