@@ -1063,3 +1063,20 @@ def test_the_days_between_are_reconciled_seven_before_today_at_most(tmp_path):
     assert kept == ["2026-11-07", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17",
                     "2026-11-18", "2026-11-19", "2026-11-20"]  # 11-07 by its own check; 11-08 to 11-12 lie past seven
     assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
+
+
+# 40c's ruling: the first showing of a steward's Q-line page is looked for within the reconciliation's window alone,
+# RECONCILE_DAYS before the day, never in every event the log keeps; a page shown before the window counts on the day
+# of its first showing within it, as one whose first event the compaction took does (accepted).
+
+def test_a_pages_first_showing_is_looked_for_within_the_reconciliations_window(tmp_path):
+    ctx = make_ctx(tmp_path)
+    native = {**blank_item("stq:x", "poll", "steward")["native"], "steward": "nix-steward", "q_id": "nix-4"}
+    early = stored(ctx, "stq:nix-steward:nix-4", source="steward", since=T0 - 8 * DAY,
+                   native={**native, "dedupe_key": "k" * 64})  # first shown eight days before the day
+    put_item(ctx.db, {**early, "ask": "Ship it now?"}, T0, ctx.tag_key)  # and shown again on it
+    recent = stored(ctx, "stq:nix-steward:nix-5", source="steward", since=T0 - 6 * DAY,
+                    native={**native, "q_id": "nix-5", "dedupe_key": "m" * 64})  # first shown within the window
+    put_item(ctx.db, {**recent, "ask": "Ship it later?"}, T0, ctx.tag_key)
+    start, end = health_module._day_bounds(date(2026, 11, 7), TZ)
+    assert health_module._held_first_in(ctx.db, start, end) == {"k" * 64}

@@ -925,11 +925,26 @@ def test_a_result_over_1_mib_is_invalid_and_unread_and_a_dot_file_is_the_scripts
     doc = result(entry(status="failed", cause="build_failed", detail="x" * (2 * 1024 * 1024)), status="failed")
     big = put_result(ctx, "r1.json", doc)
     temporary = put_result(ctx, ".r2.tmp.json", result(run_id=RUN_2))
+    # Amended for 40c's ruling: the reads are those of `path.open`'s files, `_result_doc`'s own, each asked of by its
+    # size, so that a whole read of the big file, or any read of the script's own, shows (the patched `read_bytes` and
+    # `read_text` that it never calls could not tell).
     read = []
-    real = Path.read_bytes
-    monkeypatch.setattr(Path, "read_bytes", lambda path: read.append(path.name) or real(path))
-    monkeypatch.setattr(Path, "read_text", lambda path, *a, **k: read.append(path.name) or "")
-    assert take(ctx) == [] and notices(ctx) == {} and read == []
+    opened = Path.open
+    class Counted:
+        def __init__(self, file, name):
+            self.file, self.name = file, name
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            self.file.close()
+        def read(self, size=-1):
+            read.append((self.name, size))
+            return self.file.read(size)
+    def counted(path, mode="r", *args, **kwargs):
+        file = opened(path, mode, *args, **kwargs)
+        return Counted(file, path.name) if path.parent.name == "results" else file
+    monkeypatch.setattr(Path, "open", counted)
+    assert take(ctx) == [] and notices(ctx) == {} and read == [("r1.json", builds.RESULT_MOST + 1)]
     assert (not big.exists(), (big.parent / "done" / "r1.json").exists(), temporary.exists()) == (True, True, True)
     assert [(e["event"], e["file"]) for e in logged(caplog)] == [("refresh.result_invalid", "r1")]
 
@@ -1123,3 +1138,21 @@ def test_a_build_approval_and_a_refresh_meet_the_switches_first(tmp_path, switch
     assert [(b["verdict"], b.get("code"), b["commit"]) for b in records(ctx, "build-approve")] == [
         ("accepted", None, first), ("refused", code, second)]
     assert [(b["verdict"], b["code"], b["device_id"]) for b in records(ctx, "refresh")] == [("refused", code, d)]
+
+
+# 40c's ruling: a refresh's detail is sanitized once, so that C9.3's 2,000-character bound holds whatever the
+# sanitizer does to text it has cleaned already.
+
+def test_a_refresh_failures_detail_is_sanitized_once_and_stays_within_its_bound(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    clean = builds.sanitize
+    def counted(text):
+        return clean(text) + "!"  # a sanitizer whose second pass would add to what its first left
+    monkeypatch.setattr(builds, "sanitize", counted)
+    import agent_inbox.health as health_module
+    monkeypatch.setattr(health_module, "sanitize", counted, raising=False)  # the notice's own pass, were it to make one
+    put_result(ctx, "r1.json", result(entry(status="failed", cause="build_failed", detail="x" * 3000), status="failed"))
+    take(ctx)
+    (item_id,) = notices(ctx)
+    context = get_item(ctx.db, item_id)["context"]
+    assert (len(context), context.endswith("x!"), context.endswith("!!")) == (builds.DETAIL_MOST, True, False)

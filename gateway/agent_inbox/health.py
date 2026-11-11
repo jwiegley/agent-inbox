@@ -60,7 +60,6 @@ from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.routercopy import NO_COPY
-from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
@@ -109,12 +108,12 @@ def _item_id(check: str, episode: int) -> str:
 
 
 def _with_context(item: dict, context: str | None) -> dict:
-    """`item`, a notice as `shape_pipe` made it, with its `context` (C1.1): `context` cleaned as its ask is, its escape
-    sequences stripped and then sanitized, since a subprocess wrote it, and its `context_format` `pane`, monospaced, as
-    a build's lines are; or neither, null, for no context or one that keeps nothing visible."""
-    text = None if context is None else sanitize(strip_ansi(context))
-    if text is not None and text.strip():
-        item.update(context=text, context_format="pane")
+    """`item`, a notice as `shape_pipe` made it, with its `context` (C1.1), as its caller cleaned it, as an ask is
+    cleaned, its escape sequences stripped and then sanitized once, so that it keeps the bound the caller cut it to
+    (the coordinator's ruling on Task 40c), and its `context_format` `pane`, monospaced, as a build's lines are; or
+    neither, null, for no context or one that keeps nothing visible."""
+    if context is not None and context.strip():
+        item.update(context=context, context_format="pane")
     else:
         item.update(context=None, context_format=None)
     return item
@@ -136,9 +135,9 @@ class Notices:
         when none is open (or its item is gone, as after a month marked read), raised at `now`, and else the open one
         with its ask, C11.8's line filled from `args`, updated in place, its `since` and its state kept, so that a
         notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed`; `context`
-        is the item's own (C1.1), monospaced text cleaned as the ask is (`_with_context`), the build's last lines for
-        `refresh-failed` (C9.3), or None. A check outside C11.8, or whose id is not C0.5's, is a KeyError or a
-        ValueError (`shape_pipe`), and nothing is written."""
+        is the item's own (C1.1), monospaced text that the caller has cleaned as the ask is (`builds._detail`), the
+        build's last lines for `refresh-failed` (C9.3), or None. A check outside C11.8, or whose id is not C0.5's, is
+        a KeyError or a ValueError (`shape_pipe`), and nothing is written."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
         row = self._row(check)
         shown = self._shown(check, row)
@@ -338,9 +337,13 @@ def _held_pages(db: sqlite3.Connection, since: float) -> dict[str, str]:
 def _held_first_in(db: sqlite3.Connection, start: float, end: float) -> set[str]:
     """The keys of the pages that a steward's question holds whose first showing falls between `start` and `end`: each
     key that an `stq:` item's events show, by the first event that showed it, so that a question's page counts on the
-    day the app first held it, and a newer page of the question on the day it took the place of the last."""
+    day the app first held it, and a newer page of the question on the day it took the place of the last. The events
+    are read from the reconciliation's window, the RECONCILE_DAYS before `start`, to `end`, and never all that the
+    log keeps, so a page shown before the window counts on the day it was first shown within it, as one whose first
+    event compaction deleted counts on the day of its first event kept (the coordinator's ruling on Task 40c)."""
     rows = db.execute("SELECT json_extract(data, '$.native.dedupe_key') AS key, MIN(at) AS first FROM events "
-                      "WHERE type = 'item' AND target >= 'stq:' AND target < 'stq;' GROUP BY key")
+                      "WHERE type = 'item' AND target >= 'stq:' AND target < 'stq;' AND at >= ? AND at < ? "
+                      "GROUP BY key", (ts(start - RECONCILE_DAYS * DAY), ts(end)))
     return {row["key"] for row in rows if row["key"] and ts(start) <= row["first"] < ts(end)}
 
 
