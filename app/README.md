@@ -38,7 +38,7 @@ The build settings that the build and hera's refresh script read from `Info.plis
 
 ## The Release build
 
-Fixture mode is a Debug build's alone: `AppPlatform` imports `AgentInboxFixtures` only under `DEBUG`. Xcode still copies the package's fixtures, `AgentInboxCore_AgentInboxFixtures.bundle`, into every configuration's app, so the app target's one post-build script removes that bundle from a Release build and fails the build if it is still there. The script runs outside the user script sandbox (`ENABLE_USER_SCRIPT_SANDBOXING: NO` on the app target), since the bundle is Xcode's own copy and cannot be the script's output. `FakeGateway`'s code stays linked in Release, unreachable with fixture mode compiled out.
+Fixture mode is a Debug build's alone: `AppPlatform` imports `AgentInboxFixtures` only under `DEBUG`. Xcode still copies the package's fixtures, `AgentInboxCore_AgentInboxFixtures.bundle`, into every configuration's app, so the app target's one post-build script removes that bundle from a Release build and fails the build if it is still there. In a Release build the script runs outside the user script sandbox (`ENABLE_USER_SCRIPT_SANDBOXING: NO` on the app target's Release configuration alone), since the bundle is Xcode's own copy and cannot be the script's output; a Debug build, whose script only touches its stamp, keeps the sandbox. `FakeGateway`'s code stays linked in Release, unreachable with fixture mode compiled out.
 
 The check, from the repository's root (`app/build/` is ignored): a Release build for the Simulator holds `GRDB_GRDB.bundle` and no other bundle, no `.json` file, and no `AIFixture` string, signs clean, and launches to the pairing screen.
 
