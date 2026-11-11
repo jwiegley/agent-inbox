@@ -1,11 +1,13 @@
 import Foundation
 import Security
+import Synchronization
 import Testing
 @testable import AgentInboxCore
 
 /// What the pinned transport decides without a network: the session it sends through, the URL it builds from the signed path
-/// and query, the leaf it accepts, and the lines it cuts a stream into. A loopback TLS server checked the rest by hand (the
-/// task's report): the pin on the wire, TLS 1.3 only, timeouts, redirects and cancellation.
+/// and query, the leaf it accepts, the delegate's answer to each challenge and to a redirect, a cancelled wait, and the lines
+/// it cuts a stream into (F11, M28). A loopback TLS server checked the rest by hand (the task's report): the pin on the wire,
+/// TLS 1.3 only and timeouts; Task 40's runbook checks the wire on a device.
 @Suite struct PinnedTransportTests {
     // Test certificates made with openssl for this suite (public parts only): `ca`, a P-256 CA; `leaf`, a P-256 leaf for
     // `IP:127.0.0.1` that `ca` signed; `other`, a self-signed P-256 certificate; `rsa`, a self-signed RSA 2048 one. The pins
@@ -90,6 +92,110 @@ import Testing
         #expect(CertificatePin.pin(publicKey: key) == nil)
         #expect(!PinnedTransport.leafMatches(try trust([Self.rsa]), pin: Self.leafPin))
         #expect(!PinnedTransport.leafMatches(try trust([Self.rsa]), pin: ""))
+    }
+
+    // MARK: The delegate's decisions (F11, M28)
+
+    /// A protection space whose method and server trust are the test's, as a TLS handshake would give them.
+    final class Space: URLProtectionSpace, @unchecked Sendable {
+        private let method: String
+        private let trust: SecTrust?
+
+        init(method: String, trust: SecTrust?) {
+            self.method = method
+            self.trust = trust
+            super.init(host: "127.0.0.1", port: 7443, protocol: NSURLProtectionSpaceHTTPS, realm: nil, authenticationMethod: method)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override var authenticationMethod: String { method }
+        override var serverTrust: SecTrust? { trust }
+    }
+
+    /// A challenge's sender, which the delegate never calls: it answers through its completion handler.
+    final class NoSender: NSObject, URLAuthenticationChallengeSender {
+        func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+        func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+        func cancel(_ challenge: URLAuthenticationChallenge) {}
+    }
+
+    /// What the session's delegate answers a challenge of `method` with `trust`, for `pin`: its disposition, and whether it
+    /// gave a credential.
+    func answer(_ method: String, _ trust: SecTrust?, pin: String) -> (URLSession.AuthChallengeDisposition, Bool)? {
+        let challenge = URLAuthenticationChallenge(
+            protectionSpace: Space(method: method, trust: trust), proposedCredential: nil, previousFailureCount: 0,
+            failureResponse: nil, error: nil, sender: NoSender())
+        let given = Mutex<(URLSession.AuthChallengeDisposition, Bool)?>(nil)
+        PinCheck(pin: pin).urlSession(URLSession(configuration: .ephemeral), didReceive: challenge) { disposition, credential in
+            let gave = credential != nil
+            given.withLock { $0 = (disposition, gave) }
+        }
+        return given.withLock { $0 }
+    }
+
+    /// A server's trust is taken only when its leaf holds the pinned key; any other server trust, one whose leaf has no pin
+    /// (an RSA key) and one that comes with no trust at all among them, cancels the challenge, which ends the request. A
+    /// challenge of another method gets the session's default handling. A mutant that turns the cancel into default handling,
+    /// or takes every trust, fails here.
+    @Test func theDelegateTakesOnlyTheTrustOfThePinnedLeafAndCancelsEveryOther() throws {
+        let serverTrust = NSURLAuthenticationMethodServerTrust
+        #expect(PinCheck.disposition(method: serverTrust, trust: try trust([Self.leaf, Self.ca]), pin: Self.leafPin).0 == .useCredential)
+        #expect(PinCheck.disposition(method: serverTrust, trust: try trust([Self.leaf, Self.ca]), pin: Self.leafPin).1 != nil)
+        for (chain, pin) in [([Self.other], Self.leafPin), ([Self.leaf, Self.ca], Self.caPin), ([Self.rsa], Self.leafPin),
+                             ([Self.rsa], "")] {
+            let (disposition, credential) = PinCheck.disposition(method: serverTrust, trust: try trust(chain), pin: pin)
+            #expect(disposition == .cancelAuthenticationChallenge && credential == nil)
+        }
+        let (none, noCredential) = PinCheck.disposition(method: serverTrust, trust: nil, pin: Self.leafPin)
+        #expect(none == .cancelAuthenticationChallenge && noCredential == nil)
+        for method in [NSURLAuthenticationMethodClientCertificate, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodDefault] {
+            let (disposition, credential) = PinCheck.disposition(method: method, trust: try trust([Self.leaf]), pin: Self.leafPin)
+            #expect(disposition == .performDefaultHandling && credential == nil, "\(method)")
+        }
+        // The delegate answers each challenge so, once, through its completion handler.
+        #expect(answer(serverTrust, try trust([Self.leaf]), pin: Self.leafPin).map { $0.0 == .useCredential && $0.1 } == true)
+        #expect(answer(serverTrust, try trust([Self.other]), pin: Self.leafPin).map { $0.0 == .cancelAuthenticationChallenge && !$0.1 } == true)
+        #expect(answer(serverTrust, try trust([Self.rsa]), pin: Self.leafPin).map { $0.0 == .cancelAuthenticationChallenge && !$0.1 } == true)
+        #expect(answer(serverTrust, nil, pin: Self.leafPin).map { $0.0 == .cancelAuthenticationChallenge && !$0.1 } == true)
+        #expect(answer(NSURLAuthenticationMethodHTTPBasic, nil, pin: Self.leafPin).map { $0.0 == .performDefaultHandling && !$0.1 } == true)
+    }
+
+    /// A redirect is refused: the delegate completes it with no request, so that its status comes back as hera's answer and
+    /// nothing goes to the address it names.
+    @Test func theDelegateFollowsNoRedirect() throws {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let from = try #require(URL(string: "https://192.168.1.10:7443/v1/sync"))
+        let to = try #require(URL(string: "https://203.0.113.9:7443/v1/sync"))
+        // Never resumed: the delegate is called directly.
+        let task = session.dataTask(with: from)
+        let response = try #require(HTTPURLResponse(url: from, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": to.absoluteString]))
+        let followed = Mutex<Bool?>(nil)
+        PinCheck(pin: Self.leafPin).urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: URLRequest(url: to)) { request in
+            let next = request != nil
+            followed.withLock { $0 = next }
+        }
+        #expect(followed.withLock { $0 } == false)
+    }
+
+    /// A `URLError` reads as `TransportError.from` maps it, `cancelled` as the certificate's refusal, unless the task that
+    /// waited was itself cancelled, which is `CancellationError`; any other error stands.
+    @Test func aCancelledWaitIsNoCertificatesRefusal() async throws {
+        #expect(PinnedTransport.transportError(URLError(.cancelled)) as? TransportError == .pinMismatch)
+        #expect(PinnedTransport.transportError(URLError(.timedOut)) as? TransportError == .lost)
+        #expect(PinnedTransport.transportError(URLError(.cannotConnectToHost)) as? TransportError == .notConnected)
+        struct Other: Error {}
+        #expect(PinnedTransport.transportError(Other()) is Other)
+        let waiting = Task {
+            try? await Task.sleep(for: .seconds(60))
+            return (PinnedTransport.transportError(URLError(.cancelled)) is CancellationError,
+                    PinnedTransport.transportError(URLError(.timedOut)) is CancellationError,
+                    PinnedTransport.transportError(Other()) is Other)
+        }
+        waiting.cancel()
+        let (cancelled, timedOut, other) = await waiting.value
+        #expect(cancelled && timedOut && other)
     }
 
     static let lan = HostPort(host: "192.168.1.10", port: 7443)

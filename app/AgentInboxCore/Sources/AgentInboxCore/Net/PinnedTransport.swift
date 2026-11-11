@@ -152,35 +152,43 @@ public final class PinnedTransport: HTTPTransport {
     }
 
     /// `error` as the client reads it: a `URLError` as `TransportError.from` maps it, unless the task that waited was itself
-    /// cancelled, which is `CancellationError` and no certificate's refusal. Any other error stands.
-    private static func transportError(_ error: any Error) -> any Error {
+    /// cancelled, which is `CancellationError` and no certificate's refusal. Any other error stands. Internal, so that a test
+    /// reaches the cancelled branch (F11).
+    static func transportError(_ error: any Error) -> any Error {
         guard let error = error as? URLError else { return error }
         return Task.isCancelled ? CancellationError() : TransportError.from(error)
     }
 }
 
-/// The session's delegate: the pin check, and no redirects.
-private final class PinCheck: NSObject, URLSessionTaskDelegate, Sendable {
+/// The session's delegate: the pin check, and no redirects. Internal, so that a test reaches its decisions, which no
+/// connection is needed for (F11, M28).
+final class PinCheck: NSObject, URLSessionTaskDelegate, Sendable {
     private let pin: String
 
     init(pin: String) {
         self.pin = pin
     }
 
-    /// Takes a server's trust when its leaf holds the pinned key, and otherwise cancels the challenge, which ends the request
-    /// with `URLError.cancelled`. Any other challenge gets the session's default handling.
+    /// Answers a challenge as `disposition(method:trust:pin:)` decides.
     func urlSession(
         _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust
-        else { return completionHandler(.performDefaultHandling, nil) }
-        if PinnedTransport.leafMatches(trust, pin: pin) {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-        }
+        let space = challenge.protectionSpace
+        let (disposition, credential) = Self.disposition(method: space.authenticationMethod, trust: space.serverTrust, pin: pin)
+        completionHandler(disposition, credential)
+    }
+
+    /// The answer to a challenge of `method` whose server trust is `trust`, for the pairing's `pin`. A server's trust is
+    /// taken, as the credential, only when its leaf holds the pinned key (`PinnedTransport.leafMatches`); any other, and a
+    /// server-trust challenge that brings no trust, cancels the challenge, which ends the request with `URLError.cancelled`
+    /// (fail closed, CC-2). A challenge of any other method gets the session's default handling.
+    static func disposition(
+        method: String, trust: SecTrust?, pin: String
+    ) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard method == NSURLAuthenticationMethodServerTrust else { return (.performDefaultHandling, nil) }
+        guard let trust, PinnedTransport.leafMatches(trust, pin: pin) else { return (.cancelAuthenticationChallenge, nil) }
+        return (.useCredential, URLCredential(trust: trust))
     }
 
     /// Refuses every redirect, so that its status comes back as hera's answer.
