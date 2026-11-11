@@ -168,7 +168,7 @@ These are Task 40's steps and the checks that no automated test and no Simulator
 | D8 | The cover under every system prompt: Face ID, the camera, Local Network | John's iPhone and iPad | the window is covered while each prompt shows | |
 | D9 | Positron titles on the iPad: a Positron item and a Positron chat, the chat also in a window of its own | John's iPad | App Exposé, the window switcher and the Window menu show `Positron item`, never the asker's title | |
 | D10 | The inbox beside another app in Split View and in Slide Over (§11) | John's iPad | the cover does not blank the inbox while John types in the other app | |
-| D11 | VoiceOver over the stream, the panel and the strip | John's iPhone | a row's double tap opens it; its custom actions work; each new strip line is announced, politely; the hold is doubled while VoiceOver runs | |
+| D11 | VoiceOver over the stream, the panel and the strip | John's iPhone | a row's double tap opens it; its custom actions work; each new strip line is announced once, politely, with a pager or a chat pushed over the stream too; the hold is doubled while VoiceOver runs | |
 | D12 | Voice Control | John's iPhone | each button answers to the label it shows | |
 | D13 | Full Keyboard Access, with a hardware keyboard (§11, §15) | John's iPad and a keyboard | the walk reaches every control | |
 | D14 | The keys XCTest cannot type: Return, ⌘Return, ⌘⇧Return, Escape and ⌘Z | John's iPad and a keyboard | Return confirms an armed answer and opens a row; ⌘Return sends, ⌘⇧Return sends and goes next; Escape does what §11's table says; ⌘Z undoes outside a text field and stays the text's undo inside one | |
@@ -197,3 +197,4 @@ These are Task 40's steps and the checks that no automated test and no Simulator
 | D36 | Markdown links in an agent's context and messages | John's iPhone | each link reads underlined, not by its colour alone | |
 | D37 | The iPhone in landscape on an item with a long panel | John's iPhone | the Context button shows | |
 | D38 | The dark-mode accent and the red destructive labels | John | his choice among "The dark-mode accent"'s ways; the build keeps the system's tint until then | |
+| D39 | A chat's own window: Open in New Window from a chat's ⋯, then Done for now in that window, again after many launches of the app | John's iPad | the window closes each time, and the stream's window shows; in the Simulator, told to close, it sometimes stays open; `IPadUITests.testAChatOpensInAWindowOfItsOwn` fails so in full iPad runs, its cause not found | |
