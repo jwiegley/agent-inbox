@@ -16,12 +16,13 @@ extension XCUIApplication {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
-    /// Back from the screen shown on an iPhone's stack, with the first button of its navigation bar; on an iPad, nothing,
-    /// since the stream stays beside the screen it opened, and the screen beside it, in the detail column.
+    /// Back from the screen shown on an iPhone's stack, with its navigation bar's Back, the button iOS 26 identifies
+    /// `BackButton`, never by its place in the bar (M50); on an iPad, nothing, since the stream stays beside the screen it
+    /// opened, and the screen beside it, in the detail column.
     @MainActor
     func backOnTheStack() {
         guard !showsColumns else { return }
-        navigationBars.buttons.element(boundBy: 0).tap()
+        navigationBars.buttons["BackButton"].firstMatch.tap()
     }
 
     /// Swipes up, or down, the screen a notice, the health view or a review is on: the whole screen on an iPhone, and on an

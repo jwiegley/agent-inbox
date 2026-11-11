@@ -163,8 +163,13 @@ final class IPadUITests: XCTestCase {
         app.buttons["Open in New Window"].tap()
         let two = NSPredicate(format: "count == 2"), one = NSPredicate(format: "count == 1")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: composers)], timeout: 10), .completed)
-        // The new window is the front one, the first of the app's.
-        app.windows.element(boundBy: 0).buttons["done-for-now"].tap()
+        // M50: the chat's own window is found by what it holds, a chat with no stream beside it, never by its place among
+        // the app's windows, which XCUITest does not promise.
+        let own = app.windows.allElementsBoundByIndex.first {
+            $0.descendants(matching: .any)["done-for-now"].exists && !$0.descendants(matching: .any)["title"].exists
+        }
+        guard let own else { return XCTFail("no window holds the chat alone") }
+        own.buttons["done-for-now"].tap()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: composers)], timeout: 10), .completed)
     }
 

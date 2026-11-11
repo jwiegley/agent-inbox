@@ -15,7 +15,7 @@ final class LinkUITests: XCTestCase {
             // The iPad's stream stays beside the item: John goes from it by opening another row.
             app.row("qna:4a5b6c7d8e9f").tap()
         } else {
-            item.buttons.firstMatch.tap()
+            item.buttons["BackButton"].tap()
         }
         XCTAssertTrue(item.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
