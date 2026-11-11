@@ -908,9 +908,11 @@ async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str
     else `malformed`, and `hold_ms`; the steward's files, read off the event loop; the kill switch, the breaker, the
     copy and the `conductor` path's pause (`router.writable_copy`); then the question (`_steward_question`),
     `confirmed: true`, else `needs_confirmation`, a steward that has read S2 and S3, else `steward_not_ready` (C3.3),
-    and the display digest, else `item_changed`, which counts toward the breaker (§13.9); the steward's conductor
-    session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold that types
-    `<q-id> drop` once it falls due (`place_typed`). C3.1's 202 body."""
+    and the display digest, `malformed` when it is not of C5.1's form, as the answer call refuses one, with no
+    strike, else `item_changed` for one other than the item's, which counts toward the breaker (§13.9; M5 of the
+    whole-branch review); the steward's conductor session, `chat_unavailable` when the catalog names none; and last
+    the device's rate. Accepted, the hold that types `<q-id> drop` once it falls due (`place_typed`). C3.1's 202
+    body."""
     digest = body.get("display_digest")
     if not isinstance(digest, str):
         raise GatewayError("malformed")
@@ -923,6 +925,8 @@ async def _drop(ctx: Context, request: web.Request, device_id: str, item_id: str
         raise GatewayError("needs_confirmation")
     if files is None or not ready(files.state):
         raise GatewayError("steward_not_ready")
+    if not _DIGEST.fullmatch(digest):  # out of C5.1's form: no digest the device saw, so no strike (M5)
+        raise GatewayError("malformed")
     if digest != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")

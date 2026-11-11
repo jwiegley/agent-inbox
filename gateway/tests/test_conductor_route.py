@@ -2325,3 +2325,23 @@ def test_a_poll_the_launcher_failed_past_the_hour_is_polled_again_later(tmp_path
     assert ticked_at(ctx, 3660) == 0 and rows(ctx)[0]["state"] == "held"
     ctx.run = answering(ctx.calls, transcript=completed("Back."))
     assert ticked_at(ctx, 3960) == 1 and rows(ctx)[0]["state"] == "replied"
+
+
+# M5 of the whole-branch review: a Drop whose display digest is not of C5.1's form is `malformed`, as the answer call
+# and the reply call refuse one, after its confirmation and the steward's readiness, and no strike toward the breaker.
+
+def test_a_drop_whose_digest_is_out_of_form_is_malformed_and_strikes_nothing(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = []
+            for digest in ("x", "A" * 64, "0" * 63, "0" * 64 + "\n"):
+                r = await post(c, d, f"/v1/items/{STQ}/drop", {"display_digest": digest, "confirmed": True, "hold_ms": 0})
+                got.append((r.status, (await r.json())["error"]["code"]))
+            r = await post(c, d, f"/v1/items/{STQ}/drop", {"display_digest": "x", "hold_ms": 0})
+            got.append((r.status, (await r.json())["error"]["code"]))  # the confirmation is asked for first
+            return got
+    assert run(go()) == [(400, "malformed")] * 4 + [(422, "needs_confirmation")]
+    assert ctx.switches.breaker()["tripped"] is False and ctx.calls == []
+    assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0
+
