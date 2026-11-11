@@ -95,11 +95,16 @@ public final class InboxStore: AnswerJournal, Sendable {
         self.writer = writer
     }
 
-    /// The store kept in `directory`, as `inbox.sqlite`. It creates the directory when it is missing and has `protector`
-    /// protect it before SQLite creates any file there, so the database and its write-ahead log are made under that
-    /// protection (§13.7). When the protection cannot be set, it throws without opening or creating a database.
+    /// The store kept in `directory`, as `inbox.sqlite`. It creates the directory when it is missing, excludes it from
+    /// backups and has `protector` protect it, both before SQLite creates any file there, so the database and its write-ahead
+    /// log are made under that protection (§13.7) and no backup carries them past retention or the revocation wipe (F17).
+    /// When either cannot be set, it throws without opening or creating a database.
     public static func open(at directory: URL, protector: any FileProtector) throws -> InboxStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var excluded = directory
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try excluded.setResourceValues(values)
         try protector.protect(directory: directory)
         return try InboxStore(writer: DatabasePool(path: directory.appending(path: "inbox.sqlite").path(percentEncoded: false)))
     }

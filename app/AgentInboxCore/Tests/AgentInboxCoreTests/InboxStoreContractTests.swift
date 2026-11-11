@@ -214,6 +214,25 @@ import AgentInboxFixtures
         #endif
     }
 
+    /// F17: the store's directory is excluded from backups, set before SQLite makes any file there, so that no iCloud or
+    /// Finder backup carries the cache past §13.7's retention and the revocation wipe. The exclusion on the directory covers
+    /// every file in it, the write-ahead log and its index included.
+    @Test func theStoreIsExcludedFromBackups() throws {
+        let parent = FileManager.default.temporaryDirectory.appending(path: "InboxStoreContractTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let directory = parent.appending(path: "store")
+        let store = try InboxStore.open(at: directory, protector: Unprotected())
+        try store.upsert(items: [try poll("qna:2b3b5c56de32")])
+        var fresh = directory
+        fresh.removeAllCachedResourceValues()
+        #expect(try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        // The protector runs on a directory already excluded, before any file is made.
+        let watched = parent.appending(path: "watched")
+        let seen = ExclusionSeen()
+        _ = try InboxStore.open(at: watched, protector: seen)
+        #expect(seen.excluded == true && seen.files == [])
+    }
+
     /// A protection that cannot be set fails the open, and no database is created.
     @Test func aRefusedProtectionOpensNothing() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "InboxStoreContractTests-\(UUID().uuidString)")
@@ -718,5 +737,18 @@ import AgentInboxFixtures
         try store.resetAuditCheckpointAndJournal()
         #expect(try store.meta(.audit, as: AuditCheckpoint.self) == nil && !store.contains("x"))
         #expect(try store.cursor() == 10 && store.unreadItems().count == 1 && store.alarms().map(\.id) == ["chain:905"])
+    }
+}
+
+/// A protector that notes whether the directory it is asked to protect is already excluded from backups, and what it holds.
+private final class ExclusionSeen: FileProtector, @unchecked Sendable {
+    var excluded: Bool?
+    var files: [String]?
+
+    func protect(directory: URL) throws {
+        var url = directory
+        url.removeAllCachedResourceValues()
+        excluded = try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        files = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
     }
 }
