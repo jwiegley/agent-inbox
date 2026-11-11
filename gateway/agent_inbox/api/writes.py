@@ -666,10 +666,11 @@ def _markable(db: sqlite3.Connection, item: dict | None, read: bool, now: float)
     """Whether `item` may be marked read, or with `read` false unread, refused in this order: `not_found`; a chat,
     which leaves the stream only by Done for now, `use_done`; an item held or being sent, whose hold or send is its
     pending answer, `already_answered` with the winner, as an answer to it would be (the coordinator's ruling on Task
-    29); for an unread, an item not marked read, `not_answerable` (C3.3); and for a Mark read, an item neither in the
-    unread stream nor marked read already, which has left it on an answer or on its own evidence, `already_answered`
-    too. An item marked read already may be marked again, so that Not a question can be told of it after a Mark read,
-    which cancels the return that Mark read set."""
+    29); for an unread, an item no longer marked read, which has changed since the history showed it, `item_changed`,
+    `Item changed: look again.` (M52 of the whole-branch review); and for a Mark read, an item neither in the unread
+    stream nor marked read already, which has left it on an answer or on its own evidence, `already_answered` too. An
+    item marked read already may be marked again, so that Not a question can be told of it after a Mark read, which
+    cancels the return that Mark read set."""
     if item is None:
         raise GatewayError("not_found")
     if item["id"].startswith("chat:"):
@@ -678,7 +679,7 @@ def _markable(db: sqlite3.Connection, item: dict | None, read: bool, now: float)
         raise _already_answered(db, item, None, None, now)
     if not read:
         if item["state"] != "marked_read":
-            raise GatewayError("not_answerable")
+            raise GatewayError("item_changed")
     elif item["stream"] is None and item["state"] != "marked_read":
         raise _already_answered(db, item, None, None, now)
 

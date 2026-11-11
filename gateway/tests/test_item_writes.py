@@ -342,10 +342,15 @@ def test_unread_applies_only_to_a_marked_read_item(tmp_path):
                                              key="1", secs=9))
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert await refusal(await unread(c, d, QNA)) == (422, "not_answerable")
-            assert await refusal(await unread(c, d, "qna:000000000002")) == (422, "not_answerable")
+            # amended for M52 of the whole-branch review: an item no longer marked read has changed, which C3.3 names
+            # `item_changed`; it needs no pane
+            assert await refusal(await unread(c, d, QNA)) == (409, "item_changed")
+            assert await refusal(await unread(c, d, "qna:000000000002")) == (409, "item_changed")
+            await read(c, d, QNA)  # held by a Mark read: in flight, which an unread meets as an answer would
+            assert await refusal(await unread(c, d, QNA)) == (409, "already_answered")
     run(go())
-    assert hold_states(ctx) == []
+    assert hold_states(ctx) == ["held"]
+    assert ctx.switches.breaker()["tripped"] is False  # no strike: no display digest was compared
 
 def test_an_unread_that_finds_its_item_no_longer_marked_read_changes_nothing(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
@@ -462,7 +467,7 @@ def test_each_read_and_each_refusal_is_recorded_with_the_requests_signature(tmp_
     assert [(r["verdict"], r.get("code"), r["target"], r["reason"]) for r in reads] == [
         ("accepted", None, QNA, "noise"), ("refused", "use_done", CHAT, "read"), ("refused", "malformed", QNA, None)]
     assert [(r["verdict"], r.get("code"), r["target"], r["reason"]) for r in unreads] == [
-        ("refused", "not_answerable", PAGE, None)]
+        ("refused", "item_changed", PAGE, None)]  # amended for M52 of the whole-branch review
     assert [(r["verdict"], r.get("code"), r["target"], r["targets"]) for r in batches] == [
         ("accepted", None, PAGE, [PAGE]), ("refused", "notices_only", CHAT, [CHAT])]
     assert all(r["device_id"] == d and r["keyid"] == d + ".sig" and all(r[key] for key in SIG_KEYS)
