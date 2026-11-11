@@ -4,8 +4,9 @@ the tasks of the calls fill (Tasks 31 to 35), so that the hold manager imports n
 coordinator's ruling on Task 29).
 
 `POST /v1/items/{item_id}/answer` (C3.3) takes John's answer to a poll or a yes/no through §12.7's checks 3 to 8, the
-first failure its refusal, in this order: the body's shape; the switches, the kill switch, the breaker, a card's router
-copy, the session's pause after the router refused it and the host's reach; idempotency (CC-18); the item, held, being
+first failure its refusal, in this order: the body's shape; the switches, the kill switch, the breaker, the router copy
+on the path that carries the answer, a card's `router` and a steward question's `conductor`, the session's pause after
+the router refused it and the host's reach; idempotency (CC-18); the item, held, being
 sent or decided already, its kind, the pane it needs and a steward that has not read S2 and S3; the display digest; the
 choice, and a steward's condition; the path; and last the device's rate, so that a refused request spends no token.
 Only an accepted answer binds its id (C3.1): in one transaction, its row of `answers`, keyed by device and answer id,
@@ -306,14 +307,18 @@ async def _evidence(ctx: Context, item_id: str) -> tuple[RouterRow | None, Stewa
 
 def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -> None:
     """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`);
-    for a card, the three routes' one check of the copy and the path (`router.writable_copy`), `router_drift` while no
-    copy is approved or its files do not match their hashes, which the check itself settles into the paused paths, or
-    while the router path is paused; and for an item the store holds, `target_paused` while answers to its session are
-    paused after the router refused them (§13.9), and `host_unreachable` while the catalog's last listing of its host
-    failed (C10.1's `reachable` false), a host it has not tried being no host known to be down."""
+    the three routes' one check of the copy and the path that carries the answer (`router.writable_copy`), R1's
+    `router` for a card and the conductor route's `conductor` for a steward question, which types the answer through
+    the copy too (the whole-branch review's F16), `router_drift` with that path while no copy is approved or its files
+    do not match their hashes, which the check itself settles into the paused paths, or while that path is paused; and
+    for an item the store holds, `target_paused` while answers to its session are paused after the router refused them
+    (§13.9), and `host_unreachable` while the catalog's last listing of its host failed (C10.1's `reachable` false), a
+    host it has not tried being no host known to be down."""
     ctx.switches.check_writes(now)
     if item_id.startswith("qna:"):
         writable_copy(ctx, now, "router")
+    elif item_id.startswith("stq:"):
+        writable_copy(ctx, now, "conductor")
     if item is None:
         return
     session_id, host = item["asker"]["session_id"], item["asker"]["host"]

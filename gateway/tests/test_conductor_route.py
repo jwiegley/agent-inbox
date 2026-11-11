@@ -1852,12 +1852,17 @@ def test_a_conductor_route_write_meets_the_copys_files_at_the_call(tmp_path):
                                   (f"/v1/items/{STQ}/drop", {"display_digest": get_item(ctx.db, STQ)["display_digest"],
                                                              "confirmed": True, "hold_ms": 0}),
                                   ("/v1/stewards/nix-steward/digest", {"hold_ms": 0}),
-                                  ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0})):
+                                  ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 0}),
+                                  # and the answer, typed through the copy too (the whole-branch review's F16)
+                                  (f"/v1/items/{STQ}/answer", {
+                                      "answer_id": OTHER_MID, "choice": "A", "condition": None,
+                                      "display_digest": get_item(ctx.db, STQ)["display_digest"],
+                                      "given_at": ts(NOW), "outbox": False, "path": "screen", "hold_ms": 0})):
                 r = await post(c, d, path, payload)
                 body = await r.json()
                 got.append((r.status, body["error"]["code"], body["error"]["args"]))
             return got
-    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 5
+    assert run(go()) == [(503, "router_drift", {"path": "conductor"})] * 6
     assert ctx.calls == [] and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
 
 

@@ -393,9 +393,16 @@ def test_an_item_that_left_its_hold_before_it_fell_due_is_sent_nothing(tmp_path)
 
 # The switches, before the item.
 
-def test_no_approved_router_copy_pauses_answers_to_cards_and_not_to_a_steward(tmp_path):
+@pytest.mark.parametrize("cause", ["no_copy", "paused"])
+def test_no_approved_router_copy_pauses_answers_to_cards_and_to_a_steward_by_its_own_path(tmp_path, cause):
+    # Amended for the whole-branch review's F16: a steward answer is typed through the copy on the `conductor` path,
+    # so it meets that path's check at the call, as every other conductor-route write does (§12.7 check 3, C3.3).
     ctx, d, _ = setup(tmp_path)
-    ctx.copy = None
+    if cause == "no_copy":
+        ctx.copy = None
+    else:
+        ctx.switches.pause_path("router", "router_drift", NOW)
+        ctx.switches.pause_path("conductor", "router_drift", NOW)
     digest = steward_question(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -403,7 +410,22 @@ def test_no_approved_router_copy_pauses_answers_to_cards_and_not_to_a_steward(tm
             got = await r.json()
             assert (r.status, got["error"]["code"], got["error"]["reason"]) == (
                 503, "router_drift", "Answers paused on router until you approve the refresh.")
-            assert (await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)).status == 202
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)
+            got = await r.json()
+            assert (r.status, got["error"]["code"], got["error"]["args"], got["error"]["reason"]) == (
+                503, "router_drift", {"path": "conductor"}, "Answers paused on conductor until you approve the refresh.")
+    run(go())
+    assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0
+    assert ctx.db.execute("SELECT count(*) FROM answers").fetchone()[0] == 0
+    assert get_item(ctx.db, "stq:nix-steward:nix-4")["state"] == "open"
+
+
+def test_a_paused_conductor_path_leaves_answers_to_cards_alone(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    ctx.switches.pause_path("conductor", "router_drift", NOW)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
     run(go())
 
 def test_a_paused_router_path_and_a_paused_session_refuse_in_that_order(tmp_path):
