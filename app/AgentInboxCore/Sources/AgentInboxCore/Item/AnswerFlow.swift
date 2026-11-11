@@ -338,12 +338,21 @@ public final class AnswerFlow {
     /// `onCancel` runs once hera has dropped it.
     /// A replay whose hold hera no longer keeps (`dueAt` `nil`, M1) is over: there is nothing to undo, and no strip shows.
     public func track(_ accepted: HoldAccepted, text: String, onCancel: @escaping @MainActor () -> Void) {
+        track(accepted, text: text, takesStrip: true, onCancel: onCancel)
+    }
+
+    /// `track(_:text:onCancel:)`, the strip shown only when `takesStrip`: a flush's message leaves a newer write's live Undo
+    /// strip alone (ruling on F10's strip guard).
+    private func track(
+        _ accepted: HoldAccepted, text: String, takesStrip: Bool, onCancel: @escaping @MainActor () -> Void
+    ) {
         guard !closed, let dueAt = accepted.dueAt?.date else { return }
         let write = TrackedWrite(marks: [], answerId: nil, target: accepted.target, onCancel: onCancel)
         write.holdId = accepted.holdId
         write.dueAt = dueAt
         ownHolds.insert(accepted.holdId)
         writes.append(write)
+        guard takesStrip else { return }
         let strip = Strip(
             text: text, undoable: true, tone: .neutral, target: accepted.target, until: dueAt,
             holdId: accepted.holdId)
@@ -429,7 +438,11 @@ public final class AnswerFlow {
     public func undo() async {
         guard !closed else { return }
         let at = now()
-        guard let write = writes.last(where: { $0.undoRequested || $0.inWindow(at: at) }), !write.undoRequested else { return }
+        // The write whose Undo the strip offers, which a flush's newer write leaves on the strip (ruling on F10's strip guard),
+        // else the newest that can still be undone.
+        let shown = strip?.undoable == true ? stripOwner.flatMap { isTracked($0) && $0.inWindow(at: at) ? $0 : nil } : nil
+        guard let write = shown ?? writes.last(where: { $0.undoRequested || $0.inWindow(at: at) }), !write.undoRequested
+        else { return }
         if let answerId = write.answerId { undone.insert(answerId) }
         if let outboxId = write.outboxId {
             guard write.requestedAt != nil else {
@@ -464,11 +477,11 @@ public final class AnswerFlow {
             cancelled(write)
         case .refused(let status, let refusal):
             undoRefused(write, status: status)
-            show(outcome: refusal.error.reason, tone: .neutral, target: write.target)
+            showLate(refusal.error.reason, tone: .neutral, target: write.target, about: write)
         case .lost:
             // hera may not have had it: the hold stands, to be undone again while it can, or settled by its end.
             write.undoRequested = false
-            show(outcome: offlineLine, tone: .neutral, target: write.target)
+            showLate(offlineLine, tone: .neutral, target: write.target, about: write)
         case .dropped:
             break
         }
@@ -698,11 +711,11 @@ public final class AnswerFlow {
     private func unreadable(_ write: TrackedWrite) -> FlowResult {
         guard write.answerId != nil else {
             end(write)
-            return showUncertain(Lines.uncertain, tone: .warning, target: write.target)
+            return showUncertain(Lines.uncertain, tone: .warning, target: write.target, about: write)
         }
         if write.undoRequested { return awaitSync(write, line: Lines.uncertain, tone: .warning) }
         forget(write)
-        return showUncertain(Lines.uncertain, tone: .warning, target: write.target)
+        return showUncertain(Lines.uncertain, tone: .warning, target: write.target, about: write)
     }
 
     /// John asked to undo `write`, an answer, before a 202 that did not come back, or could not be read (ruling on Task 23's
@@ -712,15 +725,23 @@ public final class AnswerFlow {
     /// on a late 202 (Task 25b review 1, I-1).
     private func awaitSync(_ write: TrackedWrite, line: String, tone: StripTone) -> FlowResult {
         write.holdUnknown = true
-        let result = showUncertain(line, tone: tone, target: write.target)
+        let result = showUncertain(line, tone: tone, target: write.target, about: write)
         if let held = write.heldBeforeReply { takeHold(write, holdId: held.holdId, dueAt: held.dueAt) }
         return result
     }
 
-    /// Shows `line` for 2 s, and says the device cannot tell what hera holds.
-    private func showUncertain(_ line: String, tone: StripTone, target: String) -> FlowResult {
-        show(outcome: line, tone: tone, target: target)
+    /// Shows `line` about `write` for 2 s, unless another write's Undo strip is live (`showLate`), and says the device cannot
+    /// tell what hera holds.
+    private func showUncertain(_ line: String, tone: StripTone, target: String, about write: TrackedWrite?) -> FlowResult {
+        showLate(line, tone: tone, target: target, about: write)
         return .uncertain(line: line)
+    }
+
+    /// Shows `line`, which comes late about `write`, for 2 s, unless the strip offers another write's live Undo, which it never
+    /// replaces (ruling on F10's strip guard): an outcome of the flush's, and an Undo's late refusal or offline line.
+    private func showLate(_ line: String, tone: StripTone, target: String, about write: TrackedWrite?) {
+        guard !undoStripIsLive(besides: write) else { return }
+        show(outcome: line, tone: tone, target: target)
     }
 
     private static func tone(of state: ReceiptState) -> StripTone {
@@ -743,14 +764,18 @@ public final class AnswerFlow {
     /// settles puts its text back into its chat (`putBack`).
     ///
     /// An entry leaves the outbox on hera's 202, `replayed` or not, or on a refusal of the item or the message itself (400,
-    /// 404, 409, 413, 422); a refused message's text goes back into its chat with `Not sent · Send`. Any other refusal (401,
-    /// 403, 429, a 5xx) or a call no listener answers keeps it with its `given_at` and ends the flush, to be sent again later
-    /// under the same id, and not before `retry_after_s` when hera gives one; an answer John undid while it was on its way
+    /// 404, 409, 413, 422); a refused message's text goes back into its chat with `Not sent · Send`. A 503 that names a scope,
+    /// `host_unreachable` its item's host, `target_paused` its item's session and `router_drift` its path, keeps it, and the
+    /// flush passes over it and every later entry in that scope, in their order, until the scope comes back
+    /// (`healthChanged(_:)`, `cameToFront()`; ruling on F10). Any other refusal (401, 403, 429, a 5xx) or a call no listener
+    /// answers keeps it with its `given_at` and ends the flush, to be sent again later under the same id, and not before
+    /// `retry_after_s` when hera gives one; an answer John undid while it was on its way
     /// leaves the outbox whatever came back, or, when the store keeps it, says it still waits, with Undo. An answer without
     /// its key, path or digest, or a message without its text, cannot be sent: it leaves the outbox with one line in the log
     /// and nothing shown, so that its item is not queued for ever. An answer John undid is never sent: its entry, which the
     /// store kept at the Undo, leaves the outbox now if the store lets it (ruling on Task 25b's M-1, Task 30b). Older answers
-    /// wait for `sendFromReview`. One flush runs at a time.
+    /// wait for `sendFromReview`, and an entry already on its way, as one sent from there, is passed over (M32). One flush
+    /// runs at a time. Its strip and its outcomes never replace a newer write's live Undo strip (ruling on F10's strip guard).
     public func flush() async {
         guard !flushing, !closed else { return }
         if let retryNotBefore, now() < retryNotBefore { return }
@@ -762,8 +787,110 @@ public final class AnswerFlow {
                 removeFromOutbox(entry.id)
                 continue
             }
+            if isOnItsWay(entry) { continue }
+            let scopes = scopes(of: entry)
+            guard skipped.isDisjoint(with: scopes) else { continue }
             guard await send(entry).goOn else { return }
         }
+    }
+
+    /// Whether `entry` already has a write on its way: an answer to its item, or the entry itself, as one sent from the
+    /// review is until its 202 (M32).
+    private func isOnItsWay(_ entry: OutboxEntry) -> Bool {
+        onTheirWay.contains { $0.answerId == entry.id } || (entry.kind == .answer && firstOnItsWay(to: entry.target) != nil)
+    }
+
+    // MARK: The scopes a flush passes over (ruling on F10)
+
+    /// What a per-target 503 names: a host, a session, a write path, or, when the device cannot tell which of these the entry
+    /// is in, the entry alone.
+    private enum FlushScope: Hashable {
+        case host(String), session(String), path(String), entry(String)
+    }
+
+    /// The scopes the flush passes over, from a refusal that named each until it comes back.
+    private var skipped: Set<FlushScope> = []
+    /// The scopes passed over that the health has since reported down: one it then reports back is sent again.
+    private var downSinceSkipped: Set<FlushScope> = []
+    /// The health the app last read, so that a scope passed over is judged against it at once.
+    private var lastHealth: Health?
+
+    /// The scopes `entry` is in: itself, its item's host and session, and the write path that carries it, router for a
+    /// router card, conductor for a steward question, and its route's for a chat (C10.1).
+    private func scopes(of entry: OutboxEntry) -> Set<FlushScope> {
+        let item = try? outbox.store.item(id: entry.target)
+        var scopes: Set<FlushScope> = [.entry(entry.id)]
+        if let host = item?.asker.host { scopes.insert(.host(host)) }
+        if let session = item?.asker.sessionId { scopes.insert(.session(session)) }
+        if let path = Self.path(of: entry.target, item: item) { scopes.insert(.path(path)) }
+        return scopes
+    }
+
+    /// The write path (`writes.paused[].path`) an entry to `target` takes, `nil` when the device cannot tell.
+    private static func path(of target: String, item: Item?) -> String? {
+        if target.hasPrefix("qna:") { return "router" }
+        if target.hasPrefix("stq:") { return "conductor" }
+        switch item?.chat?.route {
+        case .discussion?: return "discussion"
+        case .conductor?: return "conductor"
+        default: return nil
+        }
+    }
+
+    /// The scope a refusal of `entry` names when it is one of the three 503s that concern only their target, `nil` for any
+    /// other: `host_unreachable` its host, `target_paused` its item's session, `router_drift` its path, each as `args` or the
+    /// stored item names it, else the entry alone.
+    private func scope(of status: Int, _ refusal: GatewayErrorBody, entry: OutboxEntry) -> FlushScope? {
+        guard status == 503 else { return nil }
+        let item = try? outbox.store.item(id: entry.target), args = refusal.error.args
+        let named: FlushScope?
+        switch refusal.error.code {
+        case "host_unreachable": named = (args?["host"]?.stringValue ?? item?.asker.host).map { .host($0) }
+        case "target_paused": named = item?.asker.sessionId.map { .session($0) }
+        case "router_drift": named = (args?["path"]?.stringValue ?? Self.path(of: entry.target, item: item)).map { .path($0) }
+        default: return nil
+        }
+        return named ?? .entry(entry.id)
+    }
+
+    /// The flush passes over `scope` from now on, until it comes back.
+    private func skip(_ scope: FlushScope) {
+        skipped.insert(scope)
+        if isDown(scope, in: lastHealth) == true { downSinceSkipped.insert(scope) }
+    }
+
+    /// Whether `health` reports `scope` down: a host not reachable, a path paused; `nil` when it says nothing of it, as of a
+    /// session, whose pause the health does not carry.
+    private func isDown(_ scope: FlushScope, in health: Health?) -> Bool? {
+        switch scope {
+        case .host(let host): health?.hosts?.first { $0.host == host }.map { !$0.reachable }
+        case .path(let path): health?.writes.map { writes in writes.paused.contains { $0.path == path } }
+        case .session, .entry: nil
+        }
+    }
+
+    /// The app read the health `health` (`InboxApp.refresh`): a scope the flush passes over comes back once the health reports
+    /// it back after it has reported it down, its host reachable again or its path no longer paused, so that a health that
+    /// only repeats itself, as nearly every sync's does, brings nothing back (ruling on F10).
+    public func healthChanged(_ health: Health?) {
+        lastHealth = health
+        for scope in skipped {
+            switch isDown(scope, in: health) {
+            case true?:
+                downSinceSkipped.insert(scope)
+            case false? where downSinceSkipped.contains(scope):
+                skipped.remove(scope)
+                downSinceSkipped.remove(scope)
+            default:
+                break
+            }
+        }
+    }
+
+    /// The app came to the front: every scope the flush passed over is tried again (ruling on F10).
+    public func cameToFront() {
+        skipped = []
+        downSinceSkipped = []
     }
 
     /// Sends the outbox's answer `id`, whatever its age, as `flush` sends one, on John's tap under `Not sent ({n}) · Review`.
@@ -801,7 +928,8 @@ public final class AnswerFlow {
         (try? outbox.all())?.contains { $0.id == entry.id } ?? false
     }
 
-    /// Sends one outbox entry, and says whether a flush may go on to the next.
+    /// Sends one outbox entry, and says whether a flush may go on to the next: after a refusal that names a scope, which the
+    /// flush passes over from then on (`skip`), it does.
     private func send(_ entry: OutboxEntry) async -> (result: FlowResult, goOn: Bool) {
         switch entry.kind {
         case .answer: await sendAnswer(entry)
@@ -816,27 +944,29 @@ public final class AnswerFlow {
         switch await call(.postMessage(chatId: entry.target, body: body)) {
         case .accepted(let accepted):
             removeFromOutbox(entry.id)
-            track(accepted, text: Lines.messageTo(entry.title)) { [weak self] in
+            track(accepted, text: Lines.messageTo(entry.title), takesStrip: !undoStripIsLive) { [weak self] in
                 self?.putTextBack(text, chatId: entry.target, line: nil, storable: true)
             }
             return (.held(holdId: accepted.holdId), true)
         case .refused(let status, let refusal):
-            let forGood = Self.itemLevelRefusals.contains(status)
+            let forGood = Self.itemLevelRefusals.contains(status), scope = scope(of: status, refusal, entry: entry)
             if forGood {
                 // hera refused the message itself, which binds nothing (C3.1). Its text goes back as it leaves the outbox,
                 // so that a message the store keeps goes back once, when it leaves at a later flush (M35).
                 moveBack(entry, text: text, line: Lines.notSentSend)
+            } else if let scope {
+                skip(scope)
             } else if let wait = refusal.error.retryAfterS {
                 retryNotBefore = now().addingTimeInterval(TimeInterval(wait))
             }
-            show(outcome: refusal.error.reason, tone: .neutral, target: entry.target)
-            return (.refused(line: refusal.error.reason), forGood)
+            showLate(refusal.error.reason, tone: .neutral, target: entry.target, about: nil)
+            return (.refused(line: refusal.error.reason), forGood || scope != nil)
         case .unreadable:
             // hera took it, under a hold the device does not know: it has left the outbox, with no Undo to offer.
             removeFromOutbox(entry.id)
-            return (showUncertain(Lines.uncertain, tone: .warning, target: entry.target), true)
+            return (showUncertain(Lines.uncertain, tone: .warning, target: entry.target, about: nil), true)
         case .lost:
-            show(outcome: Lines.queued, tone: .neutral, target: entry.target)
+            showLate(Lines.queued, tone: .neutral, target: entry.target, about: nil)
             return (.queued, false)
         case .dropped:
             return (.refused(line: Lines.deviceRevoked), false)
@@ -860,7 +990,15 @@ public final class AnswerFlow {
             answerId: entry.id, choice: key, condition: entry.condition, displayDigest: digest, givenAt: entry.givenAt,
             holdMs: entry.holdMs, outbox: true, path: path)
         let write = TrackedWrite(marks: [entry.target], answerId: entry.id, target: entry.target, key: key)
-        begin(write, line: Lines.sendingOffline(key: key, givenAt: Lines.hm(entry.givenAt.date, timeZone)))
+        // The write that queued it, while its Queued strip shows, gives way to this one, its strip and the hold hera reported
+        // for a lost call of it with it (ruling on F8): both are the same answer.
+        if let queuedAs = writes.first(where: { $0.outboxId == entry.id }) {
+            write.heldBeforeReply = queuedAs.heldBeforeReply
+            forget(queuedAs)
+        }
+        begin(
+            write, line: Lines.sendingOffline(key: key, givenAt: Lines.hm(entry.givenAt.date, timeZone)),
+            takesStrip: !undoStripIsLive)
         switch await call(.answer(itemId: entry.target, body: body)) {
         case .accepted(let accepted):
             // hera has bound the id: an entry the store keeps is only replayed when it goes again, never held twice (CC-18).
@@ -870,17 +1008,20 @@ public final class AnswerFlow {
         case .refused(let status, let refusal):
             end(write)
             let line = refusal.error.reason, forGood = Self.itemLevelRefusals.contains(status)
-            if !forGood, let wait = refusal.error.retryAfterS {
+            let scope = forGood ? nil : scope(of: status, refusal, entry: entry)
+            if let scope {
+                skip(scope)
+            } else if !forGood, let wait = refusal.error.retryAfterS {
                 retryNotBefore = now().addingTimeInterval(TimeInterval(wait))
             }
             if forGood {
                 // An entry the store keeps meets the same refusal at the next flush, and leaves then.
                 removeFromOutbox(entry.id)
             } else if write.undoRequested, !takeBack(entry) {
-                return (.queued, false)
+                return (.queued, scope != nil)
             }
-            if !write.undoRequested { show(outcome: line, tone: .neutral, target: entry.target) }
-            return (.refused(line: line), forGood)
+            if !write.undoRequested { showLate(line, tone: .neutral, target: entry.target, about: write) }
+            return (.refused(line: line), forGood || scope != nil)
         case .unreadable:
             // hera has bound the id, as on a 202: the entry leaves the outbox.
             removeFromOutbox(entry.id)
@@ -888,7 +1029,7 @@ public final class AnswerFlow {
         case .lost:
             guard write.undoRequested else {
                 end(write)
-                show(outcome: Lines.queued, tone: .neutral, target: entry.target)
+                showLate(Lines.queued, tone: .neutral, target: entry.target, about: write)
                 return (.queued, false)
             }
             // John took it back while it was on its way, and hera may hold it: it does not wait to go again, unless the store
@@ -956,8 +1097,9 @@ public final class AnswerFlow {
     // MARK: The write's life
 
     /// The tap: `write` is tracked, its items are `sending`, and the strip shows `line`, with Undo, until hera says when the
-    /// hold ends. Its request begins now.
-    private func begin(_ write: TrackedWrite, line: String) {
+    /// hold ends, unless `takesStrip` is false, as for a flush's write while a newer write's Undo strip is live (ruling on
+    /// F10's strip guard). Its request begins now.
+    private func begin(_ write: TrackedWrite, line: String, takesStrip: Bool = true) {
         write.line = line
         write.requestedAt = now()
         writes.append(write)
@@ -965,6 +1107,7 @@ public final class AnswerFlow {
             onTheirWay.append(write)
             refreshSending()
         }
+        guard takesStrip else { return }
         show(Strip(text: line, undoable: true, tone: .neutral, target: write.target, until: nil), owner: write)
     }
 

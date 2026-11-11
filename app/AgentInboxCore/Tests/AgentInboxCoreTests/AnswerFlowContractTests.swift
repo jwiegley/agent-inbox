@@ -1354,6 +1354,9 @@ import AgentInboxFixtures
         for (status, json) in [(403, refusal("device_pending", "Confirm the code on hera.")), (500, refusal("internal", "Gateway error: nothing sent.")),
                                (503, refusal("writes_disabled", "Answers paused on hera.")), (410, refusal("resync", "Too far behind: reloading."))] {
             let (f, outbox, t) = try await twoQueued()
+            // The steward question's Queued strip, with its Undo, has gone, which the flush's line would not replace (ruling
+            // on F10's strip guard).
+            clock.advance(2)
             t.on("POST", "/v1/items/\(poll)/answer", status: status, json: json)
             await f.flush()
             #expect(try outbox.all().count == 2 && f.queued == [poll, stq] && f.sending.isEmpty && posts(t).count == 5, "\(status)")
@@ -1363,6 +1366,161 @@ import AgentInboxFixtures
         t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
         await f.flush()
         #expect(try outbox.all().count == 2 && posts(t).count == 6 && f.strip?.text == "Queued: sends when hera answers")
+    }
+
+    /// A 503 of C11.1's that names `args`.
+    func paused(_ code: String, _ reason: String, args: String) -> String {
+        #"{"error": {"code": "\#(code)", "reason": "\#(reason)", "args": \#(args), "retry_after_s": null}}"#
+    }
+
+    /// A health that reports `down` unreachable and `paused` paused, every other host reachable.
+    func health(down: [String] = [], up: [String] = [], paused: [String] = []) -> Health {
+        let hosts = down.map { HostHealth(host: $0, reachable: false, since: nil, openItems: 0, blockingItems: 0) }
+            + up.map { HostHealth(host: $0, reachable: true, since: nil, openItems: 0, blockingItems: 0) }
+        let writes = Writes(
+            enabled: true, killSwitch: false, breaker: Breaker(tripped: false, since: nil, cause: nil),
+            paused: paused.map { PausedPath(path: $0, cause: "router_drift", since: nil) })
+        return Health(at: nil, gateway: nil, scanner: nil, hosts: hosts, sources: nil, writes: writes, routerCopy: nil,
+                      notifier: nil, executors: nil, builds: nil, reconciliation: nil)
+    }
+
+    /// Ruling on F10: a 503 that concerns only its target, `host_unreachable`, `target_paused` or `router_drift`, keeps its
+    /// entry, and the flush passes over it and every later entry in the scope it names, its item's host, its item's session,
+    /// or the write path, and goes on to the next. The entries passed over keep their order, a chat's messages too. A scope
+    /// comes back once the health reports it back after reporting it down, or at the next foreground; a health that only
+    /// repeats itself brings nothing back. Any other 503 still ends the flush.
+    @Test func aRefusalForItsTargetPassesOverItsScopeAndTheFlushGoesOn() async throws {
+        let clioPoll = "qna:c1c2c3c4c5c6", nix = "stq:nix-steward:nix-4", hold = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"
+        let store = try InboxStore.inMemory()
+        // The clio poll asks in the poll's session, so that a pause of that session reaches it.
+        let clio = item(clioPoll) { $0.asker.sessionId = "0a1b2c3d-1794000000" }
+        try store.upsert(items: [item(poll), item(stq), item(nix), clio, item(chat)])
+        let t = ScriptedTransport(), knobs = Knobs(.offline(lastSynced: clock.now))
+        let (f, outbox, _) = try make(t, store: store, knobs: knobs)
+        for (target, key) in [(clio, "1"), (item(poll), "1"), (item(stq), "A")] {
+            #expect(await f.answer(target, key: key, condition: nil, path: .screen) == .queued)
+            clock.advance(1)
+        }
+        try queueMessage(outbox, "first", id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10")
+        clock.advance(1)
+        try queueMessage(outbox, "second", id: "1a9f6b63-4d2e-4c9f-8b88-6e3d9f2a7c21")
+        knobs.connection = .live(lastHeard: clock.now)
+        func posted(_ path: String) -> Int { posts(t).filter { $0.path == path }.count }
+        let clioPath = "/v1/items/\(clioPoll)/answer", pollPath = "/v1/items/\(poll)/answer"
+        let stqPath = "/v1/items/\(stq)/answer", chatPath = "/v1/chats/\(chat)/messages"
+
+        // clio is unreachable: its entry stays, and the rest go on; the discussion path is paused, so the chat's first message
+        // stays and its second is not sent before it.
+        t.on("POST", clioPath, status: 503, json: paused("host_unreachable", "clio unreachable: answer when it is back.", args: #"{"host": "clio"}"#))
+        t.on("POST", pollPath, status: 202, json: accepted(hold))
+        t.on("POST", stqPath, status: 202, json: accepted("4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", target: stq))
+        t.on("POST", chatPath, status: 503, json: paused("router_drift", "Answers paused on discussion until you approve the refresh.", args: #"{"path": "discussion"}"#))
+        await f.flush()
+        #expect(posted(clioPath) == 1 && posted(pollPath) == 1 && posted(stqPath) == 1 && posted(chatPath) == 1)
+        #expect(try outbox.all().map(\.target) == [clioPoll, chat, chat] && f.queued == [clioPoll])
+
+        // A health that says clio is reachable, as it did before, brings nothing back; nor does the path still paused.
+        f.healthChanged(health(up: ["clio"], paused: ["discussion"]))
+        await f.flush()
+        #expect(posted(clioPath) == 1 && posted(chatPath) == 1, "both scopes are still passed over")
+        // clio reported down, then back: its entry goes; the path no longer paused: the chat's messages go, in their order.
+        f.healthChanged(health(down: ["clio"], paused: ["discussion"]))
+        f.healthChanged(health(up: ["clio"], paused: ["discussion"]))
+        t.on("POST", clioPath, status: 202, json: accepted("5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e", target: clioPoll))
+        t.on("POST", chatPath, status: 202, json: accepted("7e4f1c3a-0d5f-4b8c-9e3a-4f5b6c7d8e9f", op: "message", target: chat))
+        await f.flush()
+        #expect(posted(clioPath) == 2 && posted(chatPath) == 1, "the path is still paused")
+        f.healthChanged(health())
+        await f.flush()
+        let texts = posts(t).filter { $0.path == chatPath }.map { body($0)["text"] as? String }
+        #expect(try texts == ["first", "first", "second"] && outbox.all().isEmpty)
+
+        // A session paused: the poll's session reaches the clio poll, whatever its host; the next foreground brings it back.
+        let u = ScriptedTransport(), again = Knobs(.offline(lastSynced: clock.now))
+        let (g, kept, _) = try make(u, store: store, knobs: again)
+        for target in [item(poll), clio, item(stq)] {
+            _ = await g.answer(target, key: target.id == stq ? "A" : "1", condition: nil, path: .screen)
+            clock.advance(1)
+        }
+        again.connection = .live(lastHeard: clock.now)
+        u.on("POST", pollPath, status: 503, json: paused("target_paused", "Answers to ares-pipeline paused after a refusal: check the pane.", args: #"{"title": "ares-pipeline"}"#))
+        u.on("POST", stqPath, status: 202, json: accepted(hold, target: stq))
+        await g.flush()
+        #expect(try posts(u).map(\.path) == [pollPath, stqPath] && kept.all().map(\.target) == [poll, clioPoll])
+        g.cameToFront()
+        u.on("POST", pollPath, status: 503, json: paused("writes_disabled", "Answers paused on hera.", args: "{}"))
+        await g.flush()
+        #expect(posts(u).map(\.path) == [pollPath, stqPath, pollPath], "any other 503 ends the flush")
+    }
+
+    /// Ruling on F10's strip guard: a flush's strip and its outcomes, and an Undo's late refusal or offline line, never
+    /// replace a newer write's live Undo strip, and that strip's Undo still undoes its own write.
+    @Test func aFlushOrALateUndoLineLeavesANewerWritesUndoStripAlone() async throws {
+        let live = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", flushed = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        let clioPoll = "qna:c1c2c3c4c5c6", clioPath = "/v1/items/\(clioPoll)/answer"
+        let store = try InboxStore.inMemory()
+        try store.upsert(items: [item(clioPoll)])
+        let t = ScriptedTransport(), knobs = Knobs(.offline(lastSynced: clock.now))
+        let (f, _, _) = try make(t, store: store, knobs: knobs)
+        #expect(await f.answer(item(clioPoll), key: "1", condition: nil, path: .screen) == .queued)
+        clock.advance(3)
+        knobs.connection = .live(lastHeard: clock.now)
+        t.on("POST", "/v1/items/\(stq)/answer", status: 202, json: accepted(live, target: stq, due: "2026-11-07T22:20:14.000Z"))
+        t.on("DELETE", "/v1/holds/\(live)", status: 200, json: cancelledHold(live, op: "answer", target: stq))
+        #expect(await f.answer(item(stq), key: "A", condition: nil, path: .screen) == .held(holdId: live))
+        let shown = try #require(f.strip)
+        #expect(shown.undoable && shown.holdId == live)
+
+        t.on("POST", clioPath, status: 503, json: paused("host_unreachable", "clio unreachable: answer when it is back.", args: #"{"host": "clio"}"#))
+        await f.flush()
+        #expect(f.strip == shown, "a refusal of the flush's")
+        f.cameToFront()
+        t.on("POST", clioPath, status: 202, json: accepted(flushed, target: clioPoll, due: "2026-11-07T22:20:12.000Z"))
+        await f.flush()
+        #expect(f.strip == shown, "the flush's own strip")
+        await f.undo()
+        #expect(deletes(t) == ["/v1/holds/\(live)"], "the strip's Undo undoes the write it shows")
+
+        // An Undo's late refusal and its lost DELETE leave a newer write's strip alone.
+        for reply in ["refused", "lost"] {
+            let u = ScriptedTransport(), first = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e"
+            u.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted(first, due: "2026-11-07T22:20:14.000Z"))
+            u.on("POST", "/v1/items/\(stq)/answer", status: 202, json: accepted(live, target: stq, due: "2026-11-07T22:20:14.000Z"))
+            u.on("DELETE", "/v1/holds/\(first)", status: 409, json: refusal("hold_applied", "Too late to undo: already sent."))
+            let deleting = u.gate("DELETE", "/v1/holds/\(first)")
+            let (g, _, _) = try make(u)
+            _ = await g.answer(item(poll), key: "1", condition: nil, path: .screen)
+            let undoing = Task { await g.undo() }
+            try await deleting.arrived()
+            _ = await g.answer(item(stq), key: "A", condition: nil, path: .screen)
+            let newer = try #require(g.strip)
+            if reply == "lost" {
+                // The DELETE held at its gate meets these once it is let go.
+                u.fail(.lan, with: .lost)
+                u.fail(.wg, with: .lost)
+            }
+            deleting.open()
+            await undoing.value
+            #expect(g.strip == newer && newer.holdId == live, "\(reply)")
+        }
+    }
+
+    /// M32: the flush passes over an entry already on its way, as one John sent from the review a moment before, whose
+    /// entry stays in the outbox until its 202: it never goes twice.
+    @Test func theFlushPassesOverAnEntryTheReviewHasOnItsWay() async throws {
+        let t = ScriptedTransport(), knobs = Knobs(.offline(lastSynced: clock.now))
+        let (f, outbox, _) = try make(t, knobs: knobs)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        let id = try #require(try outbox.all().first?.id)
+        knobs.connection = .live(lastHeard: clock.now)
+        t.on("POST", "/v1/items/\(poll)/answer", status: 202, json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
+        let posted = t.gate("POST", "/v1/items/\(poll)/answer")
+        let reviewing = Task { await f.sendFromReview(id) }
+        try await posted.arrived()
+        await f.flush()
+        #expect(posts(t).count == 1, "the flush sends nothing for it")
+        posted.open()
+        #expect(try heldId(await reviewing.value) != nil && posts(t).count == 1 && outbox.all().isEmpty)
     }
 
     @Test func theFlushSaysWhatItSendsAndWaitsOutRetryAfter() async throws {
