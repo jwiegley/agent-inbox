@@ -43,6 +43,19 @@ final class ItemUITests: XCTestCase {
         XCTAssertTrue(question.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["1 of 11"].exists)
     }
+    /// M58: an iPhone in landscape is a short window, whose pinned panel can take almost the whole height: the panel offers its
+    /// Context button there too, below AX3, which opens the context in its sheet.
+    func testAShortWindowOffersTheContextButton() throws {
+        try XCTSkipIf(app.showsColumns, "an iPad's window is never this short")
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Context"].exists)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 5))
+        app.buttons["Context"].tap()
+        XCTAssertTrue(app.navigationBars["Context"].waitForExistence(timeout: 5))
+    }
     func testRiskyYesNoPutsNoFirst() {
         app.row("qna:4a5b6c7d8e9f").tap()
         XCTAssertTrue(app.buttons["option-2"].waitForExistence(timeout: 5))

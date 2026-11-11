@@ -20,13 +20,15 @@ struct AnswerBarActions {
     var noticeNext: @MainActor () -> Void = {}
     /// Takes the version the item changed to (§6.8).
     var showNewVersion: @MainActor () -> Void = {}
-    /// Opens the context, which from AX3 up the pinned panel may cover (§6.2).
-    var context: @MainActor () -> Void = {}
+    /// Opens the context, which from AX3 up, or in a short window, the pinned panel may cover (§6.2, M58); `nil` where the
+    /// screen has no context to open, as a chat's pinned questions have none.
+    var context: (@MainActor () -> Void)?
 }
 
 /// The answer bar (§6.2 to §6.4, §6.8, §8.3): each `AnswerBar` case as the design draws it. Options keep the producer's order,
 /// two side by side, more stacked as two-line buttons, and from AX3 up stacked at full width, in rounded rectangles rather
-/// than capsules, with a Context button; each is identified `option-<key>`, the recommended one filled with a ★ and read as
+/// than capsules, with a Context button, which a short window, an iPhone's in landscape, also offers
+/// (`AnswerBar.offersContext(compactHeight:)`); each is identified `option-<key>`, the recommended one filled with a ★ and read as
 /// recommended, a disabled one with the gateway's reason under it. Past four, `More options` opens the sheet of every option.
 /// Then More, Reply and Chat, each disabled with its reason where the bar disables it. Every word from the gateway shows as it
 /// was sent (C0.4).
@@ -36,6 +38,7 @@ struct AnswerBarActions {
 /// `ViewThatFits` does, so that a change between those drawings leaves the sheet as it is (ruling on Task 33's sheet, Task
 /// 35b).
 struct AnswerBarView: View {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     let bar: AnswerBar
     let actions: AnswerBarActions
     @Binding var showingAllOptions: Bool
@@ -75,8 +78,8 @@ struct AnswerBarView: View {
                     secondary(Lines.moreOptions) { showingAllOptions = true }
                 }
                 escapes(more: more, reply: reply, chat: chat)
-                if style == .fullWidth {
-                    secondary(Lines.context, action: actions.context)
+                if let context = actions.context, bar.offersContext(compactHeight: verticalSizeClass == .compact) {
+                    secondary(Lines.context, action: context)
                 }
             }
         case .stewardNotReady(let reason, let buttons, let more, let style):

@@ -904,4 +904,15 @@ import AgentInboxFixtures
         // The bar the panel shows decides the question: a version John took on a changed item reads its own bar.
         #expect(CollapsedPanel.of(riskyScreen, bar: .changed).wholeQuestion == false)
     }
+
+    /// M58: the Context button is offered from AX3 up, and also whenever the window is short, as an iPhone's in landscape, on
+    /// an options bar alone.
+    @Test func theContextButtonIsOfferedAtAX3AndInAShortWindow() {
+        let standard = bar(poll()), large = bar(poll(), size: .accessibility3OrLarger)
+        #expect(!standard.offersContext(compactHeight: false) && standard.offersContext(compactHeight: true))
+        #expect(large.offersContext(compactHeight: false) && large.offersContext(compactHeight: true))
+        for other in [AnswerBar.needsPane(reason: paneLine), .changed, .loading, .notice(chat: nil)] {
+            #expect(!other.offersContext(compactHeight: true), "\(other)")
+        }
+    }
 }

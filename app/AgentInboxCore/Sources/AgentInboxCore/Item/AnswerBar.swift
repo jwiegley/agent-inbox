@@ -276,3 +276,14 @@ extension Item {
         risk.level == .risky || risk.level == .protected
     }
 }
+
+extension AnswerBar {
+    /// Whether the panel offers its Context button, which opens the context in a sheet (§6.2): from AX3 up, where the bar is
+    /// laid out at full width and the panel may cover the context; and whenever the window is short, `compactHeight`, as an
+    /// iPhone's is in landscape, where a panel of a few options leaves the context almost no room (M58). Only an options bar
+    /// offers it.
+    public func offersContext(compactHeight: Bool) -> Bool {
+        guard case .options(_, _, _, _, _, let style, _) = self else { return false }
+        return style == .fullWidth || compactHeight
+    }
+}
