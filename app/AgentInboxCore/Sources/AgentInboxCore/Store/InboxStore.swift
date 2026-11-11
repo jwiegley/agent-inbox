@@ -85,7 +85,8 @@ public struct SyncBatch: Sendable {
 ///
 /// The gateway decides every item's state and its place in the unread stream (C1.1). The store keeps each snapshot as it
 /// arrives, as its `WireCoding` JSON, so every string stays as it came (C0.4), and copies out only the columns it looks rows
-/// up by. A Positron item is kept only in its `withheldForm()` and with no context, whichever call writes it (C1.6, §13.13).
+/// up by. A Positron item is kept only in its `withheldForm()` and with no context, and a message of its chat with no text or
+/// ask, whichever call writes them (C1.6, §13.13).
 /// Each call reads or writes in one transaction.
 public final class InboxStore: AnswerJournal, Sendable {
     private let writer: any DatabaseWriter
@@ -187,9 +188,10 @@ public final class InboxStore: AnswerJournal, Sendable {
                 try Self.write(item, in: db)
             }
             for message in batch.messages {
+                let kept = try Self.storedForm(of: message, in: db)
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO message (chatId, messageId, seq, at, json) VALUES (?, ?, ?, ?, ?)",
-                    arguments: [message.chatId, message.messageId, message.seq, message.at.millis, StoredJSON.text(message)])
+                    arguments: [kept.chatId, kept.messageId, kept.seq, kept.at.millis, StoredJSON.text(kept)])
             }
             for hold in batch.holds {
                 try db.execute(
@@ -254,7 +256,8 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// still the store's resync epoch, the chat counts as refilled at it; a resync since leaves it to be refilled again.
     public func refill(_ messages: [ChatMessage], chatId: String, epoch: Int) throws {
         try writer.write { db in
-            for message in messages where message.chatId == chatId {
+            for whole in messages where whole.chatId == chatId {
+                let message = try Self.storedForm(of: whole, in: db)
                 try db.execute(
                     sql: """
                         INSERT INTO message (chatId, messageId, seq, at, json) VALUES (?, ?, ?, ?, ?)
@@ -523,6 +526,19 @@ public final class InboxStore: AnswerJournal, Sendable {
             try db.execute(
                 sql: "UPDATE item SET context = NULL, contextFormat = NULL, contextRev = NULL WHERE id = ?", arguments: [kept.id])
         }
+    }
+
+    /// `message` as the store keeps it: withheld, its `text` and `ask` blanked, when the store holds its chat as a Positron
+    /// item, whatever the message says of itself, as `write(_:in:)` keeps a Positron item (C1.6; M31, M44); else as it came.
+    /// The chat is read in the write's own transaction, so a page that brings the chat and its message withholds both.
+    private static func storedForm(of message: ChatMessage, in db: Database) throws -> ChatMessage {
+        let sql = "SELECT positron FROM item WHERE id = ?"
+        guard try Bool.fetchOne(db, sql: sql, arguments: [message.chatId]) == true else { return message }
+        var withheld = message
+        withheld.text = nil
+        withheld.ask = nil
+        withheld.withheld = true
+        return withheld
     }
 
     private static func meta<T: Decodable>(_ key: MetaKey, as type: T.Type, in db: Database) throws -> T? {
