@@ -220,10 +220,21 @@ def answer_in_call(ctx: Context, item: dict) -> bool:
     answer = item["answer"]
     if answer is None or item["state"] != "sending":
         return False
-    row = ctx.db.execute("SELECT payload FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'answer' AND "
-                         "state = 'sending'", (answer["device_id"], answer["answer_id"])).fetchone()
-    send_id = None if row is None else json.loads(row["payload"]).get("send_id")
-    return send_id is not None and in_call(ctx, send_id)
+    linked = _linked_send(ctx, answer)
+    return linked is not None and linked[2]
+
+
+def _linked_send(ctx: Context, answer: dict) -> tuple[sqlite3.Row, str | None, bool] | None:
+    """The one reading of an answer's linked send, which `answer_in_call` and `settle_cut_off` share, so that the two
+    never part on whether an answer is in a call: its row of `answers` while it is `sending`, the id of the send that
+    `_link` kept on it, None before one was kept, and whether agent-deck is called for that send in this process now
+    (`executors.conductor.in_call`). None for an answer whose row is not `sending`, or that the store has no row of."""
+    row = ctx.db.execute("SELECT state, payload, signature FROM answers WHERE device_id = ? AND answer_id = ? AND "
+                         "op = 'answer'", (answer["device_id"], answer["answer_id"])).fetchone()
+    if row is None or row["state"] != "sending":
+        return None
+    send_id = json.loads(row["payload"]).get("send_id")
+    return row, send_id, send_id is not None and in_call(ctx, send_id)
 
 
 def _kept(db: sqlite3.Connection, answer: dict) -> dict | None:
@@ -355,12 +366,11 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
     answer, db = item["answer"], ctx.db
     if answer is None or _at_work(ctx, answer):
         return None
-    row = db.execute("SELECT state, payload, signature FROM answers WHERE device_id = ? AND answer_id = ? AND "
-                     "op = 'answer'", (answer["device_id"], answer["answer_id"])).fetchone()
-    if row is None or row["state"] != "sending":
+    linked = _linked_send(ctx, answer)
+    if linked is None:
         return None
-    send_id = json.loads(row["payload"]).get("send_id")
-    if send_id is not None and in_call(ctx, send_id):  # agent-deck is called for it: what it types is the send's
+    row, send_id, calling = linked
+    if calling:  # agent-deck is called for it: what it types is the send's
         return None
     send_row = None if send_id is None else db.execute(
         "SELECT state, sent_at FROM conductor_sends WHERE send_id = ? AND item_id = ? AND op = 'answer'",
