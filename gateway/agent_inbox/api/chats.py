@@ -69,11 +69,13 @@ from aiohttp import web
 
 from agent_inbox import ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
-# The writes' own helpers, each kept in one copy there: C3.1's `hold_ms` and its 202, the binding tuple's hash, the
-# item a record names, a write that holds an item out of the stream, C3.1's 409 with its winner, a row's JSON, and the
-# steward calls' own: a steward's conductor session and files, and the hold that a steward call places.
-from agent_inbox.api.writes import (_already_answered, _held_by_write, _hold_body, _hold_ms, _json, _named_item,
-                                    _steward_files, binding_sha256, place_typed, steward_route)
+# The writes' own helpers, each kept in one copy there: C3.1's `hold_ms` and its 202, the binding tuple's hash, an id
+# bound in `answers` and its replay, the states in which a write's hold or send is its pending write, the item a
+# record names, a write that holds an item out of the stream, C3.1's 409 with its winner, and the steward calls' own:
+# a steward's conductor session and files, and the hold that a steward call places.
+from agent_inbox.api.writes import (_IN_FLIGHT, _already_answered, _held_by_write, _hold_body, _hold_ms, _named_item,
+                                    _steward_files, bind_write, binding_sha256, place_typed, replay_bound,
+                                    steward_route)
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
@@ -91,7 +93,6 @@ from agent_inbox.sanitize import looks_like_command, outbound, sanitize
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import GatewayError
 
-_IN_FLIGHT = ("held", "sending")  # a chat whose hold is its pending write: no other write takes it
 _COMMAND_TOOLS = ("claude", None)  # composers that take `!` and `/` as commands: Claude's, and an unknown tool's
 # The executor of each route that carries John's text (C1.2's `chat.route`): R2's queue, and agent-deck's send.
 _ROUTES = {"discussion": submit_turn, "conductor": send_message}
@@ -260,17 +261,11 @@ def _check_switches(ctx: Context, chat: dict | None, now: float) -> None:
 
 
 def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str, now: float) -> dict:
-    """The message the device bound already under this id (C3.1, CC-18): with the same chat and text it replays, C3.1's
-    body with `replayed`, recorded as accepted with `replayed`; with another tuple, or an id bound to another op, it is
-    `idempotency_mismatch`."""
-    if bound["op"] != "message" or bound["binding_sha256"] != binding:
-        raise GatewayError("idempotency_mismatch")
-    hold = ctx.db.execute("SELECT due_at FROM holds WHERE hold_id = ?", (bound["hold_id"],)).fetchone()
-    append_audit(ctx.db, audit_body("message", now, request_sig=request_sig(request), device_id=bound["device_id"],
-                                    message_id=bound["answer_id"], target=bound["target"], hold_id=bound["hold_id"],
-                                    verdict="accepted", replayed=True), now)
-    return _accepted(bound["hold_id"], None if hold is None else ts(hold["due_at"]), bound["target"],
-                     bound["answer_id"], replayed=True)
+    """The message the device bound already under this id (C3.1, CC-18), with the same chat and text, replayed as an
+    answer is (`writes.replay_bound`): C3.1's body with `replayed`."""
+    due_at = replay_bound(ctx, request, bound, "message", binding, now, message_id=bound["answer_id"],
+                          hold_id=bound["hold_id"])
+    return _accepted(bound["hold_id"], due_at, bound["target"], bound["answer_id"], replayed=True)
 
 
 def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str:
@@ -313,10 +308,8 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
         put_message(db, message, now, turn_key(app_event(device_id, message_id)), chat["positron"])
         payload = {"route": chat["chat"]["route"], "as_command": given["as_command"], "confirm": given["confirm"],
                    "hold_ms": given["hold_ms"]}
-        db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
-                   "payload, signature, created_at) VALUES (?, ?, 'message', ?, ?, ?, ?, ?, ?, ?, ?)",
-                   (device_id, message_id, chat["id"], binding, hold["hold_id"], held["state"],
-                    _json(new_receipt(held["state"], None, None, now)), _json(payload), _json(sig), now))
+        bind_write(db, device_id, message_id, "message", chat["id"], binding, hold["hold_id"],
+                   new_receipt(held["state"], None, None, now), payload, sig, now)
         append_audit(db, audit_body("message", now, request_sig=sig, device_id=device_id, message_id=message_id,
                                     target=chat["id"], hold_id=hold["hold_id"], verdict="accepted"), now)
     ctx.bus.notify()

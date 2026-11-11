@@ -103,7 +103,7 @@ READ_REASONS = ("read", "noise")  # C3.3: Mark read, and Not a question (§6.10)
 READ_BATCH_MOST = 200  # C3.3: the most notices that one batch marks read
 _ANSWERABLE = ("poll", "yesno")  # C3.3: the kinds that the answer call answers
 _DIGEST = re.compile(r"[0-9a-f]{64}")  # C5.1's display digest
-_IN_FLIGHT = ("held", "sending")  # an item whose hold or send is its pending answer: no other write takes it
+_IN_FLIGHT = ("held", "sending")  # an item, a chat too, whose hold or send is its pending write: no other takes it
 # The writes of John's that are no answer and whose holds hold their items `held` (`Applier.holds_target`): a 409 for
 # an item one of them holds names it as the winner (`_write_holding`).
 _HOLDING_WRITES = ("read", "read-batch", "done")
@@ -333,17 +333,39 @@ def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -
 
 
 def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str, given: dict, now: float) -> dict:
-    """The answer the device bound already under this id (C3.1, CC-18): with the same binding tuple, it replays, C3.1's
-    body with `replayed` and the answer's current receipt, as its row of `answers` holds it, recorded as accepted with
-    `replayed`; with another tuple, or bound to another op, it is `idempotency_mismatch`."""
-    if bound["op"] != "answer" or bound["binding_sha256"] != binding:
+    """The answer the device bound already under this id (C3.1, CC-18), replayed (`replay_bound`): C3.1's body with
+    `replayed` and the answer's current receipt, as its row of `answers` holds it."""
+    due_at = replay_bound(ctx, request, bound, "answer", binding, now, answer_id=bound["answer_id"],
+                          path=given["path"])
+    return _accepted(bound["hold_id"], due_at, bound["target"], bound["answer_id"], json.loads(bound["receipt"]),
+                     replayed=True)
+
+
+def bind_write(db: sqlite3.Connection, device_id: str, write_id: str, op: str, target: str, binding: str,
+               hold_id: str, receipt: dict, payload: dict, sig: dict, now: float) -> None:
+    """In the caller's transaction: the id `write_id` of `device_id`'s write `op` to `target`, an answer's or a
+    message's, bound in `answers` (C3.1, CC-18), the one statement that binds one, for the answer call and the
+    message call alike (M6 of the whole-branch review): its binding tuple's hash, its hold, its state, which is its
+    `receipt`'s, what its applier carries (`payload`) and the request's signature, which a replay finds
+    (`replay_bound`)."""
+    db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
+               "payload, signature, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (device_id, write_id, op, target, binding, hold_id, receipt["state"], _json(receipt), _json(payload),
+                _json(sig), now))
+
+
+def replay_bound(ctx: Context, request: web.Request, bound: sqlite3.Row, op: str, binding: str, now: float,
+                 **recorded: object) -> str | None:
+    """The write that the device bound already under its id (C3.1, CC-18), its row of `answers` `bound`, the one
+    replay of an answer and of a message (M6 of the whole-branch review): with the same binding tuple, bound to the
+    same op, its `op` record, accepted, `replayed` and with `recorded`, and the due time of its hold, None for a hold
+    that is no longer stored; with another tuple, or bound to another op, `idempotency_mismatch`."""
+    if bound["op"] != op or bound["binding_sha256"] != binding:
         raise GatewayError("idempotency_mismatch")
     hold = ctx.db.execute("SELECT due_at FROM holds WHERE hold_id = ?", (bound["hold_id"],)).fetchone()
-    append_audit(ctx.db, audit_body("answer", now, request_sig=request_sig(request), device_id=bound["device_id"],
-                                    answer_id=bound["answer_id"], target=bound["target"], path=given["path"],
-                                    verdict="accepted", replayed=True), now)
-    return _accepted(bound["hold_id"], None if hold is None else ts(hold["due_at"]), bound["target"],
-                     bound["answer_id"], json.loads(bound["receipt"]), replayed=True)
+    append_audit(ctx.db, audit_body(op, now, request_sig=request_sig(request), device_id=bound["device_id"],
+                                    target=bound["target"], verdict="accepted", replayed=True, **recorded), now)
+    return None if hold is None else ts(hold["due_at"])
 
 
 def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | None, files: StewardFiles | None,
@@ -494,10 +516,8 @@ def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, give
         put_item(db, _held(item, device_id, given, hold, receipt), now, ctx.tag_key)
         payload = {name: given[name] for name in ("choice", "condition", "display_digest", "given_at", "hold_ms",
                                                   "outbox", "path")}
-        db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
-                   "payload, signature, created_at) VALUES (?, ?, 'answer', ?, ?, ?, ?, ?, ?, ?, ?)",
-                   (device_id, given["answer_id"], item["id"], binding, hold["hold_id"], receipt["state"],
-                    _json(receipt), _json(payload), _json(sig), now))
+        bind_write(db, device_id, given["answer_id"], "answer", item["id"], binding, hold["hold_id"], receipt, payload,
+                   sig, now)
         append_audit(db, audit_body("answer", now, request_sig=sig, device_id=device_id, answer_id=given["answer_id"],
                                     target=item["id"], path=given["path"], verdict="accepted", replayed=False), now)
     ctx.bus.notify()
