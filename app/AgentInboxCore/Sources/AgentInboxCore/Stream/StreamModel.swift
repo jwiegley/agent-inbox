@@ -113,7 +113,9 @@ public final class StreamModel {
     /// among `seen` while holding: hera takes an item a write holds out of the stream, a Mark read's and a Done's as an
     /// answer's (C1.4), and an Undo gives it back, which is no arrival but the device's own mark lifted (F26). One is kept
     /// until it comes back into the stream; while the list does not hold, only while the mark is on, since every row shows
-    /// then. The mark can lift a moment before the item comes back, as the Undo's reply and the item's event race.
+    /// then. The mark can lift a moment before the item comes back, as the Undo's reply and the item's event race; but once
+    /// the mark has lifted and an update shows the item settled out of the stream, neither `held` nor `sending`, the write
+    /// applied, and a later return of the item is an arrival like any other (the re-review of slice D).
     private var takenByOwnWrite: Set<String> = []
     private var holding = false
     private var lastTouch: Date?
@@ -129,8 +131,16 @@ public final class StreamModel {
         self.now = now
     }
 
+    /// The ids of the items that left the stream under a write of this device's and that the stream waits to see come back
+    /// as no arrival (`takenByOwnWrite`): `update` is to be given their snapshots too, in the stream or out of it, so that one
+    /// settled out of the stream is let go.
+    public var awaitingReturn: Set<String> {
+        takenByOwnWrite
+    }
+
     /// Takes the stream as the gateway and the device's marks now give it. While holding, its arrivals wait behind the pill
-    /// and the rest of it shows at once.
+    /// and the rest of it shows at once. `items` are the items in the stream, and may carry others out of it, which are not
+    /// drawn: those of `awaitingReturn`, whose state says whether the write that took them has settled.
     public func update(items: [Item], counts: Counts?, health: Health?, local: LocalState) {
         let wasShown = Set(displayedIDs)
         latest = Arranged(items: items, counts: counts, health: health, local: local)
@@ -143,6 +153,8 @@ public final class StreamModel {
         }
         takenByOwnWrite.formUnion(seen.intersection(local.sending))
         if !holding { takenByOwnWrite.formIntersection(local.sending) }
+        let settled = items.filter { $0.stream == nil && $0.state != .held && $0.state != .sending }.map(\.id)
+        takenByOwnWrite.subtract(Set(settled).subtracting(local.sending))
         seen = holding ? seen.intersection(latest.members).union(takenByOwnWrite) : latest.members
         takenByOwnWrite.subtract(latest.members)
         arrange()

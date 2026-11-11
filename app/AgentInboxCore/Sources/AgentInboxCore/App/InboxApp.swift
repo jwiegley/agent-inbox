@@ -980,7 +980,10 @@ public final class InboxApp {
     private func updateStream() {
         judgeFullSwipe()
         do {
-            let items = try store.unreadItems()
+            // The items the stream waits to see come back are read too, so that it lets go of one settled out of the stream
+            // (`StreamModel.awaitingReturn`; the re-review of slice D).
+            let unread = try store.unreadItems(), inStream = Set(unread.map(\.id))
+            let items = unread + stream.awaitingReturn.subtracting(inStream).sorted().compactMap { try? store.item(id: $0) }
             let opened = try store.openedIds()
             let at = WireTime(date: now())
             notSent = try outbox.notSentCounts(now: at)

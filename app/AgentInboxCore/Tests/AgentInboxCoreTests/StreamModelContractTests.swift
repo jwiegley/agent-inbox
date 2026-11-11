@@ -307,7 +307,11 @@ import AgentInboxFixtures
     @Test func whileHoldingARowHeraHeldForTheDevicesOwnWriteComesBackAtOnce() throws {
         let notice = "page:0123456789abcdef0123456789abcdef", poll = "qna:2b3b5c56de32"
         let marked = LocalState(sending: [notice], queued: [], notSent: [:], opened: [])
-        let held = fixture(changing: notice) { $0.stream = nil }
+        // Held, as hera gives it while the hold lasts (the re-review of slice D: an item settled out of the stream is let go).
+        let held = fixture(changing: notice) {
+            $0.stream = nil
+            $0.state = .held
+        }
         for holdingWhenItLeft in [false, true] {
             let m = model()
             m.setHolding(holdingWhenItLeft)
@@ -320,6 +324,26 @@ import AgentInboxFixtures
             #expect(m.displayedIDs == model().orderedIDs.filter { $0 != poll } && m.pill == "1 new blocking ↑",
                     "holding when it left: \(holdingWhenItLeft)")
         }
+    }
+
+    /// The re-review of slice D: once a write of this device's has applied, its mark lifted and its item settled out of the
+    /// stream, a later return of the item, as a Mark read's after its hours, is an arrival while the list holds, not the
+    /// device's own mark lifted. While its item is still `held` or `sending`, it is kept, as for an Undo.
+    @Test func whileHoldingAnItemWhoseWriteAppliedComesBackAsAnArrival() throws {
+        let notice = "page:0123456789abcdef0123456789abcdef"
+        let marked = LocalState(sending: [notice], queued: [], notSent: [:], opened: [])
+        let m = model()
+        update(m, Fixtures.streamBasicItems())
+        m.setHolding(true)
+        update(m, fixture(changing: notice) { $0.stream = nil; $0.state = .held }, local: marked)
+        update(m, fixture(changing: notice) { $0.stream = nil; $0.state = .held })
+        #expect(m.awaitingReturn == [notice], "held: kept, its Undo may give it back")
+        update(m, fixture(changing: notice) { $0.stream = nil; $0.state = .markedRead })
+        #expect(m.awaitingReturn.isEmpty)
+        update(m, Fixtures.streamBasicItems())
+        #expect(m.displayedIDs == model().orderedIDs.filter { $0 != notice } && m.pill != nil)
+        m.setHolding(false)
+        #expect(m.displayedIDs == model().orderedIDs && m.pill == nil)
     }
 
     /// A row the `sending` mark took away comes back in place at once when the mark is lifted (Undo, or a refusal): it never
