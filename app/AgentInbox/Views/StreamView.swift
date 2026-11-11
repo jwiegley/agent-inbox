@@ -62,6 +62,8 @@ struct StreamView: View {
     @State private var notice = TransientLine()
     /// The stream's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
+    /// The row the stream last opened, and when, by the device's own clock, which a double tap's second open is told by.
+    @State private var lastOpened: OpenedRow?
     #if DEBUG
     /// Whether the pick a Debug build was launched with has been made (`seedPick`).
     @State private var seeded = false
@@ -290,11 +292,19 @@ struct StreamView: View {
     }
 
     /// Opens `item` over the stream. Only the stream shown opens one, so that a second tap, made while the push of the first
-    /// is still moving in, opens nothing more.
+    /// is still moving in, opens nothing more. On the iPad, whose stream stays shown beside what it opens, a second open of
+    /// the same row within half a second, a double tap's, opens nothing more either, so that two quick taps open one pass
+    /// (ruling on Task 38's double tap); a row opened again later begins a new pass.
     private func open(_ item: Item) {
         guard path.isEmpty else { return }
+        let now = ContinuousClock.now
+        if let last = lastOpened, last.id == item.id, now - last.at < Self.doubleTap { return }
+        lastOpened = OpenedRow(id: item.id, at: now)
         path.append(.of(item))
     }
+
+    /// The span within which a second open of the same row is a double tap's.
+    private static let doubleTap: Duration = .milliseconds(500)
 
     /// Opens the pane of the session that asks `item` over the stream, as `open(_:)` opens the item; an item no session asks
     /// has no pane, and its row offers none (`RowActions`).
@@ -581,6 +591,12 @@ struct StreamView: View {
         copies = [:]
         fetching.rows.forget()
     }
+}
+
+/// A row the stream opened, and when.
+private struct OpenedRow {
+    let id: String
+    let at: ContinuousClock.Instant
 }
 
 /// What the stream screen presents over itself.
