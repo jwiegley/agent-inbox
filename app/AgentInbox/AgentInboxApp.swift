@@ -134,7 +134,8 @@ private final class Running {
 
 /// What reaches `InboxApp` from outside the window: `launched()` first, then each move to and from the front, each link, each
 /// change of network path, each shake (Undo, §6.6) that no item screen in front of the shaken window takes (`ShakeTakers`),
-/// and VoiceOver turning on or off, which doubles a write's hold (§6.6).
+/// and VoiceOver turning on or off, which doubles a write's hold (§6.6). It also announces each new line of the strip to
+/// VoiceOver, once for the app, however many strips its windows and screens draw (`announceStrip()`).
 @MainActor
 private final class Lifecycle {
     private let app: InboxApp
@@ -149,6 +150,8 @@ private final class Lifecycle {
     private var lastPath: NWPath?
     private var shakes: ShakeDetector?
     private var voiceOver: (any NSObjectProtocol)?
+    /// The strip's line last announced, so that only a new one is.
+    private var stripAnnounced: String?
 
     init(app: InboxApp) {
         self.app = app
@@ -175,6 +178,24 @@ private final class Lifecycle {
             Task { @MainActor in self?.pathChanged(to: path) }
         }
         paths.start(queue: DispatchQueue(label: "com.newartisans.agentinbox.paths"))
+        announceStrip()
+    }
+
+    /// Announces each new line of the strip to VoiceOver, politely, after what it is saying: the advance moves VoiceOver's
+    /// context to the next item, and the strip's line, its Undo and its outcome would go unheard (M54). The announcement is
+    /// made here, once for the app, rather than by each strip drawn, since a strip stays alive under a pushed screen and an
+    /// iPad's chat window draws its own (the re-review of slice E).
+    private func announceStrip() {
+        let text = withObservationTracking {
+            app.flow?.strip?.text
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.announceStrip() }
+        }
+        defer { stripAnnounced = text }
+        guard let text, text != stripAnnounced else { return }
+        var announcement = AttributedString(text)
+        announcement.accessibilitySpeechAnnouncementPriority = .low
+        AccessibilityNotification.Announcement(announcement).post()
     }
 
     isolated deinit {
