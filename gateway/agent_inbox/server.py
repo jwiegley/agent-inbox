@@ -109,7 +109,7 @@ class AlreadyServing(RuntimeError):
 
 
 @contextlib.contextmanager
-def serve_lock(cfg: Config) -> Iterator[None]:
+def serve_lock(cfg: StatePaths) -> Iterator[None]:
     """Hold an exclusive lock on the state directory's `serve.lock` (`fcntl.flock`), made mode 0600 when it is
     missing, for as long as the block runs, so that one `serve` alone recovers a stop and serves from one state
     directory (the coordinator's ruling on Task 38, in 40c); the development gateway, whose state directory is its own,

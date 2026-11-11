@@ -12,7 +12,8 @@ import stat
 from contextlib import closing
 from agent_inbox import cli
 from agent_inbox.cli import main
-from agent_inbox.config import replace_file
+from agent_inbox.config import StatePaths, replace_file
+from agent_inbox.server import serve_lock
 from agent_inbox.store import open_store
 
 def test_localauth_runs_the_helper_with_the_reason(tmp_path):
@@ -237,6 +238,13 @@ def newest_record(tmp_path):
     return None if row is None else json.loads(row["body"])
 
 
+def paired_at_hera(tmp_path):
+    """`agent-inbox pair --name iPhone` on the state in `tmp_path` while a gateway serves it, as `pair` requires
+    (amended for F17 of the whole-branch review): its exit status."""
+    with serve_lock(StatePaths.of(state_dir=tmp_path)):
+        return main(["--state-dir", str(tmp_path), "pair", "--name", "iPhone"])
+
+
 @pytest.mark.parametrize("case", ["another helper", "nothing recorded", "no helper", "neither"])
 def test_pair_records_a_helper_it_refused_in_the_audit(tmp_path, monkeypatch, capsys, case):
     (tmp_path / "bin").mkdir()
@@ -247,7 +255,7 @@ def test_pair_records_a_helper_it_refused_in_the_audit(tmp_path, monkeypatch, ca
         found = None
     config(tmp_path, helper_sha256=helper_sha256)
     monkeypatch.setattr(cli, "time", SimpleNamespace(time=lambda: T0))
-    assert main(["--state-dir", str(tmp_path), "pair", "--name", "iPhone"]) == 1
+    assert paired_at_hera(tmp_path) == 1
     assert capsys.readouterr() == ("", f"{helper} does not match factor_helper_sha256 in gateway.toml: install it "
                                        "with agent-inbox factor install\nhera's factor was not given: nothing paired\n")
     assert newest_record(tmp_path) == {"op": "factor-mismatch", "at": "2026-11-07T22:20:00.000Z", "seq": 1,
@@ -258,7 +266,7 @@ def test_pair_records_no_mismatch_when_the_helper_matches_and_john_refuses(tmp_p
     (tmp_path / "bin").mkdir()
     helper = script(tmp_path / "bin" / "hera-factor", "exit 1\n")  # the helper as installed, and John's Cancel
     config(tmp_path, helper_sha256=recorded(helper))
-    assert main(["--state-dir", str(tmp_path), "pair", "--name", "iPhone"]) == 1
+    assert paired_at_hera(tmp_path) == 1
     assert capsys.readouterr() == ("", "hera's factor was not given: nothing paired\n")
     assert newest_record(tmp_path) is None
 
@@ -272,7 +280,7 @@ def test_pair_still_refuses_a_helper_whose_refusal_cannot_be_recorded_and_says_s
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(cli, "append_audit", locked)
-    assert main(["--state-dir", str(tmp_path), "pair", "--name", "iPhone"]) == 1
+    assert paired_at_hera(tmp_path) == 1
     assert capsys.readouterr().err == (
         f"{helper} does not match factor_helper_sha256 in gateway.toml: install it with agent-inbox factor install\n"
         f"the refusal could not be recorded in {tmp_path / 'inbox.sqlite3'}: database is locked\n"

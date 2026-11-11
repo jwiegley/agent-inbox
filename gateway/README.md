@@ -12,7 +12,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 ```
 
-Nothing else is installed, and the package is not installed either: pytest's `pythonpath = ["."]` finds `agent_inbox`. Tests marked `hera` need tmux and the conductor venv on hera; those marked `needs_r1r2` need R1 and R2 in the approved router copy.
+Nothing else is installed, and the package is not installed either: pytest's `pythonpath = ["."]` finds `agent_inbox`. Tests marked `hera` need tmux and the conductor venv on hera; those marked `needs_r1r2` need R1 and R2 in the approved router copy. `-m "not hera"` leaves the hera tests out; run them with `env -u TMUX`, so that the fixture fleet's tmux is its own. Two of them, in `tests/test_e2e.py`, run the agent-deck that hera has installed: one in a profile of the test's own, with no session in it, and one that reads hera's own listing and the stewards' `meta.json`, writing nothing.
 
 ## The command-line tool
 
@@ -39,7 +39,7 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | `factor_helper_sha256` | none | the SHA-256 of `bin/hera-factor`, in lowercase hex, which `agent-inbox factor install` writes. `localauth` runs the helper only while it matches |
 | `conductor_dir` | `"~/.local/share/agent-deck/conductor"` | John's conductor repository |
 | `app_repo` | `"/Users/johnw/src/sys/agent-inbox"` | the repository the app is built from |
-| `agent_deck` | `"agent-deck"` | the agent-deck command |
+| `agent_deck` | `"agent-deck"` | the agent-deck command, in production. Development always runs `gateway/devbin/agent-deck`, the fixture fleet's stand-in, whatever the file says |
 | `remote_delivery_proven` | `false` | stays false until the supervised deliveries to andoria-08 of the design's §7.4 step 7 pass |
 
 The smallest file:
@@ -131,6 +131,28 @@ What John does once, at hera itself, in this order (the design's §16.0 and §18
 
    The agent starts at once, and at every login after (`RunAtLoad`), and again whenever it stops (`KeepAlive`, at most every 10 s). At its first start, check that nothing asks anything on hera's screen: not the keychain for the tag key, not the firewall for the listeners, and not Local Network for the subprocesses' ssh to the hosts on the LAN (§18). One that asks is answered there, the keychain's with Always Allow (§16.0), and the agent started again with `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`, until a start asks nothing. `~/.local/share/agent-inbox/gateway.log` then shows `server.started`. `launchd.log` beside it, the agent's stdout and stderr, stays empty while the gateway serves: every logger's warnings, aiohttp's and asyncio's among them, and Python's own warnings, by the `py.warnings` logger, go to `gateway.log` as `log.warning` or `log.error` lines that name the logger and give its message by its length and SHA-256. A line there is a start that failed or a stop on a fault (below), or a traceback that no logger took.
 
+## Pairing a device
+
+Each device is paired at hera's screen, once the agent serves (`server.started` in `gateway.log`), and once the device has had its first install from Xcode, with the developer trusted on it (the design's §14.3, steps 3 and 4). The iPhone comes first; the iPad is paired the same way, then approved on the iPhone. What the device shows and asks, the Local Network prompt and the check that both paths reach hera, the home Wi-Fi and the tunnel with Wi-Fi off, is the app's runbook's, after the design's §14.3 step 4 and §16.0.
+
+1. At hera's screen, with the Watch on and near (or the YubiKey at hand), from the repository's root:
+
+   ```sh
+   gateway/bin/agent-inbox pair --name iPhone
+   ```
+
+   While no gateway serves the state directory, `pair` asks nothing and says so in one line, `no gateway serves <state dir>: start it first, with its LaunchAgent or agent-inbox serve`, since the device's request reaches the store only through the gateway. Otherwise it asks for hera's factor, then shows a QR code and, on its own line, the link it holds. The code is good once, for 5 minutes.
+
+2. On the device, on the home Wi-Fi with the tunnel down, the app scans the code and asks for the Local Network permission, which is allowed.
+
+3. The terminal shows `Confirm on the phone: NNN NNN matches? [y/N]`. When the six digits match the device's, `y`, then hera's factor again. `paired <device id>` ends it.
+
+4. The iPad: `gateway/bin/agent-inbox pair --name iPad`, the same steps, ending with `confirmed <device id>: approve it from an enrolled device within 10 minutes of its request`. It is approved on the iPhone, with Face ID, within those 10 minutes; one not approved then is dropped, and paired again.
+
+5. After a face is added to Face ID on a device, or Face ID is reset, the app says "Face ID changed: re-pair to approve or revoke devices", and `gateway/bin/agent-inbox pair --name iPhone --rekey <device id>`, with hera's factor, registers its new roster key (§13.3).
+
+A device's id is twelve lowercase hexadecimal digits: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select device_id, name, state from devices'` lists them.
+
 **Rolling back** is stopping the gateway (§12.11):
 
 ```sh
@@ -141,7 +163,7 @@ Discord goes on as before. R1 and R2 change Discord's own paths too, so they rol
 
 ## Serving
 
-`agent-inbox serve` runs the gateway, which is what the LaunchAgent runs. `bin/agent-inbox --env dev serve` runs the development gateway instead, from its own state directory, on port 7444.
+`agent-inbox serve` runs the gateway, which is what the LaunchAgent runs. `bin/agent-inbox --env dev serve` runs the development gateway instead, from its own state directory, on port 7444 (below, "The development gateway").
 
 At each start, before any hold is applied and before anything is served, it settles what the last stop left in flight, each thing from its owner's record and never by a new call (the design's §4.7, UX-16):
 
@@ -157,3 +179,26 @@ It then drops the devices and rekeys still pending 10 minutes after their reques
 Each of the two listeners is bound on its own. One whose address hera does not hold at the start, WireGuard's while its tunnel is down at login, is logged as `server.listener_failed`, with the listener's name, `wg`, and the error, and tried again every 30 s, each try logged, until it binds and logs `server.listening`; the other serves meanwhile, so that the phone still reaches hera at home. A start at which neither address can be bound fails at once, before it settles anything, with `server.failed`, and launchd starts it again 10 s later. Once both are up, `gateway.log` shows `server.listening` for `lan` and for `wg`, and `lsof -nP -iTCP:7443 -sTCP:LISTEN` lists the two addresses.
 
 While it serves, the engine ticks every 5 s; agent-deck is read every 10 s for hera's sessions, every 60 s for each remote's and every 30 s for the conductors; each hold is applied at its due time; the refresh results are read, and the pending devices dropped, every minute; and the log is compacted and the store pruned every hour. SIGTERM, which `launchctl bootout` sends, stops it, and so does Ctrl-C at a terminal: it stops listening first and ends the open event streams, within 2 s; gives a request still at work 5 s, then cancels it and gives it 5 s more to end; then gives its loops 35 s, so that a call to R1, R2 or agent-deck already at work ends rather than being killed mid-type, and what is still at work then is cut off, to be settled at the next start. From the stop on, no hold is begun: one that falls due, a hold of 0 among them, stays held, and the next start drops it, `Not sent: gateway restarted`. These bounds come to 47 s, within the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the gateway. A gateway that cannot start, or stops on a fault, writes `server.failed` to `gateway.log`, by the fault's class alone, and then one line to stderr, which under launchd is `launchd.log`, saying what the fault was; and launchd starts it again. A fault that leaves no log to write, as a state directory that cannot be made, is that line alone, and so is a second `serve`'s refusal (above).
+
+## The development gateway
+
+The Simulator pairs only with the development gateway (the design's §13.3 and §18). It keeps its state in `~/.local/share/agent-inbox-dev`, listens on `127.0.0.1:7444`, takes no factor, and answers through a fixture fleet of its own: tmux sessions on a tmux server under its state directory's `tmux/`, and director stores under its `fleet/`, which the approved router copy makes and reads. It never touches the live tmux server, the live director's data, or Discord: in development, `agent_deck` is always `gateway/devbin/agent-deck`, the fixture fleet's stand-in, and `factor` always `none`, whatever `gateway.toml` says. Each `--env dev` command reads that `gateway.toml` first, so step 1 comes before them all. From the repository's root:
+
+1. The state directory and its `gateway.toml`, which names hera's loopback address for both listeners:
+
+   ```sh
+   mkdir -p -m 700 ~/.local/share/agent-inbox-dev
+   printf 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n' > ~/.local/share/agent-inbox-dev/gateway.toml
+   ```
+
+2. A router copy, approved at the terminal: `gateway/bin/agent-inbox --env dev approve-router`. Until one is, `dev-fleet up` refuses.
+
+3. The fixture fleet: `gateway/bin/agent-inbox --env dev dev-fleet up`; then `dev-fleet status`, which says which of its sessions run; and `dev-fleet register`, which registers the fixture menu through the approved copy's own `discord_qna.register`, as the scanner would, and pages it.
+
+4. The gateway, in a terminal of its own: `gateway/bin/agent-inbox --env dev serve`, until Ctrl-C.
+
+5. The Simulator, paired while the gateway serves: `gateway/bin/agent-inbox --env dev pair --name Simulator`. It asks for no factor and prints the link on its own line, which `xcrun simctl openurl booted '<link>'` opens in the booted Simulator; then `y` at the comparison code.
+
+6. When done: `gateway/bin/agent-inbox --env dev dev-fleet down`, which kills the fleet's tmux server and nothing else, keeping its files and stores for the next `up`.
+
+`approve-router` approves the conductor's HEAD unless it is given a commit. A copy without R1 and R2 serves the fixture menu's card, but an answer to it cannot be recorded, nor a chat message saved, until a commit that carries them is approved; the steward's question is answered through the stand-in by the conductor route, and needs only an approved copy.

@@ -179,8 +179,10 @@ def pair(args: argparse.Namespace, cfg: Config) -> int:
     """Pair a device, or rekey one (C6): hera's factor, a one-time code shown as a QR code and as its link, a wait for
     the device's request until the code expires, then the comparison code, which John confirms at the terminal and
     with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
-    factor is asked for when its device is not active. A factor helper refused for its SHA-256 is recorded in the
-    audit as `factor-mismatch`."""
+    factor is asked for when its device is not active, and so is any pairing while no gateway serves the state
+    directory (`server.serving`), since the device's request reaches the store only through one. A factor helper
+    refused for its SHA-256 is recorded in the audit as `factor-mismatch`. A second device is confirmed here and
+    approved on an enrolled one within 10 minutes of its request (C6.4)."""
     db = open_store(cfg.store_path, cfg.env)
     try:
         return _pair(db, cfg, args.name, args.rekey)
@@ -191,6 +193,17 @@ def pair(args: argparse.Namespace, cfg: Config) -> int:
 def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> int:
     if rekey is not None and not any(d["device_id"] == rekey and d["state"] == "active" for d in roster(db)):
         print(f"no active device {rekey} to rekey", file=sys.stderr)
+        return 1
+    # The device's request reaches the store only through a gateway that serves it: none asks nothing and issues no
+    # code, rather than waiting the code out (F17 of the whole-branch review, ruled by the coordinator).
+    try:
+        served = serving(cfg)
+    except OSError as err:
+        print(f"cannot tell whether a gateway serves {cfg.state_dir}: {_why(err)}", file=sys.stderr)
+        return 1
+    if not served:
+        how = "agent-inbox --env dev serve" if cfg.env == "dev" else "its LaunchAgent or agent-inbox serve"
+        print(f"no gateway serves {cfg.state_dir}: start it first, with {how}", file=sys.stderr)
         return 1
     factor = factor_for(cfg, on_mismatch=partial(_record_factor_mismatch, db, cfg))
     reason = f"Pair {name} with the agent inbox"
@@ -227,7 +240,7 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
     if device["state"] == "active":
         print(f"paired {device_id}")
     else:
-        print(f"confirmed {device_id}: approve it from an enrolled device")
+        print(f"confirmed {device_id}: approve it from an enrolled device within 10 minutes of its request")
     return 0
 
 

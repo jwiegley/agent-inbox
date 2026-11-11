@@ -11,6 +11,8 @@ from pathlib import Path
 from agent_inbox import cli
 from agent_inbox.audit import verify_chain
 from agent_inbox.cli import main
+from agent_inbox.config import StatePaths
+from agent_inbox.server import serve_lock
 from agent_inbox.clock import FakeClock
 from agent_inbox.pairing import (PAIR_CODE_TTL_S, PENDING_TTL_S, KeyRef, build_report, code_used_by, device_json,
                                  rekey_pending, roster)
@@ -679,7 +681,8 @@ def at_hera(tmp_path, monkeypatch, capsys, argv, factor, typed="", device=None, 
     monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: factor)
     monkeypatch.setattr(cli, "time", types.SimpleNamespace(time=clock.now, sleep=sleep))
     monkeypatch.setattr(sys, "stdin", io.StringIO(typed) if isinstance(typed, str) else typed)
-    status = main(["--state-dir", str(tmp_path), *argv])
+    with serve_lock(StatePaths.of(state_dir=tmp_path)):  # a gateway serves the state (amended for F17 of the review)
+        status = main(["--state-dir", str(tmp_path), *argv])
     printed = [*seen, capsys.readouterr()]
     return status, "".join(part.out for part in printed), "".join(part.err for part in printed)
 
@@ -721,6 +724,23 @@ def test_pair_draws_the_qr_code_with_qrencode(tmp_path, monkeypatch, capsys):
     lines = out.splitlines()
     link = next(i for i, line in enumerate(lines) if line.startswith("agentinbox://"))
     assert (status, err) == (0, "") and link > 10 and all(line.startswith("\x1b[") for line in lines[:link])
+
+
+# F17 of the whole-branch review (the coordinator's ruling): `pair` asks for nothing, and issues no code, while no
+# gateway serves its state directory, whose request from the device reaches the store only through the gateway's
+# listeners: it says so in one line, after the rekey's check and before the factor, rather than waiting out the code.
+@pytest.mark.parametrize("env,how", [("prod", "its LaunchAgent or agent-inbox serve"),
+                                     ("dev", "agent-inbox --env dev serve")])
+@pytest.mark.parametrize("left", [False, True], ids=["no lock file", "a stopped gateway's lock file"])
+def test_pair_refuses_before_the_factor_while_no_gateway_serves_its_state(tmp_path, monkeypatch, capsys, env, how,
+                                                                         left):
+    db, cfg = setup(tmp_path, env)
+    if left:
+        (tmp_path / "serve.lock").touch(mode=0o600)
+    monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: pytest.fail("the factor was asked for"))
+    assert main(["--env", env, "--state-dir", str(tmp_path), "pair", "--name", "iPhone"]) == 1
+    assert capsys.readouterr() == ("", f"no gateway serves {tmp_path}: start it first, with {how}\n")
+    assert db.execute("SELECT COUNT(*) FROM pair_codes").fetchone()[0] == 0
 
 
 def test_pair_issues_and_shows_no_code_without_heras_factor(tmp_path, monkeypatch, capsys):
@@ -847,7 +867,9 @@ def test_pair_leaves_a_second_device_to_an_enrolled_devices_approval(tmp_path, m
     status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "iPad"], FakeFactor(True, True),
                                "y\n", device)
     second = device.accepted["device_id"]
-    assert (status, err) == (0, "") and out.endswith(f"[y/N] confirmed {second}: approve it from an enrolled device\n")
+    # amended for F17 of the whole-branch review: the line gives the approval's window, C6.4's 10 minutes
+    assert (status, err) == (0, "") and out.endswith(f"[y/N] confirmed {second}: approve it from an enrolled device "
+                                                     "within 10 minutes of its request\n")
     assert lookup_key(db, second + ".sig").awaiting == ["device"]
 
 
@@ -897,8 +919,9 @@ def test_pair_end_to_end_through_a_pipe_with_the_device_in_another_process(tmp_p
     wrapper = Path(__file__).resolve().parents[1] / "bin" / "agent-inbox"
     argv = [str(wrapper), "--env", "dev", "--state-dir", str(tmp_path), "pair", "--name", "Simulator"]
     env = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
-    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                          env=env) as process:
+    serving = serve_lock(StatePaths.of("dev", tmp_path))  # a gateway serves the state (amended for F17 of the review)
+    with serving, subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, env=env) as process:
         watchdog = threading.Timer(20, process.kill)  # a link that never shows ends the run, not the suite
         watchdog.start()
         try:
