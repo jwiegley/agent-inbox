@@ -51,7 +51,7 @@ def test_plist():
 # The row of 000000000002 above carries the choice that R1 keyed when it recorded the answer (`submissions`, C8.2), the
 # one change to the brief's test: its item holds no answer, so without it C1.5's `Answered {key} · {secs} s` has no key.
 
-import asyncio, dataclasses, logging, os, signal, sqlite3, ssl, sys, time
+import asyncio, dataclasses, logging, os, signal, socket, sqlite3, ssl, sys, time
 import aiohttp
 import pytest
 from aiohttp import web
@@ -709,6 +709,13 @@ def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_pat
     conductor = tmp_path / "conductor"
     (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.1"\nconductor_dir = "{conductor}"\n')
     cfg = load_config("dev", state_dir=tmp_path)
+    # the R2 round's ruling on the re-review of slice R: no bind of this test's is to a fixed port, the start's
+    # precheck's included, so that nothing holding 127.0.0.1:7444 can fail it
+    bound, bind = [], socket.socket.bind
+    def tracing(sock, address):
+        bound.append(address)
+        return bind(sock, address)
+    monkeypatch.setattr(socket.socket, "bind", tracing)
     runners = []
     listen = server.start_listeners
     async def listening(app, cfg, ssl_ctx):
@@ -728,7 +735,8 @@ def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_pat
                 os.kill(os.getpid(), signal.SIGTERM)
     async def main():
         probing = asyncio.create_task(probe())
-        await server.serve(cfg)  # the main task, as under the command: what it leaves at work it cancels
+        # the main task, as under the command: what it leaves at work it cancels; on a free port, its precheck too
+        await server.serve(dataclasses.replace(cfg, port=0))
         probing.result()
     run(main())
     # amended for M25 and M69 of the whole-branch review: the one listener says that it is bound
@@ -738,6 +746,7 @@ def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_pat
     assert sorted(path.name for path in tmp_path.iterdir() if path.name in ("tls", "tag.key", "inbox.sqlite3")) == [
         "inbox.sqlite3", "tag.key", "tls"]
     assert not conductor.exists()  # nothing of the gateway's own reached a conductor directory
+    assert bound and all(address[1] == 0 for address in bound), bound
 
 def test_a_loop_that_fails_ends_the_serving_so_that_launchd_starts_it_again(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
