@@ -21,7 +21,7 @@ public enum MetaKey: String, Sendable {
     case settings
     /// A `[String]`: the ids of the devices this device does not alarm on (§13.3). `SyncEngine` seeds it with the whole
     /// roster at its first successful sync and raises `unseen` for any other active device afterwards; a device this device
-    /// approves belongs in it too.
+    /// approves goes in it before the approval is sent (`InboxStore.recordKnownDevice(_:)`, F13).
     case knownDevices
     case faceIDState, lastRefreshRequestAt
     /// An `Int`, 0 when none is kept: how many Face ID enrolments saved at pairing had their `faceid` alarm raised before a
@@ -347,6 +347,30 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// Keeps `value` under `key`, or removes the key for `nil`.
     public func setMeta<T: Codable>(_ key: MetaKey, _ value: T?) throws {
         try writer.write { db in try Self.setMeta(key, value, in: db) }
+    }
+
+    // MARK: The known devices (§13.3; F13)
+
+    /// Records `deviceId` among the known devices (`MetaKey.knownDevices`), kept sorted as the seeds keep them, before this
+    /// device approves it, and says whether it added the id: not when the set holds it already, nor when no set is kept, as
+    /// before the first sync after a pairing seeds it with hera's whole roster, which then covers the device; an absent set
+    /// stays absent.
+    public func recordKnownDevice(_ deviceId: String) throws -> Bool {
+        try writer.write { db in
+            guard var known = try Self.meta(.knownDevices, as: [String].self, in: db), !known.contains(deviceId) else { return false }
+            known.append(deviceId)
+            try Self.setMeta(.knownDevices, known.sorted(), in: db)
+            return true
+        }
+    }
+
+    /// Takes `deviceId` out of the known devices, when they hold it: an approval `recordKnownDevice(_:)` recorded that
+    /// definitely never went, refused by hera or never signed.
+    public func forgetKnownDevice(_ deviceId: String) throws {
+        try writer.write { db in
+            guard let known = try Self.meta(.knownDevices, as: [String].self, in: db), known.contains(deviceId) else { return }
+            try Self.setMeta(.knownDevices, known.filter { $0 != deviceId }, in: db)
+        }
     }
 
     // MARK: The device's own marks

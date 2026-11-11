@@ -267,7 +267,9 @@ public final class InboxApp {
         refresh()
     }
 
-    /// The app came to the front: the time log runs again and the app ticks; it prunes the store, forgets which listener
+    /// The app came to the front: Face ID's enrolment is compared with the one saved at pairing, as at a launch, since the app
+    /// may have stayed suspended across a change of it (§13.3; F24); the time log runs again and the app ticks; it prunes the
+    /// store, forgets which listener
     /// answered last, so that a read relearns the order and `isHome` can turn true (§13.1, §14.3), and syncs. The sync's first
     /// read is that read, and a write made meanwhile waits for it (`GatewayClient.call`). Then the app follows hera live,
     /// sends the outbox's due entries once hera has answered, moves expired chat messages back to their chats, and asks for a
@@ -277,6 +279,7 @@ public final class InboxApp {
         visits += 1
         let visit = visits
         inFront = true
+        noteFaceIDChange()
         try? timing.resumed()
         startTicking()
         discardKeysLeftOver()
@@ -568,6 +571,16 @@ public final class InboxApp {
     public func acknowledge(_ alarm: DeviceAlarm) {
         guard (try? store.acknowledge(alarmId: alarm.id, at: WireTime(date: now()))) != nil else { return }
         alarms.removeAll { $0.id == alarm.id }
+    }
+
+    /// The roster's acts for the pairing in force (C3.6), `nil` without one: signed through its client as this device, an
+    /// approval recorded first in the store's known devices (F13), and a `roster` key that could not sign read against Face
+    /// ID's enrolment, whose change raises the `faceid` alarm (F24).
+    public func rosterModel() -> RosterModel? {
+        guard let client, let pairing else { return nil }
+        return RosterModel(
+            client: client, ownDeviceId: pairing.deviceId, knownDevices: store,
+            faceIDChanged: { [weak self] in self?.noteFaceIDChange() ?? false })
     }
 
     // MARK: Pairing and revocation
@@ -1081,13 +1094,17 @@ public final class InboxApp {
     }
 
     /// Raises `faceid` when Face ID's enrolment differs from the one saved at pairing (§13.3), under the id of the enrolment
-    /// saved (`faceIDEpoch`), so that it is raised once for that enrolment, and again for the next. Before a pairing nothing
-    /// is saved, and there is nothing to compare.
-    private func noteFaceIDChange() {
+    /// saved (`faceIDEpoch`), so that it is raised once for that enrolment, and again for the next, and shows it among the
+    /// alarms at once; and says whether it differs. Before a pairing nothing is saved, and there is nothing to compare. It runs
+    /// at each launch and foreground, and when a roster act's key could not sign (`rosterModel()`; F24).
+    @discardableResult
+    private func noteFaceIDChange() -> Bool {
         guard let saved = try? store.meta(.faceIDState, as: Data.self),
               BiometryWatch.changed(saved: saved, current: platform.biometryState())
-        else { return }
+        else { return false }
         try? store.raise(.faceIDChanged(at: WireTime(date: now()), epoch: faceIDEpoch))
+        if let standing = try? store.alarms().filter({ $0.acknowledgedAt == nil }), standing != alarms { alarms = standing }
+        return true
     }
 
     /// The epoch of the Face ID enrolment saved at pairing (`MetaKey.faceIDEpoch`), which numbers its `faceid` alarm; 0 when

@@ -33,6 +33,10 @@ public enum Lines {
     }
 
     public static let faceIDChanged = "Face ID changed: re-pair to approve or revoke devices"
+    /// A roster act whose `roster` key could not sign, so that nothing went: a keychain that cannot be read, Face ID locked
+    /// out, or any other failure but John's own cancel of the prompt, which shows nothing, and a changed enrolment, which shows
+    /// `faceIDChanged` (ruling on F24, an appendix A row).
+    public static let rosterCouldNotSign = "Not sent: this device could not sign the request."
 
     /// The health view's line. `days` is `BuildExpiry.daysLeft`, which rounds up, so the last day of a valid build is 1 and
     /// reads `This build expires in 1 day`, C11.7's singular.

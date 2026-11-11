@@ -1,5 +1,7 @@
 import Foundation
+import LocalAuthentication
 import Observation
+import Security
 
 /// The three acts that change the roster: approving a device that waits for approval, revoking another device, and clearing
 /// the breaker (C3.6). Each is signed with the `roster` key, so Face ID asks each time (§13.3, C4.4). The roster itself comes in
@@ -7,23 +9,44 @@ import Observation
 @MainActor @Observable
 public final class RosterModel {
     /// Why the last act did not happen: hera's `error.reason` as it stands for a refusal, `Lines.selfRevoke` for a revocation
-    /// of this device, which the app refuses itself, or the offline line when no answer came. `nil` after an act that worked,
-    /// a 2xx whose body cannot be read among them, and after one that Face ID stopped, since the prompt gives its own reason.
+    /// of this device, which the app refuses itself, the offline line when no answer came, and, when the `roster` key could
+    /// not sign, `Lines.faceIDChanged` after a change of the enrolled faces, else `Lines.rosterCouldNotSign` (F24). `nil`
+    /// after an act that worked, a 2xx whose body cannot be read among them, and after John cancelled Face ID's prompt, which
+    /// he knows of.
     public private(set) var line: String?
 
     private let client: GatewayClient
     private let ownDeviceId: String
+    private let knownDevices: InboxStore?
+    private let faceIDChanged: @MainActor () -> Bool
 
-    /// A model for the device `ownDeviceId`, the one the app runs on.
-    public init(client: GatewayClient, ownDeviceId: String) {
+    /// A model for the device `ownDeviceId`, the one the app runs on. `knownDevices` is the store whose known devices an
+    /// approval records (`approve(_:)`, F13), `nil` to record none. `faceIDChanged` says whether Face ID's enrolment has
+    /// changed since the pairing saved it, raising the `faceid` alarm when it has: the model asks it only when the `roster`
+    /// key could not sign (`InboxApp.rosterModel()` gives both; F24).
+    public init(
+        client: GatewayClient, ownDeviceId: String, knownDevices: InboxStore? = nil,
+        faceIDChanged: @escaping @MainActor () -> Bool = { false }
+    ) {
         self.client = client
         self.ownDeviceId = ownDeviceId
+        self.knownDevices = knownDevices
+        self.faceIDChanged = faceIDChanged
     }
 
     /// Approves `device` (`POST /v1/devices/{id}/approve`), and says whether hera took it. hera refuses a device that is not
     /// waiting for approval.
+    ///
+    /// Before the signed call goes, the device's id is recorded among the known devices (`InboxStore.recordKnownDevice(_:)`),
+    /// so that the sync after the approval raises no `unseen` for the device John just approved (§13.3), whatever becomes of
+    /// the reply; the id is taken out again only when the call definitely never went: hera refused it, or the key never
+    /// signed it, John's cancel included. A reply that was lost, which may follow a request hera took, keeps it. The roster's
+    /// `approved_by` is never read for this: hera writes it (F13, F16).
     public func approve(_ device: Device) async -> Bool {
-        await send(.approveDevice(id: device.deviceId))
+        let recorded = (try? knownDevices?.recordKnownDevice(device.deviceId)) ?? false
+        let sent = await send(.approveDevice(id: device.deviceId))
+        if sent == .notSent, recorded { try? knownDevices?.forgetKnownDevice(device.deviceId) }
+        return sent == .taken
     }
 
     /// Revokes `device` (`POST /v1/devices/{id}/revoke`), and says whether hera took it. A device revokes only another one
@@ -33,35 +56,63 @@ public final class RosterModel {
             line = Lines.selfRevoke
             return false
         }
-        return await send(.revokeDevice(id: device.deviceId))
+        return await send(.revokeDevice(id: device.deviceId)) == .taken
     }
 
     /// Clears the breaker (`POST /v1/breaker/reset`), and says whether hera took it. hera refuses it while the breaker is not
     /// tripped, and the kill switch is never cleared from a device (§13.10).
     public func resetBreaker() async -> Bool {
-        await send(.resetBreaker())
+        await send(.resetBreaker()) == .taken
     }
 
-    /// Makes the call, which is signed with `roster`, and says whether hera took it. A 2xx whose body cannot be read was taken
-    /// all the same, since the reply is not read (ruling on Task 28's taken acts, Task 30b). A call that Face ID stopped,
-    /// because it was cancelled or no longer matches the enrolled faces (§13.3), never reaches hera, and shows no line of its
-    /// own.
-    private func send<R: Decodable & Sendable>(_ call: Endpoint<R>) async -> Bool {
+    /// What became of an act's call.
+    private enum Sent {
+        /// hera took it.
+        case taken
+        /// It definitely did not go through: hera refused it, or the key never signed it.
+        case notSent
+        /// No answer came that says: it may have reached hera.
+        case unknown
+    }
+
+    /// Makes the call, which is signed with `roster`. A 2xx whose body cannot be read was taken all the same, since the reply
+    /// is not read (ruling on Task 28's taken acts, Task 30b). A call whose key could not sign never reached hera: John's own
+    /// cancel of Face ID shows no line, a changed enrolment `Lines.faceIDChanged` with its alarm, and any other failure, as a
+    /// keychain that cannot be read or Face ID locked out, `Lines.rosterCouldNotSign` (ruling on F24, which replaces Task 28's
+    /// silent catch-all). A cancelled task shows nothing.
+    private func send<R: Decodable & Sendable>(_ call: Endpoint<R>) async -> Sent {
         line = nil
         do {
             _ = try await client.call(call)
-            return true
+            return .taken
         } catch GatewayError.decoding {
-            return true
+            return .taken
         } catch let GatewayError.refused(_, refusal) {
             line = refusal.error.reason
+            return .notSent
         } catch is GatewayError {
             line = Lines.offline(lastSynced: nil)
+            return .unknown
+        } catch is CancellationError {
+            return .unknown
         } catch {
-            // The key could not sign, so the request was never made: Face ID's own prompt, and the alarm for a changed
-            // enrolment (§13.3), tell John why. Every other failure of the identity or its keys lands here too, a keychain
-            // that cannot be read or Face ID locked out after too many tries, and shows no line, by design, until appendix A
-            // has one for it (ruling on Task 28's catch-all, Task 30b).
+            if faceIDChanged() {
+                line = Lines.faceIDChanged
+            } else if !Self.isJohnsCancel(error) {
+                line = Lines.rosterCouldNotSign
+            }
+            return .notSent
+        }
+    }
+
+    /// Whether `error`, thrown as the `roster` key signed, is John's own cancel of Face ID's prompt: LocalAuthentication's
+    /// `userCancel`, or the keychain's `errSecUserCanceled`, looked for in its underlying errors too.
+    static func isJohnsCancel(_ error: any Error) -> Bool {
+        var next: NSError? = error as NSError
+        while let error = next {
+            if error.domain == LAErrorDomain, error.code == LAError.Code.userCancel.rawValue { return true }
+            if error.domain == NSOSStatusErrorDomain, error.code == Int(errSecUserCanceled) { return true }
+            next = error.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         return false
     }

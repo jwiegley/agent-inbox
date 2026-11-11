@@ -23,7 +23,7 @@ struct HealthView: View {
     let app: InboxApp
     @Binding var path: [Destination]
 
-    /// The roster's acts, made from the pairing's client and this device's id (`InboxApp.client`, `InboxApp.pairing`).
+    /// The roster's acts for the pairing in force (`InboxApp.rosterModel()`).
     @State private var roster: RosterModel?
     /// This device's keys and their fingerprints, read once the view appears.
     @State private var device: DeviceSummary?
@@ -39,9 +39,7 @@ struct HealthView: View {
     init(app: InboxApp, path: Binding<[Destination]>) {
         self.app = app
         _path = path
-        _roster = State(initialValue: app.client.flatMap { client in
-            app.pairing.map { RosterModel(client: client, ownDeviceId: $0.deviceId) }
-        })
+        _roster = State(initialValue: app.rosterModel())
     }
 
     var body: some View {

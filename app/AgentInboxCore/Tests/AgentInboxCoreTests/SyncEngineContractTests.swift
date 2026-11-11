@@ -279,6 +279,78 @@ import AgentInboxFixtures
         #expect(try s.alarms().first?.text == "A device you did not approve is enrolled: Mallory's iPad")
         #expect(try r.changes.map(\.alarms.count) == [0, 1] && s.meta(.knownDevices, as: [String].self) == ["aaaaaaaaaaaa", "cccccccccccc"])
     }
+    // MARK: A device this device approves (§13.3; F13, F16)
+
+    static let approveReply = #"{"device": {"device_id": "bbbbbbbbbbbb", "name": "iPad", "platform": "ipados", "key_storage": "secure-enclave", "state": "active", "awaiting": [], "paired_at": null, "revoked_at": null, "approved_by": "device:7c1e2b9a40d3", "sig_key_sha256": "", "roster_key_sha256": "", "build": null}}"#
+    static let notPending = #"{"error": {"code": "not_pending", "reason": "That device is not waiting for approval.", "args": {}, "retry_after_s": null}}"#
+
+    /// The iPad, pending, waiting for this device's approval alone.
+    static func iPad() throws -> Device {
+        var device = try decoded(Device.self, self.device("bbbbbbbbbbbb", "iPad", "pending"))
+        device.awaiting = ["device"]
+        return device
+    }
+
+    /// A roster model over `t` for this device, recording its approvals in `s`'s known devices.
+    @MainActor func roster(_ t: ScriptedTransport, _ s: InboxStore, identity: any DeviceIdentity = TestIdentity()) -> RosterModel {
+        RosterModel(
+            client: GatewayClient(transport: t, identity: identity, journal: s, now: { TestClock().now }), ownDeviceId: Self.own,
+            knownDevices: s)
+    }
+
+    /// The day-one flow (§13.3): John approves his iPad from this iPhone, and the sync after it finds the iPad active. Its id
+    /// was recorded in the known devices before the signed approve went, so that sync raises no `unseen`.
+    @MainActor @Test func aDeviceThisDeviceApprovedRaisesNoAlarm() async throws {
+        let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, roster: [Self.device("aaaaaaaaaaaa", "Mac")]))
+        t.on("POST", "/v1/devices/bbbbbbbbbbbb/approve", status: 200, json: Self.approveReply)
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, roster: [
+            Self.device(Self.own, "iPhone"), Self.device("aaaaaaaaaaaa", "Mac"), Self.device("bbbbbbbbbbbb", "iPad")]))
+        let e = engine(t, s, r)
+        _ = await e.syncNow()
+        #expect(await roster(t, s).approve(try Self.iPad()))
+        #expect(try s.meta(.knownDevices, as: [String].self) == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        _ = await e.syncNow()
+        #expect(try s.alarms().isEmpty)
+    }
+
+    /// The id is recorded before the call goes, so an approval whose reply was lost, which hera may have taken, keeps it; one
+    /// hera refused, and one the device could not sign, which never went, take it out again, and a later roster that shows
+    /// that device active raises `unseen` for it. `approved_by` is never read: a roster that names this device as the
+    /// approver of a device it did not approve still alarms.
+    @MainActor @Test func aRefusedApprovalLeavesTheDeviceUnknownAndALostOneKnown() async throws {
+        let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()
+        try s.setMeta(.knownDevices, ["aaaaaaaaaaaa"])
+        t.on("POST", "/v1/devices/bbbbbbbbbbbb/approve", status: 409, json: Self.notPending)
+        #expect(await !roster(t, s).approve(try Self.iPad()))
+        #expect(try s.meta(.knownDevices, as: [String].self) == ["aaaaaaaaaaaa"])
+        #expect(await !roster(t, s, identity: RosterCannotSign()).approve(try Self.iPad()))
+        #expect(try s.meta(.knownDevices, as: [String].self) == ["aaaaaaaaaaaa"] && t.sent.count == 1)
+        var approvedByMe = try Self.decoded(Device.self, Self.device("bbbbbbbbbbbb", "iPad"))
+        approvedByMe.approvedBy = "device:\(Self.own)"
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, roster: [
+            Self.device("aaaaaaaaaaaa", "Mac"), String(decoding: try WireCoding.encoder.encode(approvedByMe), as: UTF8.self)]))
+        _ = await engine(t, s, r).syncNow()
+        #expect(try s.alarms().map(\.id) == ["unseen:bbbbbbbbbbbb"])
+        // A reply lost on its way may follow a request hera took: the id stays.
+        t.fail(.lan, with: .lost)
+        #expect(await !roster(t, s).approve(try Self.iPad()))
+        #expect(try s.meta(.knownDevices, as: [String].self) == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+    }
+
+    /// No known devices are kept before the first sync after a pairing seeds them with hera's whole roster: an approval then
+    /// leaves the set absent, and the seed covers the device. A device already known is not taken out by a refusal.
+    @MainActor @Test func anAbsentKnownSetStaysAbsentAndAKnownDeviceStays() async throws {
+        let t = ScriptedTransport(), s = try Self.paired()
+        t.on("POST", "/v1/devices/bbbbbbbbbbbb/approve", status: 200, json: Self.approveReply)
+        #expect(await roster(t, s).approve(try Self.iPad()))
+        #expect(try s.meta(.knownDevices, as: [String].self) == nil)
+        try s.setMeta(.knownDevices, ["bbbbbbbbbbbb"])
+        t.on("POST", "/v1/devices/bbbbbbbbbbbb/approve", status: 409, json: Self.notPending)
+        #expect(await !roster(t, s).approve(try Self.iPad()))
+        #expect(try s.meta(.knownDevices, as: [String].self) == ["bbbbbbbbbbbb"])
+    }
+
     @Test func anEmptyFirstRosterIsStillTheSeed() async throws {
         let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()
         t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0))
@@ -595,4 +667,18 @@ final class Meanwhile: HTTPTransport, @unchecked Sendable {
     {
         try await scripted.lines(request, via: listener)
     }
+}
+
+/// The device whose `roster` key cannot sign, as a keychain that cannot be read or a key Face ID's change invalidated.
+struct RosterCannotSign: DeviceIdentity {
+    struct Unsigned: Error {}
+    struct Key: SigningKey {
+        let publicKeyX963 = Data(repeating: 4, count: 65)
+        func signature(for message: Data) async throws -> Data { throw Unsigned() }
+    }
+    func deviceId() async -> String? { "7c1e2b9a40d3" }
+    func keys() async throws -> DeviceKeys {
+        DeviceKeys(sig: try SoftwareSigningKey(rawScalar: Data(repeating: 0, count: 31) + Data([1])), roster: Key(), storage: .software)
+    }
+    func signingKey() async throws -> any SigningKey { try await keys().sig }
 }

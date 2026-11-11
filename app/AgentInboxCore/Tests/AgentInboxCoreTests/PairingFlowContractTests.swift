@@ -332,6 +332,9 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     func heldLiveRig() async throws -> (Rig, Holding, Data?) {
         let (r, _) = try await laterRig(holding: ("/v1/sync", 1))
         let held = try #require(r.held)
+        // A foreground compares Face ID's enrolment with the one the pairing saved, as a launch does (F24): the enrolment is the
+        // saved one, so that no `faceid` alarm makes the link a rekey.
+        r.face.change(to: Data([9]))
         await r.app.foreground()
         try await held.arrived()
         return (r, held, try r.secrets.read(KeySlot.sig.rawValue))

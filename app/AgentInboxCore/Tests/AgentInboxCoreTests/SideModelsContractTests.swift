@@ -1,4 +1,6 @@
 import AgentInboxCore
+import LocalAuthentication
+import Security
 import AgentInboxFixtures
 import Foundation
 import Observation
@@ -129,18 +131,28 @@ import Testing
     }
 
     /// The device `7c1e2b9a40d3`, whose keys log each signature they are asked for. The `roster` key stands for Face ID: it signs
-    /// until a test makes it cancel, as John does when he dismisses the prompt.
+    /// until a test makes it stop, as John does when he dismisses the prompt (LocalAuthentication's `userCancel`, or the
+    /// keychain's `errSecUserCanceled`), or as a key that cannot sign does, one Face ID's change invalidated among them.
     struct FaceIDIdentity: DeviceIdentity {
-        struct Cancelled: Error {}
+        struct Unsigned: Error {}
+
+        /// How the `roster` key stops.
+        enum Stop: Sendable {
+            case johnCancels, johnCancelsInTheKeychain, cannotSign
+        }
 
         final class State: Sendable {
             private let entries = Mutex<[String]>([])
-            private let cancelling = Mutex(false)
+            private let stopping = Mutex<Stop?>(nil)
             func append(_ entry: String) { entries.withLock { $0.append(entry) } }
             var all: [String] { entries.withLock { $0 } }
+            var stop: Stop? {
+                get { stopping.withLock { $0 } }
+                set { stopping.withLock { $0 = newValue } }
+            }
             var cancelsFaceID: Bool {
-                get { cancelling.withLock { $0 } }
-                set { cancelling.withLock { $0 = newValue } }
+                get { stop == .johnCancels }
+                set { stop = newValue ? .johnCancels : nil }
             }
         }
 
@@ -151,7 +163,14 @@ import Testing
             var publicKeyX963: Data { key.publicKeyX963 }
             func signature(for message: Data) async throws -> Data {
                 state.append(name)
-                if name == "roster", state.cancelsFaceID { throw Cancelled() }
+                if name == "roster" {
+                    switch state.stop {
+                    case .johnCancels: throw LAError(.userCancel)
+                    case .johnCancelsInTheKeychain: throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecUserCanceled))
+                    case .cannotSign: throw Unsigned()
+                    case nil: break
+                    }
+                }
                 return try await key.signature(for: message)
             }
         }
@@ -946,9 +965,8 @@ import Testing
         #expect(t.sent.count == 6)
     }
 
-    /// Face ID stopping an act, because John dismisses the prompt or it no longer matches, sends nothing and says no, with no line
-    /// of the model's own: the prompt and the Face ID alarm say why. Each act still asked for it, and the next act that Face ID
-    /// lets through goes to hera as any other.
+    /// John's own cancel of Face ID stops an act: it sends nothing and says no, with no line of the model's own, since he
+    /// knows why (F24). Each act still asked for it, and the next act that Face ID lets through goes to hera as any other.
     @Test func faceIDStoppingAnActSendsNothingAndShowsNoLine() async {
         let identity = FaceIDIdentity()
         let t = ScriptedTransport()
@@ -984,6 +1002,41 @@ import Testing
         #expect(!device(.active, ["device"]).awaitsADevicesApproval)
         #expect(!device(.revoked, ["device"]).awaitsADevicesApproval)
         #expect(!device(DeviceState(rawValue: "suspended"), ["device"]).awaitsADevicesApproval)
+    }
+
+    /// A `roster` key that cannot sign, as a keychain that cannot be read, Face ID locked out, or a key a change of the enrolled
+    /// faces invalidated, sends nothing and says so (F24): `Not sent: this device could not sign the request.`, or, when Face
+    /// ID's enrolment has changed since the pairing, `Lines.faceIDChanged`, the model's check of it raising the alarm. John's
+    /// cancel, as LocalAuthentication or the keychain reports it, stays silent, and the enrolment is read only for a failure.
+    @Test func aKeyThatCannotSignSaysSoAndAChangedFaceIDSaysWhy() async {
+        final class Enrolment: Sendable {
+            private let state = Mutex((changed: false, reads: 0))
+            var changed: Bool {
+                get { state.withLock { $0.changed } }
+                set { state.withLock { $0.changed = newValue } }
+            }
+            var reads: Int { state.withLock { $0.reads } }
+            func read() -> Bool { state.withLock { $0.reads += 1; return $0.changed } }
+        }
+        let identity = FaceIDIdentity(), enrolment = Enrolment()
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/breaker/reset", status: 200, json: Self.breakerReply)
+        let m = RosterModel(client: client(t, identity: identity), ownDeviceId: "7c1e2b9a40d3", faceIDChanged: { enrolment.read() })
+        #expect(await m.resetBreaker() && m.line == nil && enrolment.reads == 0)
+        identity.state.stop = .cannotSign
+        #expect(await !m.approve(device("111111111111")))
+        #expect(m.line == "Not sent: this device could not sign the request." && m.line == Lines.rosterCouldNotSign)
+        #expect(await !m.revoke(device("222222222222", state: .active)) && m.line == Lines.rosterCouldNotSign)
+        #expect(await !m.resetBreaker() && m.line == Lines.rosterCouldNotSign && enrolment.reads == 3)
+        enrolment.changed = true
+        #expect(await !m.approve(device("111111111111")) && m.line == Lines.faceIDChanged)
+        #expect(await !m.resetBreaker() && m.line == Lines.faceIDChanged)
+        enrolment.changed = false
+        identity.state.stop = .johnCancels
+        #expect(await !m.approve(device("111111111111")) && m.line == nil)
+        identity.state.stop = .johnCancelsInTheKeychain
+        #expect(await !m.resetBreaker() && m.line == nil)
+        #expect(t.sent.count == 1)
     }
 
     /// The fake gateway takes the three acts.

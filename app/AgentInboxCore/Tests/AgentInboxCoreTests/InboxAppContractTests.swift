@@ -901,6 +901,76 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try a.store.meta(.lastRefreshRequestAt, as: WireTime.self) == WireTime(date: t0))
     }
 
+    // MARK: Face ID and the roster's acts (§13.3; F24)
+
+    /// Keys whose `roster` signature throws, as a key a change of the enrolled faces invalidated does; `sig` signs.
+    struct RosterCannotSignFactory: KeyFactory {
+        struct Invalidated: Error {}
+        struct Key: SigningKey {
+            let publicKeyX963: Data
+            func signature(for message: Data) async throws -> Data { throw Invalidated() }
+        }
+        var storage: KeyStorageKind { .software }
+        func make(_ slot: KeySlot) throws -> (key: any SigningKey, persisted: Data) {
+            let (key, persisted) = try SoftwareKeyFactory().make(slot)
+            return (slot == .roster ? Key(publicKeyX963: key.publicKeyX963) : key, persisted)
+        }
+        func restore(_ slot: KeySlot, from persisted: Data) throws -> any SigningKey {
+            let key = try SoftwareKeyFactory().restore(slot, from: persisted)
+            return slot == .roster ? Key(publicKeyX963: key.publicKeyX963) : key
+        }
+    }
+
+    /// Face ID's enrolment, which a test changes.
+    final class Enrolment: Sendable {
+        private let state = Mutex<Data?>(Data([1]))
+        var current: Data? {
+            get { state.withLock { $0 } }
+            set { state.withLock { $0 = newValue } }
+        }
+    }
+
+    /// A change of the enrolled faces while the app stays suspended is noted at the next foreground, as at a launch: the
+    /// `faceid` alarm stands then (F24). The roster model the app makes reads the enrolment when its key cannot sign: before
+    /// the change it says it could not sign, and after it that Face ID changed. Nothing goes to hera.
+    @Test func aFaceIDChangeIsNotedAtTheForegroundAndTheRosterSaysWhyItCouldNotSign() async throws {
+        let f = fake(), enrolment = Enrolment()
+        let platform = Platform(
+            secrets: MemorySecretStore(), keyFactory: RosterCannotSignFactory(), transport: { _ in f }, badge: Recorder(),
+            protector: NoProtection(), storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil),
+            deviceName: "iPhone", model: "iPhone17,1", os: "26.4", platformName: "ios", env: .prod,
+            biometryState: { enrolment.current }, now: { t0 }, timeZone: .gmt, sleep: { _ in throw CancellationError() })
+        let a = try await launched(platform) { try $0.store.setMeta(.faceIDState, Data([1])) }
+        await a.foreground()
+        #expect(a.alarms.isEmpty)
+        let roster = try #require(a.rosterModel())
+        #expect(await !roster.resetBreaker() && roster.line == Lines.rosterCouldNotSign && a.alarms.isEmpty)
+        enrolment.current = Data([2])
+        await a.background()
+        await a.foreground()
+        #expect(a.alarms.map(\.id) == ["faceid"] && a.alarms.first?.text == Lines.faceIDChanged)
+        #expect(await !roster.resetBreaker() && roster.line == Lines.faceIDChanged)
+        #expect(requests(f, to: "/v1/breaker/reset").isEmpty)
+    }
+
+    /// The roster model reads the enrolment itself: a change it finds when its key cannot sign raises the alarm at once.
+    @Test func aRosterActThatFindsFaceIDChangedRaisesTheAlarm() async throws {
+        let f = fake(), enrolment = Enrolment()
+        let platform = Platform(
+            secrets: MemorySecretStore(), keyFactory: RosterCannotSignFactory(), transport: { _ in f }, badge: Recorder(),
+            protector: NoProtection(), storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil),
+            deviceName: "iPhone", model: "iPhone17,1", os: "26.4", platformName: "ios", env: .prod,
+            biometryState: { enrolment.current }, now: { t0 }, timeZone: .gmt, sleep: { _ in throw CancellationError() })
+        let a = try await launched(platform) { try $0.store.setMeta(.faceIDState, Data([1])) }
+        enrolment.current = nil
+        let roster = try #require(a.rosterModel())
+        #expect(await !roster.approve(Device(
+            deviceId: "bbbbbbbbbbbb", name: "iPad", platform: "ipados", keyStorage: "secure-enclave", state: .pending,
+            awaiting: ["device"], pairedAt: nil, revokedAt: nil, approvedBy: nil, sigKeySha256: "", rosterKeySha256: "", build: nil)))
+        #expect(roster.line == Lines.faceIDChanged && a.alarms.map(\.id) == ["faceid"])
+        #expect(try a.store.alarms().map(\.id) == ["faceid"])
+    }
+
     // MARK: Links, presence, ticks and the live loop (§5.5, §6.5, C2.4, CC-16)
 
     @Test func linksWaitForAPairing() async throws {
