@@ -357,7 +357,9 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// stays absent.
     public func recordKnownDevice(_ deviceId: String) throws -> Bool {
         try writer.write { db in
-            guard var known = try Self.meta(.knownDevices, as: [String].self, in: db), !known.contains(deviceId) else { return false }
+            guard var known = try Self.meta(.knownDevices, as: [String].self, in: db), !known.contains(deviceId) else {
+                return false
+            }
             known.append(deviceId)
             try Self.setMeta(.knownDevices, known.sorted(), in: db)
             return true

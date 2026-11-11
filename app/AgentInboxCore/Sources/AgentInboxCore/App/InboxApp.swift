@@ -274,12 +274,12 @@ public final class InboxApp {
 
     /// The app came to the front: Face ID's enrolment is compared with the one saved at pairing, as at a launch, since the app
     /// may have stayed suspended across a change of it (§13.3; F24); the time log runs again and the app ticks; it prunes the
-    /// store, forgets which listener
-    /// answered last, so that a read relearns the order and `isHome` can turn true (§13.1, §14.3), and syncs. The sync's first
-    /// read is that read, and a write made meanwhile waits for it (`GatewayClient.call`). Then the app follows hera live,
-    /// sends the outbox's due entries once hera has answered, moves expired chat messages back to their chats, and asks for a
-    /// refresh when `RefreshPolicy` says so (§9.5, §12.6, §14.3). It stops wherever the app left the front meanwhile. First,
-    /// with or without a pairing, it discards the keys a revocation could not (`discardKeysLeftOver()`).
+    /// store, forgets which listener answered last, so that a read relearns the order and `isHome` can turn true (§13.1,
+    /// §14.3), and syncs. The sync's first read is that read, and a write made meanwhile waits for it (`GatewayClient.call`).
+    /// Then the app follows hera live, sends the outbox's due entries once hera has answered, moves expired chat messages back
+    /// to their chats, and asks for a refresh when `RefreshPolicy` says so (§9.5, §12.6, §14.3). It stops wherever the app left
+    /// the front meanwhile. First, with or without a pairing, it discards the keys a revocation could not
+    /// (`discardKeysLeftOver()`).
     public func foreground() async {
         visits += 1
         let visit = visits

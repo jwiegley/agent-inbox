@@ -610,7 +610,8 @@ private struct Gateway {
                     .setting("diff_truncated", .bool(false)).setting("diff_altered", .bool(false))
             }))
         } else {
-            moved = moved.setting("diff", .string("")).setting("diff_truncated", .bool(false)).setting("diff_altered", .bool(false))
+            moved = moved.setting("diff", .string("")).setting("diff_truncated", .bool(false))
+                .setting("diff_altered", .bool(false))
         }
         reviews[name] = moved
         return reply(200, obj(["commit": .string(commit), "approved_at": stamp(currentTime), "audit_seq": num(approvals)]))

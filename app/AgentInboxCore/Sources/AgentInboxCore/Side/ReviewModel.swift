@@ -82,11 +82,11 @@ public final class ReviewModel {
 
     /// Approves `head`, the review's head John confirmed, and says whether hera took it. It goes only while `head` is still
     /// `approvable`, so that a review read again meanwhile never has John approve a commit he was not asked about; otherwise
-    /// nothing is sent and it says no. A 2xx whose body cannot be read was taken all the same, since the reply is not read (ruling on Task 28's taken
-    /// acts, Task 30b). Every attempt is followed at once by a load, so that the review shows what hera lists now: after an
-    /// approval what is left, and after `review_stale` or `review_altered` the review as it stands, with its new head (ruling on
-    /// F5). A refusal's reason, such as `The review changed: look again.` or `Already approved.`, or the offline line, stays as
-    /// the line after that load.
+    /// nothing is sent and it says no. A 2xx whose body cannot be read was taken all the same, since the reply is not read
+    /// (ruling on Task 28's taken acts, Task 30b). Every attempt is followed at once by a load, so that the review shows what
+    /// hera lists now: after an approval what is left, and after `review_stale` or `review_altered` the review as it stands,
+    /// with its new head (ruling on F5). A refusal's reason, such as `The review changed: look again.` or `Already
+    /// approved.`, or the offline line, stays as the line after that load.
     public func approve(_ head: String) async -> Bool {
         guard let commit = approvable, commit == head else { return false }
         let approval: Endpoint<ApprovedResponse> = switch kind {
