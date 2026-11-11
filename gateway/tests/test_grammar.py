@@ -161,16 +161,31 @@ def test_a_control_behind_a_list_mark_needs_its_confirmation():
 
 import unicodedata
 
+# Amended for the residual round's ruling on the final fix wave's re-review: the default-ignorable code points that are
+# no format character are as invisible, and are written as escapes too: the combining grapheme joiner, the variation
+# selectors, the Mongolian free variation selectors, the Khmer inherent vowels and the Hangul fillers. The launcher,
+# a source file of the gateway's beside its package, is read as well.
+IGNORABLE = frozenset({0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, *range(0x180B, 0x1810),
+                       *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)})
+
 def test_no_source_or_test_file_holds_an_invisible_character_literally():
     gateway = Path(__file__).parents[1]
     found = {}
-    for path in sorted([*(gateway / "agent_inbox").rglob("*.py"), *(gateway / "tests").rglob("*.py")]):
+    for path in sorted([*(gateway / "agent_inbox").rglob("*.py"), *(gateway / "tests").rglob("*.py"),
+                        gateway / "launcher.py"]):
         for number, text in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
             for char in text:
                 kind = unicodedata.category(char)
-                if kind in ("Cf", "Zl", "Zp") or (kind == "Zs" and char != " ") or (kind == "Cc" and char != "\t"):
+                if (kind in ("Cf", "Zl", "Zp") or (kind == "Zs" and char != " ") or (kind == "Cc" and char != "\t")
+                        or ord(char) in IGNORABLE):
                     found.setdefault(f"{path.relative_to(gateway)}:{number}", set()).add(f"U+{ord(char):04X}")
     assert found == {}
+
+
+def test_the_scan_takes_each_default_ignorable_code_point_for_invisible():
+    assert {0x034F, 0xFE00, 0xFE0F, 0xE0100, 0xE01EF, 0x180B, 0x180F, 0x17B4, 0x17B5, 0x115F, 0x1160, 0x3164,
+            0xFFA0} <= IGNORABLE
+    assert {unicodedata.category(chr(cp)) for cp in IGNORABLE} == {"Mn", "Lo", "Cf"}  # U+180E is a format character
 
 
 # The coordinator's ruling on the whole-branch review's triage: C0.4 forbids every format character, so the sanitizer
@@ -198,7 +213,7 @@ def test_a_format_character_beside_or_inside_an_answers_tokens_leaves_it_an_answ
 PUNCTUATED = ["nix-4 a.", "Nix-4 A.", "nix-4 A!", "nix-4 a?", "nix-4 a;", "nix-4 A, please", "nix-4 A. Thanks",
               "nix-4 A, thanks.", "digest.", "Digest!", "rate nix-4 useful.", "rate D-3 noise!", "nix-4 more.",
               "nix-4 drop.", "nix-4: a", "nix-4, a", "nix-4 — a", "nix-4 (a)", 'nix-4 "a"',
-              "nix-4 “a”", "nix-4 a͏", "nix-4 a️", "nix-4 B only if CI passes."]
+              "nix-4 “a”", "nix-4 a\u034f", "nix-4 a\ufe0f", "nix-4 B only if CI passes."]
 ADDRESSED = ["nix-steward: nix-4 A", "@nix-steward nix-4 a", "Nix-Steward : nix-4 a", "@nix-steward: digest",
              "- nix-steward: **nix-4** a", "nix-steward: - nix-4 a", "Thanks.\nnix-steward: nix-4 a"]
 WRAPPED = ["**nix-4** a", "`nix-4` a", "nix-4 **a**", "_nix-4_ a", "**nix-4**: a", "> `nix-4` **more**"]
