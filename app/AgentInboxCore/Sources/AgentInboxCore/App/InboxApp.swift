@@ -722,13 +722,16 @@ public final class InboxApp {
     /// damaged stores moved aside with it, and the Positron cache purged; the screens show nothing of it, from now on. With
     /// the same pin, as a rekey's and a pairing again with the same hera, everything stays. Without a kept pairing there is
     /// nothing to wipe. The keys stay: the flow commits the ones hera took next.
-    func forgetAnotherGateway(before next: Pairing) async {
+    ///
+    /// A wipe that throws is thrown, before anything else changes, so that the flow ends the attempt unpaired and nothing of
+    /// the store goes to the gateway it would pair with (the re-review of slice B).
+    func forgetAnotherGateway(before next: Pairing) async throws {
         do {
             guard let kept = try store.meta(.pairing, as: Pairing.self), kept.pin != next.pin else { return }
         } catch {
             // A kept pairing that cannot be read counts as another gateway's.
         }
-        try? store.wipe()
+        try store.wipe()
         if let directory = platform.storeDirectory { try? InboxStore.removeBrokenStores(in: directory, before: nil) }
         timing.discardOpenings()
         counts = nil

@@ -56,7 +56,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     /// answers `reaches`; with `holding`, the `after + 1`th request to its path is held on its way (`Holding`).
     func rig(
         env: GatewayEnv = .dev, secrets: any SecretStore = MemorySecretStore(), face: Data? = Data([1, 2]), reaches: Bool = true,
-        holding: (path: String, after: Int)? = nil
+        holding: (path: String, after: Int)? = nil, directory: URL? = nil
     ) throws -> Rig {
         let clock = PairingClock(t0), sleeper = Sleeper(), badge = BadgeLog(), enrolment = Enrolment(face)
         let fake = FakeGateway(now: { clock.now })
@@ -64,7 +64,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         let transport: any HTTPTransport = if let held { held } else { fake }
         let platform = Platform(
             secrets: secrets, keyFactory: SoftwareKeyFactory(), transport: { _ in transport }, badge: badge,
-            protector: NoProtection(), storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil),
+            protector: NoProtection(), storeDirectory: directory, build: BuildReport(commit: "dev", profileExpiresAt: nil),
             deviceName: "Simulator", model: "iPhone17,1", os: "26.4", platformName: env == .dev ? "simulator" : "ios", env: env,
             biometryState: { enrolment.current }, now: { clock.now }, timeZone: .gmt, sleep: { try await sleeper.sleep($0) })
         let app = try InboxApp(platform: platform)
@@ -771,8 +771,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     // MARK: A link for another gateway (§13.1, §13.3; F7)
 
     /// An app paired as `aaaaaaaaaaaa` with a gateway whose pin is not the invite's, launched, with the keys it enrolled.
-    func otherGatewayRig() async throws -> (Rig, DeviceKeys) {
-        let r = try rig()
+    func otherGatewayRig(directory: URL? = nil) async throws -> (Rig, DeviceKeys) {
+        let r = try rig(directory: directory)
         try r.app.store.setMeta(.pairing, Pairing(
             gateway: "hera", env: .dev, lan: lan, wg: HostPort(host: "10.100.0.1", port: 7444), pin: String(repeating: "a", count: 64),
             deviceId: "aaaaaaaaaaaa", name: "Simulator", keysEnrolled: true))
@@ -854,6 +854,31 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try r.app.store.meta(.faceIDState, as: Data.self) == Data([1, 2]))
         #expect(await r.app.positron.epoch == 1)
         #expect(r.app.stream.displayedIDs.isEmpty && r.app.counts == nil && r.app.health == nil)
+    }
+
+    /// The re-review of slice B: the wipe for another gateway fails closed. When it throws, the attempt ends unpaired with
+    /// `Lines.storeCouldNotOpen`, the new pairing is not kept, and nothing of the store goes to the gateway it would pair with.
+    @Test func aWipeForAnotherGatewayThatFailsEndsTheAttemptUnpaired() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "PairingFlowContractTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (r, _) = try await otherGatewayRig(directory: directory)
+        try await fill(r)
+        // The store refuses to delete its items, as a database that cannot be written does.
+        _ = try InboxStoreContractTests.sql(
+            directory.appending(path: "inbox.sqlite").path(percentEncoded: false),
+            "CREATE TRIGGER kept BEFORE DELETE ON item BEGIN SELECT RAISE(ABORT, 'kept'); END")
+        await r.flow.handle(invite())
+        r.fake.confirmPairing()
+        await r.flow.awaitConfirmation()
+        #expect(r.flow.step == .failed(line: Lines.storeCouldNotOpen))
+        #expect(r.app.pairing == nil && r.app.client == nil)
+        #expect(try r.app.store.meta(.pairing, as: Pairing.self) != pairing(paired))
+        #expect(try !r.app.store.unreadItems().isEmpty && r.app.outbox.all().count == 1)
+        let sent = r.fake.requests.count
+        await r.app.foreground()
+        #expect(r.fake.requests.count == sent, "nothing goes to the gateway it would have paired with")
+        #expect(try r.app.outbox.all().count == 1)
+        await r.app.background()
     }
 
     /// A pairing again with the same gateway, its pin the kept pairing's, keeps everything the store holds.
