@@ -99,7 +99,7 @@ public struct RowActions: Equatable, Sendable {
         let trailingFullSwipe = mayAct && closesOnFullSwipe
 
         var menu = leading + trailing
-        if item.asker.sessionId != nil { menu.append(.openPane) }
+        if PaneSession(of: item) != nil { menu.append(.openPane) }
         if item.kind != .notice { menu.append(.notAQuestion) }
         menu.append(.copyId)
 

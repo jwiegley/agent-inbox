@@ -120,6 +120,17 @@ import AgentInboxFixtures
         #expect(RowPresentation.navigationTitle(of: poll { $0.asker.title = nil }) == "gateway")
     }
 
+    /// One rule for whether an item has a pane (ruling on Task 36's two rules): the session that asks it, on the asker's host;
+    /// a chat part that names a session the asker does not is no pane, and the row offers no Open pane for it.
+    @Test func anItemHasAPaneOnlyThroughTheSessionThatAsksIt() {
+        let asked = item(chatId)
+        #expect(PaneSession(of: asked) == PaneSession(sessionId: "48d63b54-1793914207", host: "hera"))
+        #expect(actions(asked).menu.contains(.openPane))
+        let unasked = item(chatId) { $0.asker.sessionId = nil }
+        #expect(unasked.chat?.sessionId != nil)
+        #expect(PaneSession(of: unasked) == nil && !actions(unasked).menu.contains(.openPane))
+    }
+
     @Test func eachMarkReadsAsTheDesignWritesIt() {
         #expect(RowMark.deadline("17:00Z").text == "⏲ 17:00Z")
         #expect(RowMark.deadline("09:00").text == "⏲ 09:00")

@@ -1,6 +1,25 @@
 import Foundation
 import Observation
 
+/// The session whose pane an item opens (§6.9): the session that asks it, `asker.session_id`, on the asker's host, which
+/// `AttachCommand` takes as the session's own; `nil` for an item no session asks, as the gateway's own notices, which have
+/// no pane. The one rule for whether an item has a pane: the row's Open pane, the bars' Pane, the inspector's pane and P all
+/// read it (ruling on Task 36's two rules, which paired a chat part's session with the asker's host).
+public struct PaneSession: Hashable, Sendable {
+    public let sessionId: String
+    public let host: String
+
+    public init(sessionId: String, host: String) {
+        self.sessionId = sessionId
+        self.host = host
+    }
+
+    public init?(of item: Item) {
+        guard let sessionId = item.asker.sessionId else { return nil }
+        self.init(sessionId: sessionId, host: item.asker.host)
+    }
+}
+
 /// A session's pane as the pane view shows it: the text hera captured, read again every 2 s while the view is shown (§6.9,
 /// C3.2). The pane is masked and read-only, and the model has no way to send anything to the session.
 ///

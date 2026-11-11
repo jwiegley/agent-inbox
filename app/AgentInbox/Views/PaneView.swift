@@ -2,20 +2,6 @@ import AgentInboxCore
 import SwiftUI
 import UIKit
 
-/// The session whose pane `PaneView` shows: its agent-deck id and its host, as the gateway sent them (C0.5).
-struct PaneSession: Hashable {
-    let sessionId: String
-    let host: String
-
-    /// The pane of the session that asks `item`, or for a chat that names its session only in its chat part, that one; `nil` for
-    /// an item no session asks, as the gateway's own notices, which have no pane.
-    init?(of item: Item) {
-        guard let sessionId = item.asker.sessionId ?? item.chat?.sessionId else { return nil }
-        self.sessionId = sessionId
-        self.host = item.asker.host
-    }
-}
-
 /// A session's pane (§6.9): the text hera captured, masked, in SF Mono and exactly as sent, scrolling both ways so that no
 /// line is wrapped, with `as of {HH:mm:ss}` and the line that says why the last read failed, as it stands. While the view is
 /// shown and the app is in front, `PaneModel.run` reads it every 2 s. It never takes input: the text is no field, and it cannot
