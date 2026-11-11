@@ -14,8 +14,10 @@ enum PanelSwipe {
 /// `.safeAreaBar(edge: .bottom)` on Liquid Glass, so that the scroll edge effect separates it from the context (r2). A
 /// horizontal swipe along it moves like ∨ and ∧. Every string from the gateway shows as it was sent (C0.4).
 ///
-/// `collapsed`, as a chat's pinned question is while John writes, it shows only its question's line and the answer bar, so
-/// that the bar stays in reach and the chat's messages keep their room (ruling on Task 34's composing, Task 35b).
+/// `collapsed`, as a chat's pinned question is while John writes, it shows its question's line and the answer bar, so that
+/// the bar stays in reach and the chat's messages keep their room (ruling on Task 34's composing, Task 35b); but a command
+/// stays whole, with its clipped line and warning, and a risky or protected item's question whole, since that is §6.7's
+/// guard beside the tap that answers it (`CollapsedPanel`; ruling on F4).
 struct PinnedPanelView: View {
     let screen: ItemScreen
     /// The answer bar, which is the screen's own unless the screen shows a version the item has changed from (§6.8).
@@ -47,14 +49,22 @@ struct PinnedPanelView: View {
     @ViewBuilder
     private var content: some View {
         if collapsed {
+            let kept = CollapsedPanel.of(screen, bar: bar)
             VStack(alignment: .leading, spacing: 8) {
                 if let question = screen.question {
-                    Text(verbatim: question)
-                        .font(Theme.question)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("item-question")
+                    if kept.wholeQuestion {
+                        QuestionView(question: question)
+                    } else {
+                        Text(verbatim: question)
+                            .font(Theme.question)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("item-question")
+                    }
+                }
+                if let command = kept.command {
+                    CommandView(command: command)
                 }
                 AnswerBarView(
                     bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey,

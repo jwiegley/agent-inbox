@@ -7,6 +7,29 @@ public enum TypeSize: Sendable {
     case accessibility3OrLarger
 }
 
+/// What a chat's pinned panel keeps of its screen while John writes and the panel collapses to make room for the messages
+/// (ruling on Task 34's composing, Task 35b, amended by F4): the command, whole with its clipped line and warning, whenever
+/// the screen has one, since §6.7's one guard for a risky or protected item is its action shown whole beside a deliberate
+/// tap; and the question whole for a bar that arms, a risky or protected item's. Anything else keeps its question's line.
+public struct CollapsedPanel: Equatable, Sendable {
+    /// The command kept on the collapsed panel, `nil` for a screen without one.
+    public let command: Command?
+    /// Whether the question is kept whole, rather than cut to its line.
+    public let wholeQuestion: Bool
+
+    public init(command: Command?, wholeQuestion: Bool) {
+        self.command = command
+        self.wholeQuestion = wholeQuestion
+    }
+
+    /// What `screen`'s panel keeps collapsed, with `bar` the bar it shows, the screen's own unless it shows a version the
+    /// item has changed from (§6.8).
+    public static func of(_ screen: ItemScreen, bar: AnswerBar) -> CollapsedPanel {
+        let arms = if case .options(_, _, _, _, _, _, true) = bar { true } else { false }
+        return CollapsedPanel(command: screen.command, wholeQuestion: arms)
+    }
+}
+
 /// The item screen of a poll, a yes/no item or a notice (§6): what scrolls, what is pinned, and the answer bar. A chat opens
 /// the chat screen instead (§7).
 ///

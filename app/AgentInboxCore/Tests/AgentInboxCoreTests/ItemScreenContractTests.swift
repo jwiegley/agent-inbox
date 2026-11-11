@@ -877,4 +877,31 @@ import AgentInboxFixtures
         #expect(Lines.commandClipped == "command clipped")
         #expect(Lines.answerInThePaneHeading == "Answer in the pane")
     }
+
+    /// F4: a chat's pinned panel, collapsed while John writes, keeps a screen's command whole whenever it has one, and the
+    /// question whole for a bar that arms, a risky or protected item's; a routine poll keeps its question's line alone.
+    @Test func aCollapsedPanelKeepsTheCommandAndAnArmedQuestion() {
+        let risky = item(yesNoId)
+        let riskyScreen = screen(risky)
+        guard case .options(_, _, _, _, _, _, true) = riskyScreen.bar else {
+            Issue.record("the fixture's risky yes/no arms its bar")
+            return
+        }
+        #expect(CollapsedPanel.of(riskyScreen, bar: riskyScreen.bar)
+                == CollapsedPanel(command: riskyScreen.command, wholeQuestion: true))
+        let dialog = item(yesNoId) {
+            $0.command = Command(text: "rm -rf build/ && make install", warning: "Deletes build/", clipped: true)
+        }
+        let dialogScreen = screen(dialog)
+        #expect(dialogScreen.command != nil)
+        #expect(CollapsedPanel.of(dialogScreen, bar: dialogScreen.bar).command == dialogScreen.command)
+        let routine = screen(poll())
+        #expect(CollapsedPanel.of(routine, bar: routine.bar) == CollapsedPanel(command: nil, wholeQuestion: false))
+        // A routine item whose screen has a command keeps it, though its bar does not arm.
+        let commanded = screen(poll { $0.command = Command(text: "make test", warning: nil, clipped: false) })
+        #expect(CollapsedPanel.of(commanded, bar: commanded.bar)
+                == CollapsedPanel(command: commanded.command, wholeQuestion: false))
+        // The bar the panel shows decides the question: a version John took on a changed item reads its own bar.
+        #expect(CollapsedPanel.of(riskyScreen, bar: .changed).wholeQuestion == false)
+    }
 }
