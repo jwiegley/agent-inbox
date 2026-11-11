@@ -73,7 +73,7 @@ from agent_inbox.receipts import record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
 from agent_inbox.shape.chats import RETENTION_S, shape_discussion_chat
-from agent_inbox.shape.pages import missed_menus, shape_missed_menu, shape_page, steward_of
+from agent_inbox.shape.pages import missed_menus, page_form, shape_missed_menu, shape_page, steward_of
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, items_by_ids, meta_get, meta_set, open_items, put_item, put_message,
@@ -643,7 +643,8 @@ class Engine(Withdrawal):
         with no session, is Positron's as that session is (the whole-branch review's F10); a stale steward STATUS page,
         and an error at `steward/conductor-<name>`, which name no session, with the steward's own conductor session
         (`steward_of`), so that each is Positron's only as that session is (the coordinator's ruling on Tasks 23 and
-        25)."""
+        25). A page stored already keeps the form it first took (`pages.page_form`; M11 of the whole-branch
+        review)."""
         for page in snap.state.pass_result.pages:
             try:
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
@@ -653,7 +654,8 @@ class Engine(Withdrawal):
                 session = (snap.sessions.get(page.owner) if steward is None
                            else _steward_session(steward, snap.sessions))
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
-                                  first_seen=snap.now if stored is None else parse_ts(stored["since"]))
+                                  first_seen=snap.now if stored is None else parse_ts(stored["since"]),
+                                  form=None if stored is None else page_form(stored))
                 self._store(merge(stored, item), stored, snap.now)
             except Exception as error:
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())

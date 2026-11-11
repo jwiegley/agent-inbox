@@ -1478,3 +1478,25 @@ def test_a_chat_message_the_store_refuses_keeps_no_other_message_of_the_chat_fro
     assert [(e["event"], e["item"], e["error"]) for e in events(caplog) if e["event"] == "message.failed"] == [
         ("message.failed", chat["id"], "integrityerror")]
     assert (len(tried), len(messages), report.created) == (3, 2, 1)  # the chat and its two other messages written
+
+
+def test_a_question_page_keeps_the_form_it_first_registered_in(tmp_path):
+    # M11 of the whole-branch review: the page's session moves into a menu and out of it; the page stays the chat it
+    # first was, its kind, source and display digest with it.
+    ctx = make_ctx(tmp_path)
+    idle = {**SESSIONS, ARES: dataclasses.replace(SESSIONS[ARES], substate="idle-at-empty-prompt")}
+    menu = {**SESSIONS, ARES: dataclasses.replace(SESSIONS[ARES], substate="interactive-menu")}
+    raw = {**RAW, "questions": [{"where": "local/ares-pipeline", "question": "Which layout do you want?",
+                                 "status": "waiting"}], "stalled_sessions": [], "steward_alerts": [], "errors": []}
+    (page,) = parse_pass(raw, "America/Los_Angeles").pages
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=idle, stewards={}, state=view(1, **raw),
+                                     state_changed=True))
+    run(engine.tick())
+    first = get_item(ctx.db, page.item_id)
+    for mtime, sessions in ((2, menu), (3, idle)):
+        engine.sources = FakeSources(now=T0 + mtime, router_rows=[], sessions=sessions, stewards={},
+                                     state=view(mtime, **raw), state_changed=True)
+        run(engine.tick())
+        item = get_item(ctx.db, page.item_id)
+        assert (item["kind"], item["source"], item["display_digest"]) == (
+            "chat", "page", first["display_digest"]), mtime

@@ -103,11 +103,25 @@ def _form(page: Page, dialog: tuple[str, bool] | None, session: Session | None, 
     return "prose" if session is not None or recorded is not None else "notice"
 
 
-def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+# A page's form by the kind and the source it takes (`shape_page`), and each back (`page_form`).
+_FORMS = {"permission": ("yesno", "permission"), "menu": ("poll", "menu"), "prose": ("chat", "page"),
+          "notice": ("notice", "page")}
+
+
+def page_form(item: dict) -> str | None:
+    """The form that a stored `page:` item took when it was shaped (`shape_page`), by its kind and its source; None for
+    any other pair, which no page takes."""
+    return next((form for form, shown in _FORMS.items() if shown == (item.get("kind"), item.get("source"))), None)
+
+
+def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float,
+               form: str | None = None) -> dict:
     """The `page:` item of a page that has no `question_id` and no `discussion_id`: all of it but `seq`, `rev`,
     `display_digest` and `tag`, which the store fills. `session` is the catalog's row for the page's session, None when
-    the catalog lacks it; `first_seen` is the item's `since` (C1.1). The detail, the location and the session's title
-    are cleaned before anything reads them.
+    the catalog lacks it; `first_seen` is the item's `since` (C1.1). `form` is the form that the stored item took when
+    it first registered (`page_form`), which it keeps, so that a page never moves between the rest run and the
+    blocking run with its session's substate (M11 of the whole-branch review); None for a page not yet stored, whose
+    form is decided now. The detail, the location and the session's title are cleaned before anything reads them.
 
     A question is shaped by its text, then by its session (§4.3):
     - A text that ends with `Do you want to proceed?`, or with the scanner's note (`UNVERIFIED`), is a permission
@@ -146,9 +160,9 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     text, location = _served(page.detail), sanitize(page.where)
     recorded = page.session_id if SESSION_ID.fullmatch(page.session_id) else None
     dialog = _dialog(text)
-    form = _form(page, dialog, session, recorded)
-    kind, source = {"permission": ("yesno", "permission"), "menu": ("poll", "menu"), "prose": ("chat", "page"),
-                    "notice": ("notice", "page")}[form]
+    if form not in _FORMS or (form == "permission" and dialog is None):  # a form decided now, else the one kept
+        form = _form(page, dialog, session, recorded)
+    kind, source = _FORMS[form]
     item = blank_item(page.item_id, kind, source, host_of(location))
     asker = item["asker"]
     if session is not None:

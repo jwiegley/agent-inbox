@@ -863,3 +863,22 @@ def test_a_page_keeps_its_kind_whatever_it_is_shaped_as():
         item = shaped(p, session=session)
         assert (item["kind"], item["native"]["kind"]) == (shown, p.kind)
     assert shape_pipe("scanner-silent", 1, "x", T0, "hera")["native"]["kind"] is None  # no page, no kind
+
+
+# M11 of the whole-branch review: a question page's form is decided once, when it first registers, and kept, so that
+# one page id never moves between the rest run, as a chat, and the blocking run, as a menu, with its session's
+# substate.
+
+def test_a_question_pages_form_is_the_one_it_first_took():
+    p = said("Which layout?")
+    assert (shaped(p, session=MENU_OPEN)["kind"], shaped(p, session=IDLE)["kind"]) == ("poll", "chat")  # as first seen
+    for kept, session in (("prose", MENU_OPEN), ("menu", IDLE), ("notice", IDLE), ("prose", None)):
+        item = shaped(p, session=session, form=kept)
+        assert (item["kind"], item["source"]) == {"prose": ("chat", "page"), "menu": ("poll", "menu"),
+                                                  "notice": ("notice", "page")}[kept]
+    for kept in ("prose", "menu", "notice", "permission"):
+        assert pages.page_form(shaped(p, session=MENU_OPEN, form=kept)) == (
+            kept if kept != "permission" else "menu")  # no dialog in its text: its form is read again
+    dialog = said("ls\n" + ASK)
+    assert pages.page_form(shaped(dialog, session=IDLE)) == "permission"
+    assert pages.page_form({"kind": "yesno", "source": "menu"}) is None  # no page's form
