@@ -28,12 +28,20 @@ public final class PaneModel {
     /// Counts the calls of `run()` and of `forgetText()`. A run goes on only while its own number is the latest, so that a
     /// forgotten pane stays forgotten and two runs never read at once.
     private var epoch = 0
+    /// The offline line, C11.7's `Offline · last synced {time}` from the connection, which a call that no answer that could be
+    /// read came back from shows (M13; `InboxApp.offlineLine`); `Offline` by default, the line for a device that never synced.
+    private let offlineLine: @MainActor () -> String
 
     /// A model for the pane of session `sessionId`. `sleep` waits out the 2 s between reads, and the pace a 429 asks for.
-    public init(client: GatewayClient, sessionId: String, sleep: @escaping @Sendable (Duration) async throws -> Void) {
+    /// `offlineLine` gives the connection's offline line.
+    public init(
+        client: GatewayClient, sessionId: String, sleep: @escaping @Sendable (Duration) async throws -> Void,
+        offlineLine: @escaping @MainActor () -> String = { Lines.offline(lastSynced: nil) }
+    ) {
         self.client = client
         self.sessionId = sessionId
         self.sleep = sleep
+        self.offlineLine = offlineLine
     }
 
     /// Reads the pane, waits 2 s, and reads it again, until the task is cancelled or `sleep` throws. A read that hera paces
@@ -86,7 +94,7 @@ public final class PaneModel {
         case .failure(GatewayError.refused(_, let refusal)):
             line = refusal.error.reason
         case .failure:
-            line = Lines.offline(lastSynced: nil)
+            line = offlineLine()
         }
         return Self.every
     }

@@ -12,9 +12,14 @@ public final class ConductorsModel {
     public private(set) var line: String?
 
     private let client: GatewayClient
+    /// The offline line, C11.7's `Offline · last synced {time}` from the connection, which a call that no answer that could be
+    /// read came back from shows (M13; `InboxApp.offlineLine`); `Offline` by default, the line for a device that never synced.
+    private let offlineLine: @MainActor () -> String
 
-    public init(client: GatewayClient) {
+    /// A model over `client`. `offlineLine` gives the connection's offline line.
+    public init(client: GatewayClient, offlineLine: @escaping @MainActor () -> String = { Lines.offline(lastSynced: nil) }) {
         self.client = client
+        self.offlineLine = offlineLine
     }
 
     /// Reads the fleet (`GET /v1/fleet`, CC-22) and lists its conductors.
@@ -25,7 +30,7 @@ public final class ConductorsModel {
         } catch let GatewayError.refused(_, refusal) {
             line = refusal.error.reason
         } catch {
-            line = Lines.offline(lastSynced: nil)
+            line = offlineLine()
         }
     }
 
@@ -47,7 +52,7 @@ public final class ConductorsModel {
         } catch let GatewayError.refused(_, refusal) {
             line = refusal.error.reason
         } catch {
-            line = Lines.offline(lastSynced: nil)
+            line = offlineLine()
         }
         return nil
     }

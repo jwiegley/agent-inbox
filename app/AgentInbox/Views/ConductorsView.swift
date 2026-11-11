@@ -19,7 +19,7 @@ struct ConductorsView: View {
     init(app: InboxApp, path: Binding<[Destination]>) {
         self.app = app
         _path = path
-        _model = State(initialValue: app.client.map { ConductorsModel(client: $0) })
+        _model = State(initialValue: app.client.map { ConductorsModel(client: $0, offlineLine: { app.offlineLine }) })
     }
 
     var body: some View {

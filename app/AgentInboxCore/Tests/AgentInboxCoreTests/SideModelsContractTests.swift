@@ -225,6 +225,29 @@ import Testing
         #expect(await observed({ _ = theRoster.line }, whenThis: { _ = await theRoster.revoke(device("7c1e2b9a40d3", state: .active)) }))
     }
 
+    /// M13: the pane, the review, the roster and the conductors show the connection's offline line for a call that no answer
+    /// that could be read came back from, `Offline · last synced {time}`, as the flow and the chats do; `Offline`, the line
+    /// for a device that never synced, only by default.
+    @Test func eachSideModelShowsTheConnectionsOfflineLine() async throws {
+        let line = "Offline · last synced 14:20"
+        let t = ScriptedTransport()
+        t.fail(.lan, with: .lost, times: 20)
+        t.fail(.wg, with: .lost, times: 20)
+        let waits = Waits()
+        let pane = PaneModel(
+            client: client(t), sessionId: Self.session, sleep: sleeper(waits, sent: { t.sent.count }), offlineLine: { line })
+        await pane.run()
+        let review = ReviewModel(kind: .router, client: client(t), offlineLine: { line })
+        await review.load()
+        let conductors = ConductorsModel(client: client(t), offlineLine: { line })
+        await conductors.load()
+        let roster = RosterModel(client: client(t), ownDeviceId: "7c1e2b9a40d3", offlineLine: { line })
+        _ = await roster.approve(device("111111111111"))
+        #expect(pane.line == line && review.line == line && conductors.line == line && roster.line == line)
+        _ = await conductors.openChat(conductor("director", role: "director", session: Self.director))
+        #expect(conductors.line == line)
+    }
+
     // MARK: The attach command (§6.9)
 
     /// A session on hera attaches with agent-deck alone; the id stands as it is.

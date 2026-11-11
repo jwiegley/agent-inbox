@@ -26,7 +26,7 @@ struct ReviewView: View {
     init(app: InboxApp, kind: ReviewModel.Kind) {
         self.app = app
         self.kind = kind
-        _model = State(initialValue: app.client.map { ReviewModel(kind: kind, client: $0) })
+        _model = State(initialValue: app.client.map { ReviewModel(kind: kind, client: $0, offlineLine: { app.offlineLine }) })
     }
 
     var body: some View {

@@ -607,7 +607,14 @@ public final class InboxApp {
         guard let client, let pairing else { return nil }
         return RosterModel(
             client: client, ownDeviceId: pairing.deviceId, knownDevices: store,
-            faceIDChanged: { [weak self] in self?.noteFaceIDChange() ?? false })
+            faceIDChanged: { [weak self] in self?.noteFaceIDChange() ?? false },
+            offlineLine: { [weak self] in self?.offlineLine ?? Lines.offline(lastSynced: nil) })
+    }
+
+    /// C11.7's `Offline · last synced {time}` for the connection as it stands, the one line the flow, the chats and the side
+    /// models show for a call that no answer that could be read came back from (M13; `AnswerFlow.offlineLine(_:timeZone:)`).
+    public var offlineLine: String {
+        AnswerFlow.offlineLine(connection, timeZone: timeZone)
     }
 
     // MARK: Pairing and revocation

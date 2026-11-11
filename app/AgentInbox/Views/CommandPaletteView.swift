@@ -32,7 +32,7 @@ struct CommandPaletteView: View {
         self.app = app
         self.commands = commands
         self.open = open
-        _conductors = State(initialValue: app.client.map { ConductorsModel(client: $0) })
+        _conductors = State(initialValue: app.client.map { ConductorsModel(client: $0, offlineLine: { app.offlineLine }) })
     }
 
     var body: some View {

@@ -37,10 +37,17 @@ public final class ReviewModel {
 
     private let kind: Kind
     private let client: GatewayClient
+    /// The offline line, C11.7's `Offline · last synced {time}` from the connection, which a call that no answer that could be
+    /// read came back from shows (M13; `InboxApp.offlineLine`); `Offline` by default, the line for a device that never synced.
+    private let offlineLine: @MainActor () -> String
 
-    public init(kind: Kind, client: GatewayClient) {
+    /// A model of the `kind` review. `offlineLine` gives the connection's offline line.
+    public init(
+        kind: Kind, client: GatewayClient, offlineLine: @escaping @MainActor () -> String = { Lines.offline(lastSynced: nil) }
+    ) {
         self.kind = kind
         self.client = client
+        self.offlineLine = offlineLine
     }
 
     /// The commit John may approve from the phone (C3.5; ruling on F5, F6, F15, F20): the review's `head`, while a commit was
@@ -76,7 +83,7 @@ public final class ReviewModel {
         } catch let GatewayError.refused(_, refusal) {
             line = refusal.error.reason
         } catch {
-            line = Lines.offline(lastSynced: nil)
+            line = offlineLine()
         }
     }
 
@@ -102,7 +109,7 @@ public final class ReviewModel {
         } catch let GatewayError.refused(_, refusal) {
             failure = refusal.error.reason
         } catch {
-            failure = Lines.offline(lastSynced: nil)
+            failure = offlineLine()
         }
         await load()
         if let failure { line = failure }

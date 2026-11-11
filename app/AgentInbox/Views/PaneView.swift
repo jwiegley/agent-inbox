@@ -37,7 +37,9 @@ struct PaneView: View {
     init(app: InboxApp, session: PaneSession) {
         self.app = app
         self.session = session
-        _model = State(initialValue: app.client.map { PaneModel(client: $0, sessionId: session.sessionId, sleep: app.sleep) })
+        _model = State(initialValue: app.client.map {
+            PaneModel(client: $0, sessionId: session.sessionId, sleep: app.sleep, offlineLine: { app.offlineLine })
+        })
     }
 
     var body: some View {

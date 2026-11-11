@@ -19,19 +19,24 @@ public final class RosterModel {
     private let ownDeviceId: String
     private let knownDevices: InboxStore?
     private let faceIDChanged: @MainActor () -> Bool
+    /// The offline line, C11.7's `Offline · last synced {time}` from the connection, which a call that no answer that could be
+    /// read came back from shows (M13; `InboxApp.offlineLine`); `Offline` by default, the line for a device that never synced.
+    private let offlineLine: @MainActor () -> String
 
     /// A model for the device `ownDeviceId`, the one the app runs on. `knownDevices` is the store whose known devices an
     /// approval records (`approve(_:)`, F13), `nil` to record none. `faceIDChanged` says whether Face ID's enrolment has
     /// changed since the pairing saved it, raising the `faceid` alarm when it has: the model asks it only when the `roster`
-    /// key could not sign (`InboxApp.rosterModel()` gives both; F24).
+    /// key could not sign (`InboxApp.rosterModel()` gives both; F24). `offlineLine` gives the connection's offline line.
     public init(
         client: GatewayClient, ownDeviceId: String, knownDevices: InboxStore? = nil,
-        faceIDChanged: @escaping @MainActor () -> Bool = { false }
+        faceIDChanged: @escaping @MainActor () -> Bool = { false },
+        offlineLine: @escaping @MainActor () -> String = { Lines.offline(lastSynced: nil) }
     ) {
         self.client = client
         self.ownDeviceId = ownDeviceId
         self.knownDevices = knownDevices
         self.faceIDChanged = faceIDChanged
+        self.offlineLine = offlineLine
     }
 
     /// Approves `device` (`POST /v1/devices/{id}/approve`), and says whether hera took it. hera refuses a device that is not
@@ -91,7 +96,7 @@ public final class RosterModel {
             line = refusal.error.reason
             return .notSent
         } catch is GatewayError {
-            line = Lines.offline(lastSynced: nil)
+            line = offlineLine()
             return .unknown
         } catch is CancellationError {
             return .unknown
