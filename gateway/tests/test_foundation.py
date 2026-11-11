@@ -404,8 +404,8 @@ def test_report_refuses_days_out_of_its_range_by_naming_the_range(tmp_path, caps
 # that is missing, unreadable, not TOML or refused is one line on stderr and exit 2, never a traceback, and for `serve`
 # a `server.failed` line in the log first, where the log can be opened and no other gateway serves the directory; and
 # `disable` and `enable` read no gateway.toml at all, the kill switch's path being the state directory's.
-BROKEN = {"missing": None, "not TOML": 'lan = "192.168.1.20\n', "not unicast": 'lan = "192.168.1.300"\nwg = "10.6.0.1"\n',
-          "a directory": "dir"}
+BROKEN = {"missing": None, "not TOML": 'lan = "192.168.1.20\n',
+          "not unicast": 'lan = "192.168.1.300"\nwg = "10.6.0.1"\n', "a directory": "dir"}
 
 
 def broken_toml(tmp_path, case):
@@ -456,7 +456,8 @@ def test_serve_logs_a_gateway_toml_it_cannot_take_as_server_failed_before_its_li
 def test_serve_with_no_state_directory_or_another_serve_on_it_says_its_line_alone(tmp_path, capsys):
     missing = tmp_path / "nowhere"
     assert main(["--env", "dev", "--state-dir", str(missing), "serve"]) == 2
-    assert capsys.readouterr().err == f"agent-inbox: cannot read {missing / 'gateway.toml'}: No such file or directory\n"
+    said = capsys.readouterr().err
+    assert said == f"agent-inbox: cannot read {missing / 'gateway.toml'}: No such file or directory\n"
     assert not missing.exists()
     lock = os.open(tmp_path / "serve.lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
