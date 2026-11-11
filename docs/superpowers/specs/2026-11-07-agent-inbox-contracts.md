@@ -319,7 +319,7 @@ The text set:
 
 What remains is ids, hashes and the fields that are not words: the item's id, kind, source, host, group, tool, age, state, stream, `risk.level`, `deadline`, the marks, the fingerprint, the digest and the tag. `reason.text` for such an item never quotes the asker. Its notification says only `Positron item`, with Later and Open (C7.2).
 
-Only four calls return the text set, with `withheld: false`: `GET /v1/items/{id}`, `GET /v1/items?ids=`, `GET /v1/chats/{id}/messages` and `GET /v1/sessions/{id}/pane`. The app holds what they return in memory only, drops it when it leaves the foreground, and computes a Positron item's digest from that fetched copy, so it answers one only after fetching it. Offline, the row reads `POLL · Positron item · hera · 12m`, takes no swipe, and takes no answer.
+Only four calls return the text set, with `withheld: false`: `GET /v1/items/{id}`, `GET /v1/items?ids=`, `GET /v1/chats/{id}/messages` and `GET /v1/sessions/{id}/pane`. The app holds what they return in memory only, drops it when it leaves the foreground, and computes a Positron item's digest from that fetched copy, so it answers one only after fetching it. Offline, the row reads `POLL · Positron item · hera · 12m`, takes no swipe, and takes no answer. Wherever the system can show a screen's title (the item screen, the chat, a chat's own window, and so the iPad's App Exposé, window switcher and Window menu), a Positron item or chat is titled `Positron item`, its asker shown only in the content.
 
 ### 1.7 Examples
 
@@ -517,7 +517,7 @@ A hold leaves `applied` only to be dropped, and only when its op's applier wrote
 
 - `next` is the seq of the last event returned, or `after` when none is. `head` is the highest seq at the time of the read.
 - `audit.records` holds at most 1,000 summaries after `audit_after`. The device checks each link by C4.5's formula from its stored hash, and checks each `answer_id` and `message_id` attributed to it against its own journal (§12.9). A break or a stranger raises the device's own alarm.
-- `audit.base` is `{"seq": <n>, "hash": "<64 hex>"}`, the last pruned record: `0` and 64 zeros before any prune. A device verifies from its stored checkpoint whenever the checkpoint's seq is `base.seq` or more (the base never skips a record the device could check); a device whose checkpoint is `0` verifies from `base`; a device whose checkpoint is above `0` and below `base.seq` raises the alarm `chain:<seq>` with C11.7's device line `The audit was pruned past this device's checkpoint at record {seq}.` and then verifies from `base` (amended 2026-11-08 after the app's Task 10 review).
+- `audit.base` is `{"seq": <n>, "hash": "<64 hex>"}`, the last pruned record: `0` and 64 zeros before any prune. A device verifies from its stored checkpoint whenever the checkpoint's seq is `base.seq` or more (the base never skips a record the device could check); a device whose checkpoint is `0` verifies from `base`; a device whose checkpoint is above `0` and below `base.seq` raises the alarm `chain:<seq>` with C11.7's device line `The audit was pruned past this device's checkpoint at record {seq}.` and then verifies from `base` (amended 2026-11-08 after the app's Task 10 review). A device whose checkpoint is above the page's `audit.head` raises the alarm `chain:<seq>`, `<seq>` its checkpoint's, with C11.7's device line `The audit ends before this device's checkpoint at record {seq}.`, and moves neither its checkpoint nor the time of its last verified sync. The checkpoint goes back to `0` in two ways only: when John acknowledges that alarm, which stays stored as the record, and at a pairing with another gateway (C6.1); the next sync then verifies from `base`.
 - `roster` lists every device, so the device can alarm on one it did not see approved (§13.3). `health` is C10.1.
 
 **`GET /v1/stream?after=<seq>`** returns `text/event-stream` while the app is in front:
@@ -578,6 +578,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
   ```
 
   - A hold of 0 takes effect at once, and its id still comes back.
+  - A replay (below) whose hold is no longer stored, as one pruned after it was applied, carries `due_at` `null`. The app then shows no Undo and no countdown: an answer settles by its receipt, and any other write ends there.
   - Only the device that placed a hold can cancel it; to any other, it is unknown.
   - Holds are persisted with their due times. A gateway restart drops every hold still pending, as `dropped` with `Not sent: gateway restarted`, and the item returns to the stream (UX-16).
   - If the item resolves during the hold, the hold is dropped, and the receipt and the strip say why (§6.8).
@@ -720,7 +721,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 ### 3.5 Approvals and refresh
 
-- **`POST /v1/router/approve`** takes `{"commit"}`, the `head` of the review that `GET /v1/router` served, and returns `{"commit", "approved_at", "audit_seq"}`. Errors, in this order: 400 `malformed` for a body with no commit of C0.5's form; 503 `writes_disabled` and `breaker_tripped` while the kill switch or the breaker stands (§12.7 check 3); 422 `unknown_commit` for a commit that is not one since the approved commit; 409 `review_stale` for one since it that is not the review's head, whether or not it changes the reviewed files, as a head that a later commit superseded, since a review shows the diff to its head alone, and the app reads the review again; 422 `review_altered` while a diff of the review is `diff_altered`, which only the terminal approves; 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5).
+- **`POST /v1/router/approve`** takes `{"commit"}`, the `head` of the review that `GET /v1/router` served, and returns `{"commit", "approved_at", "audit_seq"}`. Errors, in this order: 400 `malformed` for a body with no commit of C0.5's form; 503 `writes_disabled` and `breaker_tripped` while the kill switch or the breaker stands (§12.7 check 3); 422 `unknown_commit` for a commit that is not one since the approved commit; 409 `review_stale` for one since it that is not the review's head, whether or not it changes the reviewed files, as a head that a later commit superseded, since a review shows the diff to its head alone, and the app reads the review again; 422 `review_altered` while a diff of the review is `diff_altered`, which only the terminal approves; 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5). The app offers Approve for the review's `head` alone, while `approved` is not `null`, `head` is not `approved.commit` and no diff is `diff_altered`, even when `commits` is empty, since approving `head` is what clears the review; its question names `head`'s first seven characters, `Approve {commit}?`. While a diff is altered it shows C11.1's `review_altered` line in Approve's place and sends nothing. After every attempt, taken or refused, it reads the review again.
 - **`POST /v1/builds/approve`** has the same shape, and the same errors in the same order, for the app repository (§14.3).
 - **`POST /v1/refresh`** takes `{"profile_expires_at"}` and returns 202 `{"request_id", "requested_at"}`. The app sends it while hera's LAN address answers and 3 days or fewer remain. The gateway refuses (CC-23), in this order:
   - a body that is no object, or whose `profile_expires_at` is neither a timestamp nor null, 400 `malformed`;
@@ -884,11 +885,13 @@ agentinbox://pair?v=1&env=prod&gw=hera&code=<22>&lan=<ipv4>:<port>&wg=<ipv4>:<po
 | `env` | `prod` or `dev` (C4.6) |
 | `gw` | the gateway's name, shown on the phone |
 | `code` | the one-time code: 128 random bits, base64url without padding. Valid 5 minutes and consumed on first use; the gateway keeps only its SHA-256 |
-| `lan`, `wg` | the two listeners; the app tries `lan` first |
+| `lan`, `wg` | the two listeners, each an IPv4 address in 10/8, 172.16/12, 192.168/16 or 100.64/10, or in 127/8 when `env` is `dev`; the app tries `lan` first, and refuses a link with a listener anywhere else with `pair_code_invalid`'s line |
 | `pin` | the leaf certificate's SPKI SHA-256, hex (CC-2) |
 | `exp` | the code's expiry, Unix seconds |
 
 Because the code is a URL, the Camera app can open the app with it. The app's own scanner reads the same string.
+
+A link that arrives while the device keeps a pairing asks `Replace this device's pairing?` before anything of it changes. When the link's `pin` is not the kept pairing's, or the kept pairing cannot be read, the question says `This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.` and, under it, the link's `gw` and its two listeners, `hera · 192.168.1.10:7443 · 10.100.0.1:7443`; a pairing it then commits wipes the device's store, outbox, drafts, audit checkpoint and journal, as a revocation does (§13.7). A pairing with the same `pin` keeps all of them. The first link that waits for John's answer is kept, and any later one is let go until he answers.
 
 ### 6.2 `POST /v1/pair`
 
@@ -928,7 +931,7 @@ code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000,
 
 ### 6.4 A second device, and a rekey
 
-- **A second device** awaits `["terminal", "device"]`: after the terminal, an enrolled device must approve it with `roster` (`POST /v1/devices/{id}/approve`, C3.6).
+- **A second device** awaits `["terminal", "device"]`: after the terminal, an enrolled device must approve it with `roster` (`POST /v1/devices/{id}/approve`, C3.6). The app offers Approve only on a pending device whose `awaiting` is exactly `["device"]`, the terminal having confirmed it. It records that device among those it saw approved before the signed call goes, and forgets it again only when the call surely never went (hera refused it, or the key did not sign); it never reads `approved_by` for this.
 - **A rekey** after a Face ID change (§13.3) starts with `agent-inbox pair --rekey <device>` at hera, with the factor and a QR code. The device posts `POST /v1/pair` signed `<device>.sig`, with `rekey` set to its own id, `sig_key` its enrolled key, and `roster_key` the new one. The comparison code covers the new key, and the terminal confirms it as before.
 
 ### 6.5 The Device object (roster)
@@ -1427,11 +1430,12 @@ Segments in this order, joined by ` · `. The app shows those that apply.
 | Segment | From |
 |---|---|
 | `Live · synced {n} s ago`, or `Offline · last synced {time}` | the device: the stream connected and its last sync |
+| `1 alarm`, or `{n} alarms` | the device: its own alarms (§12.9) that John has not acknowledged, of every kind; the health view draws them first |
 | `Answers paused on hera` | `writes.enabled` false |
-| `Scanner silent {n} min: the stream may be incomplete` | `scanner.silent_s` of 300 or more |
+| `Scanner silent {n} min: the stream may be incomplete` | `scanner.silent_s` of 300 or more; none while it is `null` |
 | `{host} unreachable {age}` | each `hosts[]` entry with `reachable` false |
 | `Notifications down since {time}` | `notifier.state` `down` |
-| `Build expires in {n} days` (`Build expires in 1 day` when one) | the device's own profile, 3 days or fewer |
+| `Build expires in {n} days` (`Build expires in 1 day` when one), and `Build expired` once it has ended | the device's own profile, 3 days or fewer |
 | `{n} to check` | `counts.check` |
 
 A tap on the line opens the health view, which shows the whole snapshot.
@@ -1544,6 +1548,8 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `dropped` | `not_sent` (a hold that falls due while the kill switch or the breaker stands, or whose op has no applier; and one whose applier sent nothing, as for an answer its item no longer holds, which leaves `applied` for `dropped`, C2.3; an answer to a session whose answers were paused while its hold waited takes C11.1's `target_paused` line without its period) | `Not sent` |
 | `cancelled` | | (the strip closes) |
 
+While the strip offers Undo for a held write, the app may draw the line's trailing ` · Undo` segment as the Undo button: it drops exactly that segment, from `receipt.text` as from its own templates, and trims nothing else of any line the gateway composes.
+
 ### 11.3 History reasons
 
 C1.5.
@@ -1606,6 +1612,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `End of stream · …`;
 - `Face ID changed: re-pair to approve or revoke devices`;
 - `The audit was pruned past this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4's base rule, added 2026-11-08);
+- `The audit ends before this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4, for a page whose `audit.head` is below the checkpoint; acknowledging it resets the checkpoint);
 - `This build expires in {n} days` (`This build expires in 1 day` when one);
 - `Pairing failed: codes differ`;
 - `Confirm on hera: {code}`, with the code shown as `239 620`;
