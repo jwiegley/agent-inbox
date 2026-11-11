@@ -118,6 +118,9 @@ public actor SyncEngine {
     /// The events and items skipped because they could not be read, since the engine was made or since the last resync,
     /// which replaced whatever they had left stale.
     private var unreadable = 0
+    /// Whether `follow()` holds the stream open: a sync that fails meanwhile leaves the connection live while the stream was
+    /// heard within its idle bound (M33).
+    private var streamOpen = false
 
     /// `deviceName` names this device in its stranger alarms (§12.9). `now` stamps what the engine records, `sleep` waits out
     /// the reconnection delays, and `onChange` hears each change, on the engine's executor.
@@ -269,10 +272,12 @@ public actor SyncEngine {
         return read
     }
 
-    /// The outcome of a sync that threw `error`, with the connection offline.
+    /// The outcome of a sync that threw `error`, with the connection offline. A sync cancelled on its way, as the app's
+    /// background cancels one, is no news of hera: `.offline` with the connection left as it was (M33).
     private func failed(_ error: any Error) async -> SyncOutcome {
+        if error is CancellationError || Task.isCancelled { return .offline }
         guard case let GatewayError.refused(_, body) = error else {
-            wentOffline()
+            wentOffline(unlessTheStreamIsHeard: true)
             return .offline
         }
         switch body.error.code {
@@ -339,6 +344,8 @@ public actor SyncEngine {
             return nil
         }
         var parser = SSEParser()
+        streamOpen = true
+        defer { streamOpen = false }
         do {
             for try await line in lines {
                 guard let output = parser.feed(line: line) else { continue }
@@ -485,10 +492,20 @@ public actor SyncEngine {
         connection = .live(lastHeard: at)
     }
 
-    /// The last sync failed: the connection is offline since the device last heard hera.
-    private func wentOffline() {
+    /// The last sync failed: the connection is offline since the device last heard hera. A sync that no listener answered,
+    /// `unlessTheStreamIsHeard`, leaves it live while this engine's stream is open and was heard within its idle bound, the
+    /// time the transport gives it before it counts as lost: the stream is the better witness, and its end, or the sync
+    /// after it, says when hera is gone (M33). A refusal is hera's answer, whose line shows, whatever the stream does.
+    private func wentOffline(unlessTheStreamIsHeard: Bool = false) {
+        if unlessTheStreamIsHeard, streamOpen, let lastHeard, now().timeIntervalSince(lastHeard) < Self.streamHeardWithin {
+            return
+        }
         connection = .offline(lastSynced: lastHeard)
     }
+
+    /// How long an open stream counts as heard after its last frame or comment: `PinnedTransport.streamIdleTimeout`, four of
+    /// the gateway's 15-second keepalives (C2.4).
+    private static let streamHeardWithin = TimeInterval(PinnedTransport.streamIdleTimeout.components.seconds)
 
     /// C5.1's check, in a debug build: the digest the device computes for each item it stored is the `display_digest` hera
     /// served, or the build stops here. A withheld item, a Positron item among them, has no digest to compute.

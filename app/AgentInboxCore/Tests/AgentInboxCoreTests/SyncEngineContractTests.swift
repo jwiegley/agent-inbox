@@ -377,6 +377,45 @@ import AgentInboxFixtures
         #expect(await e.connection == .offline(lastSynced: synced))
         #expect(r.badges == [0] && r.changes.count == 1)
     }
+    /// M33: a sync cancelled on its way, as `stopTalking()` cancels one at the app's background, says nothing of hera: the
+    /// connection stays as it was.
+    @Test func aCancelledSyncIsNoNews() async throws {
+        let t = ScriptedTransport(), s = try InboxStore.inMemory(), r = Recorder(), clock = TestClock()
+        let e = engine(t, s, r, clock: clock)
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0))
+        #expect(await e.syncNow() == .synced(head: 0))
+        let synced = clock.now
+        let held = t.gate("GET", "/v1/sync")
+        let syncing = Task { await e.syncNow() }
+        try await held.arrived()
+        syncing.cancel()
+        #expect(await syncing.value == .offline)
+        #expect(await e.connection == .live(lastHeard: synced))
+    }
+
+    /// M33: an app sync that no listener answers while this engine's stream is open and heard from leaves the connection
+    /// live: the stream is the better witness. Once no stream is open, a failed sync goes offline as before.
+    @Test(.timeLimit(.minutes(1))) func aFailedSyncWhileTheStreamIsOpenLeavesTheConnectionLive() async throws {
+        let clock = TestClock(), fake = FakeGateway(now: { clock.now }), s = try Self.paired(), r = Recorder()
+        let e = engine(fake, s, r, clock: clock)
+        let live = Task { await e.runLive() }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !fake.requests.contains(where: { $0.path == "/v1/stream" }) {
+            try #require(ContinuousClock.now < deadline, "no stream within 60 s")
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        fake.fail(.lan, with: .notConnected, times: 1)
+        fake.fail(.wg, with: .notConnected, times: 1)
+        #expect(await e.syncNow() == .offline)
+        guard case .live = await e.connection else { Issue.record("the open stream's connection went offline"); return }
+        live.cancel()
+        _ = await live.value
+        fake.fail(.lan, with: .notConnected, times: 1)
+        fake.fail(.wg, with: .notConnected, times: 1)
+        #expect(await e.syncNow() == .offline)
+        guard case .offline = await e.connection else { Issue.record("with no stream open, a failed sync stays live"); return }
+    }
+
     @Test func aDeviceWithoutAnIdSendsNothing() async throws {
         struct NoDevice: DeviceIdentity {
             func deviceId() async -> String? { nil }
