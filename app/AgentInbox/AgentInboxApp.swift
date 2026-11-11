@@ -7,12 +7,11 @@ import os
 /// The app (§3.3): its windows over one `InboxApp`, the stream's (`RootView`) and, on the iPad, a chat's of its own, which a
 /// chat's ⋯ opens with the chat's id (`ChatWindowView`, §11), and the key map's commands in the menu bar (`KeyCommands`). It
 /// launches the app's model before anything else reaches it, then tells it of each move to and from the front, each link that
-/// opens the app, each change of network path, each touch and each shake. Every window takes the model's one `Touches`, and
-/// is blurred whenever its scene is not active, so that the app switcher's snapshot shows nothing (§9.4).
+/// opens the app, each change of network path, each touch and each shake. Each window keeps its own `Touches`, and is
+/// blurred whenever its scene is not active, so that the app switcher's snapshot shows nothing (§9.4).
 @main
 struct AgentInboxApp: App {
     @State private var running = Running()
-    @State private var touches = Touches()
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -23,7 +22,7 @@ struct AgentInboxApp: App {
 
     var body: some Scene {
         WindowGroup {
-            AppWindow(running: running, touches: touches) { app in
+            AppWindow(running: running) { app in
                 RootView(app: app)
                     .modifier(NarrowWhenAsked())
             }
@@ -32,7 +31,7 @@ struct AgentInboxApp: App {
         .onChange(of: phase, initial: true) { _, phase in running.phaseChanged(to: phase) }
         // A chat's window: no link opens one, since the stream's window shows what a link names.
         WindowGroup(for: String.self) { $chatId in
-            AppWindow(running: running, touches: touches) { app in
+            AppWindow(running: running) { app in
                 if let chatId {
                     ChatWindowView(app: app, chatId: chatId)
                 }
@@ -44,10 +43,12 @@ struct AgentInboxApp: App {
 
 /// A window over the app's model: what `content` draws of it once it is made, with the window's touches, and meanwhile the
 /// line of a store that cannot open. It is blurred whenever its scene is not active, and hands each link it gets to the model.
+/// Each window keeps its own finger state, so that a lift in one window does not release the arrivals a finger still holds
+/// in another (ruling on Task 38's touches).
 private struct AppWindow<Content: View>: View {
     let running: Running
-    let touches: Touches
     @ViewBuilder let content: (InboxApp) -> Content
+    @State private var touches = Touches()
 
     var body: some View {
         Group {
