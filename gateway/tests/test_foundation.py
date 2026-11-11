@@ -524,3 +524,40 @@ def test_build_context_refuses_a_store_of_the_other_environment(tmp_path):
     open_store(tmp_path / "inbox.sqlite3", "prod").close()  # production's store, given to the development gateway
     with pytest.raises(WrongEnvironment):
         server.build_context(load_config("dev", state_dir=tmp_path))
+
+
+# M29's second half (the residual round's ruling on the re-review of slice D): `--env dev` refuses production's default
+# state directory, and `--env prod` the development one, whatever names it, by one line on stderr and exit 2, before
+# anything is read or made, so that neither gateway's command ever begins its work in the other's directory, the
+# first store of one stamped by the other included.
+
+def default_state_dir(home, env):
+    return home / ".local/share" / {"prod": "agent-inbox", "dev": "agent-inbox-dev"}[env]
+
+
+@pytest.mark.parametrize("env,other", [("dev", "prod"), ("prod", "dev")])
+def test_an_environment_refuses_the_other_ones_default_state_directory_before_anything_is_made(tmp_path, monkeypatch,
+                                                                                            capsys, env, other):
+    monkeypatch.setenv("HOME", str(tmp_path))  # Path.home(), whose `.local/share` holds both defaults
+    theirs = default_state_dir(tmp_path, other)
+    refused = (f"agent-inbox: {theirs} is the {other} gateway's state directory, not the {env} gateway's: give --env "
+               f"{other}, or the {env} gateway's own --state-dir\n")
+    for command in (["audit", "verify"], ["serve"], ["disable"], ["enable"], ["pair", "--name", "iPhone"]):
+        assert main(["--env", env, "--state-dir", str(theirs), *command]) == 2, command
+        assert capsys.readouterr() == ("", refused)
+    assert not (tmp_path / ".local").exists()  # nothing made
+    theirs.mkdir(parents=True)
+    (tmp_path / "theirs").symlink_to(theirs)
+    for named in (tmp_path / "theirs", Path(f"{theirs}/"), tmp_path / ".local" / "share" / ".." / "share" / theirs.name):
+        assert main(["--env", env, "--state-dir", str(named), "disable"]) == 2
+        assert capsys.readouterr().err.startswith("agent-inbox: ") and not (theirs / "WRITES-DISABLED").exists()
+    assert sorted(theirs.iterdir()) == []
+
+
+def test_an_environments_own_default_and_any_other_directory_stay_its_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for env in ("prod", "dev"):
+        own = default_state_dir(tmp_path, env)
+        assert cli.StatePaths.of(env, own).state_dir == own
+        assert cli.StatePaths.of(env).state_dir == own
+        assert cli.StatePaths.of(env, tmp_path / "elsewhere").state_dir == tmp_path / "elsewhere"

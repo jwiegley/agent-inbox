@@ -99,9 +99,15 @@ def main(argv: list[str] | None = None) -> int:
     `disable` and `enable`, on its state directory's paths alone. A gateway.toml that cannot be read, as one not there,
     or that `load_config` refuses, as one that is not TOML, one with a key not listed or one whose address is not
     unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`); so is a store that is the
-    other environment's (`store.WrongEnvironment`), which no command acts on."""
+    other environment's (`store.WrongEnvironment`), which no command acts on; and so, before anything is read or made,
+    is a `--state-dir` that is the other environment's own state directory (`config.StatePaths.of`; M29's second
+    half, the residual round's ruling)."""
     args = build_parser().parse_args(argv)
-    paths = StatePaths.of(args.env, args.state_dir)
+    try:
+        paths = StatePaths.of(args.env, args.state_dir)
+    except ValueError as err:
+        print(f"agent-inbox: {err}", file=sys.stderr)
+        return 2
     if not args.reads_config:
         return args.fn(args, paths)
     try:

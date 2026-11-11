@@ -40,10 +40,18 @@ class StatePaths:
     @classmethod
     def of(cls, env: str = "prod", state_dir: Path | None = None) -> "StatePaths":
         """The state directory `state_dir` of `env`, or with none given the environment's own; an `env` that is
-        neither prod nor dev is a ValueError."""
+        neither prod nor dev is a ValueError, and so is the other environment's own state directory, by whatever name
+        it is given (`_same_directory`), so that the development gateway's commands never begin their work in
+        production's directory, nor the reverse (M29's second half, the residual round's ruling)."""
         if env not in PORTS:
             raise ValueError(f"env must be prod or dev, not {env!r}")
-        return cls(env, Path(state_dir) if state_dir is not None else Path.home() / ".local/share" / STATE_DIRS[env])
+        if state_dir is None:
+            return cls(env, default_state_dir(env))
+        other = next(name for name in PORTS if name != env)
+        if _same_directory(Path(state_dir), default_state_dir(other)):
+            raise ValueError(f"{state_dir} is the {other} gateway's state directory, not the {env} gateway's: give "
+                             f"--env {other}, or the {env} gateway's own --state-dir")
+        return cls(env, Path(state_dir))
 
     @property
     def config_path(self) -> Path:
@@ -80,6 +88,23 @@ class StatePaths:
     @property
     def bin_dir(self) -> Path:
         return self.state_dir / "bin"
+
+
+def default_state_dir(env: str) -> Path:
+    """`env`'s own state directory, under the home directory's `.local/share`."""
+    return Path.home() / ".local/share" / STATE_DIRS[env]
+
+
+def _same_directory(given: Path, other: Path) -> bool:
+    """Whether `given` names the directory `other`: the same path once each is resolved, or, where both exist, the
+    same file, since a volume that folds case, as hera's does, or a link gives one directory another name."""
+    first, second = given.expanduser().resolve(), other.resolve()
+    if first == second:
+        return True
+    try:
+        return os.path.samefile(first, second)
+    except OSError:  # either is not there: the resolved names alone decide
+        return False
 
 
 @dataclass(frozen=True)
