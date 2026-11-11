@@ -989,8 +989,13 @@ public enum Lines {
         "Hold \(seconds) s"
     }
 
-    /// The full swipe's picker (§5.6), a word that appendix A does not list since it is no line.
-    public static let fullSwipe = "Full swipe"
+    /// The full swipe's picker (§5.6): it governs only the swipe that answers, so it says so (ruling on Task 36's words; an
+    /// appendix A row the docs pass adds).
+    public static let fullSwipe = "Full swipe to answer"
+
+    /// The full swipe's footer, under its picker: the swipe that marks a notice read or a chat done for now is not the
+    /// setting's (ruling on Task 36's words; an appendix A row the docs pass adds).
+    public static let fullSwipeFooter = "A full swipe still marks a notice read or a chat done for now."
 
     /// Each choice of the full swipe's picker: `On`, `Off` and `Automatic`.
     public static func fullSwipeSetting(_ setting: FullSwipeSetting) -> String {

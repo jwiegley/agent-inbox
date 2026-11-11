@@ -2,11 +2,11 @@ import AgentInboxCore
 import SwiftUI
 
 /// John's settings (§5.6, §6.6), kept by `InboxApp.settings` in the store as they change: the hold every write waits on hera,
-/// `Hold {n} s` from 0 to 5, doubled while VoiceOver runs; and the full swipe, On, Off or Automatic, listed here since the
-/// setting's type lists no cases. While Automatic has turned the full swipe off, the screen says why, `Full swipe turned off:
-/// {n} of {m} corrected`, with the counts kept with the trip (`InboxApp.fullSwipeTripLine()`), until John changes the
-/// setting, which clears the trip (ruling on Task 27's verdict, Task 30b). Views call `Lines` members and compose no text
-/// (C11.0).
+/// `Hold {n} s` from 0 to 5, doubled while VoiceOver runs; and `Full swipe to answer`, On, Off or Automatic, listed here
+/// since the setting's type lists no cases, over the footer that says the swipe that marks read is not its own. While
+/// Automatic has turned the full swipe off, the footer also says why, `Full swipe turned off: {n} of {m} corrected`, with the
+/// counts kept with the trip (`InboxApp.fullSwipeTripLine()`), until John changes the setting, which clears the trip (ruling
+/// on Task 27's verdict, Task 30b). Views call `Lines` members and compose no text (C11.0).
 struct SettingsView: View {
     let app: InboxApp
 
@@ -30,8 +30,11 @@ struct SettingsView: View {
                     Text(verbatim: Lines.fullSwipe)
                 }
             } footer: {
-                if let tripLine = app.fullSwipeTripLine() {
-                    Text(verbatim: tripLine)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: Lines.fullSwipeFooter)
+                    if let tripLine = app.fullSwipeTripLine() {
+                        Text(verbatim: tripLine)
+                    }
                 }
             }
         }

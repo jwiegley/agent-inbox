@@ -56,7 +56,9 @@ import Testing
     /// The settings (§5.6, §6.6): the hold's stepper, and the full swipe's three choices, which the screen lists itself.
     @Test func theSettingsWords() {
         #expect((0...5).map(Lines.hold(seconds:)) == ["Hold 0 s", "Hold 1 s", "Hold 2 s", "Hold 3 s", "Hold 4 s", "Hold 5 s"])
-        #expect(Lines.fullSwipe == "Full swipe")
+        // Ruling on Task 36's words: the picker names what it governs, and its footer what it does not.
+        #expect(Lines.fullSwipe == "Full swipe to answer")
+        #expect(Lines.fullSwipeFooter == "A full swipe still marks a notice read or a chat done for now.")
         #expect([FullSwipeSetting.on, .off, .automatic].map(Lines.fullSwipeSetting) == ["On", "Off", "Automatic"])
     }
 
