@@ -494,10 +494,11 @@ struct ItemPagerView: View {
     /// digit, Y or N picks an option of its bar (`KeyMap.option(for:on:)`), and only of its bar, so that nothing answers an
     /// item the device cannot act on or a Positron item's withheld form: a routine item is answered at once, by path
     /// `keyboard`; a risky or protected one has the option armed, which the panel marks, and Return answers it by path
-    /// `keyboard`. R, C and P are the bar's Reply and Chat where it enables them, and Pane; E marks a notice or a question
-    /// read, as the ⋯ menu's Mark read does; Space and ⇧Space page its context; Z undoes John's latest write, the pager then
-    /// going back to the item; and Escape lets an armed answer go, or goes back, as Back does. Everything else is the
-    /// window's.
+    /// `keyboard`. An option or Confirm chosen by a pointer in the menu bar, or by a tap in the palette, answers by path
+    /// `screen` (`ScreenCommands.chosenBy`). R, C and P are the bar's Reply and Chat where it enables them, and Pane; E marks
+    /// a notice or a question read, as the ⋯ menu's Mark read does; Space and ⇧Space page its context; Z undoes John's latest
+    /// write, the pager then going back to the item; and Escape lets an armed answer go, or goes back, as Back does.
+    /// Everything else is the window's.
     private func keyCommand(
         _ action: KeyAction, on screen: ShownScreen?, armedKey: String?, in walk: ItemPager.Walk
     ) -> (@MainActor () -> Void)? {
@@ -514,12 +515,12 @@ struct ItemPagerView: View {
             if case .options(_, _, _, _, _, _, true) = screen.bar {
                 return { armed = ArmedAnswer(itemId: item.id, key: option.key) }
             }
-            return { answer(option.key, condition: nil, on: item, path: .keyboard) }
+            return { answer(option.key, condition: nil, on: item, path: commands.chosenBy) }
         case .confirm:
             guard let item, let armedKey else { return nil }
             return {
                 armed = nil
-                answer(armedKey, condition: nil, on: item, path: .keyboard)
+                answer(armedKey, condition: nil, on: item, path: commands.chosenBy)
             }
         case .reply:
             guard let item, screen?.bar.escapes.reply?.enabled == true else { return nil }

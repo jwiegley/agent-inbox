@@ -80,12 +80,7 @@ struct RootView: View {
         .environment(\.windowKeys, windowKeys)
         .focusedSceneValue(\.windowKeys, windowKeys)
         .sheet(item: $keySheet) { sheet in
-            switch sheet {
-            case .keyMap:
-                KeyMapView()
-            case .palette(let screen):
-                CommandPaletteView(app: app, commands: { screen?.command($0) ?? windowCommand($0, from: nil) }, open: show)
-            }
+            KeySheetContent(sheet: sheet, app: app, windowCommand: { windowCommand($0, from: $1) }, open: show)
         }
         .onChange(of: app.routeRequests) { follow(app.route) }
         .background(SceneCover(covered: scenePhase != .active))
@@ -375,7 +370,7 @@ struct RootView: View {
 }
 
 /// What a key opens over the window (§11): the key map, or the palette with the commands of the screen the keys were in.
-private enum KeySheet: Identifiable {
+enum KeySheet: Identifiable {
     case keyMap
     case palette(KeyResponder?)
 
@@ -383,6 +378,25 @@ private enum KeySheet: Identifiable {
         switch self {
         case .keyMap: "key-map"
         case .palette: "palette"
+        }
+    }
+}
+
+/// The sheet a key opened over a window, the stream's or a chat's own: the key map, or the palette on the commands of the
+/// screen the keys were in, then the window's (`windowCommand`), whose items and chats open where the window shows them
+/// (`open`).
+struct KeySheetContent: View {
+    let sheet: KeySheet
+    let app: InboxApp
+    let windowCommand: @MainActor (KeyAction, KeyResponder?) -> (@MainActor () -> Void)?
+    let open: @MainActor (Destination) -> Void
+
+    var body: some View {
+        switch sheet {
+        case .keyMap:
+            KeyMapView()
+        case .palette(let screen):
+            CommandPaletteView(app: app, commands: { screen?.command($0, by: $1) ?? windowCommand($0, nil) }, open: open)
         }
     }
 }
@@ -432,12 +446,20 @@ struct DestinationScreen: View {
 /// together: the chat's screen at the root of a stack of its own, which takes the pane it opens. Going on from the chat, by
 /// Done for now or Next, closes the window, whose stream is the main window's, and so does a revocation, which wipes what it
 /// shows (§13.7). While the scene is not active, the window is covered as the main one is (C1.6, §13.13).
+///
+/// The window has its own keys (ruling on Task 39's chat window): ⌘K opens the palette on the chat's commands, whose items
+/// and chats open over the chat here, `?` the key map, Escape closes either, and Z or ⌘Z undoes John's latest write. The
+/// stream's screens, search, the sidebar's entries and the inspector are the main window's, and do nothing here.
 struct ChatWindowView: View {
     let app: InboxApp
     let chatId: String
     /// The window's stack, the chat first, as on the iPhone's stream; once it no longer begins with the chat, the window
     /// closes.
     @State private var path: [Destination]
+    /// The sheet a key opened over the window: the key map or the palette.
+    @State private var keySheet: KeySheet?
+    /// The window's commands, which the keys and the menu bar read as they act.
+    @State private var windowCommands = WindowCommands()
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
 
@@ -460,7 +482,32 @@ struct ChatWindowView: View {
         .onChange(of: app.route) { _, route in
             if route == .pairing { dismissWindow() }
         }
+        .environment(\.windowKeys, windowKeys)
+        .focusedSceneValue(\.windowKeys, windowKeys)
+        .sheet(item: $keySheet) { sheet in
+            KeySheetContent(sheet: sheet, app: app, windowCommand: windowCommand) { path.append($0) }
+        }
         .background(SceneCover(covered: scenePhase != .active))
+    }
+
+    /// The window's own commands, which the chat's keys and the menu bar reach.
+    private var windowKeys: WindowKeys {
+        WindowKeys(windowCommands, windowCommand)
+    }
+
+    /// What the chat's window does of the key map's actions: ⌘K, the palette on `screen`'s commands; `?`, the key map;
+    /// Escape, the sheet a key opened; Z or ⌘Z, John's latest write undone. Nothing while it pairs.
+    private func windowCommand(_ action: KeyAction, from screen: KeyResponder?) -> (@MainActor () -> Void)? {
+        guard app.route != .pairing else { return nil }
+        switch action {
+        case .palette: return { keySheet = .palette(screen) }
+        case .keyMap: return { keySheet = .keyMap }
+        case .escape:
+            guard keySheet != nil else { return nil }
+            return { keySheet = nil }
+        case .undo: return app.undoCommand()
+        default: return nil
+        }
     }
 
     /// What the window's stack pushes over the chat.

@@ -9,6 +9,17 @@ import UIKit
 @MainActor
 final class ScreenCommands {
     var command: @MainActor (_ action: KeyAction) -> (@MainActor () -> Void)? = { _ in nil }
+    /// How the command running now was chosen: by a key, `keyboard`, or by a pointer or a tap in the menu bar or the palette,
+    /// `screen`, which an answer records as its path, so that the time log does not count a click as the keyboard (§6.12;
+    /// ruling on Task 39's pointer path). It is `keyboard` but while such a command runs.
+    private(set) var chosenBy: AnswerPath = .keyboard
+
+    /// `run`, chosen by `path`, which `chosenBy` says while it runs.
+    fileprivate func run(_ run: @MainActor () -> Void, by path: AnswerPath) {
+        chosenBy = path
+        defer { chosenBy = .keyboard }
+        run()
+    }
 }
 
 /// A screen's commands as its keys and the menu bar take them (`takesKeys`): its `ScreenCommands`, which a key or a command
@@ -28,10 +39,14 @@ struct KeyResponder: Equatable {
         enabled = KeyCommands.actions.map { command($0) != nil }
     }
 
-    /// What `action` does on the screen now, `nil` for nothing.
+    /// What `action` does on the screen now, `nil` for nothing, chosen by `path`: a key's, or a pointer's or a tap's in the
+    /// menu bar or the palette (`ScreenCommands.chosenBy`).
     @MainActor
-    func command(_ action: KeyAction) -> (@MainActor () -> Void)? {
-        commands.command(action)
+    func command(_ action: KeyAction, by path: AnswerPath = .keyboard) -> (@MainActor () -> Void)? {
+        guard let run = commands.command(action) else { return nil }
+        guard path != .keyboard else { return run }
+        let commands = commands
+        return { commands.run(run, by: path) }
     }
 
     /// Whether `action` did something on the screen as it was last drawn.
@@ -228,7 +243,7 @@ private struct KeyCatcher: UIViewRepresentable {
         }
 
         /// While active, becomes its window's catcher and the first responder, unless a text field or text view is being
-        /// typed in (`Typing`); once not active, lets both go.
+        /// typed in (`Typing`) or something is presented over the window; once not active, lets both go.
         func claim() {
             guard let window else { return }
             guard active else {
@@ -237,7 +252,12 @@ private struct KeyCatcher: UIViewRepresentable {
                 return
             }
             CatcherView.catchers.setObject(self, forKey: window)
-            guard !isFirstResponder, !Typing.watch.isTyping(in: window) else { return }
+            // Under a sheet, a dialog or a menu presented over the window the responder is theirs: their own keys, as a
+            // sheet's Escape and ⌘Return, act there, and the presses that reach the window still give Escape to the window
+            // (ruling on Task 39's sheets).
+            guard !isFirstResponder, !Typing.watch.isTyping(in: window),
+                  window.rootViewController?.presentedViewController == nil
+            else { return }
             becomeFirstResponder()
         }
 
@@ -297,19 +317,58 @@ extension UIWindow {
     override open func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         let catcher = Typing.watch.isTyping(in: self) ? nil : KeyCatcher.CatcherView.catcher(in: self)
         let left = catcher?.take(presses) ?? presses
+        KeysDown.pressed.formUnion(left)
         if !left.isEmpty { super.pressesBegan(left, with: event) }
     }
 
     override open func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        KeysDown.pressed.subtract(presses)
         let left = KeyCatcher.CatcherView.catcher(in: self)?.ends(of: presses) ?? presses
         if !left.isEmpty { super.pressesEnded(left, with: event) }
     }
 
     override open func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        KeysDown.pressed.subtract(presses)
         let left = KeyCatcher.CatcherView.catcher(in: self)?.ends(of: presses) ?? presses
         if !left.isEmpty { super.pressesCancelled(left, with: event) }
     }
 }
+
+/// The presses that went on past the windows' catchers toward the menu bar's commands and are still down: while one is, a
+/// command of the menu bar that runs was chosen by a key, and while none is, by a pointer (ruling on Task 39's pointer path).
+@MainActor
+enum KeysDown {
+    fileprivate static var pressed: Set<UIPress> = []
+
+    /// How a command of the menu bar that runs now was chosen.
+    static var path: AnswerPath {
+        pressed.isEmpty ? .screen : .keyboard
+    }
+}
+
+#if DEBUG
+/// The overrides of `UIWindow` above, and `motionEnded` for the shake (`ShakeDetector`), stand on UIKit implementing these
+/// methods on UIResponder alone, so that each overrides UIResponder's and calls it through `super`. Were a later UIKit to give
+/// UIWindow its own, the override would shadow it, and nothing would say so: a Debug build checks at launch that UIWindow
+/// holds one implementation of each, this app's (ruling on Task 39's presses override).
+@MainActor
+enum WindowOverrides {
+    static func check() {
+        let selectors = [
+            #selector(UIResponder.pressesBegan(_:with:)), #selector(UIResponder.pressesEnded(_:with:)),
+            #selector(UIResponder.pressesCancelled(_:with:)), #selector(UIResponder.motionEnded(_:with:)),
+        ]
+        var count: UInt32 = 0
+        guard let methods = class_copyMethodList(UIWindow.self, &count) else { return }
+        defer { free(methods) }
+        let names = (0..<Int(count)).map { method_getName(methods[$0]) }
+        for selector in selectors {
+            let held = names.filter { $0 == selector }.count
+            assert(held == 1, "UIWindow holds \(held) implementations of \(selector): UIKit now implements it on UIWindow")
+        }
+    }
+}
+#endif
 
 /// Where a screen notes the window it is in (`WindowReader`), read as UIKit's notifications come, never drawn from.
 @MainActor
@@ -583,18 +642,22 @@ struct KeyCommands: Commands {
     /// or the window did something with it as each was last drawn. The focused values are read in `body` alone; what they
     /// hold is read as the command acts, which then does what the screen or the window does at that moment, unless
     /// something is presented over the window and the action is not Escape, or its key is a bare one and a text field or
-    /// text view is being typed in (`Typing`), whose key it is.
+    /// text view is being typed in (`Typing`), whose key it is. A bare key takes no automatic repeat, and a command chosen
+    /// with no key down was a pointer's, which an answer records as `screen` (`KeysDown`).
     private func command(_ action: KeyAction, _ key: KeyEquivalent? = nil, _ modifiers: EventModifiers = .command)
         -> some View
     {
         let screen = item ?? stream, window = window, bare = key != nil && modifiers.isSubset(of: .shift)
         return Button {
             guard action == .escape || !KeyCommands.presenting, !(bare && Typing.watch.isTyping()) else { return }
-            (screen?.command(action) ?? window?.command(action, screen))?()
+            (screen?.command(action, by: KeysDown.path) ?? window?.command(action, screen))?()
         } label: {
             Text(verbatim: KeyCommands.title(of: action))
         }
         .keyboardShortcut(key.map { KeyboardShortcut($0, modifiers: modifiers) })
+        // A bare key held down acts once: a held digit must not answer each item the pass brings (ruling on Task 39's
+        // repeats).
+        .buttonRepeatBehavior(bare ? .disabled : .automatic)
         .disabled(!(screen?.enables(action) ?? false) && !(window?.enables(action) ?? false))
     }
 

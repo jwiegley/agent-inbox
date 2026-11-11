@@ -15,6 +15,12 @@ struct AgentInboxApp: App {
     @State private var touches = Touches()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        #if DEBUG
+        WindowOverrides.check()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             AppWindow(running: running, touches: touches) { app in

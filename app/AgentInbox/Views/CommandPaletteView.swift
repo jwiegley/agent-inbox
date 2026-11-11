@@ -11,8 +11,9 @@ import SwiftUI
 /// (C1.6, §13.13), and its title is the row's (`RowPresentation`). Views call `Lines` members and compose no text (C11.0).
 struct CommandPaletteView: View {
     let app: InboxApp
-    /// What the keys did where they were when the palette opened: the screen's commands, then the window's.
-    let commands: @MainActor (KeyAction) -> (@MainActor () -> Void)?
+    /// What the keys did where they were when the palette opened, the screen's commands, then the window's, chosen by a
+    /// tap, `screen`, or by Return, `keyboard`, which an answer records as its path.
+    let commands: @MainActor (KeyAction, AnswerPath) -> (@MainActor () -> Void)?
     /// Shows an item's screen or a chat, where the window shows what a row opens.
     let open: @MainActor (Destination) -> Void
 
@@ -26,7 +27,7 @@ struct CommandPaletteView: View {
     @FocusState private var typing: Bool
 
     init(
-        app: InboxApp, commands: @escaping @MainActor (KeyAction) -> (@MainActor () -> Void)?,
+        app: InboxApp, commands: @escaping @MainActor (KeyAction, AnswerPath) -> (@MainActor () -> Void)?,
         open: @escaping @MainActor (Destination) -> Void
     ) {
         self.app = app
@@ -81,7 +82,7 @@ struct CommandPaletteView: View {
         .textInputAutocapitalization(.never)
         .submitLabel(.go)
         .onSubmit {
-            if found.indices.contains(highlighted) { choose(found[highlighted]) }
+            if found.indices.contains(highlighted) { choose(found[highlighted], by: .keyboard) }
         }
         .onKeyPress(.downArrow) {
             highlighted = min(highlighted + 1, max(found.count - 1, 0))
@@ -117,7 +118,7 @@ struct CommandPaletteView: View {
 
     private func row(_ entry: Found, highlighted: Bool) -> some View {
         Button {
-            choose(entry)
+            choose(entry, by: .screen)
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: entry.title)
@@ -143,9 +144,7 @@ struct CommandPaletteView: View {
     /// the field is empty. An action is found by its name, a conductor by its name, and an item by its id, short or whole,
     /// or by its title.
     private func found() -> [Found] {
-        let actions = KeyCommands.actions.filter { $0 != .palette }.compactMap { action in
-            commands(action).map { Found.action(action, run: $0) }
-        }
+        let actions = KeyCommands.actions.filter { $0 != .palette && commands($0, .keyboard) != nil }.map(Found.action)
         let fleet = (conductors?.conductors ?? []).map(Found.conductor)
         let items = app.stream.rows.map { item in
             let row = RowPresentation.make(item: item, local: app.local, now: app.now(), timeZone: app.timeZone)
@@ -154,11 +153,12 @@ struct CommandPaletteView: View {
         return (actions + fleet + items).filter { $0.matches(query) }
     }
 
-    private func choose(_ entry: Found) {
+    /// Takes `entry`, chosen by a tap, `screen`, or by Return, `keyboard` (ruling on Task 39's pointer path).
+    private func choose(_ entry: Found, by path: AnswerPath) {
         switch entry {
-        case .action(_, let run):
+        case .action(let action):
             dismiss()
-            run()
+            commands(action, path)?()
         case .conductor(let conductor):
             openChat(with: conductor)
         case .item(let item, _):
@@ -183,7 +183,7 @@ struct CommandPaletteView: View {
 
 /// One thing the palette found.
 private enum Found: Identifiable {
-    case action(KeyAction, run: @MainActor () -> Void)
+    case action(KeyAction)
     case conductor(Conductor)
     /// An item of the stream, with its row's title.
     case item(Item, title: String)
@@ -202,7 +202,7 @@ private enum Found: Identifiable {
 
     var id: String {
         switch self {
-        case .action(let action, _): "action-\(KeyCommands.title(of: action))"
+        case .action(let action): "action-\(KeyCommands.title(of: action))"
         case .conductor(let conductor): "conductor-\(conductor.name)"
         case .item(let item, _): "item-\(item.id)"
         }
@@ -210,7 +210,7 @@ private enum Found: Identifiable {
 
     var title: String {
         switch self {
-        case .action(let action, _): KeyCommands.title(of: action)
+        case .action(let action): KeyCommands.title(of: action)
         case .conductor(let conductor): conductor.name
         case .item(_, let title): title
         }
