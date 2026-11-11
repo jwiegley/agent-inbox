@@ -45,6 +45,27 @@ final class SideUITests: XCTestCase {
         XCTAssertTrue(dash.firstMatch.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(dash.count, 3)
     }
+    /// F2: an alarm the device raised stands in the freshness line as its second segment, and the health view the line opens
+    /// shows it first, with Acknowledge, which takes it out of both.
+    func testAStandingAlarmShowsInTheFreshnessLineAndFirstInHealth() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureAlarm", "YES"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · 1 alarm · clio unreachable 1h")
+        app.buttons["freshness"].tap()
+        XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
+        let alarm = app.descendants(matching: .any).matching(identifier: "alarm-stranger:6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b")
+            .firstMatch
+        // First in the view: on screen as it opens, with no swipe, above the gateway's section.
+        XCTAssertTrue(alarm.waitForExistence(timeout: 5) && alarm.isHittable)
+        XCTAssertTrue(app.staticTexts["Alarms"].exists)
+        alarm.buttons["Acknowledge"].tap()
+        XCTAssertTrue(alarm.waitForNonExistence(timeout: 5))
+        app.backOnTheStack()
+        XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · clio unreachable 1h")
+    }
     func testConductorsAndSettings() {
         app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
         app.staticTexts["director"].tap()

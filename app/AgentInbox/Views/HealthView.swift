@@ -4,8 +4,9 @@ import UniformTypeIdentifiers
 
 /// The health view (§5.3, C10.1, C10.2), which the freshness line opens: whether the stream can be trusted, and why not.
 ///
-/// First the freshness line itself, a second at a time, over `as of {HH:mm:ss}`, the time of hera's snapshot; then the whole
-/// snapshot, in C10.1's order: the gateway, the scanner, the hosts, the sources, the writes, with `Clear the breaker` while it
+/// First the freshness line itself, a second at a time, over `as of {HH:mm:ss}`, the time of hera's snapshot; then the
+/// device's alarms that stand, each with Acknowledge (§12.9), which the line's `{n} alarms` leads to (ruling on F2); then the
+/// whole snapshot, in C10.1's order: the gateway, the scanner, the hosts, the sources, the writes, with `Clear the breaker` while it
 /// is tripped, the router copy, with `Review router`, the notifier, the executors, the builds, with `Review builds`, and the
 /// day's reconciliation. A section the gateway left out of its snapshot shows nothing of itself, and before the first sync
 /// none of them shows; the two reviews are offered all the same, since each reads hera for itself.
@@ -14,8 +15,9 @@ import UniformTypeIdentifiers
 /// of its `sig` and `roster` points (`InboxApp.thisDevice()`), `Listener: LAN` or `Listener: WireGuard` for the listener that
 /// answered last, read again at each update, its build's commit and `This build expires in {n} days`. Then the roster, with
 /// Approve on a device that waits for it and Revoke, once John has confirmed `Revoke {name}?`, on any other but this one and
-/// those revoked already, each signed with `roster`, so that Face ID asks each time (C3.6, C4.4; `RosterModel`); the alarms
-/// that stand, each with Acknowledge (§12.9); and Export time log, which shares `agent-inbox-times.json` (§6.12).
+/// those revoked already, each signed with `roster`, so that Face ID asks each time (C3.6, C4.4; `RosterModel`); and Export
+/// time log, which shares `agent-inbox-times.json` (§6.12). Each time carries its day and month when it is not today's
+/// (`Lines.dated`; ruling on Task 36's health times).
 ///
 /// Every word of the gateway's shows as it was sent (C0.4), and the device's own come from `Lines` (C11.0). A roster act hera
 /// took is followed by a sync, which brings the roster and the breaker as hera now has them (C2.4).
@@ -45,6 +47,8 @@ struct HealthView: View {
     var body: some View {
         Form {
             freshness
+            // The alarms that stand come first, where the freshness line's `{n} alarms` leads (ruling on F2).
+            alarms
             if let health = app.health {
                 readsAndWrites(health)
             }
@@ -58,7 +62,6 @@ struct HealthView: View {
             }
             thisDevice
             rosterSection
-            alarms
             Section {
                 ShareLink(item: TimeLogFile(timing: app.timing), preview: SharePreview(Lines.exportTimeLog)) {
                     Text(verbatim: Lines.exportTimeLog)
@@ -97,7 +100,7 @@ struct HealthView: View {
             }
         } footer: {
             if let at = app.health?.at {
-                Text(verbatim: Lines.asOf(Lines.hms(at.date, app.timeZone)))
+                Text(verbatim: Lines.asOf(hms(at)))
             }
         }
     }
@@ -120,7 +123,7 @@ struct HealthView: View {
         if let scanner = health.scanner {
             Section {
                 if let lastPass = scanner.lastPassAt {
-                    Field(Lines.lastPass, Lines.hms(lastPass.date, app.timeZone))
+                    Field(Lines.lastPass, hms(lastPass))
                 }
                 Field(Lines.lastPassSucceeded, yesOrNo(scanner.lastPassOk))
                 Field(Lines.silentFor, Lines.seconds(scanner.silentS))
@@ -354,7 +357,7 @@ struct HealthView: View {
         }
     }
 
-    /// The device's alarms that stand, each with Acknowledge.
+    /// The device's alarms that stand, each with Acknowledge, identified `alarm-<id>`.
     @ViewBuilder
     private var alarms: some View {
         if !app.alarms.isEmpty {
@@ -373,6 +376,8 @@ struct HealthView: View {
                         }
                         .buttonStyle(.bordered)
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("alarm-\(alarm.id)")
                 }
             } header: {
                 Text(verbatim: Lines.alarms)
@@ -406,8 +411,14 @@ struct HealthView: View {
 
     // MARK: Values
 
+    /// `HH:mm`, with its day and month before it when it is not today's.
     private func hm(_ time: WireTime) -> String {
-        Lines.hm(time.date, app.timeZone)
+        Lines.dated(time.date, now: app.now(), app.timeZone)
+    }
+
+    /// `HH:mm:ss`, with its day and month before it when it is not today's.
+    private func hms(_ time: WireTime) -> String {
+        Lines.dated(time.date, now: app.now(), app.timeZone, seconds: true)
     }
 
     /// `Yes`, `No`, or a dash for a field the snapshot gives as null (F19).

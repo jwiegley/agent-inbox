@@ -554,17 +554,18 @@ public final class InboxApp {
     // MARK: What the screens show
 
     /// The freshness line (§5.3, C10.2): `FreshnessLine` over the connection, hera's refusal while it is the last request's
-    /// (the connection went offline with it and nothing was heard since), the stored health and counts, and the days the
-    /// build's profile has left, `Build expired` in place of 0 once it has ended (ruling on an ended profile, Task 18), in the
-    /// segment of the build's kind (ruling on Task 30's freshness line, Task 30b); then `{n} items could not be read` while
-    /// the syncs skip anything (appendix A).
+    /// (the connection went offline with it and nothing was heard since), the alarms that stand (`alarms`, every kind of
+    /// them: the chain's, a stranger answer, an unseen device, Face ID's change and a rewound audit), the stored health and
+    /// counts, and the days the build's profile has left, `Build expired` in place of 0 once it has ended (ruling on an
+    /// ended profile, Task 18), in the segment of the build's kind (ruling on Task 30's freshness line, Task 30b); then `{n}
+    /// items could not be read` while the syncs skip anything (appendix A).
     public var freshness: String {
         let at = now()
         let daysLeft = build.profileExpiresAt.map { BuildExpiry.daysLeft(expires: $0.date, now: at) }
         let refusal: String? = connection.isLive ? nil : lastRefusalLine
         var segments = FreshnessLine.kindedSegments(
-            connection: connection, refusal: refusal, health: health, counts: counts, buildDaysLeft: daysLeft, now: at,
-            timeZone: timeZone)
+            connection: connection, refusal: refusal, alarms: alarms.count, health: health, counts: counts,
+            buildDaysLeft: daysLeft, now: at, timeZone: timeZone)
         if daysLeft == 0, let expiry = segments.firstIndex(where: { $0.kind == .buildExpires }) {
             segments[expiry].text = Lines.buildExpired
         }

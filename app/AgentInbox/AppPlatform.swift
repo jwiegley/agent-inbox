@@ -97,13 +97,19 @@ enum AppPlatform {
     }
 
     /// In fixture mode, stores the pairing `InboxAppTests` uses, with `app`'s environment, before `launched()` reads it;
-    /// `unpaired` stores none.
+    /// `unpaired` stores none. Launched with `-AIFixtureAlarm YES` as well, the store holds a standing alarm of a stranger
+    /// answer in this device's name, which the fake gateway's empty audit never raises, so that a UI test sees the freshness
+    /// line's `1 alarm` and the health view's alarms (ruling on F2).
     static func storeFixturePairing(in app: InboxApp) {
         guard let fixture, fixture != unpaired else { return }
         try? app.store.setMeta(.pairing, Pairing(
             gateway: "hera", env: app.platform.env, lan: HostPort(host: "192.168.1.10", port: 7443),
             wg: HostPort(host: "10.100.0.1", port: 7443), pin: String(repeating: "a", count: 64), deviceId: "7c1e2b9a40d3",
             name: "iPhone", keysEnrolled: true))
+        if UserDefaults.standard.bool(forKey: "AIFixtureAlarm") {
+            try? app.store.raise(.stranger(
+                id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", deviceName: "iPhone", at: WireTime(date: app.now())))
+        }
     }
     #endif
 }

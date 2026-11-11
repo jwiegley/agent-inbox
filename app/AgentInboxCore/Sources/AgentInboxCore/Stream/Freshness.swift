@@ -16,7 +16,9 @@ public enum FreshnessLine {
     ///
     /// The first is always there: `Live · synced {n} s ago` or `Offline · last synced {HH:mm}`, which is `Offline` alone when
     /// the device has never synced, replaced by `refusal` (hera's own line, as it stands) when the last request was refused.
-    /// Then: `Answers paused on hera` when `writes.enabled` is false; `Scanner silent {n} min: the stream may be incomplete`
+    /// Then `1 alarm` or `{n} alarms` while `alarms`, the device's own alarms John has not acknowledged, stand (§12.9, §13.3),
+    /// second so that a line cut short keeps it (ruling on F2: the app posts no notification, and an alarm nobody sees is no
+    /// alarm). Then: `Answers paused on hera` when `writes.enabled` is false; `Scanner silent {n} min: the stream may be incomplete`
     /// from `scanner.silent_s` of 300; `{host} unreachable {age}` for each `hosts[]` entry that is not reachable, in the
     /// gateway's order; `Notifications down since {HH:mm}` when `notifier.state` is `down`; `Build expires in {n} days` when
     /// `buildDaysLeft` is 3 or fewer; and `{n} to check` when `counts.check` is above 0.
@@ -24,19 +26,19 @@ public enum FreshnessLine {
     /// A `health` or `counts` the device has not received yet adds nothing: a section the gateway left out says nothing about
     /// itself. Times are `HH:mm` in `timeZone`.
     public static func segments(
-        connection: ConnectionState, refusal: String?, health: Health?, counts: Counts?, buildDaysLeft: Int?, now: Date,
-        timeZone: TimeZone
+        connection: ConnectionState, refusal: String?, alarms: Int = 0, health: Health?, counts: Counts?, buildDaysLeft: Int?,
+        now: Date, timeZone: TimeZone
     ) -> [String] {
         kindedSegments(
-            connection: connection, refusal: refusal, health: health, counts: counts, buildDaysLeft: buildDaysLeft, now: now,
-            timeZone: timeZone
+            connection: connection, refusal: refusal, alarms: alarms, health: health, counts: counts,
+            buildDaysLeft: buildDaysLeft, now: now, timeZone: timeZone
         ).map(\.text)
     }
 
     /// What a segment says, so that a caller finds a segment by what it is, never by its text (ruling on Task 30's freshness
     /// line, Task 30b).
     enum SegmentKind: Equatable {
-        case connection, answersPaused, scannerSilent, hostUnreachable, notificationsDown, buildExpires, toCheck
+        case connection, alarms, answersPaused, scannerSilent, hostUnreachable, notificationsDown, buildExpires, toCheck
     }
 
     /// A segment of the line and what it says.
@@ -45,15 +47,18 @@ public enum FreshnessLine {
         var text: String
     }
 
-    /// `segments(connection:refusal:health:counts:buildDaysLeft:now:timeZone:)`, each with its kind; the first, the connection
+    /// `segments(connection:refusal:alarms:health:counts:buildDaysLeft:now:timeZone:)`, each with its kind; the first, the connection
     /// or hera's refusal, is `.connection`.
     static func kindedSegments(
-        connection: ConnectionState, refusal: String?, health: Health?, counts: Counts?, buildDaysLeft: Int?, now: Date,
-        timeZone: TimeZone
+        connection: ConnectionState, refusal: String?, alarms: Int = 0, health: Health?, counts: Counts?, buildDaysLeft: Int?,
+        now: Date, timeZone: TimeZone
     ) -> [Segment] {
         var segments = [
             Segment(kind: .connection, text: refusal ?? connectionSegment(connection, now: now, timeZone: timeZone)),
         ]
+        if alarms > 0 {
+            segments.append(Segment(kind: .alarms, text: Lines.standingAlarms(alarms)))
+        }
         if health?.writes?.enabled == false {
             segments.append(Segment(kind: .answersPaused, text: Lines.answersPaused))
         }

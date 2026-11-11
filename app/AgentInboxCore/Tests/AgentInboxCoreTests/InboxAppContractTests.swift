@@ -1354,6 +1354,28 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(f.requests.count == sent)
     }
 
+    /// F2: the freshness line counts every alarm that stands, of each kind, slices A's rewound audit and B's Face ID change
+    /// among them, as its second segment, and an acknowledged one no longer.
+    @Test func theFreshnessLineCountsTheAlarmsThatStand() async throws {
+        let device = Device(
+            deviceId: "9f2a3b4c5d6e", name: "iPad", platform: "ipados", keyStorage: "secure-enclave", state: .active,
+            awaiting: [], pairedAt: nil, revokedAt: nil, approvedBy: nil, sigKeySha256: "", rosterKeySha256: "", build: nil)
+        let a = try await launched(platform(fake())) { app in
+            try app.store.raise(.chainBroken(seq: 7, at: WireTime(date: t0)))
+            try app.store.raise(.chainRewound(seq: 9, at: WireTime(date: t0)))
+            try app.store.raise(.stranger(id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", deviceName: "iPhone", at: WireTime(date: t0)))
+            try app.store.raise(.unseen(device, at: WireTime(date: t0)))
+            try app.store.raise(.faceIDChanged(at: WireTime(date: t0)))
+        }
+        #expect(a.alarms.count == 5)
+        // The rig's fake answers no sync here, so the line's first segment is the never-synced `Offline`.
+        #expect(a.freshness == "Offline · 5 alarms")
+        for alarm in a.alarms.dropLast() { a.acknowledge(alarm) }
+        #expect(a.freshness == "Offline · 1 alarm")
+        a.acknowledge(try #require(a.alarms.first))
+        #expect(a.freshness == "Offline")
+    }
+
     // MARK: This device, items and chats
 
     @Test func thisDeviceSummarisesItsKeys() async throws {

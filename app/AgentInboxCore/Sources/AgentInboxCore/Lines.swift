@@ -598,6 +598,12 @@ public enum Lines {
     /// on an ended profile, Task 18).
     public static let buildHasExpired = "This build has expired"
 
+    /// The segment for the device's own alarms John has not acknowledged, second in the line: `1 alarm` or `{n} alarms`
+    /// (C10.2; ruling on F2; an appendix A row the docs pass adds).
+    public static func standingAlarms(_ n: Int) -> String {
+        n == 1 ? "1 alarm" : "\(n) alarms"
+    }
+
     /// The segment for the gateway's `counts.check`.
     public static func toCheck(_ n: Int) -> String {
         "\(n) to check"
@@ -1034,6 +1040,16 @@ public enum Lines {
     /// `HH:mm:ss`, 24-hour, in `timeZone`, whatever the device's locale and clock setting.
     public static func hms(_ date: Date, _ timeZone: TimeZone) -> String {
         clock(date, timeZone, "HH:mm:ss")
+    }
+
+    /// A time of the health view's (C10.1, §12.9): `HH:mm`, or `HH:mm:ss` with `seconds`, when `date` falls on `now`'s day in
+    /// `timeZone`, and with its day and month before it otherwise, `3 Nov 14:02`, so that a router copy approved last week
+    /// does not read as today's (ruling on Task 36's health times).
+    public static func dated(_ date: Date, now: Date, _ timeZone: TimeZone, seconds: Bool = false) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let time = seconds ? "HH:mm:ss" : "HH:mm"
+        return clock(date, timeZone, calendar.isDate(date, inSameDayAs: now) ? time : "d MMM " + time)
     }
 
     /// A formatter per call: `DateFormatter` is not `Sendable`, and these run a few times a second at most.

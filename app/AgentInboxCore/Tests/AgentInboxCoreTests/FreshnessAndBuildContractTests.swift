@@ -22,12 +22,12 @@ import AgentInboxFixtures
 
     /// The segments with `t0` as the clock, a live connection by default and Los Angeles as the zone.
     func segments(
-        _ connection: ConnectionState? = nil, refusal: String? = nil, health: Health? = nil, counts: Counts? = nil,
-        days: Int? = nil, zone: TimeZone? = nil
+        _ connection: ConnectionState? = nil, refusal: String? = nil, alarms: Int = 0, health: Health? = nil,
+        counts: Counts? = nil, days: Int? = nil, zone: TimeZone? = nil
     ) -> [String] {
         FreshnessLine.segments(
-            connection: connection ?? .live(lastHeard: t0 - 4), refusal: refusal, health: health, counts: counts,
-            buildDaysLeft: days, now: t0, timeZone: zone ?? tz)
+            connection: connection ?? .live(lastHeard: t0 - 4), refusal: refusal, alarms: alarms, health: health,
+            counts: counts, buildDaysLeft: days, now: t0, timeZone: zone ?? tz)
     }
 
     /// The segments after the first, which is the connection's or the refusal's.
@@ -217,6 +217,33 @@ import AgentInboxFixtures
         #expect(FreshnessLine.text(all) == "Not sent: hera refused (500) · Answers paused on hera"
                 + " · Scanner silent 12 min: the stream may be incomplete · clio unreachable 2h"
                 + " · Notifications down since 14:02 · Build expires in 1 day · 1 to check")
+    }
+
+    /// F2: the device's standing alarms are the line's second segment, right after the connection or hera's refusal, so that
+    /// a line cut short keeps them: `1 alarm`, `{n} alarms`, and nothing while none stands.
+    @Test func theStandingAlarmsAreTheSecondSegment() throws {
+        #expect(segments(alarms: 0) == ["Live · synced 4 s ago"])
+        #expect(segments(alarms: 1) == ["Live · synced 4 s ago", "1 alarm"])
+        #expect(segments(alarms: 3) == ["Live · synced 4 s ago", "3 alarms"])
+        let paused = try health(writes(enabled: false))
+        #expect(segments(.offline(lastSynced: nil), refusal: "Not sent: hera refused (500)", alarms: 2, health: paused,
+                         counts: counts(check: 1))
+                == ["Not sent: hera refused (500)", "2 alarms", "Answers paused on hera", "1 to check"])
+        #expect(Lines.standingAlarms(1) == "1 alarm" && Lines.standingAlarms(2) == "2 alarms")
+    }
+
+    /// Ruling on Task 36's health times: a time of the health view carries its day and month when it is not today's in the
+    /// zone, on a 24-hour clock whatever the locale.
+    @Test func theHealthViewsTimesCarryADateWhenNotToday() throws {
+        #expect(Lines.dated(t0 - 3600, now: t0, tz) == "13:20")
+        #expect(Lines.dated(t0 - 3600, now: t0, tz, seconds: true) == "13:20:05")
+        #expect(Lines.dated(t0 - 15 * 3600, now: t0, tz) == "6 Nov 23:20")
+        #expect(Lines.dated(t0 - 7 * 86_400, now: t0, tz, seconds: true) == "31 Oct 15:20:05")   // summer time, a week before
+        // The same instant is today's in UTC (22:20 on 7 Nov) and so reads without a date there.
+        #expect(Lines.dated(t0 - 3600, now: t0, utc) == "21:20")
+        let justAfterMidnight = try #require(WireTime(string: "2026-11-08T08:05:00.000Z")).date
+        #expect(Lines.dated(justAfterMidnight, now: justAfterMidnight + 60, tz) == "00:05")
+        #expect(Lines.dated(t0, now: justAfterMidnight, tz) == "7 Nov 14:20")
     }
 
     @Test func theLineJoinsWithAMiddleDotBetweenSpaces() {
