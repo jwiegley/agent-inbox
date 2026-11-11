@@ -238,15 +238,19 @@ import AgentInboxFixtures
         let first = try await c.call(.answer(itemId: poll, body: body))
         #expect(first.op == .answer && first.target == poll && first.answerId == body.answerId && first.messageId == nil && !first.replayed)
         #expect(first.dueAt == WireTime(millis: WireTime(date: clock.now).millis + 3000) && Ids.isUUID(first.holdId))
+        // F25: hera announces the hold, `held`, before the item that holds the answer.
+        let placed = try await events(c, after: 1012)
+        #expect(placed.map(\.type.rawValue) == ["hold", "item"] && placed.first?.hold?.holdId == first.holdId &&
+                placed.first?.hold?.state == .held)
         let held = try #require(try await latest(c, poll))
-        #expect(held.state == .held && held.stream == nil && held.rev == 2 && held.seq == 1013 && held.reason == nil)
+        #expect(held.state == .held && held.stream == nil && held.rev == 2 && held.seq == 1014 && held.reason == nil)
         #expect(held.answer?.answerId == body.answerId && held.answer?.by == .app && held.answer?.deviceId == "7c1e2b9a40d3")
         #expect(held.answer?.holdId == first.holdId && held.answer?.dueAt == first.dueAt && held.answer?.choice == "1")
         #expect(held.answer?.receipt == Receipt(state: .held, code: nil, text: "Answered 1 · ares-pipeline · Undo", at: nil))
 
         let again = try await c.call(.answer(itemId: poll, body: body))
         #expect(again.replayed && again.holdId == first.holdId && again.receipt?.state == .held && again.dueAt == first.dueAt)
-        #expect(try await sync(c).head == 1013)
+        #expect(try await sync(c).head == 1014)
 
         let different = await refused { try await c.call(.answer(itemId: poll, body: answer(clock, key: "2", id: body.answerId))) }
         #expect(different?.status == 422 && different?.body.error.code == "idempotency_mismatch")
@@ -257,7 +261,7 @@ import AgentInboxFixtures
                 rival?.body.error.reason == "Already answered on iPhone: 1.")
         #expect(rival?.body.winner?.by == .app && rival?.body.winner?.deviceId == "7c1e2b9a40d3" && rival?.body.winner?.choice == "1")
         #expect(rival?.body.winner?.at == body.givenAt)
-        #expect(try await sync(c).head == 1013)
+        #expect(try await sync(c).head == 1014)
     }
     @Test func anAnswerToAnAnsweredOrUnknownItemOrWithABadHoldIsRefused() async throws {
         let (_, c, clock) = setup()
@@ -273,20 +277,31 @@ import AgentInboxFixtures
         #expect(negative?.body.error.code == "invalid_hold")
         #expect(try await latest(c, poll)?.state == .open)
     }
+    /// F25: the events come in hera's order: the hold `held` before the item that holds the answer (`Holds.place` within
+    /// `_accept`); at the due time the hold `applied` first (`Holds._begin`), then the item `sending` with C11.2's `Sending
+    /// {key}` (`_apply_answer`), then `answered` with its receipt.
     @Test func theOutcomeArrivesAsEventsInOrder() async throws {
         let (fake, c, clock) = setup()
         let hold = try await c.call(.answer(itemId: poll, body: answer(clock)))
         advance(fake, clock, 3.1)
         let after = try await events(c, after: 1012)
-        try #require(after.map(\.seq) == [1013, 1014, 1015] && after.map(\.type.rawValue) == ["item", "item", "hold"])
-        let answered = try #require(after[1].item)
-        #expect(answered.state == .answered && answered.stream == nil && answered.rev == 3 && answered.seq == 1014)
+        try #require(after.map(\.seq) == Array(1013...1017) &&
+                     after.map(\.type.rawValue) == ["hold", "item", "hold", "item", "item"])
+        let placed = Hold(holdId: hold.holdId, deviceId: "7c1e2b9a40d3", op: .answer, target: poll, targets: nil, state: .held,
+                          dueAt: hold.dueAt!, reason: nil)
+        #expect(after[0].hold == placed && after[1].item?.state == .held && after[1].item?.answer?.holdId == hold.holdId)
+        var applied = placed
+        applied.state = .applied
+        #expect(after[2].hold == applied)
+        let sending = try #require(after[3].item)
+        #expect(sending.state == .sending && sending.stream == nil && sending.rev == 3 && sending.reason == nil)
+        #expect(sending.answer?.receipt == Receipt(state: .sending, code: nil, text: "Sending 1", at: hold.dueAt))
+        #expect(sending.answer?.holdId == nil && sending.answer?.dueAt == nil && sending.answer?.answerId == hold.answerId)
+        let answered = try #require(after[4].item)
+        #expect(answered.state == .answered && answered.stream == nil && answered.rev == 4 && answered.seq == 1017)
         #expect(answered.reason == Reason(code: "answered", text: "Answered 1 · 3 s", at: hold.dueAt!))
         #expect(answered.answer?.receipt == Receipt(state: .recorded, code: nil, text: "✓ Recorded", at: hold.dueAt))
         #expect(answered.answer?.holdId == nil && answered.answer?.dueAt == nil && answered.answer?.answerId == hold.answerId)
-        guard case .hold(let applied) = after[2].payload else { Issue.record("hold event"); return }
-        #expect(applied == Hold(holdId: hold.holdId, deviceId: "7c1e2b9a40d3", op: .answer, target: poll, targets: nil,
-                                state: .applied, dueAt: hold.dueAt!, reason: nil))
         let replay = try await c.call(.answer(itemId: poll, body: answer(clock, id: hold.answerId ?? "")))
         #expect(replay.replayed && replay.receipt?.state == .recorded && replay.receipt?.text == "✓ Recorded")
         let late = await refused { try await c.call(.answer(itemId: poll, body: answer(clock, key: "2"))) }
@@ -296,7 +311,7 @@ import AgentInboxFixtures
         let (_, c, clock) = setup()
         let hold = try await c.call(.answer(itemId: poll, body: answer(clock, holdMs: 0)))
         #expect(hold.receipt?.state == .recorded && hold.dueAt == WireTime(date: clock.now))
-        #expect(try await events(c, after: 1012).map(\.type.rawValue) == ["item", "item", "hold"])
+        #expect(try await events(c, after: 1012).map(\.type.rawValue) == ["hold", "item", "hold", "item", "item"])
         #expect(try await latest(c, poll)?.state == .answered)
         let undo = await refused { try await c.call(.cancelHold(id: hold.holdId)) }
         #expect(undo?.status == 409 && undo?.body.error.code == "hold_applied")
@@ -319,15 +334,15 @@ import AgentInboxFixtures
         let hold = try await c.call(.answer(itemId: poll, body: answer(clock)))
         let cancelled = try await c.call(.cancelHold(id: hold.holdId))
         #expect(cancelled == HoldCancelled(holdId: hold.holdId, state: .cancelled, op: .answer, target: poll))
-        let after = try await events(c, after: 1013)
+        let after = try await events(c, after: 1014)
         try #require(after.map(\.type.rawValue) == ["item", "hold"])
         let restored = try #require(after[0].item)
         #expect(restored.state == .open && restored.stream == .blocking && restored.answer == nil && restored.reason == nil)
-        #expect(restored.rev == 3 && restored.seq == 1014 && restored.displayDigest == digest)
+        #expect(restored.rev == 3 && restored.seq == 1015 && restored.displayDigest == digest)
         guard case .hold(let event) = after[1].payload else { Issue.record("hold event"); return }
         #expect(event.state == .cancelled && event.holdId == hold.holdId)
         let twice = try await c.call(.cancelHold(id: hold.holdId)), head = try await sync(c).head
-        #expect(twice == cancelled && head == 1015)
+        #expect(twice == cancelled && head == 1016)
         let replay = try await c.call(.answer(itemId: poll, body: answer(clock, id: hold.answerId ?? "")))
         #expect(replay.replayed && replay.receipt?.state == .cancelled)
         let unknown = await refused { try await c.call(.cancelHold(id: Ids.newUUID())) }
@@ -349,10 +364,10 @@ import AgentInboxFixtures
         let slow = try await c.call(.read(itemId: notice, body: ReadBody(read: true, reason: "read", holdMs: 5000)))
         let quick = try await c.call(.answer(itemId: poll, body: answer(clock, holdMs: 1000)))
         advance(fake, clock, 2)
-        let answered = try await latest(c, poll), stillOpen = try await latest(c, notice)
-        #expect(answered?.state == .answered && stillOpen?.state == .open)
+        let answered = try await latest(c, poll), stillHeld = try await latest(c, notice)
+        #expect(answered?.state == .answered && stillHeld?.state == .held)
         advance(fake, clock, 4)
-        let holds = try await events(c, after: 1012).compactMap(\.hold)
+        let holds = try await events(c, after: 1012).compactMap(\.hold).filter { $0.state == .applied }
         #expect(holds.map(\.holdId) == [quick.holdId, slow.holdId])
     }
 
@@ -363,14 +378,16 @@ import AgentInboxFixtures
         let read = try await c.call(.read(itemId: notice, body: ReadBody(read: true, reason: "read", holdMs: 3000)))
         let noise = try await c.call(.read(itemId: clioNotice, body: ReadBody(read: true, reason: "noise", holdMs: 3000)))
         #expect(read.op == .read && read.target == notice && read.receipt == nil && noise.op == .read && noise.target == clioNotice)
+        // F26 (this pinned the notice open in its run): hera takes it `held`, out of the stream, while the hold lasts.
         let before = try #require(try await latest(c, notice))
-        #expect(before.state == .open && before.stream == .rest)
+        #expect(before.state == .held && before.stream == nil && before.reason == nil)
         advance(fake, clock, 3.1)
         let a = try #require(try await latest(c, notice)), b = try #require(try await latest(c, clioNotice))
         #expect(a.state == .markedRead && a.stream == nil && a.reason == Reason(code: "marked_read", text: "Marked read", at: read.dueAt!))
         #expect(b.state == .markedRead && b.stream == nil && b.reason == Reason(code: "noise", text: "Noise", at: noise.dueAt!))
         let back = try await c.call(.read(itemId: notice, body: ReadBody(read: false, reason: nil, holdMs: 3000)))
-        #expect(back.op == .unread)
+        let stillRead = try await latest(c, notice)
+        #expect(back.op == .unread && stillRead?.state == .markedRead)
         advance(fake, clock, 3.1)
         let reopened = try #require(try await latest(c, notice))
         #expect(reopened.state == .open && reopened.stream == .rest && reopened.reason == nil)
@@ -378,16 +395,41 @@ import AgentInboxFixtures
         let unknown = await refused { try await c.call(.read(itemId: "page:ffffffffffffffffffffffffffffffff", body: body)) }
         #expect(unknown?.status == 404)
     }
+    /// F26: an undone Mark read gives its item back as it was, with an item event before the hold's, as hera's `_release` does;
+    /// a Done for now holds its open chat the same way while it lasts.
+    @Test func anUndoneMarkReadOrDoneGivesItsItemBack() async throws {
+        let (_, c, _) = setup()
+        let read = try await c.call(.read(itemId: notice, body: ReadBody(read: true, reason: "read", holdMs: 3000)))
+        let placed = try await events(c, after: 1012)
+        #expect(placed.map(\.type.rawValue) == ["hold", "item"] && placed[1].item?.state == .held)
+        _ = try await c.call(.cancelHold(id: read.holdId))
+        let undone = try await events(c, after: 1014)
+        try #require(undone.map(\.type.rawValue) == ["item", "hold"])
+        let restored = try #require(undone[0].item)
+        #expect(restored.state == .open && restored.stream == .rest && restored.reason == nil && restored.rev == 3)
+        #expect(undone[1].hold?.state == .cancelled && undone[1].hold?.holdId == read.holdId)
+
+        let done = try await c.call(.done(chatId: discussion, body: HoldBody(holdMs: 3000)))
+        let chat = try #require(try await latest(c, discussion))
+        #expect(chat.state == .held && chat.stream == nil && chat.reason == nil)
+        _ = try await c.call(.cancelHold(id: done.holdId))
+        let back = try #require(try await latest(c, discussion))
+        #expect(back.state == .open && back.stream == .rest && back.chat == chat.chat)
+    }
     @Test func aBatchIsOneHoldOverEveryNotice() async throws {
         let (fake, c, clock) = setup()
         let hold = try await c.call(.readBatch(body: ReadBatchBody(ids: [notice, clioNotice], holdMs: 3000)))
         #expect(hold.op == .readBatch && hold.target == notice)
+        // F26: the hold, then each notice `held` while it lasts.
+        let placed = try await events(c, after: 1012)
+        try #require(placed.map(\.type.rawValue) == ["hold", "item", "item"])
+        #expect(placed.compactMap(\.item).allSatisfy { $0.state == .held && $0.stream == nil })
         advance(fake, clock, 3.1)
-        let after = try await events(c, after: 1012)
-        try #require(after.map(\.type.rawValue) == ["item", "item", "hold"])
+        let after = try await events(c, after: 1015)
+        try #require(after.map(\.type.rawValue) == ["hold", "item", "item"])
         #expect(after.compactMap(\.item).map(\.id) == [notice, clioNotice])
         #expect(after.compactMap(\.item).allSatisfy { $0.state == .markedRead && $0.stream == nil })
-        guard case .hold(let applied) = after[2].payload else { Issue.record("hold event"); return }
+        guard case .hold(let applied) = after[0].payload else { Issue.record("hold event"); return }
         #expect(applied.targets == [notice, clioNotice] && applied.op == .readBatch && applied.state == .applied)
         let none = await refused { try await c.call(.readBatch(body: ReadBatchBody(ids: [], holdMs: 3000))) }
         #expect(none?.status == 400 && none?.body.error.reason == "Malformed request.")
@@ -411,10 +453,11 @@ import AgentInboxFixtures
         ]
         #expect(holds.map(\.op) == [.more, .drop, .digest, .undoDecision] &&
                 holds.map(\.target) == [steward, steward, "nix-steward", "nix-steward"])
-        #expect(try await sync(c).head == 1012)
+        // F25: each hold is announced as it is placed, and none takes an item.
+        #expect(try await sync(c).head == 1016)
         advance(fake, clock, 3.1)
         let after = try await events(c, after: 1012)
-        #expect(after.map(\.type.rawValue) == ["hold", "hold", "hold", "hold"] && after.compactMap(\.item).isEmpty)
+        #expect(after.map(\.type.rawValue) == Array(repeating: "hold", count: 8) && after.compactMap(\.item).isEmpty)
         let unknown = await refused { try await c.call(.more(itemId: "stq:ingest-steward:ingest-9", body: HoldBody(holdMs: 3000))) }
         #expect(unknown?.status == 404)
     }
@@ -426,21 +469,26 @@ import AgentInboxFixtures
         let hold = try await c.call(.postMessage(chatId: discussion, body: body))
         #expect(hold.op == .message && hold.target == discussion && hold.messageId == body.messageId && hold.answerId == nil &&
                 !hold.replayed)
-        let sent = try #require(try await events(c, after: 1012).first?.message)
-        #expect(sent.chatId == discussion && sent.messageId == body.messageId && sent.seq == 1013 && sent.rev == 1 && sent.from == .john)
+        // F25: the hold is announced before John's message is stored.
+        let placed = try await events(c, after: 1012)
+        try #require(placed.map(\.type.rawValue) == ["hold", "message"])
+        let sent = try #require(placed[1].message)
+        #expect(sent.chatId == discussion && sent.messageId == body.messageId && sent.seq == 1014 && sent.rev == 1 && sent.from == .john)
         #expect(sent.via == "app" && sent.deviceId == "7c1e2b9a40d3" && sent.text == "Yes, migrate it." && sent.format == .plain)
         #expect(sent.binding == "9a8b7c6d5e4f3a2b1c0d9e8f" && sent.ask == nil && !sent.withheld && !sent.afterOtherInput)
         #expect(sent.delivery == Delivery(state: .inHold, wait: nil, line: nil, holdId: hold.holdId, dueAt: hold.dueAt, savedAt: nil,
                                           sentAt: nil, repliedAt: nil, resend: false))
         let again = try await c.call(.postMessage(chatId: discussion, body: body)), head = try await sync(c).head
-        #expect(again.replayed && again.holdId == hold.holdId && head == 1013)
+        #expect(again.replayed && again.holdId == hold.holdId && head == 1014)
         let different = await refused { try await c.call(.postMessage(chatId: discussion, body: message("No.", id: body.messageId))) }
         #expect(different?.status == 422 && different?.body.error.code == "idempotency_mismatch")
         advance(fake, clock, 3.1)
-        let after = try await events(c, after: 1013)
-        try #require(after.map(\.type.rawValue) == ["message", "hold"])
-        let saved = try #require(after[0].message)
-        #expect(saved.messageId == body.messageId && saved.rev == 2 && saved.seq == 1014 && saved.text == "Yes, migrate it.")
+        // F25 and M24: the hold `applied` first, then the message `sending`, as hera's `_apply_message` sets it, then `saved`.
+        let after = try await events(c, after: 1014)
+        try #require(after.map(\.type.rawValue) == ["hold", "message", "message"])
+        #expect(after[1].message?.delivery?.state == .sending && after[1].message?.delivery?.line == "Sending")
+        let saved = try #require(after[2].message)
+        #expect(saved.messageId == body.messageId && saved.rev == 3 && saved.seq == 1017 && saved.text == "Yes, migrate it.")
         #expect(saved.delivery == Delivery(state: .saved, wait: nil, line: "Saved", holdId: nil, dueAt: nil, savedAt: hold.dueAt,
                                            sentAt: nil, repliedAt: nil, resend: false))
     }
@@ -449,8 +497,8 @@ import AgentInboxFixtures
         let hold = try await c.call(.postMessage(chatId: discussion, body: message("Wait.")))
         _ = try await c.call(.cancelHold(id: hold.holdId))
         let after = try await events(c, after: 1012)
-        try #require(after.map(\.type.rawValue) == ["message", "message", "hold"])
-        let cancelled = try #require(after[1].message)
+        try #require(after.map(\.type.rawValue) == ["hold", "message", "message", "hold"])
+        let cancelled = try #require(after[2].message)
         #expect(cancelled.delivery?.state == .cancelled && cancelled.delivery?.line == nil && cancelled.rev == 2)
     }
     @Test func theMessagesOfAChatAreTheFixturesPlusThoseSentNewestFirst() async throws {
@@ -471,7 +519,7 @@ import AgentInboxFixtures
         _ = try await c.call(.postMessage(chatId: discussion, body: message("Yes.")))
         advance(fake, clock, 3.1)
         let sent = try await c.call(.messages(chatId: discussion)).messages.compactMap(\.value)
-        #expect(sent.map(\.seq) == [1014, 1000, 998, 996] && sent[0].text == "Yes." && sent[0].delivery?.state == .saved)
+        #expect(sent.map(\.seq) == [1017, 1000, 998, 996] && sent[0].text == "Yes." && sent[0].delivery?.state == .saved)
         let older = try await c.call(.messages(chatId: discussion, before: 998, limit: 1))
         #expect(older.messages.compactMap(\.value).map(\.seq) == [996] && !older.more)
         let newer = try await c.call(.messages(chatId: discussion, before: 1000, limit: 1))
@@ -693,19 +741,20 @@ import AgentInboxFixtures
         #expect(event.seq == 1011 && event.item?.id == clioNotice)
 
         _ = try await c.call(.answer(itemId: poll, body: answer(clock)))
-        let held = try await take(4)
-        try #require(held.count == 4)
-        #expect(held[0] == "id: 1013" && held[1] == "event: item" && held[3] == "")
+        let held = try await take(8)
+        try #require(held.count == 8)
+        #expect(held.filter { $0.hasPrefix("id: ") } == ["id: 1013", "id: 1014"] &&
+                held.filter { $0.hasPrefix("event: ") } == ["event: hold", "event: item"])
         advance(fake, clock, 3.1)
-        let applied = try await take(10)
-        try #require(applied.count == 10)
-        #expect(applied.filter { $0.hasPrefix("id: ") } == ["id: 1014", "id: 1015"] &&
-                applied.filter { $0.hasPrefix("event: ") } == ["event: item", "event: hold"])
-        #expect(applied[8] == ": keepalive \(WireTime(date: clock.now).string)" && applied[9] == "")
+        let applied = try await take(14)
+        try #require(applied.count == 14)
+        #expect(applied.filter { $0.hasPrefix("id: ") } == ["id: 1015", "id: 1016", "id: 1017"] &&
+                applied.filter { $0.hasPrefix("event: ") } == ["event: hold", "event: item", "event: item"])
+        #expect(applied[12] == ": keepalive \(WireTime(date: clock.now).string)" && applied[13] == "")
 
-        fake.emit(#"{"seq": 1016, "at": "2026-11-07T22:21:00.000Z", "type": "fleet2", "data": {"x": 1}}"#)
+        fake.emit(#"{"seq": 1018, "at": "2026-11-07T22:21:00.000Z", "type": "fleet2", "data": {"x": 1}}"#)
         let unknown = try await take(4)
-        #expect(unknown == ["id: 1016", "event: fleet2", #"data: {"at":"2026-11-07T22:21:00.000Z","data":{"x":1},"seq":1016,"type":"fleet2"}"#, ""])
+        #expect(unknown == ["id: 1018", "event: fleet2", #"data: {"at":"2026-11-07T22:21:00.000Z","data":{"x":1},"seq":1018,"type":"fleet2"}"#, ""])
     }
     @Test(.timeLimit(.minutes(1))) func emittedEventsJoinTheLogAndTheItemsTheyCarry() async throws {
         let (fake, c, _) = setup()

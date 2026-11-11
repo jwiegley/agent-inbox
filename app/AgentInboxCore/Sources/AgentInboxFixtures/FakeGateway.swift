@@ -19,16 +19,20 @@ import Foundation
 ///   `: keepalive` comment on every `advance`.
 /// - `GET /v1/items?state=open`, `/v1/history`, `/v1/items?ids=` and `/v1/items/{id}`: the log's newest snapshots. `?ids=` and
 ///   `{id}` carry a Positron item's text set, and `{id}` the context.
+/// Every held write is logged in hera's order (C2.1; F25): its `hold` event, `held`, before any item it takes; when it falls
+/// due, the `hold` event `applied` before what it changes; and at an undo each item it took, back as it was, before the `hold`
+/// event `cancelled`.
 /// - `POST /v1/items/{id}/answer`: 202 held, and the item `held` with `stream` null. The same `answer_id` and body again is 202
-///   `replayed`; another `answer_id` on a held item is 409 `already_answered`. When the hold is due, the item is `answered`
-///   with `✓ Recorded`.
-/// - `DELETE /v1/holds/{id}`: before the hold is due by the clock, 200 `cancelled` and the item back in its run; after, 409
-///   `hold_applied`, which takes effect then if no `advance` has reached it.
-/// - `POST /v1/items/{id}/read`, `/v1/items/read`, `…/more`, `…/drop`, `/v1/chats/{id}/done`, `/v1/stewards/{name}/digest` and
-///   `/v1/decisions/{steward}/{decision}/undo`: 202 held. When the hold is due, the item is `marked_read` or `done_for_now`,
-///   or no item changes.
-/// - `POST /v1/chats/{id}/messages`: 202, a `message` event from John, `in_hold`, and `saved` when the hold is due.
-///   `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the messages posted since.
+///   `replayed`; another `answer_id` on a held item is 409 `already_answered`. When the hold is due, the item is `sending`
+///   with C11.2's `Sending {key}`, then `answered` with `✓ Recorded`.
+/// - `DELETE /v1/holds/{id}`: before the hold is due by the clock, 200 `cancelled` and each item it took back as it was;
+///   after, 409 `hold_applied`, which takes effect then if no `advance` has reached it.
+/// - `POST /v1/items/{id}/read`, `/v1/items/read` and `/v1/chats/{id}/done`: 202 held, and each item they take `held` with
+///   `stream` and `reason` null while the hold lasts (F26: a Mark read takes any item not marked read already, a batch each
+///   such notice, a Done an open chat); when the hold is due, the item is `marked_read` or `done_for_now`. `…/more`,
+///   `…/drop`, `/v1/stewards/{name}/digest` and `/v1/decisions/{steward}/{decision}/undo`: 202 held, and no item changes.
+/// - `POST /v1/chats/{id}/messages`: 202, a `message` event from John, `in_hold`, then `sending` and `saved` when the hold is
+///   due. `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the messages posted since.
 /// - `POST /v1/items/{id}/chat` and `POST /v1/chats`: the chat of a steward, a discussion or a conductor. The conductor's chat
 ///   item is logged once.
 /// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), `/v1/fleet`, and `/v1/router` and `/v1/builds`, which start as
@@ -165,12 +169,17 @@ private struct HoldRecord {
     let dueAt: WireTime
     var state = "held"
     let effect: Effect
-    /// The item as it was before an answer's hold: undoing the hold puts it back.
-    var before: JSONValue?
+    /// Each item the write took `held`, by its id, as it was before: undoing the hold puts each back (hera's `prior_state`,
+    /// F26). An answer's item, a Mark read's, a batch's notices and a Done's chat.
+    var before: [String: JSONValue] = [:]
     var answerId: String?
     var messageId: String?
     /// An answer's receipt text while the hold lasts.
     var heldText: String?
+    /// An answer's tap, from which its `Answered {key} · {secs} s` counts (M22), and whether it came from the outbox, which
+    /// its `Sending` line says.
+    var givenAt: WireTime?
+    var outbox = false
 
     init(op: String, target: String, dueAt: WireTime, effect: Effect) {
         id = Ids.newUUID()
@@ -178,6 +187,12 @@ private struct HoldRecord {
         self.target = target
         self.dueAt = dueAt
         self.effect = effect
+    }
+
+    /// The target and a batch's targets, each once, in their order.
+    var named: [String] {
+        var seen: Set<String> = []
+        return ([target] + (targets ?? [])).filter { seen.insert($0).inserted }
     }
 }
 
@@ -371,7 +386,7 @@ private struct Gateway {
             if let ids = path("v1/items/*/chat") { return try chatFromItem(ids[0]) }
             if path("v1/chats") != nil { return try openChat(request) }
             if let ids = path("v1/chats/*/messages") { return try postMessage(chat: ids[0], request) }
-            if let ids = path("v1/chats/*/done") { return try holdWrite("done", ids[0], itemExists: true, request) }
+            if let ids = path("v1/chats/*/done") { return try done(ids[0], request) }
             if let ids = path("v1/stewards/*/digest") { return try holdWrite("digest", ids[0], itemExists: false, request) }
             if let ids = path("v1/decisions/*/*/undo") {
                 return try holdWrite("undo-decision", ids[0], itemExists: false, request)
@@ -642,12 +657,34 @@ private struct Gateway {
         WireTime(millis: currentTime.millis + Int64(ms))
     }
 
-    /// Takes the hold in and answers 202 with it. A hold of 0 takes effect at once (C3.1).
-    private mutating func accept(_ hold: HoldRecord) -> Reply {
+    /// Takes the hold in and logs its `hold` event, `held`, as hera's `Holds.place` announces a hold before the write changes
+    /// the items it takes (C2.1; F25): so the event comes ahead of each item it holds.
+    private mutating func place(_ hold: HoldRecord) {
         holds[hold.id] = hold
         holdOrder.append(hold.id)
-        if hold.dueAt <= currentTime { apply(hold.id) }
-        return reply(202, accepted(holds[hold.id]!, replayed: false))
+        append("hold", holdEvent(hold), at: currentTime)
+    }
+
+    /// Answers 202 with the hold `id`, placed already. A hold of 0 takes effect at once (C3.1).
+    private mutating func accept(_ id: String) -> Reply {
+        if let hold = holds[id], hold.dueAt <= currentTime { apply(id) }
+        return reply(202, accepted(holds[id]!, replayed: false))
+    }
+
+    /// Places `hold`, takes each item of `taking` `held` with no reason and out of the stream, as hera's `_held_by_write` does
+    /// (C1.4; F26), keeping each as it was for an undo, and answers 202.
+    private mutating func hold(_ hold: HoldRecord, taking: [String] = []) -> Reply {
+        var hold = hold
+        for id in taking {
+            if let item = snapshot(id) { hold.before[id] = item }
+        }
+        place(hold)
+        for id in taking {
+            changeItem(id, at: currentTime) {
+                $0.setting("state", .string("held")).setting("stream", .null).setting("reason", .null)
+            }
+        }
+        return accept(hold.id)
     }
 
     /// C3.1's 202 body, with an answer's `receipt` (C3.3).
@@ -671,14 +708,23 @@ private struct Gateway {
     ) throws(Refusal) -> Reply {
         let ms = try holdMs(try object(of: request))
         if itemExists, snapshot(target) == nil { throw notFound }
-        return accept(HoldRecord(op: op, target: target, dueAt: due(in: ms), effect: op == "done" ? .done : .nothing))
+        return hold(HoldRecord(op: op, target: target, dueAt: due(in: ms), effect: .nothing))
+    }
+
+    /// Done for now (C3.4; hera's `_done`): an open chat is `held` while the hold lasts, and a chat in another state of its run
+    /// is left as it is (F26).
+    private mutating func done(_ chatId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let ms = try holdMs(try object(of: request))
+        guard let chat = snapshot(chatId) else { throw notFound }
+        let taking = chat["state"]?.stringValue == "open" ? [chatId] : []
+        return hold(HoldRecord(op: "done", target: chatId, dueAt: due(in: ms), effect: .done), taking: taking)
     }
 
     private mutating func readItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
         guard let read = body["read"]?.boolValue else { throw malformed }
         let ms = try holdMs(body)
-        guard snapshot(id) != nil else { throw notFound }
+        guard let item = snapshot(id) else { throw notFound }
         let effect: HoldRecord.Effect = if !read {
             .unread
         } else if body["reason"]?.stringValue == "noise" {
@@ -686,7 +732,10 @@ private struct Gateway {
         } else {
             .read(code: "marked_read", text: "Marked read")
         }
-        return accept(HoldRecord(op: read ? "read" : "unread", target: id, dueAt: due(in: ms), effect: effect))
+        // A Mark read takes its item `held`, but one marked read already, which it leaves as it is (hera's `_takes`; F26); an
+        // unread leaves its item marked read while it is held.
+        let taking = read && item["state"]?.stringValue != "marked_read" ? [id] : []
+        return hold(HoldRecord(op: read ? "read" : "unread", target: id, dueAt: due(in: ms), effect: effect), taking: taking)
     }
 
     private mutating func readBatch(_ request: HTTPRequest) throws(Refusal) -> Reply {
@@ -694,7 +743,8 @@ private struct Gateway {
         guard let ids = body["ids"]?.arrayValue?.compactMap(\.stringValue), let first = ids.first else { throw malformed }
         var hold = HoldRecord(op: "read-batch", target: first, dueAt: due(in: try holdMs(body)), effect: .readBatch)
         hold.targets = ids
-        return accept(hold)
+        let taking = ids.filter { snapshot($0).map { $0["state"]?.stringValue != "marked_read" } ?? false }
+        return self.hold(hold, taking: taking)
     }
 
     private mutating func answerItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
@@ -718,9 +768,11 @@ private struct Gateway {
             ? "Answered \(key) · Undo"
             : "Answered \(key) · \(item["asker"]?["title"]?.stringValue ?? "gateway") · Undo"
         var hold = HoldRecord(op: "answer", target: id, dueAt: due(in: ms), effect: .answer(key: key))
-        hold.before = item
+        hold.before[id] = item
         hold.answerId = answerId
         hold.heldText = text
+        hold.givenAt = body["given_at"]?.stringValue.flatMap(WireTime.init(string:)) ?? currentTime
+        hold.outbox = body["outbox"]?.boolValue == true
         bindings[answerId] = Binding(tuple: tuple, holdId: hold.id)
         let given = body["given_at"] ?? stamp(currentTime)
         let answer = obj([
@@ -729,10 +781,12 @@ private struct Gateway {
             "text": .null, "given_at": given, "hold_id": .string(hold.id), "due_at": stamp(hold.dueAt),
             "receipt": receiptJSON("held", text: text, at: nil), "decision": .null,
         ])
+        // hera's `_accept`: the hold is placed, and announced, before the item that holds the answer (F25).
+        place(hold)
         changeItem(id, at: currentTime) {
             $0.setting("state", .string("held")).setting("stream", .null).setting("reason", .null).setting("answer", answer)
         }
-        return accept(hold)
+        return accept(hold.id)
     }
 
     /// Whom an item was answered by already (C3.1): its own answer, as the winner.
@@ -757,13 +811,14 @@ private struct Gateway {
             hold.state = "cancelled"
             holds[id] = hold
             let at = currentTime
-            switch hold.effect {
-            case .answer:
-                if let before = hold.before { changeItem(hold.target, at: at) { _ in before } }
-            case .message(let chatId, let messageId):
+            // hera's `_release`: each item the write took, still `held`, back as it was, each with its own event, before the
+            // hold's (F26).
+            for target in hold.named {
+                guard let before = hold.before[target], snapshot(target)?["state"]?.stringValue == "held" else { continue }
+                changeItem(target, at: at) { _ in before }
+            }
+            if case .message(let chatId, let messageId) = hold.effect {
                 changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("cancelled")) }
-            default:
-                break
             }
             append("hold", holdEvent(hold), at: at)
         }
@@ -771,19 +826,31 @@ private struct Gateway {
                                "target": .string(hold.target)]))
     }
 
-    /// Takes the hold `id` effect, at its due time (C2.3).
+    /// Takes the hold `id` effect, at its due time (C2.3), in hera's order (F25): the `hold` event `applied` first, as
+    /// `Holds._begin` announces it before the applier runs; then an answer's item `sending`, with C11.2's `Sending {key}`, as
+    /// `_apply_answer` sets it before its executor, and `answered` with `✓ Recorded`; a message `sending`, as `_apply_message`
+    /// sets it, and `saved` (M24); and the items of every other write as their appliers leave them.
     private mutating func apply(_ id: String) {
         guard var hold = holds[id], hold.state == "held" else { return }
         hold.state = "applied"
         holds[id] = hold
         let at = hold.dueAt
+        append("hold", holdEvent(hold), at: at)
         switch hold.effect {
         case .answer(let key):
+            let given = hold.givenAt ?? at
+            let sending = hold.outbox ? Lines.sendingOffline(key: key, givenAt: Lines.hm(given.date, Self.zone))
+                : Lines.sending(key: key)
+            changeItem(hold.target, at: at) {
+                $0.setting("state", .string("sending")).setting("stream", .null)
+                    .setting(["answer", "receipt"], receiptJSON("sending", text: sending, at: at))
+                    .setting(["answer", "hold_id"], .null).setting(["answer", "due_at"], .null)
+            }
+            let secs = max(0, Int(((Double(at.millis - given.millis)) / 1000).rounded()))
             changeItem(hold.target, at: at) {
                 $0.setting("state", .string("answered")).setting("stream", .null)
-                    .setting("reason", reasonJSON("answered", "Answered \(key) · 3 s", at: at))
+                    .setting("reason", reasonJSON("answered", "Answered \(key) · \(secs) s", at: at))
                     .setting(["answer", "receipt"], receiptJSON("recorded", text: "✓ Recorded", at: at))
-                    .setting(["answer", "hold_id"], .null).setting(["answer", "due_at"], .null)
             }
         case .read(let code, let text):
             markRead(hold.target, reasonJSON(code, text, at: at), at: at)
@@ -793,7 +860,7 @@ private struct Gateway {
                 return $0.setting("state", .string("open")).setting("stream", .string(run)).setting("reason", .null)
             }
         case .readBatch:
-            for target in hold.targets ?? [] {
+            for target in hold.named {
                 markRead(target, reasonJSON("marked_read", "Marked read", at: at), at: at)
             }
         case .done:
@@ -803,11 +870,11 @@ private struct Gateway {
                     .setting("reason", reasonJSON("done_for_now", line, at: at))
             }
         case .message(let chatId, let messageId):
+            changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("sending", line: "Sending")) }
             changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("saved", line: "Saved", savedAt: at)) }
         case .nothing:
             break
         }
-        append("hold", holdEvent(hold), at: at)
     }
 
     private mutating func markRead(_ id: String, _ reason: JSONValue, at: WireTime) {
@@ -836,6 +903,8 @@ private struct Gateway {
                               effect: .message(chatId: chatId, messageId: messageId))
         hold.messageId = messageId
         bindings[messageId] = Binding(tuple: tuple, holdId: hold.id)
+        // hera's `_accept`: the hold is placed, and announced, before John's message is stored (F25).
+        place(hold)
         append("message", obj([
             "chat_id": .string(chatId), "message_id": .string(messageId), "seq": num(head + 1), "rev": num(1),
             "from": .string("john"), "via": .string("app"), "device_id": .string(Self.deviceId), "at": stamp(currentTime),
@@ -843,7 +912,7 @@ private struct Gateway {
             "divider": .null, "after_other_input": .bool(false),
             "delivery": deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), "withheld": .bool(false),
         ]), at: currentTime)
-        return accept(hold)
+        return accept(hold.id)
     }
 
     /// `POST /v1/items/{id}/chat`: a steward question opens its steward's chat, and an item with a discussion binding its

@@ -659,6 +659,65 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(t.sent.map(\.request).filter { $0.method == "DELETE" }.map(\.path) == ["/v1/holds/\(holdId)"])
     }
 
+    /// F25: hera took the answer, and its reply was lost after it; John's Undo, given before any reply, DELETEs the hold hera
+    /// placed. Here the app learns the hold by the item path alone: no stream is open, and the sync after the loss brings the
+    /// hold's `held` event and the item that holds the answer together, the item read first (`InboxApp.refresh`).
+    @Test func anUndoGivenBeforeTheReplyToAnAcceptedAnswerWasLostDeletesItsHoldByTheItem() async throws {
+        let f = fake()
+        let held = Holding(f, holding: "/v1/items/\(poll)/answer", accepting: true)
+        let a = try await launched(platform(held))
+        await a.networkChanged()
+        let swipe = Task { await a.swipeAnswer(item(0), key: "1", full: false) }
+        try await held.arrived()
+        await a.undo()
+        f.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        await swipe.value
+        #expect(a.flow?.sending == [poll] && !f.requests.contains { $0.method == "DELETE" }, "the Undo waits for a sync")
+        let placed = try #require(try await heraHolds(f).first { $0.hold.state == .held && $0.hold.target == poll }?.hold)
+        await a.networkChanged()
+        try await until { a.flow?.sending == [] }
+        #expect(f.requests.filter { $0.method == "DELETE" }.map(\.path) == ["/v1/holds/\(placed.holdId)"])
+        var cancelled = placed
+        cancelled.state = .cancelled
+        #expect(try await heraHolds(f).last?.hold == cancelled)
+        await a.networkChanged()
+        #expect(try a.store.item(id: poll)?.state == .open)
+    }
+
+    /// F25: as above, but the app follows the stream, which pushes the hold's `held` event first, as hera announces a hold
+    /// before the item it holds: the flow learns the hold from the event while the call is out, and the Undo given before any
+    /// reply DELETEs it once the reply is lost.
+    @Test func anUndoGivenBeforeTheReplyToAnAcceptedAnswerWasLostDeletesTheHoldItsEventNamed() async throws {
+        let f = fake()
+        let held = Holding(f, holding: "/v1/items/\(poll)/answer", accepting: true)
+        let a = try await launched(platform(held))
+        try await inFrontAndFollowing(a, f)
+        let swipe = Task { await a.swipeAnswer(item(0), key: "1", full: false) }
+        try await held.arrived()
+        try await until { try a.store.item(id: poll)?.state == .held }
+        let placed = try #require(try await heraHolds(f).first { $0.hold.state == .held && $0.hold.target == poll })
+        #expect(try a.store.item(id: poll)?.seq == placed.seq + 1, "the hold's event came first")
+        await a.undo()
+        f.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        await swipe.value
+        try await until { a.flow?.sending == [] }
+        #expect(f.requests.filter { $0.method == "DELETE" }.map(\.path) == ["/v1/holds/\(placed.hold.holdId)"])
+        #expect(try await heraHolds(f).last?.hold.state == .cancelled)
+        await a.background()
+    }
+
+    /// The `hold` events hera's log holds, each with the seq of its event, read by a sync of the fake's own.
+    func heraHolds(_ f: FakeGateway) async throws -> [(seq: Int, hold: Hold)] {
+        let request = HTTPRequest(method: "GET", path: "/v1/sync", query: "after=0&audit_after=0&build=dev", headers: [:],
+                                  body: Data())
+        let page = try WireCoding.decoder.decode(SyncResponse.self, from: try await f.send(request, via: .lan, timeout: .seconds(1)).body)
+        return page.events.compactMap(\.value).compactMap { event in
+            if case .hold(let hold) = event.payload { (event.seq, hold) } else { nil }
+        }
+    }
+
     // MARK: The time log (§5.6)
 
     @Test func onlyASwipeTheFlowTakesIsLogged() async throws {
@@ -1478,17 +1537,27 @@ final class Holding: HTTPTransport, Sendable {
     let gateway: FakeGateway
     private let path: String
     private let after: Int
+    private let accepting: Bool
     private let state = Mutex(State())
 
-    init(_ gateway: FakeGateway, holding path: String, after: Int = 0) {
+    /// With `accepting`, hera takes the held request before it is held, so that a release `failing` loses hera's reply to a
+    /// request hera accepted, as a connection that drops after the request went does (F25).
+    init(_ gateway: FakeGateway, holding path: String, after: Int = 0, accepting: Bool = false) {
         self.gateway = gateway
         self.path = path
         self.after = after
+        self.accepting = accepting
     }
 
     func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
         state.withLock { $0.attempts.append((request.path, listener)) }
-        if holds(request) { try await hold().get() }
+        guard holds(request) else { return try await gateway.send(request, via: listener, timeout: timeout) }
+        if accepting {
+            let response = try await gateway.send(request, via: listener, timeout: timeout)
+            try await hold().get()
+            return response
+        }
+        try await hold().get()
         return try await gateway.send(request, via: listener, timeout: timeout)
     }
 
