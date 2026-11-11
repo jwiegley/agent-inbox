@@ -134,10 +134,11 @@ class Notices:
         """The notice of `check`'s open episode, as stored: a new episode, `pipe:<check>:<n>`, `n` one past the last,
         when none is open (or its item is gone, as after a month marked read), raised at `now`, and else the open one
         with its ask, C11.8's line filled from `args`, updated in place, its `since` and its state kept, so that a
-        notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed`; `context`
-        is the item's own (C1.1), monospaced text that the caller has cleaned as the ask is (`builds._detail`), the
-        build's last lines for `refresh-failed` (C9.3), or None. A check outside C11.8, or whose id is not C0.5's, is
-        a KeyError or a ValueError (`shape_pipe`), and nothing is written."""
+        notice John marked read stays read. `notice_action` is C1.1's, `review-router` for `router-changed` and
+        `review-builds` for `refresh-failed`; `context` is the item's own (C1.1), monospaced text that the caller has
+        cleaned as the ask is (`builds._detail`), the build's last lines for `refresh-failed` (C9.3), or None. A check
+        outside C11.8, or whose id is not C0.5's, is a KeyError or a ValueError (`shape_pipe`), and nothing is
+        written."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
         row = self._row(check)
         shown = self._shown(check, row)
@@ -155,13 +156,16 @@ class Notices:
         self.ctx.bus.notify()
         return written
 
-    def once(self, check: str, now: float, **args: object) -> dict:
-        """The notice of one event of `check` (`not-applied`, `answer-unsigned`), as stored: a new episode, raised at
-        `now`, which ends as it begins, so that the next event of the check is a notice of its own and never rewrites
-        this one, which stays in the stream until John reads it. Refused as `open` refuses."""
+    def once(self, check: str, now: float, *, notice_action: str | None = None, context: str | None = None,
+             **args: object) -> dict:
+        """The notice of one event of `check` (`not-applied`, `answer-unsigned`, `build-unapproved`), as stored: a new
+        episode, raised at `now`, which ends as it begins, so that the next event of the check is a notice of its own
+        and never rewrites this one, which stays in the stream until John reads it. `notice_action` and `context` are
+        as `open` takes them, `review-builds` and the device and its build for `build-unapproved`. Refused as `open`
+        refuses."""
         ask = _ask(check, self.ctx.cfg.tz, **args)
         with txn(self.ctx.db):
-            written = self._begin(check, self._row(check), ask, now, None)
+            written = self._begin(check, self._row(check), ask, now, notice_action, context)
             self.ctx.db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
         self.ctx.bus.notify()
         return written

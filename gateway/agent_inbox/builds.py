@@ -53,7 +53,9 @@ nothing on the row, and each install a device reports, a new profile of the same
 the first sync that reports it (§14.4). A build that is not `dev` on the development gateway, nor a commit that a
 `build-approve` record approved (`audit.approvals`, which leaves out a refusal's record), raises
 `pipe:build-unapproved:<n>`, one notice for each such report, which stays until John reads it (`Notices.once`), since
-the build a device runs can change again to another that no one approved while the first notice stands read."""
+the build a device runs can change again to another that no one approved while the first notice stands read. Its
+context names the device and the build (C9.4), so that the first sync after an install from Xcode, whose build says
+`dev`, is seen for what it is. Both notices offer the builds' review, C1.1's `review-builds`."""
 import asyncio
 import json
 import os
@@ -83,6 +85,8 @@ TOO_SOON_S = 6 * 3600  # C3.5: a device's requests at least this far apart
 RUNNING_S = 2 * 3600  # C3.5's `refresh_running`: a request runs this long at most, and has no result after it
 NO_RESULT = "no_result"  # the state of the row of a request that no result named within RUNNING_S
 OTHER = "other"  # C9.3's cause of a failure that names none
+REVIEW_BUILDS = "review-builds"  # C1.1's `notice_action` of the build notices, refresh-failed's and build-unapproved's
+UNAPPROVED_CONTEXT = "{name} reports build {commit}"  # build-unapproved's context (C9.4): the device and its build
 UNKNOWN_DATE = "unknown"  # the notice's `{date}` when neither the result nor the device's report gives an expiry
 DETAIL_MOST = 2000  # C9.3: a device's `detail`, the build's last lines, at most this many characters
 RESULT_MOST = 1024 * 1024  # a result file is read no further than this many bytes; a larger one is out of C9.3's shape
@@ -319,14 +323,17 @@ def check_build(db: sqlite3.Connection, notices: Notices, device: dict, commit: 
     """Whether `commit`, the build that `device` reports (C9.4), is one John approved: `dev` on the development
     gateway, whose builds are the Simulator's and Xcode's own, or a commit that a `build-approve` record approved,
     however long ago, since the prune keeps the newest approval of each build an active device runs. Any other raises
-    `build-unapproved` at `now`, a notice of its own for each report (`Notices.once`), logged with the device and the
-    commit. It writes no audit record and no roster event: the report is a device fact (the coordinator's ruling on
-    Task 27). `notices` writes through `db`, the context's store."""
+    `build-unapproved` at `now`, a notice of its own for each report (`Notices.once`) that offers the builds' review
+    (C1.1's `review-builds`) and whose context names the device and the build, `iPhone reports build dev` (C9.4),
+    cleaned as an ask is, since the device named itself, logged with the device and the commit. It writes no audit
+    record and no roster event: the report is a device fact (the coordinator's ruling on Task 27). `notices` writes
+    through `db`, the context's store."""
     if commit == "dev" and notices.ctx.cfg.env == "dev":
         return True
     if commit in {body.get("commit") for body in approvals(db, "build-approve")}:
         return True
-    notices.once("build-unapproved", now)
+    notices.once("build-unapproved", now, notice_action=REVIEW_BUILDS,
+                 context=sanitize(strip_ansi(UNAPPROVED_CONTEXT.format(name=device["name"], commit=commit))))
     log_event("build.unapproved", device=device["device_id"], commit=commit)
     return False
 
@@ -416,8 +423,8 @@ def _refresh_notice(db: sqlite3.Connection, cfg: Config, notices: Notices, last:
         notices.clear("refresh-failed", now)
         return
     expires, kept = min(failed, key=lambda pair: (pair[0] is None, pair[0] or ""))  # the first to expire
-    notices.open("refresh-failed", now, context=kept.get("detail"), cause=kept["cause"] or OTHER, name=kept["name"],
-                 date=_local_date(expires, cfg.tz))
+    notices.open("refresh-failed", now, notice_action=REVIEW_BUILDS, context=kept.get("detail"),
+                 cause=kept["cause"] or OTHER, name=kept["name"], date=_local_date(expires, cfg.tz))
 
 
 def _refreshes(db: sqlite3.Connection) -> dict[str, dict]:

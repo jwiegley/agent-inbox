@@ -1381,7 +1381,7 @@ A failure raises `pipe:refresh-failed:<n>`: `Refresh failed on hera: {cause} · 
 
 - **The commit.** The build embeds the commit it was built from in `Info.plist`, under the key `AIBuildCommit` (40 hex). The script passes it, and a Simulator or development build says `dev`. The app reports it as `build=` on every sync.
 - **The expiry.** The app reads `ExpirationDate` from its own `embedded.mobileprovision` and reports it as `profile_expires=`.
-- **The check.** The gateway compares the commit with the approved commits in its audit chain. One that matches none raises `pipe:build-unapproved:<n>`: `Installed build matches no approved commit`.
+- **The check.** The gateway compares the commit with the approved commits in its audit chain. One that matches none raises `pipe:build-unapproved:<n>`: `Installed build matches no approved commit`. The notice's `context` (C1.1) names the device and the build it reports, `{name} reports build {commit}`, and its `notice_action` is `review-builds`, as the refresh notice's is.
 
 ## 10. Health and the freshness line (§5.3, §12.10; CC-43)
 

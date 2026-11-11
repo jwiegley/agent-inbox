@@ -1162,3 +1162,28 @@ def test_a_refresh_failures_detail_is_sanitized_once_and_stays_within_its_bound(
     (item_id,) = notices(ctx)
     context = get_item(ctx.db, item_id)["context"]
     assert (len(context), context.endswith("x!"), context.endswith("!!")) == (builds.DETAIL_MOST, True, False)
+
+
+# M54 and M67 of the final review: both build notices offer C1.1's `review-builds`, and the unapproved build's notice
+# names the device and the build it reports in its context, cleaned as an ask is, since a device named itself.
+
+def test_an_unapproved_builds_notice_names_the_device_and_its_build_and_offers_the_builds_review(tmp_path):
+    ctx = make_ctx(tmp_path)
+    assert not check_build(ctx.db, Notices(ctx), {"device_id": "7c1e2b9a40d3", "name": "iPhone\u202e"}, "dev", T0)
+    item = get_item(ctx.db, "pipe:build-unapproved:1")
+    assert (item["ask"], item["context"], item["context_format"], item["notice_action"]) == (
+        "Installed build matches no approved commit", "iPhone reports build dev", "pane", "review-builds")
+    assert not check_build(ctx.db, Notices(ctx), DEVICE, "b" * 40, T0 + 1)
+    assert get_item(ctx.db, "pipe:build-unapproved:2")["context"] == "iPhone reports build " + "b" * 40
+
+def test_a_refresh_failures_notice_offers_the_builds_review_and_keeps_it_when_brought_up_to_date(tmp_path):
+    ctx = make_ctx(tmp_path)
+    put_result(ctx, "r1.json", result(entry(status="failed", cause="device_unpaired"), status="failed"))
+    take(ctx)
+    (item_id,) = notices(ctx)
+    assert get_item(ctx.db, item_id)["notice_action"] == "review-builds"
+    put_result(ctx, "r2.json", result(entry(status="failed", cause="tunnel_failed"), run_id=RUN_2, status="failed",
+                                      finished_at="2026-11-09T10:05:00.000Z"))
+    take(ctx, T0 + 60)
+    assert notices(ctx) == {item_id: "Refresh failed on hera: tunnel_failed · the iPhone's build expires 2026-11-15"}
+    assert get_item(ctx.db, item_id)["notice_action"] == "review-builds"
