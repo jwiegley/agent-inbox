@@ -709,11 +709,9 @@ public final class AnswerFlow {
         case .refused(let status, let refusal):
             let forGood = Self.itemLevelRefusals.contains(status)
             if forGood {
-                // hera refused the message itself, which binds nothing (C3.1). Its text goes back once it has left the
-                // outbox, so that a message the store keeps goes back once, when it leaves at a later flush.
-                if removeFromOutbox(entry.id) {
-                    putTextBack(text, chatId: entry.target, line: Lines.notSentSend, storable: true)
-                }
+                // hera refused the message itself, which binds nothing (C3.1). Its text goes back as it leaves the outbox,
+                // so that a message the store keeps goes back once, when it leaves at a later flush (M35).
+                moveBack(entry, text: text, line: Lines.notSentSend)
             } else if let wait = refusal.error.retryAfterS {
                 retryNotBefore = now().addingTimeInterval(TimeInterval(wait))
             }
@@ -828,6 +826,17 @@ public final class AnswerFlow {
         if putBack?(chatId, text, line) == true { return }
         guard storable else { return }
         ChatModel.putBack(text, inStoredDraftOf: chatId, store: outbox.store)
+    }
+
+    /// Moves the outbox's message `entry`, whose text is `text`, back to its chat, so that the text is never in neither the
+    /// outbox nor the chat (M35): when a model of the chat is open, into its composer with `line` first, then out of the
+    /// outbox; else out of the outbox and into the chat's stored draft in one write (`Outbox.moveMessageToDraft(id:)`).
+    /// Returns whether it left the outbox: one the store keeps goes back at a later flush.
+    @discardableResult
+    func moveBack(_ entry: OutboxEntry, text: String, line: String?) -> Bool {
+        if putBack?(entry.target, text, line) == true { return removeFromOutbox(entry.id) }
+        defer { refreshQueued() }
+        return (try? outbox.moveMessageToDraft(id: entry.id)) ?? false
     }
 
     // MARK: The write's life

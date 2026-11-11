@@ -305,6 +305,21 @@ import AgentInboxFixtures
             ["4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "message", "\(ago(millis: 60_000).millis)", "queued"],
         ])
     }
+
+    /// M35: a message that goes back to its chat with no model of the chat open leaves the outbox and joins the chat's stored
+    /// draft, before what the draft keeps, in one write; one that has left already moves nothing, and the draft stays.
+    @Test func aMessageMovesToItsDraftInOneWrite() throws {
+        let store = try InboxStore.inMemory(), o = Outbox(store: store)
+        let id = try message(o, "Keep it greppable.", at: ago(millis: 700_000))
+        try store.setDraft("and the tests", chatId: chat.id)
+        #expect(try o.moveMessageToDraft(id: id))
+        #expect(try o.all().isEmpty && store.draft(chatId: chat.id) == "Keep it greppable.\nand the tests")
+        #expect(try !o.moveMessageToDraft(id: id))
+        #expect(try store.draft(chatId: chat.id) == "Keep it greppable.\nand the tests")
+        let second = try message(o, "Second.", to: item("chat:48d63b54-1793914207"), at: ago(millis: 700_000))
+        try store.setDraft(nil, chatId: chat.id)
+        #expect(try o.moveMessageToDraft(id: second) && store.draft(chatId: chat.id) == "Second.")
+    }
 }
 
 extension Item {

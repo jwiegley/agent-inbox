@@ -926,15 +926,17 @@ public final class InboxApp {
     }
 
     /// Moves each chat message the outbox has kept past its 600 s back into its chat with `Not sent · Send`, through the
-    /// flow's put-back: into the chat's open model, else its stored draft (ruling on text put back into a chat, Task 25b).
-    /// A message the store cannot remove stays, to be moved at the next try.
+    /// flow's move back: into the chat's open model, else its stored draft, in the same write that takes it out of the outbox
+    /// (ruling on text put back into a chat, Task 25b; M35). A message the store cannot move stays, to be moved at the next
+    /// try.
     private func moveExpiredMessages() {
         guard let flow, let expired = try? outbox.expiredMessages(now: WireTime(date: now())) else { return }
         for entry in expired {
-            guard (try? outbox.remove(id: entry.id)) != nil else { continue }
-            if let text = entry.text {
-                flow.putTextBack(text, chatId: entry.target, line: Lines.notSentSend, storable: true)
+            guard let text = entry.text else {
+                try? outbox.remove(id: entry.id)
+                continue
             }
+            flow.moveBack(entry, text: text, line: Lines.notSentSend)
         }
     }
 

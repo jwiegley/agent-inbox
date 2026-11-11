@@ -484,7 +484,7 @@ public final class ChatModel {
 
     /// A composer's text once `text` comes back to it while it holds `kept`: `text`, then what was typed since on a line of
     /// its own.
-    nonisolated private static func composer(putting text: String, before kept: String) -> String {
+    nonisolated static func composer(putting text: String, before kept: String) -> String {
         kept.isEmpty ? text : text + "\n" + kept
     }
 

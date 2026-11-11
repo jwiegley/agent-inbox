@@ -171,6 +171,29 @@ public final class Outbox: Sendable {
         try store.dbWriter.write { db in try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [id]) }
     }
 
+    /// Moves the outbox's message `id` back to its chat while no model of the chat is open (M35): in one write, the entry
+    /// leaves the outbox and its text joins the chat's stored draft, before what the draft keeps, on a line of its own
+    /// (`ChatModel.putBack(_:inStoredDraftOf:store:)`'s rule), so that the text is never in neither. Returns `false`, and
+    /// changes nothing, when no message is kept under `id` or it has no text. The caller never passes a Positron chat's
+    /// message, which the outbox never holds (C1.6).
+    public func moveMessageToDraft(id: String) throws -> Bool {
+        try store.dbWriter.write { db in
+            let sql = "SELECT json FROM outbox WHERE id = ? AND kind = ?"
+            guard let json = try String.fetchOne(db, sql: sql, arguments: [id, OutboxEntry.Kind.message.rawValue]) else {
+                return false
+            }
+            let entry = try StoredJSON.value(OutboxEntry.self, from: json)
+            guard let text = entry.text else { return false }
+            let chatId = entry.target
+            let kept = try String.fetchOne(db, sql: "SELECT draft FROM localMark WHERE id = ?", arguments: [chatId]) ?? ""
+            try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [id])
+            try db.execute(sql: """
+                INSERT INTO localMark (id, draft) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET draft = excluded.draft
+                """, arguments: [chatId, ChatModel.composer(putting: text, before: kept)])
+            return true
+        }
+    }
+
     /// Removes every entry, as revocation does (§9.5).
     public func empty() throws {
         try store.dbWriter.write { db in try db.execute(sql: "DELETE FROM outbox") }
