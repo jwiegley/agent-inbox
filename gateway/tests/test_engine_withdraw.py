@@ -6,7 +6,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import parse_pass, StateView
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.stewards import parse_decisions
-from agent_inbox.store import get_item, put_item
+from agent_inbox.store import get_item, meta_get, put_item
 from tests.fakes import FakeSources
 from tests.helpers import run, router_row, make_ctx
 
@@ -61,6 +61,40 @@ def test_unreachable_host_withdraws_nothing(tmp_path):
 def test_missed_router_read_changes_nothing(tmp_path):
     ctx, _ = settle(tmp_path, snap(None, changed=False, now=T0 + 200))
     assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+
+def test_a_missed_router_read_is_no_evidence_for_a_return_a_new_pass_or_the_first_starts_record(tmp_path):
+    # M59 of the final review: the plan's test above meets its missed read with no rule that a missing row could move.
+    # Here the missed read meets each that could: a marked-read card whose return has come, a new pass that read the
+    # card's location cleanly and found no question there, and a first start that waits on the router's store, whose
+    # record a read of no rows would write. Each is left as it was, and moves once the rows are read.
+    card = "qna:2b3b5c56de32"
+    ctx, engine, at = marked(tmp_path / "return")
+    engine.sources = snap(None, changed=False, now=at)
+    run(engine.tick())
+    assert (get_item(ctx.db, card)["state"], due_returns(ctx.db, at)) == ("marked_read", [card])
+    engine.sources = snap([ROW], changed=False, now=at + 5)
+    run(engine.tick())
+    assert (get_item(ctx.db, card)["state"], due_returns(ctx.db, at + 5)) == ("open", [])
+
+    def gone(minute):  # a pass that lists no question at the card's location, local/ares-pipeline
+        return {**RAW, "timestamp": f"2026-11-07T14:{minute}:00", "completed_at": f"2026-11-07T14:{minute}:30",
+                "questions": [q for q in RAW["questions"] if q["where"] != "local/ares-pipeline"]}
+    ctx, engine = settle(tmp_path / "pass")
+    engine.sources = snap(None, raw=gone(21), now=T0 + 90)
+    run(engine.tick())
+    assert get_item(ctx.db, card)["state"] == "open"
+    engine.sources = snap([ROW], raw=gone(22), now=T0 + 150)
+    run(engine.tick())
+    assert get_item(ctx.db, card)["reason"]["code"] == "question_gone"
+
+    ctx = make_ctx(tmp_path / "first")
+    engine = Engine(ctx, snap(None, changed=False, now=T0))
+    run(engine.tick())
+    assert (meta_get(ctx.db, "first_start_done"), meta_get(ctx.db, "first_start_rows")) == (None, None)
+    engine.sources = snap([ROW], changed=False, now=T0 + 5)
+    run(engine.tick())
+    assert (meta_get(ctx.db, "first_start_done"), json.loads(meta_get(ctx.db, "first_start_rows"))["open"]) == (
+        "1", [ROW["id"]])
 
 def test_awaiting_confirmation_becomes_uncertain_after_two_minutes(tmp_path):
     waiting = {**ROW, "status": "awaiting_confirmation", "reply": "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"}
