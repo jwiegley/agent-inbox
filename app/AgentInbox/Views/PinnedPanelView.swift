@@ -39,7 +39,7 @@ struct PinnedPanelView: View {
             content
         }
         .pinnedPanel(swiped: swiped)
-        .allOptionsSheet(for: bar, isPresented: $showingAllOptions, answer: actions.answer)
+        .allOptionsSheet(for: bar, armedKey: armedKey, isPresented: $showingAllOptions, answer: actions.answer)
     }
 
     @ViewBuilder

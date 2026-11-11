@@ -458,7 +458,11 @@ private struct KeyPaging: ViewModifier {
 }
 
 /// Where a scroll view stands, as a page turn takes it: the top of what shows, in the content's own coordinates, the height
-/// that shows between the scroll view's insets, and the content's height.
+/// that shows between the scroll view's insets, and the content's height. `ScrollGeometry`'s container is that height
+/// already, the scroll view's frame less the navigation bar's inset and the pinned panel's, and its bounds share it; only
+/// its visible rect is the whole frame. In the iOS 26.4.1 Simulator on the iPad at AX3, a probe read a container of
+/// 355.5 pt under insets of 86 and 934.5 pt, a visible rect of 1376 pt, the frame; taking the insets off the container
+/// again made each page 44 pt (review 1 of Task 39, measured by `testSpaceAndShiftSpacePageTheText`).
 private struct PageGeometry: Equatable {
     var top: CGFloat = 0
     var shown: CGFloat = 0

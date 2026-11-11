@@ -66,6 +66,35 @@ import AgentInboxFixtures
         #expect(picked(.yes, poll) == nil && picked(.no, poll) == nil)
     }
 
+    /// A protected poll of six options (§6.4, §6.7, UX-17; review 1 of Task 39): its bar is armed and shows four of them, the
+    /// sheet of every option all six. A digit arms an option only the sheet lists as it arms one the bar shows, and the panel
+    /// then shows the armed option among the bar's, in its place in the producer's order, so that the option Return answers
+    /// is on the panel; with nothing armed, or an option the bar shows armed, the panel shows the bar's four.
+    @Test func anArmedOptionOnlyTheSheetListsShowsOnThePanel() throws {
+        var protected = try fixture("qna:7d0e4b1c9a2f").withText(from: "positron-text")
+        protected.options = (1...6).map {
+            ItemOption(key: "\($0)", label: "Option \($0)", description: nil, recommended: $0 == 6, enabled: true, disabledReason: nil)
+        }
+        let bar = ShownScreen.make(item: protected, version: nil, now: now, timeZone: tz, size: .standard).bar
+        guard case .options(let buttons, let sheet, _, _, _, _, let armed) = bar else {
+            Issue.record("a protected poll of six options has an options bar")
+            return
+        }
+        #expect(armed && buttons.map(\.key) == ["1", "2", "3", "6"] && sheet?.map(\.key) == ["1", "2", "3", "4", "5", "6"])
+        #expect(picked(.choose(index: 4), protected) == "5" && picked(.choose(index: 3), protected) == "4")
+        #expect(bar.optionButtons(armedKey: "5").map(\.key) == ["1", "2", "3", "5", "6"])
+        #expect(bar.optionButtons(armedKey: "4").map(\.key) == ["1", "2", "3", "4", "6"])
+        #expect(bar.optionButtons(armedKey: "2") == buttons && bar.optionButtons(armedKey: nil) == buttons)
+        #expect(bar.optionButtons(armedKey: "5").first { $0.key == "5" } == sheet?[4], "the sheet's button, as the bar draws it")
+        var unstarred = protected
+        unstarred.options = protected.options?.map {
+            ItemOption(key: $0.key, label: $0.label, description: nil, recommended: false, enabled: true, disabledReason: nil)
+        }
+        let plain = ShownScreen.make(item: unstarred, version: nil, now: now, timeZone: tz, size: .standard).bar
+        #expect(plain.optionButtons(armedKey: "6").map(\.key) == ["1", "2", "3", "4", "6"])
+        #expect(AnswerBar.notice(chat: nil).optionButtons(armedKey: "1").isEmpty)
+    }
+
     /// Nowhere the bar offers no answers does a key pick one: a withheld Positron item, an answer on its way or queued, a
     /// steward that is not ready, a dialog that needs the pane, a value this build does not know, a notice; nor does any key
     /// but a digit, Y and N.

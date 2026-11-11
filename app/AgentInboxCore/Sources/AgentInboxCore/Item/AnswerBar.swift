@@ -159,6 +159,20 @@ extension AnswerBar {
             armed: item.isRiskyOrProtected)
     }
 
+    /// The option buttons the panel shows on an options bar (§6.2, §6.4, §6.7): the bar's, and with them the option a key has
+    /// armed, `armedKey`, when only the sheet of every option lists it, in its place in the producer's order. A digit arms an
+    /// option past the four the bar shows as it arms one of them (`KeyMap.option(for:on:)`), and the panel shows the option
+    /// Return would answer. Every other bar has none.
+    public func optionButtons(armedKey: String?) -> [OptionButton] {
+        guard case .options(let buttons, let sheet, _, _, _, _, _) = self else { return [] }
+        guard let armedKey, !buttons.contains(where: { $0.key == armedKey }), let sheet,
+              let place = sheet.firstIndex(where: { $0.key == armedKey })
+        else { return buttons }
+        // The bar's buttons stand in the sheet's order, the producer's: the armed option goes after those before it there.
+        let before = buttons.filter { shown in (sheet.firstIndex { $0.key == shown.key } ?? place) < place }.count
+        return Array(buttons.prefix(before)) + [sheet[place]] + buttons.dropFirst(before)
+    }
+
     /// How `buttons` are laid out at the text size `size` (§6.2): from AX3 up stacked at full width, else two side by side and
     /// any other number stacked.
     private static func style(of buttons: [OptionButton], size: TypeSize) -> PanelStyle {

@@ -130,24 +130,72 @@ final class KeyMapUITests: XCTestCase {
         detailShows("Write the migration for file (2) only, or both?")
     }
 
-    /// Space pages the item's text down and ⇧Space back up, here at a text size where the poll's text is longer than the
-    /// detail column shows: the panel then covers most of the column, and a page, what shows less a line, is short.
+    /// Space pages the item's text down and ⇧Space back up, here at AX3, where the poll's text is longer than what shows of it
+    /// above the panel. What shows runs from the text's top edge at rest, 16 pt above its header, under the navigation bar,
+    /// down to the panel's top edge, 16 pt above its question: a page moves the text by that less a line, 44 pt, so that
+    /// none of it is skipped, and the last page leaves the text's end, 16 pt under its last line, on the panel's edge (review
+    /// 1 of Task 39). Pages Space typed past the end move nothing.
     func testSpaceAndShiftSpacePageTheText() {
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        // The text's last line is the Options block's last description, `Stop and report back`, which the panel's button shows
+        // as well.
+        let poll = app.row("qna:2b3b5c56de32"), header = app.staticTexts["item-header"], end = app.staticTexts["options-detail-3"]
+        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        poll.tap()
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        sleep(1)
+        let top = header.frame.minY, shown = panelTop() - (top - 16)
+        XCTAssertGreaterThan(end.frame.maxY, panelTop() + shown, "the poll's text is longer than two pages")
+        space()
+        XCTAssertEqual(top - header.frame.minY, shown - 44, accuracy: 1, "Space paged down by what shows less a line")
+        var pages = 1, before = header.frame.minY
+        repeat {
+            before = header.frame.minY
+            space()
+            pages += 1
+        } while abs(header.frame.minY - before) >= 1 && pages < 10
+        XCTAssertEqual(end.frame.maxY, panelTop() - 16, accuracy: 1, "the last page shows the text's end on the panel's edge")
+        for _ in 0..<(2 * pages) where abs(header.frame.minY - top) >= 1 {
+            space(up: true)
+        }
+        XCTAssertEqual(header.frame.minY, top, accuracy: 1, "⇧Space paged back up to the top")
+    }
+
+    /// A page turned on one item stays with it (review 1 of Task 39): the item the pass comes to next opens at its top, as a
+    /// mail message does (§6.2), however often Space was typed before. Here at AX5, where the poll's text is longer than the
+    /// column it is drawn ahead in: the Positron poll is opened, paged and skipped with J, and the pass comes back to the
+    /// top of the stream, the poll, whose screen was drawn ahead.
+    func testAPageTurnStaysWithItsItem() {
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
-        let poll = app.row("qna:2b3b5c56de32"), options = app.staticTexts["Options"]
-        XCTAssertTrue(poll.waitForExistence(timeout: 10))
-        poll.tap()
-        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        let positron = app.row("qna:7d0e4b1c9a2f"), header = app.staticTexts["item-header"]
+        XCTAssertTrue(positron.waitForExistence(timeout: 10))
+        positron.tap()
+        XCTAssertTrue(app.staticTexts["2 of 11"].waitForExistence(timeout: 5))
+        detailShows("Retry the shard on gpu-7?")
         sleep(1)
-        let top = options.frame.minY
-        app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: [])
+        let top = header.frame.minY
+        space()
+        XCTAssertLessThan(header.frame.minY, top - 20, "Space paged the Positron poll")
+        app.typeKey("j", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        detailShows("Write the migration for file (2) only, or both?")
         sleep(1)
-        XCTAssertLessThan(options.frame.minY, top - 20, "Space paged down")
-        app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: .shift)
+        XCTAssertEqual(header.frame.minY, top, accuracy: 1, "the poll opens at its top")
+    }
+
+    /// Space, or ⇧Space for `up`, and a second for the page to settle.
+    private func space(up: Bool = false) {
+        app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: up ? .shift : [])
         sleep(1)
-        XCTAssertEqual(options.frame.minY, top, accuracy: 1, "⇧Space paged back up")
+    }
+
+    /// The top edge of the pinned panel: its padding, 16 pt, above its first line, the question.
+    private func panelTop() -> CGFloat {
+        app.staticTexts["item-question"].frame.minY - 16
     }
 
     /// Z undoes the answer a key gave within its hold, and the pager goes back to the item (§6.6).

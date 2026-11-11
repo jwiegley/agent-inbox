@@ -40,7 +40,8 @@ struct AnswerBarView: View {
     let actions: AnswerBarActions
     @Binding var showingAllOptions: Bool
     /// The answer a key has armed on a risky or protected item (§6.7, §11): its option is filled in place of the recommended
-    /// one and read as selected, with `Return to confirm` under the options, until Return answers it.
+    /// one and read as selected, with `Return to confirm` under the options, until Return answers it. An option past the four
+    /// the bar shows joins them while it is armed (`AnswerBar.optionButtons(armedKey:)`).
     var armedKey: String?
 
     var body: some View {
@@ -52,11 +53,11 @@ struct AnswerBarView: View {
     @ViewBuilder
     private var content: some View {
         switch bar {
-        case .options(let buttons, let all, let reply, let chat, let more, let style, _):
+        case .options(_, let all, let reply, let chat, let more, let style, _):
             VStack(alignment: .leading, spacing: 8) {
                 OptionButtons(
-                    buttons: buttons, style: style, identifier: "option-", showsReasons: true, armedKey: armedKey,
-                    answer: actions.answer)
+                    buttons: bar.optionButtons(armedKey: armedKey), style: style, identifier: "option-", showsReasons: true,
+                    armedKey: armedKey, answer: actions.answer)
                 if armedKey != nil {
                     Text(verbatim: Lines.returnToConfirm)
                         .font(.footnote.weight(.semibold))
@@ -193,15 +194,16 @@ extension View {
     }
 
     /// The sheet of every option `bar` offers past the four it shows (§6.4, UX-17), open while `isPresented`, each option
-    /// answering through `answer` as the bar's do, which closes the sheet. Once the bar offers no sheet, as when the item
-    /// changed, it closes.
+    /// answering through `answer` as the bar's do, which closes the sheet, and the one a key has armed, `armedKey`, marked
+    /// as the bar marks it. Once the bar offers no sheet, as when the item changed, it closes.
     func allOptionsSheet(
-        for bar: AnswerBar, isPresented: Binding<Bool>, answer: @escaping @MainActor (OptionButton) -> Void
+        for bar: AnswerBar, armedKey: String? = nil, isPresented: Binding<Bool>,
+        answer: @escaping @MainActor (OptionButton) -> Void
     ) -> some View {
         let all: [OptionButton]? = if case .options(_, let all, _, _, _, _, _) = bar { all } else { nil }
         return sheet(isPresented: isPresented) {
             if let all {
-                AllOptionsSheet(options: all) { option in
+                AllOptionsSheet(options: all, armedKey: armedKey) { option in
                     isPresented.wrappedValue = false
                     answer(option)
                 }
@@ -333,9 +335,12 @@ private struct OptionButtonView: View {
     }
 }
 
-/// Every option of an item that has more than the bar shows (§6.4, UX-17), each answering as the bar's do.
+/// Every option of an item that has more than the bar shows (§6.4, UX-17), each answering as the bar's do, and the one a key
+/// has armed filled in place of the recommended one and read as selected, as on the bar.
 private struct AllOptionsSheet: View {
     let options: [OptionButton]
+    /// The option a key has armed, `nil` while none is.
+    let armedKey: String?
     let answer: @MainActor (OptionButton) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -346,7 +351,8 @@ private struct AllOptionsSheet: View {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         OptionButtonView(
                             option: option, twoLines: true, identifier: "more-option-" + option.key, showsReason: true,
-                            filled: option.recommended, answer: answer)
+                            filled: armedKey.map { $0 == option.key } ?? option.recommended, armed: armedKey == option.key,
+                            answer: answer)
                     }
                 }
                 .padding()

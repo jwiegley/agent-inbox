@@ -62,8 +62,10 @@ struct ItemPagerView: View {
     @State private var inFront = true
     /// The answer a key has armed on the item shown, a risky or protected one, which Return confirms (§6.7).
     @State private var armed: ArmedAnswer?
-    /// The pages Space and ⇧Space have turned on the item shown.
-    @State private var pageTurn = PageTurn()
+    /// The pages Space and ⇧Space have turned on each item of the pass, by its id. Each screen takes its own item's alone,
+    /// drawn ahead or shown, so that the item the pass comes to opens at its top (§6.2), whatever was paged before it (review
+    /// 1 of Task 39).
+    @State private var pageTurns: [String: PageTurn] = [:]
     /// The pager's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
 
@@ -193,15 +195,15 @@ struct ItemPagerView: View {
 
     // MARK: What it draws
 
-    /// The screen of `id`: John's when it is the item shown, which takes the answer armed and the pages turned by the keys;
-    /// otherwise the next one, drawn ahead of time past the trailing edge, or under John's at Reduce Motion, hidden and out of
-    /// reach of taps and of VoiceOver, from where it comes in.
+    /// The screen of `id`: John's when it is the item shown, which takes the answer armed; otherwise the next one, drawn ahead
+    /// of time past the trailing edge, or under John's at Reduce Motion, hidden and out of reach of taps and of VoiceOver,
+    /// from where it comes in. Either takes the pages the keys turned on `id` alone, the same as it comes in.
     private func page(_ id: String, in walk: ItemPager.Walk, line: String?, armedKey: String?) -> some View {
         let isCurrent = id == pager.current
         return ZStack {
             if let item = shownItem(id, in: walk) {
                 let version = isCurrent ? copies.version(of: id) : nil, panelLine = isCurrent ? line : nil
-                let turn = isCurrent ? pageTurn : PageTurn()
+                let turn = pageTurns[id] ?? PageTurn()
                 // A notice has its own layout (§8.3): its text scrolls with the header, and only Next and Chat are pinned.
                 if item.kind == .notice {
                     NoticeView(
@@ -537,8 +539,8 @@ struct ItemPagerView: View {
             guard let item, !item.isChatId, item.stream != nil else { return nil }
             return { markRead(item, noise: false) }
         case .pageDown, .pageUp:
-            guard item != nil else { return nil }
-            return { pageTurn.turn(up: action == .pageUp) }
+            guard item != nil, let current = pager.current else { return nil }
+            return { pageTurns[current, default: PageTurn()].turn(up: action == .pageUp) }
         case .undo:
             return app.undoCommand(then: returnAfterUndo)
         case .escape:

@@ -25,7 +25,7 @@ struct ItemScreenView: View {
     let swiped: @MainActor (PanelSwipe) -> Void
     /// The answer a key has armed on a risky or protected item, which the panel marks until Return answers it (§6.7, §11).
     var armedKey: String?
-    /// The pages Space and ⇧Space have turned, which page the context (§11).
+    /// The pages Space and ⇧Space have turned on this item, which page the context (§11).
     var pageTurn = PageTurn()
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -139,6 +139,7 @@ private struct ItemText: View {
                 Text(verbatim: screen.header.first)
                     .font(Theme.meta)
                     .foregroundStyle(Theme.secondary)
+                    .accessibilityIdentifier("item-header")
                 if !screen.header.status.isEmpty {
                     Text(verbatim: screen.header.status)
                         .font(Theme.meta)
@@ -187,6 +188,7 @@ private struct OptionsBlock: View {
                         Text(verbatim: detail)
                             .font(.body)
                             .foregroundStyle(Theme.secondary)
+                            .accessibilityIdentifier("options-detail-" + option.key)
                     }
                 }
             }

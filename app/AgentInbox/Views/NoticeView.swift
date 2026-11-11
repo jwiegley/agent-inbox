@@ -25,7 +25,7 @@ struct NoticeView: View {
     let notice: String?
     let actions: AnswerBarActions
     let swiped: @MainActor (PanelSwipe) -> Void
-    /// The pages Space and ⇧Space have turned, which page the notice's text (§11).
+    /// The pages Space and ⇧Space have turned on this notice, which page its text (§11).
     var pageTurn = PageTurn()
 
     @Environment(\.dynamicTypeSize) private var typeSize
