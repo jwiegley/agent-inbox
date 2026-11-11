@@ -138,14 +138,20 @@ final class SideUITests: XCTestCase {
     }
 
     /// The pane forgets its text when the app goes to the background, which ends its reads, and reads again when the app comes
-    /// back (C1.6, §13.13; ruling on Task 28's pane, Task 30b): the text is there again once the app is in front.
+    /// back (C1.6, §13.13; ruling on Task 28's pane, Task 30b): the text is there again once the app is in front, from a read
+    /// made since, whose `as of` is later than the last one shown before (ruling on Task 36's pane test; the fake's captures
+    /// follow each other by a second at least though fixture mode's clock stands still).
     func testThePaneReadsAgainWhenTheAppComesBack() {
         app.row("qna:2b3b5c56de32").tap(); app.buttons["pane-button"].tap()
         XCTAssertTrue(paneText.waitForExistence(timeout: 5))
+        let asOf = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'as of '")).firstMatch
+        XCTAssertTrue(asOf.waitForExistence(timeout: 5))
+        let before = asOf.label
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertTrue(paneText.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["as of 14:20:05"].exists)
+        let later = NSPredicate(format: "label BEGINSWITH 'as of ' AND label > %@", before)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: later, evaluatedWith: asOf)], timeout: 10), .completed)
     }
 
     /// A steward's Digest is a held write with no item: the strip says so, with its Undo (C3.4, §6.6). The director has none.

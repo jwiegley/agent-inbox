@@ -793,6 +793,8 @@ import AgentInboxFixtures
                                      capturedAt: WireTime(date: clock.now), lines: 2))
         clock.advance(2)
         #expect(try await c.call(.pane(sessionId: "c3d4e5f6-1794010000")).capturedAt == WireTime(date: clock.now))
+        // A capture follows the last by a second at least, though the clock stands still, as fixture mode's frozen one does.
+        #expect(try await c.call(.pane(sessionId: "c3d4e5f6-1794010000")).capturedAt == WireTime(date: clock.now + 1))
         let fleet = try await c.call(.fleet())
         #expect(fleet.fleetRev == 1 && fleet.at == WireTime(string: "2026-11-07T22:20:00.000Z"))
         #expect(fleet.conductors == [

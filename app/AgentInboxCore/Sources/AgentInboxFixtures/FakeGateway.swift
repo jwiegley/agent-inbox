@@ -235,6 +235,8 @@ private struct Gateway {
     var scripted: [Scripted] = []
     var failures: [Listener: [TransportError]] = [:]
     var streams: [UUID: AsyncThrowingStream<String, any Error>.Continuation] = [:]
+    /// When the last pane was captured, which the next capture follows.
+    var lastPaneCapture: Date?
     var pairing = PairingState.unpaired
 
     var log: [LoggedEvent]
@@ -672,11 +674,15 @@ private struct Gateway {
         return Array(byId.values)
     }
 
-    /// `pane.json`, as captured now from the session named in the path.
-    private func pane(session: String) -> Reply {
+    /// `pane.json`, as captured now from the session named in the path. Each capture is later than the one before, a second
+    /// on at least, as hera's are, though the clock stands still, as fixture mode's frozen one does: a read the app makes
+    /// again shows a later `as of` (ruling on Task 36's pane test).
+    private mutating func pane(session: String) -> Reply {
         let pane = parse(Fixtures.data("pane"))
+        let at = max(now(), lastPaneCapture.map { $0 + 1 } ?? .distantPast)
+        lastPaneCapture = at
         return reply(200, obj(["session_id": .string(session), "text": pane["text"] ?? .string(""),
-                               "captured_at": stamp(currentTime), "lines": pane["lines"] ?? num(0)]))
+                               "captured_at": stamp(WireTime(date: at)), "lines": pane["lines"] ?? num(0)]))
     }
 
     // MARK: Pairing, approvals and the roster
