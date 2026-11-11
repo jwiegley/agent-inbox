@@ -368,6 +368,8 @@ def test_a_failed_applier_is_logged_by_its_class_and_leaves_the_item_uncertain_n
     calls = []
     async def failing(c, hold):
         calls.append(hold["hold_id"])
+        # amended for M41 of the whole-branch review: it fails once it has moved its item, so that it may have sent
+        put_item(c.db, {**get_item(c.db, hold["target"]), "state": "sending"}, T0, c.tag_key)
         raise RuntimeError("ghp_0123456789abcdef: the session's own words")
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(failing))
     hold = answer_held(ctx, hold_ms=0)
@@ -600,6 +602,8 @@ def test_a_failed_applier_leaves_a_record_of_its_class(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)
     active(ctx)
     async def failing(c, hold):
+        # amended for M41 of the whole-branch review: it fails once it has moved its item, so that it may have sent
+        put_item(c.db, {**get_item(c.db, hold["target"]), "state": "sending"}, T0, c.tag_key)
         raise TimeoutError("the session's own words")
     monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(failing))
     hold = answer_held(ctx, hold_ms=0)
@@ -910,8 +914,9 @@ def test_an_applier_that_sent_nothing_names_why_in_its_drops_line(tmp_path, monk
 def test_a_not_sent_drop_and_its_record_are_written_together_or_not_at_all(tmp_path, monkeypatch, caplog):
     # Amended for the coordinator's rulings on Tasks 30c, 31 and 33 (in 35c): the one move out of `applied` is the drop
     # of a hold whose applier sent nothing, as `drop_applied`'s store-busy drop was before. And for the ruling on Task
-    # 35c (in 40d): the drop runs inside the applier's guard, so that one that cannot be written leaves its write's
-    # outcome unknown, as a failed applier does: logged, its item and its answer `uncertain`, never raised.
+    # 35c (in 40d): the drop runs inside the applier's guard, never raised. And for M41 and M14 of the whole-branch
+    # review: its item still `held`, the drop is made again as the failure's settle, and while that fails too the hold
+    # is kept for the next look, its item and its answer left `held`, until a drop that can be written.
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
     active(ctx)
@@ -928,17 +933,24 @@ def test_a_not_sent_drop_and_its_record_are_written_together_or_not_at_all(tmp_p
     assert [applied["hold_id"] for applied in run(ctx.holds.tick(T0 + 3))] == [hold["hold_id"]]
     assert holds_of(ctx) == {hold["hold_id"]: "applied"} and records(ctx, "hold-drop") == []  # no drop, no record
     assert [event["state"] for event in hold_events(ctx)] == ["held", "applied"]
-    assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == ("uncertain", "uncertain")
-    assert [record["code"] for record in records(ctx, "hold-uncertain")] == ["operationalerror"]
-    assert [(line["event"], line["error"]) for line in logged(caplog)] == [("holds.apply_failed", "operationalerror")]
+    assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == ("held", "held")
+    assert records(ctx, "hold-uncertain") == []
+    assert [(line["event"], line["error"]) for line in logged(caplog)] == [("holds.apply_failed", "operationalerror"),
+                                                                           ("holds.uncertain_failed", "operationalerror")]
+    monkeypatch.setattr(holds_module, "append_audit", real)
+    run(ctx.holds.tick(T0 + 4))  # the next look's drop is written
+    assert (holds_of(ctx), get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == (
+        {hold["hold_id"]: "dropped"}, "open", "dropped")
+    assert [record["code"] for record in records(ctx, "hold-drop")] == ["not_sent"]
 
 
-def test_a_hold_of_0_whose_not_sent_drop_fails_is_uncertain_and_its_task_ends_with_nothing_to_retrieve(tmp_path,
-                                                                                                      monkeypatch,
-                                                                                                      caplog):
+def test_a_hold_of_0_whose_not_sent_drop_fails_is_settled_and_its_task_ends_with_nothing_to_retrieve(tmp_path,
+                                                                                                     monkeypatch,
+                                                                                                     caplog):
     # The coordinator's ruling on Task 35c (in 40d): `_unsent` runs inside `_apply`'s guard, so that its failure is
-    # logged as `holds.apply_failed` and takes `_uncertain`'s path, and the task that a hold of 0's own tick began ends
-    # with no exception for no one to retrieve.
+    # logged as `holds.apply_failed`, and the task that a hold of 0's own tick began ends with no exception for no one
+    # to retrieve. Amended for M41 of the whole-branch review: its item still `held`, the failure's settle drops the
+    # hold `not_sent` as `_unsent` would have, never `uncertain`.
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path)
     active(ctx)
@@ -958,7 +970,7 @@ def test_a_hold_of_0_whose_not_sent_drop_fails_is_uncertain_and_its_task_ends_wi
     assert raised == [None]
     item = get_item(ctx.db, ITEM)
     assert (holds_of(ctx), item["state"], item["answer"]["receipt"]["state"], receipt_of(ctx)["state"]) == (
-        {hold["hold_id"]: "applied"}, "uncertain", "uncertain", "uncertain")
+        {hold["hold_id"]: "dropped"}, "open", "dropped", "dropped")
     assert [(line["event"], line["hold"], line["error"]) for line in logged(caplog)] == [
         ("holds.apply_failed", hold["hold_id"], "operationalerror")]
 
@@ -1050,3 +1062,198 @@ def test_a_hold_this_manager_did_not_place_falls_due_by_its_persisted_due_time(t
     hold = Holds(ctx).place(DEVICE, "answer", ITEM, 3000, T0)
     assert run(ctx.holds.tick(T0 + 2.9)) == []
     assert [applied["hold_id"] for applied in run(ctx.holds.tick(T0 + 3))] == [hold["hold_id"]]
+
+
+# M41 of the whole-branch review (the coordinator's ruling), with 40c's direct tests of `drop_cut_off`, `_unheld` and
+# `restate_held`: every applier moves its items out of `held` in its first transaction, before any await, so an item
+# still `held` under an applied hold is one whose applier wrote nothing. Its hold is dropped after `applied`, `not_sent`
+# when the applier failed, and `restart` with "Not sent: gateway restarted" at a start; `uncertain` is kept for an item
+# in `sending`; and at a start an applied steward call that no send's row names, its applier cut off before it typed,
+# is dropped too.
+
+from agent_inbox.holds import restate_held
+from agent_inbox.store import txn
+
+def test_an_applier_that_fails_before_it_writes_drops_its_hold_not_sent_and_gives_its_item_back(tmp_path,
+                                                                                               monkeypatch):
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    async def failing(c, hold):
+        raise sqlite3.OperationalError("database is locked")  # its first transaction, rolled back
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(failing))
+    hold = answer_held(ctx, hold_ms=0)
+    run(ctx.holds.tick(T0))
+    reason = {"code": "not_sent", "text": "Not sent", "at": ts(T0)}
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["stream"], item["answer"]["receipt"], receipt_of(ctx)) == (
+        "open", "rest", {"state": "dropped", **reason}, {"state": "dropped", **reason})
+    assert (hold_events(ctx)[-1]["state"], hold_events(ctx)[-1]["reason"]) == ("dropped", reason)
+    assert ([r["code"] for r in records(ctx, "hold-drop")], records(ctx, "hold-uncertain")) == (["not_sent"], [])
+
+def applied_hold(ctx, op, target, **fields):
+    """A hold of `op` on `target`, placed and then marked `applied`, as `_begin` leaves one whose applier the stop cut
+    off before it wrote anything."""
+    hold = ctx.holds.place(DEVICE, op, target, 3000, T0, **fields)
+    ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (hold["hold_id"],))
+    return hold
+
+def test_at_a_start_an_item_still_held_under_an_applied_hold_comes_back_not_sent_as_a_restart(tmp_path):
+    ctx = make_ctx(tmp_path)
+    hold = answer_held(ctx)
+    ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (hold["hold_id"],))
+    assert ctx.holds.settle_cut_off(T0 + 60) == 1
+    reason = {"code": "restart", "text": "Not sent: gateway restarted", "at": ts(T0 + 60)}
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"], receipt_of(ctx)) == (
+        "open", "not_sent_restart", {"state": "dropped", **reason}, {"state": "dropped", **reason})
+    assert holds_of(ctx) == {hold["hold_id"]: "dropped"} and records(ctx, "hold-uncertain") == []
+    assert [r["code"] for r in records(ctx, "hold-drop")] == ["restart"]
+
+def test_at_a_start_an_applied_steward_call_that_no_send_names_is_dropped_and_one_a_send_names_is_left(tmp_path):
+    ctx = make_ctx(tmp_path)
+    cut = applied_hold(ctx, "more", "stq:nix-steward:nix-4")
+    sent = applied_hold(ctx, "digest", "chat:5e6f7a8b-1794003600")
+    unread = applied_hold(ctx, "unread", ITEM)  # one transaction, no send of its own: nothing tells it was cut off
+    ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, "
+                   "baseline, sent_at, state, reply_message_id, hold_id, device_id) VALUES (?, ?, ?, NULL, NULL, "
+                   "'digest', 'digest', '{}', ?, 'sent', NULL, ?, ?)",
+                   (new_uuid(), "5e6f7a8b-1794003600", "chat:5e6f7a8b-1794003600", T0, sent["hold_id"], DEVICE))
+    ctx.holds.settle_cut_off(T0 + 60)
+    assert holds_of(ctx) == {cut["hold_id"]: "dropped", sent["hold_id"]: "applied", unread["hold_id"]: "applied"}
+    assert [(r["hold_id"], r["code"]) for r in records(ctx, "hold-drop")] == [(cut["hold_id"], "restart")]
+
+def test_drop_cut_off_drops_an_applied_hold_as_a_restart_and_leaves_any_other(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    told = []
+    monkeypatch.setitem(HOLD_APPLIERS, "message", Applier(recording([]), on_drop=told_by(told), holds_target=False))
+    hold = applied_hold(ctx, "message", "chat:0a1b2c3d-1794000000")
+    pending = ctx.holds.place(DEVICE, "message", "chat:0a1b2c3d-1794000000", 3000, T0)
+    with txn(ctx.db):
+        dropped = ctx.holds.drop_cut_off(hold["hold_id"], T0 + 5)
+        assert ctx.holds.drop_cut_off(pending["hold_id"], T0 + 5) is None  # pending: the restart's drop is its own
+    assert (dropped["state"], dropped["reason"]) == ("dropped", {"code": "restart", "text": "Not sent: gateway restarted",
+                                                                 "at": ts(T0 + 5)})
+    assert told == [(hold["hold_id"], "dropped", "restart", True)]
+    assert holds_of(ctx) == {hold["hold_id"]: "dropped", pending["hold_id"]: "held"}
+    assert ctx.holds.drop_cut_off(hold["hold_id"], T0 + 6) is None  # once: it is no longer applied
+
+def test_unheld_settles_an_item_held_alone_uncertain_and_leaves_one_no_longer_held(tmp_path):
+    ctx = make_ctx(tmp_path)
+    held_item(ctx)
+    assert ctx.holds._unheld(ITEM, T0 + 5) == 1
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("uncertain", "rest", "uncertain")
+    assert ctx.holds._unheld(ITEM, T0 + 6) == 0 and get_item(ctx.db, ITEM)["rev"] == item["rev"]
+    assert records(ctx, "hold-uncertain", "hold-drop") == []  # no hold names it, so none is recorded
+
+def test_restate_held_tells_the_newest_pending_hold_that_holds_the_item_and_no_other(tmp_path):
+    ctx = make_ctx(tmp_path)
+    had = {"state": "cleared", "reason": {"code": "cleared", "text": "Running again 14:21", "at": ts(T0)}}
+    unread = ctx.holds.place(DEVICE, "unread", ITEM, 3000, T0)  # holds no item: never told
+    older = ctx.holds.place(DEVICE, "read-batch", "qna:000000000001", 3000, T0, targets=["qna:000000000001", ITEM])
+    newer = ctx.holds.place(DEVICE, "read", ITEM, 3000, T0, prior_state={ITEM: {"state": "open", "reason": None}})
+    with txn(ctx.db):
+        assert restate_held(ctx.db, ITEM, had) is True
+        assert restate_held(ctx.db, "qna:000000000009", had) is False  # no hold holds it
+    prior = {row["hold_id"]: row["prior_state"] for row in ctx.db.execute("SELECT hold_id, prior_state FROM holds")}
+    assert json.loads(prior[newer["hold_id"]]) == {ITEM: had}
+    assert (prior[older["hold_id"]], prior[unread["hold_id"]]) == (None, None)
+
+
+# M14 of the whole-branch review (the coordinator's ruling): when the settle of a failed applier fails too, the hold
+# is kept, logged as `holds.uncertain_failed`, and settled again at the next look; and the holds this manager applied
+# whose applier wrote nothing are settled once their bound has passed, as a start settles them, Not sent.
+
+def test_an_applier_and_its_settle_both_failing_on_a_locked_store_is_settled_at_a_later_look(tmp_path, monkeypatch,
+                                                                                            caplog):
+    # The reviewer's probe: a second connection takes the store's write lock as an answer's applier begins, so that
+    # the answer call's own applier and the settle of its failure both find the store locked.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    ctx.db.execute("PRAGMA busy_timeout = 20")
+    other = sqlite3.connect(ctx.cfg.store_path, isolation_level=None)
+    from agent_inbox.api.writes import _apply_answer as answer  # the answer call's own applier
+    async def locked_then_applied(c, hold):
+        other.execute("BEGIN IMMEDIATE")  # another writer holds the store
+        return await answer(c, hold)
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(locked_then_applied))
+    hold = answer_held(ctx, hold_ms=0)
+    try:
+        run(ctx.holds.tick(T0))
+        assert (holds_of(ctx)[hold["hold_id"]], get_item(ctx.db, ITEM)["state"]) == ("applied", "held")
+    finally:
+        other.rollback()
+        other.close()
+    assert [e["event"] for e in logged(caplog) if e["event"].startswith("holds.")] == [
+        "holds.apply_failed", "holds.uncertain_failed"]
+    run(ctx.holds.tick(T0 + 1))  # the next look settles it: the applier wrote nothing
+    item = get_item(ctx.db, ITEM)
+    assert (holds_of(ctx)[hold["hold_id"]], item["state"], item["stream"]) == ("dropped", "open", "rest")
+    assert receipt_of(ctx)["state"] == "dropped"
+    with pytest.raises(GatewayError) as e:
+        ctx.holds.cancel(hold["hold_id"], DEVICE, T0 + 2)
+    assert e.value.code == "hold_not_found"  # nothing took effect: nothing to undo, never "already sent"
+
+def test_a_settle_that_fails_again_is_tried_at_each_look_until_it_holds(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    async def sends_then_fails(c, hold):
+        item = get_item(c.db, hold["target"])
+        put_item(c.db, {**item, "state": "sending"}, T0, c.tag_key)  # its first write: it may have sent
+        await asyncio.sleep(0)
+        raise ConnectionError("lost")
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(sends_then_fails))
+    real, broken = holds_module.append_audit, [2]
+    def flaky(db, body, now):
+        if body["op"] == "hold-uncertain" and broken[0]:
+            broken[0] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real(db, body, now)
+    monkeypatch.setattr(holds_module, "append_audit", flaky)
+    answer_held(ctx, hold_ms=0)
+    run(ctx.holds.tick(T0))
+    run(ctx.holds.tick(T0 + 1))
+    assert get_item(ctx.db, ITEM)["state"] == "sending" and records(ctx, "hold-uncertain") == []
+    run(ctx.holds.tick(T0 + 2))
+    assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == ("uncertain", "uncertain")
+    assert [r["code"] for r in records(ctx, "hold-uncertain")] == ["connectionerror"]
+    assert [e["event"] for e in logged(caplog)].count("holds.uncertain_failed") == 2
+    run(ctx.holds.tick(T0 + 3))
+    assert len(records(ctx, "hold-uncertain")) == 1  # once settled, never again
+
+@pytest.mark.parametrize("op,target", [("answer", ITEM), ("more", "stq:nix-steward:nix-4")])
+def test_a_hold_applied_here_whose_applier_wrote_nothing_is_settled_not_sent_once_its_bound_passes(tmp_path, op,
+                                                                                                  target):
+    # Its applier never ran, its task cancelled before it began, or ended by an error that no guard took.
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    if op == "answer":
+        hold = answer_held(ctx)
+    else:
+        hold = ctx.holds.place(DEVICE, op, target, 3000, T0)
+    assert ctx.holds._begin(hold["hold_id"], ctx.clock.now()) is not None  # applied, and no applier set to work
+    ctx.clock.advance(holds_module.APPLIED_BOUND_S - 1)
+    run(ctx.holds.tick(ctx.clock.now()))
+    assert holds_of(ctx)[hold["hold_id"]] == "applied"  # its applier may be at work yet
+    ctx.clock.advance(1)
+    run(ctx.holds.tick(ctx.clock.now()))
+    assert holds_of(ctx)[hold["hold_id"]] == "dropped"
+    assert [r["code"] for r in records(ctx, "hold-drop")] == ["not_sent"]
+    if op == "answer":
+        assert (get_item(ctx.db, ITEM)["state"], receipt_of(ctx)["state"]) == ("open", "dropped")
+
+def test_a_hold_applied_here_whose_applier_wrote_is_left_as_it_is_once_its_bound_passes(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path)
+    active(ctx)
+    async def sends(c, hold):
+        item = get_item(c.db, hold["target"])
+        put_item(c.db, {**item, "state": "sending"}, T0, c.tag_key)
+    monkeypatch.setitem(HOLD_APPLIERS, "answer", Applier(sends))
+    hold = answer_held(ctx, hold_ms=0)
+    run(ctx.holds.tick(T0))
+    ctx.clock.advance(holds_module.APPLIED_BOUND_S)
+    run(ctx.holds.tick(ctx.clock.now()))
+    assert (holds_of(ctx)[hold["hold_id"]], get_item(ctx.db, ITEM)["state"]) == ("applied", "sending")
+    assert records(ctx, "hold-drop", "hold-uncertain") == []

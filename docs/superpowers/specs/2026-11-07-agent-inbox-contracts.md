@@ -486,7 +486,7 @@ The conductor route (§7.4 step 6) has no turn row: its messages go `in_hold`, `
 
 A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (the ids of a batch, else `null`), `state` (`held`, `applied`, `cancelled`, `dropped`), `due_at`, `reason` (a Reason when dropped, with C11.2's code and line for the drop: `Not sent: already answered in the pane (B)`, `Not sent: gateway restarted`, `Not sent`).
 
-A hold leaves `applied` only to be dropped, `not_sent`, when its op's applier sent nothing and says so. A write whose outcome is unknown stays `applied`: a chat message whose submit told nothing while the discussion store could not be read stays `sending`, since R2 may have saved its turn, and its hold is never dropped (C8.4).
+A hold leaves `applied` only to be dropped, and only when its op's applier wrote nothing: `not_sent` when the applier says it sent nothing, or fails before its first write, as an item still `held` by the hold shows; and `restart`, with `Not sent: gateway restarted`, when a start finds the applier cut off before its first write: an item still `held` by the hold, a message still `in_hold`, or a steward call that no send names. A write whose outcome is unknown stays `applied`: a chat message whose submit told nothing while the discussion store could not be read stays `sending`, since R2 may have saved its turn, and its hold is never dropped (C8.4).
 
 `op` is one of `answer`, `reply`, `more`, `drop`, `read`, `unread`, `read-batch`, `message`, `resend`, `done`, `digest`, `undo-decision`.
 

@@ -342,7 +342,8 @@ def test_a_discussion_message_whose_store_cannot_be_read_stays_sending(tmp_path)
 
 def test_a_held_item_that_no_pending_hold_names_is_uncertain_and_one_a_hold_names_is_dropped(tmp_path):
     # An applied hold whose applier the stop cut off before it moved its item out of `held` (the ruling carried to Task
-    # 38); a pending hold's item comes back as every restart's does.
+    # 38); a pending hold's item comes back as every restart's does. Amended for M41 of the whole-branch review: the
+    # applied hold's applier wrote nothing, so it is dropped as a restart too, its item back, never `uncertain`.
     ctx = make_ctx(tmp_path)
     d1(ctx, "qna:000000000001", "000000000001", "held")
     ctx.holds.place(DEVICE, "answer", "qna:000000000001", 3000, T0)
@@ -357,15 +358,19 @@ def test_a_held_item_that_no_pending_hold_names_is_uncertain_and_one_a_hold_name
     assert run(startup(ctx))["holds_dropped"] == 1
     assert get_item(ctx.db, "qna:000000000001")["reason"]["code"] == "not_sent_restart"
     item = get_item(ctx.db, CARD)
-    assert (item["state"], item["stream"], item["answer"]["receipt"], receipt_of(ctx)) == (
-        "uncertain", "blocking", UNCERTAIN, UNCERTAIN)
-    (record,) = records(ctx, "hold-uncertain")  # §12.9: the answer's trail goes on past its hold-apply
+    restarted = {"state": "dropped", "code": "restart", "text": "Not sent: gateway restarted", "at": ts(T0)}
+    assert (item["state"], item["stream"], item["reason"]["code"], item["answer"]["receipt"], receipt_of(ctx)) == (
+        "open", "blocking", "not_sent_restart", restarted, restarted)
+    assert records(ctx, "hold-uncertain") == []
+    record = records(ctx, "hold-drop")[-1]  # §12.9: the answer's trail goes on past its hold-apply
     assert (record["hold_id"], record["hold_op"], record["target"], record["answer_id"], record["code"]) == (
-        applied["hold_id"], "answer", CARD, ANSWER_ID, "cut_off")
+        applied["hold_id"], "answer", CARD, ANSWER_ID, "restart")
 
 def test_a_cut_off_mark_read_settles_its_item_through_its_hold_and_leaves_the_items_earlier_answer(tmp_path):
     # Mark read takes a refused item `held` (C1.4). Its hold carries no answer, so its settle gives the refused answer
-    # that the item holds from before no receipt: the answer keeps its own, on the item and on its row.
+    # that the item holds from before no receipt: the answer keeps its own, on the item and on its row. Amended for M41
+    # of the whole-branch review: its applier wrote nothing, so its hold is dropped as a restart, and the item comes
+    # back as it was when the mark took it, refused.
     ctx = make_ctx(tmp_path); card(ctx)
     changed = line_receipt("refused", "changed", T0, ctx.cfg.tz)
     item = get_item(ctx.db, CARD)
@@ -377,16 +382,18 @@ def test_a_cut_off_mark_read_settles_its_item_through_its_hold_and_leaves_the_it
     ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (read["hold_id"],))  # its applier cut off
     run(startup(ctx))
     item = get_item(ctx.db, CARD)
-    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == ("uncertain", changed, changed)
-    (record,) = records(ctx, "hold-uncertain")
+    assert (item["state"], item["answer"]["receipt"], receipt_of(ctx)) == ("refused", changed, changed)
+    assert records(ctx, "hold-uncertain") == []
+    (record,) = records(ctx, "hold-drop")
     assert (record["hold_id"], record["hold_op"], record["answer_id"], record["code"]) == (
-        read["hold_id"], "read", None, "cut_off")
+        read["hold_id"], "read", None, "restart")
 
 def test_a_cut_off_batch_hold_settles_each_item_it_holds_once_and_a_held_item_no_hold_names_is_left(tmp_path):
     # A batch of notices read names its items in `targets`, its target the first: one settle and one record for the
     # hold. An item `held` that no hold names, which no write leaves, is logged, and, amended for the coordinator's
     # ruling on Task 38 (in 40c), settled `uncertain` with no hold to record, so that it is no longer out of the stream
-    # for good.
+    # for good. Amended for M41 of the whole-branch review: the batch's applier wrote nothing, so its hold is dropped as
+    # a restart, its items back in their run.
     ctx = make_ctx(tmp_path); setup_logging(tmp_path / "gateway.log")
     first, second, stray = "qna:000000000005", "qna:000000000006", "qna:000000000007"
     for item_id in (first, second, stray):
@@ -394,10 +401,10 @@ def test_a_cut_off_batch_hold_settles_each_item_it_holds_once_and_a_held_item_no
     batch = ctx.holds.place(DEVICE, "read-batch", first, 3000, T0, targets=[first, second])
     ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (batch["hold_id"],))
     run(startup(ctx))
-    assert [get_item(ctx.db, item_id)["state"] for item_id in (first, second, stray)] == ["uncertain", "uncertain",
-                                                                                        "uncertain"]
-    (record,) = records(ctx, "hold-uncertain")
-    assert (record["hold_id"], record["targets"], record["code"]) == (batch["hold_id"], [first, second], "cut_off")
+    assert [get_item(ctx.db, item_id)["state"] for item_id in (first, second, stray)] == ["open", "open", "uncertain"]
+    assert records(ctx, "hold-uncertain") == []
+    (record,) = records(ctx, "hold-drop")
+    assert (record["hold_id"], record["targets"], record["code"]) == (batch["hold_id"], [first, second], "restart")
     assert [line["item"] for line in logged(tmp_path, "holds.unheld")] == [stray]
 
 def test_importing_the_server_registers_every_held_ops_applier():

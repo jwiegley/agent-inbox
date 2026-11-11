@@ -16,17 +16,19 @@ of a move that a request made keeps the request's signature.
 - `tick` applies each hold due, in due order, by its deadline on the monotonic clock, which `place` keeps in memory, so
   that a step of the wall clock neither delays a hold nor brings it forward; its persisted due time stays for C2.3's
   display and the restart's drop, and decides for a hold this manager did not place. The hold is marked `applied`
-  before its op's applier
-  (`appliers.HOLD_APPLIERS`) is awaited, so that it is never applied twice. An applier that raises is logged by its
-  class name alone and recorded as `hold-uncertain` with that class as its code, and the items it left `held` or
-  `sending` become `uncertain`, with that receipt: whether the write took effect is unknown, so it is never tried again
-  (§4.7). A hold that may not take effect when it falls due is dropped instead, `Not sent`, and never applied: one whose
-  device the roster no longer holds active (code `revoked`: a revocation voids the device's writes, C3.6, §13.8); one
-  that falls due while the kill switch or the breaker stands (`not_sent`: §13.10 refuses every write); and one whose op
-  has no applier (`not_sent`), which can take no effect (the coordinator's ruling on Task 29). An applier that sent
-  nothing has its hold dropped after `applied`, `not_sent`, with the line it gives; a drop that cannot be written is
-  an applier's failure too, its write's outcome unknown (the coordinator's ruling on Task 35c, in 40d). A hold of 0 is
-  applied by the call that placed it, without waiting for the loop's next look (C3.1: it takes effect at once).
+  before its op's applier (`appliers.HOLD_APPLIERS`) is awaited, so that it is never applied twice. An applier that
+  raises is logged by its class name alone, and never tried again (§4.7): while an item is still `held` by its hold, it
+  wrote nothing, since every applier moves its items out of `held` before its first await, and its hold is dropped
+  after `applied`, `not_sent`, as a drop leaves its items and its answer; else whether the write took effect is
+  unknown, the items it left `sending` become `uncertain`, with that receipt, and the hold is recorded as
+  `hold-uncertain` with the error's class as its code (M41 of the whole-branch review). A hold that may not take
+  effect when it falls due is dropped instead, `Not sent`, and never applied: one whose device the roster no longer
+  holds active (code `revoked`: a revocation voids the device's writes, C3.6, §13.8); one that falls due while the
+  kill switch or the breaker stands (`not_sent`: §13.10 refuses every write); and one whose op has no applier
+  (`not_sent`), which can take no effect (the coordinator's ruling on Task 29). An applier that sent nothing has its
+  hold dropped after `applied`, `not_sent`, with the line it gives; a drop that cannot be written is an applier's
+  failure too, settled by what it left (the coordinator's ruling on Task 35c, in 40d). A hold of 0 is applied by the
+  call that placed it, without waiting for the loop's next look (C3.1: it takes effect at once).
 - `cancel` undoes a hold for the device that placed it (C3.3).
 - `drop_for_target` drops the holds on an item that resolved on outside evidence during its hold, as the engine's
   listener (`attach`), saying why by the winner's line of C11.1 (§6.8); an answer of the app's that the winner names as
@@ -35,10 +37,11 @@ of a move that a request made keeps the request's signature.
   gateway starts, as `Not sent: gateway restarted`, so that a hold that fell due while the gateway was down is settled
   from the store and never applied by guess (C3.1, UX-16); each in a transaction of its own, so that one whose items
   cannot be read is dropped alone, its op's `on_drop` told of it even so. `settle_cut_off` then settles each item
-  still `held`, whose hold's applier the stop cut off before it moved the item, `uncertain` through that hold, as a
-  failed applier leaves its items, recorded as `hold-uncertain` with the code `cut_off`, and one that no hold held or
-  applied names `uncertain` alone; and `drop_cut_off` drops an applied hold whose applier sent nothing, as the start
-  finds a message's left `in_hold`.
+  still `held`, whose hold's applier the stop cut off before it wrote anything, by dropping that hold after `applied`,
+  `restart`, the item back as a restart's drop gives it back, and one that no hold held or applied names `uncertain`
+  alone; and it drops an applied steward call that no send's row names, whose applier the stop cut off before it
+  typed; and `drop_cut_off` drops an applied hold whose applier wrote nothing, as the start finds a message's left
+  `in_hold`.
 
 A cancel or a drop returns each item the hold names to its run of the stream only while the hold holds it (`_holds`):
 while the item is still `held`, so that one the engine has closed meanwhile stays closed, and held by this hold, so
@@ -76,9 +79,17 @@ HOLD_MS_MOST = 10_000  # C3.1: `hold_ms` is an integer from 0 to 10,000, the 0-t
 OPS = ("answer", "reply", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest",
        "undo-decision")  # C2.3
 POLL_S = 0.25  # `run` looks for holds due this often, so a hold takes effect at most this long after its due time
+# Every op's bound: an applier writes its first transaction, its items out of `held` or its send's row, before its first
+# await, within the store's busy timeout; a hold applied here this long ago whose applier wrote nothing is settled as a
+# start settles one (`_settle_left`; M14 of the whole-branch review).
+APPLIED_BOUND_S = 30.0
 _NOT_SENT = RECEIPTS[("refused", "not_sent")]  # C11.2's and C11.5's plain "Not sent"
 _RESTARTED = RECEIPTS[("dropped", "restart")]  # "Not sent: gateway restarted"
 _UNCERTAIN = RECEIPTS[("uncertain", None)]  # "Uncertain: check the session"
+# C8.6's steward calls that change no item: their applier, the conductor route's, writes the send's row of
+# `conductor_sends`, naming the hold, before it types anything (`executors.conductor.apply_typed`), so that an applied
+# one that no send's row names was cut off before anything was typed (`settle_cut_off`).
+_TYPED = ("more", "drop", "digest", "undo-decision")
 
 
 class Holds:
@@ -91,6 +102,13 @@ class Holds:
         # Each pending hold that this manager placed, by its id: when it falls due on the context's monotonic clock
         # (M39 of the whole-branch review). None outlives the process: a restart drops every pending hold.
         self._deadlines: dict[str, float] = {}
+        # Each hold this manager applied, by its id, when, on the monotonic clock, until a look after APPLIED_BOUND_S
+        # has looked at it; those whose applier is at work, from its start to its end (`_apply`); and those whose failed
+        # applier's settle failed too, with what settles them, for the next look (`_settle_left`; M14 of the
+        # whole-branch review).
+        self._applied: dict[str, float] = {}
+        self._applying: set[str] = set()
+        self._unsettled: dict[str, tuple[dict, str, str]] = {}
 
     def attach(self, engine: Engine) -> None:
         """Hear `engine`: each item that it takes out of `open`, `held` or `sending` on outside evidence drops the holds
@@ -216,7 +234,9 @@ class Holds:
         """Apply every hold due at `now`, in due order, each marked `applied` before its applier is awaited (`_begin`,
         `_apply`), and return them as their appliers got them: C2.3's Hold with the `answer_id` it was placed under, its
         `note` and its `prior_state` (`_as_given`). A hold that another tick, a cancel or a drop has moved meanwhile is
-        passed over. Due-ness is the monotonic clock's (`_due`)."""
+        passed over. Due-ness is the monotonic clock's (`_due`). First the holds that earlier looks left settled
+        nothing of are settled (`_settle_left`)."""
+        self._settle_left(now)
         applied = []
         for hold_id in self._due(now):
             hold = self._begin(hold_id, now)
@@ -304,6 +324,7 @@ class Holds:
                 self._announce(row, now)
                 hold = _as_given(row)
                 self._record("hold-apply", row, now)
+                self._applied[hold_id] = self._monotonic_at(now)
         self.ctx.bus.notify()
         return hold
 
@@ -328,22 +349,90 @@ class Holds:
         """Await `hold`'s applier. One that says it sent nothing (`appliers.NotSent`) has its hold dropped after
         `applied` (`_unsent`). One that raises, or whose drop cannot be written, which runs inside the same guard (the
         coordinator's ruling on Task 35c, in 40d), is logged by its class name alone, since what it says may quote a
-        session, and leaves the write's outcome unknown: the hold's items it left `held` or `sending` become
-        `uncertain`, with that receipt, and so does its answer's row while its receipt is still `held` or `sending`
-        (`_uncertain`). It is never tried again, and the task of a hold of 0 ends with nothing to retrieve. The event
-        streams are woken once anything was written, by the applier, by `_unsent` or by `_uncertain`."""
+        session, and settled by what it left (`_settle_failure`): dropped `not_sent` while an item is still `held` by
+        it, else its items in flight `uncertain`; a settle that fails too is kept for the next look (`_settle_or_keep`).
+        It is never tried again, and the task of a hold of 0 ends with nothing to retrieve. The event streams are woken
+        once anything was written, by the applier, by `_unsent` or by the settle. While the applier is at work, its hold
+        is passed over by the look's settle of the holds applied here (`_applying`, `_settle_left`)."""
         head = head_seq(self.ctx.db)
+        text = _NOT_SENT
+        self._applying.add(hold["hold_id"])
         try:
             try:
                 outcome = await apply_hold(self.ctx, hold)
                 if isinstance(outcome, NotSent):
+                    text = outcome.text
                     self._unsent(hold, outcome, self.ctx.clock.now())
             except Exception as error:
                 log_event("holds.apply_failed", hold=hold["hold_id"], op=hold["op"], error=type(error).__name__.lower())
-                self._uncertain(hold, self.ctx.clock.now(), type(error).__name__.lower())
+                self._settle_or_keep(hold, self.ctx.clock.now(), type(error).__name__.lower(), text)
         finally:
+            self._applying.discard(hold["hold_id"])
             if head_seq(self.ctx.db) != head:
                 self.ctx.bus.notify()
+
+    def _settle_or_keep(self, hold: dict, now: float, code: str, text: str) -> None:
+        """`_settle_failure`, or, when that fails too, its hold kept for the next look to settle (`_unsettled`,
+        `_settle_left`), logged as `holds.uncertain_failed` with the error's class, so that its item never stays `held`
+        and out of the stream until a restart (M14 of the whole-branch review)."""
+        try:
+            self._settle_failure(hold, now, code, text)
+        except Exception as error:
+            log_event("holds.uncertain_failed", hold=hold["hold_id"], op=hold["op"], error=type(error).__name__.lower())
+            self._unsettled[hold["hold_id"]] = (hold, code, text)
+        else:
+            self._unsettled.pop(hold["hold_id"], None)
+
+    def _settle_left(self, now: float) -> None:
+        """At each look, at `now`: each hold whose failed applier's settle failed too, settled again and kept while that
+        fails (`_settle_or_keep`); and each hold that this manager applied APPLIED_BOUND_S or more ago on the monotonic
+        clock and whose applier is no longer at work, looked at once (`_settle_unwritten`). One that cannot be looked at
+        is logged as `holds.settle_failed` and looked at again at the next look."""
+        for hold, code, text in list(self._unsettled.values()):
+            self._settle_or_keep(hold, now, code, text)
+        at = self._monotonic_at(now)
+        for hold_id, applied_at in list(self._applied.items()):
+            if at - applied_at < APPLIED_BOUND_S or hold_id in self._applying or hold_id in self._unsettled:
+                continue
+            try:
+                self._settle_unwritten(hold_id, now)
+            except Exception as error:
+                log_event("holds.settle_failed", hold=hold_id, error=type(error).__name__.lower())
+                continue
+            del self._applied[hold_id]
+
+    def _settle_unwritten(self, hold_id: str, now: float) -> None:
+        """In a transaction of its own, at `now`: the hold `hold_id`, if it is still `applied` and its applier wrote
+        nothing, an item still `held` by it (`_holds_any`) or, a steward call (`_TYPED`), no send's row naming it,
+        dropped after `applied`, `not_sent`, its items back in their run, as a start drops it `restart`
+        (`settle_cut_off`); any other is left as it is, its applier's outcome its owner's."""
+        with txn(self.ctx.db):
+            row = self._row(hold_id)
+            if row is None or row["state"] != "applied":
+                return
+            unsent = row["op"] in _TYPED and self.ctx.db.execute(
+                "SELECT 1 FROM conductor_sends WHERE hold_id = ? LIMIT 1", (hold_id,)).fetchone() is None
+            if unsent or self._holds_any(_as_given(row)):
+                self._drop(hold_id, "not_sent", _NOT_SENT, now, moving="applied")
+
+    def _settle_failure(self, hold: dict, now: float, code: str, text: str) -> None:
+        """The hold of an applier that failed, or whose drop could not be written, settled at `now` in one transaction
+        by what the applier left (M41 of the whole-branch review): while an item is still `held` by it
+        (`_holds_any`), the applier wrote nothing, since each moves its items out of `held` before its first await, and
+        the hold is dropped after `applied`, `not_sent` with `text`, the line its applier gave when it gave one, its
+        items back in their run and its answer `dropped` as any drop leaves them (`_drop`); else whether the write took
+        effect is unknown, and its items in flight are `uncertain`, its record naming `code`, the failure's class
+        (`_uncertain`)."""
+        with txn(self.ctx.db):
+            if self._holds_any(hold):
+                self._drop(hold["hold_id"], "not_sent", text, now, moving="applied")
+            else:
+                self._uncertain(hold, now, code)
+
+    def _holds_any(self, hold: dict) -> bool:
+        """Whether `hold`, as its applier got it, still holds any of the items it names, `held` (`_holds`)."""
+        targets = [hold["target"], *(hold["targets"] or ())]
+        return any(item["state"] == "held" and self._holds(hold, item) for item in items_by_ids(self.ctx.db, targets))
 
     def _unsent(self, hold: dict, outcome: NotSent, now: float) -> None:
         """The hold of an applier that sent nothing, dropped after `applied` at `now` in one transaction, code
@@ -354,22 +443,21 @@ class Holds:
             self._drop(hold["hold_id"], "not_sent", outcome.text, now, moving="applied")
 
     def settle_cut_off(self, now: float) -> int:
-        """At a start, once every pending hold is dropped (`drop_pending_at_start`): each item still `held`, settled
-        `uncertain`, which keeps it in its run with a Check badge (C1.4); and how many items moved. Each applier moves
-        its items out of `held` before its first await, so an item still `held` at a start is one whose hold was
-        applied, but the stop came before its applier moved it, which is settled through that hold (`_holding`), as a
-        failed applier leaves its items (`_uncertain`), with its record `hold-uncertain` and the code `cut_off`: its
-        record does not say how far the write went (the coordinator's ruling on Task 29, carried to Task 38). The
-        receipt goes to the answer that the hold carries, by the hold's ids, never to an answer that the item holds from
-        before, as a Mark read of an uncertain or refused item has it (the review of Task 38). An item `held` that no
-        hold `held` or `applied` names, one that the drop of its hold at this start could not give back
-        (`drop_pending_at_start`'s drop alone), or whose hold an earlier failure left and the prune took, is settled
-        alone (`_unheld`), logged as `holds.unheld`, with no receipt and no hold's record, since no hold names an answer
-        for it (the coordinator's ruling on Task 38, in 40c), so that it is no longer out of the stream for good. Each
-        hold, and each item settled alone, is settled in a transaction of its own, so that one that cannot be is logged
-        as `holds.cut_off_failed` and keeps no other from its settle."""
+        """At a start, once every pending hold is dropped (`drop_pending_at_start`): each item still `held`, settled;
+        and how many items moved. Each applier moves its items out of `held` before its first await, so an item still
+        `held` at a start is one whose hold was applied but whose applier the stop cut off before it wrote anything:
+        that hold (`_holding`) is dropped after `applied`, `restart`, `Not sent: gateway restarted`, its items back as
+        the restart's drop of a pending hold gives them back, and its answer `dropped` (`drop_cut_off`; M41 of the
+        whole-branch review). An item `held` that no hold `held` or `applied` names, one that the drop of its hold at
+        this start could not give back (`drop_pending_at_start`'s drop alone), or whose hold an earlier failure left
+        and the prune took, is settled `uncertain` alone (`_unheld`), logged as `holds.unheld`, with no receipt and no
+        hold's record, since no hold names an answer for it (the coordinator's ruling on Task 38, in 40c), so that it
+        is no longer out of the stream for good. Then each applied steward call (`_TYPED`) that no send's row names,
+        whose applier the stop cut off before it typed anything, is dropped the same way. Each hold, and each item
+        settled alone, is settled in a transaction of its own, so that one that cannot be is logged as
+        `holds.cut_off_failed` and keeps no other from its settle."""
         db = self.ctx.db
-        holding: dict[str, dict] = {}
+        holding: dict[str, int] = {}
         unheld: list[str] = []
         for row in db.execute("SELECT id FROM items WHERE state = 'held' ORDER BY seq").fetchall():
             hold = self._holding(row["id"])
@@ -377,13 +465,18 @@ class Holds:
                 log_event("holds.unheld", item=row["id"])
                 unheld.append(row["id"])
             elif hold["state"] == "applied":  # a pending one is the loop's to apply, and none is pending after the drop
-                holding.setdefault(hold["hold_id"], _as_given(hold))
+                holding[hold["hold_id"]] = holding.get(hold["hold_id"], 0) + 1
+        untyped = [row["hold_id"] for row in db.execute(
+            "SELECT hold_id FROM holds WHERE state = 'applied' AND op IN (SELECT value FROM json_each(?)) "
+            "AND NOT EXISTS (SELECT 1 FROM conductor_sends WHERE conductor_sends.hold_id = holds.hold_id) "
+            "ORDER BY rowid",
+            (json.dumps(_TYPED),))]
         settled = 0
-        for hold in holding.values():
+        for hold_id in [*holding, *untyped]:
             try:
-                settled += self._uncertain(hold, now, "cut_off")
+                settled += holding.get(hold_id, 0) if self.drop_cut_off(hold_id, now) is not None else 0
             except Exception as error:
-                log_event("holds.cut_off_failed", hold=hold["hold_id"], error=type(error).__name__.lower())
+                log_event("holds.cut_off_failed", hold=hold_id, error=type(error).__name__.lower())
         for item_id in unheld:
             try:
                 settled += self._unheld(item_id, now)
@@ -392,13 +485,13 @@ class Holds:
         return settled
 
     def drop_cut_off(self, hold_id: str, now: float) -> dict | None:
-        """At a start, the hold `hold_id`, `applied`, whose applier the stop cut off before it sent anything, as one
-        that leaves its message `in_hold` (`server._settle_in_hold`): dropped after `applied`, code `restart`, `Not
-        sent: gateway restarted`, in the caller's transaction, as `_unsent` drops the hold of an applier that sent
-        nothing (`_drop`), so that its trail ends at its `hold-drop`; and as dropped, or None for a hold no longer
-        applied."""
+        """At a start, the hold `hold_id`, `applied`, whose applier the stop cut off before it wrote anything: an item
+        still `held` by it (`settle_cut_off`), a message still `in_hold` (`server._settle_in_hold`), a steward call that
+        no send's row names. Dropped after `applied`, code `restart`, `Not sent: gateway restarted`, in the caller's
+        transaction or one of its own, its items back as the restart's drop of a pending hold gives them back
+        (`_drop`), so that its trail ends at its `hold-drop`; and as dropped, or None for a hold no longer applied."""
         with txn(self.ctx.db):
-            return self._drop(hold_id, "restart", _RESTARTED, now, moving="applied")
+            return self._drop(hold_id, "restart", _RESTARTED, now, restart=True, moving="applied")
 
     def _holding(self, item_id: str) -> sqlite3.Row | None:
         """The hold that holds the item `item_id`, `held`: the newest that names it, as its target or among a batch's

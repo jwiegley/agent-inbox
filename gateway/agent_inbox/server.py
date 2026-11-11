@@ -19,8 +19,9 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    send's row (`executors.steward.settle_cut_off`); and each message of John's still `sending` from its route's record
    (`_settle_messages`). A thing that cannot be settled is logged and keeps no other from its settle; one whose record
    says nothing yet is left to the engine, whose ticks read the same records.
-3. Each item still `held` is `uncertain`, through the applied hold that holds it, or alone when no hold held or applied
-   names it (`Holds.settle_cut_off`).
+3. Each item still `held` is settled (`Holds.settle_cut_off`): through the applied hold that holds it, whose applier
+   wrote nothing, dropped as a restart, `Not sent: gateway restarted`, the item back; or `uncertain` alone when no hold
+   held or applied names it; and each applied steward call that no send names is dropped so too.
 4. Then the pending devices and rekeys past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
    the store pruned, the audit chain is verified, outside any transaction, a break logged as `audit.broken` with its
    seq and refusing nothing, and the router copy's files and stores are checked against it.
@@ -28,8 +29,8 @@ Each settle of steps 2 and 3 is its owner's own, written as the owner writes its
 the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`, made
 only for a call in flight at the stop, its `calling` record with no outcome after it (`audit.last_call`; an answer or
 a message with no call in flight is settled exactly and takes no record), `conductor-send` and `steward-answer` with
-the code `cut_off`, and `hold-uncertain` with the code `cut_off`, so that no trail of an answer, a message or a hold
-ends at its `hold-apply`. It returns `{"holds_dropped", "sends_settled", "pending_expired"}`: the holds dropped,
+the code `cut_off`, and `hold-drop` with the code `restart`, so that no trail of an answer, a message or a hold ends at
+its `hold-apply`. It returns `{"holds_dropped", "sends_settled", "pending_expired"}`: the holds dropped,
 the items and messages that it took out of `sending`, and the devices and rekeys that `expire_pending` dropped.
 
 `serve` holds the state directory's lock while it serves, so that a second serve of it starts nothing (`serve_lock`),
@@ -323,11 +324,11 @@ def _sending_messages(ctx: Context) -> list[tuple[str, dict, str | None]]:
 
 
 def _settle_held(ctx: Context, now: float) -> int:
-    """Each item still `held`, `uncertain` (`Holds.settle_cut_off`): through the applied hold that holds it, whose
-    applier the stop cut off before it moved the item, as a failed applier leaves its items, its record
-    `hold-uncertain` with the code `cut_off`; and alone, logged as `holds.unheld`, when no hold held or applied names
-    it (the coordinator's ruling on Task 38, in 40c); and how many. A settle that fails whole is logged, and the start
-    goes on."""
+    """Each item still `held`, settled (`Holds.settle_cut_off`): through the applied hold that holds it, whose applier
+    the stop cut off before it wrote anything, that hold dropped after `applied` as a restart, `Not sent: gateway
+    restarted`, its record `hold-drop` with the code `restart`, the item back (M41 of the whole-branch review); and
+    `uncertain` alone, logged as `holds.unheld`, when no hold held or applied names it (the coordinator's ruling on Task
+    38, in 40c); and how many. A settle that fails whole is logged, and the start goes on."""
     try:
         return ctx.holds.settle_cut_off(now)
     except Exception as error:
