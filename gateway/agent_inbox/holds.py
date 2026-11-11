@@ -523,14 +523,15 @@ class Holds:
         return 1
 
     def _uncertain(self, hold: dict, now: float, code: str) -> int:
-        """After a failed applier, or at a start that finds its applier cut off (`settle_cut_off`), at `now`: each item
-        of `hold` that the hold left in flight in state `uncertain`, which keeps it in its run with a Check badge
-        (C1.4), its answer's receipt `uncertain` on the item and on the answer's row while that is unsettled: an item
-        still `held` by the hold (`_holds`), and one `sending` with the hold's own answer, as its applier leaves it
-        before its first await; and how many items moved. An item the applier settled before it failed is left as it
-        is, and so is one in flight with another write, as an answer given to a question while its More waits (the
-        review of Task 34). The record, `hold-uncertain`, names `code`, a failed applier's error's class or `cut_off`,
-        so that the answer's trail does not end at `hold-apply` (§12.9; the coordinator's ruling on Task 29)."""
+        """After a failed applier that wrote, its hold holding no item still `held` (`_settle_failure`), at `now`: each
+        item of `hold` that the hold left in flight in state `uncertain`, which keeps it in its run with a Check badge
+        (C1.4), its answer's receipt `uncertain` on the item and on the answer's row while that is unsettled: one
+        `sending` with the hold's own answer, as its applier leaves it before its first await, and one still `held` by
+        the hold (`_holds`), which its caller drops instead in the same transaction; and how many items moved. An item
+        the applier settled before it failed is left as it is, and so is one in flight with another write, as an answer
+        given to a question while its More waits (the review of Task 34). The record, `hold-uncertain`, names `code`,
+        the failed applier's error's class, so that the answer's trail does not end at `hold-apply` (§12.9; the
+        coordinator's ruling on Task 29). A start settles what a stop cut off by drops instead (`settle_cut_off`)."""
         receipt = new_receipt("uncertain", None, _UNCERTAIN, now)
         db = self.ctx.db
         moved = 0
