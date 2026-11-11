@@ -14,11 +14,13 @@ import Foundation
 /// What each request does:
 /// - `GET /v1/sync`: the log's events after `after`, at most `limit`, with `next`, `head` and `more`; the fixture's counts and
 ///   health; an empty audit chain and roster; `server_time` now. Between a `POST /v1/pair` and `confirmPairing()` it is refused
-///   with 403 `device_pending`.
-/// - `GET /v1/stream`: the events after `after`, then each event the log gains, as `id:`, `event:` and `data:` lines, and a
-///   `: keepalive` comment on every `advance`.
-/// - `GET /v1/items?state=open`, `/v1/history`, `/v1/items?ids=` and `/v1/items/{id}`: the log's newest snapshots. `?ids=` and
-///   `{id}` carry a Positron item's text set, and `{id}` the context.
+///   with 403 `device_pending`, and so is the stream.
+/// - `GET /v1/stream`: the events after `after`, a `counts` frame and a `health` frame, then each event the log gains, as
+///   `id:`, `event:` and `data:` lines, and a `: keepalive` comment on every `advance`.
+/// - Either with an `after` above the head is 410 `resync` (C2.5), and a query out of hera's form (a count that is no count
+///   or out of its range, a parameter given twice, a history cursor this fake did not give) is 400 `malformed` (M23).
+/// - `GET /v1/items?state=open`, `/v1/history`, `/v1/items?ids=` and `/v1/items/{id}`: the log's newest snapshots. `?ids=`
+///   (at most 50, each once) and `{id}` carry a Positron item's text set, and `{id}` the context.
 /// Every held write is logged in hera's order (C2.1; F25): its `hold` event, `held`, before any item it takes; when it falls
 /// due, the `hold` event `applied` before what it changes; and at an undo each item it took, back as it was, before the `hold`
 /// event `cancelled`.
@@ -304,8 +306,21 @@ private struct Gateway {
         if let scripted = takeScripted(for: request) {
             reply = scripted
         } else if request.method == "GET" && request.path == "/v1/stream" {
-            let after = Query(request.query).int("after") ?? 0
-            let replay = log.filter { $0.seq > after }.flatMap(\.frame)
+            let after: Int
+            do throws(Refusal) {
+                if pairing == .pending { throw pendingRefusal }
+                after = try count(Query(request.query), "after")
+                try checkCursor(after)
+            } catch {
+                return (error.reply.status, error.reply.body, AsyncThrowingStream { $0.finish() })
+            }
+            // The replay, then a `counts` frame and a `health` frame, as hera's stream sends them after it (C2.4; M23); the
+            // fake's counts and health never change, so neither is sent again.
+            var replay = log.filter { $0.seq > after }.flatMap(\.frame)
+            replay += ["event: counts", "data: " + String(decoding: CanonicalJSON.encode(counts), as: UTF8.self), ""]
+            if !health.isNull {
+                replay += ["event: health", "data: " + String(decoding: CanonicalJSON.encode(health), as: UTF8.self), ""]
+            }
             let stream = AsyncThrowingStream<String, any Error> { continuation in
                 replay.forEach { continuation.yield($0) }
                 streams[id] = continuation
@@ -365,8 +380,8 @@ private struct Gateway {
             if path("v1/sync") != nil { return try sync(query) }
             if path("v1/items") != nil { return try items(query) }
             if let ids = path("v1/items/*") { return try item(ids[0]) }
-            if path("v1/history") != nil { return history(query) }
-            if let ids = path("v1/chats/*/messages") { return messages(chat: ids[0], query) }
+            if path("v1/history") != nil { return try history(query) }
+            if let ids = path("v1/chats/*/messages") { return try messages(chat: ids[0], query) }
             if let ids = path("v1/sessions/*/pane") { return pane(session: ids[0]) }
             if path("v1/fleet") != nil { return Reply(status: 200, body: Fixtures.data("fleet")) }
             if path("v1/router") != nil { return reply(200, reviews["router"] ?? .null) }
@@ -484,10 +499,39 @@ private struct Gateway {
 
     // MARK: Reads
 
+    /// The query's `name` as an integer from `low` to `high` in ASCII digits alone, or `default` when it is not given; any other
+    /// text, one given twice, and a missing one with no default are 400 `malformed`, as hera's `_count` and `_one` are (M23).
+    private func count(_ query: Query, _ name: String, default fallback: Int? = nil, low: Int = 0,
+                       high: Int = 9_007_199_254_740_991) throws(Refusal) -> Int {
+        let text = try one(query, name)
+        if text == nil, let fallback { return fallback }
+        guard let text, text.wholeMatch(of: /[0-9]{1,16}/) != nil, let n = Int(text), (low...high).contains(n) else {
+            throw malformed
+        }
+        return n
+    }
+
+    /// The query's `name`, `nil` when it is not given; one given twice is 400 `malformed` (hera's `_one`).
+    private func one(_ query: Query, _ name: String) throws(Refusal) -> String? {
+        let values = query.all(name)
+        guard values.count <= 1 else { throw malformed }
+        return values.first
+    }
+
+    /// The cursor `after` of a sync or the stream checked as hera's `_check_cursor` checks it (C2.5; M23): one above the head
+    /// names no event of this log, 410 `resync`; nothing has been compacted, so `oldest` is 0.
+    private func checkCursor(_ after: Int) throws(Refusal) {
+        guard after <= head else {
+            throw refusal(410, "resync", "Too far behind: reloading.", args: obj(["oldest": num(0), "head": num(head)]))
+        }
+    }
+
     private func sync(_ query: Query) throws(Refusal) -> Reply {
         if pairing == .pending { throw pendingRefusal }
-        let after = query.int("after") ?? 0
-        let limit = min(max(query.int("limit") ?? 500, 1), 500)
+        let after = try count(query, "after")
+        let limit = try count(query, "limit", default: 500, low: 1, high: 500)
+        _ = try count(query, "audit_after")
+        try checkCursor(after)
         let later = log.filter { $0.seq > after }
         let page = Array(later.prefix(limit))
         return reply(200, obj([
@@ -515,12 +559,18 @@ private struct Gateway {
         return context ? shown.setting("context", str(text.context)) : shown
     }
 
+    /// The open items (`state=open`) or the rows on screen (`ids=`), whichever one the query names, else 400 `malformed`; the
+    /// rows at most 50, none empty, each served once in the order asked, an unknown one left out (hera's `items`; M23).
     private func items(_ query: Query) throws(Refusal) -> Reply {
-        if let ids = query["ids"] {
-            let found = ids.split(separator: ",").compactMap { snapshot(String($0)) }
+        let state = try one(query, "state"), ids = try one(query, "ids")
+        guard (state == nil) != (ids == nil), state == nil || state == "open" else { throw malformed }
+        if let ids {
+            let wanted = ids.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard wanted.count <= 50, !wanted.contains("") else { throw malformed }
+            var seen: Set<String> = []
+            let found = wanted.filter { seen.insert($0).inserted }.compactMap { snapshot($0) }
             return reply(200, obj(["items": .array(found.map { withText($0, context: false) })]))
         }
-        guard query["state"] == "open" else { throw malformed }
         return reply(200, obj(["items": .array(snapshots.filter(isOpen)), "head": num(head)]))
     }
 
@@ -533,10 +583,20 @@ private struct Gateway {
         return reply(200, obj(["item": whole]))
     }
 
-    /// The items that left the stream, newest `reason.at` first, from `since`, matching `q` in what they say.
-    private func history(_ query: Query) -> Reply {
-        let since = query["since"].flatMap(WireTime.init(string:)) ?? WireTime(millis: 0)
-        let needle = query["q"]?.lowercased()
+    /// The items that left the stream, newest `reason.at` first, from `since`, matching `q` in what they say. A `since` that is
+    /// no timestamp, a `limit` outside 1 to 200 and a `cursor` this call did not give are 400 `malformed` (M23).
+    private func history(_ query: Query) throws(Refusal) -> Reply {
+        let since: WireTime
+        if let text = try one(query, "since") {
+            guard let time = WireTime(string: text) else { throw malformed }
+            since = time
+        } else {
+            since = WireTime(millis: 0)
+        }
+        let needle = try one(query, "q")?.lowercased()
+        let limit = try count(query, "limit", default: 100, low: 1, high: 200)
+        let cursor = try one(query, "cursor")
+        guard cursor.map({ $0.wholeMatch(of: /[0-9]{1,9}/) != nil }) ?? true else { throw malformed }
         let left = snapshots.filter { item in
             guard !isOpen(item), let at = item["reason"]?["at"]?.stringValue.flatMap(WireTime.init(string:)), at >= since else {
                 return false
@@ -544,8 +604,7 @@ private struct Gateway {
             guard let needle else { return true }
             return said(by: item).contains { $0.lowercased().contains(needle) }
         }.sorted { ($0["reason"]?["at"]?.stringValue ?? "") > ($1["reason"]?["at"]?.stringValue ?? "") }
-        let limit = min(max(query.int("limit") ?? 100, 1), 200)
-        let start = min(max(query["cursor"].flatMap { Int($0) } ?? 0, 0), left.count)
+        let start = min(cursor.flatMap { Int($0) } ?? 0, left.count)
         let page = Array(left.dropFirst(start).prefix(limit))
         let more = start + page.count < left.count
         return reply(200, obj(["items": .array(page), "next_cursor": more ? .string(String(start + page.count)) : .null,
@@ -560,13 +619,29 @@ private struct Gateway {
             .compactMap { $0 } + labels
     }
 
-    /// The messages of `chat`, newest first by `seq`, which `before` pages by (C3.2): those of `chat-messages.json` and those
-    /// posted since.
-    private func messages(chat: String, _ query: Query) -> Reply {
-        let before = query.int("before") ?? Int.max
-        let newest = messageList(chat: chat).filter { ($0["seq"]?.intValue ?? 0) < before }
-            .sorted { ($0["seq"]?.intValue ?? 0) > ($1["seq"]?.intValue ?? 0) }
-        let limit = min(max(query.int("limit") ?? 200, 1), 200)
+    /// The messages of `chat`, those of `chat-messages.json` and those posted since, newest first by their place, `at` with
+    /// ties by `seq`, as hera's `get_messages` orders them (C3.2; F22 point 5, M24): a change to a message gives it a new seq
+    /// and keeps its `at`. `before` is the seq of one of the chat's messages, as a device read it, found by the seq it has or
+    /// by the event that carried it under that seq, and the page holds the newest `limit` of those placed before it; a seq
+    /// that names none of them has none before it. `limit` is 1 to 200, 100 when not given; any other, and a `before` below
+    /// 1, are 400 `malformed`.
+    private func messages(chat: String, _ query: Query) throws(Refusal) -> Reply {
+        let before = try one(query, "before") == nil ? nil : try count(query, "before", low: 1)
+        let limit = try count(query, "limit", default: 100, low: 1, high: 200)
+        let all = messageList(chat: chat)
+        func place(_ message: JSONValue) -> (String, Int) {
+            (message["at"]?.stringValue ?? "", message["seq"]?.intValue ?? 0)
+        }
+        var placed = all
+        if let before {
+            let named = all.first { $0["seq"]?.intValue == before } ?? log.first {
+                $0.seq == before && $0.type == "message" && $0.data["chat_id"]?.stringValue == chat
+            }.flatMap { event in all.first { $0["message_id"] == event.data["message_id"] } }
+            guard let named else { return reply(200, obj(["messages": .array([]), "more": .bool(false)])) }
+            let at = (named["at"]?.stringValue ?? "", before)
+            placed = all.filter { place($0) < at }
+        }
+        let newest = placed.sorted { place($0) > place($1) }
         return reply(200, obj(["messages": .array(Array(newest.prefix(limit))), "more": .bool(newest.count > limit)]))
     }
 
@@ -925,7 +1000,8 @@ private struct Gateway {
         let answer = item["answer"] ?? .null
         if item["state"]?.stringValue == "held", answer["hold_id"]?.stringValue == nil,
            let holding = holdOrder.reversed().compactMap({ holds[$0] }).first(where: {
-               $0.state == "held" && ["read", "read-batch", "done"].contains($0.op) && $0.named.contains(item["id"]?.stringValue ?? "")
+               $0.state == "held" && ["read", "read-batch", "done"].contains($0.op)
+                   && $0.named.contains(item["id"]?.stringValue ?? "")
            }) {
             winner = obj(["by": .string("app"), "device_id": .string(Self.deviceId), "via": .null, "choice": .null,
                           "at": stamp(holding.placedAt)])
@@ -1306,6 +1382,11 @@ private struct Query {
 
     subscript(name: String) -> String? {
         pairs.first { $0.name == name }?.value
+    }
+
+    /// Every value given for `name`, in order.
+    func all(_ name: String) -> [String] {
+        pairs.filter { $0.name == name }.map(\.value)
     }
 
     func int(_ name: String) -> Int? {

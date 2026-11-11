@@ -182,10 +182,17 @@ import AgentInboxFixtures
             else { Issue.record("no item at \(seq)"); continue }
             #expect(message.id == String(seq) && message.event == "item" && event.seq == seq && item.seq == seq)
         }
+        // M23: the replay is followed by a `counts` frame and a `health` frame, with no `id:`, as hera's stream sends them.
+        try await read(until: 4)
+        try #require(out.count == 4)
+        guard case .message(let tally) = out[2], case .counts(let counts) = try StreamFrames.decode(tally),
+              case .message(let snapshot) = out[3], case .health(let health) = try StreamFrames.decode(snapshot)
+        else { Issue.record("no counts and health after the replay"); return }
+        #expect(tally.id == nil && snapshot.id == nil && counts == Fixtures.streamBasicCounts && health == Fixtures.streamBasicHealth)
         clock.advance(1)
         fake.advance(to: clock.now)
-        try await read(until: 3)
-        #expect(out.count == 3 && out.last == .comment(" keepalive 2026-11-07T22:20:06.000Z"))
+        try await read(until: 5)
+        #expect(out.count == 5 && out.last == .comment(" keepalive 2026-11-07T22:20:06.000Z"))
     }
 
     // MARK: Reconnection (C2.4)

@@ -176,6 +176,37 @@ import AgentInboxFixtures
         }
     }
 
+    /// M23: a cursor above the head is 410 `resync`, from the sync and from the stream before it starts (C2.5); a query out
+    /// of hera's form is 400 `malformed`; the stream is refused while a pairing waits, as the sync is.
+    @Test func edgesOfTheSyncAndTheStreamAreHeras() async throws {
+        let (fake, c, _) = setup()
+        let ahead = await refused { try await sync(c, after: 1013) }
+        #expect(ahead?.status == 410 && ahead?.body.error.code == "resync" && ahead?.body.error.reason == "Too far behind: reloading.")
+        #expect(ahead?.body.error.args == .object(["oldest": .int(0), "head": .int(1012)]))
+        let streamAhead = await refused { try await c.lines(.stream(after: 2000)) }
+        #expect(streamAhead?.status == 410 && streamAhead?.body.error.code == "resync")
+        let queries: [(String, String)] = [
+            ("/v1/sync", "after=x&audit_after=0"), ("/v1/sync", "audit_after=0"), ("/v1/sync", "after=0"),
+            ("/v1/sync", "after=0&audit_after=0&limit=501"), ("/v1/sync", "after=0&after=1&audit_after=0"),
+            ("/v1/history", "limit=0"), ("/v1/history", "cursor=next"), ("/v1/history", "since=yesterday"),
+            ("/v1/items", "state=closed"), ("/v1/items", "state=open&ids=\(poll)"), ("/v1/items", "ids=\(poll),,\(notice)"),
+            ("/v1/items", "ids=" + Array(repeating: poll, count: 51).joined(separator: ",")), ("/v1/stream", "after=-1"),
+        ]
+        for (path, query) in queries {
+            let response = path == "/v1/stream"
+                ? try await fake.lines(HTTPRequest(method: "GET", path: path, query: query, headers: [:], body: Data()), via: .lan).status
+                : try await raw(fake, "GET", path, query: query).status
+            #expect(response == 400, "\(path)?\(query)")
+        }
+        let twice = try await c.call(.items(ids: [poll, notice, poll]))
+        #expect(twice.items.compactMap(\.value).map(\.id) == [poll, notice], "each id once, in the order asked")
+        let body = PairBody(code: "x", name: "iPad", platform: "ipados", model: "iPad16,1", os: "26.4", keyStorage: "secure-enclave",
+                            sigKey: "a", rosterKey: "b", build: BuildReport(commit: "dev", profileExpiresAt: nil), rekey: nil)
+        _ = try await c.call(.pair(body))
+        let pending = await refused { try await c.lines(.stream(after: 0)) }
+        #expect(pending?.status == 403 && pending?.body.error.code == "device_pending")
+    }
+
     // MARK: Items and history
 
     @Test func theOpenItemsAreTheUnreadStream() async throws {
@@ -640,11 +671,21 @@ import AgentInboxFixtures
         _ = try await c.call(.postMessage(chatId: discussion, body: message("Yes.")))
         advance(fake, clock, 3.1)
         let sent = try await c.call(.messages(chatId: discussion)).messages.compactMap(\.value)
-        #expect(sent.map(\.seq) == [1017, 1000, 998, 996] && sent[0].text == "Yes." && sent[0].delivery?.state == .saved)
+        // M24 and F22 point 5: hera orders a chat's messages by their `at`, ties by seq, so John's message of 22:20:05, its
+        // seq the newest, comes after the agent's of 22:29:50 (this ordered them by seq); `before` pages by the place of the
+        // message it names.
+        #expect(sent.map(\.seq) == [1000, 1017, 998, 996] && sent[1].text == "Yes." && sent[1].delivery?.state == .saved)
         let older = try await c.call(.messages(chatId: discussion, before: 998, limit: 1))
         #expect(older.messages.compactMap(\.value).map(\.seq) == [996] && !older.more)
         let newer = try await c.call(.messages(chatId: discussion, before: 1000, limit: 1))
-        #expect(newer.messages.compactMap(\.value).map(\.seq) == [998] && newer.more)
+        #expect(newer.messages.compactMap(\.value).map(\.seq) == [1017] && newer.more)
+        let carried = try await c.call(.messages(chatId: discussion, before: 1014, limit: 5))
+        #expect(carried.messages.compactMap(\.value).map(\.seq) == [998, 996] && !carried.more,
+                "an older seq of John's message, which its first event carried, still names its place")
+        #expect(try await c.call(.messages(chatId: discussion, before: 999)).messages.isEmpty)
+        let zero = try await raw(fake, "GET", "/v1/chats/\(discussion)/messages", query: "limit=0")
+        let tooMany = try await raw(fake, "GET", "/v1/chats/\(discussion)/messages", query: "limit=201")
+        #expect(zero.status == 400 && tooMany.status == 400)
         #expect(try await c.call(.messages(chatId: "chat:5e6f7a8b-1794003600")).messages.isEmpty)
         let unknown = await refused { try await c.call(.postMessage(chatId: "chat:ffffffff-1", body: message("x"))) }
         #expect(unknown?.status == 404 && unknown?.body.error.code == "not_found")
@@ -869,11 +910,14 @@ import AgentInboxFixtures
             while taken.count < n, let line = try await lines.next() { taken.append(line) }
             return taken
         }
-        let replay = try await take(8)
-        try #require(replay.count == 8)
+        // M23: after the replay, a `counts` frame and a `health` frame, with no `id:`, as hera's stream sends them.
+        let replay = try await take(14)
+        try #require(replay.count == 14)
         #expect(replay.filter { $0.hasPrefix("id: ") } == ["id: 1011", "id: 1012"] &&
-                replay.filter { $0.hasPrefix("event: ") } == ["event: item", "event: item"])
-        #expect(replay[3] == "" && replay[7] == "")
+                replay.filter { $0.hasPrefix("event: ") } == ["event: item", "event: item", "event: counts", "event: health"])
+        #expect(replay[3] == "" && replay[7] == "" && replay[10] == "" && replay[13] == "")
+        let counts = try WireCoding.decoder.decode(Counts.self, from: Data(replay[9].dropFirst("data: ".count).utf8))
+        #expect(counts == Fixtures.streamBasicCounts)
         let event = try WireCoding.decoder.decode(Event.self, from: Data(replay[2].dropFirst("data: ".count).utf8))
         #expect(event.seq == 1011 && event.item?.id == clioNotice)
 
@@ -916,6 +960,9 @@ import AgentInboxFixtures
         let stream = try await c.lines(.stream(after: 1012))
         var lines = stream.makeAsyncIterator()
         fake.advance(to: Date(timeIntervalSince1970: 1_794_090_100))
+        var framed: [String] = []
+        for _ in 0..<6 { if let line = try await lines.next() { framed.append(line) } }
+        #expect(framed.filter { $0.hasPrefix("event: ") } == ["event: counts", "event: health"], "the counts and health first (M23)")
         let keepalive = try await lines.next()
         #expect(keepalive == ": keepalive 2026-11-07T22:21:40.000Z")
     }
