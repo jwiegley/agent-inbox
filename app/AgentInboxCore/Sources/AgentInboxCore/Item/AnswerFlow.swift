@@ -1013,10 +1013,11 @@ public final class AnswerFlow {
         }
     }
 
-    /// The `{title}` of the strip's lines: the asker's title as the gateway sent it, `Positron item` while the text is
-    /// withheld, and the item's id when the item gives no title. The one rule for the flow's lines and the chat's.
+    /// The `{title}` of the strip's lines: the asker's title as the gateway sent it, `Positron item` while a Positron item's
+    /// text is withheld, and the item's id when the item gives no title. A personal item retention cut to its withheld form
+    /// keeps its title (F18). The one rule for the flow's lines and the chat's, and the row's (`RowPresentation.make`).
     static func title(of item: Item) -> String {
-        item.withheld ? Lines.positronItem : item.asker.title ?? item.id
+        item.withheld && item.positron ? Lines.positronItem : item.asker.title ?? item.id
     }
 
     /// Whether `item` is a Positron item with its text, whose title a line names until the app leaves the front (C1.6).

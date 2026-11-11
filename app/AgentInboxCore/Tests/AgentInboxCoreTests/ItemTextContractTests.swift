@@ -140,10 +140,14 @@ import AgentInboxFixtures
         #expect(RowPresentation.make(item: own, local: none, now: t0, timeZone: tz).title == "gateway")
     }
 
-    @Test func aWithheldItemReadsPositronItemWhateverTitleItStillHolds() {
+    @Test func aWithheldPositronItemReadsPositronItemWhateverTitleItStillHolds() {
         #expect(header(item("qna:7d0e4b1c9a2f")).first.contains(" · Positron item · "))
-        #expect(header(item(pollId) { $0.withheld = true }).first.contains(" · Positron item · "))
-        #expect(!header(item(pollId) { $0.withheld = true }).first.contains("ares-pipeline"))
+        #expect(header(item(pollId) { $0.withheld = true; $0.positron = true }).first.contains(" · Positron item · "))
+        #expect(!header(item(pollId) { $0.withheld = true; $0.positron = true }).first.contains("ares-pipeline"))
+        // F18 (amended: this pinned `Positron item` for any withheld item): a personal item retention cut to its withheld
+        // form keeps its session's title, and the row, the header and the strip's lines agree.
+        let cut = item(pollId) { $0.withheld = true; $0.positron = false }
+        #expect(header(cut).first.contains(" · ares-pipeline · ") && !header(cut).first.contains("Positron item"))
     }
 
     @Test func theFirstLineKeepsEveryStringAsTheGatewaySentIt() {
@@ -286,7 +290,8 @@ import AgentInboxFixtures
     }
 
     @Test func theStatusKeepsToolAndGroupForAWithheldItem() {
-        let withheld = item(pollId).withheldForm()
+        // F18: `Positron item` names a withheld Positron item only, so the withheld item here is one.
+        let withheld = item(pollId) { $0.positron = true }.withheldForm()
         #expect(header(withheld).status == "Waiting at a menu for 11 min · Claude · my-sessions")
         #expect(header(withheld).first.contains(" · Positron item · "))
     }

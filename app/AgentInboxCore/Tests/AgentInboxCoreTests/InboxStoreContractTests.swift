@@ -233,6 +233,25 @@ import AgentInboxFixtures
         #expect(seen.excluded == true && seen.files == [])
     }
 
+    /// F18: retention cuts an item out of the stream for more than 7 days to its withheld form; a personal one keeps its
+    /// session's title, as metadata the 30 days keep, so its history row names the session; a Positron one still reads
+    /// `Positron item`.
+    @Test func aPrunedPersonalItemKeepsItsTitleAndAPrunedPositronItemDoesNot() throws {
+        let s = try InboxStore.inMemory()
+        let personal = try left("qna:aaaaaaaaaaaa", at: ago(8))
+        var positron = try left("qna:bbbbbbbbbbbb", at: ago(8))
+        positron.positron = true
+        try s.upsert(items: [personal, positron])
+        try s.prune(now: now)
+        let none = LocalState(sending: [], queued: [], notSent: [:], opened: [])
+        let cut = try #require(try s.item(id: "qna:aaaaaaaaaaaa"))
+        #expect(cut.withheld && cut.ask == nil && cut.asker.title == personal.asker.title && cut.asker.title != nil)
+        #expect(RowPresentation.make(item: cut, local: none, now: now.date, timeZone: .gmt).title == personal.asker.title)
+        let positronCut = try #require(try s.item(id: "qna:bbbbbbbbbbbb"))
+        #expect(positronCut.asker.title == nil)
+        #expect(RowPresentation.make(item: positronCut, local: none, now: now.date, timeZone: .gmt).title == "Positron item")
+    }
+
     /// A protection that cannot be set fails the open, and no database is created.
     @Test func aRefusedProtectionOpensNothing() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "InboxStoreContractTests-\(UUID().uuidString)")
@@ -542,7 +561,8 @@ import AgentInboxFixtures
 
     // MARK: Retention (§13.7)
 
-    /// Out of the stream, an item is whole up to 7 days, withheld past 7 and gone past 30; in the stream, it is whole
+    /// Out of the stream, an item is whole up to 7 days, withheld past 7 (keeping a personal item's title, F18: these
+    /// pinned `withheldForm()` before) and gone past 30; in the stream, it is whole
     /// however old its `since` or its `reason`.
     @Test func itemsAtTheirBoundaries() throws {
         let s = try InboxStore.inMemory()
@@ -558,8 +578,8 @@ import AgentInboxFixtures
         try s.prune(now: now)
         #expect(try s.item(id: "qna:000000000000") == inStream && s.context(for: "qna:000000000000")?.text == "ctx")
         #expect(try s.item(id: "qna:777777777777") == atSeven && s.context(for: "qna:777777777777")?.text == "ctx")
-        #expect(try s.item(id: "qna:888888888888") == pastSeven.withheldForm() && s.context(for: "qna:888888888888") == nil)
-        #expect(try s.item(id: "qna:303030303030") == atThirty.withheldForm())
+        #expect(try s.item(id: "qna:888888888888") == pastSeven.prunedForm() && s.context(for: "qna:888888888888") == nil)
+        #expect(try s.item(id: "qna:303030303030") == atThirty.prunedForm())
         #expect(try s.item(id: "qna:313131313131") == nil)
     }
 
@@ -573,12 +593,12 @@ import AgentInboxFixtures
         try s.saveContext("too late", format: .markdown, for: "qna:888888888888", rev: 1)
         #expect(try s.context(for: "qna:888888888888") == nil)
         try s.prune(now: now)
-        #expect(try s.item(id: "qna:888888888888") == old.withheldForm() && s.context(for: "qna:888888888888") == nil)
+        #expect(try s.item(id: "qna:888888888888") == old.prunedForm() && s.context(for: "qna:888888888888") == nil)
         try s.upsert(items: [old])
         try s.saveContext("fetched again", format: .markdown, for: "qna:888888888888", rev: 1)
         #expect(try s.item(id: "qna:888888888888") == old && s.context(for: "qna:888888888888")?.text == "fetched again")
         try s.prune(now: now)
-        #expect(try s.item(id: "qna:888888888888") == old.withheldForm() && s.context(for: "qna:888888888888") == nil)
+        #expect(try s.item(id: "qna:888888888888") == old.prunedForm() && s.context(for: "qna:888888888888") == nil)
         let back = try poll("qna:888888888888")
         try s.upsert(items: [back])
         try s.prune(now: now)

@@ -163,6 +163,15 @@ extension Item {
         return item
     }
 
+    /// The form retention keeps of an item out of the stream past its content's 7 days (§13.7): its `withheldForm()`, with
+    /// the session's title kept for an item that is not a Positron item, as metadata the 30 days keep, so that its history
+    /// row still names the session (F18). A Positron item's title is work content (C1.6) and goes.
+    public func prunedForm() -> Item {
+        var pruned = withheldForm()
+        if !positron { pruned.asker.title = asker.title }
+        return pruned
+    }
+
     /// `true` for a router card, whose id is `qna:` (C0.5); a multi-question form uses its first tab's id.
     public var isRouterCard: Bool {
         id.hasPrefix("qna:")

@@ -16,6 +16,13 @@ import AgentInboxFixtures
     }
     func body(_ r: HTTPRequest) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body) as? [String: Any]) ?? [:] }
 
+    /// F18: the strip's `{title}` follows the row's rule: `Positron item` only for a withheld Positron item; a personal item
+    /// retention cut keeps its session's title.
+    @Test func theStripsTitleIsPositronItemOnlyForAWithheldPositronItem() {
+        var cut = item("qna:2b3b5c56de32"); cut.withheld = true; cut.positron = false
+        var positron = cut; positron.positron = true
+        #expect(AnswerFlow.title(of: cut) == "ares-pipeline" && AnswerFlow.title(of: positron) == "Positron item")
+    }
     @Test func holdPolicy() {
         #expect(HoldPolicy.holdMs(seconds: 3, voiceOver: false) == 3000 && HoldPolicy.holdMs(seconds: 3, voiceOver: true) == 6000)
         #expect(HoldPolicy.holdMs(seconds: 9, voiceOver: true) == 10_000 && HoldPolicy.holdMs(seconds: 0, voiceOver: false) == 0)

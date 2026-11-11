@@ -16,8 +16,8 @@ enum Retention {
     /// days old stays. `verifiedAuditAt` is hera's time on the last sync page whose audit the device verified to its head,
     /// or `nil` before one.
     ///
-    /// - An item out of the stream whose `leftAt` is more than 7 days old keeps only its `withheldForm()` and loses its
-    ///   context (`pruned = 1`); more than 30 days old, it goes. An item in the stream has no `leftAt`, so none of this reaches
+    /// - An item out of the stream whose `leftAt` is more than 7 days old keeps only its `prunedForm()`, its
+    ///   `withheldForm()` with its session's title kept when it is not a Positron item (F18), and loses its context (`pruned = 1`); more than 30 days old, it goes. An item in the stream has no `leftAt`, so none of this reaches
     ///   it.
     /// - A message follows the item its `chatId` names: whole while that item is in the stream; its `text` and `ask` emptied,
     ///   as a withheld message has them, more than 7 days after the item's `leftAt`; gone after 30. A message whose item is
@@ -77,7 +77,7 @@ enum Retention {
         let rows = try Row.fetchAll(
             db, sql: "SELECT id, json FROM item WHERE leftAt < :content AND pruned = 0", arguments: cutoffs)
         for row in rows {
-            let withheld = try StoredJSON.value(Item.self, from: row["json"]).withheldForm()
+            let withheld = try StoredJSON.value(Item.self, from: row["json"]).prunedForm()
             let id: String = row["id"]
             try db.execute(sql: """
                 UPDATE item SET json = ?, context = NULL, contextFormat = NULL, contextRev = NULL, pruned = 1 WHERE id = ?

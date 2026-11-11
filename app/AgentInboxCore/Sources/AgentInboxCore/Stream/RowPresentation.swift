@@ -81,7 +81,8 @@ public struct RowPresentation: Equatable, Sendable {
     /// words after `. `, as in `Poll, blocking, ares-pipeline, on hera, 11 minutes ago. Write the migration for file (2) only,
     /// or both?`.
     public static func make(item: Item, local: LocalState, now: Date, timeZone: TimeZone) -> RowPresentation {
-        let title = item.withheld ? Lines.positronItem : (item.asker.title ?? "gateway")
+        // `Positron item` only for a Positron item whose text is withheld: a personal item retention cut keeps its title (F18).
+        let title = item.withheld && item.positron ? Lines.positronItem : (item.asker.title ?? "gateway")
         let line: String?
         if item.withheld {
             line = nil
