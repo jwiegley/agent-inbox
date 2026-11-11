@@ -896,7 +896,7 @@ Every value shows its age. A value older than three refresh periods of its sourc
 
 ### 10.5 Conductors, stewards and topics
 
-- **Conductors** come from `agent-deck conductor status --json`: harness, heartbeat, running, last activity (u2 F13).
+- **Conductors** take only their names, and whether they are enabled, from `agent-deck conductor status --json`; each conductor's session, title, host and running state come from the session of hera's listing whose `conductor_name` is the conductor's (u2 F13).
 - **Stewards** add their STATUS fields (tick, open, active, waiting-john, last post, doorbell), the staleness rule, their open questions with answer bars inline, TOPIC.md's purpose and members, and DIGEST.md on demand.
 - **Topics and channels, without reading mail** (my call; J1 gap 8). `agent-mail channels`, run with no name, writes nothing and prints, within 8 KB of text, each channel's purpose, its posts in the last 7 days, its last post and its listed subscribers (u1 F8). Stewarded topics add their files. That covers John's "topics/channel (in agent-mail)" and each topic's last activity without opening a message or the send log. The per-topic counts of unread and unanswered mail (`steward-signals traffic --json`) read the send log, so they stay out with it (my call; §17).
 - **Never** `agent-mail pending NAME`, `steward-signals signals` or `probe`, because each of them writes (u1 F9).
