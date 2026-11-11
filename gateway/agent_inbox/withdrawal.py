@@ -24,8 +24,10 @@ import copy
 import dataclasses
 import json
 import re
+import sqlite3
 import zlib
 from datetime import UTC, datetime, time, timedelta
+from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
 from agent_inbox.executors.router import call_age, row_winner, settle_from_row
@@ -34,14 +36,17 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import PassResult, host_of, location_clean
-from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles
+from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles, parse_receipt
 from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
-from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, get_item, items_by_ids, open_items, set_return_at, txn,
-                               written_at)
+from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, get_item, items_by_ids, open_items, put_item,
+                               set_return_at, txn, written_at)
 from agent_inbox.vocab import VIA_WORDS
+
+if TYPE_CHECKING:  # the context's own module needs nothing of this one
+    from agent_inbox.context import Context
 
 OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
 AWAITING_CONFIRMATION_S = 120.0  # C1.4: `awaiting_confirmation` unsettled this long is uncertain
@@ -111,13 +116,19 @@ class Withdrawal:
 
     def _refused_in_sending(self, item: dict, code: str, now: float, **args: object) -> dict | None:
         """C11.2's receipt `refused` for `code`, filled from `args`, of the answer of a steward question that closes
-        while the answer is still being sent (the coordinator's ruling on Task 26); `uncertain` in its place for an
-        answer already typed, its receipt `sent`, whose question a closed topic or its q-id asked again closes
-        (`item_changed`), since the steward may have applied it (the coordinator's ruling on Task 35, in 35c); None for
-        an item in any other state, whose answer keeps its receipt, a hold that the listeners drop included."""
+        while the answer is still being sent (the coordinator's ruling on Task 26); for an answer already typed, its
+        receipt `sent`, whose question a closed topic or its q-id asked again closes (`item_changed`), or John's line
+        for another letter decides (`closed`), `uncertain` in its place, since the steward may have applied the letter,
+        or recorded it as a change, unless the steward's reply to the send says S2's `closed <q-id> D-<n>, nothing
+        applied` (`_closed_by_reply`), its own word that nothing was applied, which refuses it `closed` with that
+        decision (the coordinator's rulings on Task 35, in 35c, and on Task 40d); None for an item in any other state,
+        whose answer keeps its receipt, a hold that the listeners drop included."""
         if item["state"] != "sending":
             return None
-        if code == "item_changed" and ((item["answer"] or {}).get("receipt") or {}).get("state") == "sent":
+        if ((item["answer"] or {}).get("receipt") or {}).get("state") == "sent":
+            closed = _closed_by_reply(self.ctx.db, item)
+            if closed is not None:
+                return line_receipt("refused", "closed", now, self.ctx.cfg.tz, decision=closed)
             return line_receipt("uncertain", None, now, self.ctx.cfg.tz)
         return line_receipt("refused", code, now, self.ctx.cfg.tz, **args)
 
@@ -282,9 +293,11 @@ class Withdrawal:
         ruling carried to Task 26, (a)). The answer of a question closed in `sending` is refused, on the item and on the
         answer's row of `answers` (`_close`): `closed`, `Already decided: D-<n>`, by John's line for another letter,
         and `item_changed`, `Not sent: item changed`, by a closed topic or its q-id asked again (C11.2; the
-        coordinator's ruling on Task 26), or `uncertain` once it was typed (`_refused_in_sending`); but an answer that
-        agent-deck is called for now, whose letter may land, is left `sending` by the item_changed close, for its
-        executor's own receipt to settle first (`_answer_in_call`; the coordinator's ruling on Task 35c, in 40d). The
+        coordinator's ruling on Task 26), or once it was typed `uncertain`, or `closed` by the steward's own S2 line
+        (`_refused_in_sending`); but an answer that agent-deck is called for now, whose letter may land, is left
+        `sending` by every close of rule 4's, the item_changed close and the decided close alike, for its executor's
+        own receipt to settle first (`_answer_in_call`; the coordinator's rulings on Task 35c, in 40d, and on Task 40d).
+        The
         app's own answer, typed, that John's line for its letter records is `applied` with the line's `D-<n>`, whatever
         the item's state, the item answered (`_credited`); and a default stamped after such an answer was sent raises
         the `not-applied` notice, once the close is written, as the settle raises it from `sending` (`_late_default`;
@@ -299,7 +312,7 @@ class Withdrawal:
                 if outcome is None:
                     continue
                 state, code, winner, variant, args, (refused, refusal) = outcome
-                if refused == "item_changed" and self._answer_in_call(item):  # its letter may land: the executor's
+                if self._answer_in_call(item):  # its letter may land: the executor's receipt settles it first
                     continue
                 if state == "answered":  # the app's own answer, which the steward applied
                     receipt = line_receipt("applied", None, snap.now, self.ctx.cfg.tz)
@@ -770,6 +783,68 @@ def steward_outcome(item: dict, files: StewardFiles, now: float
     if evidence == "gone" and sending:
         return None
     return "resolved_elsewhere", "question_gone", None, 0, {}, _ITEM_CHANGED
+
+
+def reply_receipt(reply: str | None, q_id: str) -> tuple[str, str, str | None, str | None] | None:
+    """The steward's receipt for `q_id` in `reply`, its reply to a send, matched against each line of the reply's final
+    text (`parse_receipt`), the first that names the q-id: `applied <q-id> <letter> at <HH:MM>Z`, or S2's `closed
+    <q-id> D-<n>, nothing applied`; None for none, and for no reply. The steward executor's settle and rule 4 read a
+    reply by it."""
+    for text in () if reply is None else reply.splitlines():
+        found = parse_receipt(text)
+        if found is not None and found[1] == q_id:
+            return found
+    return None
+
+
+def send_reply(db: sqlite3.Connection, send_id: str) -> tuple[str | None, str | None]:
+    """The state of the send `send_id`'s row of `conductor_sends`, None for no row, and the text of the reply that
+    `executors.conductor.match_replies` matched to it into the steward's chat, None while there is none: the one
+    reading of a send's reply, which the steward executor's settle (`sent_answer`) and rule 4 share."""
+    send = db.execute("SELECT s.state, m.data FROM conductor_sends AS s LEFT JOIN messages AS m ON s.state = 'replied' "
+                      "AND m.chat_id = s.chat_id AND m.message_id = s.reply_message_id WHERE s.send_id = ?",
+                      (send_id,)).fetchone()
+    if send is None:
+        return None, None
+    return send["state"], None if send["data"] is None else json.loads(send["data"])["text"]
+
+
+def _closed_by_reply(db: sqlite3.Connection, item: dict) -> str | None:
+    """The decision `D-<n>` that S2's `closed <q-id> D-<n>, nothing applied` names in the steward's reply to the send
+    of the app's answer that the steward question `item` holds (`reply_receipt`), read in the caller's transaction;
+    None for none, an answer with no send, and a reply not matched yet."""
+    answer = item["answer"]
+    if answer is None:
+        return None
+    row = db.execute("SELECT payload FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'answer'",
+                     (answer["device_id"], answer["answer_id"])).fetchone()
+    send_id = None if row is None else json.loads(row["payload"]).get("send_id")
+    found = None if send_id is None else reply_receipt(send_reply(db, send_id)[1], item["native"]["q_id"])
+    return found[3] if found is not None and found[0] == "closed" else None
+
+
+def settle_unapplied(ctx: "Context", item_id: str, send_id: str, reply: str, now: float) -> bool:
+    """In the caller's transaction, as the steward's `reply` to the send `send_id` of an answer to the steward question
+    `item_id` is matched (`executors.conductor.match_replies`): the app's answer that the send carried, left
+    `uncertain`, its letter typed after its question was decided for another or closed (rule 4,
+    `_refused_in_sending`), or by §4.7's times, refused `closed`, `Already decided: D-<n>`, when the reply says S2's
+    `closed <q-id> D-<n>, nothing applied` for its q-id, matched per line of its final text (`reply_receipt`): the
+    steward's own word that nothing was applied (the executors reviewer's note on Task 40d, ruled yes). It is written
+    on the answer's row of `answers` and on the item while the item holds that answer; the item keeps its state,
+    which rule 4 closes by the decision's own line. Whether an answer was settled."""
+    db = ctx.db
+    row = db.execute("SELECT device_id, answer_id FROM answers WHERE op = 'answer' AND target = ? AND "
+                     "state = 'uncertain' AND json_extract(payload, '$.send_id') = ?", (item_id, send_id)).fetchone()
+    item = None if row is None else get_item(db, item_id)
+    found = None if item is None else reply_receipt(reply, item["native"]["q_id"])
+    if found is None or found[0] != "closed":
+        return False
+    receipt = line_receipt("refused", "closed", now, ctx.cfg.tz, decision=found[3])
+    record_receipt(db, row["device_id"], row["answer_id"], receipt)
+    if holds_answer(item, row["device_id"], row["answer_id"]):
+        put_item(db, with_receipt(item, row["device_id"], row["answer_id"], receipt), now, ctx.tag_key)
+    log_event("steward.closed_unapplied", target=item_id, answer=row["answer_id"])
+    return True
 
 
 def asks(item: dict) -> bool:

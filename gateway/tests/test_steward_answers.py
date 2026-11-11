@@ -1192,3 +1192,65 @@ def test_an_answer_goes_only_into_its_questions_own_session(tmp_path, own):
     got = run(send_steward_answer(ctx, stq(), ANSWER))
     assert (got["state"], got["code"], got["text"]) == ("refused", "not_sent", "Not sent")
     assert [c for c in calls if "send" in c[0]] == []
+
+
+# The coordinator's ruling on Task 40d (applied in the final wave): every rule-4 close of an answer that agent-deck is
+# called for leaves it `sending`, the decided close too, since its letter may land; after its executor's receipt, a
+# question decided for another letter gives it `uncertain`, never `refused`/`closed`, since the letter was typed; and
+# the steward's S2 line `closed <q-id> D-<n>, nothing applied`, matched per line of its reply's final text, settles
+# such an answer `refused`/`closed` (the executors reviewer's note, ruled yes).
+
+JOHNS_B = f"D-4 20261107T224200Z nix-4 B follow unstable | by: {JOHN} | post: - | mail: -\n"
+UNCERTAIN = {"state": "uncertain", "code": None, "text": "Uncertain: check the session"}
+CLOSED = {"state": "refused", "code": "closed", "text": "Already decided: D-4"}
+
+
+def test_johns_line_for_another_letter_while_agent_deck_types_leaves_the_answer_sending_until_its_sent(tmp_path):
+    johns_b = lambda ctx: steward_file(ctx, "DECISIONS.md", append=JOHNS_B)
+    ctx, (during, row, told), got, after, heard = answer_in_agent_decks_call(tmp_path, johns_b)
+    assert (during["state"], during["answer"]["receipt"]["state"], row[0], told) == (
+        "sending", "sending", "sending", [])  # its executor's still: rule 4's decided close left it
+    assert (got["state"], sends(ctx.calls)) == ("sent", ["nix-4 A"])  # the executor's own receipt, as typed
+    uncertain = {**UNCERTAIN, "at": ts(SENT_AT + 10)}
+    assert (after["state"], after["reason"]["text"], after["answer"]["receipt"], answers_row(ctx)[:2]) == (
+        "resolved_elsewhere", "Answered in the pane: B", uncertain, ("uncertain", uncertain))
+    assert [winner["by"] for _, winner in heard] == ["pane"]
+
+
+def test_a_typed_answers_question_decided_for_another_letter_is_uncertain_until_s2_says_nothing_was_applied(
+        tmp_path):
+    ctx = sent(tmp_path)
+    engine, heard = engine_for(ctx)
+    steward_file(ctx, "DECISIONS.md", append=JOHNS_B)
+    item = tick(ctx, engine, SENT_AT + 30)  # no reply yet: the letter was typed and may be recorded as a change
+    uncertain = {**UNCERTAIN, "at": ts(SENT_AT + 30)}
+    assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
+        "resolved_elsewhere", "Answered in the pane: B", uncertain, ("uncertain", uncertain))
+    # The steward's turn that read the letter then says it applied nothing: the answer is refused, the question closed.
+    item = tick(ctx, engine, SENT_AT + 60, reply="nix-4 was decided already.\nclosed nix-4 D-4, nothing applied")
+    closed = {**CLOSED, "at": ts(SENT_AT + 60)}
+    assert (item["state"], item["reason"]["text"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
+        "resolved_elsewhere", "Answered in the pane: B", closed, ("refused", closed))
+    assert [winner["by"] for _, winner in heard] == ["pane"]  # told once, by rule 4
+    assert tick(ctx, engine, SENT_AT + 65)["rev"] == item["rev"]  # settled once
+
+
+@pytest.mark.parametrize("reply", ["Noted: closed nix-4 D-4, nothing applied", "closed nix-5 D-4, nothing applied",
+                                   "applied nix-4 A at 22:43Z"])
+def test_only_s2s_own_line_for_the_answers_q_id_refuses_an_uncertain_answer(tmp_path, reply):
+    ctx = sent(tmp_path)
+    engine, _ = engine_for(ctx)
+    steward_file(ctx, "DECISIONS.md", append=JOHNS_B)
+    tick(ctx, engine, SENT_AT + 30)
+    item = tick(ctx, engine, SENT_AT + 60, reply=reply)
+    assert (item["answer"]["receipt"]["state"], answers_row(ctx)[0]) == ("uncertain", "uncertain")
+
+
+def test_s2s_line_in_the_reply_that_came_first_refuses_the_typed_answer_at_rule_4s_close(tmp_path):
+    ctx = sent(tmp_path)
+    engine, heard = engine_for(ctx)
+    steward_file(ctx, "DECISIONS.md", append=JOHNS_B)
+    item = tick(ctx, engine, SENT_AT + 30, reply="closed nix-4 D-4, nothing applied")
+    closed = {**CLOSED, "at": ts(SENT_AT + 30)}
+    assert (item["state"], item["answer"]["receipt"], answers_row(ctx)[:2]) == (
+        "resolved_elsewhere", closed, ("refused", closed))

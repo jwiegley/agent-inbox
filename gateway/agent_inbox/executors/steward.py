@@ -39,8 +39,9 @@ for the q-id stands on one of its lines (`readers.stewards.parse_receipt`, C8.5)
 for the letter sent is `applied`, the item `answered`; then the newest DECISIONS.md line that names the q-id, counted as
 the last look counts it: John's label, either relay label (C8.5), with the letter sent, `applied`, its `D-<n>` the
 answer's `decision`; John's label with another letter, written in the pane, is withdrawal's rule 4's, which closes the
-item `Answered in the pane: {key}` and refuses the answer `closed` (the ruling self3140-10), so the settle takes only a
-line of John's whose letter is the one sent; `steward default`, before or after the send, `not_applied`, the item back
+item `Answered in the pane: {key}` and gives the answer, typed already, `uncertain`, since the steward may have recorded
+its letter as a change, or `closed` once the steward's reply says S2's line (the ruling self3140-10; the coordinator's
+ruling on Task 40d), so the settle takes only a line of John's whose letter is the one sent; `steward default`, before or after the send, `not_applied`, the item back
 in its run with its `Not applied` mark, the receipt C11.2's line, or Positron's fixed text for a Positron item
 (`vocab.positron_line`), and for a default stamped after the send the time-sensitive `not-applied` notice; a worker's
 line, or a label no one knows, `refused`, `closed`, `Already decided: D-<n>`, the item closed as rule 4 closes it on
@@ -102,14 +103,14 @@ from agent_inbox.executors.conductor import _PAUSED, CUT_OFF_GRACE_S, SEND_TIMEO
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
-from agent_inbox.readers.stewards import Decision, StewardFiles, parse_receipt, ready
+from agent_inbox.readers.stewards import Decision, StewardFiles, ready
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import RECEIPTS, line, positron_line
 # Rule 4's reading of a steward's files, taken from its own module so that the last look, the settle and rule 4 read a
 # question's evidence in one order (`question_evidence`).
-from agent_inbox.withdrawal import decision_outcome, question_evidence
+from agent_inbox.withdrawal import decision_outcome, question_evidence, reply_receipt, send_reply
 
 ZONE = "America/Los_Angeles"  # the global constraints' zone of composed times, for a settle given no context's zone
 # The longest that an executor at work holds its answer as this process's: agent-deck's own bound and the grace for its
@@ -333,12 +334,9 @@ def sent_answer(db: sqlite3.Connection, item: dict) -> tuple[dict, str | None] |
     if row is None or row["state"] != "sent":
         return None
     payload = json.loads(row["payload"])
-    send = db.execute("SELECT s.state, m.data FROM conductor_sends AS s LEFT JOIN messages AS m ON s.state = 'replied' "
-                      "AND m.chat_id = s.chat_id AND m.message_id = s.reply_message_id WHERE s.send_id = ?",
-                      (payload["send_id"],)).fetchone()
-    reply = None if send is None or send["data"] is None else json.loads(send["data"])["text"]
+    send_state, reply = send_reply(db, payload["send_id"])
     return ({**answer, "sent_at": parse_ts(payload["sent_at"]), "send_id": payload["send_id"],
-             "send_state": None if send is None else send["state"]}, reply)
+             "send_state": send_state}, reply)
 
 
 def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: float
@@ -437,7 +435,7 @@ def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now
     q_id, choice = item["native"]["q_id"], answer["choice"]
     found = question_evidence(item, files, now)
     decided = found[1] if found is not None and found[0] == "decided" else None
-    said = _receipt_for(reply, q_id)
+    said = reply_receipt(reply, q_id)
     if said is not None and said[0] == "applied" and said[2] == choice:
         johns = decided is not None and decided.who_kind == "john" and decided.letter == choice
         return _applied(item, answer, decided if johns else None, now, tz)
@@ -458,16 +456,6 @@ def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now
     if _overdue(item, answer, files, now):
         return _settled(item, close(item, "uncertain", "uncertain", now, tz), line_receipt("uncertain", None, now, tz),
                         None)
-    return None
-
-
-def _receipt_for(reply: str | None, q_id: str) -> tuple[str, str, str | None, str | None] | None:
-    """The steward's receipt for `q_id` in `reply`, matched against each line of the reply's final text
-    (`parse_receipt`), the first that names the q-id; None for none, and for no reply."""
-    for text in () if reply is None else reply.splitlines():
-        found = parse_receipt(text)
-        if found is not None and found[1] == q_id:
-            return found
     return None
 
 

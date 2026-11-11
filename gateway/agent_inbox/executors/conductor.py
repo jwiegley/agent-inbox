@@ -134,7 +134,7 @@ from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, REFUSALS, GatewayError
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
-from agent_inbox.withdrawal import _BROUGHT_BACK, _observed_request
+from agent_inbox.withdrawal import _BROUGHT_BACK, _observed_request, settle_unapplied
 
 SEND_TIMEOUT_S = 90.0  # agent-deck's send types at once (`--no-wait`) and confirms its submission within this; a send
 #                        that runs past it is uncertain and never made again (§7.4)
@@ -908,8 +908,9 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     """The reply, `text` sanitized already, written in one transaction: the agent's message in the chat, when it says
     anything, marked `after_other_input` when the poll saw another human request first, the newest before the prompt
     being `observed` (`_after_other_input`), in the chat `made` that a reply to More or Digest begins when the store
-    holds none, None for any other; John's message, `replied`; the chat, its newest agent message this one; and the
-    row, `replied`, its baseline `baseline`, which keeps the request that the poll gave."""
+    holds none, None for any other; John's message, `replied`; for a steward answer's send left `uncertain`, the
+    steward's S2 line, which refuses it `closed` (`withdrawal.settle_unapplied`); the chat, its newest agent message
+    this one; and the row, `replied`, its baseline `baseline`, which keeps the request that the poll gave."""
     db = ctx.db
     with txn(db):
         if not _still_sent(db, row["send_id"]):
@@ -925,6 +926,8 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                            after_other_input=_after_other_input(db, row, observed))
             reply = put_message(db, message, now, f"reply:send:{row['send_id']}", positron)
         _johns_delivery(ctx, row, "replied", None, now, positron)
+        if row["op"] == "answer" and row["item_id"] is not None:  # S2's line settles an answer left uncertain
+            settle_unapplied(ctx, row["item_id"], row["send_id"], text, now)
         db.execute("UPDATE conductor_sends SET state = 'replied', reply_message_id = ?, baseline = ? WHERE send_id = ?",
                    (None if reply is None else reply["message_id"], json.dumps(baseline, ensure_ascii=False),
                     row["send_id"]))
