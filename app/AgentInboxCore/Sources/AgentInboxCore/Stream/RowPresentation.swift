@@ -80,7 +80,7 @@ public struct RowPresentation: Equatable, Sendable {
     /// title to the system, to App Exposé, the window switcher and the Window menu, which C1.6 never lets Positron text reach
     /// (F3). The asker shows in the screen's content instead.
     public static func navigationTitle(of item: Item) -> String {
-        item.positron ? Lines.positronItem : (item.asker.title ?? "gateway")
+        item.positron ? Lines.positronItem : (item.asker.title ?? Lines.gatewayTitle)
     }
 
     /// The row of `item` as of `now`. `timeZone` is the zone of the clock times it shows.
@@ -90,7 +90,7 @@ public struct RowPresentation: Equatable, Sendable {
     /// or both?`.
     public static func make(item: Item, local: LocalState, now: Date, timeZone: TimeZone) -> RowPresentation {
         // `Positron item` only for a Positron item whose text is withheld: a personal item retention cut keeps its title (F18).
-        let title = item.withheld && item.positron ? Lines.positronItem : (item.asker.title ?? "gateway")
+        let title = item.withheld && item.positron ? Lines.positronItem : (item.asker.title ?? Lines.gatewayTitle)
         let line: String?
         if item.withheld {
             line = nil
@@ -101,20 +101,14 @@ public struct RowPresentation: Equatable, Sendable {
         }
         let marks = makeMarks(for: item, queued: local.queued.contains(item.id), timeZone: timeZone)
 
-        var spoken = "\(item.kind.spokenWord), "
-        if item.blocking.value { spoken += "blocking, " }
-        if item.risk.level == .risky {
-            spoken += "risky, "
-        } else if item.risk.level == .protected {
-            spoken += "protected, "
-        }
-        spoken += "\(title), on \(item.asker.host), \(Ages.spoken(since: item.since, now: now))"
-        if let line { spoken += ". \(line)" }
-        for mark in marks { spoken += ". \(mark.text)" }
+        let spoken = Lines.rowSpoken(
+            kind: item.kind.spokenWord, blocking: item.blocking.value, risk: Lines.riskSpoken(item.risk.level), title: title,
+            host: item.asker.host, age: Ages.spoken(since: item.since, now: now),
+            after: [line].compactMap(\.self) + marks.map(\.text))
 
         let dimmed: String?
         if item.chat?.turn == .agent {
-            dimmed = "waiting on agent"
+            dimmed = Lines.waitingOnAgent
         } else if item.marks.rereading {
             dimmed = Lines.changedInThePane
         } else {

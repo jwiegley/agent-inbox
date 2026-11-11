@@ -95,4 +95,16 @@ import Testing
         #expect(Lines.replyWithCondition == "Reply (letter, condition)" && Lines.chatAfterNo == "Chat (No, then chat)")
         #expect(Lines.riskyFilterWord == "risky" && Lines.topicFilterWord("nix-config") == "+nix-config")
     }
+
+    /// The re-review of slice E: the gateway notice's title, the chat row's dimmed line and the words of a row's spoken label
+    /// are `Lines` members too.
+    @Test func theRowsTitleDimmedLineAndSpokenWordsAreLinesMembers() {
+        #expect(Lines.gatewayTitle == "gateway" && Lines.waitingOnAgent == "waiting on agent")
+        #expect([RiskLevel.routine, .risky, .protected].map(Lines.riskSpoken) == [nil, "risky", "protected"])
+        #expect(Lines.rowSpoken(kind: "Poll", blocking: true, risk: "risky", title: "w", host: "hera", age: "6 minutes ago",
+                                after: ["Ask?", "queued"])
+                == "Poll, blocking, risky, w, on hera, 6 minutes ago. Ask?. queued")
+        #expect(Lines.rowSpoken(kind: "Notice", blocking: false, risk: nil, title: "gateway", host: "hera", age: "now", after: [])
+                == "Notice, gateway, on hera, now")
+    }
 }

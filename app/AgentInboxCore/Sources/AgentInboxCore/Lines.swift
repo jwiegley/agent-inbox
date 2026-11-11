@@ -561,6 +561,36 @@ public enum Lines {
     /// the text is fetched.
     public static let positronItem = "Positron item"
 
+    /// The title of a notice of the gateway's own, which has no asker's title, on its row, its header and its screen's
+    /// navigation bar (appendix A).
+    public static let gatewayTitle = "gateway"
+
+    /// The dimmed line of a chat's row while the turn is the agent's (§5.2, appendix A).
+    public static let waitingOnAgent = "waiting on agent"
+
+    /// A row as VoiceOver reads it (§5.2, §15; appendix A): `{kind}, {blocking, }{risky, |protected, }{title}, on {host},
+    /// {age}`, then each of `after`, the row's line and its marks' words, after `. `, as in `Poll, blocking, ares-pipeline, on
+    /// hera, 11 minutes ago. Write the migration for file (2) only, or both?`. `risk` is `risky`, `protected` or `nil`.
+    public static func rowSpoken(
+        kind: String, blocking: Bool, risk: String?, title: String, host: String, age: String, after: [String]
+    ) -> String {
+        var spoken = "\(kind), "
+        if blocking { spoken += "blocking, " }
+        if let risk { spoken += "\(risk), " }
+        spoken += "\(title), on \(host), \(age)"
+        for words in after { spoken += ". \(words)" }
+        return spoken
+    }
+
+    /// The risk VoiceOver reads in a row (`rowSpoken`): `risky`, `protected`, and nothing for a routine item.
+    public static func riskSpoken(_ level: RiskLevel) -> String? {
+        switch level {
+        case .risky: "risky"
+        case .protected: "protected"
+        default: nil
+        }
+    }
+
     // MARK: The freshness line (§5.3, C10.2)
 
     // The first segment, `Live · synced {n} s ago` or `Offline · last synced {time}`, is `live(secondsAgo:)` or
