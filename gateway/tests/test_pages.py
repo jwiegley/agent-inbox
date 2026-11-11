@@ -784,12 +784,34 @@ def test_a_question_shaped_as_a_notice_still_needs_the_pane():
 
 
 def test_a_page_that_names_no_session_is_positrons_by_its_host_alone():
-    nameless = said("Which layout?", session_id="")  # andoria-08
-    assert shaped(nameless, session=None)["positron"] is False
-    assert shaped(nameless, session=None, positron_hosts=("andoria-08",))["positron"] is True
+    # Amended for the whole-branch review's F10 (treated as Critical): the host-alone rule of the coordinator's ruling on
+    # Tasks 23 and 25 is for the wheres that name no session, a host's and the scanner's own (`names_a_session`). A
+    # session's location that the gateway can name no session for is Positron's, since it cannot tell (C1.1, §13.13).
+    for where in ("clio/fallback/~/.local/bin/agent-deck", "andoria-08/list", "local_scan", "steward_status"):
+        nameless = dataclasses.replace(page("error"), where=where, host=host_of(where), session_id="")
+        host = host_of(where)
+        assert shaped(nameless, session=None)["positron"] is False
+        assert shaped(nameless, session=None, positron_hosts=(host,))["positron"] is True
+    at_a_session = said("Which layout?", session_id="")  # andoria-08/glm-5.2, keyed by no session
+    assert shaped(at_a_session, session=None)["positron"] is True
+    assert shaped(at_a_session, session=IDLE)["positron"] is False  # the engine named its owner's row
     # A session it names that the catalog lacks, or names in no C0.5 form, cannot be told apart from Positron's.
     for session_id in (PROSE.session_id, "x/../y"):
         assert shaped(said("Which layout?", session_id=session_id), session=None)["positron"] is True
+
+
+@pytest.mark.parametrize("under", ["restart", "attach", "direct-capture", "direct-continue", "direct-recapture"])
+def test_an_error_under_a_sessions_location_is_that_sessions(under):
+    # The whole-branch review's F10: the scanner keys an error at a session's sub-location with identity "", and the
+    # engine gives it its owner's row, so that a Positron session's title and the scanner's line stay withheld.
+    for where in (f"local/tron-kernels/{under}", f"andoria-08/tron-kernels/{under}"):
+        error = dataclasses.replace(page("error"), where=where, host=host_of(where), session_id="",
+                                    owner=POSITRON.id, detail="can't find session: tron-kernels")
+        assert shaped(error, session=POSITRON)["positron"] is True
+        assert shaped(error, session=dataclasses.replace(POSITRON, group="my-sessions"))["positron"] is False
+        assert shaped(error, session=None)["positron"] is True  # an owner the catalog lacks: cannot tell
+        unowned = dataclasses.replace(error, owner="")  # an error before the scanner recorded the session's id
+        assert shaped(unowned, session=None)["positron"] is True
 
 
 def test_the_steward_a_stale_status_page_names():
@@ -799,6 +821,17 @@ def test_the_steward_a_stale_status_page_names():
     for p in (page("stall"), page("error"), dataclasses.replace(page("stall"), detail=STALE_STEWARD),
               dataclasses.replace(page("steward"), detail="conductor-Nix_steward STATUS unchanged since x")):
         assert pages.stale_steward(p) is None
+
+
+def test_the_steward_whose_conductor_a_page_is_about():
+    # The whole-branch review's F10: a stale STATUS page and an error at `steward/conductor-<name>` each name the
+    # steward whose own conductor session the engine gives the page; no other page names one.
+    unread = dataclasses.replace(page("error"), where="steward/conductor-nix-steward", host="hera", session_id="")
+    assert (pages.steward_of(unread), pages.steward_of(page("steward"))) == ("nix-steward", "nix-steward")
+    for where in ("steward/conductor-Nix_steward", "steward/conductor-", "local/conductor-nix-steward/restart",
+                  "steward/conductor-nix-steward/x"):
+        assert pages.steward_of(dataclasses.replace(unread, where=where)) is None
+    assert pages.steward_of(page("stall")) is None and pages.steward_of(page("error")) is None
 
 
 # The coordinator's ruling on Task 26 (applied in Task 30c): a page's kind travels in its item's native, where

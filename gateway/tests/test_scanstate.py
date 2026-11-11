@@ -5,7 +5,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 import pytest
 from agent_inbox.readers.scanstate import (dedupe_key, parse_pass, parse_view, host_clean, host_of, location_clean,
-                                           Receipt, StateReader, StateView)
+                                           names_a_session, Receipt, StateReader, StateView)
 
 TZ = "America/Los_Angeles"
 RAW = json.loads((Path(__file__).parent / "fixtures/state_pass.json").read_text())
@@ -371,3 +371,40 @@ def test_the_records_are_frozen():
     for record in (p, p.pages[0], Receipt("k", "stall", "local/x", None, None, 1.0), StateView(1, p, {}, {})):
         with pytest.raises(dataclasses.FrozenInstanceError):
             record.mtime_ns = 5
+
+
+# The whole-branch review's F10 (treated as Critical): a page's owner is the session whose location its `where` is or
+# lies under, so that an error the scanner keys with identity "" at a session's sub-location is still that session's.
+
+POSITRON_WHERE = "local/tron-kernels"  # catalog_list.json's Positron-group session, 9b8a7c6d-1794005000
+TRON = "9b8a7c6d-1794005000"
+
+@pytest.mark.parametrize("where,owner", [
+    ("local/tron-kernels", TRON), ("local/tron-kernels/restart", TRON), ("local/tron-kernels/attach", TRON),
+    ("local/tron-kernels/direct-capture", TRON), ("andoria-08/glm-5.2/direct-recapture", "98b49bcc-1792520694"),
+    ("local/tron", ""), ("local/tron-kernels-2/restart", ""),  # names that only begin alike are other locations
+    ("local/x", ""), ("clio/fallback/~/.local/bin/agent-deck", ""), ("steward/conductor-nix-steward", ""),
+    ("local_scan", "")])
+def test_a_pages_owner_is_the_longest_session_location_its_where_is_or_lies_under(where, owner):
+    ids = {**PASS["session_ids"], POSITRON_WHERE: TRON, "local/tron-kernels/x": "0f0f0f0f-1794000000"}
+    (page,) = pages_of(**{**NO_PAGES, "session_ids": ids, "errors": [error(where, "boom")]})
+    assert page.owner == owner
+    # the scanner's own key is untouched: a sub-location's identity stays "" (scanstate's `session_id`)
+    assert page.session_id == ids.get(where, "")
+    assert page.key == dedupe_key(ids.get(where, ""), {"where": where, "kind": "error", "detail": "boom"})
+
+
+def test_the_longest_owning_location_wins():
+    ids = {POSITRON_WHERE: TRON, "local/tron-kernels/x": "0f0f0f0f-1794000000"}
+    (page,) = pages_of(**{**NO_PAGES, "session_ids": ids, "errors": [error("local/tron-kernels/x/restart")]})
+    assert page.owner == "0f0f0f0f-1794000000"
+
+
+@pytest.mark.parametrize("where,named", [
+    ("local/tron-kernels", True), ("local/tron-kernels/restart", True), ("andoria-08/glm-5.2/attach", True),
+    ("local/list", True), ("local/fallback", True),  # sessions of hera with those titles
+    ("local_scan", False), ("steward", False), ("steward_status", False), ("inbox_initial", False),
+    ("andoria-08/list", False), ("clio/fallback", False), ("clio/fallback/~/.local/bin/agent-deck", False),
+    ("steward/conductor-nix-steward", False), ("local", False), ("local/", False)])
+def test_a_where_names_a_session_only_as_a_sessions_location(where, named):
+    assert names_a_session(where) is named

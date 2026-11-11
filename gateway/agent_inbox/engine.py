@@ -16,8 +16,9 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   to 8).
 - A Questions row with rung `john`, and a Q line paged from a steward's own conductor session, are that steward's
   question (row 11, §12.4 B).
-- Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2); a stale steward
-  STATUS page is shaped with that steward's own conductor session.
+- Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2), shaped with its
+  owner's session, the one whose location the page's `where` is or lies under; a stale steward STATUS page, and an
+  error at a steward's conductor, with that steward's own conductor session.
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
 - A menu that the scanner did not read is a `menu:` item (row 19), while no open item asks its session's question.
 - The replies to the conductor route's sends, which no source holds, are read from each send's transcript and joined to
@@ -72,7 +73,7 @@ from agent_inbox.receipts import record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
 from agent_inbox.shape.chats import RETENTION_S, shape_discussion_chat
-from agent_inbox.shape.pages import missed_menus, shape_missed_menu, shape_page, stale_steward
+from agent_inbox.shape.pages import missed_menus, shape_missed_menu, shape_page, steward_of
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, items_by_ids, meta_get, meta_set, open_items, put_item, put_message,
@@ -637,16 +638,19 @@ class Engine(Withdrawal):
     def _register_pages(self, snap: Snapshot) -> None:
         """Each page of the pass just read that is no one else's: a page with a `question_id` is the router's card, one
         with a `discussion_id` is in its session's chat, and a steward's Q line is that steward's question. A page is
-        shaped with the catalog's row of its session; a stale steward STATUS page, which names no session, with the
-        steward's own conductor session, so that it is Positron's only as that session is (the coordinator's ruling on
-        Tasks 23 and 25)."""
+        shaped with the catalog's row of its owner, the session whose location its `where` is or lies under
+        (`Page.owner`), so that an error at a session's `/restart`, `/attach` or `direct-` step, which the scanner keys
+        with no session, is Positron's as that session is (the whole-branch review's F10); a stale steward STATUS page,
+        and an error at `steward/conductor-<name>`, which name no session, with the steward's own conductor session
+        (`steward_of`), so that each is Positron's only as that session is (the coordinator's ruling on Tasks 23 and
+        25)."""
         for page in snap.state.pass_result.pages:
             try:
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
                     continue
                 stored = get_item(self.ctx.db, page.item_id)
-                steward = stale_steward(page)
-                session = (snap.sessions.get(page.session_id) if steward is None
+                steward = steward_of(page)
+                session = (snap.sessions.get(page.owner) if steward is None
                            else _steward_session(steward, snap.sessions))
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                                   first_seen=snap.now if stored is None else parse_ts(stored["since"]))

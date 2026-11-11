@@ -37,9 +37,13 @@ class Page:
     host: str  # `host_of(where)`
     kind: str  # question, stall, steward or error
     detail: str  # the question, or the scanner's own line for a stall, a stale steward STATUS or an error
-    session_id: str  # the agent-deck id the scanner keyed the page by; "" where `where` names no session
+    session_id: str  # the agent-deck id the scanner keyed the page by; "" where `where` is no monitored location
     question_id: str | None  # the router's card, for a question it registered
     discussion_id: str | None  # the discussion store's, for a question it opened a discussion for
+    # The agent-deck id of the session whose location `where` is or lies under (`_owner`), "" for none: the scanner keys
+    # an error at a session's sub-location (`/restart`, `/attach`, `/direct-capture`) with identity "", and the page is
+    # that session's all the same (the whole-branch review's F10).
+    owner: str = ""
 
 
 @dataclass(frozen=True)
@@ -96,6 +100,24 @@ def _lists_a_host(where: str) -> bool:
     return host_of(where) != HERA and (rest in ("list", "fallback") or rest.startswith("fallback/"))
 
 
+def names_a_session(where: str) -> bool:
+    """Whether `where` is a session's location or lies under one, as the scanner names them: `local/<title>` and
+    `<remote>/<title>`, with what it puts under them (`/restart`, `/attach`, the `direct-` steps), as against the
+    wheres that name no session: the scanner's own and a host's, with no `/` (`local_scan`, `steward`,
+    `inbox_initial`), a host's listing (`<host>/list`, `<host>/fallback...`, `_lists_a_host`) and a steward's conductor
+    (`steward/conductor-<name>`), whose session the engine finds by the steward's name."""
+    first, _, rest = where.partition("/")
+    return bool(rest) and first != "steward" and not _lists_a_host(where)
+
+
+def _owner(where: str, session_ids: dict[str, str]) -> str:
+    """The agent-deck id of the session whose location `where` is or lies under: the longest key of the pass's
+    `session_ids` that `where` equals or that it begins with and a `/` (`local/<title>/restart` lies under
+    `local/<title>`, `local/ares-pipeline` under no `local/ares`), "" for none."""
+    owning = [key for key in session_ids if where == key or where.startswith(key + "/")]
+    return session_ids[max(owning, key=len)] if owning else ""
+
+
 def host_clean(p: PassResult, host: str) -> bool:
     """Whether the pass listed `host` without error: none at `local_scan` for hera, none at `<host>/fallback...` or
     `<host>/list` for a remote. A host that is not clean withdraws nothing (§4.8)."""
@@ -148,13 +170,14 @@ def _session_ids(raw: object) -> dict[str, str]:
 def _page(item: dict, session_ids: dict[str, str]) -> Page:
     """The page for `item`, keyed as `deliver_attention` keys it: by the session's identity and the item itself, or for
     an item that carries an `observation_id`, a question the scanner held unverified, by its `where`, `kind` and
-    `observation_id` alone, so that the page keeps its key while the held text and ids under it change."""
+    `observation_id` alone, so that the page keeps its key while the held text and ids under it change. Its owner is
+    the session whose location its `where` is or lies under (`_owner`)."""
     where = item["where"]
     identity = session_ids.get(where, "")
     keyed = {name: item[name] for name in ("where", "kind", "observation_id")} if item.get("observation_id") else item
     key = dedupe_key(identity, keyed)
     return Page(key, "page:" + key[:32], where, host_of(where), item["kind"], item["detail"], identity,
-                item.get("question_id") or None, item.get("discussion_id") or None)
+                item.get("question_id") or None, item.get("discussion_id") or None, _owner(where, session_ids))
 
 
 def _pass(raw: object, zone: ZoneInfo) -> PassResult:

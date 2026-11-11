@@ -21,7 +21,7 @@ from agent_inbox.clock import ts
 from agent_inbox.ids import ITEM_ID, SESSION_ID, STEWARD
 from agent_inbox.model import blank_item
 from agent_inbox.readers.catalog import Session, is_positron, present
-from agent_inbox.readers.scanstate import Page, host_of
+from agent_inbox.readers.scanstate import Page, host_of, names_a_session
 from agent_inbox.sanitize import sanitize, strip_ansi
 # A permission page and a permission card are one kind of item, so the question that ends a dialog, the command above
 # it and the floor under its risk are the cards', imported and never copied.
@@ -44,6 +44,7 @@ _NOTICE_ACTIONS = ("review-router", "review-builds")  # C1.1's `notice_action`
 # The detail of a stale steward STATUS, `conductor-<steward> STATUS unchanged since <stamp> (...)` (the scanner's
 # `steward_status_alert`): only that line, from its start, names the steward that went quiet.
 _STALE_STEWARD = re.compile(r"conductor-(\S+) STATUS unchanged since ")
+_CONDUCTOR_WHERE = re.compile(r"steward/conductor-(.+)")  # the scanner's `where` of a steward it could not read
 
 
 def _served(text: str) -> str:
@@ -58,6 +59,16 @@ def stale_steward(page: Page) -> str | None:
     any other page."""
     named = _STALE_STEWARD.match(_served(page.detail)) if page.kind == "steward" else None
     return named[1] if named is not None and STEWARD.fullmatch(named[1]) else None
+
+
+def steward_of(page: Page) -> str | None:
+    """The steward whose own conductor session a page is about, which the engine looks up for it: the one a stale
+    STATUS line names (`stale_steward`), and the one whose files the scanner could not read, at the `where`
+    `steward/conductor-<name>` (the whole-branch review's F10), each a C0.5 steward name. None for any other page."""
+    named = _CONDUCTOR_WHERE.fullmatch(page.where)
+    if named is not None and STEWARD.fullmatch(named[1]):
+        return named[1]
+    return stale_steward(page)
 
 
 def _pane_modal(item: dict) -> None:
@@ -122,10 +133,14 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     The asker is the catalog's session where there is one; else the session the scanner recorded for the page, when
     that is a C0.5 id, titled by the rest of the location; else none, and no title, since a page that names no session,
     as a host that could not be listed, has none. Its host is the location's: hera for a `local/` location, `steward`
-    and `local_scan`. `is_positron` says whether the item is Positron's (§13.13), so one whose session the catalog
-    lacks is; a page that names no session at all, and is given none, is Positron's by its host alone (the
-    coordinator's ruling on Tasks 23 and 25), so that the scanner's line about a host is shown unless the host is a
-    Positron-only one. For a stale steward page the engine gives the steward's own conductor session. Whatever it is
+    and `local_scan`. The engine gives the row of the page's owner, the session whose location the page's `where` is
+    or lies under (`Page.owner`), so that an error at a session's `/restart`, `/attach` or `direct-` step is that
+    session's; for a stale steward page, and for an error at `steward/conductor-<name>`, it gives the steward's own
+    conductor session (`steward_of`). `is_positron` says whether the item is Positron's (§13.13), so one whose session
+    the catalog lacks is, and so is a page at a session's location that names no session the gateway can tell, since
+    it cannot tell (C1.1; the whole-branch review's F10). Only a page about no session, at a host's or the scanner's
+    own where (`names_a_session`), given none, is Positron's by its host alone (the coordinator's ruling on Tasks 23
+    and 25), so that the scanner's line about a host is shown unless the host is a Positron-only one. Whatever it is
     shaped as, the item keeps the page's kind, `question`, `stall`, `steward` or `error`, in `native.kind`."""
     text, location = _served(page.detail), sanitize(page.where)
     recorded = page.session_id if SESSION_ID.fullmatch(page.session_id) else None
@@ -139,7 +154,9 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         asker.update(asker_block(session))
     elif recorded is not None:  # the scanner's record names the session and no tool
         asker.update(session_id=recorded, title=location.partition("/")[2] or None)
-    nameless = session is None and not page.session_id  # the page names no session: Positron's by its host alone
+    # A page about no session, at a host's or the scanner's own where, is Positron's by its host alone; one at a session's
+    # location, its owner's row not given, cannot be told apart from Positron's (the whole-branch review's F10).
+    nameless = session is None and not page.session_id and not page.owner and not names_a_session(page.where)
     item["positron"] = (asker["host"] in positron_hosts if nameless
                         else is_positron(session, asker["host"], positron_hosts))
     item["since"] = ts(first_seen)

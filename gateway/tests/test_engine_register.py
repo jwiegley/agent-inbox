@@ -1087,6 +1087,52 @@ def test_a_stale_steward_page_is_shaped_with_the_stewards_conductor_session(tmp_
     page, _ = tick("positron", {**SESSIONS, NIX: dataclasses.replace(SESSIONS[NIX], group="Positron")})
     assert page["positron"] is True  # Positron's only as the steward's session is
 
+TRON = "9b8a7c6d-1794005000"  # catalog_list.json's tron-kernels, in the Positron group
+FAR = "7c6d5e4f-1794006000"  # a Positron session of a remote's, for the remote's sub-locations
+
+def test_an_error_under_a_positron_sessions_location_is_withheld_as_the_session_is(tmp_path):
+    # The whole-branch review's F10 (treated as Critical): the scanner keys each error at a session's sub-location with
+    # identity "", and the engine gives the page its owner's row, so that a Positron session's title and the scanner's
+    # line about it reach neither the stored item's served form nor the event log; a personal session's are shown, a
+    # steward's conductor error follows the steward's session, and a host's error is shown by its host alone.
+    sessions = {**SESSIONS, FAR: dataclasses.replace(SESSIONS[TRON], id=FAR, title="tron-far", host="andoria-08",
+                                                     remote="andoria-08")}
+    wheres = {"local/tron-kernels/restart": True, "local/tron-kernels/direct-capture": True,
+              "local/tron-kernels/attach": True, "andoria-08/tron-far/restart": True,
+              "andoria-08/tron-far/direct-capture": True, "andoria-08/tron-far/attach": True,
+              "local/tron-kernels-2/restart": True,  # no owner: a session's location the gateway cannot tell
+              "local/ares-pipeline/restart": False, "local/ares-pipeline/attach": False,
+              "steward/conductor-nix-steward": False, "clio/fallback/~/.local/bin/agent-deck": False}
+    raw = {**RAW, "questions": [], "stalled_sessions": [], "steward_alerts": [], "actions": [],
+           "errors": [{"where": where, "error": f"can't find session: {where}"} for where in wheres],
+           "session_ids": {**RAW["session_ids"], "local/tron-kernels": TRON, "andoria-08/tron-far": FAR}}
+    pages = {p.where: p for p in parse_pass(raw, "America/Los_Angeles").pages}
+
+    def tick(name, listed):
+        ctx = make_ctx(tmp_path / name)
+        run(Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=listed, stewards={},
+                                    state=StateView(1, parse_pass(raw, "America/Los_Angeles"), {}, {}),
+                                    state_changed=True)).tick())
+        return ctx, {where: get_item(ctx.db, pages[where].item_id) for where in wheres}
+
+    ctx, items = tick("personal", sessions)
+    assert {where: item["positron"] for where, item in items.items()} == wheres
+    assert items["local/tron-kernels/restart"]["asker"]["session_id"] == TRON
+    assert items["andoria-08/tron-far/attach"]["asker"]["session_id"] == FAR
+    served = {e["data"]["id"]: e["data"] for e in events_after(ctx.db, 0, 100) if e["type"] == "item"}
+    for where, positron in wheres.items():
+        snapshot = served[pages[where].item_id]
+        assert snapshot["withheld"] is positron
+        if positron:
+            assert (snapshot["ask"], snapshot["native"]["location"], snapshot["asker"]["title"]) == (None, None, None)
+        else:
+            assert snapshot["ask"] == f"can't find session: {where}"
+    # A Positron steward's conductor error follows its conductor session, as its stale STATUS page does.
+    _, items = tick("positron", {**sessions, NIX: dataclasses.replace(SESSIONS[NIX], group="Positron")})
+    assert items["steward/conductor-nix-steward"]["positron"] is True
+    assert items["steward/conductor-nix-steward"]["asker"]["session_id"] == NIX
+    assert items["clio/fallback/~/.local/bin/agent-deck"]["positron"] is False
+
 def test_a_missed_menu_is_read_from_the_store_after_its_pane_is_captured(tmp_path):
     # Task 25's review: every other path reads its stored item after its await. A write that lands while the pane is
     # captured (up to 15 s, 30 s from a remote) stands, and the menu is not reopened over it.
