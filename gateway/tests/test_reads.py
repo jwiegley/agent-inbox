@@ -489,12 +489,14 @@ def test_a_messages_query_out_of_its_bounds_is_malformed(tmp_path, query):
 
 def test_the_fleet_lists_the_director_and_the_stewards_each_with_every_key_and_its_title_cleaned(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    ctx.catalog = fixture_catalog(ctx.cfg, ctx.clock, [
-        {"name": "director", "running": True, "session_id": "0d1e2c3f-1793990000",
-         "session_title": "conductor-director\U0000200b ghp_" + "A1b2C3d4" * 5},
+    # Amended for the residual round's ruling on the conductor-status clause: the director's session, and its title,
+    # are the listing's session that agent-deck names the director's, whatever `conductor status` says of it.
+    ctx.catalog = listed_catalog(ctx, [
+        {"name": "director", "running": False, "session_id": "9b8a7c6d-1794005000", "session_title": "a decoy"},
         NIX_ROW,
         {"name": "ares-steward", "running": False, "session_id": None, "session_title": None},
-        {"name": "ares-1", "running": True, "session_id": "3c4d5e6f-1794000003", "session_title": "ares-1"}])
+        {"name": "ares-1", "running": True, "session_id": "3c4d5e6f-1794000003", "session_title": "ares-1"}],
+        director_row("conductor-director\U0000200b ghp_" + "A1b2C3d4" * 5))
     async def go():
         async with client_for(build_app(ctx)) as c:
             body = await (await get(c, d, "/v1/fleet")).json()
@@ -549,6 +551,9 @@ def test_the_fleets_rev_moves_only_when_its_conductors_change_and_its_at_is_the_
 
 def test_a_conductor_is_on_its_sessions_host_and_no_stewards_files_are_read_while_none_is_named(tmp_path,
                                                                                                   monkeypatch):
+    # Amended for the residual round's ruling on the conductor-status clause: a conductor's session is the listing's
+    # that agent-deck names the conductor's, and a remote's session is never a conductor's, so the director that
+    # `conductor status` puts on andoria-08 has no session there, and is served on hera with no chat.
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     remote_catalog(ctx, [{"name": "director", "running": False, "session_id": ANDORIA, "session_title": None}])
     ctx.sources = fixture_sources(ctx)  # the engine's, through which the fleet would read them (Task 30c)
@@ -558,8 +563,69 @@ def test_a_conductor_is_on_its_sessions_host_and_no_stewards_files_are_read_whil
     async def go():
         async with client_for(build_app(ctx)) as c:
             (director,) = (await (await get(c, d, "/v1/fleet")).json())["conductors"]
-            assert (director["host"], director["title"], director["running"]) == ("andoria-08", "director", False)
+            assert (director["host"], director["title"], director["running"], director["chat_id"]) == (
+                "hera", "director", False, None)
     run(go())
+
+def director_row(title="conductor-director", status="idle", session_id="0d1e2c3f-1793990000"):
+    """A row of hera's `list --json` that agent-deck names the director's conductor session."""
+    return {"id": session_id, "title": title, "group": "conductor", "tool": "claude", "status": status,
+            "conductor_name": "director", "last_activity_at": "2026-11-06T19:15:08-08:00", "viewers": []}
+
+
+def listed_catalog(ctx, conductors, *rows, enabled=True):
+    """A catalog that has read the fixture fleet's sessions and `rows` as hera's listing, and `conductors` as
+    `conductor status`'s rows, with `enabled`, so that hera is reachable."""
+    listing = [*json.loads((FIXTURES / "catalog_list.json").read_text()), *rows]
+    status = {"enabled": enabled, "conductors": conductors}
+    catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner({("list",): listing, ("conductor", "status"): status}, []))
+    run(catalog.refresh_local())
+    run(catalog.refresh_conductors())
+    return catalog
+
+
+# The residual round's ruling on the conductor-status clause: each conductor's session is the listing's session that
+# agent-deck names the conductor's (`executors.conductor.conductor_session`, the one evidence rule), its title and
+# whether it runs that session's, so that the fleet never points the app at a chat whose sends would type elsewhere;
+# `conductor status` supplies `enabled` and the conductors' names alone, and with `enabled` false every conductor is
+# served with no session, so with no chat.
+
+def test_the_fleet_takes_each_conductors_session_and_title_from_the_listing_whatever_conductor_status_says(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    d = enrol(ctx)
+    status = [{"name": "director", "running": True, "session_id": "9b8a7c6d-1794005000", "session_title": "a decoy"},
+              {**NIX_ROW, "session_id": "0a1b2c3d-1794000000", "running": False}]
+    async def fleet(c):
+        return {found["name"]: (found["session_id"], found["title"], found["running"], found["chat_id"])
+                for found in (await (await get(c, d, "/v1/fleet")).json())["conductors"]}
+    idle, stopped, unnamed = (listed_catalog(ctx, status, director_row()),
+                              listed_catalog(ctx, status, director_row(status="stopped")),  # it runs as its row says
+                              listed_catalog(ctx, status))  # the listing names no session the director's
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            ctx.catalog = idle
+            assert await fleet(c) == {
+                "director": ("0d1e2c3f-1793990000", "conductor-director", True, "chat:0d1e2c3f-1793990000"),
+                "nix-steward": ("5e6f7a8b-1794003600", "nix-steward", True, "chat:5e6f7a8b-1794003600")}
+            ctx.catalog = stopped
+            assert (await fleet(c))["director"] == (
+                "0d1e2c3f-1793990000", "conductor-director", False, "chat:0d1e2c3f-1793990000")
+            ctx.catalog = unnamed
+            assert (await fleet(c))["director"] == (None, "director", False, None)
+    run(go())
+
+
+def test_with_conductors_not_enabled_the_fleet_serves_each_with_no_session(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    d = enrol(ctx)
+    ctx.catalog = listed_catalog(ctx, [{"name": "director"}, NIX_ROW], director_row(), enabled=False)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return (await (await get(c, d, "/v1/fleet")).json())["conductors"]
+    assert [(found["name"], found["session_id"], found["title"], found["host"], found["running"], found["chat_id"])
+            for found in run(go())] == [("director", None, "director", "hera", False, None),
+                                        ("nix-steward", None, "nix-steward", "hera", False, None)]
+
 
 def test_with_no_catalog_the_fleet_has_no_conductors(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
@@ -589,7 +655,8 @@ def test_the_fixture_fleet_is_a_copy_of_the_conductor_fixtures_and_a_catalog_of_
     assert sorted(p.relative_to(copy) for p in copy.rglob("*")) == sorted(p.relative_to(fixtures)
                                                                          for p in fixtures.rglob("*"))
     assert sorted(ctx.catalog.sessions()) == ["0a1b2c3d-1794000000", "5e6f7a8b-1794003600", "9b8a7c6d-1794005000"]
-    assert [c["name"] for c in ctx.catalog.conductors()] == ["nix-steward"] and ctx.catalog.hosts()["hera"].reachable
+    # amended for the residual round's ruling on the conductor-status clause: the catalog keeps the conductors' names
+    assert ctx.catalog.conductors() == ["nix-steward"] and ctx.catalog.hosts()["hera"].reachable
     run(ctx.catalog.refresh_local())  # a refresh reads the fixture again, and nothing of the live agent-deck
     assert sorted(ctx.catalog.sessions()) == ["0a1b2c3d-1794000000", "5e6f7a8b-1794003600", "9b8a7c6d-1794005000"]
     (copy / "nix-steward" / "STATUS").write_text("written by a test\n")

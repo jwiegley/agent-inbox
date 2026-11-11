@@ -167,26 +167,28 @@ def _remote_listing(result: RunResult, name: str) -> dict[str, Session] | None:
     return _listing([] if rows is None else rows, name, name)
 
 
-def _conductor(row: object) -> dict | None:
-    if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+def _conductors_of(result: RunResult) -> tuple[bool, list[str]] | None:
+    """What a `conductor status --json` call said, all that the gateway reads of it (the residual round's ruling on
+    the conductor-status clause): whether conductors are enabled, its `enabled`, which only `false` denies, and the
+    names of its conductors, each once, in agent-deck's order; None when it failed. A conductor's session, its title
+    and whether it runs are the listing's, never this call's (`executors.conductor.conductor_session`), so nothing
+    else of a row is read. agent-deck says `{"enabled": false}` alone while no conductor is set up, naming none; any
+    other reply names its conductors, Go's empty list as null."""
+    data = result.data
+    if result.code != 0 or not isinstance(data, dict):
         return None
-    session_id = row.get("session_id")
-    return {"name": row["name"],
-            "session_id": session_id if isinstance(session_id, str) and SESSION_ID.fullmatch(session_id) else None,
-            "session_title": _text(row.get("session_title")), "running": row.get("running") is True,
-            "last_activity_at": parse_time(row.get("last_activity_at"))}
-
-
-def _conductors_of(result: RunResult) -> list[dict] | None:
-    """The conductors a `conductor status --json` call named; None when it failed."""
-    if result.code != 0 or not isinstance(result.data, dict) or "conductors" not in result.data:
+    enabled = data.get("enabled", True)
+    if not isinstance(enabled, bool):
         return None
-    rows = result.data["conductors"]
+    if "conductors" not in data:
+        return (False, []) if enabled is False else None
+    rows = data["conductors"]
     if rows is None:  # Go's empty list
-        return []
+        return enabled, []
     if not isinstance(rows, list):
         return None
-    return [conductor for conductor in map(_conductor, rows) if conductor is not None]
+    names = (row.get("name") for row in rows if isinstance(row, dict))
+    return enabled, list(dict.fromkeys(name for name in names if isinstance(name, str)))
 
 
 async def _every(source: str, refresh: Callable[[], Awaitable[None]], period: float) -> None:
@@ -214,7 +216,8 @@ class Catalog:
         self._local: dict[str, Session] = {}  # hera's last good listing
         self._remote: dict[str, dict[str, Session]] = {}  # each remote's, in the order agent-deck names them
         self._hosts: dict[str, HostState] = {}
-        self._conductors: list[dict] = []
+        self._conductors: list[str] = []  # the conductors' names, as `conductor status` last named them
+        self._conductors_enabled = False  # whether it last said they are enabled; not before it has said
 
     async def _call(self, args: list[str], timeout: float) -> RunResult:
         """agent-deck with `args`; in development with `launch.development_env`, so that it lists the fixture fleet."""
@@ -260,10 +263,11 @@ class Catalog:
             del self._hosts[gone]
 
     async def refresh_conductors(self) -> None:
-        """Read `agent-deck conductor status --json`. A call that fails leaves the conductors as they were."""
-        conductors = _conductors_of(await self._call(["conductor", "status", "--json"], LIST_TIMEOUT_S))
-        if conductors is not None:
-            self._conductors = conductors
+        """Read `agent-deck conductor status --json`: whether conductors are enabled, and their names
+        (`_conductors_of`). A call that fails leaves both as they were."""
+        found = _conductors_of(await self._call(["conductor", "status", "--json"], LIST_TIMEOUT_S))
+        if found is not None:
+            self._conductors_enabled, self._conductors = found
 
     async def run(self, stop: asyncio.Event) -> None:
         """Refresh until `stop` is set, or this is cancelled: hera's sessions every 10 s, the remotes every 60 s and the
@@ -298,9 +302,15 @@ class Catalog:
         that a host can stand unreachable without a round that fails. The sessions are left as they are."""
         self._hosts = dict(hosts)
 
-    def conductors(self) -> list[dict]:
-        """Each conductor: `name`, `session_id`, `session_title`, `running` and `last_activity_at` (Unix seconds)."""
-        return [dict(conductor) for conductor in self._conductors]
+    def conductors(self) -> list[str]:
+        """Each conductor's name, in agent-deck's order, as `conductor status` last named them: the names alone, since a
+        conductor's session is the listing's (`executors.conductor.conductor_session`; the residual round's ruling on
+        the conductor-status clause)."""
+        return list(self._conductors)
+
+    def conductors_enabled(self) -> bool:
+        """Whether `conductor status` last said that conductors are enabled; false before it has said."""
+        return self._conductors_enabled
 
     def status_of_source(self) -> str:
         """The state of hera's listing, the catalog's source (C10.1's `sources.catalog`): `unreadable` where the last

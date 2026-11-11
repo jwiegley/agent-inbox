@@ -47,6 +47,7 @@ from agent_inbox.audit import audit_summaries
 from agent_inbox.builds import check_report
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.context import Context
+from agent_inbox.executors.conductor import conductor_session
 from agent_inbox.health import Notices
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import counts
@@ -66,6 +67,7 @@ IDS_MOST = 50  # CC-24: the ids of one `GET /v1/items?ids=`
 HISTORY_PAGE, HISTORY_MOST = 100, 200  # C3.2: a history page's `limit` when not given, and at most
 MESSAGES_PAGE, MESSAGES_MOST = 100, 200  # C3.2 (CC-21): a page of a chat's messages, as the history's
 DIRECTOR = "director"  # the director's conductor; a steward's is named by C0.5's `<steward>` (CC-22)
+_RUNNING = ("running", "waiting", "idle")  # the statuses of a conductor's session that agent-deck calls running
 _COUNT = re.compile(r"[0-9]{1,16}")  # ASCII digits alone, which int() would not insist on
 _MOST = 2 ** 53 - 1  # C0.3: integers within ±(2^53 − 1)
 # The line breaks of Unicode that JSON writes as they are, and the escapes `_one_line` writes in their place.
@@ -202,9 +204,11 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         reads none (the coordinator's ruling on Task 28)."""
         nonlocal shown_conductors, fleet_rev
         listed = [] if ctx.catalog is None else ctx.catalog.conductors()
-        named = any(STEWARD.fullmatch(row["name"]) for row in listed)
+        enabled = ctx.catalog is not None and ctx.catalog.conductors_enabled()
+        named = any(STEWARD.fullmatch(name) for name in listed)
         files = await ctx.sources.stewards() if named and ctx.sources is not None else {}
-        conductors = [found for found in (_conductor(ctx, row, files) for row in listed) if found is not None]
+        conductors = [found for found in (_conductor(ctx, name, enabled, files) for name in listed)
+                      if found is not None]
         if conductors != shown_conductors:
             shown_conductors, fleet_rev = conductors, fleet_rev + 1
         return json_response({"fleet_rev": fleet_rev, "at": ts(ctx.clock.now()), "conductors": conductors})
@@ -453,29 +457,34 @@ def _lines(text: str) -> int:
     return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
 
 
-def _conductor(ctx: Context, row: dict, stewards: dict[str, StewardFiles]) -> dict | None:
-    """CC-22's Conductor for a row of the catalog's conductors: the director, or a steward, its role by its name; None
-    for any other conductor, which slice 1 does not serve. Its `title` is as the conductor's chat shows it (C1.2,
-    `shape_conductor_chat`): a steward under its own name, the director by its session's title, sanitized (§12.2 item
-    2). Its `host` is its session's, else hera's, whose sessions the conductors are; its chat is `chat:<session>`, None
-    while agent-deck names no session. A steward's `topic` is its channel while its topic is open, sanitized, as the
-    steward's chat shows it (the coordinator's ruling on Task 34, in 35c), and its
-    `text_version` is steward-state.json's, beside `text_ok`, the gate on its own CLAUDE.md, a key that the contracts'
-    Conductor gains (the coordinator's ruling on Task 16); `answers_enabled` is whether its state is `ready` (C8.5). A
-    steward whose files were not read has neither, and takes no answers; the director takes none."""
-    name, session_id = row["name"], row["session_id"]
+def _conductor(ctx: Context, name: str, enabled: bool, stewards: dict[str, StewardFiles]) -> dict | None:
+    """CC-22's Conductor for a conductor that `conductor status` names: the director, or a steward, its role by its
+    name; None for any other conductor, which slice 1 does not serve. Its session is the listing's session that
+    agent-deck names the conductor's (`executors.conductor.conductor_session`, the one evidence rule by which the
+    conductor route types into it), never the one `conductor status` names, so that the fleet never points the app at a
+    chat whose sends would type elsewhere; and none at all while `conductor status` says conductors are not enabled
+    (the residual round's ruling on the conductor-status clause). Its `title` is as the conductor's chat shows it
+    (C1.2, `shape_conductor_chat`): a steward under its own name, the director by its session's title, sanitized
+    (§12.2 item 2), else by its name. Its `host` is its session's, else hera's, whose sessions the conductors are; it
+    is `running` while its session is running, waiting or idle, as agent-deck itself judges a conductor's; its chat is
+    `chat:<session>`, None with no session. A steward's `topic` is its channel while its topic is open, sanitized, as
+    the steward's chat shows it (the coordinator's ruling on Task 34, in 35c), and its `text_version` is
+    steward-state.json's, beside `text_ok`, the gate on its own CLAUDE.md, a key that the contracts' Conductor gains
+    (the coordinator's ruling on Task 16); `answers_enabled` is whether its state is `ready` (C8.5). A steward whose
+    files were not read has neither, and takes no answers; the director takes none."""
     steward = STEWARD.fullmatch(name) is not None
     if not steward and name != DIRECTOR:
         return None
-    session = None if session_id is None else ctx.catalog.session(session_id)
+    session = conductor_session(ctx, name) if enabled else None
     files = stewards.get(name) if steward else None
     state = None if files is None else files.state
-    return {"name": name, "role": "steward" if steward else "director", "session_id": session_id,
-            "title": sanitize(name if steward else row["session_title"] or name),
+    return {"name": name, "role": "steward" if steward else "director",
+            "session_id": None if session is None else session.id,
+            "title": sanitize(name if steward or session is None else session.title or name),
             "host": ctx.cfg.name if session is None else session.host,
             "topic": None if files is None or files.channel is None else sanitize(files.channel),
             "text_version": None if state is None else state.text_version,
             "text_ok": None if state is None else state.text_ok,
             "answers_enabled": state is not None and ready(state),
-            "running": row["running"],
-            "chat_id": None if session_id is None else f"chat:{session_id}"}
+            "running": session is not None and session.status in _RUNNING,
+            "chat_id": None if session is None else f"chat:{session.id}"}

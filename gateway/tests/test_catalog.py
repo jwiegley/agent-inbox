@@ -43,7 +43,7 @@ def test_refresh_lists_hosts_and_marks_failures(tmp_path):
     hosts = cat.hosts()
     assert hosts["hera"].reachable and hosts["andoria-08"].reachable and not hosts["clio"].reachable
     assert hosts["clio"].since == 1794090000.0
-    assert [c["name"] for c in cat.conductors()] == ["nix-steward"]
+    assert cat.conductors() == ["nix-steward"]  # amended for the conductor-status clause: the names alone
 
 def test_positron_rule():
     assert is_positron(parse_session(ROWS[1], "hera", None), "hera", ())
@@ -434,7 +434,7 @@ print(json.dumps(reply))
     assert sorted(cat.sessions()) == sorted(row["id"] for row in ROWS)
     assert cat.session("9b8a7c6d-1794005000").host == "andoria-08"
     assert {name: state.reachable for name, state in cat.hosts().items()} == {"hera": True, "andoria-08": True}
-    assert [c["name"] for c in cat.conductors()] == ["nix-steward"] and cat.status_of_source() == "ok"
+    assert cat.conductors() == ["nix-steward"] and cat.status_of_source() == "ok"  # amended: the names alone
     seen = [json.loads(line) for line in calls.read_text().splitlines()]
     assert seen == [[argv, str(tmp_path / "tmux"), ""] for argv in (
         ["list", "--json"], ["remote", "list", "--json"],
@@ -637,27 +637,35 @@ def test_only_remote_names_that_are_safe_as_an_argument_are_called(tmp_path):
     assert list(cat.hosts()) == ["clio", "andoria-08", "Andoria_t2.local"]
 
 
-def test_conductors_keep_five_fields_and_a_failed_call_leaves_the_list(tmp_path):
+def test_conductor_status_gives_the_conductors_names_and_whether_they_are_enabled_and_a_failed_call_leaves_them(
+        tmp_path):
+    # Amended for the residual round's ruling on the conductor-status clause: `conductor status` supplies `enabled`
+    # and the conductors' names alone; a conductor's session, its title and whether it runs are the listing's
+    # (`executors.conductor.conductor_session`), so nothing else of a row is kept.
     replies = replies_for()
     cat, _ = make_catalog(tmp_path, scripted(replies))
-    assert cat.conductors() == []
+    assert (cat.conductors(), cat.conductors_enabled()) == ([], False)  # nothing said yet
     run(cat.refresh_conductors())
-    assert cat.conductors() == [{"name": "nix-steward", "session_id": "5e6f7a8b-1794003600",
-                                 "session_title": "conductor-nix-steward", "running": True,
-                                 "last_activity_at": 1794021308.0}]
-    for failure in (FAILED, TIMED_OUT, {"daemon_running": False}, {"conductors": "none"}, ["not", "an", "object"]):
+    assert (cat.conductors(), cat.conductors_enabled()) == (["nix-steward"], True)
+    for failure in (FAILED, TIMED_OUT, {"daemon_running": False}, {"conductors": "none"}, ["not", "an", "object"],
+                    {"enabled": "yes", "conductors": []}, {"enabled": True}):
         replies[("conductor", "status")] = failure
         run(cat.refresh_conductors())
-        assert [c["name"] for c in cat.conductors()] == ["nix-steward"]
-    replies[("conductor", "status")] = {"conductors": [
+        assert (cat.conductors(), cat.conductors_enabled()) == (["nix-steward"], True)
+    replies[("conductor", "status")] = {"enabled": True, "conductors": [
         {"name": "director", "session_id": "nope", "session_title": 5, "running": "yes", "last_activity_at": "soon",
-         "profile": "LEAK"}, {"session_id": "5e6f7a8b-1794003600"}, {"name": 4}, "junk", None]}
+         "profile": "LEAK"}, {"session_id": "5e6f7a8b-1794003600"}, {"name": 4}, "junk", None, {"name": "director"}]}
     run(cat.refresh_conductors())
-    assert cat.conductors() == [{"name": "director", "session_id": None, "session_title": None, "running": False,
-                                 "last_activity_at": None}]
+    assert cat.conductors() == ["director"]  # each name once, in agent-deck's order
     replies[("conductor", "status")] = {"conductors": None}  # Go's empty slice: no conductor is left
     run(cat.refresh_conductors())
-    assert cat.conductors() == []
+    assert (cat.conductors(), cat.conductors_enabled()) == ([], True)
+    replies[("conductor", "status")] = {"enabled": False}  # agent-deck's word while no conductor is set up
+    run(cat.refresh_conductors())
+    assert (cat.conductors(), cat.conductors_enabled()) == ([], False)
+    replies[("conductor", "status")] = {"enabled": False, "conductors": [{"name": "director"}]}
+    run(cat.refresh_conductors())
+    assert (cat.conductors(), cat.conductors_enabled()) == (["director"], False)
 
 
 def test_what_the_catalog_hands_out_is_a_copy(tmp_path):
@@ -665,8 +673,8 @@ def test_what_the_catalog_hands_out_is_a_copy(tmp_path):
     async def go():
         await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
     run(go())
-    cat.sessions().clear(); cat.hosts().clear(); cat.conductors()[0]["running"] = False; cat.conductors().clear()
-    assert len(cat.sessions()) == 3 and len(cat.hosts()) == 3 and cat.conductors()[0]["running"] is True
+    cat.sessions().clear(); cat.hosts().clear(); cat.conductors().clear()  # amended for the conductor-status clause
+    assert len(cat.sessions()) == 3 and len(cat.hosts()) == 3 and cat.conductors() == ["nix-steward"]
 
 
 # The loop
