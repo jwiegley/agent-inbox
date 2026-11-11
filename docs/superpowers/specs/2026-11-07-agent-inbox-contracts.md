@@ -114,7 +114,7 @@ Every refusal has this body; C11 gives each code its status and its one fixed li
 | `asker` | Asker | no | C1.2 | 4.2 |
 | `since` | timestamp | no | when it last began waiting on John: detection for a question (the router row's `created`), the agent's latest message for a chat; the sort key | 4.2 |
 | `ask` | string | yes | the question verbatim; a notice's text; `null` when withheld or when a chat has no open question | 4.2 |
-| `context` | string | yes | everything else the asker wrote, whole; for a Claude router card, the agent's latest message above the menu as its pane shows it, at most the 40 lines above the menu's block, else the router's own capture of the menu (`body`, C8.1); for a gateway notice, its detail where it has one (C9.3, C9.4). Only in `GET /v1/items/{id}`; `null` in every other form | 4.2, 12.6 |
+| `context` | string | yes | everything else the asker wrote, whole; for a router card of a Claude menu or form review, the agent's latest message above the menu as its pane shows it, at most the 40 lines above the menu's block, else the router's own capture of the menu (`body`, C8.1); for a gateway notice, its detail where it has one (C9.3, C9.4). Only in `GET /v1/items/{id}`; `null` in every other form | 4.2, 12.6 |
 | `context_format` | string | yes | `markdown` (the transcript's last response), `pane` (pane text, monospaced), `plain` | 6.2 |
 | `options` | [Option] | yes | in the producer's order; `[]` for a chat or notice; `null` when withheld | 4.2, 6.2 |
 | `escapes` | Escapes | no | C1.2 | 6.4 |
