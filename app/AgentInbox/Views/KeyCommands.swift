@@ -9,9 +9,10 @@ import UIKit
 @MainActor
 final class ScreenCommands {
     var command: @MainActor (_ action: KeyAction) -> (@MainActor () -> Void)? = { _ in nil }
-    /// How the command running now was chosen: by a key, `keyboard`, or by a pointer or a tap in the menu bar or the palette,
-    /// `screen`, which an answer records as its path, so that the time log does not count a click as the keyboard (§6.12;
-    /// ruling on Task 39's pointer path). It is `keyboard` but while such a command runs.
+    /// How the command running now was chosen: by a key, `keyboard`, or by a tap or a click in the palette, `screen`, which an
+    /// answer records as its path, so that the time log does not count a click as the keyboard (§6.12; ruling on Task 39's
+    /// pointer path). A command of the menu bar is `keyboard`'s: UIKit says nothing of what chose it, and an answer records
+    /// `screen` only on a pointer's own evidence (the re-review of slice E). It is `keyboard` but while such a command runs.
     private(set) var chosenBy: AnswerPath = .keyboard
 
     /// `run`, chosen by `path`, which `chosenBy` says while it runs.
@@ -39,8 +40,8 @@ struct KeyResponder: Equatable {
         enabled = KeyCommands.actions.map { command($0) != nil }
     }
 
-    /// What `action` does on the screen now, `nil` for nothing, chosen by `path`: a key's, or a pointer's or a tap's in the
-    /// menu bar or the palette (`ScreenCommands.chosenBy`).
+    /// What `action` does on the screen now, `nil` for nothing, chosen by `path`: a key's or the menu bar's, or a tap's or a
+    /// click's in the palette (`ScreenCommands.chosenBy`).
     @MainActor
     func command(_ action: KeyAction, by path: AnswerPath = .keyboard) -> (@MainActor () -> Void)? {
         guard let run = commands.command(action) else { return nil }
@@ -317,32 +318,17 @@ extension UIWindow {
     override open func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         let catcher = Typing.watch.isTyping(in: self) ? nil : KeyCatcher.CatcherView.catcher(in: self)
         let left = catcher?.take(presses) ?? presses
-        KeysDown.pressed.formUnion(left)
         if !left.isEmpty { super.pressesBegan(left, with: event) }
     }
 
     override open func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        KeysDown.pressed.subtract(presses)
         let left = KeyCatcher.CatcherView.catcher(in: self)?.ends(of: presses) ?? presses
         if !left.isEmpty { super.pressesEnded(left, with: event) }
     }
 
     override open func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        KeysDown.pressed.subtract(presses)
         let left = KeyCatcher.CatcherView.catcher(in: self)?.ends(of: presses) ?? presses
         if !left.isEmpty { super.pressesCancelled(left, with: event) }
-    }
-}
-
-/// The presses that went on past the windows' catchers toward the menu bar's commands and are still down: while one is, a
-/// command of the menu bar that runs was chosen by a key, and while none is, by a pointer (ruling on Task 39's pointer path).
-@MainActor
-enum KeysDown {
-    fileprivate static var pressed: Set<UIPress> = []
-
-    /// How a command of the menu bar that runs now was chosen.
-    static var path: AnswerPath {
-        pressed.isEmpty ? .screen : .keyboard
     }
 }
 
@@ -642,15 +628,17 @@ struct KeyCommands: Commands {
     /// or the window did something with it as each was last drawn. The focused values are read in `body` alone; what they
     /// hold is read as the command acts, which then does what the screen or the window does at that moment, unless
     /// something is presented over the window and the action is not Escape, or its key is a bare one and a text field or
-    /// text view is being typed in (`Typing`), whose key it is. A bare key takes no automatic repeat, and a command chosen
-    /// with no key down was a pointer's, which an answer records as `screen` (`KeysDown`).
+    /// text view is being typed in (`Typing`), whose key it is. A bare key takes no automatic repeat. An answer a command
+    /// gives records `keyboard`, however it was chosen: UIKit tells no pointer behind a command of the menu bar, and a
+    /// press whose key the menu matched may reach no window before the command runs, so the device records `screen` only
+    /// on a pointer's own evidence, the palette's tap (the re-review of slice E).
     private func command(_ action: KeyAction, _ key: KeyEquivalent? = nil, _ modifiers: EventModifiers = .command)
         -> some View
     {
         let screen = item ?? stream, window = window, bare = key != nil && modifiers.isSubset(of: .shift)
         return Button {
             guard action == .escape || !KeyCommands.presenting, !(bare && Typing.watch.isTyping()) else { return }
-            (screen?.command(action, by: KeysDown.path) ?? window?.command(action, screen))?()
+            (screen?.command(action) ?? window?.command(action, screen))?()
         } label: {
             Text(verbatim: KeyCommands.title(of: action))
         }
