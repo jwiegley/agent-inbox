@@ -119,12 +119,15 @@ def _error_code(error: OSError) -> str:
     return (name or type(error).__name__).lower()
 
 
-def _unbindable(address: str) -> OSError | None:
-    """Why `address` cannot be bound on this host now, on a port of the system's choosing, as an address that no
-    interface holds, EADDRNOTAVAIL, cannot be; None when it can. asyncio's own bind gives that error no errno."""
+def _unbindable(address: str, port: int) -> OSError | None:
+    """Why `address` cannot be bound at `port` on this host now, as a listener binds it, SO_REUSEADDR set as asyncio's
+    own bind sets it: an address that no interface holds, EADDRNOTAVAIL, or a port that another process holds there,
+    EADDRINUSE; None when it can. The probe is closed at once, having listened on nothing. asyncio's own bind gives the
+    first error no errno."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            probe.bind((address, 0))
+            probe.bind((address, port))
         except OSError as error:
             return error
     return None
@@ -132,12 +135,13 @@ def _unbindable(address: str) -> OSError | None:
 
 def check_bindable(cfg: Config) -> None:
     """The start's check of hera's addresses, made before its recovery (M25 of the whole-branch review, ruled by the
-    coordinator): each listener's address bound on a port of the system's choosing and let go (`_unbindable`), which
-    tells whether this host holds it now. None that can be bound is an OSError, which fails the start at once, at no
-    cost, launchd starting it again ThrottleInterval later; one that can is enough to serve (`start_listeners`)."""
+    coordinator): each listener's address bound at the configured port and let go (`_unbindable`), which tells whether
+    this host holds the address now and no other process holds the port on it (the residual round's ruling on the
+    re-review of slice D). None that can be bound is an OSError, which fails the start at once, at no cost, launchd
+    starting it again ThrottleInterval later; one that can is enough to serve (`start_listeners`)."""
     failed = []
     for name, address in _listeners_of(cfg).items():
-        error = _unbindable(address)
+        error = _unbindable(address, cfg.port)
         if error is None:
             return
         failed.append((name, address, error))
@@ -179,9 +183,9 @@ class Listeners:
                     await site.start()
                 except OSError as error:
                     await site.stop()  # a site that failed to start is registered all the same: not kept
-                    # asyncio gives an address that no interface holds no errno: the probe names it
+                    # asyncio gives an address that no interface holds no errno: the probe names it, and a port held
                     log_event("server.listener_failed", listener=name,
-                              error=_error_code(_unbindable(self._names[name]) or error))
+                              error=_error_code(_unbindable(self._names[name], self._cfg.port) or error))
                     continue
                 self.missing.remove(name)
                 log_event("server.listening", listener=name)

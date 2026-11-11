@@ -688,13 +688,31 @@ def test_hera_s_addresses_are_checked_bindable_before_anything_and_none_bindable
     # a start at which no listener could be bound fails at once and costs nothing, launchd trying it again; one address
     # that binds is enough to serve.
     ctx = app_ctx(tmp_path, store)
+    # amended for the residual round's ruling on the precheck: the check binds the configured port, so the test's own
+    # is one of the system's choosing, never a fixed one
     for lan, wg in (("127.0.0.1", "192.0.2.1"), ("192.0.2.1", "127.0.0.1"), ("127.0.0.1", "127.0.0.1")):
-        check_bindable(dataclasses.replace(ctx.cfg, lan=lan, wg=wg))
+        check_bindable(dataclasses.replace(ctx.cfg, lan=lan, wg=wg, port=0))
     with pytest.raises(OSError) as refused:
-        check_bindable(dataclasses.replace(ctx.cfg, lan="192.0.2.1", wg="198.51.100.1"))  # TEST-NET-1 and -2
+        check_bindable(dataclasses.replace(ctx.cfg, lan="192.0.2.1", wg="198.51.100.1", port=0))  # TEST-NET-1, -2
     assert refused.value.errno == errno.EADDRNOTAVAIL
     assert str(refused.value.strerror).startswith("neither of hera's addresses can be bound (lan 192.0.2.1: ")
     assert ", wg 198.51.100.1: " in refused.value.strerror
+
+
+def test_a_port_that_another_listener_holds_on_hera_s_address_fails_the_precheck(tmp_path, store):
+    # The residual round's ruling on the re-review of slice D: the check probes each address at the configured port,
+    # SO_REUSEADDR set as asyncio's own bind sets it, so that a port another process holds there counts as one that
+    # cannot be bound, rather than letting a start through to serve with no listener.
+    ctx = app_ctx(tmp_path, store)
+    with socket.socket() as other:  # another process's listener, on the port the gateway is configured to take
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        with pytest.raises(OSError) as refused:
+            check_bindable(dataclasses.replace(ctx.cfg, lan="127.0.0.1", wg="192.0.2.1", port=port))
+        assert refused.value.errno == errno.EADDRINUSE
+        assert str(refused.value.strerror).startswith("neither of hera's addresses can be bound (lan 127.0.0.1: ")
+    check_bindable(dataclasses.replace(ctx.cfg, lan="127.0.0.1", wg="192.0.2.1", port=port))  # free again
 
 
 # M38 of the whole-branch review (the coordinator's ruling): what a request may take before authentication is bounded.

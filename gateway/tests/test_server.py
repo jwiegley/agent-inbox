@@ -584,8 +584,13 @@ def test_a_start_at_which_no_address_can_be_bound_fails_before_its_recovery(tmp_
         return {}
     monkeypatch.setattr(server, "startup", startup)
     paths = ensure_tls(ctx.cfg.tls_dir, ("127.0.0.1", "10.6.0.1"), T0)
-    with pytest.raises(OSError):
-        run(server.serve_context(ctx, server_context(paths)))
+    # amended for the residual round's ruling on the re-review of slice D: bounded, so that a precheck that regressed
+    # fails within seconds rather than serving with no listener until a stop; and the OSError is the precheck's own,
+    # never the bound's TimeoutError, which is an OSError too
+    with pytest.raises(OSError) as refused:
+        run(asyncio.wait_for(server.serve_context(ctx, server_context(paths)), 10))
+    assert not isinstance(refused.value, TimeoutError)
+    assert str(refused.value.strerror).startswith("neither of hera's addresses can be bound")
     assert (recovered, ctx.runners, logged(tmp_path)) == ([], [], [])
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
 
