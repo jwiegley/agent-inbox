@@ -52,9 +52,9 @@ _HOLDS = {"not-sent": "held_unsent", "uncertain": "held_uncertain", "no-reply": 
 # (the coordinator's ruling on Task 25c).
 _CLOSERS = "*_\"')»"
 _SENTENCE_END = re.compile(rf"[.!?][{re.escape(_CLOSERS)}]*(?=\s)")
-# A period that ends no sentence (M9 of the whole-branch review): an abbreviation's, compared without its case, and the
-# last of a token whose periods join letters or digits (`e.g.`, `v1.2.`); the word it ends is read without the
-# brackets, quotes and emphasis that may open it.
+# A period that ends no sentence (M9 of the whole-branch review): an abbreviation's, compared without its case
+# (`e.g.`), and the last of a token whose periods join letters or digits (`v1.2.`) unless the next word begins with a
+# capital (`_ends_sentence`); each word is read without the brackets, quotes and emphasis that may open it.
 _ABBREVIATIONS = ("e.g", "i.e", "etc", "vs", "cf", "dr", "mr", "mrs", "ms")
 _DOTTED = re.compile(r"\w+(?:\.\w+)+")
 _OPENERS = "([{\"'*_«"
@@ -109,7 +109,7 @@ def _sentences(block: str) -> list[tuple[int, str]]:
     """`block`'s sentences, each trimmed, with where each starts in `block`: it breaks after each `.`, `!` or `?` that
     white space follows, closing characters and all, so a `?` inside a word or a URL ends none, but for a period that
     ends an abbreviation or a dotted token (`_ends_sentence`)."""
-    cuts = [0, *(end.end() for end in _SENTENCE_END.finditer(block) if _ends_sentence(block, end.start())), len(block)]
+    cuts = [0, *(end.end() for end in _SENTENCE_END.finditer(block) if _ends_sentence(block, end)), len(block)]
     found = []
     for start, end in zip(cuts, cuts[1:]):
         piece = block[start:end]
@@ -118,15 +118,24 @@ def _sentences(block: str) -> list[tuple[int, str]]:
     return found
 
 
-def _ends_sentence(block: str, at: int) -> bool:
-    """Whether the mark at `at` in `block` ends a sentence: a `!` or a `?` does, and a period unless it ends one of
-    `_ABBREVIATIONS`, as `e.g.` and `Dr.` do, or a token whose periods join letters or digits, as `v1.2.` does (M9 of
-    the whole-branch review)."""
+def _ends_sentence(block: str, end: re.Match[str]) -> bool:
+    """Whether the mark that `end` found in `block` (`_SENTENCE_END`) ends a sentence: a `!` or a `?` does, and a
+    period does unless it ends one of `_ABBREVIATIONS`, as `e.g.` and `Dr.` do; the last period of a token whose
+    periods join letters or digits, a file name's, a version's, a domain's or a decimal's, ends one only when the next
+    word begins with a capital, so that `README.md. Shall I commit?` is two sentences and `v1.2. now` and `U.S. builds`
+    one each (M9 of the whole-branch review, and the residual round's ruling on its dotted tokens). Each word is read
+    without the brackets, quotes and emphasis that may open it."""
+    at = end.start()
     if block[at] != ".":
         return True
     words = block[:at].split()
     word = words[-1].lstrip(_OPENERS) if words else ""
-    return not (word.lower() in _ABBREVIATIONS or _DOTTED.fullmatch(word))
+    if word.lower() in _ABBREVIATIONS:
+        return False
+    if not _DOTTED.fullmatch(word):
+        return True
+    following = block[end.end():].split(maxsplit=1)
+    return bool(following) and following[0].lstrip(_OPENERS)[:1].isupper()
 
 
 def _ask_at(text: str | None) -> tuple[str, int, int] | None:

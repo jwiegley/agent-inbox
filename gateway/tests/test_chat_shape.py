@@ -708,6 +708,24 @@ def test_an_abbreviation_ends_no_sentence(text, ask):
     assert prose_ask(text) == ask
 
 
+# The residual round's ruling on M9's dotted-token rule (the re-review of slice C): a dotted token's last period, not an
+# abbreviation's, ends the sentence when the next word begins with a capital, as after a file name, a version, a domain
+# or a decimal, and joins it to the next otherwise (`v1.2. now`, `U.S. builds`).
+@pytest.mark.parametrize("text,ask", [
+    ("I updated README.md. Shall I commit?", "Shall I commit?"),
+    ("Coverage is now 95.2. Should I raise the floor?", "Should I raise the floor?"),
+    ("I bumped it to v1.2. Shall I tag it?", "Shall I tag it?"),
+    ("The site moved to example.com. Shall I update the links?", "Shall I update the links?"),
+    ('I updated README.md. "Shall I commit?"', '"Shall I commit?"'),  # the next word read past its opening quote
+    ("I updated README.md. **Shall I commit?**", "Shall I commit?"),
+    ("Shall I tag v1.2. now?", "Shall I tag v1.2. now?"), ("Is it built for the U.S. market?",
+                                                          "Is it built for the U.S. market?"),
+    ("Pin it to 3.12. 3.13 breaks it?", "Pin it to 3.12. 3.13 breaks it?"),  # no capital: still one sentence
+])
+def test_a_dotted_token_ends_its_sentence_before_a_capital_and_only_then(text, ask):
+    assert prose_ask(text) == ask
+
+
 def test_an_abbreviation_keeps_the_asks_action_in_the_ask():
     item = chat([dataclasses.replace(D, context="Should I push the branch, e.g. to origin?")])[0]
     assert item["risk"] == {"level": "protected", "rule": "vocab:push", "context_word": None}
