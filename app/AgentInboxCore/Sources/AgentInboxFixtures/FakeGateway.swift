@@ -63,6 +63,11 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
         lock.withLock { gateway.requests }
     }
 
+    /// How many of the streams `GET /v1/stream` opened are still open: a client that stopped its live loop holds none (M49).
+    public var openStreams: Int {
+        lock.withLock { gateway.streams.count }
+    }
+
     /// Moves the gateway's time to `date`: every hold due by then takes effect, in the order of their due times, and a
     /// keepalive goes to every open stream.
     public func advance(to date: Date) {

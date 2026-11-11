@@ -1126,15 +1126,15 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         clock.advance(10)
         a.touched()
         try await until { requests(f, to: "/v1/presence").count >= 2 }
-        try await Task.sleep(for: .milliseconds(100))
-        // Each report goes in a task of its own, so under load the two can reach hera in either order (F27's proof run saw
-        // it): the reports, not their order, are what this pins.
+        // Each report goes in a task of its own, so under load they can reach hera in any order (F27's proof run saw it): the
+        // reports, not their order, are what this pins. The background's report, awaited, is the barrier, with no wait of a
+        // fixed length (M49): a report the touch between the two had started would show as one more.
+        await a.background()
         #expect(bodies(f, to: "/v1/presence").sorted() == [
+            #"{"foreground":false,"touched_at":null}"#,
             #"{"foreground":true,"touched_at":"2026-11-07T22:20:35.000Z"}"#,
             #"{"foreground":true,"touched_at":"2026-11-07T22:20:45.000Z"}"#,
         ])
-        await a.background()
-        #expect(bodies(f, to: "/v1/presence").last == #"{"foreground":false,"touched_at":null}"#)
     }
 
     @Test func eachTickEndsTheStripAndTheFilterOnTime() async throws {
@@ -1162,8 +1162,10 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         f.emit(#"{"seq": 1013, "at": "2026-11-07T22:20:06.000Z", "type": "fleet2", "data": {}}"#)
         try await until { try a.store.cursor() == 1013 }
         await a.background()
+        // The live loop's stream is closed once background() returns, so nothing can bring the next event; no wait of a fixed
+        // length decides it (M49).
+        #expect(f.openStreams == 0)
         f.emit(#"{"seq": 1014, "at": "2026-11-07T22:20:07.000Z", "type": "fleet2", "data": {}}"#)
-        try await Task.sleep(for: .milliseconds(200))
         #expect(try a.store.cursor() == 1013)
     }
 

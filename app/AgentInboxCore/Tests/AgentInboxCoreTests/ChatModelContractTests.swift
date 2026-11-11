@@ -1057,8 +1057,13 @@ import AgentInboxFixtures
         #expect(gets(t) == [messagesPath, messagesPath])
         // The same list, and a message older than the oldest fetched, are no reason to fetch.
         c.model.messagesChanged([withheld(message("m-5", seq: 5, at: time(1))), withheld(first), withheld(reply)])
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(gets(t).count == 2)
+        // `load()` is the barrier, with no wait of a fixed length (M49). A fetch is a main-actor task, which one yield lets
+        // begin; `load()` then awaits a fetch on its way, and asks for one more once that one ends, so that a fetch the same
+        // list had started shows as one more.
+        t.on("GET", messagesPath, status: 200, json: page([reply, first]))
+        await Task.yield()
+        await c.model.load()
+        #expect(gets(t).count == 3, "the same list, or an older message, fetched")
         // A newer revision of one held is.
         var edited = reply
         edited.rev = 2
@@ -1066,14 +1071,18 @@ import AgentInboxFixtures
         edited.text = "Done: day segments in JSONL, and tests pass."
         t.on("GET", messagesPath, status: 200, json: page([edited, first]))
         c.model.messagesChanged([withheld(first), withheld(edited)])
-        try await eventually { gets(t).count == 3 }
+        try await eventually { gets(t).count == 4 }
         try await eventually { c.model.entries.last == .message(edited, folded: false) }
-        #expect(c.model.entries.last == .message(edited, folded: false) && gets(t).count == 3)
-        // Once forgotten, nothing is fetched until the next load.
+        #expect(c.model.entries.last == .message(edited, folded: false) && gets(t).count == 4)
+        // Once forgotten, nothing is fetched until the next load, which is the barrier again: the chat's own copy, then one
+        // page, and nothing a fetch started meanwhile would add.
         c.model.forgetPositronText()
         c.model.messagesChanged([withheld(first), withheld(edited), withheld(message("m-1002", seq: 1002, at: time(40)))])
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(gets(t).count == 3 && c.model.entries.isEmpty)
+        #expect(c.model.entries.isEmpty)
+        t.on("GET", messagesPath, status: 200, json: page([edited, first]))
+        await Task.yield()
+        await c.model.load()
+        #expect(gets(t) == Array(repeating: messagesPath, count: 4) + ["/v1/items/\(chatId)", messagesPath])
     }
 
     @Test func aPositronChatFetchesItsNewerSnapshot() async throws {
@@ -1192,11 +1201,15 @@ import AgentInboxFixtures
         #expect(positron.model.line == nil)
         try await eventually { !positron.model.entries.isEmpty }
         #expect(positron.model.entries.map(\.id) == ["m-1000"] && positron.model.line == nil)
-        // Once the fetch has come, hera heard again fetches nothing more.
-        let fetched = gets(t).count
+        // Once the fetch has come, hera heard again fetches nothing more. `load()` is the barrier, with no wait of a fixed
+        // length (ruling on Task 35b's 50 ms sleep, M49): a fetch is a main-actor task, which one yield lets begin, and
+        // `load()` awaits one on its way and asks for one more, so that a fetch heardHera() had started shows as one more.
+        let fetched = gets(t)
         positron.model.heardHera()
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(gets(t).count == fetched)
+        t.on("GET", messagesPath, status: 200, json: page([message("m-1000", seq: 1000)]))
+        await Task.yield()
+        await positron.model.load()
+        #expect(gets(t) == fetched + [messagesPath])
     }
 
     // MARK: The refill after a resync (C3.2, F12)
