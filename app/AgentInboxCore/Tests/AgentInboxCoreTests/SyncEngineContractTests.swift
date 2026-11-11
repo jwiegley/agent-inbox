@@ -292,10 +292,12 @@ import AgentInboxFixtures
     }
 
     /// A roster model over `t` for this device, recording its approvals in `s`'s known devices.
-    @MainActor func roster(_ t: ScriptedTransport, _ s: InboxStore, identity: any DeviceIdentity = TestIdentity()) -> RosterModel {
+    @MainActor func roster(
+        _ t: ScriptedTransport, _ s: InboxStore, identity: any DeviceIdentity = TestIdentity(), token: PairingToken = PairingToken()
+    ) -> RosterModel {
         RosterModel(
-            client: GatewayClient(transport: t, identity: identity, journal: s, now: { TestClock().now }), ownDeviceId: Self.own,
-            knownDevices: s)
+            client: GatewayClient(transport: t, identity: identity, journal: s, now: { TestClock().now }, token: token),
+            ownDeviceId: Self.own, knownDevices: s)
     }
 
     /// The day-one flow (§13.3): John approves his iPad from this iPhone, and the sync after it finds the iPad active. Its id
@@ -332,6 +334,17 @@ import AgentInboxFixtures
             Self.device("aaaaaaaaaaaa", "Mac"), String(decoding: try WireCoding.encoder.encode(approvedByMe), as: UTF8.self)]))
         _ = await engine(t, s, r).syncNow()
         #expect(try s.alarms().map(\.id) == ["unseen:bbbbbbbbbbbb"])
+        // The re-review of slice B: a call no listener was reached for, and one refused because the pairing has ended, never
+        // went: the id goes, and the first shows the offline line.
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        let unreached = roster(t, s)
+        #expect(await !unreached.approve(try Self.iPad()))
+        #expect(try s.meta(.knownDevices, as: [String].self) == ["aaaaaaaaaaaa"] && unreached.line != nil)
+        let attempts = t.sent.count, ended = PairingToken()
+        ended.close()
+        #expect(await !roster(t, s, token: ended).approve(try Self.iPad()))
+        #expect(try s.meta(.knownDevices, as: [String].self) == ["aaaaaaaaaaaa"] && t.sent.count == attempts)
         // A reply lost on its way may follow a request hera took: the id stays.
         t.fail(.lan, with: .lost)
         #expect(await !roster(t, s).approve(try Self.iPad()))

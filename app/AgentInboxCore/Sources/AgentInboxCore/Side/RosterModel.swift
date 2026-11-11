@@ -44,9 +44,10 @@ public final class RosterModel {
     ///
     /// Before the signed call goes, the device's id is recorded among the known devices (`InboxStore.recordKnownDevice(_:)`),
     /// so that the sync after the approval raises no `unseen` for the device John just approved (§13.3), whatever becomes of
-    /// the reply; the id is taken out again only when the call definitely never went: hera refused it, or the key never
-    /// signed it, John's cancel included. A reply that was lost, which may follow a request hera took, keeps it. The roster's
-    /// `approved_by` is never read for this: hera writes it (F13, F16).
+    /// the reply; the id is taken out again only when the call definitely never went: hera refused it, the key never signed
+    /// it, John's cancel included, no listener was reached, or the pairing had ended (the re-review of slice B). A reply that
+    /// was lost, which may follow a request hera took, keeps it. The roster's `approved_by` is never read for this: hera
+    /// writes it (F13, F16).
     public func approve(_ device: Device) async -> Bool {
         let recorded = (try? knownDevices?.recordKnownDevice(device.deviceId)) ?? false
         let sent = await send(.approveDevice(id: device.deviceId))
@@ -74,7 +75,8 @@ public final class RosterModel {
     private enum Sent {
         /// hera took it.
         case taken
-        /// It definitely did not go through: hera refused it, or the key never signed it.
+        /// It definitely did not go through: hera refused it, the key never signed it, no listener was reached, or the
+        /// pairing had ended.
         case notSent
         /// No answer came that says: it may have reached hera.
         case unknown
@@ -94,6 +96,10 @@ public final class RosterModel {
             return .taken
         } catch let GatewayError.refused(_, refusal) {
             line = refusal.error.reason
+            return .notSent
+        } catch GatewayError.notPaired, GatewayError.transport(.notConnected) {
+            // Refused before anything was signed or sent, or no listener reached: the call never went.
+            line = offlineLine()
             return .notSent
         } catch is GatewayError {
             line = offlineLine()
