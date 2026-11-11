@@ -1,5 +1,7 @@
 import AgentInboxCore
+import Combine
 import SwiftUI
+import UIKit
 import os
 
 /// A chat's screen (§7.2 to §7.7), opened by a chat's row or by Chat on an item.
@@ -66,8 +68,15 @@ struct ChatView: View {
     /// The questions pinned above the composer, as the store held them at the stream's last update (`refreshPinned()`), never
     /// read again at each drawing, as each keystroke makes (ruling on Task 34's pinned questions, Task 35b).
     @State private var pinned: [Item] = []
-    /// Whether John is writing, the composer focused: the pinned questions then collapse to their lines and bars.
+    /// Whether the composer is focused, as SwiftUI's focus says; John writing is this or `editing` (`writing`).
     @FocusState private var composing: Bool
+    /// Whether a text field or text view in the chat's window is being typed in, as UIKit tells each one that begins and ends
+    /// editing: the composer, or a field of a sheet over the chat. In the iPad's detail column, with a hardware keyboard, SwiftUI's focus state did
+    /// not follow the composer a tap put John in, though UIKit's editing began (iOS 26.4.1 Simulator; ChatUITests at :43),
+    /// so the screen reads UIKit's too.
+    @State private var editing = false
+    /// The window the screen is in, which tells its composer's editing from another window's.
+    @State private var place = WindowPlace()
     /// The chat's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
     /// Why the chat could not be opened, while it cannot: hera's refusal, or the offline line.
@@ -140,9 +149,29 @@ struct ChatView: View {
         .onChange(of: model?.prompt, initial: true) { _, prompt in asked = prompt }
         .onChange(of: scenePhase) { _, phase in phaseChanged(phase) }
         .takesKeys(
-            in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: composing, armed: false),
+            in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: writing, armed: false),
             front: path.last == .chat(chatId), active: path.last == .chat(chatId), screen: KeyResponder(commands, keyCommand))
         .onDisappear(perform: disappeared)
+        .background(WindowReader(place: place))
+        .onReceive(Self.editingBegan) { note in
+            if let field = note.object as? UIView, field.window != nil, field.window === place.window { editing = true }
+        }
+        .onReceive(Self.editingEnded) { note in
+            guard let field = note.object as? UIView, field.window == nil || field.window === place.window else { return }
+            editing = false
+        }
+    }
+
+    /// Each text field or text view that begins editing, and each that ends it, as UIKit tells them (`Typing` hears the same).
+    private static let editingBegan = NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)
+        .merge(with: NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification))
+    private static let editingEnded = NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification)
+        .merge(with: NotificationCenter.default.publisher(for: UITextField.textDidEndEditingNotification))
+
+    /// Whether John is writing, the composer focused by SwiftUI's account or by UIKit's: the pinned questions then collapse
+    /// to their lines and bars, and the composer's keys are its own.
+    private var writing: Bool {
+        composing || editing
     }
 
     /// The ⋯ menu, where the device opens windows: `Open in New Window`, the chat in a window of its own (§11).
@@ -209,7 +238,7 @@ struct ChatView: View {
             size: TypeSize(typeSize), local: app.local, connection: app.connection)
         return PinnedPanelView(
             screen: shown.content, bar: Self.pinned(shown.bar), hasDeadline: shown.item.deadline != nil, notice: nil,
-            actions: pinnedActions(item), swiped: { _ in }, collapsed: composing, offlineLine: shown.offlineLine)
+            actions: pinnedActions(item), swiped: { _ in }, collapsed: writing, offlineLine: shown.offlineLine)
     }
 
     /// The chat's own panel. A chat that takes text has the chips while the composer is empty, the composer, the line about
@@ -554,7 +583,12 @@ struct ChatView: View {
         case .undo:
             return app.undoCommand()
         case .escape:
-            if composing { return { composing = false } }
+            if writing {
+                return {
+                    composing = false
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+            }
             guard path.last == .chat(chatId) else { return nil }
             return { path.removeLast() }
         default:

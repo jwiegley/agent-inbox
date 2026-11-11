@@ -311,6 +311,38 @@ extension UIWindow {
     }
 }
 
+/// Where a screen notes the window it is in (`WindowReader`), read as UIKit's notifications come, never drawn from.
+@MainActor
+final class WindowPlace {
+    weak var window: UIWindow?
+}
+
+/// An empty view that notes in `place` the window it is in, as it joins and leaves one.
+struct WindowReader: UIViewRepresentable {
+    let place: WindowPlace
+
+    func makeUIView(context: Context) -> Reader {
+        let reader = Reader()
+        reader.place = place
+        reader.isUserInteractionEnabled = false
+        return reader
+    }
+
+    func updateUIView(_ reader: Reader, context: Context) {
+        reader.place = place
+        place.window = reader.window
+    }
+
+    final class Reader: UIView {
+        var place: WindowPlace?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            place?.window = window
+        }
+    }
+}
+
 /// The text field or text view being typed in, whose keys are its own (§11), as UIKit's notifications tell of each that
 /// begins and ends editing: UIKit does not make the first responder public, and an action sent to it goes, while UIKit's
 /// focus is on a control, to that control instead. Its watch begins with the first catcher.
