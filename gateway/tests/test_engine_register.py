@@ -1500,3 +1500,24 @@ def test_a_question_page_keeps_the_form_it_first_registered_in(tmp_path):
         item = get_item(ctx.db, page.item_id)
         assert (item["kind"], item["source"], item["display_digest"]) == (
             "chat", "page", first["display_digest"]), mtime
+
+
+def test_a_claude_cards_context_is_its_pane_above_the_menu_captured_once_a_fingerprint(tmp_path):
+    # The whole-branch review's F9: the engine captures the card's pane once for each fingerprint of its row, as it
+    # reads its transcript, so that the context and the item's rev do not move at every tick.
+    from tests.helpers import MENU_BLOCK
+    ctx = make_ctx(tmp_path)
+    fake = sources([router_row()])
+    fake.panes = {ARES: "⏺ I compared the two policies.\n\n" + MENU_BLOCK}
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["context"], item["context_format"]) == ("⏺ I compared the two policies.", "pane")
+    fake.panes = {ARES: "⏺ Something else entirely.\n\n" + MENU_BLOCK}
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["rev"] == item["rev"] and len(calls(fake, "pane")) == 1
+    # A moved fingerprint begins the card again, and its pane is captured again with it.
+    fake.router_rows = [RouterRow(**router_row(fingerprint="e" * 64))]
+    run(engine.tick())
+    moved = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (moved["context"], len(calls(fake, "pane"))) == ("⏺ Something else entirely.", 2)

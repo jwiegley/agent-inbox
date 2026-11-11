@@ -149,11 +149,14 @@ def _label_refusal_stands(stored: dict, shaped: dict) -> bool:
 @dataclass
 class _Card:
     """What the engine keeps of a router row while it is open: the fingerprint it last had, its snapshot as first seen
-    under that fingerprint, and its transcript's `question` read, with the time of the read."""
+    under that fingerprint, its transcript's `question` read, with the time of the read, and its session's pane, as
+    captured once under that fingerprint, from which a Claude card's context is cut (the whole-branch review's F9)."""
     fingerprint: str | None
     snapshot: dict
     transcript: dict | None = None
     read_at: float = 0.0
+    pane: str | None = None
+    pane_read: bool = False
 
 
 class Engine(Withdrawal):
@@ -383,10 +386,11 @@ class Engine(Withdrawal):
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
         session = _session(row, snap)
-        join = None
+        join = pane = None
         if source in _JOINED and row.snapshot.get("tool") not in _UNJOINED_TOOLS:
             join = join_claude(row.snapshot, await self._transcript(row, card, session, snap.now),
                                review=source == "review")
+            pane = await self._pane(card, session)
         stored = get_item(self.ctx.db, f"qna:{row.id}")
         first = None  # the form's item, for its current step or a later tab
         if stored is not None:
@@ -400,7 +404,7 @@ class Engine(Withdrawal):
         own = stored is None  # the row is an item of its own, new in this tick
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
-                          first_created=None if first is None else parse_ts(first["since"]))
+                          first_created=None if first is None else parse_ts(first["since"]), capture=pane)
         if (stored is not None and stored["form"] is not None and stored["native"]["router_id"] == row.id
                 and (join is None or not join.ok)):
             # A form's current step re-read to no join, a later step's (`stored` is then `first`) or the first tab's,
@@ -433,6 +437,16 @@ class Engine(Withdrawal):
             card.transcript = await self.sources.question(row.identity, None if session is None else session.tool)
             card.read_at = now
         return card.transcript
+
+    async def _pane(self, card: _Card, session: Session | None) -> str | None:
+        """The pane of a Claude card's session, captured once for each fingerprint of its row, as its transcript is
+        read, so that the context cut from it and the item's rev stay as they are from tick to tick (the whole-branch
+        review's F9); None while the catalog lacks the session, which is captured once the catalog lists it, and for a
+        capture that failed, after which the card keeps the router's body."""
+        if not card.pane_read and session is not None:
+            card.pane = await self.sources.pane(session)
+            card.pane_read = True
+        return card.pane
 
     def _place(self, row: RouterRow, join: JoinResult | None, rows: list[RouterRow]) -> tuple[str, dict | None]:
         """Where `row`, which has no item of its own, stands among the items of the rows before it at its location, in

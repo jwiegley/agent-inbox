@@ -26,7 +26,7 @@ from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import host_of
-from agent_inbox.sanitize import sanitize
+from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.common import asker_block, needs_pane_escape
 # The menu's escapes and C8.2's normalization are shape.risk's, imported and never copied, so that the cards and the
 # risk report drop the same options (ruling s1120-8).
@@ -58,6 +58,16 @@ _UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's own parse 
 _TOOL_USE_ID = re.compile(r"toolu_[A-Za-z0-9_.-]{1,154}")
 FLOORS = {"permission": ("risky", "permission-dialog"), "prose-yesno": ("risky", "prose-yesno")}  # §4.6
 PERMISSION_ASK = "Do you want to proceed?"  # the line below a permission dialog's command
+# A Claude card's context from its pane (`pane_context`; the whole-branch review's F9): at most this many lines above
+# its block, which a capture's 2,000 lines of scrollback would otherwise fill; the marks that open an agent's message
+# in Claude's pane, ⏺ and ●, and a prompt John typed, ❯ or >, as agent-deck's screen reader takes them
+# (internal/slashcmd/screen.go); and what stands between the block and the message: a form's tabs (` ☐ Policy`,
+# `←  ☒ Policy  ✔ Submit  →`) and a rule, as the router's review parse reads them (discord_qna.py at 8f14fb9).
+CONTEXT_LINES = 40
+_BULLETS = ("\u23fa", "\u25cf")
+_PROMPTS = ("\u276f ", "> ")
+_TAB_HEADER = re.compile(r"\s*(?:\u2190\s*)?[\u2610\u2611\u2612\u2714]\s")
+_RULE = re.compile(r"\s*[\u2500\u2501]+(?:\s+[\w .()-]+\s+[\u2500\u2501]+)?\s*")
 
 
 @dataclass(frozen=True)
@@ -193,6 +203,51 @@ def join_claude(snapshot: dict, transcript: dict, review: bool = False) -> JoinR
                       marked[0] if len(marked) == 1 else None)
 
 
+def _block_start(lines: list[str]) -> int | None:
+    """The line at which a Claude card's block opens in its pane, found as the router finds it (discord_qna.py's parse
+    at 8f14fb9): a review's last `Review your answers`, where it stands below the last `Enter to select`, else the
+    first of the boxed lines (`│`) last before the last `Enter to select`. None where the pane shows no block."""
+    ends = [n for n, line in enumerate(lines) if "Enter to select" in line]
+    reviews = [n for n, line in enumerate(lines) if line.strip() == "Review your answers"]
+    if reviews and (not ends or reviews[-1] > ends[-1]):
+        return reviews[-1]
+    boxed = [] if not ends else [n for n in range(max(0, ends[-1] - 90), ends[-1])
+                                 if lines[n].lstrip().startswith("\u2502")]
+    if not boxed:
+        return None
+    start = boxed[-1]
+    while start > 0 and lines[start - 1].lstrip().startswith("\u2502"):
+        start -= 1
+    return start
+
+
+def pane_context(pane: str | None) -> str | None:
+    """A Claude menu's or review's context, from its session's pane as captured: the agent's latest message above its
+    block, where the router's body is the block alone (the whole-branch review's F9), so that the item shows the
+    agent's background and does not show the menu twice. Above the block (`_block_start`), the form's tabs, a rule
+    and blank lines are left out, and of the last CONTEXT_LINES lines left, those after the newest prompt John typed
+    are taken, from the agent's newest message among them (`⏺`, `●`); the escape sequences are stripped and the text
+    sanitized, as a page's pane text is (§12.2 item 2, C0.4). None where no pane is given, the pane shows no block, or
+    nothing of the agent's stands above it, an earlier turn's message before that prompt included: the card then
+    keeps the router's body."""
+    if not pane:
+        return None
+    lines = strip_ansi(pane).splitlines()
+    start = _block_start(lines)
+    if start is None:
+        return None
+    above = lines[:start]
+    while above and (not above[-1].strip() or _TAB_HEADER.match(above[-1]) or _RULE.fullmatch(above[-1])):
+        above.pop()
+    above = above[-CONTEXT_LINES:]
+    prompts = [n for n, line in enumerate(above) if line.strip().startswith(_PROMPTS)]
+    bullets = [n for n, line in enumerate(above) if line.lstrip().startswith(_BULLETS)]
+    if prompts and (not bullets or bullets[-1] < prompts[-1]):
+        return None  # John's prompt, with nothing of the agent's after it
+    text = sanitize("\n".join(above[bullets[-1]:] if bullets else above)).strip("\n")
+    return text if text.strip() else None
+
+
 def permission_command(body: str) -> str:
     """A permission dialog's command: its body above the last `Do you want to proceed?` line, verbatim but for the blank
     lines at either end. A body without that line is all command, so that nothing of it is hidden."""
@@ -204,7 +259,7 @@ def permission_command(body: str) -> str:
 
 
 def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | None, positron_hosts: tuple[str, ...],
-               first_id: str | None = None, first_created: float | None = None) -> dict:
+               first_id: str | None = None, first_created: float | None = None, capture: str | None = None) -> dict:
     """The `qna:` item of a router row: all of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills.
 
     `join` is `join_claude`'s result for a Claude menu or review step, made with `review` for a review, and None where
@@ -214,7 +269,10 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     needs a join, and none given to it is read. On every card, an option whose label the sanitizer changed is disabled
     with the line of a failed join, whatever its tool and its kind (the coordinator's rulings on Task 20, M4, and on
     Task 20c). `session` is the catalog's row for the card's session, None when the catalog lacks it. A form's later
-    step names its first tab: `first_id` gives the item its id and `first_created` its `since` (§4.3 row 12, §6.11)."""
+    step names its first tab: `first_id` gives the item its id and `first_created` its `since` (§4.3 row 12, §6.11).
+    `capture` is the session's pane as the engine captured it for the row's fingerprint, None for none: a Claude
+    menu's or review's context is the agent's message above its block in it (`pane_context`; the whole-branch
+    review's F9), as pane text, and every other card's, or one whose capture gives none, is the router's body."""
     snapshot = row.snapshot
     source, kind = classify(snapshot)
     real = _real_options(snapshot)
@@ -259,12 +317,13 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
         options.append(option(key, label, description, recommended, enabled=reason is None, disabled_reason=reason))
 
     ask, body = sanitize(snapshot["question"]), sanitize(snapshot["body"])
+    context = (pane_context(capture) if needs_join else None) or body
     command = {"text": permission_command(body), "warning": None, "clipped": False} if source == "permission" else None
     floor, floor_rule = FLOORS.get(source, ("routine", None))
-    item.update(since=ts(row.created if first_created is None else first_created), ask=ask, context=body,
+    item.update(since=ts(row.created if first_created is None else first_created), ask=ask, context=context,
                 context_format="pane", options=options, command=command, fingerprint=row.fingerprint,
                 risk=assess(ask=ask, options=options, command=None if command is None else command["text"],
-                            context=body, floor=floor, floor_rule=floor_rule))
+                            context=context, floor=floor, floor_rule=floor_rule))
     item["escapes"].update(reply=needs_pane_escape(None), chat=needs_pane_escape(None))  # until R6 and R8 (C1.2)
     if source != "prose-yesno":  # a native modal holds its session; a prose yes/no only if declared (§4.5)
         item["blocking"] = {"value": True, "how": "modal", "blocks": None}

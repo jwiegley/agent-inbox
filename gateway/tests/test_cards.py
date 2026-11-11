@@ -467,3 +467,80 @@ def test_a_tool_use_id_is_served_only_in_the_transcripts_form(tool_use_id, serve
     # Nor does a multi-select refusal carry one in another form.
     odd["pending_questions"][0]["questions"][0]["multiSelect"] = True
     assert join_claude(row().snapshot, odd).multi_select is served
+
+
+# The whole-branch review's F9: a Claude card's context is what its pane shows above the block, where the router's
+# body is the block alone, so that the item screen shows the agent's background and the menu is not shown twice: the
+# agent's newest message after John's newest prompt, among the last CONTEXT_LINES lines before the block, the form's
+# tabs and rule left out, its escape sequences stripped and sanitized, as pane text (C1.1's `pane`); the router's
+# body where no pane was captured, it shows no block, or nothing of the agent's stands above the block.
+
+from agent_inbox.shape.cards import CONTEXT_LINES, pane_context
+from tests.helpers import MENU_BLOCK
+
+AGENT = ("⏺ I compared the two policies.\n  Strict rejects a skipped lane; permissive reports it.\n"
+         "  Then I will push the branch.\n")
+SAID = AGENT.rstrip("\n")
+REVIEW_PANE = ("⏺ Two questions before I archive the run.\n" + "─" * 40 + "\n"
+               "←  ☒ Policy  ☒ Records  ✔ Submit  →\n\nReview your answers\n\n"
+               " │ ● Which policy should be used for this evaluation?\n   → Strict (Recommended)\n"
+               " │ ● Which records?\n   → All\n\nReady to submit your answers?\n\n"
+               "❯ 1. Submit answers\n  2. Cancel\n\n\n" + "─" * 40 + " ares ─\n")  # the router's CLAUDE_REVIEW's shape
+
+
+def test_a_cards_context_is_the_agents_message_above_its_menu_block():
+    item = shape_card(row(), join=join_claude(row().snapshot, TRANSCRIPT), session=SESSION, positron_hosts=(),
+                      capture="❯ Check the lanes\n\n" + AGENT + "\n" + MENU_BLOCK)
+    assert (item["context"], item["context_format"]) == (SAID, "pane")
+    assert "Which policy should be used" not in item["context"]  # the menu block is not shown twice
+    # The mark that the context gives can fire now: "Context mentions push" (§4.6).
+    assert item["risk"] == {"level": "routine", "rule": None, "context_word": "push"}
+    # MENU's line above its box, which stands for the agent's prose, is its context: its tab header is left out.
+    assert pane_context(MENU) == "Private transcript must not be posted"
+
+
+def test_a_cards_context_opens_at_the_agents_newest_message_and_is_bounded():
+    older = "⏺ An older message.\n" + "".join(f"  line {n}\n" for n in range(3))
+    assert pane_context(older + AGENT + MENU_BLOCK) == SAID  # the newest message, not the older
+    scroll = "".join(f"scrollback {n}\n" for n in range(2000))  # a capture holds up to 2,000 lines
+    assert pane_context(scroll + MENU_BLOCK).splitlines() == [  # the last CONTEXT_LINES lines before the block
+        f"scrollback {n}" for n in range(2000 - CONTEXT_LINES, 2000)]
+
+
+def test_a_reviews_context_is_the_agents_message_above_its_tabs_and_rule():
+    item = shape_card(row(snapshot=REVIEW), join=join_claude(REVIEW, TWO, review=True), session=SESSION,
+                      positron_hosts=(), capture=REVIEW_PANE)
+    assert (item["source"], item["context"]) == ("review", "⏺ Two questions before I archive the run.")
+    # A menu drawn below an older review is the block, as the router reads it, and the review's `❯ 1.` row is not
+    # John's prompt: the context is the message after it.
+    assert pane_context(REVIEW_PANE + AGENT + MENU_BLOCK) == SAID
+
+
+def test_a_cards_pane_context_is_stripped_and_sanitized():
+    colored = "\x1b[1m⏺ Token ghp_" + "A1b2C3d4" * 5 + "\x1b[0m\u200b\n" + MENU_BLOCK
+    assert pane_context(colored) == "⏺ Token ghp_⟨masked 44⟩C3d4"
+
+
+@pytest.mark.parametrize("capture", [
+    None, "", "no menu here\n", "Enter to select\n", MENU.replace("│", " "),  # no capture, or no block in it
+    MENU_BLOCK, "\n\n" + MENU_BLOCK,  # nothing above the block
+    "❯ Check the lanes\n\n" + MENU_BLOCK, "> Check the lanes\n" + MENU_BLOCK,  # asked at once after John's prompt
+    "⏺ An earlier answer.\n\n❯ Check the lanes\n\n" + MENU_BLOCK])  # an earlier turn's message is not this one's
+def test_a_card_whose_pane_gives_no_message_of_the_agents_keeps_the_routers_body(capture):
+    item = shape_card(row(), join=join_claude(row().snapshot, TRANSCRIPT), session=SESSION, positron_hosts=(),
+                      capture=capture)
+    assert (item["context"], item["context_format"]) == (row().snapshot["body"], "pane")
+    assert pane_context(capture) is None
+
+
+def test_only_a_claude_menu_or_review_takes_its_pane_context():
+    for tool in ("pi", "codex"):  # a Pi or Codex card rests on the router's parse (§4.9)
+        card = row(snapshot={"body": "Pick one", "question": "Which branch?", "options": {"1": "Main", "2": "Dev"},
+                             "selected": 1, "tool": tool, "fingerprint": "c" * 64})
+        item = shape_card(card, join=None, session=SESSION, positron_hosts=(), capture=AGENT + MENU_BLOCK)
+        assert item["context"] == "Pick one", tool
+    perm = row(snapshot={"body": " Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n\n1. Yes\n2. No",
+                         "question": "Do you want to proceed?", "options": {"1": "Yes", "2": "No"}, "selected": 1,
+                         "confirmation": True, "command_permission": True, "fingerprint": "a" * 64})
+    item = shape_card(perm, join=None, session=SESSION, positron_hosts=(), capture=AGENT + MENU_BLOCK)
+    assert item["context"] == perm.snapshot["body"].strip("\n")  # a dialog's context is its command, as the body

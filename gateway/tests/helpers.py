@@ -146,6 +146,8 @@ MENU = """Private transcript must not be posted
   4. Chat about this
 Enter to select · ↑/↓ to navigate · Esc to cancel
 """
+# MENU from its tab header down: the block alone, with nothing of the agent's above it (the whole-branch review's F9).
+MENU_BLOCK = MENU.split("\n", 1)[1]
 
 # What discord_qna.parse() gives for MENU (director/test_discord_qna.py:20-33) asked "Which policy should be used for
 # this evaluation?", worked by hand from discord_qna.py:401-436: the body is the menu from its boxed question down to
