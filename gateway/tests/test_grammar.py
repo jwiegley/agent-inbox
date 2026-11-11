@@ -258,3 +258,49 @@ def test_a_drop_whose_name_is_marks_alone_needs_its_confirmation(text):
     assert refusal(text) == ("confirm_control", {"control": "drop",
                                                  "effect": f"drop {name} from the topic and orphan its items"})
     assert passes(text, confirm="drop")
+
+
+# F5's remaining shapes (the residual round's ruling on the final fix wave's re-review of slice A): a line is read past
+# the quotation marks or brackets around it as past emphasis, `drop` and `D-<n>` past the punctuation that may follow
+# them, and a rate line past the emphasis, code or punctuation between its words, so that each line below is refused,
+# or needs its confirmation, as its plain form is.
+
+QUOTED = ["“nix-4 a”", '"nix-4 a"', "(nix-4 a)", "'nix-4 a'", "‘nix-4 a’", "[nix-4 a]",
+          "«nix-4 a»", '"digest"', "(rate nix-4 useful)", "- “nix-4 a”", "> (nix-4 B)",
+          "nix-steward: “nix-4 a”", "“nix-steward: nix-4 a”", '"**nix-4 a**"', '**"nix-4 a"**',
+          "(nix-4 more)", "“nix-4 drop”"]
+RATED = ["rate **nix-4** useful", "rate `D-3` noise", "rate nix-4 **useful**", "**rate** nix-4 useful",
+         "rate “nix-4” noise", "rate: nix-4 useful", "rate D-3 `noise`.", "Rate _nix-4_ Useful!"]
+
+
+@pytest.mark.parametrize("text", QUOTED + RATED)
+def test_a_quoted_or_bracketed_answer_and_a_wrapped_rate_line_are_refused_as_their_plain_forms_are(text):
+    assert in_answer_grammar(text) and refusal(text) == ("use_answer_bar", {})
+
+
+@pytest.mark.parametrize("text,control,effect", [
+    ("drop: pi", "drop", "drop pi from the topic and orphan its items"),
+    ("drop:pi", "drop", "drop pi from the topic and orphan its items"),
+    ("Drop, nix-worker-1", "drop", "drop nix-worker-1 from the topic and orphan its items"),
+    ("drop: *", "drop", "drop * from the topic and orphan its items"),
+    ("drop :", "drop", "drop : from the topic and orphan its items"),  # a name past white space, as at 3bae3f4
+    ("drop .", "drop", "drop . from the topic and orphan its items"),
+    ("(drop pi)", "drop", "drop pi from the topic and orphan its items"),
+    ("“drop pi”", "drop", "drop pi from the topic and orphan its items"),
+    ('"**drop pi**"', "drop", "drop pi from the topic and orphan its items"),
+    ("D-4: undo", "undo", "undo decision D-4"), ("D-4. undo", "undo", "undo decision D-4"),
+    ("(D-4 undo)", "undo", "undo decision D-4"), ('D-4 "undo"', "undo", "undo decision D-4"),
+    ('"pause"', "pause", "pause nix-steward: it stops nudging and offering"),
+    ("(close the topic)", "close", "close the topic +nix-config"),
+    ("‘resume’", "resume", "resume nix-steward")])
+def test_a_quoted_or_bracketed_control_and_a_drop_or_undo_past_punctuation_need_their_confirmation(text, control,
+                                                                                                    effect):
+    assert refusal(text) == ("confirm_control", {"control": control, "effect": effect})
+    assert passes(text, confirm=control)
+
+
+@pytest.mark.parametrize("text", ["(see the log)", '"nix-4 is done"', "(nix-4, 5 and 6 are done)", "rate nix-4 good!",
+                                  "“Pausing” works", "(dropped it)", "drop.", "(drop)", '"drop"',
+                                  "rated nix-4 useful", "D-4: undone", "[nix-4] is done"])
+def test_prose_in_quotes_or_brackets_and_a_word_past_punctuation_that_is_no_control_stay_instructions(text):
+    assert not in_answer_grammar(text) and passes(text)
