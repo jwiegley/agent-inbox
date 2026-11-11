@@ -427,8 +427,6 @@ import AgentInboxFixtures
 
     // MARK: The Positron guard (C1.6, §13.13)
 
-    /// `apply` and `replaceAll` keep a Positron item in its withheld form as `upsert` does, and an item that becomes
-    /// Positron's loses the context saved for it.
     /// M31, M44: a message of a chat the store holds as Positron's is kept withheld, its text and ask blanked, however it
     /// arrives, in the same transaction as the chat when the page carries both; a personal chat's message is kept whole.
     @Test func aPositronChatsMessageIsKeptWithheld() throws {
@@ -446,6 +444,8 @@ import AgentInboxFixtures
         #expect(!personal.withheld && personal.text == "Which constraints matter?" && personal.ask == "Which?")
     }
 
+    /// `apply` and `replaceAll` keep a Positron item in its withheld form as `upsert` does, and an item that becomes
+    /// Positron's loses the context saved for it.
     @Test func everyWriteKeepsAPositronItemWithheld() throws {
         let s = try InboxStore.inMemory()
         var applied = try poll("qna:aaaaaaaaaaaa")

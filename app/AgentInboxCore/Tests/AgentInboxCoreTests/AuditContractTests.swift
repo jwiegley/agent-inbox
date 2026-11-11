@@ -237,10 +237,12 @@ import AgentInboxCore
     // MARK: What the store keeps (Task 11)
 
     @Test func theStoredValuesKeepTheirRawValuesAndRoundTrip() throws {
-        #expect([AlarmKind.chainBroken, .strangerAnswer, .unseenDevice, .faceIDChanged].map(\.rawValue)
-                == ["chainBroken", "strangerAnswer", "unseenDevice", "faceIDChanged"])
+        // The re-review of slice A: `.chainRewound`'s raw value is pinned too, so that a rename cannot leave a stored rewind
+        // alarm, the record John acknowledged, unreadable.
+        #expect([AlarmKind.chainBroken, .strangerAnswer, .unseenDevice, .faceIDChanged, .chainRewound].map(\.rawValue)
+                == ["chainBroken", "strangerAnswer", "unseenDevice", "faceIDChanged", "chainRewound"])
         #expect([JournalKind.answer, .message, .resend].map(\.rawValue) == ["answer", "message", "resend"])
-        let alarms = [DeviceAlarm.chainBroken(seq: 905, at: Self.at),
+        let alarms = [DeviceAlarm.chainBroken(seq: 905, at: Self.at), DeviceAlarm.chainRewound(seq: 905, at: Self.at),
                       DeviceAlarm(id: "faceid", kind: .faceIDChanged, text: Lines.faceIDChanged, raisedAt: Self.at,
                                   acknowledgedAt: WireTime(millis: Self.at.millis + 1))]
         for alarm in alarms {

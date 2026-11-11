@@ -23,9 +23,9 @@ public enum HeaderLines {
     /// The header of `item` as of `now`. `timeZone` is the zone of the clock time `since {HH:mm}` shows.
     ///
     /// `first` takes the kind's tag, the `!` and the title from the item's row (`RowPresentation.make`, with none of the
-    /// device's marks), so a kind this build does not know, an item whose text is withheld (`Positron item`) and a notice of
-    /// the gateway's own, which has no title (`gateway`), read here as they read there. Every string is as the gateway sent
-    /// it (C0.4).
+    /// device's marks), so a kind this build does not know, a Positron item whose text is withheld (`Positron item`) and a
+    /// notice of the gateway's own, which has no title (`gateway`), read here as they read there. Every string is as the
+    /// gateway sent it (C0.4).
     ///
     /// `status` is by `source`, its segments joined by ` · `. At a dialog of the session's, a `menu`, `review`, `goal-draft`,
     /// `prose-yesno` or `permission` item reads `Waiting at a {menu | review | goal draft | prompt | permission dialog} for
