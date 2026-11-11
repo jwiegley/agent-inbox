@@ -68,7 +68,7 @@ final class SideUITests: XCTestCase {
     }
     func testConductorsAndSettings() {
         app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
-        app.staticTexts["director"].tap()
+        app.buttons["conductor-director"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
         if app.showsColumns {
             // The iPad shows the conductors in the stream's place, and the sidebar's Inbox brings the stream back.

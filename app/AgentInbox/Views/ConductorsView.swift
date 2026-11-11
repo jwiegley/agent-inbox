@@ -41,19 +41,26 @@ struct ConductorsView: View {
         .task { await model?.load() }
     }
 
-    /// A conductor's name over its line, which a tap on opens its chat, and a steward's Digest beside them.
+    /// A conductor's name over its line, a button that opens its chat, and a steward's Digest beside them.
     private func row(_ conductor: Conductor) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: conductor.name)
-                    .font(.headline)
-                Text(verbatim: Lines.conductor(role: conductor.role, host: conductor.host, running: conductor.running))
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondary)
+            // A plain-styled button, so that VoiceOver reads the row as one and Full Keyboard Access can reach it (ruling on
+            // Task 36's conductor rows); the bordered Digest beside it stays a control of its own.
+            Button {
+                open(conductor)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: conductor.name)
+                        .font(.headline)
+                    Text(verbatim: Lines.conductor(role: conductor.role, host: conductor.host, running: conductor.running))
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture { open(conductor) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("conductor-\(conductor.name)")
             if conductor.role == "steward" {
                 Button {
                     digest(conductor)

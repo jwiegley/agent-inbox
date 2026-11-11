@@ -92,7 +92,7 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1 of 11"].exists)
         sidebar("conductors").tap()
         XCTAssertTrue(app.staticTexts["director"].waitForExistence(timeout: 5))
-        app.staticTexts["director"].tap()
+        app.buttons["conductor-director"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["nix-steward"].exists)
         sidebar("inbox").tap()
