@@ -1784,7 +1784,8 @@ def test_a_steward_calls_text_is_made_from_its_op_and_target_when_its_hold_falls
     assert not hasattr(conductor, "_TYPED")  # nothing of the call is kept in the process
     assert [s[1] for s in sends(ctx)] == ["nix-4 more", "nix-4 drop", "digest", "D-1 undo"]
     notes = [tuple(row) for row in ctx.db.execute("SELECT op, note FROM holds ORDER BY rowid")]
-    assert notes == [("more", None), ("drop", None), ("digest", None), ("undo-decision", "D-1")]
+    # amended for the whole-branch review's F7: a Digest's and a D-n undo's hold names the steward it was accepted for
+    assert notes == [("more", None), ("drop", None), ("digest", "nix-steward"), ("undo-decision", "nix-steward D-1")]
 
 
 def test_a_fresh_context_divider_carries_johns_messages_time_and_stands_before_it(tmp_path):
@@ -2102,3 +2103,82 @@ def test_a_more_or_a_drop_goes_only_into_its_questions_own_session(tmp_path, cal
     hold_id = run(go())
     assert hold_end(ctx, hold_id)[0] == "dropped" and sends(ctx) == [] and rows(ctx) == []
 
+# The whole-branch review's F7: under the session's lock the route types only into hera's own row of the session it
+# was accepted for, whose own `conductor_name` still names the conductor the chat or the call was accepted for. A
+# remote that lists a row under a hera conductor's id, or a row that names another conductor now, is `session_changed`,
+# nothing typed, whatever the catalog's merge of the listings makes of the id.
+
+async def clashed(ctx, **fields):
+    """The context's catalog read again with a remote, nyx, that lists a row under the steward's own session id,
+    `fields` changed in it, laid over hera's row by the catalog's merge."""
+    row = {**next(row for row in LISTED if row["id"] == SID), "title": "nyx-impostor", **fields}
+    replies = {("list",): LISTED, ("conductor", "status"): STATUS, ("remote", "list"): [{"name": "nyx"}],
+               ("remote", "sessions"): {"sessions": [row], "errors": []}}
+    catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(replies, []))
+    await catalog.refresh_local()
+    await catalog.refresh_remotes()
+    await catalog.refresh_conductors()
+    assert catalog.session(SID).remote == "nyx"  # the merge lays the remote's row over hera's
+    ctx.catalog = catalog
+
+
+def test_a_remotes_row_under_a_conductors_id_takes_no_send(tmp_path):
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    session = steward_session(ctx)
+    run(clashed(ctx))
+    got = run(send(ctx, session, "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert (got["state"], got["code"]) == ("refused", "session_changed") and ctx.calls == []
+    run(relisted(ctx, conductor_name="ares-steward"))  # hera's row, but now another conductor's
+    got = run(send(ctx, session, "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert (got["state"], got["code"]) == ("refused", "session_changed") and ctx.calls == []
+    run(relisted(ctx))  # hera's row of the steward again: sent
+    assert run(send(ctx, session, "digest", chat_id=STEWARD_CHAT, op="digest"))["state"] == "sent"
+
+
+def test_a_message_accepted_before_a_remote_takes_its_sessions_id_is_held_unsent(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await open_chat(c, d)
+            assert (await chat_message(c, d, "Status, please.", hold_ms=3000)).status == 202
+            await clashed(ctx)
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    assert sends(ctx) == [] and launched(ctx, "identity") == []
+    (mine,) = [m for m in messages(ctx) if m["from"] == "john"]
+    assert mine["delivery"]["state"] == "held_unsent"
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "session_changed")]
+
+
+@pytest.mark.parametrize("path,payload", [("/v1/stewards/nix-steward/digest", {"hold_ms": 3000}),
+                                          ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 3000})])
+def test_a_digest_or_an_undo_accepted_before_a_remote_takes_the_id_types_nothing(tmp_path, path, payload):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, path, payload)
+            assert r.status == 202
+            await clashed(ctx)
+            await ctx.holds.tick(NOW + 3)
+            return (await r.json())["hold_id"]
+    hold_id = run(go())
+    assert hold_end(ctx, hold_id)[0] == "dropped" and sends(ctx) == []
+
+
+@pytest.mark.parametrize("path,payload", [("/v1/stewards/nix-steward/digest", {"hold_ms": 3000}),
+                                          ("/v1/decisions/nix-steward/D-1/undo", {"confirmed": True, "hold_ms": 3000})])
+def test_a_digest_or_an_undo_goes_only_to_the_conductor_it_was_accepted_for(tmp_path, path, payload):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, path, payload)
+            assert r.status == 202
+            await relisted(ctx, conductor_name="ares-steward")  # the session now another steward's conductor
+            await ctx.holds.tick(NOW + 3)
+            return (await r.json())["hold_id"]
+    hold_id = run(go())
+    assert hold_end(ctx, hold_id)[0] == "dropped" and sends(ctx) == []

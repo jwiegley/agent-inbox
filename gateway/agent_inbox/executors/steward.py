@@ -17,9 +17,10 @@ the gate (`readers.stewards.ready`: a `text_version` of 1 or more, its own text 
 `not_sent`. Each refusal sends nothing. The item is then `refused`, back in its run while its question is open (C1.4),
 and the engine's rule 4 closes it on the evidence that refused it.
 
-Otherwise the answer is typed once by `executors.conductor.send`, op `answer`, into the session that the catalog's
-conductors name for the steward (`conductor.conductor_session`), where More and Drop go, its reply to come in the
-steward's chat. Sent, its receipt is `Sent · the steward applies it at its next turn`, the item stays `sending`, and the
+Otherwise the answer is typed once by `executors.conductor.send`, op `answer`, into the session whose own listed
+`conductor_name` names the steward (`conductor.conductor_session`), where More and Drop go, while it is the question's
+own session, its asker's, which the display digest bound (§4.9), else `Not sent`, its reply to come in the steward's
+chat. Sent, its receipt is `Sent · the steward applies it at its next turn`, the item stays `sending`, and the
 answer's row of `answers` keeps, beside what its applier sent, when the send returned (`sent_at`) and the send's id
 (`send_id`), from which the settle reads it (`sent_answer`). A send whose text may have landed (a timeout, a tagged
 line, an answer out of form) is `uncertain`, the item `uncertain` in its run, never sent again (§4.7); one refused
@@ -177,7 +178,8 @@ async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
     # meanwhile is refused `not_sent`, nothing typed, and keeps that settle (`_write`)
     sent = await send(ctx, session, answer_text(q_id, answer["choice"], answer["condition"]),
                       chat_id=f"chat:{session.id}", op="answer", item_id=item["id"], device_id=answer["device_id"],
-                      hold_id=answer.get("hold_id"), send_id=send_id, wanted=lambda db: _unsettled(db, answer))
+                      hold_id=answer.get("hold_id"), send_id=send_id, wanted=lambda db: _unsettled(db, answer),
+                      conductor=steward)
     now = ctx.clock.now()
     receipt, state = _send_receipt(sent["state"], sent["code"], now, ctx.cfg.tz)
     return _write(ctx, item["id"], answer, receipt, state, now, send_id=sent["send_id"])

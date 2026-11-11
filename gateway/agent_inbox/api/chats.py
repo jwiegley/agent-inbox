@@ -53,12 +53,11 @@ unfinished, which that turn's reply brings back once (UX-9; withdrawal's rule 5)
 
 `POST /v1/stewards/{name}/digest` and `POST /v1/decisions/{steward}/{decision}/undo` (C3.4) are held writes that type
 `digest` and `D-<n> undo` into the steward's conductor session once their holds fall due, the line made then from the
-hold's op and target and, for D-n undo, the decision kept in its `note`, typed operations on the `conductor` path, its
-copy checked as the call is accepted, that change no item, their replies landing in the steward's chat. A name that no
-steward's directory
-has is `not_a_steward`, and a decision that the steward's DECISIONS.md does not hold `unknown_decision` (404s); D-n undo
-needs `confirmed: true`, and its text goes through the steward's own grammar, as a chat message to it would, the
-confirmation naming its control (C8.6, C11.6).
+hold's op and target and the steward and, for D-n undo, the decision kept in its `note`, typed operations on the
+`conductor` path, its copy checked as the call is accepted, that change no item, their replies landing in the steward's
+chat. A name that no steward's directory has is `not_a_steward`, and a decision that the steward's DECISIONS.md does not
+hold `unknown_decision` (404s); D-n undo needs `confirmed: true`, and its text goes through the steward's own grammar,
+as a chat message to it would, the confirmation naming its control (C8.6, C11.6).
 
 Every one of these calls is recorded under its op, `chat`, `message`, `resend`, `done`, `digest` or `undo-decision`,
 accepted or refused, with the request's signature."""
@@ -79,7 +78,7 @@ from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import apply_typed, conductor_of, new_chat, open_chat, send_message
+from agent_inbox.executors.conductor import apply_typed, conductor_of, new_chat, open_chat, send_message, steward_note
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
                                               repark, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
@@ -483,7 +482,8 @@ async def _digest(ctx: Context, request: web.Request, device_id: str, name: str,
     steward's files, read off the event loop; the kill switch, the breaker, the copy and the `conductor` path's pause
     (`executors.router.writable_copy`); a name that no steward's directory has, `not_a_steward`; the steward's conductor
     session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold, on the
-    steward's chat, that types `digest` once it falls due (`place_typed`). C3.1's 202 body."""
+    steward's chat, with the steward in its `note` (`executors.conductor.steward_note`), that types `digest` once it
+    falls due into that session, while it is still that steward's conductor (`place_typed`). C3.1's 202 body."""
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, name)
     now = ctx.clock.now()
@@ -492,7 +492,8 @@ async def _digest(ctx: Context, request: web.Request, device_id: str, name: str,
         raise GatewayError("not_a_steward")
     session = steward_route(ctx, name)
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "digest", f"chat:{session.id}", hold_ms, now, steward=name)
+    return place_typed(ctx, request, device_id, "digest", f"chat:{session.id}", hold_ms, now, note=steward_note(name),
+                       steward=name)
 
 
 async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str, decision: str, body: dict) -> dict:
@@ -503,8 +504,9 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
     topic's own lines); `confirmed: true`, else `needs_confirmation`; the text, `D-<n> undo`, through the steward's own
     grammar as a chat message to it would go, the confirmation naming its control (C8.6); the steward's conductor
     session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold, on the
-    steward's chat, with the decision in its `note`, which types the text once it falls due (`place_typed`). C3.1's 202
-    body."""
+    steward's chat, with the steward and the decision in its `note` (`executors.conductor.steward_note`), which types
+    the text once it falls due into that session, while it is still that steward's conductor (`place_typed`). C3.1's
+    202 body."""
     hold_ms = _hold_ms(body)
     files = await _steward_files(ctx, steward)
     now = ctx.clock.now()
@@ -520,8 +522,8 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
                        tz=ctx.cfg.tz)
     session = steward_route(ctx, steward)
     ctx.switches.take_typed(device_id, False, now)
-    return place_typed(ctx, request, device_id, "undo-decision", f"chat:{session.id}", hold_ms, now, note=decision,
-                       steward=steward, decision=decision)
+    return place_typed(ctx, request, device_id, "undo-decision", f"chat:{session.id}", hold_ms, now,
+                       note=steward_note(steward, decision), steward=steward, decision=decision)
 
 
 # A message's hold holds the message, and Digest and D-n undo change no item: none of them holds the chat out of the

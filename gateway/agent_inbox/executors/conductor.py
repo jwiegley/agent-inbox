@@ -6,16 +6,18 @@ transcript gives each, matched into the session's chat.
 
 `send` makes a send once, under the session's lock, which every executor shares, so that a session takes one send at a
 time (§7.4 step 6, §12.2 item 5). Its row of `conductor_sends` is written first, `sending`, with the hold and the device
-of the write that it carries, before anything is awaited. Then, under the lock, in this order: the session is read
-again in the catalog, which must list it, and neither stopped nor in error (`session_changed`, nothing sent); the write
-must be allowed through the copy on the `conductor` path, as when it was accepted (`router.writable_copy`, the three
-routes' one check: the kill switch and the breaker, a copy approved with its files intact, and the path's pause:
-`router_drift`, or `not_sent` for the kill switch and the breaker); and the session's identity is taken, the approved
-copy's own `direct_threads.identity_for` (C8.3) through the launcher's `identity`, and then a `snapshot` baseline of its
-transcript with that identity (§7.5), both kept in the send's row just before agent-deck is called, while the row is
-still `sending` and the write that the send carries is still wanted, as its caller reads it in that transaction (the
-steward executor's answer still `sending`, not settled by the engine or withdrawal while the send waited for the lock:
-else `not_sent`, nothing typed; the review of Task 35c). An identity made of the catalog's fields would fail the copy's
+of the write that it carries, before anything is awaited. Then, under the lock, in this order: the session is read again
+in the catalog, which must list it, neither stopped nor in error, as hera's own row, whose own `conductor_name` still
+names the conductor that the chat or the call was accepted for, so that a remote that lists a row under a hera
+conductor's id takes no send (`session_changed`, nothing sent; the whole-branch review's F7); the write must be allowed
+through the copy on the `conductor` path, as when it was accepted (`router.writable_copy`, the three routes' one check:
+the kill switch and the breaker, a copy approved with its files intact, and the path's pause: `router_drift`, or
+`not_sent` for the kill switch and the breaker); and the session's identity is taken, the approved copy's own
+`direct_threads.identity_for` (C8.3) through the launcher's `identity`, and then a `snapshot` baseline of its transcript
+with that identity (§7.5), both kept in the send's row just before agent-deck is called, while the row is still
+`sending` and the write that the send carries is still wanted, as its caller reads it in that transaction (the steward
+executor's answer still `sending`, not settled by the engine or withdrawal while the send waited for the lock: else
+`not_sent`, nothing typed; the review of Task 35c). An identity made of the catalog's fields would fail the copy's
 `Live.validate`, and no reply would join; a send whose identity or baseline cannot be had is not made
 (`session_changed`), since no reply to it could be matched. The chat then takes a `fresh-context` divider when the
 session's `claude_session_id`, as the identity names it, is not the one that the last send to the session took its
@@ -86,7 +88,8 @@ waits for its reply the chat's turn is the agent's.
 The steward calls' text is made when their holds fall due, from the op and the target the hold names, and for D-n undo
 the decision that its call kept in the hold's `note` (`apply_typed`), so that nothing of a call waits in the process.
 The conductor that a session is has one evidence rule, the session's own `conductor_name` as agent-deck lists it
-(`conductor_name_of`), which `conductor_of` and the engine's `_steward_session` share, and a chat that a call of the
+(`conductor_name_of`), which `conductor_of`, `conductor_session` and the engine's `_steward_session` share through one
+helper (`session_of_conductor`), `conductor status` naming no conductor's session, and a chat that a call of the
 app's opens is made and recorded by one transaction (`open_chat`), for `POST /v1/chats` and for Chat on a steward
 question alike.
 
@@ -168,7 +171,8 @@ def send_argv(cfg: Config, session: Session) -> list[str]:
 
 async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None,
                message_id: str | None = None, device_id: str | None = None, hold_id: str | None = None,
-               send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
+               send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None,
+               conductor: str | None = None) -> dict:
     """Send `text`, as it is to be typed, to `session` once, for the hold `hold_id` of `device_id`'s write `op` (C2.3),
     its reply to come in the chat `chat_id`, and return `{"state", "code", "send_id"}`: `sent`; `uncertain`; or
     `refused`, its code C11.2's `session_changed`, `router_drift` or `not_sent`; and for a send that `settle_cut_off`
@@ -181,15 +185,20 @@ async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: s
     hold and the device do. `wanted`, when given, says whether the write that the send carries is still to be made,
     read in the transaction that keeps the send's baseline, just before agent-deck is called (`_baselined`): a send
     whose write is no longer wanted, the steward executor's answer settled while the send waited for the session's
-    lock, is `refused`, `not_sent`, with nothing typed (the review of Task 35c)."""
+    lock, is `refused`, `not_sent`, with nothing typed (the review of Task 35c). `conductor` is the conductor that the
+    write was accepted for, the steward's name for an answer, else the one that the caller's row of `session` names
+    (`conductor_name_of`): the row read again under the lock must still be hera's own and name it (`_locked`)."""
     return await _send(ctx, session.id, text, chat_id=chat_id, op=op, item_id=item_id, message_id=message_id,
-                       device_id=device_id, hold_id=hold_id, send_id=send_id, wanted=wanted)
+                       device_id=device_id, hold_id=hold_id, send_id=send_id, wanted=wanted,
+                       conductor=conductor_name_of(session) if conductor is None else conductor)
 
 
 @dataclass(frozen=True)
 class _Send:
     """What one call of `send` is for, as its row and its record name it; the session None only for a message of
-    John's that no send was made for, its chat no longer stored (`settle_cut_off_message`)."""
+    John's that no send was made for, its chat no longer stored (`settle_cut_off_message`). `conductor` is the
+    conductor that the chat or the call was accepted for, which the row read again under the lock must still name
+    (`_locked`); a cut-off send's settle, which types nothing, reads none."""
     session_id: str | None
     chat_id: str
     op: str
@@ -197,6 +206,7 @@ class _Send:
     message_id: str | None
     device_id: str | None
     hold_id: str | None
+    conductor: str | None = None
 
 
 @dataclass
@@ -220,13 +230,13 @@ _POLL_FAILED: dict[str, float] = {}
 
 
 async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: str, item_id: str | None,
-                message_id: str | None, device_id: str | None, hold_id: str | None, send_id: str | None = None,
-                wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
-    """`send` for the session `session_id`: its row of `conductor_sends`, `sending` with no baseline yet, written
-    before anything is awaited, so that the send is settled from it wherever it is cut off (`settle_cut_off`); then
-    the send itself, under the session's lock (`_locked`), made only while its write is `wanted`. The row's id is
-    `send_id`, else a new one."""
-    attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id)
+                message_id: str | None, device_id: str | None, hold_id: str | None, conductor: str | None,
+                send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
+    """`send` for the session `session_id` of the conductor `conductor`, the one its write was accepted for: its row
+    of `conductor_sends`, `sending` with no baseline yet, written before anything is awaited, so that the send is
+    settled from it wherever it is cut off (`settle_cut_off`); then the send itself, under the session's lock
+    (`_locked`), made only while its write is `wanted`. The row's id is `send_id`, else a new one."""
+    attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id, conductor)
     send_id = send_id or new_uuid()
     with txn(ctx.db):
         _insert(ctx.db, send_id, attempt, text, ctx.clock.now())
@@ -243,11 +253,17 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
                   wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
     """The send whose row is `send_id`, under its session's lock, and its outcome (`_settle`): the checks, each a
     refusal with nothing typed, then the identity and the baseline, kept in the row with the fresh-context divider
-    while the write is still `wanted` (`_baselined`), and last agent-deck's call, made once."""
+    while the write is still `wanted` (`_baselined`), and last agent-deck's call, made once. The session read again
+    must be listed, neither stopped nor in error, hera's own and still the conductor that the write was accepted for,
+    by its own row's word (`_its_conductor`), else `session_changed`: a remote that lists a row under a hera
+    conductor's id, which the catalog's merge lays over hera's, takes no send (the whole-branch review's F7)."""
     async with ctx.locks.lock(attempt.session_id):
         now = ctx.clock.now()
         current = None if ctx.catalog is None else ctx.catalog.session(attempt.session_id)
         if current is None or current.status in _GONE:
+            return _settle(ctx, send_id, attempt, "refused", "session_changed", now)
+        if not _its_conductor(current, attempt.conductor):
+            log_event("conductor.not_its_conductor", send=send_id, op=attempt.op, remote=current.remote is not None)
             return _settle(ctx, send_id, attempt, "refused", "session_changed", now)
         try:
             copy_dir = writable_copy(ctx, now, path="conductor")
@@ -269,6 +285,14 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
                                env=development_env(ctx.cfg))
         state, code = _outcome(result, send_id)
         return _settle(ctx, send_id, attempt, state, code, ctx.clock.now())
+
+
+def _its_conductor(session: Session, conductor: str | None) -> bool:
+    """Whether `session`, the row read again under the lock, is hera's own and names, by its own word
+    (`conductor_name_of`), the conductor `conductor` that the write was accepted for, compared as both are served,
+    sanitized, since a chat keeps its conductor's name so; never for a write accepted for none."""
+    named = conductor_name_of(session)
+    return named is not None and conductor is not None and sanitize(named) == sanitize(conductor)
 
 
 def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
@@ -462,7 +486,8 @@ async def send_message(ctx: Context, chat: dict, message: dict) -> dict | None:
     approve the refresh` or `Not sent`. The send writes it, with its outcome, on the message's row of `answers` and on
     the message while that is still `sending` (`_johns_outcome`)."""
     await _send(ctx, chat["chat"]["session_id"], message["text"], chat_id=chat["id"], op="message", item_id=None,
-                message_id=message["message_id"], device_id=message["device_id"], hold_id=_hold_of(ctx.db, message))
+                message_id=message["message_id"], device_id=message["device_id"], hold_id=_hold_of(ctx.db, message),
+                conductor=chat["asker"]["conductor"])
     stored = stored_message(ctx.db, turn_key(app_event(message["device_id"], message["message_id"])))
     return None if stored is None else stored["delivery"]
 
@@ -548,20 +573,21 @@ async def apply_typed(ctx: Context, hold: dict) -> NotSent | None:
     if typed is None:
         log_event("conductor.not_typed", hold=hold["hold_id"], op=hold["op"])
         return NOT_SENT
-    session_id, text, item_id = typed
+    session_id, text, item_id, steward = typed
     sent = await _send(ctx, session_id, text, chat_id=f"chat:{session_id}", op=hold["op"], item_id=item_id,
-                       message_id=None, device_id=hold["device_id"], hold_id=hold["hold_id"])
+                       message_id=None, device_id=hold["device_id"], hold_id=hold["hold_id"], conductor=steward)
     return NOT_SENT if sent["state"] == "refused" else None
 
 
-def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None] | None:
+def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None, str] | None:
     """What the hold of a steward call types, made from its op and its target as the call placed them, never kept in
-    the process (the coordinator's ruling on Task 34), as (the session, the text, the item it concerns): More and Drop,
-    on `stq:<steward>:<q-id>`, type `<q-id> more` and `<q-id> drop` into the session of the conductor named after the
+    the process (the coordinator's ruling on Task 34), as (the session, the text, the item it concerns, the steward it
+    was accepted for, whose conductor the session must still be under the lock): More and Drop, on
+    `stq:<steward>:<q-id>`, type `<q-id> more` and `<q-id> drop` into the session of the conductor named after the
     steward (`conductor_session`), about that question, while that session is the question's own, its asker's, which
-    its display digest bound (§4.9); Digest and D-n undo, on the steward's chat
-    `chat:<session>`, type `digest` and `D-<n> undo` into that session, the decision `D-<n>` the call kept in the
-    hold's `note`. None for a hold whose line cannot be made."""
+    its display digest bound (§4.9); Digest and D-n undo, on the steward's chat `chat:<session>`, type `digest` and
+    `D-<n> undo` into that session, the steward named, and for D-n undo the decision `D-<n>` after it, in the hold's
+    `note` (`steward_note`). None for a hold whose line cannot be made."""
     op, target = hold["op"], hold["target"]
     if op in _ON_QUESTION:
         kind, _, rest = target.partition(":")
@@ -570,15 +596,21 @@ def _typed(ctx: Context, hold: dict) -> tuple[str, str, str | None] | None:
         question = None if session is None else get_item(ctx.db, target)
         if question is None or question["asker"]["session_id"] != session.id:  # the question's own session only
             return None
-        return session.id, f"{q_id} {op}", target
+        return session.id, f"{q_id} {op}", target, steward
     session_id = target.removeprefix("chat:")
-    if not (target.startswith("chat:") and ids.SESSION_ID.fullmatch(session_id)):
+    steward, _, decision = (hold.get("note") or "").partition(" ")
+    if not (target.startswith("chat:") and ids.SESSION_ID.fullmatch(session_id) and STEWARD.fullmatch(steward)):
         return None
     if op == "digest":
-        return session_id, "digest", None
-    decision = hold.get("note")
-    return (session_id, f"{decision} undo", None) if isinstance(decision, str) and ids.DECISION.fullmatch(
-        decision) else None
+        return (session_id, "digest", None, steward) if not decision else None
+    return (session_id, f"{decision} undo", None, steward) if ids.DECISION.fullmatch(decision) else None
+
+
+def steward_note(steward: str, decision: str | None = None) -> str:
+    """The `note` of a Digest's or a D-n undo's hold: the steward that the call was accepted for, whose conductor the
+    session it types into must still be (`_locked`), and for D-n undo the decision after it, `nix-steward D-4`, both
+    in C0.5's form, so that the line is made from the hold alone when it falls due (`_typed`)."""
+    return steward if decision is None else f"{steward} {decision}"
 
 
 # The chat (C1.2, §7.8).
