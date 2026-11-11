@@ -114,6 +114,8 @@ class Holds:
         self._applied: dict[str, float] = {}
         self._applying: set[str] = set()
         self._unsettled: dict[str, tuple[dict, str, str]] = {}
+        # The stop that `run` serves until: once it is set, no hold is begun (M40 of the whole-branch review).
+        self._stop: asyncio.Event | None = None
 
     def attach(self, engine: Engine) -> None:
         """Hear `engine`: each item that it takes out of `open`, `held` or `sending` on outside evidence drops the holds
@@ -240,10 +242,14 @@ class Holds:
         `_apply`), and return them as their appliers got them: C2.3's Hold with the `answer_id` it was placed under, its
         `note` and its `prior_state` (`_as_given`). A hold that another tick, a cancel or a drop has moved meanwhile is
         passed over. Due-ness is the monotonic clock's (`_due`). First the holds that earlier looks left settled
-        nothing of are settled (`_settle_left`)."""
+        nothing of are settled (`_settle_left`). Once the stop that `run` serves until is set, no further hold is begun:
+        each is left `held`, for the next start to drop, `Not sent: gateway restarted`, rather than begun only to be
+        cut off at the wind-down (M40 of the whole-branch review)."""
         self._settle_left(now)
         applied = []
         for hold_id in self._due(now):
+            if self._stopping():
+                break
             hold = self._begin(hold_id, now)
             if hold is not None:
                 applied.append(hold)
@@ -256,7 +262,9 @@ class Holds:
         over one write (a router call may take 90 s, a discussion submit 25 s) holds up no other hold, which takes
         effect at its due time and can no longer be undone after it (§6.6), while each session's writes keep their
         order by the executors' locks (§12.2 item 5). A tick that fails is logged, and the next look tries again. The
-        appliers that the calls began for holds of 0 are waited for too."""
+        appliers that the calls began for holds of 0 are waited for too. Once `stop` is set, no hold is begun, by a
+        look or by a hold of 0 (`tick`, `_take_effect`)."""
+        self._stop = stop
         while not stop.is_set():
             self._spawn(self._tick_logged(self.ctx.clock.now()))
             with contextlib.suppress(TimeoutError):
@@ -292,9 +300,16 @@ class Holds:
         self._running.add(task)
         task.add_done_callback(self._running.discard)
 
+    def _stopping(self) -> bool:
+        """Whether the stop that `run` serves until is set, after which no hold is begun."""
+        return self._stop is not None and self._stop.is_set()
+
     def _take_effect(self, hold_id: str, now: float) -> None:
         """A hold of 0's own tick, which its placing call asked for (`place`): the hold begun at `now`, unless something
-        moved it meanwhile, and its applier set to work. A failure is logged as a look's is."""
+        moved it meanwhile, or the stop is set, which leaves it `held` for the next start's drop, and its applier set to
+        work. A failure is logged as a look's is."""
+        if self._stopping():
+            return
         try:
             hold = self._begin(hold_id, now)
         except Exception as error:

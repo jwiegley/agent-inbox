@@ -41,8 +41,9 @@ scheduler of each (ruling F-10); the catalog's three cadences; the holds; the re
 every minute; and compaction and pruning every hour. It stops on SIGTERM, or SIGINT at a terminal: it stops listening
 first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
 `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
-work among them, and cuts off what is left, which the next start settles. All of it fits the 60 s that the LaunchAgent
-gives a stop (`ExitTimeOut`) before launchd kills the gateway (the coordinator's ruling on Task 38, in 40c)."""
+work among them, the holds beginning no further hold, and cuts off what is left, which the next start settles. All of
+it fits the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the gateway (the coordinator's
+ruling on Task 38, in 40c; M40 of the whole-branch review)."""
 import asyncio
 import contextlib
 import fcntl
@@ -91,7 +92,10 @@ APPLIER_MODULES = (writes, chats)
 RESULTS_S = 60.0  # the refresh results are read, and the pending devices dropped, this often
 MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
 STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end within this is cancelled
-WIND_DOWN_S = 10.0  # at a stop, the loops are given this long to end before what is left is cut off
+# At a stop, the loops are given this long to end before what is left is cut off: long enough for an owner's call at
+# work then, a discussion submit's 25 s among them, to end rather than be killed mid-type, within ExitTimeOut's 60 s
+# beside the listeners' 12 s (M40 of the whole-branch review).
+WIND_DOWN_S = 35.0
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)  # launchd's stop, and Ctrl-C at a terminal
 SERVE_LOCK = "serve.lock"  # in the state directory: held by the one `serve` of that directory while it serves
 _RESTARTED = RECEIPTS[("dropped", "restart")]  # "Not sent: gateway restarted", C11.2's line for the code `restart`

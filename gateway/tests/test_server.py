@@ -56,7 +56,7 @@ import aiohttp
 import pytest
 from aiohttp import web
 from yarl import URL
-from agent_inbox import cli, server
+from agent_inbox import cli, gitrepo, server
 from agent_inbox.api import chats as chats_module
 from agent_inbox.clock import ts
 from agent_inbox.config import load_config
@@ -1078,10 +1078,56 @@ def test_the_runner_gives_a_request_still_at_work_its_shutdown_timeout_and_then_
 
 def test_a_stop_fits_the_launch_agents_exit_timeout():
     # aiohttp waits SHUTDOWN_TIMEOUT_S for a request still at work, then as long again for it to end once cancelled;
-    # the streams are ended before, within STREAMS_END_S, and the loops wound down after, within WIND_DOWN_S.
+    # the streams are ended before, within STREAMS_END_S, and the loops wound down after, within WIND_DOWN_S. Amended
+    # for M40 of the whole-branch review: the loops are given 35 s, so that an owner's call at work at the stop, a
+    # discussion submit's 25 s among them, ends rather than being cut off mid-type, and the 47 s in all leave a margin
+    # within ExitTimeOut for a thread's git command, GIT_TIMEOUT_S, before launchd kills the gateway.
     exit_timeout = plistlib.loads(PLIST.read_bytes())["ExitTimeOut"]
-    assert (app_module.SHUTDOWN_TIMEOUT_S, exit_timeout) == (5.0, 60)
-    assert server.STREAMS_END_S + 2 * app_module.SHUTDOWN_TIMEOUT_S + server.WIND_DOWN_S < exit_timeout
+    assert (app_module.SHUTDOWN_TIMEOUT_S, server.WIND_DOWN_S, exit_timeout) == (5.0, 35.0, 60)
+    total = server.STREAMS_END_S + 2 * app_module.SHUTDOWN_TIMEOUT_S + server.WIND_DOWN_S
+    assert total == 47.0 and exit_timeout - total >= gitrepo.GIT_TIMEOUT_S
+
+
+# M40 of the whole-branch review: once the stop is set, the holds begin no hold that they have not begun, neither a
+# tick's next due hold nor a hold of 0's own, so that each is left `held` for the next start's drop, `Not sent: gateway
+# restarted`, rather than its applier being begun only to be cut off by the wind-down.
+
+from agent_inbox.appliers import HOLD_APPLIERS, Applier
+
+def test_a_tick_begins_no_further_hold_once_the_stop_is_set(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path); device = enrol(ctx)
+    for n in (1, 2):
+        d1(ctx, f"qna:00000000000{n}", f"00000000000{n}", "open")
+    stop, begun = asyncio.Event(), []
+    async def applier(c, hold):
+        begun.append(hold["target"])
+        stop.set()  # SIGTERM, heard while this applier is at work
+    monkeypatch.setitem(HOLD_APPLIERS, "read", Applier(applier))
+    first, second = (ctx.holds.place(device, "read", f"qna:00000000000{n}", 1000, T0, note="read")["hold_id"]
+                     for n in (1, 2))
+    ctx.clock.advance(2)  # both due
+    run(ctx.holds.run(stop))
+    states = dict(ctx.db.execute("SELECT hold_id, state FROM holds WHERE hold_id IN (?, ?)", (first, second)))
+    assert (begun, states) == (["qna:000000000001"], {first: "applied", second: "held"})  # the next start drops it
+
+
+def test_a_hold_of_0_placed_once_the_stop_is_set_takes_no_effect(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path); device = enrol(ctx)
+    d1(ctx, "qna:000000000001", "000000000001", "open")
+    begun = []
+    async def applier(c, hold):
+        begun.append(hold["hold_id"])
+    monkeypatch.setitem(HOLD_APPLIERS, "read", Applier(applier))
+    async def go():
+        stop = asyncio.Event()
+        stop.set()  # a request still at work while the listeners close, after SIGTERM
+        await ctx.holds.run(stop)
+        hold = ctx.holds.place(device, "read", "qna:000000000001", 0, T0, note="read")
+        await asyncio.sleep(0.05)  # its own tick, had it one, would have run by now
+        return hold["hold_id"]
+    hold_id = run(go())
+    (state,) = ctx.db.execute("SELECT state FROM holds WHERE hold_id = ?", (hold_id,)).fetchone()
+    assert (begun, state) == ([], "held")
 
 
 # The coordinator's ruling on Task 40c, refined by the whole-branch review: at a start, an answer with no call in flight
