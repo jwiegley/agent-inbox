@@ -160,18 +160,21 @@ def delivery_of(turn: Turn, now: float, tz: str, *, remote_unproven: bool = Fals
     host that the catalog got lacked it, its last listing among them, so that it is gone from the host: one listing
     alone may predate the session, or have a row of it that did not parse (the coordinator's ruling on Task 25c).
 
-    A `received` turn is tested in this order. It is `session_stopped` when the catalog lists its session as `stopped`,
-    or when it is `absent` (§7.6, the coordinator's ruling on Task 22): nothing was sent and nothing is offered again,
-    and the line's time is the session's last activity, else the turn's `created`, since the catalog keeps no time of
-    the stop. It is `not_picked_up` when it is older than 120 s and the worker's last tick that recorded a wait,
-    `wait_at`, is absent or 120 s old or more. It is `waiting` when a wait that R2 records is set and the turn is 60 s
-    old or more, its age counted from `created`; the line of `queue-source` carries that age. Otherwise it is `saved`.
-    The other states map one to one: `submitting` is `sending`; `waiting`, the turn sent and awaiting its completion, is
-    `sent`, whose line says `outcome may be unconfirmed` while `remote_unproven`; `ready`, `done` and `notice` are
-    `replied`; and `held` maps by its `hold`. A `held` turn from before R2 has no `hold`, and a hold or a state that R2
-    and C8.3 do not list is not understood either: each reads `held_uncertain`, the line that tells John to check the
-    session and never offers a resend. The sent line's time is the turn's `sent_at`, else, for a row that `reconcile()`
-    moved without a send or one sent before R2, its `created`."""
+    A `received` turn is tested in this order. It is `session_stopped` when the catalog lists its session as
+    `stopped`, or when it is `absent` (§7.6, the coordinator's ruling on Task 22): nothing was sent and nothing is
+    offered again, and the line's time is the session's last activity, else the turn's `created`, since the catalog
+    keeps no time of the stop. It is `not_picked_up` when it is older than 120 s and the worker's last tick that
+    recorded a wait, `wait_at`, is absent or 120 s old or more. It is `waiting` when a wait that R2 records is set
+    and the turn is 60 s old or more, its age counted from `created`; the line of `queue-source` carries that age.
+    Otherwise it is `saved`. The other states map one to one: `submitting` is `sending`; `waiting`, the turn sent and
+    awaiting its completion, is `sent`, whose line says `outcome may be unconfirmed` while `remote_unproven`, but
+    `session_stopped`, `Session stopped {time}; sent; no reply`, when its session is stopped or `absent` as a
+    received turn's is, its time the session's last activity, else the turn's send (M7 and M49 of the whole-branch
+    review); `ready`, `done` and `notice` are `replied`; and `held` maps by its `hold`. A `held` turn from before R2
+    has no `hold`, and a hold or a state that R2 and C8.3 do not list is not understood either: each reads
+    `held_uncertain`, the line that tells John to check the session and never offers a resend. The sent line's time
+    is the turn's `sent_at`, else, for a row that `reconcile()` moved without a send or one sent before R2, its
+    `created`."""
     age = now - turn.created
     variant = None
     stopped = session.status == "stopped" if session is not None else absent
@@ -188,14 +191,18 @@ def delivery_of(turn: Turn, now: float, tz: str, *, remote_unproven: bool = Fals
     elif turn.state == "submitting":
         state = "sending"
     elif turn.state == "waiting":
-        state, variant = "sent", "remote-unproven" if remote_unproven else "discussion"
+        if stopped:  # sent, and its session gone before it answered: no reply will come (M7, M49)
+            state, variant = "session_stopped", "sent"
+        else:
+            state, variant = "sent", "remote-unproven" if remote_unproven else "discussion"
     elif turn.state in _ANSWERED:
         state = "replied"
     else:
         state = _HOLDS.get(turn.hold, "held_uncertain")
     template = DELIVERY.get((state, variant))
     sent = turn.created if turn.sent_at is None else turn.sent_at
-    gone = session.last_activity_at if session is not None and session.last_activity_at is not None else turn.created
+    gone = (session.last_activity_at if session is not None and session.last_activity_at is not None
+            else sent if variant == "sent" else turn.created)
     return {"state": state, "wait": variant if state == "waiting" else None,
             "line": None if template is None else line(template, tz, age=age_text(age), time_s=ts(sent),
                                                        time=ts(gone)),

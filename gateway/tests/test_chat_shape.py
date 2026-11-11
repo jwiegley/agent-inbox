@@ -637,11 +637,20 @@ def test_a_saved_turn_of_a_stopped_session_says_so(age, wait, wait_at):
     assert delivery_of(t, NOW, TZ, session=catalogued(0, status="waiting")) == delivery_of(t, NOW, TZ)
 
 
-def test_only_a_saved_turn_reads_session_stopped():
+def test_only_a_saved_or_a_sent_turn_reads_session_stopped():
+    # Amended for M7 and M49 of the whole-branch review: a turn sent and waiting for its completion whose session
+    # stopped, or left two clean listings, reads that it was sent and has no reply (C2.2), its time the session's last
+    # activity, else the turn's send.
     stopped = catalogued(0, status="stopped", last_activity_at=STOPPED_AT)
-    for t in (turn("e", "submitting"), turn("e", "waiting", sent_at=NOW - 20), turn("e", "done", result="Done."),
-              turn("e", "held", hold="not-sent")):
+    for t in (turn("e", "submitting"), turn("e", "done", result="Done."), turn("e", "held", hold="not-sent")):
         assert delivery_of(t, NOW, TZ, session=stopped) == delivery_of(t, NOW, TZ)
+    sent = turn("e", "waiting", sent_at=NOW - 20)
+    assert delivery_of(sent, NOW, TZ, session=stopped) == {
+        "state": "session_stopped", "wait": None, "line": "Session stopped 13:50; sent; no reply", "hold_id": None,
+        "due_at": None, "saved_at": ts(sent.created), "sent_at": ts(NOW - 20), "replied_at": None, "resend": False}
+    gone = delivery_of(sent, NOW, TZ, session=None, absent=True)
+    assert (gone["state"], gone["line"]) == ("session_stopped", "Session stopped 14:19; sent; no reply")
+    assert delivery_of(sent, NOW, TZ, session=catalogued(0, status="waiting"))["state"] == "sent"
 
 
 def test_a_chat_reads_session_stopped_from_its_session_and_its_hosts_listings():
