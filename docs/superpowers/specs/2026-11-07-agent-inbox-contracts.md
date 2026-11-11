@@ -132,7 +132,7 @@ Every refusal has this body; C11 gives each code its status and its one fixed li
 | `state` | string | no | C1.4 | 4.7 |
 | `stream` | string | yes | `blocking`, `rest`, or `null` when not in the unread stream; the gateway decides | 5.1 |
 | `reason` | Reason | yes | why it left the unread stream, C1.5 | 4.7 |
-| `answer` | Answer | yes | the latest answer given in the app, with its receipt; `null` for an item decided elsewhere, whose winner travels in `reason` and in C3.1's 409 | 4.2, 12.5 |
+| `answer` | Answer | yes | the latest answer given in the app, with its receipt, kept when another surface then decides the item; `null` when none was given in the app. It never carries the winner of an item decided elsewhere, which travels in `reason` and in C3.1's 409 | 4.2, 12.5 |
 | `marks` | Marks | no | C1.2 | 5.2 |
 | `notice_action` | string | yes | `review-router` or `review-builds` on the notices of §12.1 and §14.3 | 12.1 |
 | `tag` | string | no | C7.1 | 4.9 |
@@ -693,7 +693,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 **`POST /v1/items/{item_id}/chat`** takes `{}` and returns `{"chat_id": "chat:<session>", "created": <bool>}`. In slice 1 it types nothing, so it is not held. A steward question opens its steward's chat; an item whose session has a discussion binding opens that session's chat; anything else gets 422 `chat_unavailable`. From slice 3, where Chat must type into a menu (R6, R8), it becomes a held write.
 
-**`POST /v1/items/{item_id}/read`** takes `{"read": true, "reason": "read", "hold_ms"}`, with `reason` either `read` or `noise` (Not a question, §6.10), or `{"read": false, "reason": null, "hold_ms"}` to mark an item unread from the history; an unread of an item no longer marked read, which changed since the history showed it, gets 409 `item_changed`. A `chat:` item gets 422 `use_done`.
+**`POST /v1/items/{item_id}/read`** takes `{"read": true, "reason": "read", "hold_ms"}`, with `reason` either `read` or `noise` (Not a question, §6.10), or `{"read": false, "reason": null, "hold_ms"}` to mark an item unread from the history. An unread of an item held or being sent gets C3.1's 409 `already_answered` with the winner; otherwise an unread of an item no longer marked read, which changed since the history showed it, gets 409 `item_changed`. A `chat:` item gets 422 `use_done`.
 
 **`POST /v1/items/read`** takes `{"ids": [<id>], "hold_ms"}`: at most 200 notices in one operation, with one hold and one undo (UX-11). A non-notice in the list refuses the whole call, 422 `notices_only`.
 
