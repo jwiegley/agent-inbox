@@ -119,7 +119,7 @@ public enum Lines {
 
     // MARK: The stream screen's controls (§5, §5.4, §5.5, §9.5)
 
-    // The words of the stream screen's buttons, menus and sheets, which appendix A does not list since they are no lines.
+    // The words of the stream screen's buttons, menus and sheets, which appendix A lists among the controls' words.
 
     /// ⌕, which opens the history with its search field (§5.4).
     public static let search = "Search"
@@ -182,8 +182,8 @@ public enum Lines {
         "\(place) of \(total)"
     }
 
-    // The words of the item screen's controls (§5.7, §6.1, §6.6, §6.9, §6.10), which appendix A does not list since they are
-    // no lines. Mark read, Not a question and Copy id are `RowAction`'s names, as on the row's menu.
+    // The words of the item screen's controls (§5.7, §6.1, §6.6, §6.9, §6.10), which appendix A lists among the controls'
+    // words. Mark read, Not a question and Copy id are `RowAction`'s names, as on the row's menu.
 
     /// The Pane button, in the navigation bar and on the needs-the-pane bar (§6.1, §6.4, §6.9).
     public static let pane = "Pane"
@@ -316,8 +316,8 @@ public enum Lines {
     /// Under a permission dialog's command that the producer clipped (C1.2's `command.clipped`, §4.3 row 8).
     public static let commandClipped = "command clipped"
 
-    // The words of the answer bar's and the item screen's controls (§6.2 to §6.4, §6.8, §8.3), which appendix A does not
-    // list since they are no lines. A notice's Next, `NoticeActions.next`, and a row's More options, `RowAction.more`, read
+    // The words of the answer bar's and the item screen's controls (§6.2 to §6.4, §6.8, §8.3), which appendix A lists
+    // among the controls' words. A notice's Next, `NoticeActions.next`, and a row's More options, `RowAction.more`, read
     // these (ruling on Task 33's words, Task 35b).
 
     /// Opens the sheet of every option, when the item has more than the four the bar shows (§6.4, UX-17).
@@ -415,14 +415,14 @@ public enum Lines {
         "\(invite.gateway) · \(invite.lan.host):\(invite.lan.port) · \(invite.wg.host):\(invite.wg.port)"
     }
 
-    /// The question's button that goes on with the pairing link, a control's word that appendix A does not list.
+    /// The question's button that goes on with the pairing link, a control's word that appendix A lists as such.
     public static let replace = "Replace"
-    /// The pairing screen's button that opens the camera's scanner of the pairing code, a control's word that appendix A does
-    /// not list.
+    /// The pairing screen's button that opens the camera's scanner of the pairing code, a control's word that appendix A lists
+    /// as such.
     public static let scan = "Scan"
 
-    /// The pairing screen's line above Scan, which says what to scan and where it comes from (M57; an appendix A row the docs
-    /// pass adds).
+    /// The pairing screen's line above Scan, which says what to scan and where it comes from (M57; an appendix A
+    /// row).
     public static let scanHint = "Run agent-inbox pair on hera, then scan its code."
 
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
@@ -544,7 +544,7 @@ public enum Lines {
         "Confirm: \(effect)."
     }
 
-    // The words of the chat screen's controls (§7.2, §7.7), which appendix A does not list since they are no lines. Done for
+    // The words of the chat screen's controls (§7.2, §7.7), which appendix A lists among the controls' words. Done for
     // now, Mark read and Not a question are `RowAction`'s names, as on the row's menu; Send, Next, Pane, Undo and Cancel are the
     // stream's and the item screen's.
 
@@ -603,7 +603,7 @@ public enum Lines {
     public static let buildHasExpired = "This build has expired"
 
     /// The segment for the device's own alarms John has not acknowledged, second in the line: `1 alarm` or `{n} alarms`
-    /// (C10.2; ruling on F2; an appendix A row the docs pass adds).
+    /// (C10.2; ruling on F2; an appendix A row).
     public static func standingAlarms(_ n: Int) -> String {
         n == 1 ? "1 alarm" : "\(n) alarms"
     }
@@ -635,7 +635,7 @@ public enum Lines {
         confirmControl("undo decision \(decision)")
     }
 
-    // The words of the history screen's controls (§5.4), which appendix A does not list since they are no lines. Chat is
+    // The words of the history screen's controls (§5.4), which appendix A lists among the controls' words. Chat is
     // `RowAction`'s name, as on the row's menu, and Cancel is the item screen's.
 
     /// The history's filter to the items John answered himself, the untimed alternative to the undo strip (§5.4).
@@ -652,12 +652,12 @@ public enum Lines {
     // The history's search shows a line at each of two ends that hera's own words do not cover.
 
     /// What the search shows when hera has no hit for what John typed, in place of the system's `No Results for “…”`: the answer
-    /// to "did I miss one" that is no (§5.4; review 1 of Task 35, a line appendix A does not list yet).
+    /// to "did I miss one" that is no (§5.4; review 1 of Task 35; an appendix A row).
     public static let searchFoundNothing = "Nothing found."
 
     /// What the search shows when it could not be done and hera gave no line of its own: its answer could not be read, the
     /// pairing has ended, or a key could not be used. A refusal shows hera's reason as it stands (C0.6), and no listener
-    /// answering shows `offline(lastSynced:)` (review 1 of Task 35, a line appendix A does not list yet).
+    /// answering shows `offline(lastSynced:)` (review 1 of Task 35; an appendix A row).
     public static let searchFailed = "Search failed."
 
     // MARK: The history's footer (§5.4, C10.1)
@@ -717,7 +717,7 @@ public enum Lines {
     // MARK: The pane (§6.9; appendix A)
 
     /// Puts the command that attaches a terminal to the session on the pasteboard (`AttachCommand`): the pane's one control, a
-    /// word that appendix A does not list since it is no line.
+    /// word that appendix A lists among the controls' words.
     public static let copy = "Copy"
 
     /// When hera captured the pane, `as of 14:20:05`, and when it took the health snapshot. `timeS` is the `{time_s}` of C11.0,
@@ -745,7 +745,7 @@ public enum Lines {
     }
 
     // The health view's sections, the names of what each shows and the words of its values and controls, which appendix A
-    // does not list since they are no lines. The snapshot's own words, as a source's state or a cause, show as they were sent.
+    // lists among the controls' words. The snapshot's own words, as a source's state or a cause, show as they were sent.
 
     public static let gateway = "Gateway"
     public static let scanner = "Scanner"
@@ -824,7 +824,7 @@ public enum Lines {
     public static let exportTimeLog = "Export time log"
 
     // The health view's values that the device composes around the snapshot's words, from `hostHealth` to `rosterDevice`
-    // below, are lines appendix A does not list yet.
+    // below, are appendix A's lines.
 
     /// A host the scanner watches (C10.1 `hosts[]`): `reachable · 0 open · 0 blocking`, or `unreachable since 13:02 · 2 open · 1
     /// blocking`. `since` is the `{time}` of C11.0, from `hm`, of the host's `since`, or `nil` when the snapshot gives none,
@@ -861,7 +861,7 @@ public enum Lines {
     }
 
     /// The health view's value for a field the snapshot gives as null, as the scanner's before any pass or the router copy's
-    /// commit before the first approval (C10.1, CC-3; F19): `—` (a line appendix A does not list yet).
+    /// commit before the first approval (C10.1, CC-3; F19): `—` (an appendix A row).
     public static let noValue = "\u{2014}"
 
     /// `seconds(_:)`, or `noValue` for `nil`.
@@ -887,7 +887,7 @@ public enum Lines {
     }
 
     /// The question asked before a revocation goes, which C3.6's `confirmed` stands for: `Revoke iPad?`, the device's name as it
-    /// stands (a line appendix A does not list yet).
+    /// stands (an appendix A row).
     public static func confirmRevoke(_ name: String) -> String {
         "Revoke \(name)?"
     }
@@ -915,10 +915,10 @@ public enum Lines {
         commit.map { shortCommit($0) } ?? noValue
     }
 
-    /// Under a diff that hera cut, `diff_truncated` (C3.2: each diff is capped at 256 KiB; a line appendix A does not list yet).
+    /// Under a diff that hera cut, `diff_truncated` (C3.2: each diff is capped at 256 KiB; an appendix A row).
     public static let diffTruncated = "Diff truncated at 256 KiB"
 
-    // The review's sections, words that appendix A does not list since they are no lines.
+    // The review's sections, words that appendix A lists among the controls' words.
 
     public static let commits = "Commits"
     public static let files = "Files"
@@ -927,7 +927,7 @@ public enum Lines {
     // MARK: The conductors (§7.8, CC-22)
 
     /// A conductor's line under its name: `director · hera · running`, its role and host as the fleet gave them, then whether it
-    /// runs, `running` or `not running`; the host is left out when the fleet gives none (a line appendix A does not list yet).
+    /// runs, `running` or `not running`; the host is left out when the fleet gives none (an appendix A row).
     public static func conductor(role: String, host: String?, running: Bool) -> String {
         ([role] + (host.map { [$0] } ?? []) + [running ? "running" : "not running"]).joined(separator: " · ")
     }
@@ -937,7 +937,7 @@ public enum Lines {
 
     // MARK: The iPad's columns and windows (§11)
 
-    // The words of the iPad's sidebar, inspector and windows, which appendix A does not list since they are no lines. The
+    // The words of the iPad's sidebar, inspector and windows, which appendix A lists among the controls' words. The
     // sidebar's first entry is `inboxTitle(unread:unreachable:)` without the unreachable hosts, `Inbox 44`, and its Fleet
     // group holds `conductors`.
 
@@ -953,11 +953,11 @@ public enum Lines {
     // MARK: The key map (§11)
 
     /// The line under a risky or protected item's options once a digit, `y` or `n` has armed one of them, which Return then
-    /// answers (§6.7, §11; a line appendix A does not list yet).
+    /// answers (§6.7, §11; an appendix A row).
     public static let returnToConfirm = "Return to confirm"
 
-    // The words of the key map's sheet, the command palette and the menu bar's commands, which appendix A does not list since
-    // they are no lines. The commands are otherwise named as the screens name their controls: `nextItem`, `previousItem`,
+    // The words of the key map's sheet, the command palette and the menu bar's commands, which appendix A lists among the
+    // controls' words. The commands are otherwise named as the screens name their controls: `nextItem`, `previousItem`,
     // `pane`, `undo`, `send`, `search`, `read`, `conductors`, `inspector`, `yes`, `no`, and `RowAction`'s Open and Chat.
 
     /// The sheet `?` opens, which shows the key map's table (`KeyMap.rows`).
@@ -994,17 +994,17 @@ public enum Lines {
         "Full swipe turned off: \(n) of \(m) corrected"
     }
 
-    /// The hold's stepper, from 0 to 5 s (§6.6): `Hold 3 s` (a line appendix A does not list yet).
+    /// The hold's stepper, from 0 to 5 s (§6.6): `Hold 3 s` (an appendix A row).
     public static func hold(seconds: Int) -> String {
         "Hold \(seconds) s"
     }
 
     /// The full swipe's picker (§5.6): it governs only the swipe that answers, so it says so (ruling on Task 36's words; an
-    /// appendix A row the docs pass adds).
+    /// appendix A row).
     public static let fullSwipe = "Full swipe to answer"
 
     /// The full swipe's footer, under its picker: the swipe that marks a notice read or a chat done for now is not the
-    /// setting's (ruling on Task 36's words; an appendix A row the docs pass adds).
+    /// setting's (ruling on Task 36's words; an appendix A row).
     public static let fullSwipeFooter = "A full swipe still marks a notice read or a chat done for now."
 
     /// Each choice of the full swipe's picker: `On`, `Off` and `Automatic`.
@@ -1118,13 +1118,13 @@ public enum Lines {
     /// set, a migration that fails on a full disk, or a damaged store that cannot be moved aside; and the pairing screen's
     /// once a pairing hera took cannot be read back from the store. The next launch tries again in both; the window also
     /// tries at each return to the front and at each link, the pairing screen not, so the line claims the launch alone
-    /// (ruling on Task 35b's claim). The error itself goes to the unified log, never to the screen (review 1 of Task 30b; a
-    /// line appendix A does not list yet).
+    /// (ruling on Task 35b's claim). The error itself goes to the unified log, never to the screen (review 1 of Task 30b; an
+    /// appendix A row).
     public static let storeCouldNotOpen = "Store could not open: tries again at the app's next launch"
 
     /// The 2 s line of a sheet whose read of the store failed, as while the device locks (§13.7): `Not sent ({n}) · Review`'s
-    /// answers, or the filter's choices, which then show as they were (ruling on Task 32's reads, Task 35b; a line appendix A
-    /// does not list yet).
+    /// answers, or the filter's choices, which then show as they were (ruling on Task 32's reads, Task 35b; an appendix A
+    /// row).
     public static let storeCouldNotBeRead = "Store could not be read."
 
     // MARK: The Face ID prompt (§13.3)
