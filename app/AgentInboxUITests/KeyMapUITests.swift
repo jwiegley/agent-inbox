@@ -145,7 +145,7 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertTrue(poll.waitForExistence(timeout: 10))
         poll.tap()
         XCTAssertTrue(header.waitForExistence(timeout: 5))
-        sleep(1)
+        settled(header)
         let top = header.frame.minY, shown = panelTop() - (top - 16)
         XCTAssertGreaterThan(end.frame.maxY, panelTop() + shown, "the poll's text is longer than two pages")
         space()
@@ -165,32 +165,53 @@ final class KeyMapUITests: XCTestCase {
 
     /// A page turned on one item stays with it (review 1 of Task 39): the item the pass comes to next opens at its top, as a
     /// mail message does (§6.2), however often Space was typed before. Here at AX5, where the poll's text is longer than the
-    /// column it is drawn ahead in: the Positron poll is opened, paged and skipped with J, and the pass comes back to the
-    /// top of the stream, the poll, whose screen was drawn ahead.
+    /// column. The bug showed only on a screen drawn ahead, so the test is built on one: the poll, the pass's first item,
+    /// is opened and paged, and J skips it to the next item, the Positron poll, which is the one the pager draws ahead
+    /// while the first shows (ruling on Task 39's page-turn premise). Every item's header stands at the same place at rest.
     func testAPageTurnStaysWithItsItem() {
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
-        let positron = app.row("qna:7d0e4b1c9a2f"), header = app.staticTexts["item-header"]
-        XCTAssertTrue(positron.waitForExistence(timeout: 10))
-        positron.tap()
-        XCTAssertTrue(app.staticTexts["2 of 11"].waitForExistence(timeout: 5))
-        detailShows("Retry the shard on gpu-7?")
-        sleep(1)
-        let top = header.frame.minY
-        space()
-        XCTAssertLessThan(header.frame.minY, top - 20, "Space paged the Positron poll")
-        app.typeKey("j", modifierFlags: [])
+        let poll = app.row("qna:2b3b5c56de32"), header = app.staticTexts["item-header"]
+        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        poll.tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         detailShows("Write the migration for file (2) only, or both?")
-        sleep(1)
-        XCTAssertEqual(header.frame.minY, top, accuracy: 1, "the poll opens at its top")
+        settled(header)
+        let top = header.frame.minY
+        space()
+        XCTAssertLessThan(header.frame.minY, top - 20, "Space paged the poll")
+        app.typeKey("j", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["2 of 11"].waitForExistence(timeout: 5))
+        detailShows("Retry the shard on gpu-7?")
+        settled(header)
+        XCTAssertEqual(header.frame.minY, top, accuracy: 1, "the item drawn ahead opens at its top")
     }
 
-    /// Space, or ⇧Space for `up`, and a second for the page to settle.
+    /// Space, or ⇧Space for `up`, then the page settled (`settled(_:)`).
     private func space(up: Bool = false) {
         app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: up ? .shift : [])
-        sleep(1)
+        settled(app.staticTexts["item-header"])
+    }
+
+    /// Waits until `element`'s top edge holds still across two reads, one of XCTest's polls apart, as a page's scroll ends,
+    /// in place of a fixed sleep that could read a frame mid-scroll (M48).
+    private func settled(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let reads = Reads()
+        let still = NSPredicate { _, _ in
+            MainActor.assumeIsolated {
+                reads.values.append(element.frame.minY)
+                let last = reads.values.suffix(2)
+                return last.count == 2 && abs(last.first! - last.last!) < 0.5
+            }
+        }
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: still, object: nil)], timeout: 10)
+        XCTAssertEqual(result, .completed, "\(element) kept moving", file: file, line: line)
+    }
+
+    /// The reads `settled(_:)` compares.
+    private final class Reads {
+        var values: [CGFloat] = []
     }
 
     /// The top edge of the pinned panel: its padding, 16 pt, above its first line, the question.
@@ -265,10 +286,22 @@ final class KeyMapUITests: XCTestCase {
         composer.typeText("yes j1")
         XCTAssertEqual((composer.value as? String)?.lowercased(), "yes j1")
         XCTAssertTrue(composer.exists, "J left the chat")
-        palette(finding: "Send")
+        // ⌘K opens the palette. When XCTest leaves the ⌘ off, the bare K is the composer's, as every letter is while John
+        // writes: it is taken out again before ⌘K is typed once more, so that what is sent is checked, not assumed (M48).
+        let field = app.textFields["palette-field"]
+        for _ in 0..<3 where !field.exists {
+            app.typeKey("k", modifierFlags: .command)
+            if field.waitForExistence(timeout: 3) { break }
+            if (composer.value as? String)?.lowercased() == "yes j1k" { composer.typeText(XCUIKeyboardKey.delete.rawValue) }
+        }
+        XCTAssertTrue(field.exists)
+        field.typeText("Send")
         app.buttons["palette-action-Send"].tap()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Message to ingest-worker-3"].exists)
+        // The message sent is the composer's letters, J and 1 among them, as typed.
+        let sent = NSPredicate(format: "label ==[c] %@", "yes j1")
+        XCTAssertTrue(app.staticTexts.matching(sent).firstMatch.waitForExistence(timeout: 5))
     }
 
     /// ⌘2, ⌘3 and ⌘1 show the read history, the conductors and the stream, as the sidebar's entries do.
@@ -286,8 +319,8 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
         let status = app.staticTexts["inspector-status"]
         command("i", [.command, .option], until: status)
+        // One ⌥⌘I hides it: a second press is never typed, so that an inspector that hid only on a second would fail (M48).
         app.typeKey("i", modifierFlags: [.command, .option])
-        if !status.waitForNonExistence(timeout: 3), status.exists { app.typeKey("i", modifierFlags: [.command, .option]) }
         XCTAssertTrue(status.waitForNonExistence(timeout: 5))
     }
 }
