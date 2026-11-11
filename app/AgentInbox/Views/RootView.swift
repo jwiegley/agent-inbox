@@ -150,7 +150,7 @@ struct RootView: View {
             .inspector(isPresented: $inspecting) {
                 // Made only while it shows, so that its pane reads nothing, and puts no Copy in the bar, while it is hidden.
                 if inspecting {
-                    InspectorView(app: app, itemId: shown)
+                    InspectorView(app: app, itemId: shown, detailPane: detailPane)
                 }
             }
         }
@@ -246,6 +246,13 @@ struct RootView: View {
         case .chat(let id)?: id
         default: nil
         }
+    }
+
+    /// The pane the detail column shows on top, pushed over its item, if any, whose session the inspector then does not read
+    /// a second time (M16).
+    private var detailPane: PaneSession? {
+        guard case .pane(let session)? = path.last else { return nil }
+        return session
     }
 
     /// Whether the screen on top of the detail column draws the strip, an item's pager or a chat, which the content column's
