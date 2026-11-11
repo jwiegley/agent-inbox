@@ -6,18 +6,20 @@ import SwiftUI
 /// diff shows as hera sent it, a diff in SF Mono and scrolling sideways so that no line is wrapped, with `Diff truncated at 256
 /// KiB` under one hera cut (C3.2).
 ///
-/// Approve, under them, asks `Approve {first 7 of the commit}?` and then approves the newest commit listed, the first, which is
-/// the one a refresh takes, signed with `sig` from John's unlocked phone; once hera has taken it the review is read again, so
-/// that it lists what is left (C3.5; ruling on Task 28's approval, Task 30b). hera's refusal, such as `Already approved.`, or
-/// the offline line shows as it stands (`ReviewModel.line`). Views call `Lines` members and compose no text (C11.0).
+/// Approve, under them, is offered for the review's head (`ReviewModel.approvable`), the one commit hera takes from the phone,
+/// even when no listed commit is the head; it asks `Approve {first 7 of the head}?` and then approves it, signed with `sig`
+/// from John's unlocked phone, and the model reads the review again after every attempt (C3.5; ruling on F5, F6, F15, F20).
+/// While a diff of the review is altered, `Lines.reviewAltered` stands in its place: only hera's terminal approves it. hera's
+/// refusal, such as `The review changed: look again.`, or the offline line shows as it stands (`ReviewModel.line`). Views
+/// call `Lines` members and compose no text (C11.0).
 struct ReviewView: View {
     let app: InboxApp
     let kind: ReviewModel.Kind
 
     /// The review's model, made from the pairing's client (`InboxApp.client`); `nil` without a pairing, which lists nothing.
     @State private var model: ReviewModel?
-    /// The commit John asked to approve and has not yet confirmed.
-    @State private var approving: CommitInfo?
+    /// The head John asked to approve and has not yet confirmed.
+    @State private var approving: String?
     /// Whether an approval is on its way, so that a second tap sends nothing more.
     @State private var sending = false
 
@@ -48,14 +50,15 @@ struct ReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .bottom) { approveBar }
         .confirmationDialog(
-            Text(verbatim: approving.map { Lines.approveCommit(Lines.shortCommit($0.commit)) } ?? ""),
+            Text(verbatim: approving.map { Lines.approveCommit(Lines.shortCommit($0)) } ?? ""),
             isPresented: confirming, titleVisibility: .visible, presenting: approving
-        ) { commit in
+        ) { head in
             Button {
-                approve(commit)
+                approve(head)
             } label: {
                 Text(verbatim: Lines.approve)
             }
+            .accessibilityIdentifier("confirm-approve")
             Button(role: .cancel) {
                 approving = nil
             } label: {
@@ -108,12 +111,13 @@ struct ReviewView: View {
         }
     }
 
-    /// Approve, for the newest commit listed, while there is one.
+    /// Approve, for the review's head while the phone may approve it; `Lines.reviewAltered` in its place while a diff is
+    /// altered.
     @ViewBuilder
     private var approveBar: some View {
-        if let newest = model?.commits.first {
+        if let head = model?.approvable {
             Button {
-                approving = newest
+                approving = head
             } label: {
                 Text(verbatim: Lines.approve)
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -122,6 +126,12 @@ struct ReviewView: View {
             .disabled(sending)
             .frame(maxWidth: 420)
             .padding(.horizontal)
+        } else if model?.diffAltered == true {
+            Text(verbatim: Lines.reviewAltered)
+                .font(.footnote)
+                .frame(maxWidth: 420, alignment: .leading)
+                .padding()
+                .accessibilityIdentifier("review-altered")
         }
     }
 
@@ -129,13 +139,13 @@ struct ReviewView: View {
         Binding(get: { approving != nil }, set: { if !$0 { approving = nil } })
     }
 
-    /// Approves `commit`, which John has confirmed, and reads the review again once hera has taken it.
-    private func approve(_ commit: CommitInfo) {
+    /// Approves `head`, which John has confirmed; the model reads the review again whatever hera answers.
+    private func approve(_ head: String) {
         approving = nil
         guard let model, !sending else { return }
         sending = true
         Task {
-            if await model.approve(commit: commit.commit) { await model.load() }
+            _ = await model.approve(head)
             sending = false
         }
     }

@@ -184,30 +184,62 @@ public struct Conductor: Codable, Hashable, Sendable {
     }
 }
 
-/// `GET /v1/router` (C3.2): the commits since the approved one and the vendored files that changed. The response also
-/// carries `approved`, `head` and `drift`, which no screen reads yet, so they are not decoded.
+/// `GET /v1/router` (C3.2): the approved copy, the conductor repository's `head`, the commits since the approved one that
+/// change the six vendored files, and those files with their diffs. The phone approves only `head`, which a commit outside
+/// those files can make no listed commit, and only while no file's diff is altered (C3.5; F5, F6, F15, F20). `drift` is not
+/// decoded: no screen reads it.
 public struct RouterResponse: Codable, Hashable, Sendable {
+    /// The approved copy's commit, `nil` before the first approval, which only the terminal makes (§16.0).
+    public var approved: ReviewApproval?
+    /// The repository's HEAD, 40 hex: the one commit the phone may approve.
+    public var head: String?
     public var commits: [CommitInfo]
     public var files: [FileDiff]
 
-    public init(commits: [CommitInfo], files: [FileDiff]) {
+    public init(approved: ReviewApproval?, head: String?, commits: [CommitInfo], files: [FileDiff]) {
+        self.approved = approved
+        self.head = head
         self.commits = commits
         self.files = files
     }
 }
 
-/// `GET /v1/builds` (C3.2): the app repository since the last approved commit. The response also carries `approved`
-/// and `head`, which no screen reads yet, so they are not decoded.
+/// `GET /v1/builds` (C3.2): the approved build, the app repository's `head`, the commits since the approved one that change
+/// `app/`, and the diff of `app/` from it. The phone approves only `head`, and only while the diff is not altered (C3.5; F5,
+/// F6, F15, F20).
 public struct BuildsResponse: Codable, Hashable, Sendable {
+    /// The approved build's commit, `nil` before the first approval.
+    public var approved: ReviewApproval?
+    /// The repository's HEAD, 40 hex: the one commit the phone may approve.
+    public var head: String?
     public var commits: [CommitInfo]
     /// A unified diff, as sent.
     public var diff: String?
     public var diffTruncated: Bool
+    /// Whether the sanitizer changed the diff, masking a span or removing a code point, or git's diff could not be shown
+    /// whole (C3.2): only the terminal approves such a review.
+    public var diffAltered: Bool
 
-    public init(commits: [CommitInfo], diff: String?, diffTruncated: Bool) {
+    public init(
+        approved: ReviewApproval?, head: String?, commits: [CommitInfo], diff: String?, diffTruncated: Bool, diffAltered: Bool
+    ) {
+        self.approved = approved
+        self.head = head
         self.commits = commits
         self.diff = diff
         self.diffTruncated = diffTruncated
+        self.diffAltered = diffAltered
+    }
+}
+
+/// A review's `approved` (C3.2): the commit approved last. Its `approved_at` and `approved_by` are not decoded: no screen
+/// reads them.
+public struct ReviewApproval: Codable, Hashable, Sendable {
+    /// 40 hex.
+    public var commit: String
+
+    public init(commit: String) {
+        self.commit = commit
     }
 }
 
@@ -235,13 +267,18 @@ public struct FileDiff: Codable, Hashable, Sendable {
     /// A unified diff, capped at 256 KiB by the gateway.
     public var diff: String
     public var diffTruncated: Bool
+    /// Whether the sanitizer changed this file's diff (C3.2): only the terminal approves a review with such a file.
+    public var diffAltered: Bool
 
-    public init(path: String, approvedSha256: String, headSha256: String, diff: String, diffTruncated: Bool) {
+    public init(
+        path: String, approvedSha256: String, headSha256: String, diff: String, diffTruncated: Bool, diffAltered: Bool = false
+    ) {
         self.path = path
         self.approvedSha256 = approvedSha256
         self.headSha256 = headSha256
         self.diff = diff
         self.diffTruncated = diffTruncated
+        self.diffAltered = diffAltered
     }
 }
 

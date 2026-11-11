@@ -563,11 +563,61 @@ import AgentInboxFixtures
         let file = try JSONSerialization.jsonObject(with: Fixtures.data("router")) as? [String: Any]
         #expect(Set(file?.keys.map { $0 } ?? []) == ["approved", "head", "commits", "files", "drift"])
     }
+    func refusalCode(_ call: () async throws -> some Sendable) async -> (Int, String)? {
+        do {
+            _ = try await call()
+            return nil
+        } catch let GatewayError.refused(status, body) {
+            return (status, body.error.code)
+        } catch {
+            return (0, "\(error)")
+        }
+    }
+
+    /// The fake judges a review's approval as hera judges the phone's (C3.5; F22 point 1): only the head, which the router's
+    /// fixture lists no commit for; 409 `review_stale` for a commit it lists that is not the head, 422 `unknown_commit` for
+    /// one it does not list, 400 `malformed` for no commit's form, 422 `review_altered` for the builds' head, whose diff is
+    /// altered, and 409 `already_approved` for the head once approved.
+    @Test func anApprovalIsJudgedAsHeraJudgesThePhones() async throws {
+        let (_, c, _) = setup()
+        let review = try await c.call(.router())
+        let head = try #require(review.head), listed = try #require(review.commits.first?.commit)
+        #expect(head != listed && !review.commits.contains { $0.commit == head })
+        var code = await refusalCode { try await c.call(.approveRouter(commit: listed)) }
+        #expect(code?.0 == 409 && code?.1 == "review_stale")
+        code = await refusalCode { try await c.call(.approveRouter(commit: String(repeating: "0", count: 40))) }
+        #expect(code?.0 == 422 && code?.1 == "unknown_commit")
+        code = await refusalCode { try await c.call(.approveRouter(commit: "2f9b1d6")) }
+        #expect(code?.0 == 400 && code?.1 == "malformed")
+        let builds = try await c.call(.builds())
+        #expect(builds.diffAltered)
+        code = await refusalCode { try await c.call(.approveBuild(commit: try #require(builds.head))) }
+        #expect(code?.0 == 422 && code?.1 == "review_altered")
+        code = await refusalCode { try await c.call(.approveBuild(commit: String(repeating: "1", count: 40))) }
+        #expect(code?.0 == 422 && code?.1 == "unknown_commit")
+        #expect(try await c.call(.approveRouter(commit: head)).auditSeq == 1)
+        code = await refusalCode { try await c.call(.approveRouter(commit: head)) }
+        #expect(code?.0 == 409 && code?.1 == "already_approved")
+    }
+
+    /// An approval changes what the review lists, as hera's does (M45): the head is now the approved commit, by this device,
+    /// and no commit or change is left.
+    @Test func anApprovalLeavesNothingToReview() async throws {
+        let (_, c, _) = setup()
+        let head = try #require(try await c.call(.router()).head)
+        _ = try await c.call(.approveRouter(commit: head))
+        let after = try await c.call(.router())
+        #expect(after.approved?.commit == head && after.head == head && after.commits.isEmpty && after.files.isEmpty)
+        let builds = try await c.call(.builds())
+        #expect(builds.approved?.commit != builds.head && !builds.commits.isEmpty)
+    }
+
     @Test func approvalsAndTheRosterCallsAnswer200() async throws {
         let (_, c, clock) = setup()
-        let commit = String(repeating: "a", count: 40)
-        let router = try await c.call(.approveRouter(commit: commit)), builds = try await c.call(.approveBuild(commit: commit))
-        #expect(router.commit == commit && router.approvedAt == WireTime(date: clock.now) && router.auditSeq == 1 && builds.auditSeq == 2)
+        // The router's head is taken; the builds' review is altered, which only the terminal approves (F22 point 1).
+        let head = try await c.call(.router()).head ?? ""
+        let router = try await c.call(.approveRouter(commit: head))
+        #expect(router.commit == head && router.approvedAt == WireTime(date: clock.now) && router.auditSeq == 1)
         let approved = try await c.call(.approveDevice(id: "111111111111")).device
         #expect(approved.deviceId == "111111111111" && approved.state == .active && approved.awaiting.isEmpty &&
                 approved.approvedBy == "device:7c1e2b9a40d3")

@@ -123,7 +123,8 @@ final class SideUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Digest · nix-steward"].waitForExistence(timeout: 5) && app.buttons["Undo"].exists)
     }
 
-    /// The builds' review (§14.3): its commit as hera listed it, and its one diff, as sent.
+    /// The builds' review (§14.3): its commit as hera listed it, and its one diff, as sent. The fixture's diff is altered, so
+    /// no Approve is offered, and C11.1's `review_altered` line says that hera's terminal approves it (F5).
     func testTheBuildsReviewShowsItsCommitAndItsDiff() {
         app.buttons["freshness"].tap()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
@@ -131,23 +132,46 @@ final class SideUITests: XCTestCase {
         app.buttons["Review builds"].tap()
         XCTAssertTrue(app.staticTexts["app: note how to regenerate the project after editing project.yml"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'diff --git a/app/README.md b/app/README.md'")).firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["e4a6c8b"].exists && app.buttons["Approve"].exists)
+        XCTAssertTrue(app.staticTexts["e4a6c8b"].exists)
+        XCTAssertTrue(app.staticTexts["Masked or invisible content in the diff: approve it at hera's terminal."].exists)
+        XCTAssertFalse(app.buttons["Approve"].exists)
         XCTAssertFalse(app.staticTexts["Diff truncated at 256 KiB"].exists)
     }
 
-    /// Approve asks about the newest commit by its first 7 hex before anything goes (§12.1), and its closing, Cancel, sends
-    /// nothing.
-    func testApproveAsksAboutTheCommitFirst() {
+    /// Opens the router copy's review from the health view.
+    private func openTheRouterReview() {
         app.buttons["freshness"].tap()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 5))
         for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeTheDetail(up: true) }
         app.buttons["Review router"].tap()
         XCTAssertTrue(app.buttons["Approve"].waitForExistence(timeout: 5))
+    }
+
+    /// Approve asks about the review's head by its first 7 hex before anything goes (§12.1, C3.5): the fixture's head is a
+    /// commit outside the six files, which the review lists no row for (F5). Its closing, Cancel, sends nothing: the commit
+    /// is still listed and Approve still offered, as they would not be once hera took an approval (M19).
+    func testApproveAsksAboutTheCommitFirst() {
+        openTheRouterReview()
         app.buttons["Approve"].tap()
-        XCTAssertTrue(app.staticTexts["Approve 2f9b1d6?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Approve 9e8d7c6?"].waitForExistence(timeout: 5))
         // A sheet or a popover, as iOS 26 draws it, which has no Cancel: a tap outside closes it (as in HistoryUITests).
         if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() } else { app.otherElements["PopoverDismissRegion"].tap() }
-        XCTAssertTrue(app.staticTexts["Approve 2f9b1d6?"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Approve 9e8d7c6?"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Approve"].exists)
+        XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].exists)
+        XCTAssertTrue(app.staticTexts["2f9b1d6"].exists)
+    }
+
+    /// The dialog's own Approve approves the head, and the review, read again, lists what is left: nothing, so the commit
+    /// row and Approve go (F5, M19, M45).
+    func testApprovingTheHeadLeavesNothingToReview() {
+        openTheRouterReview()
+        app.buttons["Approve"].tap()
+        XCTAssertTrue(app.staticTexts["Approve 9e8d7c6?"].waitForExistence(timeout: 5))
+        let confirm = app.buttons["confirm-approve"]
+        if confirm.exists { confirm.tap() } else { app.buttons.matching(NSPredicate(format: "label == 'Approve'")).allElementsBoundByIndex.last?.tap() }
+        XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Approve"].exists)
+        XCTAssertFalse(app.staticTexts["2f9b1d6"].exists)
     }
 }

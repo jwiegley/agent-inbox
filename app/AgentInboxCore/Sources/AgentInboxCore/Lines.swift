@@ -884,6 +884,10 @@ public enum Lines {
 
     // MARK: The reviews (§12.1, §14.3, C3.2, C3.5; appendix A)
 
+    /// In place of a review's Approve while a diff of it is altered: C11.1's `review_altered` line, which hera would answer an
+    /// approval with, shown by the device before any is sent (C3.2, C3.5; ruling on F5, an appendix A row).
+    public static let reviewAltered = "Masked or invisible content in the diff: approve it at hera's terminal."
+
     /// The confirmation asked before a review's commit is approved (§12.1; appendix A): `Approve 2f9b1d6?`. `commit` is the
     /// commit as the review shows it, `shortCommit(_:)`.
     public static func approveCommit(_ commit: String) -> String {

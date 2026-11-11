@@ -31,8 +31,11 @@ import Foundation
 ///   `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the messages posted since.
 /// - `POST /v1/items/{id}/chat` and `POST /v1/chats`: the chat of a steward, a discussion or a conductor. The conductor's chat
 ///   item is logged once.
-/// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), `/v1/fleet`, `/v1/router` and `/v1/builds` (their files).
-/// - `POST /v1/router/approve` and `/v1/builds/approve` and the roster calls: 200. `POST /v1/presence`: 204.
+/// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), `/v1/fleet`, and `/v1/router` and `/v1/builds`, which start as
+///   their files: the router's head is a commit it does not list, one outside the six files, and the builds' diff is altered.
+/// - `POST /v1/router/approve` and `/v1/builds/approve`: as hera judges the phone's (C3.5): the head alone, 409 `review_stale`
+///   for another listed commit, 422 `unknown_commit` for any other, 422 `review_altered` while a diff is altered, 409
+///   `already_approved`; one it takes moves the review on, as hera's does. The roster calls: 200. `POST /v1/presence`: 204.
 ///   `POST /v1/refresh`: 202. `POST /v1/pair`: 202 with the comparison code of C6.3.
 ///
 /// Anything scripted wins over all of it, and anything else is answered 404 `not_found`.
@@ -219,11 +222,15 @@ private struct Gateway {
     var holdOrder: [String] = []
     var bindings: [String: Binding] = [:]
     var approvals = 0
+    /// The two reviews as `GET /v1/router` and `GET /v1/builds` serve them now, by name: their files at first, then as each
+    /// approval leaves them (M45).
+    var reviews: [String: JSONValue]
 
     /// Reads the fixture's manifest: its events, each the item of a file with the event's `seq` as its own (C1.1), and the
     /// context moved out of the snapshot (C2.1) and kept for the call that returns it.
     init(fixture: String, now: @escaping @Sendable () -> Date) {
         self.now = now
+        reviews = ["router": parse(Fixtures.data("router")), "builds": parse(Fixtures.data("builds"))]
         let manifest = parse(Fixtures.data(fixture))
         guard let entries = manifest["events"]?.arrayValue, let counts = manifest["counts"] else {
             preconditionFailure("FakeGateway: \(fixture).json holds no events and counts")
@@ -341,15 +348,16 @@ private struct Gateway {
             if let ids = path("v1/chats/*/messages") { return messages(chat: ids[0], query) }
             if let ids = path("v1/sessions/*/pane") { return pane(session: ids[0]) }
             if path("v1/fleet") != nil { return Reply(status: 200, body: Fixtures.data("fleet")) }
-            if path("v1/router") != nil { return Reply(status: 200, body: Fixtures.data("router")) }
-            if path("v1/builds") != nil { return Reply(status: 200, body: Fixtures.data("builds")) }
+            if path("v1/router") != nil { return reply(200, reviews["router"] ?? .null) }
+            if path("v1/builds") != nil { return reply(200, reviews["builds"] ?? .null) }
         case "POST":
             if path("v1/pair") != nil { return try pair(request) }
             if path("v1/presence") != nil { return Reply(status: 204, body: Data()) }
             if path("v1/refresh") != nil {
                 return reply(202, obj(["request_id": .string(Ids.newUUID()), "requested_at": stamp(currentTime)]))
             }
-            if path("v1/router/approve") != nil || path("v1/builds/approve") != nil { return try approve(request) }
+            if path("v1/router/approve") != nil { return try approve(request, review: "router") }
+            if path("v1/builds/approve") != nil { return try approve(request, review: "builds") }
             if let ids = path("v1/devices/*/approve") { return device(ids[0], revoked: false) }
             if let ids = path("v1/devices/*/revoke") { return device(ids[0], revoked: true) }
             if path("v1/breaker/reset") != nil {
@@ -571,9 +579,40 @@ private struct Gateway {
         ]))
     }
 
-    private mutating func approve(_ request: HTTPRequest) throws(Refusal) -> Reply {
-        guard let commit = try object(of: request)["commit"]?.stringValue else { throw malformed }
+    /// An approval of the review `name` as hera judges the phone's (C3.5; `gitrepo.check_approval` with `listed_only`; F22
+    /// point 1), in hera's order: a body with no commit of C0.5's form is 400 `malformed`; before the first approval, and for a
+    /// commit that is neither the review's head nor one it lists, 422 `unknown_commit`; a listed commit that is not the head,
+    /// 409 `review_stale`; the head while a diff is altered, 422 `review_altered`; the approved commit again, 409
+    /// `already_approved`. One it takes moves the review on as hera's does (M45): its head is approved, by this device, and it
+    /// lists no commit and no change since.
+    private mutating func approve(_ request: HTTPRequest, review name: String) throws(Refusal) -> Reply {
+        guard let commit = try object(of: request)["commit"]?.stringValue, Ids.isCommit(commit) else { throw malformed }
+        let unknownCommit = refusal(422, "unknown_commit", "Unknown commit.")
+        guard let review = reviews[name], let approved = review["approved"]?["commit"]?.stringValue else { throw unknownCommit }
+        let files = review["files"]?.arrayValue ?? []
+        if commit != review["head"]?.stringValue {
+            let listed = review["commits"]?.arrayValue?.contains { $0["commit"]?.stringValue == commit } == true
+            throw listed ? refusal(409, "review_stale", "The review changed: look again.") : unknownCommit
+        }
+        if review["diff_altered"]?.boolValue == true || files.contains(where: { $0["diff_altered"]?.boolValue == true }) {
+            throw refusal(422, "review_altered", "Masked or invisible content in the diff: approve it at hera's terminal.")
+        }
+        if commit == approved { throw refusal(409, "already_approved", "Already approved.") }
         approvals += 1
+        var moved = review
+            .setting("approved", obj([
+                "commit": .string(commit), "approved_at": stamp(currentTime), "approved_by": .string("device:\(Self.deviceId)"),
+            ]))
+            .setting("commits", .array([]))
+        if name == "router" {
+            moved = moved.setting("files", .array(files.map { file in
+                file.setting("approved_sha256", file["head_sha256"] ?? .null).setting("diff", .string(""))
+                    .setting("diff_truncated", .bool(false)).setting("diff_altered", .bool(false))
+            }))
+        } else {
+            moved = moved.setting("diff", .string("")).setting("diff_truncated", .bool(false)).setting("diff_altered", .bool(false))
+        }
+        reviews[name] = moved
         return reply(200, obj(["commit": .string(commit), "approved_at": stamp(currentTime), "audit_seq": num(approvals)]))
     }
 

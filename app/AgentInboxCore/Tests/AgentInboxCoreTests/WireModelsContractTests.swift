@@ -493,6 +493,9 @@ private func canonicalBytes(_ body: some JSONBody) -> [UInt8] {
         #expect(none.fleetRev == nil && none.conductors.isEmpty)
     }
 
+    /// The reviews keep their approved commit, their head, their commits and their diffs with `diff_altered` (F20, which
+    /// changes this test: `approved` and `head` were left undecoded before), and ignore `drift` and the approval's time and
+    /// approver.
     @Test func theReviewsKeepCommitsAndDiffsAndIgnoreTheRest() throws {
         let router = try decode(RouterResponse.self, #"""
             {"approved": {"commit": "\#(hex("a", 40))", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "terminal"},
@@ -500,21 +503,31 @@ private func canonicalBytes(_ body: some JSONBody) -> [UInt8] {
              "commits": [{"commit": "\#(hex("b", 40))", "subject": "fix(discord): route contextual prose questions into source discussions",
                           "at": "2026-11-07T21:00:00.000Z"}],
              "files": [{"path": "director/direct_threads.py", "approved_sha256": "\#(hex("c", 64))",
-                        "head_sha256": "\#(hex("d", 64))", "diff": "@@ -1 +1 @@\n-a\n+b\n", "diff_truncated": true}],
+                        "head_sha256": "\#(hex("d", 64))", "diff": "@@ -1 +1 @@\n-a\n+b\n", "diff_truncated": true, "diff_altered": true}],
              "drift": {"files": false, "stores": false}}
             """#)
         #expect(router == RouterResponse(
+            approved: ReviewApproval(commit: hex("a", 40)), head: hex("b", 40),
             commits: [CommitInfo(
                 commit: hex("b", 40), subject: "fix(discord): route contextual prose questions into source discussions",
                 at: time("2026-11-07T21:00:00.000Z"))],
             files: [FileDiff(path: "director/direct_threads.py", approvedSha256: hex("c", 64),
-                             headSha256: hex("d", 64), diff: "@@ -1 +1 @@\n-a\n+b\n", diffTruncated: true)]))
+                             headSha256: hex("d", 64), diff: "@@ -1 +1 @@\n-a\n+b\n", diffTruncated: true, diffAltered: true)]))
         let builds = try decode(BuildsResponse.self, #"""
-            {"approved": {}, "head": "\#(hex("b", 40))", "commits": [], "diff": null, "diff_truncated": false}
+            {"approved": null, "head": "\#(hex("b", 40))", "commits": [], "diff": null, "diff_truncated": false, "diff_altered": false}
             """#)
-        #expect(builds == BuildsResponse(commits: [], diff: nil, diffTruncated: false))
-        let cut = try decode(BuildsResponse.self, #"{"commits": [], "diff": "+x", "diff_truncated": true}"#)
-        #expect(cut == BuildsResponse(commits: [], diff: "+x", diffTruncated: true))
+        #expect(builds == BuildsResponse(approved: nil, head: hex("b", 40), commits: [], diff: nil, diffTruncated: false, diffAltered: false))
+        let cut = try decode(BuildsResponse.self, #"""
+            {"approved": {"commit": "\#(hex("a", 40))", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "device:7c1e2b9a40d3"},
+             "head": "\#(hex("b", 40))", "commits": [], "diff": "+x", "diff_truncated": true, "diff_altered": true}
+            """#)
+        #expect(cut == BuildsResponse(
+            approved: ReviewApproval(commit: hex("a", 40)), head: hex("b", 40), commits: [], diff: "+x", diffTruncated: true,
+            diffAltered: true))
+        // A review that says nothing of whether its diff is altered is not one the app can judge: it does not decode.
+        #expect(throws: (any Error).self) {
+            try decode(BuildsResponse.self, #"{"approved": null, "head": null, "commits": [], "diff": "+x", "diff_truncated": true}"#)
+        }
     }
 
     @Test func theApprovalPairingAndRosterAnswersKeepEveryField() throws {

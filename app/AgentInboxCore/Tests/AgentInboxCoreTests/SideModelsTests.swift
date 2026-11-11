@@ -35,9 +35,9 @@ import AgentInboxFixtures
         #expect(c.conductors.map(\.name).contains("director"))
         let r = ReviewModel(kind: .router, client: client(fake)); await r.load()
         #expect(!r.commits.isEmpty)
-        // Ruling on Task 28's `r.commits[0]` (Task 30b): `try #require` fails this test alone on an empty list, where the
-        // index stopped the whole run.
-        let first = try #require(r.commits.first)
-        #expect(await r.approve(commit: first.commit))
+        // Ruling on Task 28's `r.commits[0]` (Task 30b): `try #require` fails this test alone when nothing is offered, where
+        // an index stopped the whole run. The phone approves the review's head (F5).
+        let head = try #require(r.approvable)
+        #expect(await r.approve(head))
     }
 }

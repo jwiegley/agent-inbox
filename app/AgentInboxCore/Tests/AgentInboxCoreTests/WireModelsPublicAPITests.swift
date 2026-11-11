@@ -56,9 +56,9 @@ import AgentInboxCore
         #expect(try again(ItemsResponse(items: [])))
         #expect(try again(HistoryResponse(items: [], nextCursor: "c", head: 5)))
         #expect(try again(FleetResponse(fleetRev: nil, at: t, conductors: [conductor])))
-        let file = FileDiff(path: "p", approvedSha256: "a", headSha256: "h", diff: "d", diffTruncated: true)
-        #expect(try again(RouterResponse(commits: [commit], files: [file])))
-        #expect(try again(BuildsResponse(commits: [commit], diff: nil, diffTruncated: false)))
+        let file = FileDiff(path: "p", approvedSha256: "a", headSha256: "h", diff: "d", diffTruncated: true, diffAltered: true)
+        #expect(try again(RouterResponse(approved: ReviewApproval(commit: "a"), head: "h", commits: [commit], files: [file])))
+        #expect(try again(BuildsResponse(approved: nil, head: nil, commits: [commit], diff: nil, diffTruncated: false, diffAltered: false)))
         #expect(try again(ApprovedResponse(commit: "c", approvedAt: t, auditSeq: 1)))
         #expect(try again(RefreshAccepted(requestId: "r", requestedAt: t)))
         #expect(try again(PairAccepted(

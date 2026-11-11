@@ -691,31 +691,41 @@ import Testing
 
     // MARK: The reviews (§12.1, §14.3, C3.2, C3.5)
 
-    func routerReply(truncated: Bool = false) -> String {
-        #"""
-        {"approved": {"commit": "\#(Self.older)", "approved_at": "2026-11-07T20:00:00.000Z", "approved_by": "terminal"},
-         "head": "\#(Self.newest)",
-         "commits": [
-           {"commit": "\#(Self.newest)", "subject": "fix(discord): route contextual prose questions into source discussions", "at": "2026-11-07T21:00:00.000Z"},
-           {"commit": "4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7", "subject": "feat(router): add a second binding", "at": "2026-11-07T20:30:00.000Z"}],
+    /// A commit outside the reviewed paths, which the reviews list no commit for: the repository's HEAD as hera serves it.
+    nonisolated static let outside = "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"
+
+    func routerReply(
+        truncated: Bool = false, head: String = SideModelsContractTests.newest, approved: String? = SideModelsContractTests.older,
+        altered: Bool = false, commits: Bool = true
+    ) -> String {
+        let listed = commits ? #"""
+            {"commit": "\#(Self.newest)", "subject": "fix(discord): route contextual prose questions into source discussions", "at": "2026-11-07T21:00:00.000Z"},
+            {"commit": "4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7", "subject": "feat(router): add a second binding", "at": "2026-11-07T20:30:00.000Z"}
+            """# : ""
+        return #"""
+        {"approved": \#(approved.map { #"{"commit": "\#($0)", "approved_at": "2026-11-07T20:00:00.000Z", "approved_by": "terminal"}"# } ?? "null"),
+         "head": "\#(head)",
+         "commits": [\#(listed)],
          "files": [
            {"path": "director/direct_threads.py", "approved_sha256": "\#(String(repeating: "a", count: 64))", "head_sha256": "\#(String(repeating: "b", count: 64))",
-            "diff": "--- a/director/direct_threads.py\n+++ b/director/direct_threads.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n", "diff_truncated": false},
+            "diff": "--- a/director/direct_threads.py\n+++ b/director/direct_threads.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n", "diff_truncated": false, "diff_altered": false},
            {"path": "director/discord_qna.py", "approved_sha256": "\#(String(repeating: "c", count: 64))", "head_sha256": "\#(String(repeating: "d", count: 64))",
-            "diff": "  kept as sent\t \n", "diff_truncated": \#(truncated)}],
+            "diff": "  kept as sent\t \n", "diff_truncated": \#(truncated), "diff_altered": \#(altered)}],
          "drift": {"files": false, "stores": false}}
         """#
     }
 
-    func buildsReply(diff: String?, truncated: Bool) -> String {
-        #"{"approved": {"commit": "\#(Self.older)", "approved_at": "2026-11-07T19:00:00.000Z", "approved_by": "terminal"}, "head": "\#(Self.newest)", "commits": [{"commit": "\#(Self.newest)", "subject": "app: note how to regenerate the project", "at": "2026-11-07T21:30:00.000Z"}, {"commit": "4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7", "subject": "app: add the pane view", "at": "2026-11-07T20:30:00.000Z"}], "diff": \#(diff.map(jsonString) ?? "null"), "diff_truncated": \#(truncated)}"#
+    func buildsReply(diff: String?, truncated: Bool, head: String = SideModelsContractTests.newest, altered: Bool = false) -> String {
+        #"{"approved": {"commit": "\#(Self.older)", "approved_at": "2026-11-07T19:00:00.000Z", "approved_by": "terminal"}, "head": "\#(head)", "commits": [{"commit": "\#(Self.newest)", "subject": "app: note how to regenerate the project", "at": "2026-11-07T21:30:00.000Z"}, {"commit": "4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7", "subject": "app: add the pane view", "at": "2026-11-07T20:30:00.000Z"}], "diff": \#(diff.map(jsonString) ?? "null"), "diff_truncated": \#(truncated), "diff_altered": \#(altered)}"#
     }
 
-    /// Before the first load there is nothing: no commit, no file, no diff, nothing cut, no line.
+    /// Before the first load there is nothing: no commit, no file, no diff, nothing cut or altered, no head, nothing to
+    /// approve, no line.
     @Test func aReviewStartsEmpty() {
         for kind in [ReviewModel.Kind.router, .builds] {
             let m = ReviewModel(kind: kind, client: client(ScriptedTransport()))
             #expect(m.commits.isEmpty && m.files.isEmpty && m.diff == nil && !m.diffTruncated && m.line == nil)
+            #expect(m.head == nil && m.approved == nil && !m.diffAltered && m.approvable == nil)
         }
     }
 
@@ -737,6 +747,7 @@ import Testing
                      diff: "  kept as sent\t \n", diffTruncated: true),
         ])
         #expect(m.diff == nil && !m.diffTruncated && m.line == nil)
+        #expect(m.head == Self.newest && m.approved == Self.older && !m.diffAltered && m.approvable == Self.newest)
         #expect(t.sent.map(\.request.path) == ["/v1/router"] && t.sent.map(\.request.method) == ["GET"])
         #expect(t.sent.allSatisfy { keyId($0.request) == "7c1e2b9a40d3.sig" })
     }
@@ -753,6 +764,7 @@ import Testing
             CommitInfo(commit: "4a5b6c7d8e9f0a1b2c3d4e5f60718293a4b5c6d7", subject: "app: add the pane view", at: WireTime(string: "2026-11-07T20:30:00.000Z")!),
         ])
         #expect(m.diff == diff && m.diffTruncated && m.files.isEmpty && m.line == nil)
+        #expect(m.head == Self.newest && m.approved == Self.older && !m.diffAltered && m.approvable == Self.newest)
         #expect(t.sent.map(\.request.path) == ["/v1/builds"])
         t.on("GET", "/v1/builds", status: 200, json: buildsReply(diff: nil, truncated: false))
         await m.load()
@@ -771,63 +783,132 @@ import Testing
         #expect(m.commits.count == 2 && m.files.count == 2 && m.line == nil)
         await m.load()
         #expect(m.commits.count == 2 && m.files.count == 2 && m.line == "Request refused: this device's clock is off by more than a minute.")
+        #expect(m.approvable == Self.newest)
         t.fail(.lan, with: .notConnected)
         t.fail(.wg, with: .notConnected)
         await m.load()
         #expect(m.commits.count == 2 && m.line == Self.offline)
         await m.load()
         #expect(m.commits.isEmpty && m.files.isEmpty && m.diff == nil && !m.diffTruncated && m.line == nil)
+        #expect(m.head == nil && m.approved == nil && m.approvable == nil)
     }
 
-    /// Each review goes to its own call and no other.
+    /// The phone approves the review's head and nothing else (C3.5; F5, F6, F15, F20): a head outside the reviewed paths, which
+    /// no listed commit is, is the one offered, and still is when the review lists no commit at all, since approving it is
+    /// what clears the review. Nothing is offered before the first approval, which is the terminal's, nor once the head is the
+    /// approved commit.
+    @Test func theHeadIsWhatThePhoneApprovesNotTheNewestListedCommit() async {
+        let t = ScriptedTransport()
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.outside))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.outside, commits: false))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.outside, approved: nil, commits: false))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.older, commits: false))
+        let m = ReviewModel(kind: .router, client: client(t))
+        await m.load()
+        #expect(m.commits.first?.commit == Self.newest && m.approvable == Self.outside)
+        await m.load()
+        #expect(m.commits.isEmpty && m.approvable == Self.outside)
+        await m.load()
+        #expect(m.approved == nil && m.approvable == nil)
+        await m.load()
+        #expect(m.head == m.approved && m.approvable == nil)
+        // Nothing to approve: nothing is sent.
+        #expect(await !m.approve(Self.older))
+        #expect(t.sent.map(\.request.method) == ["GET", "GET", "GET", "GET"])
+    }
+
+    /// While a diff of the review is altered, nothing is offered to approve: any one router file's, or the builds' diff. Only
+    /// hera's terminal approves it, as `Lines.reviewAltered` says in Approve's place.
+    @Test func anAlteredReviewOffersNothingToApprove() async {
+        let t = ScriptedTransport()
+        t.on("GET", "/v1/router", status: 200, json: routerReply(altered: true))
+        t.on("GET", "/v1/builds", status: 200, json: buildsReply(diff: "+x", truncated: false, altered: true))
+        let router = ReviewModel(kind: .router, client: client(t)), builds = ReviewModel(kind: .builds, client: client(t))
+        await router.load()
+        await builds.load()
+        #expect(router.diffAltered && router.files.map(\.diffAltered) == [false, true] && router.approvable == nil)
+        #expect(builds.diffAltered && builds.approvable == nil)
+        #expect(await !router.approve(Self.newest))
+        #expect(await !builds.approve(Self.newest))
+        #expect(t.sent.count == 2)
+        #expect(Lines.reviewAltered == "Masked or invisible content in the diff: approve it at hera's terminal.")
+    }
+
+    /// Each review goes to its own call and no other, and reads its review again after an approval.
     @Test func eachReviewReadsItsOwnCall() async {
         let t = ScriptedTransport()
         t.on("GET", "/v1/router", status: 200, json: routerReply())
-        t.on("GET", "/v1/builds", status: 200, json: buildsReply(diff: "d", truncated: false))
         t.on("POST", "/v1/router/approve", status: 200, json: approvedReply(Self.newest))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.newest, approved: Self.newest, commits: false))
+        t.on("GET", "/v1/builds", status: 200, json: buildsReply(diff: "d", truncated: false))
         t.on("POST", "/v1/builds/approve", status: 200, json: approvedReply(Self.newest))
         let router = ReviewModel(kind: .router, client: client(t)), builds = ReviewModel(kind: .builds, client: client(t))
         await router.load()
-        #expect(await router.approve(commit: Self.newest))
-        #expect(t.sent.map(\.request.path) == ["/v1/router", "/v1/router/approve"])
+        #expect(await router.approve(Self.newest))
+        #expect(t.sent.map(\.request.path) == ["/v1/router", "/v1/router/approve", "/v1/router"])
+        #expect(router.commits.isEmpty && router.approvable == nil && router.line == nil)
         await builds.load()
-        #expect(await builds.approve(commit: Self.newest))
-        #expect(t.sent.map(\.request.path) == ["/v1/router", "/v1/router/approve", "/v1/builds", "/v1/builds/approve"])
+        #expect(await builds.approve(Self.newest))
+        #expect(t.sent.map(\.request.path) == ["/v1/router", "/v1/router/approve", "/v1/router", "/v1/builds", "/v1/builds/approve", "/v1/builds"])
     }
 
-    /// An approval is `POST` with the commit alone, signed with `sig`, from John's unlocked phone (C3.5), and it asks no Face ID.
-    /// It reads nothing again: the model lists what it last read, and the caller loads to see what hera lists now.
-    @Test func approvingSendsTheCommitSignedWithSigAndListsNothingAgain() async {
+    /// An approval is `POST` with the head alone, signed with `sig`, from John's unlocked phone (C3.5), and it asks no Face ID;
+    /// the review is read again after it.
+    @Test func approvingSendsTheHeadSignedWithSigAndReadsTheReviewAgain() async {
         let identity = FaceIDIdentity()
         let t = ScriptedTransport()
-        t.on("GET", "/v1/router", status: 200, json: routerReply())
-        t.on("POST", "/v1/router/approve", status: 200, json: approvedReply(Self.newest))
-        t.on("POST", "/v1/builds/approve", status: 200, json: approvedReply(Self.newest))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.outside))
+        t.on("POST", "/v1/router/approve", status: 200, json: approvedReply(Self.outside))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.outside, approved: Self.outside, commits: false))
         let router = ReviewModel(kind: .router, client: client(t, identity: identity))
         await router.load()
-        #expect(await router.approve(commit: Self.newest))
-        let builds = ReviewModel(kind: .builds, client: client(t, identity: identity))
-        #expect(await builds.approve(commit: Self.newest))
-        #expect(t.sent.map(\.request.method) == ["GET", "POST", "POST"] && t.sent.count == 3)
-        #expect(t.sent.map { body($0.request) } == ["", #"{"commit":"\#(Self.newest)"}"#, #"{"commit":"\#(Self.newest)"}"#])
+        #expect(await router.approve(Self.outside))
+        #expect(t.sent.map(\.request.method) == ["GET", "POST", "GET"])
+        #expect(t.sent.map { body($0.request) } == ["", #"{"commit":"\#(Self.outside)"}"#, ""])
         #expect(t.sent.map { keyId($0.request) } == Array(repeating: "7c1e2b9a40d3.sig", count: 3))
         #expect(identity.log == ["sig", "sig", "sig"])
-        #expect(router.commits.count == 2 && router.line == nil && builds.line == nil)
+        #expect(router.commits.isEmpty && router.approved == Self.outside && router.approvable == nil && router.line == nil)
     }
 
-    /// A refusal of an approval shows hera's reason as it stands and says no; an approval that works takes the line away.
-    @Test func aRefusedApprovalShowsWhy() async {
+    /// The head John confirmed goes only while it is still the one to approve: a review read again meanwhile with a new head
+    /// sends nothing, so that John never approves a commit he was not asked about.
+    @Test func onlyTheConfirmedHeadGoes() async {
         let t = ScriptedTransport()
-        t.on("POST", "/v1/router/approve", status: 422, json: refusal("unknown_commit", "Unknown commit."))
-        t.on("POST", "/v1/router/approve", status: 409, json: refusal("already_approved", "Already approved."))
-        t.on("POST", "/v1/router/approve", status: 200, json: approvedReply(Self.newest))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.outside))
         let m = ReviewModel(kind: .router, client: client(t))
-        #expect(await !m.approve(commit: "0000000000000000000000000000000000000000") && m.line == "Unknown commit.")
-        #expect(await !m.approve(commit: Self.newest) && m.line == "Already approved.")
+        await m.load()
+        #expect(await !m.approve(Self.newest))
+        #expect(t.sent.count == 1 && m.approvable == Self.outside)
+    }
+
+    /// A refusal of an approval shows hera's reason as it stands and says no, and the review is read again at once, so that a
+    /// stale review offers its new head (ruling on F5); an approval that works takes the line away.
+    @Test func aRefusedApprovalShowsWhyAndReadsTheReviewAgain() async {
+        let t = ScriptedTransport()
+        t.on("GET", "/v1/router", status: 200, json: routerReply())
+        t.on("POST", "/v1/router/approve", status: 409, json: refusal("review_stale", "The review changed: look again."))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.outside))
+        t.on("POST", "/v1/router/approve", status: 422, json: refusal("review_altered", "Masked or invisible content in the diff: approve it at hera's terminal."))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(head: Self.outside, altered: true))
+        let m = ReviewModel(kind: .router, client: client(t))
+        await m.load()
+        #expect(await !m.approve(Self.newest) && m.line == "The review changed: look again.")
+        #expect(m.approvable == Self.outside)
+        #expect(await !m.approve(Self.outside) && m.line == "Masked or invisible content in the diff: approve it at hera's terminal.")
+        #expect(m.diffAltered && m.approvable == nil)
+        t.on("GET", "/v1/router", status: 200, json: routerReply())
+        await m.load()
+        t.on("POST", "/v1/router/approve", status: 409, json: refusal("already_approved", "Already approved."))
+        t.on("GET", "/v1/router", status: 200, json: routerReply())
+        #expect(await !m.approve(Self.newest) && m.line == "Already approved.")
         t.fail(.lan, with: .notConnected)
         t.fail(.wg, with: .notConnected)
-        #expect(await !m.approve(commit: Self.newest) && m.line == Self.offline)
-        #expect(await m.approve(commit: Self.newest) && m.line == nil)
+        t.fail(.lan, with: .notConnected)
+        t.fail(.wg, with: .notConnected)
+        #expect(await !m.approve(Self.newest) && m.line == Self.offline && m.commits.count == 2)
+        t.on("POST", "/v1/router/approve", status: 200, json: approvedReply(Self.newest))
+        t.on("GET", "/v1/router", status: 200, json: routerReply(approved: Self.newest, commits: false))
+        #expect(await m.approve(Self.newest) && m.line == nil && m.approvable == nil)
     }
 
     /// An approval hera took, whose 2xx body cannot be read, was taken all the same: it says yes and shows no line, the line
@@ -835,17 +916,25 @@ import Testing
     /// read). Only a body that cannot be read after a 2xx counts so: a refusal still says no.
     @Test func anApprovalHeraTookWithABodyThatCannotBeReadSaysYes() async {
         let t = ScriptedTransport()
+        t.on("GET", "/v1/router", status: 200, json: routerReply())
         t.on("POST", "/v1/router/approve", status: 409, json: refusal("already_approved", "Already approved."))
+        t.on("GET", "/v1/router", status: 200, json: routerReply())
         t.on("POST", "/v1/router/approve", status: 200, json: "not json")
+        t.on("GET", "/v1/router", status: 200, json: routerReply())
+        t.on("GET", "/v1/builds", status: 200, json: buildsReply(diff: "+x", truncated: false))
         t.on("POST", "/v1/builds/approve", status: 200, json: #"{"commit": 7}"#)
+        t.on("GET", "/v1/builds", status: 200, json: buildsReply(diff: "+x", truncated: false))
         let router = ReviewModel(kind: .router, client: client(t)), builds = ReviewModel(kind: .builds, client: client(t))
-        #expect(await !router.approve(commit: Self.newest) && router.line == "Already approved.")
-        #expect(await router.approve(commit: Self.newest) && router.line == nil)
-        #expect(await builds.approve(commit: Self.newest) && builds.line == nil)
-        #expect(t.sent.map(\.request.path) == ["/v1/router/approve", "/v1/router/approve", "/v1/builds/approve"])
+        await router.load()
+        await builds.load()
+        #expect(await !router.approve(Self.newest) && router.line == "Already approved.")
+        #expect(await router.approve(Self.newest) && router.line == nil)
+        #expect(await builds.approve(Self.newest) && builds.line == nil)
+        #expect(t.sent.map(\.request.path).filter { $0.hasSuffix("approve") } == ["/v1/router/approve", "/v1/router/approve", "/v1/builds/approve"])
     }
 
-    /// The fake gateway's two reviews: the router's commit and no file, the builds' commit and diff; both approve.
+    /// The fake gateway's two reviews: the router's head is a commit it does not list, which is what the phone approves, and
+    /// the approval leaves nothing to review; the builds' diff is altered, so nothing is offered there (F22 point 1, M45).
     @Test func theFakeGatewayServesBothReviews() async throws {
         let fake = FakeGateway(now: { Self.now })
         let router = ReviewModel(kind: .router, client: client(fake)), builds = ReviewModel(kind: .builds, client: client(fake))
@@ -853,13 +942,15 @@ import Testing
         await builds.load()
         #expect(router.commits.map(\.subject) == ["fix(discord): route contextual prose questions into source discussions"])
         #expect(router.files.isEmpty && router.diff == nil)
+        let head = try #require(router.approvable)
+        #expect(head == Self.outside && router.commits.first?.commit != head)
         #expect(builds.commits.map(\.subject) == ["app: note how to regenerate the project after editing project.yml"])
         #expect(builds.diff?.hasPrefix("diff --git a/app/README.md b/app/README.md\n") == true && !builds.diffTruncated && builds.files.isEmpty)
-        let routerCommit = try #require(router.commits.first), buildsCommit = try #require(builds.commits.first)
-        #expect(await router.approve(commit: routerCommit.commit))
-        #expect(await builds.approve(commit: buildsCommit.commit))
-        #expect(fake.requests.map(\.path) == ["/v1/router", "/v1/builds", "/v1/router/approve", "/v1/builds/approve"])
-        #expect(fake.requests.suffix(2).map { String(decoding: $0.body, as: UTF8.self) } == [#"{"commit":"\#(routerCommit.commit)"}"#, #"{"commit":"\#(buildsCommit.commit)"}"#])
+        #expect(builds.diffAltered && builds.approvable == nil)
+        #expect(await router.approve(head))
+        #expect(router.commits.isEmpty && router.approved == head && router.approvable == nil && router.line == nil)
+        #expect(fake.requests.map(\.path) == ["/v1/router", "/v1/builds", "/v1/router/approve", "/v1/router"])
+        #expect(String(decoding: fake.requests[2].body, as: UTF8.self) == #"{"commit":"\#(head)"}"#)
     }
 
     // MARK: The roster (C3.6, C4.4, §13.3)
