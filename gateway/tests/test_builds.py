@@ -1191,3 +1191,27 @@ def test_a_refresh_failures_notice_offers_the_builds_review_and_keeps_it_when_br
     take(ctx, T0 + 60)
     assert notices(ctx) == {item_id: "Refresh failed on hera: tunnel_failed · the iPhone's build expires 2026-11-15"}
     assert get_item(ctx.db, item_id)["notice_action"] == "review-builds"
+
+
+# M36's ruling in the residual round (the re-reviewer's stale probe): the phone is refused `review_stale` for any commit
+# since the approved one that is not the review's head, whether or not that commit, or the one that superseded it,
+# changes the app: a review's head is often a commit outside app/, and one landing between the review and the tap
+# makes the app read the review again rather than say "Unknown commit."; a commit that is no descendant of the approved
+# one, or that the repository does not hold, stays `unknown_commit`.
+
+def test_a_review_head_that_a_later_commit_superseded_is_stale_whatever_paths_either_changes(tmp_path):
+    repo, first = app_repo(tmp_path)
+    ctx = make_ctx(tmp_path / "s", app_repo=repo)
+    approve_build(ctx.db, ctx.cfg, first, "terminal", T0, listed_only=False)
+    commit_to(repo, "app/Main.swift", "// 2\n", "app: two")
+    served = commit_to(repo, "README.md", "docs\n", "docs")  # the review's head, which changes no app file
+    assert app_status(ctx.db, ctx.cfg)["head"] == served
+    git(repo, "checkout", "-q", "-b", "side", first)
+    aside = commit_to(repo, "app/Main.swift", "// aside\n", "app: aside")  # on no line from the approved build
+    git(repo, "checkout", "-q", "-")
+    commit_to(repo, "NOTES.md", "more docs\n", "more docs")  # lands between the review and the tap
+    for commit, code in ((served, "review_stale"), (first, "unknown_commit"), (aside, "unknown_commit"),
+                         ("e" * 40, "unknown_commit")):
+        with pytest.raises(GatewayError) as e:
+            approve_build(ctx.db, ctx.cfg, commit, "device:7c1e2b9a40d3", T0 + 1, listed_only=True)
+        assert e.value.code == code, commit

@@ -125,11 +125,13 @@ def check_approval(repo: Path, pathspecs: tuple[str, ...], commit: str, by: str,
     commit not of C0.5's form is `unknown_commit`. With `listed_only`, as for the phone (C3.5), which approves only
     what a review showed it: any commit before the first approval (`approved` None), which is the terminal's, since
     the phone has been shown nothing to approve then (§16.0), and a commit that is neither `repo`'s HEAD nor one of
-    the commits since `approved`, the approved commit, that change `pathspecs` (`commits`), are `unknown_commit`; a
-    listed commit that is not HEAD, `review_stale`, since a review shows the diff to HEAD alone; and HEAD while the
-    diff of any one of `pathspecs` from `approved`, each as the review serves it (`diff`), is altered,
-    `review_altered`, since what the sanitizer hid or removed was never shown (the whole-branch review's finding on
-    gitrepo.py:79, with M36). The terminal, without `listed_only`, may approve any commit of C0.5's form."""
+    the commits since `approved`, the approved commit, reachable from HEAD and not from it (`_since`), are
+    `unknown_commit`; any other commit that is not HEAD, `review_stale`, whether or not it changes `pathspecs`, since
+    a review shows the diff to HEAD alone and its head may change none of them, so that a head that a later commit
+    superseded makes the app read the review again (the residual round's ruling on M36); and HEAD while the diff of
+    any one of `pathspecs` from `approved`, each as the review serves it (`diff`), is altered, `review_altered`,
+    since what the sanitizer hid or removed was never shown (the whole-branch review's finding on gitrepo.py:79, with
+    M36). The terminal, without `listed_only`, may approve any commit of C0.5's form."""
     if by != "terminal" and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(by.removeprefix("device:"))):
         raise ValueError(f"an approval is by the terminal or by device:<id>, not {by!r}")
     if not ids.COMMIT.fullmatch(commit):
@@ -139,7 +141,12 @@ def check_approval(repo: Path, pathspecs: tuple[str, ...], commit: str, by: str,
             raise GatewayError("unknown_commit")
         tip = head(repo)
         if commit != tip:
-            listed = {entry["commit"] for entry in commits(repo, approved, tip, pathspecs)}
-            raise GatewayError("review_stale" if commit in listed else "unknown_commit")
+            raise GatewayError("review_stale" if commit in _since(repo, approved, tip) else "unknown_commit")
         if any(diff(repo, approved, commit, (path,)).altered for path in pathspecs):
             raise GatewayError("review_altered")
+
+
+def _since(repo: Path, since: str, upto: str) -> set[str]:
+    """The commits reachable from `upto` and not from `since`, whatever paths they change; GitFailed when either
+    names no commit `repo` holds."""
+    return set(git_text(repo, "rev-list", f"{since}..{upto}").split())

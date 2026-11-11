@@ -720,7 +720,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 ### 3.5 Approvals and refresh
 
-- **`POST /v1/router/approve`** takes `{"commit"}`, the `head` of the review that `GET /v1/router` served, and returns `{"commit", "approved_at", "audit_seq"}`. Errors: 422 `unknown_commit` for a commit that the review does not name; 409 `review_stale` for a commit it lists that is no longer its head, since a review shows the diff to its head alone, and the app reads the review again; 422 `review_altered` while a diff of the review is `diff_altered`, which only the terminal approves; 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5).
+- **`POST /v1/router/approve`** takes `{"commit"}`, the `head` of the review that `GET /v1/router` served, and returns `{"commit", "approved_at", "audit_seq"}`. Errors: 422 `unknown_commit` for a commit that is not one since the approved commit; 409 `review_stale` for one since it that is not the review's head, whether or not it changes the reviewed files, as a head that a later commit superseded, since a review shows the diff to its head alone, and the app reads the review again; 422 `review_altered` while a diff of the review is `diff_altered`, which only the terminal approves; 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5).
 - **`POST /v1/builds/approve`** has the same shape, for the app repository (§14.3).
 - **`POST /v1/refresh`** takes `{"profile_expires_at"}` and returns 202 `{"request_id", "requested_at"}`. The app sends it while hera's LAN address answers and 3 days or fewer remain. The gateway refuses (CC-23):
   - a request that came through the WireGuard listener, 409 `not_home`, since a refresh needs the home Wi-Fi;

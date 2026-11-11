@@ -1129,3 +1129,27 @@ def test_a_router_approval_meets_the_switches_first_and_a_roster_call_does_not(t
     assert current(ctx.db, ctx.cfg).commit == a
     (body,) = [body for body in records(ctx.db, "router-approve") if body["verdict"] == "refused"]
     assert (body["code"], body["commit"], body["by"], body["keyid"]) == (code, b, f"device:{d}", f"{d}.sig")
+
+
+# M36's ruling in the residual round (the re-reviewer's stale probe): any commit since the approved copy that is not
+# the review's head is `review_stale`, whether or not it changes the six files, so that a head superseded by a commit
+# outside them makes the app read the review again.
+
+def notes(repo, text):
+    """A commit to the conductor's NOTES.md, none of the copy's six files, which the review lists no commit for."""
+    (repo / "NOTES.md").write_text(text)
+    git(repo, "add", "NOTES.md")
+    git(repo, "commit", "-q", "-m", "notes")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_a_review_head_outside_the_copys_files_that_a_later_commit_superseded_is_stale(tmp_path, store):
+    db, cfg, b = an_approved_copy(tmp_path, store)
+    commit_file(cfg.conductor_dir, "discord_qna.py", "# discord_qna.py at C\n", "C")
+    served = notes(cfg.conductor_dir, "notes\n")
+    assert router_status(db, cfg)["head"] == served  # what the phone was shown, a head outside the six files
+    notes(cfg.conductor_dir, "more notes\n")  # lands between the review and the tap
+    for commit, code in ((served, "review_stale"), (b, "unknown_commit")):
+        with pytest.raises(GatewayError) as e:
+            approve(db, cfg, commit, BY_DEVICE, T0 + 1, listed_only=True)
+        assert e.value.code == code
