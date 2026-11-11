@@ -655,6 +655,12 @@ public enum Lines {
         "The audit was pruned past this device's checkpoint at record \(seq)."
     }
 
+    /// C11.7's line for an audit whose `head` is below `seq`, the checkpoint this device had verified (F14): the chain was
+    /// rewound or replaced on hera.
+    public static func auditEndsBeforeCheckpoint(seq: Int) -> String {
+        "The audit ends before this device's checkpoint at record \(seq)."
+    }
+
     /// C11.8's `answer-unsigned` line, which the device raises itself for an answer recorded in its name that its journal
     /// lacks. `deviceName` is shown as it stands.
     public static func strangerAnswer(deviceName: String) -> String {

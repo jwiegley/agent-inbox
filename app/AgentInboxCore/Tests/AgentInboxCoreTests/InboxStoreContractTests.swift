@@ -707,4 +707,16 @@ import AgentInboxFixtures
         try store.upsert(items: [try poll("qna:aaaaaaaaaaaa")])
         #expect(try store.unreadItems().count == 1 && InboxStore.open(at: directory, protector: Unprotected()).unreadItems().count == 1)
     }
+
+    /// F14 (for F7's pairing to another gateway): the checkpoint and the journal go together, and nothing else does.
+    @Test func resettingTheAuditTakesTheCheckpointAndTheJournalOnly() throws {
+        let store = try InboxStore.inMemory()
+        try store.apply(SyncBatch(items: [try poll("qna:aaaaaaaaaaaa")], messages: [], holds: [], roster: nil, next: 10, counts: nil,
+                                  health: nil, audit: AuditCheckpoint(seq: 905, hash: String(repeating: "e", count: 64))))
+        try store.record("x", kind: .answer, at: ago(1))
+        try store.raise(alarm("chain:905", raisedAt: ago(1)))
+        try store.resetAuditCheckpointAndJournal()
+        #expect(try store.meta(.audit, as: AuditCheckpoint.self) == nil && !store.contains("x"))
+        #expect(try store.cursor() == 10 && store.unreadItems().count == 1 && store.alarms().map(\.id) == ["chain:905"])
+    }
 }

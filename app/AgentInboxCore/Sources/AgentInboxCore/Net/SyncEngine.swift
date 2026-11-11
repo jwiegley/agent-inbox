@@ -165,7 +165,9 @@ public actor SyncEngine {
     }
 
     /// The pages from the cursor to `head`, applied, and whether a resync came first. One resync at most: a second `410` is a
-    /// refusal like any other.
+    /// refusal like any other. Once the events reach `head`, the pages go on from the same cursor with each new checkpoint
+    /// while `audit.more` is true, so that one sync verifies the audit to its head (M2); an audit with more whose checkpoint
+    /// did not move would be asked again for ever, and stalls.
     private func catchUp() async throws -> (head: Int, resynced: Bool) {
         var resynced = false
         while true {
@@ -182,8 +184,14 @@ public actor SyncEngine {
             // A frame of the stream, or another sync, moved the cursor while the page was on its way: the page may be older
             // than what is stored, so it is read again from the new cursor rather than written over newer snapshots.
             guard try store.cursor() == after else { continue }
-            try applyPage(page, from: checkpoint)
+            let verified = try applyPage(page, from: checkpoint)
             if page.next == page.head {
+                // The events are caught up; the audit goes on while it has more and the page verified some (M2). A page
+                // that verified none, since the chain broke or ends before the checkpoint, ends the sync with its alarm.
+                if page.audit.more, let verified {
+                    guard verified.seq > checkpoint.seq else { throw SyncStalled() }
+                    continue
+                }
                 await badge.set(page.counts.badge)
                 return (page.head, resynced)
             }
@@ -195,12 +203,13 @@ public actor SyncEngine {
     /// again; then its events, roster, counts, health, cursor and audit checkpoint in one transaction; then, when the audit
     /// was verified to its head, `verifiedAuditAt`, the page's `server_time`, which the journal's retention waits for (§12.9,
     /// §13.7), and `lastSyncAt`. The change it reports carries the page's `server_time` only when the page reaches `head`
-    /// (`SyncChange.serverTime`).
+    /// (`SyncChange.serverTime`). Returns the checkpoint the page verified, `nil` when it verified none.
     ///
     /// An event of a type this build does not list is skipped, and one that cannot be read is skipped and counted once the
     /// page is written; either way the cursor becomes `next` (C2.4). Roster events are not read: the page's `roster` is the
     /// whole roster.
-    private func applyPage(_ page: SyncResponse, from checkpoint: AuditCheckpoint) throws {
+    @discardableResult
+    private func applyPage(_ page: SyncResponse, from checkpoint: AuditCheckpoint) throws -> AuditCheckpoint? {
         var items: [Item] = [], messages: [ChatMessage] = [], holds: [Hold] = [], skipped = 0
         for event in page.events {
             switch event.value?.payload {
@@ -212,7 +221,7 @@ public actor SyncEngine {
             }
         }
         let at = WireTime(date: now())
-        let audit = AuditChain.verify(page.audit.records, from: checkpoint, base: page.audit.base)
+        let audit = AuditChain.verify(page.audit.records, from: checkpoint, base: page.audit.base, head: page.audit.head)
         let (chainAlarms, verified) = Self.alarms(of: audit, at: at)
         let own = try store.meta(.pairing, as: Pairing.self)?.deviceId
         let alarms = try raise(
@@ -230,6 +239,7 @@ public actor SyncEngine {
             items: Set(items.map(\.id)), messages: Set(messages.map(\.chatId)), holds: holds, counts: true,
             health: page.health != nil, roster: true, alarms: alarms,
             serverTime: page.next == page.head ? page.serverTime : nil))
+        return verified
     }
 
     /// Replaces the cache after a `410 resync` (C2.5): the open items, every page of the last 30 days of history, and the
@@ -428,6 +438,8 @@ public actor SyncEngine {
         case .prunedPastCheckpoint(let seq, let then):
             let (alarms, verified) = Self.alarms(of: then, at: at)
             return ([.chainPruned(seq: seq, at: at)] + alarms, verified)
+        case .endsBeforeCheckpoint(let seq):
+            return ([.chainRewound(seq: seq, at: at)], nil)
         }
     }
 

@@ -1,6 +1,9 @@
 /// What raised a device alarm.
 public enum AlarmKind: String, Codable, Sendable {
     case chainBroken, strangerAnswer, unseenDevice, faceIDChanged
+    /// The audit ends before this device's checkpoint (F14): John's acknowledgement resets the checkpoint
+    /// (`InboxStore.acknowledge(alarmId:at:)`).
+    case chainRewound
 }
 
 /// An alarm the device raises itself (§12.9, §13.3): the audit chain broke or was pruned past the device's checkpoint, an
@@ -34,6 +37,14 @@ public struct DeviceAlarm: Codable, Equatable, Identifiable, Sendable {
     /// checked here (C2.4, `AuditVerdict.prunedPastCheckpoint`). Its id and kind are the chain's, as a break's are.
     public static func chainPruned(seq: Int, at: WireTime) -> DeviceAlarm {
         DeviceAlarm(id: "chain:\(seq)", kind: .chainBroken, text: Lines.auditPrunedPastCheckpoint(seq: seq), raisedAt: at,
+                    acknowledgedAt: nil)
+    }
+
+    /// The audit's head is below `seq`, this device's checkpoint, so the chain was rewound or replaced on hera
+    /// (`AuditVerdict.endsBeforeCheckpoint`, F14). Its id is the chain's, `chain:<seq>`; its kind is its own, since John's
+    /// acknowledgement of it, and of no other chain alarm, resets the checkpoint so that the next sync verifies from the base.
+    public static func chainRewound(seq: Int, at: WireTime) -> DeviceAlarm {
+        DeviceAlarm(id: "chain:\(seq)", kind: .chainRewound, text: Lines.auditEndsBeforeCheckpoint(seq: seq), raisedAt: at,
                     acknowledgedAt: nil)
     }
 

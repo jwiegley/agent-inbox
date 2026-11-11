@@ -311,7 +311,9 @@ public final class InboxStore: AnswerJournal, Sendable {
         }
     }
 
-    /// Marks the alarm `alarmId` acknowledged at `at`. An id that is not kept is ignored.
+    /// Marks the alarm `alarmId` acknowledged at `at`. An id that is not kept is ignored. Acknowledging an audit that ends
+    /// before the checkpoint (`AlarmKind.chainRewound`, F14) also resets the checkpoint, in the same transaction, so that the
+    /// next sync verifies from the base; the alarm stays, as the record.
     public func acknowledge(alarmId: String, at: WireTime) throws {
         try writer.write { db in
             let sql = "SELECT json FROM alarm WHERE id = ?"
@@ -321,6 +323,18 @@ public final class InboxStore: AnswerJournal, Sendable {
             try db.execute(
                 sql: "UPDATE alarm SET acknowledgedAt = ?, json = ? WHERE id = ?",
                 arguments: [at.millis, StoredJSON.text(alarm), alarmId])
+            if alarm.kind == .chainRewound {
+                try Self.setMeta(.audit, AuditCheckpoint?.none, in: db)
+            }
+        }
+    }
+
+    /// Resets the audit checkpoint and empties the journal together, as a pairing to another gateway does (F7: its wipe;
+    /// F14), so that the next sync verifies the audit from the base and no journal row of the old chain stays.
+    public func resetAuditCheckpointAndJournal() throws {
+        try writer.write { db in
+            try Self.setMeta(.audit, AuditCheckpoint?.none, in: db)
+            try db.execute(sql: "DELETE FROM journal")
         }
     }
 

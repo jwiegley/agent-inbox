@@ -146,6 +146,9 @@ import AgentInboxFixtures
         let t = ScriptedTransport(), s = try Self.paired(), r = Recorder(), clock = TestClock()
         let first = Self.record(1, Self.body1, Self.hash1), second = Self.record(2, Self.body2, Self.hash2)
         t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, records: [first], auditHead: 2, auditMore: true))
+        // M2: a sync goes on while the audit has more, so the audit's second page is refused here to end the first sync
+        // between the two pages.
+        t.on("GET", "/v1/sync", status: 429, json: #"{"error": {"code": "rate_limited", "reason": "Too many requests: wait 5 s.", "args": {}, "retry_after_s": 5}}"#)
         t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, records: [second], auditHead: 2))
         let e = engine(t, s, r, clock: clock)
         _ = await e.syncNow()
@@ -155,7 +158,80 @@ import AgentInboxFixtures
         _ = await e.syncNow()
         #expect(try s.meta(.audit, as: AuditCheckpoint.self) == AuditCheckpoint(seq: 2, hash: Self.hash2))
         #expect(try s.meta(.lastSyncAt, as: WireTime.self) == WireTime(date: clock.now))
-        #expect(t.sent[1].request.query.contains("audit_after=1"))
+        #expect(t.sent[1].request.query.contains("audit_after=1") && t.sent[2].request.query.contains("audit_after=1"))
+    }
+
+    /// M2: a sync whose events are caught up goes on while the audit has more, from the same cursor with the new checkpoint,
+    /// so that one sync verifies the audit to its head and sets `lastSyncAt` and `verifiedAuditAt`.
+    @Test func aSyncGoesOnWhileTheAuditHasMore() async throws {
+        let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()
+        let first = Self.record(1, Self.body1, Self.hash1), second = Self.record(2, Self.body2, Self.hash2)
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 1012, head: 1012, records: [first], auditHead: 2, auditMore: true, badge: 3))
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 1012, head: 1012, records: [second], auditHead: 2, badge: 4))
+        #expect(await engine(t, s, r).syncNow() == .synced(head: 1012))
+        #expect(t.sent.map(\.request.query).map { $0.contains("audit_after=0") } == [true, false])
+        #expect(t.sent[1].request.query.contains("audit_after=1") && t.sent[1].request.query.contains("after=1012"))
+        #expect(try s.meta(.audit, as: AuditCheckpoint.self) == AuditCheckpoint(seq: 2, hash: Self.hash2))
+        #expect(try s.meta(.lastSyncAt, as: WireTime.self) != nil && s.meta(.verifiedAuditAt, as: WireTime.self) != nil)
+        #expect(r.badges == [4])
+    }
+
+    /// M2: an audit that says it has more but whose checkpoint did not move would be asked again for ever: the sync stops,
+    /// offline, as a page whose `next` does not move does.
+    @Test func anAuditWithMoreThatDoesNotMoveStallsTheSync() async throws {
+        let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, auditHead: 2, auditMore: true))
+        #expect(await engine(t, s, r).syncNow() == .offline)
+        #expect(try t.sent.count == 1 && s.meta(.lastSyncAt, as: WireTime.self) == nil)
+    }
+
+    /// M2: a break stops the audit where it broke: the alarm stands and the sync ends as it did, without asking for more.
+    @Test func aBreakWhileTheAuditHasMoreEndsTheSync() async throws {
+        let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()
+        let wrong = Self.record(1, Self.body1, Self.hash2)
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, records: [wrong], auditHead: 2, auditMore: true))
+        #expect(await engine(t, s, r).syncNow() == .synced(head: 0))
+        #expect(try t.sent.count == 1 && s.alarms().map(\.id) == ["chain:1"])
+    }
+
+    // MARK: An audit that ends before the checkpoint (F14)
+
+    /// F14: an audit whose head is below the device's checkpoint was rewound or replaced: the alarm `chain:<checkpoint>`
+    /// stands, and neither the checkpoint nor `verifiedAuditAt` (nor `lastSyncAt`) moves.
+    @Test func anAuditThatEndsBeforeTheCheckpointRaisesItsAlarmAndMovesNothing() async throws {
+        let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()
+        let kept = AuditCheckpoint(seq: 905, hash: Self.hash2)
+        try s.setMeta(.audit, kept)
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, auditHead: 3))
+        #expect(await engine(t, s, r).syncNow() == .synced(head: 0))
+        #expect(try s.alarms().map(\.id) == ["chain:905"])
+        #expect(try s.alarms().first?.text == "The audit ends before this device's checkpoint at record 905.")
+        #expect(Lines.auditEndsBeforeCheckpoint(seq: 905) == "The audit ends before this device's checkpoint at record 905.")
+        #expect(try s.meta(.audit, as: AuditCheckpoint.self) == kept)
+        #expect(try s.meta(.verifiedAuditAt, as: WireTime.self) == nil && s.meta(.lastSyncAt, as: WireTime.self) == nil)
+        #expect(r.changes.first?.alarms.map(\.id) == ["chain:905"])
+    }
+
+    /// F14: John's acknowledgement of that alarm resets the checkpoint, so that the next sync verifies from the base; the
+    /// alarm stays stored as the record, acknowledged. Acknowledging any other chain alarm resets nothing.
+    @Test func acknowledgingTheRewindResetsTheCheckpointAndKeepsTheAlarm() async throws {
+        let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()
+        try s.setMeta(.audit, AuditCheckpoint(seq: 905, hash: Self.hash2))
+        try s.raise(.chainBroken(seq: 7, at: WireTime(millis: 1)))
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, auditHead: 3))
+        let e = engine(t, s, r)
+        _ = await e.syncNow()
+        try s.acknowledge(alarmId: "chain:7", at: WireTime(millis: 2))
+        #expect(try s.meta(.audit, as: AuditCheckpoint.self)?.seq == 905)
+        try s.acknowledge(alarmId: "chain:905", at: WireTime(millis: 3))
+        #expect(try s.meta(.audit, as: AuditCheckpoint.self) == nil)
+        #expect(try s.alarms().first { $0.id == "chain:905" }?.acknowledgedAt == WireTime(millis: 3))
+        let first = Self.record(1, Self.body1, Self.hash1)
+        t.on("GET", "/v1/sync", status: 200, json: Self.page(next: 0, head: 0, records: [first], auditHead: 1))
+        #expect(await e.syncNow() == .synced(head: 0))
+        #expect(t.sent.last?.request.query.contains("audit_after=0") == true)
+        #expect(try s.meta(.audit, as: AuditCheckpoint.self) == AuditCheckpoint(seq: 1, hash: Self.hash1))
+        #expect(try s.meta(.verifiedAuditAt, as: WireTime.self) != nil)
     }
     @Test func aCheckpointThePruneOvertookRaisesItsAlarmAndMovesToTheBase() async throws {
         let t = ScriptedTransport(), s = try Self.paired(), r = Recorder()

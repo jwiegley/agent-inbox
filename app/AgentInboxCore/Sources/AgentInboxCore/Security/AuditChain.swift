@@ -26,6 +26,10 @@ public enum AuditVerdict: Equatable, Sendable {
     /// the device raises `DeviceAlarm.chainPruned(seq:at:)`. `then` is the verdict of the check that went on from the base,
     /// `.ok` or `.broken`, never another `.prunedPastCheckpoint`.
     indirect case prunedPastCheckpoint(seq: Int, then: AuditVerdict)
+    /// The audit's `head` is below `seq`, the checkpoint the device verified: in an append-only chain that never happens, so
+    /// the chain was rewound or replaced on hera (F14). Nothing is verified: the device raises
+    /// `DeviceAlarm.chainRewound(seq:at:)` and keeps its checkpoint.
+    case endsBeforeCheckpoint(seq: Int)
 }
 
 /// The gateway's audit chain as the device checks it at every sync (§12.9, C4.5). Each record's hash covers the hash before
@@ -54,8 +58,12 @@ public enum AuditChain {
     ///   inside `.prunedPastCheckpoint` with the checkpoint's seq.
     ///
     /// The verdict is the checkpoint of the last record (the start, if there are none), or the seq of the first record that
-    /// breaks the chain.
-    public static func verify(_ records: [AuditSummary], from: AuditCheckpoint, base: AuditBase? = nil) -> AuditVerdict {
+    /// breaks the chain. When `head`, the sync's `audit.head`, is below the checkpoint's seq, the verdict is
+    /// `.endsBeforeCheckpoint` whatever the records (F14): no head that low can extend what the device verified.
+    public static func verify(
+        _ records: [AuditSummary], from: AuditCheckpoint, base: AuditBase? = nil, head: Int? = nil
+    ) -> AuditVerdict {
+        if let head, head < from.seq { return .endsBeforeCheckpoint(seq: from.seq) }
         guard let base, from.seq < base.seq else { return check(records, from: from) }
         let verdict = check(records, from: AuditCheckpoint(seq: base.seq, hash: base.hash))
         return from.seq > 0 ? .prunedPastCheckpoint(seq: from.seq, then: verdict) : verdict
