@@ -154,8 +154,8 @@ import AgentInboxCore
     }
 
     @Test func theAppCanBuildEveryPart() throws {
-        let stores: [any SecretStore] = [KeychainSecretStore(), KeychainSecretStore(service: "agentinbox.keys"), MemorySecretStore()]
-        #expect(stores.count == 3)
+        // Each store can be built from outside the module: this holds by compiling, without `@testable` (M52).
+        let _: [any SecretStore] = [KeychainSecretStore(), KeychainSecretStore(service: "agentinbox.keys"), MemorySecretStore()]
         let key = SoftwareSigningKey()
         let keys = DeviceKeys(sig: key, roster: key, storage: .software)
         #expect(keys.sig.publicKeyX963 == key.publicKeyX963 && keys.roster.publicKeyX963 == key.publicKeyX963)

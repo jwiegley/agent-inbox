@@ -62,16 +62,12 @@ import AgentInboxFixtures
         }
     }
 
-    /// Compiles only for a type that is `Equatable` and `Sendable`, which the brief makes `Pass`.
-    func isEquatableAndSendable<T: Equatable & Sendable>(_ type: T.Type) -> Bool {
-        true
-    }
-
     // MARK: Pass
 
     @Test func aNewPassHoldsNothingAndPassesAreEqualOnlyWhenTheyHoldTheSame() {
         #expect(Pass().skipped.isEmpty && Pass().markedRead.isEmpty)
-        #expect(isEquatableAndSendable(Pass.self))
+        // `Pass` is `Equatable` and `Sendable`, as the brief makes it: this holds by compiling, without `@testable` (M52).
+        let _: any Equatable & Sendable = Pass()
         #expect(Pass() == Pass())
         #expect(pass(skipping: [heraA, heraB]) == pass(skipping: [heraB, heraA]))
         #expect(pass(skipping: [heraA]) != Pass() && pass(markedRead: [heraA]) != Pass())

@@ -183,8 +183,8 @@ import AgentInboxFixtures
         var f = VisibleFetch()
         let visible = [personal, withheld(4), fetched(1), answered.withheldForm(), withheld(3), withheld(2)]
         #expect(f.due(visible: visible, loaded: ["qna:000000000003"], now: t) == ["qna:000000000004", "qna:000000000002"])
-        let sendable: any Sendable = f
-        #expect(sendable is VisibleFetch)
+        // The fetch's state crosses actors: this holds by compiling, without `@testable` (M52).
+        let _: any Sendable = f
     }
 
     /// The first fetch is never held back, whatever the clock says.
