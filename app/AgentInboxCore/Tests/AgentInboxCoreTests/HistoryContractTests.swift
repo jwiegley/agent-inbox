@@ -410,7 +410,8 @@ import AgentInboxFixtures
     // MARK: The types, and the store
 
     @Test func theTypesAreValuesTheAppCanBuild() {
-        // The history's two value types are `Equatable` and `Sendable`, as the brief makes them: this holds by compiling, without `@testable` (M52).
+        // The history's two value types are `Equatable` and `Sendable`, as the brief makes them: this holds by compiling,
+        // without `@testable` (M52).
         let _: [any (Equatable & Sendable).Type] = [HistoryDay.self, HistoryAction.self]
         let item = left("answered", at: "2026-11-07T21:40:00.000Z", 1)
         let start = date("2026-11-07T08:00:00.000Z")

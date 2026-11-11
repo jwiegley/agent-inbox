@@ -1365,7 +1365,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         let a = try await launched(platform(fake())) { app in
             try app.store.raise(.chainBroken(seq: 7, at: WireTime(date: t0)))
             try app.store.raise(.chainRewound(seq: 9, at: WireTime(date: t0)))
-            try app.store.raise(.stranger(id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", deviceName: "iPhone", at: WireTime(date: t0)))
+            try app.store.raise(
+                .stranger(id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", deviceName: "iPhone", at: WireTime(date: t0)))
             try app.store.raise(.unseen(device, at: WireTime(date: t0)))
             try app.store.raise(.faceIDChanged(at: WireTime(date: t0)))
         }

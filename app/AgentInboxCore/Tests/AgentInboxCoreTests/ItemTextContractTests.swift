@@ -317,7 +317,8 @@ import AgentInboxFixtures
         #expect(made == HeaderLine(first: made.first, status: made.status, contextMark: nil))
         #expect(made != HeaderLine(first: made.first, status: made.status, contextMark: "Context mentions push"))
         #expect(made != HeaderLine(first: made.first, status: "", contextMark: nil))
-        // `HeaderLine` is `Equatable` and `Sendable`, as the brief makes it: this holds by compiling, without `@testable` (M52).
+        // `HeaderLine` is `Equatable` and `Sendable`, as the brief makes it: this holds by compiling, without `@testable`
+        // (M52).
         let _: any (Equatable & Sendable).Type = HeaderLine.self
     }
 
@@ -458,7 +459,8 @@ import AgentInboxFixtures
     }
 
     @Test func aBlockIsEquatableAndSendable() {
-        // `MarkdownBlock` is `Equatable` and `Sendable`, as the brief makes it: this holds by compiling, without `@testable` (M52).
+        // `MarkdownBlock` is `Equatable` and `Sendable`, as the brief makes it: this holds by compiling, without `@testable`
+        // (M52).
         let _: any (Equatable & Sendable).Type = MarkdownBlock.self
         #expect(MarkdownBlock.rule == .rule && MarkdownBlock.paragraph("a") != .paragraph("b"))
         #expect(MarkdownBlock.heading(level: 1, text: "a") != .heading(level: 2, text: "a"))

@@ -243,7 +243,8 @@ extension AnswerBar {
     }
 
     private static func chatButton(_ escape: Escape) -> EscapeButton {
-        button(escape, title: escape.via == .noThenChat ? Lines.chatAfterNo : Lines.chatAction, carriedBy: [.conductor, .discussion])
+        button(
+            escape, title: escape.via == .noThenChat ? Lines.chatAfterNo : Lines.chatAction, carriedBy: [.conductor, .discussion])
     }
 
     private static func moreButton(_ escape: Escape) -> EscapeButton {

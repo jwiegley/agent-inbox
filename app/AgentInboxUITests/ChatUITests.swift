@@ -55,8 +55,8 @@ final class ChatUITests: XCTestCase {
         for _ in 0..<3 where !chat.exists || !chat.isHittable { app.swipeUp() }
         chat.tap()
         let composer = app.textFields["composer"]
-        let command = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "sudo systemctl restart ingest-worker"))
-            .firstMatch
+        let command = app.staticTexts
+            .containing(NSPredicate(format: "label CONTAINS %@", "sudo systemctl restart ingest-worker")).firstMatch
         let warning = app.staticTexts["Runs as root on andoria-08"]
         let question = app.staticTexts["Shall I restart ingest-worker on andoria-08 now?"]
         let defaultLine = app.staticTexts["default-line"]

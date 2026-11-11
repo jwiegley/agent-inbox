@@ -49,7 +49,9 @@ final class SideUITests: XCTestCase {
     /// shows it first, with Acknowledge, which takes it out of both.
     func testAStandingAlarmShowsInTheFreshnessLineAndFirstInHealth() {
         app.terminate()
-        app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureAlarm", "YES"]
+        app.launchArguments = [
+            "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureAlarm", "YES",
+        ]
         app.launch()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · 1 alarm · clio unreachable 1h")

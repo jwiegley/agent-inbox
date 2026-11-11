@@ -79,12 +79,14 @@ import Testing
     @Test func theRowsMenusAndEscapesWordsAreLinesMembers() {
         #expect(Lines.deadlineMark("17:00Z") == "⏲ 17:00Z" && Lines.rereadMark("14:02") == "re-read 14:02")
         #expect([Lines.timeSensitiveMark, Lines.checkMark, Lines.notAppliedMark, Lines.stillOpenMark, Lines.queuedMark,
-                  Lines.needsPaneMark] == ["time-sensitive", "Check", "Not applied", "still open 4h", "queued", "needs the pane"])
+                  Lines.needsPaneMark]
+                == ["time-sensitive", "Check", "Not applied", "still open 4h", "queued", "needs the pane"])
         #expect([ItemKind.poll, .yesno, .chat, .notice].map(Lines.kindTag) == ["POLL", "YES/NO", "CHAT", "NOTICE"])
         #expect([ItemKind.poll, .yesno, .chat, .notice].map(Lines.kindSpoken) == ["Poll", "Yes or no", "Chat", "Notice"])
         #expect(Lines.headerFirstLine(kindTag: "YES/NO", bang: true, title: "w", host: "h", age: "6m", shortId: "q-4a5b6c")
                 == "YES/NO ! · w · h · 6m · q-4a5b6c")
-        #expect(Lines.answerAction(key: "1", label: "File (2) only", recommended: true) == "Answer 1: File (2) only, recommended")
+        #expect(Lines.answerAction(key: "1", label: "File (2) only", recommended: true)
+                == "Answer 1: File (2) only, recommended")
         #expect(Lines.answerAction(key: "2", label: "Both", recommended: false) == "Answer 2: Both")
         #expect(Lines.fullSwipeTitle(key: "1", label: "File (2) only") == "1 · File (2) only ★")
         #expect([Lines.openAction, Lines.markReadAction, Lines.doneForNowAction, Lines.chatAction, Lines.openPaneAction,

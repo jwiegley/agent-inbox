@@ -460,7 +460,8 @@ import AgentInboxFixtures
         // it is open; K back from the rest's first row likewise.
         #expect(m.keyTarget(.next, from: "stq:nix-steward:nix-4", openGroups: []) == "page:0123456789abcdef0123456789abcdef")
         #expect(m.keyTarget(.next, from: "stq:nix-steward:nix-4", openGroups: open) == "qna:c1c2c3c4c5c6")
-        #expect(m.keyTarget(.previous, from: "page:0123456789abcdef0123456789abcdef", openGroups: []) == "stq:nix-steward:nix-4")
+        #expect(
+            m.keyTarget(.previous, from: "page:0123456789abcdef0123456789abcdef", openGroups: []) == "stq:nix-steward:nix-4")
         // With none shown, or one the keys pass over, O opens the first; K before the first and J after the last open nothing.
         #expect(m.keyTarget(.open, from: nil, openGroups: []) == "qna:2b3b5c56de32")
         #expect(m.keyTarget(.open, from: "qna:c1c2c3c4c5c6", openGroups: []) == "qna:2b3b5c56de32")
