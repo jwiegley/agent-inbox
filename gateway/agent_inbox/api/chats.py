@@ -1,0 +1,522 @@
+"""John's chats, his messages, Send again and Done for now, and the steward calls Digest and D-n undo (design §6.6,
+§7.3, §7.4, §7.6, §7.7, §7.8, §12.5, §12.7; contracts C2.2, C2.3, C3.1, C3.4, C8.6, C11.4, C11.6; CC-17, CC-18, CC-20):
+the chat calls, each write held like every write John makes in the app.
+
+`POST /v1/chats` (C3.4, §7.8) opens the chat of a conductor's or a steward's session, by the conductor route, made when
+the store holds none (`executors.conductor.new_chat`): a session whose row in the catalog names no conductor
+(`executors.conductor.conductor_of`, the one rule for it) is `chat_unavailable` until slice 4. It types nothing, so it
+is not held, and it is made and recorded as `chat` by the one block that Chat on an item uses too
+(`executors.conductor.open_chat`).
+
+`POST /v1/chats/{chat_id}/messages` (C3.4) takes John's text for a chat through its checks, the first failure its
+refusal, in this order: the body's shape; the switches, the kill switch and the breaker, and for a chat whose route is
+`discussion` or `conductor` the router copy's files and that route's path, by the three routes' one check
+(`executors.router.writable_copy`; §12.7 check 3; the coordinator's rulings on Tasks 30, 33 and 34); idempotency, by
+the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
+body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write (the
+coordinator's ruling on Task 29), and one with no text path in this build, `needs_pane`: a `pane` route and a discussion
+route that binds no discussion; the text, as it would be typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
+one that starts with `!` or `/` for a Claude session without `as_command`, `confirm_command` (§7.4), a session whose
+tool is unknown counting as Claude's, so that it fails closed; for a steward's chat, the steward's grammar
+(`grammar.check_steward_text`, C8.6, SEC-1): a line in its answer grammar, `use_answer_bar`, and a control that
+`confirm` does not name, `confirm_control` with its effect; and last the device's rate, so that a refused request spends
+no token. Accepted, in one transaction: its hold, op `message`, on the chat; John's message, stored at once under the
+source key that the chat shaper gives its turn, `turn:app:<device>:<message_id>`, so that the engine's reading of the
+turn takes it over and no second copy is made, its delivery `in_hold`, its event withheld for a Positron chat (C1.6);
+its row of `answers`, keyed by the device and the message id and bound to its tuple; and the `message` record, with the
+request's signature and the hold's id, which no record of the hold's own names (the hold carries no answer id, so that a
+device's journal is never told a message id as an answer's). The chat itself stays where it is: replying does not take
+it out of the stream (§7.3).
+
+The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, and hands
+it to its route's executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the
+outcome, and leaves the message `sending`, its hold applied, when its submit told nothing and the discussion store
+could not be read, since R2 may have saved the turn (the coordinator's ruling on Task 33, in 35c); the conductor
+route's sends it into the session by agent-deck (`executors.conductor.send_message`), and its reply joins the chat at
+the engine's ticks (`match_replies`). A message that its applier sends nothing has its hold dropped `not_sent`
+(`NOT_SENT`). The hold's `on_drop` settles a message still `in_hold` when its hold ends without taking effect:
+`cancelled` on an undo, the app putting the text back in the composer, else `refused` with the drop's line, `Not sent:
+gateway restarted` after a restart (C2.2, C3.1).
+
+`POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20) is Send again, for a message that a turn held
+before its send keeps (§7.7). It binds the session's current conversation, which is R5's, slice 2's, so slice 1 refuses
+every one, after the body's shape, the kill switch and the breaker, and the chat: `resend_needs_pane` while the
+message's delivery offers Send again, else `resend_unavailable`. It binds no id and places no hold.
+
+`POST /v1/chats/{chat_id}/done` (C3.4, §7.3) is Done for now, which lives only in the app: it types nothing, so it
+takes no typed-operation token and no path's pause, only the kill switch and the breaker (§13.10). It takes a chat in
+the unread stream; one held or being sent, or out of the stream already, is `already_answered`, as Mark read refuses an
+item. While held, an open chat is `held`, out of the stream with the undo strip, and a chat in another state of its
+run, `uncertain`, is left as it is, so that an undo leaves it so. When the hold falls due its applier closes the chat
+`done_for_now`, `Done for now {time}`, while it is still held or in its run, parked while a turn of John's is
+unfinished, which that turn's reply brings back once (UX-9; withdrawal's rule 5).
+
+`POST /v1/stewards/{name}/digest` and `POST /v1/decisions/{steward}/{decision}/undo` (C3.4) are held writes that type
+`digest` and `D-<n> undo` into the steward's conductor session once their holds fall due, the line made then from the
+hold's op and target and the steward and, for D-n undo, the decision kept in its `note`, typed operations on the
+`conductor` path, its copy checked as the call is accepted, that change no item, their replies landing in the steward's
+chat. A name that no steward's directory has is `not_a_steward`, and a decision that the steward's DECISIONS.md does not
+hold `unknown_decision` (404s); D-n undo needs `confirmed: true`, and its text goes through the steward's own grammar,
+as a chat message to it would, the confirmation naming its control (C8.6, C11.6).
+
+Every one of these calls is recorded under its op, `chat`, `message`, `resend`, `done`, `digest` or `undo-decision`,
+accepted or refused, with the request's signature."""
+import json
+import sqlite3
+from typing import NoReturn
+
+from aiohttp import web
+
+from agent_inbox import ids
+from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
+# The writes' own helpers, each kept in one copy there: C3.1's `hold_ms` and its 202, the binding tuple's hash, an id
+# bound in `answers` and its replay, the states in which a write's hold or send is its pending write, the item a
+# record names, a write that holds an item out of the stream, C3.1's 409 with its winner, and the steward calls' own:
+# a steward's conductor session and files, and the hold that a steward call places.
+from agent_inbox.api.writes import (_IN_FLIGHT, _already_answered, _held_by_write, _hold_body, _hold_ms, _named_item,
+                                    _steward_files, bind_write, binding_sha256, place_typed, replay_bound,
+                                    steward_route)
+from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.clock import ts
+from agent_inbox.context import Context
+from agent_inbox.executors.conductor import apply_typed, conductor_of, new_chat, open_chat, send_message, steward_note
+from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
+                                              repark, stored_message, submit_turn, turn_key, unfinished)
+from agent_inbox.executors.router import writable_copy
+from agent_inbox.grammar import check_steward_text
+from agent_inbox.lifecycle import close
+from agent_inbox.logrule import log_event
+from agent_inbox.model import blank_message
+from agent_inbox.receipts import new_receipt
+from agent_inbox.sanitize import looks_like_command, outbound, sanitize
+from agent_inbox.store import get_item, put_item, put_message, txn
+from agent_inbox.vocab import GatewayError
+
+_COMMAND_TOOLS = ("claude", None)  # composers that take `!` and `/` as commands: Claude's, and an unknown tool's
+# The executor of each route that carries John's text (C1.2's `chat.route`): R2's queue, and agent-deck's send.
+_ROUTES = {"discussion": submit_turn, "conductor": send_message}
+_PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write path that each route takes (C10.1)
+
+
+def routes(ctx: Context) -> list[web.RouteDef]:
+    async def chat(request: web.Request) -> web.Response:
+        """C3.4: the chat with a conductor or a steward, 200 with `{"chat_id", "created"}`, or the first refusal of
+        `_open`. Each is recorded as `chat`, with the device and the chat, where the request names a session of C0.5's
+        form. Named for its record, as each handler here is, so that it shadows no executor's `open_chat` (the
+        coordinator's ruling on Task 35c, in 40d)."""
+        device_id = request[DEVICE]["device_id"]
+        named = {"device_id": device_id, "target": None}
+        with _refusal_recorded(ctx, request, "chat", **named):
+            body = json_body(request)
+        session_id = body.get("session")
+        if isinstance(session_id, str) and ids.SESSION_ID.fullmatch(session_id):
+            named["target"] = f"chat:{session_id}"
+        with _refusal_recorded(ctx, request, "chat", **named):
+            opened = await _open(ctx, request, device_id, session_id)
+        return json_response(opened)
+
+    async def message(request: web.Request) -> web.Response:
+        """C3.4: John's text for the chat, held for `hold_ms` (C3.1): 202 with C3.1's body and the message's id, a
+        replay's included, or the first refusal of `_message`. Each is recorded as `message`, with the device, the
+        message id and the chat, each where the request names one in its form."""
+        device_id, chat_id = request[DEVICE]["device_id"], request.match_info["chat_id"]
+        named = {"device_id": device_id, "message_id": None, "target": _named_item(chat_id)}
+        with _refusal_recorded(ctx, request, "message", **named):
+            body = json_body(request)
+        named["message_id"] = _uuid(body.get("message_id"))
+        with _refusal_recorded(ctx, request, "message", **named):
+            accepted = _message(ctx, request, device_id, chat_id, body)
+        return json_response(accepted, 202)
+
+    async def resend(request: web.Request) -> NoReturn:
+        """C3.4, CC-20: Send again, which slice 1 refuses (`_resend`). Each refusal is recorded as `resend`, with the
+        device, the chat, the message to send again as `resend_of` and the new one's id, `resend_id`, as `message_id`,
+        each where the request names one in its form."""
+        device_id, chat_id, again = (request[DEVICE]["device_id"], request.match_info["chat_id"],
+                                     request.match_info["message_id"])
+        named = {"device_id": device_id, "message_id": None, "resend_of": _uuid(again), "target": _named_item(chat_id)}
+        with _refusal_recorded(ctx, request, "resend", **named):
+            body = json_body(request)
+        named["message_id"] = _uuid(body.get("resend_id"))
+        with _refusal_recorded(ctx, request, "resend", **named):
+            _resend(ctx, chat_id, again, body)
+
+    async def done(request: web.Request) -> web.Response:
+        """C3.4: Done for now, held for `hold_ms`: 202 with C3.1's body, or the first refusal of `_done`. Each is
+        recorded as `done`, with the device and the chat, where the request names it in its form."""
+        device_id, chat_id = request[DEVICE]["device_id"], request.match_info["chat_id"]
+        with _refusal_recorded(ctx, request, "done", device_id=device_id, target=_named_item(chat_id)):
+            accepted = _done(ctx, request, device_id, chat_id, json_body(request))
+        return json_response(accepted, 202)
+
+    async def digest(request: web.Request) -> web.Response:
+        """C3.4: Digest from a steward, held for `hold_ms`: 202 with C3.1's body, or the first refusal of `_digest`.
+        Each is recorded as `digest`, with the device and the steward, where the request names it in its form."""
+        device_id, name = request[DEVICE]["device_id"], request.match_info["name"]
+        with _refusal_recorded(ctx, request, "digest", device_id=device_id, steward=_steward_name(name)):
+            accepted = await _digest(ctx, request, device_id, name, json_body(request))
+        return json_response(accepted, 202)
+
+    async def undo(request: web.Request) -> web.Response:
+        """C3.4: D-n undo of a steward's decision, confirmed, held for `hold_ms`: 202 with C3.1's body, or the first
+        refusal of `_undo`. Each is recorded as `undo-decision`, with the device, the steward and the decision, each
+        where the request names it in its form."""
+        device_id, steward, decision = (request[DEVICE]["device_id"], request.match_info["steward"],
+                                        request.match_info["decision"])
+        named = {"device_id": device_id, "steward": _steward_name(steward),
+                 "decision": decision if ids.DECISION.fullmatch(decision) else None}
+        with _refusal_recorded(ctx, request, "undo-decision", **named):
+            accepted = await _undo(ctx, request, device_id, steward, decision, json_body(request))
+        return json_response(accepted, 202)
+
+    return [web.post("/v1/chats", chat),
+            web.post("/v1/chats/{chat_id}/messages", message),
+            web.post("/v1/chats/{chat_id}/messages/{message_id}/resend", resend),
+            web.post("/v1/chats/{chat_id}/done", done),
+            web.post("/v1/stewards/{name}/digest", digest),
+            web.post("/v1/decisions/{steward}/{decision}/undo", undo)]
+
+
+def _uuid(value: object) -> str | None:
+    """`value` when it is a lowercase UUID v4 (C0.5), the form of a message id and a resend id; else None."""
+    return value if isinstance(value, str) and ids.UUID4.fullmatch(value) else None
+
+
+def _steward_name(name: str) -> str | None:
+    """`name` for a record to name, when it has C0.5's form of a steward's name; any other text names none."""
+    return name if ids.STEWARD.fullmatch(name) else None
+
+
+def _chat(ctx: Context, chat_id: str) -> dict | None:
+    """The chat that `chat_id` names, whole; None for an id that names no stored chat, or an item that is none."""
+    item = get_item(ctx.db, chat_id) if chat_id.startswith("chat:") else None
+    return item if item is not None and item["chat"] is not None else None
+
+
+# A chat with a conductor or a steward (C3.4, §7.8).
+
+async def _open(ctx: Context, request: web.Request, device_id: str, session_id: object) -> dict:
+    """The chat that `session_id` opens, `{"chat_id", "created"}`: `session` a session id of C0.5's form, else
+    `malformed`; a session that the catalog lists, its row naming its conductor, else `chat_unavailable` (C3.4: slice 1
+    opens no other session's chat; `executors.conductor.conductor_of`); then `chat:<session>`, made by `new_chat` when
+    the store holds none, with a steward's files read off the event loop for its topic, and recorded as `chat`, with the
+    chat and whether it was made (`executors.conductor.open_chat`)."""
+    if not (isinstance(session_id, str) and ids.SESSION_ID.fullmatch(session_id)):
+        raise GatewayError("malformed")
+    found = conductor_of(ctx, session_id)
+    if found is None:
+        raise GatewayError("chat_unavailable")
+    name, session = found
+    chat_id = f"chat:{session_id}"
+    files = None
+    if get_item(ctx.db, chat_id) is None and ids.STEWARD.fullmatch(name):
+        files = await _steward_files(ctx, name)
+    now = ctx.clock.now()
+    return open_chat(ctx, chat_id, new_chat(name, session, files, now), device_id=device_id, target=chat_id,
+                     sig=request_sig(request), now=now)
+
+
+# John's message (C3.4, §7.4).
+
+def _message(ctx: Context, request: web.Request, device_id: str, chat_id: str, body: dict) -> dict:
+    """The checks of John's text for `chat_id`, in their order, and then its acceptance (`_accept`) or its replay
+    (`_replay`): C3.1's 202 body with the message's id. Nothing is awaited, so that the checks that read the store and
+    the write see one state of it."""
+    given = _message_given(body)
+    now = ctx.clock.now()
+    chat = _chat(ctx, chat_id)
+    _check_switches(ctx, chat, now)
+    binding = binding_sha256(chat_id, given["text"])
+    bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
+                           (device_id, given["message_id"])).fetchone()
+    if bound is not None:
+        return _replay(ctx, request, bound, binding, now)
+    text = _check_chat(ctx, chat, given, now)
+    ctx.switches.take_typed(device_id, False, now)
+    return _accept(ctx, request, device_id, chat, given, text, binding, now)
+
+
+def _message_given(body: dict) -> dict:
+    """C3.4's body of a message: `message_id` a lowercase UUID v4, `text` text, `as_command` a boolean and `confirm`
+    text or null, else `malformed`; then `hold_ms` (`_hold_ms`). A key the body lacks reads as null (CC-3)."""
+    message_id, text, as_command, confirm = (body.get(name) for name in ("message_id", "text", "as_command", "confirm"))
+    if not (_uuid(message_id) and isinstance(text, str) and isinstance(as_command, bool)
+            and (confirm is None or isinstance(confirm, str))):
+        raise GatewayError("malformed")
+    return {"message_id": message_id, "text": text, "as_command": as_command, "confirm": confirm,
+            "hold_ms": _hold_ms(body)}
+
+
+def _check_switches(ctx: Context, chat: dict | None, now: float) -> None:
+    """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`); and
+    for a chat whose route is `discussion` or `conductor`, the three routes' one check of the copy and that route's path
+    (`executors.router.writable_copy`): `router_drift` while no copy is approved or its files do not match their
+    hashes, which the check itself settles into the paused paths, or while the path is paused (the coordinator's
+    rulings on Tasks 30, 33 and 34). A chat with no text path takes no path's pause: its refusal is the chat's own."""
+    ctx.switches.check_writes(now)
+    route = None if chat is None else chat["chat"]["route"]
+    if route in _PATHS:
+        writable_copy(ctx, now, _PATHS[route])
+
+
+def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str, now: float) -> dict:
+    """The message the device bound already under this id (C3.1, CC-18), with the same chat and text, replayed as an
+    answer is (`writes.replay_bound`): C3.1's body with `replayed`."""
+    due_at = replay_bound(ctx, request, bound, "message", binding, now, message_id=bound["answer_id"],
+                          hold_id=bound["hold_id"])
+    return _accepted(bound["hold_id"], due_at, bound["target"], bound["answer_id"], replayed=True)
+
+
+def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str:
+    """The chat's checks and the text's, in their order, and the text as it will be typed (§7.4): `not_found`; a chat
+    held or being sent, `already_answered` with the winner, as an answer to it would be; no text path, `needs_pane`: a
+    chat whose route is `pane`, or `discussion` with no discussion bound; the text through the sanitizer of outbound
+    text (`empty_text`, `text_too_long`); a command for a composer that takes one without `as_command`,
+    `confirm_command`, asked of the text as the composer would receive it; and for a steward's chat by the conductor
+    route, the steward's grammar on every line of the text (C8.6): `use_answer_bar`, or `confirm_control` for a control
+    that `confirm` does not name, its effect naming the steward and its topic (C11.6)."""
+    if chat is None:
+        raise GatewayError("not_found")
+    if chat["state"] in _IN_FLIGHT:
+        raise _chat_taken(ctx, chat, now)
+    route = chat["chat"]["route"]
+    if route not in _ROUTES or (route == "discussion" and chat["chat"]["binding"] is None):
+        raise GatewayError("needs_pane")
+    text = outbound(given["text"])
+    if looks_like_command(text) and not given["as_command"] and chat["asker"]["tool"] in _COMMAND_TOOLS:
+        raise GatewayError("confirm_command")
+    steward = chat["asker"]["steward"]
+    if route == "conductor" and steward is not None:
+        check_steward_text(text, given["confirm"], steward=steward, topic=chat["asker"]["topic"], tz=ctx.cfg.tz)
+    return text
+
+
+def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, given: dict, text: str, binding: str,
+            now: float) -> dict:
+    """The message accepted, in one transaction (§12.9): its hold, op `message`, on the chat, due `hold_ms` from now;
+    John's message of `text`, as it will be typed, stored under its turn's source key, `in_hold` with the hold, its
+    `binding` the chat's, where it goes (C1.2); its row of `answers`, bound to its tuple, with the route that carries it
+    and its delivery's state; and the `message` record, with the request's signature and the hold's id. C3.1's 202
+    body."""
+    sig, db, message_id = request_sig(request), ctx.db, given["message_id"]
+    with txn(db):
+        hold = ctx.holds.place(device_id, "message", chat["id"], given["hold_ms"], now, request_sig=sig)
+        held = delivery("in_hold", None, hold_id=hold["hold_id"], due_at=hold["due_at"])
+        message = blank_message(chat["id"], message_id, "john", ts(now))
+        message.update(via="app", device_id=device_id, text=text, binding=chat["chat"]["binding"], delivery=held)
+        put_message(db, message, now, turn_key(app_event(device_id, message_id)), chat["positron"])
+        payload = {"route": chat["chat"]["route"], "as_command": given["as_command"], "confirm": given["confirm"],
+                   "hold_ms": given["hold_ms"]}
+        bind_write(db, device_id, message_id, "message", chat["id"], binding, hold["hold_id"],
+                   new_receipt(held["state"], None, None, now), payload, sig, now)
+        append_audit(db, audit_body("message", now, request_sig=sig, device_id=device_id, message_id=message_id,
+                                    target=chat["id"], hold_id=hold["hold_id"], verdict="accepted"), now)
+    ctx.bus.notify()
+    return _accepted(hold["hold_id"], hold["due_at"], chat["id"], message_id, replayed=False)
+
+
+def _accepted(hold_id: str, due_at: str | None, target: str, message_id: str, *, replayed: bool) -> dict:
+    """C3.1's 202 body of a message, every key in its order, with the message's id (C3.4)."""
+    return {**_hold_body(hold_id, due_at, "message", target, replayed=replayed), "message_id": message_id}
+
+
+def _bound(db: sqlite3.Connection, hold_id: str) -> sqlite3.Row | None:
+    """The row of `answers` of the message that the hold `hold_id` holds, which names the message's device and id, as
+    the hold does not; None for a hold that no message call placed."""
+    return db.execute("SELECT device_id, answer_id, payload FROM answers WHERE hold_id = ? AND op = 'message'",
+                      (hold_id,)).fetchone()
+
+
+async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
+    """`HOLD_APPLIERS["message"]`: John's message carried to its route's executor once its hold falls due (§7.4 step
+    2). Before anything is awaited, in one transaction, the message still `in_hold` is set `sending`, on the message
+    and on its row of `answers`, and the event streams are woken; then its route's executor is awaited with the chat
+    and the message, and writes the outcome. A hold that no message call placed, a message its hold no longer holds, a
+    chat no longer stored and a route that no executor carries are sent nothing, which the applier returns
+    (`NOT_SENT`): the hold manager drops the hold `not_sent`, and its `on_drop` settles a message still `in_hold`
+    `refused`, `Not sent` (`_message_dropped`; the coordinator's ruling on Tasks 30c and 31, in 35c)."""
+    db, now = ctx.db, ctx.clock.now()
+    with txn(db):
+        bound = _bound(db, hold["hold_id"])
+        key = None if bound is None else turn_key(app_event(bound["device_id"], bound["answer_id"]))
+        message = None if key is None else stored_message(db, key)
+        chat = get_item(db, hold["target"])
+        send = None if bound is None else _ROUTES.get(json.loads(bound["payload"])["route"])
+        held = message is not None and message["delivery"]["state"] == "in_hold"
+        if not held or chat is None or send is None:
+            log_event("message.not_sent", target=hold["target"], hold=hold["hold_id"])
+            return NOT_SENT
+        message = put_message(db, {**message, "delivery": delivery("sending", SENDING_LINE)}, now, key,
+                              chat["positron"])
+        record_delivery(db, bound["device_id"], bound["answer_id"], message["delivery"], None, now)
+    ctx.bus.notify()
+    await send(ctx, chat, message)
+    return None
+
+
+def _message_dropped(ctx: Context, hold: dict) -> None:
+    """The `on_drop` of a message, in the transaction that ends its hold: the message, while still `in_hold`,
+    `cancelled` for an undo, which has no line, the app putting the text back in the composer; and for a drop, `refused`
+    with the drop's line and code, `Not sent: gateway restarted` after a restart (C2.2, C3.1). A hold that no message
+    call placed settles nothing."""
+    db, now = ctx.db, ctx.clock.now()
+    bound = _bound(db, hold["hold_id"])
+    if bound is None:
+        return
+    key = turn_key(app_event(bound["device_id"], bound["answer_id"]))
+    message = stored_message(db, key)
+    if message is None or message["delivery"]["state"] != "in_hold":
+        return
+    if hold["state"] == "cancelled":
+        given, code = delivery("cancelled", None), None
+    else:
+        reason = hold["reason"] or {}
+        given, code = delivery("refused", reason.get("text") or NOT_SENT_LINE), reason.get("code")
+    settle(ctx, key, message, get_item(db, hold["target"]), given, code, now)
+
+
+def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict, code: str | None,
+           now: float) -> None:
+    """In the caller's transaction: John's `message`, stored under `key`, given the delivery `given`, announced
+    withheld for a Positron chat, and for a chat no longer stored, which the gateway can no longer tell (C1.6); its row
+    of `answers`, keyed by the message's own device and id, given it too, with `code` its receipt's; and the chat's
+    `parked` as the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in 35c). The one
+    settle of a message that never reached its route: a drop of its hold here, and the start's settle of one still
+    `in_hold` (`server._settle_in_hold`; the coordinator's ruling on Task 40c)."""
+    put_message(ctx.db, {**message, "delivery": given}, now, key, True if chat is None else chat["positron"])
+    record_delivery(ctx.db, message["device_id"], message["message_id"], given, code, now)
+    if chat is not None:
+        repark(ctx, chat["id"], now)
+
+
+# Send again (C3.4, CC-20, §7.7).
+
+def _resend(ctx: Context, chat_id: str, message_id: str, body: dict) -> NoReturn:
+    """The checks of Send again, in their order, each a refusal: `resend_id` a lowercase UUID v4, else `malformed`, and
+    `hold_ms` (`_hold_ms`); the kill switch and the breaker; the chat, `not_found`; and then, since slice 1 binds no new
+    conversation (CC-20), `resend_needs_pane` for the chat's message `message_id` while its delivery offers Send again,
+    and `resend_unavailable` for any other, one the chat lacks included."""
+    if _uuid(body.get("resend_id")) is None:
+        raise GatewayError("malformed")
+    _hold_ms(body)
+    ctx.switches.check_writes(ctx.clock.now())
+    if _chat(ctx, chat_id) is None:
+        raise GatewayError("not_found")
+    row = ctx.db.execute("SELECT data FROM messages WHERE chat_id = ? AND message_id = ?",
+                         (chat_id, message_id)).fetchone()
+    offered = row is not None and (json.loads(row["data"])["delivery"] or {}).get("resend") is True
+    raise GatewayError("resend_needs_pane" if offered else "resend_unavailable")
+
+
+# Done for now (C3.4, §7.3, UX-9).
+
+def _done(ctx: Context, request: web.Request, device_id: str, chat_id: str, body: dict) -> dict:
+    """The checks of Done for now, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the kill switch and the
+    breaker, but no path's pause, since it types nothing; and the chat: `not_found`, and one out of the unread stream,
+    held or being sent among them, `already_answered` with the winner. Accepted, in one transaction: its hold, op
+    `done`, due `hold_ms` from now; an open chat `held`, out of the stream while the undo strip shows (C1.4), and a chat
+    in another state of its run left as it is; and the record, with the request's signature. It takes no
+    typed-operation token (§13.9). C3.1's 202 body."""
+    hold_ms = _hold_ms(body)
+    now = ctx.clock.now()
+    ctx.switches.check_writes(now)
+    chat = _chat(ctx, chat_id)
+    if chat is None:
+        raise GatewayError("not_found")
+    if chat["stream"] is None:
+        raise _chat_taken(ctx, chat, now)
+    sig = request_sig(request)
+    with txn(ctx.db):
+        hold = ctx.holds.place(device_id, "done", chat_id, hold_ms, now, request_sig=sig)
+        if chat["state"] == "open":
+            put_item(ctx.db, _held_by_write(chat), now, ctx.tag_key)
+        append_audit(ctx.db, audit_body("done", now, request_sig=sig, device_id=device_id, target=chat_id,
+                                        verdict="accepted"), now)
+    ctx.bus.notify()
+    return _hold_body(hold["hold_id"], hold["due_at"], "done", chat_id)
+
+
+def _chat_taken(ctx: Context, chat: dict, now: float) -> GatewayError:
+    """C3.1's 409 for a write to `chat` that another write holds or that has left the stream, the item writes' one 409
+    (`writes._already_answered`): while a Done for now still pending holds it, `already_answered` naming that hold's
+    device as its winner, `by` `app` with no choice, at the time the hold was placed, so that John's own Done is never
+    put down to the pane (the coordinator's ruling on Task 33, in 35c: C1.2's `by` has no `device`, and `app` with the
+    device's id names it; `writes._write_holding`); else the winner that the item writes name."""
+    return _already_answered(ctx.db, chat, None, None, now)
+
+
+async def _apply_done(ctx: Context, hold: dict) -> None:
+    """`HOLD_APPLIERS["done"]`: Done for now once its hold falls due, in one transaction and with nothing awaited: the
+    chat, still `held` or in its run of the stream, closed `done_for_now`, `Done for now {time}` (C1.5), parked while a
+    turn of John's is unfinished (`discussion.unfinished`), which its reply brings back once (UX-9), and which a turn
+    refused, undone or ended with no reply to come unparks (`discussion.repark`). A chat that left both meanwhile is
+    left as it is."""
+    db, now = ctx.db, ctx.clock.now()
+    with txn(db):
+        chat = get_item(db, hold["target"])
+        if chat is None or chat["chat"] is None or not (chat["state"] == "held" or chat["stream"] is not None):
+            log_event("done.not_held", target=hold["target"])
+            return
+        out = close(chat, "done_for_now", "done_for_now", now, ctx.cfg.tz)
+        out["chat"]["parked"] = unfinished(db, chat["id"])
+        put_item(db, out, now, ctx.tag_key)
+
+
+# Digest and D-n undo (C3.4, C8.6).
+
+async def _digest(ctx: Context, request: web.Request, device_id: str, name: str, body: dict) -> dict:
+    """The checks of Digest from the steward `name`, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the
+    steward's files, read off the event loop; the kill switch, the breaker, the copy and the `conductor` path's pause
+    (`executors.router.writable_copy`); a name that no steward's directory has, `not_a_steward`; the steward's conductor
+    session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold, on the
+    steward's chat, with the steward in its `note` (`executors.conductor.steward_note`), that types `digest` once it
+    falls due into that session, while it is still that steward's conductor (`place_typed`). C3.1's 202 body."""
+    hold_ms = _hold_ms(body)
+    files = await _steward_files(ctx, name)
+    now = ctx.clock.now()
+    writable_copy(ctx, now, "conductor")
+    if files is None:
+        raise GatewayError("not_a_steward")
+    session = steward_route(ctx, name)
+    ctx.switches.take_typed(device_id, False, now)
+    return place_typed(ctx, request, device_id, "digest", f"chat:{session.id}", hold_ms, now, note=steward_note(name),
+                       steward=name)
+
+
+async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str, decision: str, body: dict) -> dict:
+    """The checks of D-n undo, in their order, and its acceptance: `hold_ms` (`_hold_ms`); the steward's files, read
+    off the event loop; the kill switch, the breaker, the copy and the `conductor` path's pause
+    (`executors.router.writable_copy`); a name that no steward's directory has, `not_a_steward`; a decision of C0.5's
+    form that a line of the steward's DECISIONS.md holds, else `unknown_decision` (the reader keeps the steward's
+    topic's own lines); `confirmed: true`, else `needs_confirmation`; the text, `D-<n> undo`, through the steward's own
+    grammar as a chat message to it would go, the confirmation naming its control (C8.6); the steward's conductor
+    session, `chat_unavailable` when the catalog names none; and last the device's rate. Accepted, the hold, on the
+    steward's chat, with the steward and the decision in its `note` (`executors.conductor.steward_note`), which types
+    the text once it falls due into that session, while it is still that steward's conductor (`place_typed`). C3.1's
+    202 body."""
+    hold_ms = _hold_ms(body)
+    files = await _steward_files(ctx, steward)
+    now = ctx.clock.now()
+    writable_copy(ctx, now, "conductor")
+    if files is None:
+        raise GatewayError("not_a_steward")
+    if not (ids.DECISION.fullmatch(decision) and any(f"D-{line.n}" == decision for line in files.decisions)):
+        raise GatewayError("unknown_decision")
+    if body.get("confirmed") is not True:
+        raise GatewayError("needs_confirmation")
+    text = f"{decision} undo"
+    check_steward_text(text, "undo", steward=steward, topic=None if files.channel is None else sanitize(files.channel),
+                       tz=ctx.cfg.tz)
+    session = steward_route(ctx, steward)
+    ctx.switches.take_typed(device_id, False, now)
+    return place_typed(ctx, request, device_id, "undo-decision", f"chat:{session.id}", hold_ms, now,
+                       note=steward_note(steward, decision), steward=steward, decision=decision)
+
+
+# A message's hold holds the message, and Digest and D-n undo change no item: none of them holds the chat out of the
+# stream, so that an undo or a drop of one leaves the chat to a Done for now that holds it meanwhile.
+HOLD_APPLIERS["message"] = Applier(_apply_message, on_drop=_message_dropped, holds_target=False)
+HOLD_APPLIERS["done"] = Applier(_apply_done)
+HOLD_APPLIERS["digest"] = Applier(apply_typed, holds_target=False)
+HOLD_APPLIERS["undo-decision"] = Applier(apply_typed, holds_target=False)

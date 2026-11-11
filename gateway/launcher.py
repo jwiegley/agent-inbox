@@ -1,0 +1,215 @@
+"""The launcher (C8.7; design §12.1): runs the approved copy of the director's modules against the live director's data.
+
+    <conductor>/venv/bin/python3 -I -B launcher.py --code <copy>/director --data <conductor>/director <subcommand>
+
+It runs under the conductor venv's interpreter in isolated mode, so it imports only the standard library and the
+copy's modules. `--code` goes first on `sys.path`, so `monitor_sessions`, `discord_qna` and `direct_threads` are the
+copy's own. C8.7's data constants are then pointed into `--data`, and every `ROOT` and `CWD` stays at the copy, where
+the modules find the code they read beside themselves (`thread_transcript.py`, `pi_goal_context.py`). No bytecode is
+written, by `-B` and again by `sys.dont_write_bytecode` before the copy is imported, so `--code` keeps only the copy's
+files: the gateway counts anything else there as drift (`routercopy.verify`), since CPython would import a cached
+`.pyc` there in place of the source the gateway checked.
+
+Subcommands, each with at most one JSON object on stdin and one on stdout:
+- `router`: R1, `discord_qna.main()`.
+- `discussion-submit`: R2, `direct_threads.submit_main()`; from a copy whose `direct_threads` has no `submit_main`, one
+  approved before R2 landed, exit COPY_LACKS_R2 with nothing on stdout and stdin unread, which the discussion executor
+  reads as such a copy (the residual round's ruling on F1's runtime diagnostics).
+- `transcript`: stdin `{"identity", "request"}`; `direct_threads.transcript(identity, request)`, or a held result with
+  the first 300 characters of the reason when it raises ValueError.
+- `identity`: stdin `{"where", "session"}`, `session` naming the agent-deck session by its row's `id`;
+  `direct_threads.identity_for(where, row)`, `row` the session's whole row as agent-deck lists it now, read as the
+  copy's own `Live.validate` reads it (C8.3). The gateway keeps a few of a row's fields alone, and an identity made
+  from those fails `Live.validate`: agent-deck's runtime fields are compared there. A session that the listing lacks,
+  or a listing that fails, ends the launcher with no stdout.
+- `schema`: the tables and columns of both stores as the copy's own `connect()` makes them, in scratch stores in a
+  fresh temporary directory, so that no CREATE TABLE runs on a live store and nothing is created under `--data`.
+- `probe`, read-only and allowed everywhere: the data constants as the launcher pointed them (C8.7), `router_db`,
+  `task_log`, `discussion_db`, `state` and `log`, each as a string, and `question_ids`, the ids of the router store's
+  questions in rowid order, read through the copy's own `discord_qna.connect()`; a store not there has none, and is
+  not made.
+
+The development fleet's three (Task 39), each refused, exit 3 and nothing imported, for a `--data` inside the live
+conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, by whatever name (`in_live_conductor`):
+- `init-stores`: both stores made, empty, by the copy's own `connect()`.
+- `dev-register`: stdin `{"where", "session", "text", "question"}`; the copy's `discord_qna.register`, called as the
+  scanner calls it, `session` the agent-deck row; `{"question_id"}`, null when it registered none.
+- `dev-bind`: stdin `{"where", "identity", "context", "request"}`; the copy's `direct_threads.save`, then the
+  discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset;
+  `{"discussion_id"}`, or exit 1 and no stdout when the save left no discussion of that id to mark."""
+import argparse
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+REASON_CHARS = 300  # of a transcript read's held reason
+LIVE_CONDUCTOR = (".local", "share", "agent-deck", "conductor")  # under Path.home()
+REFUSED_LIVE = 3  # the exit of a development subcommand given the live conductor's data
+# The exit of `discussion-submit` from a copy without R2, whose `direct_threads` has no `submit_main`: the discussion
+# executor's `executors.discussion.COPY_LACKS_R2`, apart from a crash's 1 and argparse's 2.
+COPY_LACKS_R2 = 4
+
+
+def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads) -> None:
+    """Point C8.7's data constants into `data`, leaving every ROOT and CWD at the copy."""
+    monitor_sessions.STATE = data / "state.json"
+    monitor_sessions.LOG = data / "task-log.md"
+    discord_qna.DB = data / "discord-qna.sqlite3"
+    discord_qna.TASK_LOG = data / "task-log.md"  # R1's constant, set whether or not the copy defines it yet
+    direct_threads.DB = data / "direct-threads.sqlite3"
+
+
+def run_router(monitor_sessions, discord_qna, direct_threads) -> None:
+    discord_qna.main()
+
+
+def run_discussion_submit(monitor_sessions, discord_qna, direct_threads) -> None:
+    direct_threads.submit_main()
+
+
+def run_transcript(monitor_sessions, discord_qna, direct_threads) -> None:
+    event = json.load(sys.stdin)
+    try:
+        result = direct_threads.transcript(event["identity"], event["request"])
+    except ValueError as error:  # the copy's word that the conversation changed or its evidence is unavailable
+        result = {"outcome": "held", "reason": str(error)[:REASON_CHARS]}
+    print(json.dumps(result))
+
+
+def run_identity(monitor_sessions, discord_qna, direct_threads) -> None:
+    event = json.load(sys.stdin)
+    where = event["where"]
+    print(json.dumps(direct_threads.identity_for(where, listed_row(monitor_sessions, where, event["session"]["id"]))))
+
+
+def listed_row(monitor_sessions, where: str, session_id: str) -> dict:
+    """The row that agent-deck lists for `session_id`, read where `where` places the session, as `Live.validate`
+    reads it: hera's `agent-deck list --json` for `local/`, else the remote's direct listing, which names its host. A
+    LookupError when the listing lacks the session, and the copy's own error when the listing fails."""
+    remote = where.split("/", 1)[0]
+    if remote == "local":
+        rows = monitor_sessions.listify(monitor_sessions.load_json_cmd(["agent-deck", "list", "--json"]))
+    else:
+        rows, errors = monitor_sessions.direct_remote_sessions(remote,
+                                                               monitor_sessions.configured_remote_map().get(remote))
+        if errors:
+            raise LookupError(f"the listing of {remote} failed")
+    row = next((row for row in rows if monitor_sessions.id_of(row) == session_id), None)
+    if row is None:
+        raise LookupError("agent-deck lists no such session")
+    return row
+
+
+def table_columns(db: sqlite3.Connection) -> dict[str, list[list[str]]]:
+    """Each table of `db` but SQLite's own `sqlite_` tables, by name, with its columns in order as [name, declared
+    type], from PRAGMA table_info: the shape of `readers.routerstore.table_columns`, so that the two compare."""
+    tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+              if not row[0].startswith("sqlite_")]
+    return {table: [[row[0], row[1]] for row in
+                    db.execute("SELECT name, type FROM pragma_table_info(?) ORDER BY cid", (table,))]
+            for table in tables}
+
+
+def run_schema(monitor_sessions, discord_qna, direct_threads) -> None:
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        # every data constant, so that no connect() reaches a live file; direct_threads.connect() takes no path
+        point_data_at(scratch, monitor_sessions, discord_qna, direct_threads)
+        with closing(discord_qna.connect(scratch / "discord-qna.sqlite3")) as db:
+            router = table_columns(db)
+        with closing(direct_threads.connect()) as db:
+            discussion = table_columns(db)
+    print(json.dumps({"router": router, "discussion": discussion}))
+
+
+def run_probe(monitor_sessions, discord_qna, direct_threads) -> None:
+    ids = []
+    if Path(discord_qna.DB).exists():  # connect() would make a store that is not there
+        with closing(discord_qna.connect()) as db:
+            ids = [row[0] for row in db.execute("SELECT id FROM questions ORDER BY rowid")]
+    print(json.dumps({"router_db": str(discord_qna.DB), "task_log": str(discord_qna.TASK_LOG),
+                      "discussion_db": str(direct_threads.DB), "state": str(monitor_sessions.STATE),
+                      "log": str(monitor_sessions.LOG), "question_ids": ids}))
+
+
+def run_init_stores(monitor_sessions, discord_qna, direct_threads) -> None:
+    discord_qna.connect().close()
+    direct_threads.connect().close()
+    print(json.dumps({"router_db": str(discord_qna.DB), "discussion_db": str(direct_threads.DB)}))
+
+
+def run_dev_register(monitor_sessions, discord_qna, direct_threads) -> None:
+    event = json.load(sys.stdin)
+    print(json.dumps({"question_id": discord_qna.register(event["where"], event["session"], event["text"],
+                                                          event["question"])}))
+
+
+def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
+    event = json.load(sys.stdin)
+    # save()'s source_key, the session output's content_version for the scanner, is a value it keeps nowhere
+    key = direct_threads.save(event["where"], event["identity"], event["context"], None, request_key=event["request"])
+    with closing(direct_threads.connect()) as db, db:
+        marked = db.execute("UPDATE discussions SET state = 'active' WHERE id = ?", (key,)).rowcount
+    if marked != 1:  # the save made no discussion of that id: none is named (the coordinator's ruling on Task 39, 40d)
+        raise SystemExit("dev-bind: the copy's save left no discussion to mark active")
+    print(json.dumps({"discussion_id": key}))
+
+
+SUBCOMMANDS = {"router": run_router, "discussion-submit": run_discussion_submit, "transcript": run_transcript,
+               "identity": run_identity, "schema": run_schema, "probe": run_probe, "init-stores": run_init_stores,
+               "dev-register": run_dev_register, "dev-bind": run_dev_bind}
+DEV_ONLY = ("init-stores", "dev-register", "dev-bind")  # the development fleet's, which live data refuses
+
+
+def in_live_conductor(data: Path) -> bool:
+    """Whether `data` is the live conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, or lies inside it,
+    by any name. Both are resolved first, so that no link or `..` leads a development subcommand into it; and while the
+    live conductor exists, `data` and each existing directory above it are compared with it as files, since hera's
+    volume folds case and its firmlinks give each directory under their roots a second name
+    (`/System/Volumes/Data/Users` is `/Users`; a directory outside them keeps its one): spellings that resolve to
+    themselves, and that no comparison of strings takes for the conductor's. While it exists, a path that cannot be
+    read for any reason but its absence raises, ending the launcher before the copy is imported; while it does not,
+    `data` is never stat'ed, and its resolved name alone decides, since there is then no live data to reach."""
+    live = Path.home().joinpath(*LIVE_CONDUCTOR)
+    resolved = data.resolve()
+    if resolved.is_relative_to(live.resolve()):  # the one comparison there is while the live conductor is not there
+        return True
+    conductor = existing_stat(live)
+    return conductor is not None and any(found is not None and os.path.samestat(found, conductor)
+                                         for found in map(existing_stat, (resolved, *resolved.parents)))
+
+
+def existing_stat(path: Path) -> os.stat_result | None:
+    """`path`'s stat, following links, or None when nothing is there."""
+    try:
+        return path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="launcher.py", description="Run the approved router copy on live data.")
+    parser.add_argument("--code", type=Path, required=True, help="the copy's director directory")
+    parser.add_argument("--data", type=Path, required=True, help="the director directory the copy's data lives in")
+    parser.add_argument("subcommand", choices=SUBCOMMANDS)
+    args = parser.parse_args(argv)
+    if args.subcommand in DEV_ONLY and in_live_conductor(args.data):  # before anything of the copy is imported
+        print("refused: live conductor data", file=sys.stderr)
+        return REFUSED_LIVE
+    sys.dont_write_bytecode = True  # before the copy is imported, even when run without -B: -I alone writes bytecode
+    sys.path.insert(0, str(args.code))
+    import monitor_sessions, discord_qna, direct_threads  # the copy's, from --code
+    point_data_at(args.data, monitor_sessions, discord_qna, direct_threads)
+    if args.subcommand == "discussion-submit" and not hasattr(direct_threads, "submit_main"):
+        print("refused: the copy's direct_threads has no submit_main (R2)", file=sys.stderr)
+        return COPY_LACKS_R2
+    SUBCOMMANDS[args.subcommand](monitor_sessions, discord_qna, direct_threads)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

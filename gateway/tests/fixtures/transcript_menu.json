@@ -1,0 +1,23 @@
+{
+  "outcome": "pending",
+  "complete": false,
+  "content": "",
+  "body": "",
+  "pending_questions": [
+    {
+      "tool_use_id": "toolu_01HxQ3sV9cK2mN8bR4tY7wZp",
+      "message_id": "11111111-2222-4333-8444-555555555555:msg_01",
+      "questions": [
+        {
+          "question": "Which policy should be used for this evaluation?",
+          "header": "Policy",
+          "multiSelect": false,
+          "options": [
+            {"label": "Strict (Recommended)", "description": "Reject skipped lanes."},
+            {"label": "Permissive", "description": "Report skipped lanes."}
+          ]
+        }
+      ]
+    }
+  ]
+}

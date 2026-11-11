@@ -1,0 +1,55 @@
+[
+  {
+    "id": "0a1b2c3d-1794000000",
+    "title": "ares-pipeline",
+    "path": "/Users/johnw/src/ares-pipeline",
+    "group": "my-sessions",
+    "tool": "claude",
+    "command": "export ANTHROPIC_API_KEY=sk-ant-api03-SECRETSECRETSECRETSECRET && claude",
+    "extra_args": ["--dangerously-skip-permissions"],
+    "status": "waiting",
+    "substate": "interactive-menu",
+    "claude_session_id": "4f6c1d52-8a0b-4a3e-9c7d-2b1e0f5a6d71",
+    "tmux_session": "agentdeck_ares-pipeline_0a1b2c3d",
+    "transcript_path": "/Users/johnw/.claude/projects/-Users-johnw-src-ares-pipeline/4f6c1d52-8a0b-4a3e-9c7d-2b1e0f5a6d71.jsonl",
+    "last_activity_at": "2026-11-07T03:12:41Z",
+    "viewers": [],
+    "account": "",
+    "profile": "default"
+  },
+  {
+    "id": "9b8a7c6d-1794005000",
+    "title": "tron-kernels",
+    "path": "/Users/johnw/src/tron-kernels",
+    "group": "Positron",
+    "tool": "claude",
+    "status": "running",
+    "substate": "background-work",
+    "substate_detail": "bash Arm the 15-minute steward tick",
+    "claude_session_id": "b7d3e9a4-2c15-4f08-8a6e-91c0d4f27b3a",
+    "tmux_session": "agentdeck_tron-kernels_9b8a7c6d",
+    "last_activity_at": "2026-11-06T19:15:08.61824-08:00",
+    "viewers": [
+      {
+        "name": "/dev/ttys004",
+        "tty": "/dev/ttys004",
+        "user": "johnw",
+        "width": 137,
+        "height": 43,
+        "activity": "2026-11-06T19:14:47-08:00"
+      }
+    ]
+  },
+  {
+    "id": "5e6f7a8b-1794003600",
+    "title": "conductor-nix-steward",
+    "group": "conductor",
+    "tool": "claude",
+    "status": "waiting",
+    "substate": "idle-at-empty-prompt",
+    "conductor_name": "nix-steward",
+    "parent_session_id": "e78b9a6d-1784130784",
+    "last_activity_at": "2026-11-06T19:15:08-08:00",
+    "viewers": []
+  }
+]

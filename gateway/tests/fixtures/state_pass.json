@@ -1,0 +1,79 @@
+{
+  "attention_delivery": {
+    "43d7c292c192d038f8dc63e7bc0d86d97d9ae5b7017f7b3c03ab4b9a0a7143ae": {
+      "channel_id": "1000000000000000002",
+      "detail": "No meaningful pane progress for the policy threshold.",
+      "kind": "stall",
+      "mentions": [
+        "1000000000000000001"
+      ],
+      "message_id": "1435990000000000042",
+      "sent_at": "2026-11-07T14:20:04",
+      "where": "local/ares-pipeline"
+    }
+  },
+  "last_full_monitor_pass": {
+    "actions": [
+      {
+        "action": "Continue",
+        "reason": "errored-session recovery",
+        "where": "local/x"
+      }
+    ],
+    "completed_at": "2026-11-07T14:20:05",
+    "errors": [
+      {
+        "error": "ssh: timed out",
+        "where": "clio/fallback/~/.local/bin/agent-deck"
+      },
+      {
+        "error": "session status is error",
+        "where": "local/x"
+      }
+    ],
+    "questions": [
+      {
+        "question": "Which policy should be used for this evaluation?",
+        "question_id": "2b3b5c56de32",
+        "status": "waiting",
+        "where": "local/ares-pipeline"
+      },
+      {
+        "question": "Which of the two archive layouts should I keep?",
+        "status": "waiting",
+        "where": "andoria-08/glm-5.2"
+      },
+      {
+        "question": "Q nix-4: pin nixpkgs to 24.11: A pin, B follow unstable?",
+        "status": "waiting",
+        "where": "local/conductor-nix-steward"
+      }
+    ],
+    "session_ids": {
+      "andoria-08/glm-5.2": "98b49bcc-1792520694",
+      "local/ares-pipeline": "0a1b2c3d-1794000000",
+      "local/conductor-nix-steward": "5e6f7a8b-1794003600"
+    },
+    "stalled_sessions": [
+      {
+        "unchanged_seconds": 1900,
+        "where": "local/ares-pipeline"
+      }
+    ],
+    "steward_alerts": [
+      {
+        "detail": "conductor-nix-steward STATUS unchanged since 20261107T120000Z (tick 15m, 1 open)",
+        "kind": "steward",
+        "where": "steward"
+      }
+    ],
+    "timestamp": "2026-11-07T14:12:08"
+  },
+  "progress_watch": {
+    "local/ares-pipeline": {
+      "fingerprint": "5d41402abc4b2a76b9719d911017c592e1f6a7b3c9d0482f6a1b3e5c7d9f0a21",
+      "last_alert_epoch": 1794090000.35,
+      "last_change_epoch": 1794088100
+    }
+  }
+}

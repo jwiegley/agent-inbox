@@ -38,7 +38,7 @@
 - UTF-8 without a byte-order mark; `Content-Type: application/json`. Every request and response body is a JSON object.
 - Keys are lowercase ASCII snake_case.
 - **Every key a schema names is emitted**, with `null` for no value. Readers treat a missing key as `null` and ignore keys they do not know. A change that would break an existing reader moves the API to `/v2`; additions do not.
-- Non-ASCII characters are written literally. `\u` escapes appear only for control characters.
+- Non-ASCII characters are written literally. `\u` escapes appear only for control characters and, on an event stream's `data:` lines (C2.4), for U+0085, U+2028 and U+2029, which a reader that splits text into lines by Unicode's rules would take as line ends; each escape decodes to the character it stands for.
 - Enumerated values are lowercase ASCII and are listed in each table. A value outside its list is a 400 on the gateway and a decoding failure in the app, which then shows the item as "needs the pane" rather than guessing.
 
 ### 0.3 Times and numbers (CC-4)
@@ -50,7 +50,7 @@
 
 Every string the gateway serves that carries words from a session (asks, labels, descriptions, context, commands, pane text, chat text, titles) is the sanitizer's output, which guarantees:
 - line endings are LF;
-- no code point in U+0000–U+0008, U+000B–U+001F, U+007F–U+009F, U+061C, U+200B–U+200F, U+202A–U+202E, U+2060, U+2066–U+2069 or U+FEFF; TAB and LF are kept;
+- no code point in U+0000–U+0008, U+000B–U+001F, U+007F–U+009F, U+00AD, U+0600–U+0605, U+061C, U+06DD, U+070F, U+0890–U+0891, U+08E2, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+206F, U+FEFF, U+FFF9–U+FFFB, U+110BD, U+110CD, U+13430–U+1343F, U+1BCA0–U+1BCA3, U+1D173–U+1D17A or U+E0000–U+E007F: every control but TAB and LF, which are kept; every code point of the general category Cf (format) in Unicode 16.0, among them the bidirectional controls, the zero-width characters, the soft hyphen, the invisible operators and the Tags; and the whole Tags block, so that no control, format character or Tag survives into a copy John makes or a line a session reads. Other marks that show nothing are kept, the combining grapheme joiner, the variation selectors and the Hangul fillers among them;
 - credentials masked, keeping a value's start, end and length;
 - valid UTF-8, with no lone surrogates.
 
@@ -203,6 +203,7 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 | `request_id` | string | yes | the discussion's native request |
 | `dedupe_key` | string | yes | the scanner's whole key, 64 hex, for a page |
 | `location` | string | yes | the scanner's `where`, `local/ares-pipeline`; `null` when withheld, since it holds the title |
+| `kind` | string | yes | a page's kind as the scanner paged it: `question`, `stall`, `steward` or `error`; `null` for every other item |
 
 **Form** (§6.11): `step` (1-based), `steps` (the questions plus the review), `review` (bool). `ask`, `options` and `native.router_id` describe the current step; only it can be answered.
 
@@ -245,11 +246,11 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 
 | `source` | `kind` | Id | §4.3 rows |
 |---|---|---|---|
-| `menu` | `poll`, or `yesno` with exactly two real options, one affirming and one refusing | `qna:`; `menu:` for a missed menu | 1, 3, 12, 13, 19 |
+| `menu` | `poll`, or `yesno` with exactly two real options, one affirming and one refusing | `qna:`; `menu:` for a missed menu; `page:` for a menu that the scanner paged and the router could not drive | 1, 3, 12, 13, 19 |
 | `review` | `yesno` (Submit answers, Cancel) | `qna:` | 2 |
 | `goal-draft` | `yesno` (Confirm, Cancel) | `qna:` | 4 |
 | `prose-yesno` | `yesno` | `qna:` | 5 |
-| `permission` | `yesno` | `qna:` | 6 (state `policy`, history only), 7, 8 |
+| `permission` | `yesno` | `qna:`; `page:` for a dialog that the scanner paged and the router did not register | 6 (state `policy`, history only), 7, 8 |
 | `steward` | `poll` with letters | `stq:` | 11 |
 | `discussion` | `chat` | `chat:` | 9 |
 | `conductor` | `chat` with a conductor or steward | `chat:` | none (§7.8) |
@@ -281,7 +282,7 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 
 ### 1.5 Reasons (§4.7; CC-10)
 
-`reason` is `{code, text, at}`. The text is the gateway's, from this table; for a Positron item it never quotes the asker's words, so "Default applied 17:00Z" drops the default's text (C1.6).
+`reason` is `{code, text, at}`. The text is the gateway's, from this table; for a Positron item it never quotes the asker's words (C1.6), and the three codes whose text quotes the default take fixed texts in its place: `default_applied` reads `Default applied {HH:MM}Z`, `dropped` reads `Dropped {time}`, and `not_applied` reads `Default applied {HH:MM}Z; your {key} was not applied`. For such an item C11.1's line for a steward's default is `Default applied {HH:MM}Z.`, and C11.2's `not_applied` receipt reads as the reason does.
 
 | `code` | `text` |
 |---|---|
@@ -355,7 +356,7 @@ An open Claude poll, as `GET /v1/items/qna:2b3b5c56de32` returns it. Its `displa
   "display_digest": "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a",
   "native": {"router_id": "2b3b5c56de32", "router_status": "pending", "question_index": 0,
              "tool_use_id": "toolu_01HxQ3sV9cK2mN8bR4tY7wZp", "steward": null, "q_id": null,
-             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": "local/ares-pipeline"},
+             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": "local/ares-pipeline", "kind": null},
   "form": null, "chat": null,
   "state": "open", "stream": "blocking", "reason": null, "answer": null,
   "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
@@ -386,7 +387,7 @@ A Positron poll's snapshot, as it travels in an event:
   "display_digest": "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00",
   "native": {"router_id": "7d0e4b1c9a2f", "router_status": "pending", "question_index": 0,
              "tool_use_id": "toolu_01PqR7sT2uV4wX6yZ8aB0cDe", "steward": null, "q_id": null,
-             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": null},
+             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": null, "kind": null},
   "form": null, "chat": null,
   "state": "open", "stream": "blocking", "reason": null, "answer": null,
   "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
@@ -418,7 +419,8 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
   "display_digest": "988654db8b6f322e746397d2c9e1001a01aa50e4f8c1f898de6e6171b0e3dd53",
   "native": {"router_id": null, "router_status": null, "question_index": null, "tool_use_id": null,
              "steward": "nix-steward", "q_id": "nix-4", "discussion_ids": [], "request_id": null,
-             "dedupe_key": "4f1c0e9b8a7d6c5b4a3928170f6e5d4c3b2a19087f6e5d4c3b2a190807f6e5d4", "location": "local/conductor-nix-steward"}
+             "dedupe_key": "4f1c0e9b8a7d6c5b4a3928170f6e5d4c3b2a19087f6e5d4c3b2a190807f6e5d4", "location": "local/conductor-nix-steward",
+             "kind": null}
 }
 ```
 
@@ -435,7 +437,7 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 | `item` | an Item snapshot: `context` `null`, and the text set withheld for Positron items | every change to an item, read changes included |
 | `message` | a ChatMessage (C2.2) | each chat message, and each change to one |
 | `hold` | a Hold (C2.3) | a hold placed, applied, cancelled or dropped |
-| `roster` | a Device (C6.5) | pairing, approval, revocation |
+| `roster` | a Device (C6.5) | pairing, approval, revocation, and a rekey begun, confirmed or dropped, which turn its `rekey_pending` |
 
 - `seq` is an integer from 1 that only increases. Compaction (C2.5) leaves gaps.
 - Dashboard data, health and counts are never in the log. They travel as stream frames (C2.4) and in the sync response.
@@ -447,8 +449,8 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 | `chat_id` | string | no | `chat:<session>` |
 | `message_id` | string | no | the device's UUID for John's; for the gateway's, `m-` and the seq of the message's first event, which never changes |
 | `seq`, `rev` | int | no | as for items |
-| `from` | string | no | `agent`, `john`, `other` (the muted line, §7.5) |
-| `via` | string | yes | John's: `app`, `ha`, `discord`, `pane`; other: `pane` ("You, in the pane: …"), `session` ("Another session sent a message") |
+| `from` | string | no | `agent`, `john`, `other`: a divider, and from slice 2 the muted line of other input (§7.5) |
+| `via` | string | yes | John's: `app`, `ha`, `discord`, `pane`; other, from slice 2: `pane` ("You, in the pane: …"), `session` ("Another session sent a message"); `null` on a divider |
 | `device_id` | string | yes | John's from the app |
 | `at` | timestamp | no | |
 | `text` | string | yes | `null` when withheld |
@@ -456,7 +458,7 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 | `ask` | string | yes | the question the agent's message ends with, shown bold; `null` when withheld |
 | `binding` | string | yes | its discussion id |
 | `divider` | string | yes | `restarted` ("Session restarted 14:40: new conversation"), `fresh-context` ("Fresh context 14:40"), `binding-lost` (D2); the message then has no text |
-| `after_other_input` | bool | no | |
+| `after_other_input` | bool | no | an agent's reply that follows other input in the session (C11.4's mark). In slice 1 the conductor route sets it when the session took a human request the gateway did not send between the gateway's previous send to it and this reply's prompt; a compaction summary there reads as such a request, since the transcript does not tell the two apart |
 | `delivery` | Delivery | yes | John's messages only |
 | `withheld` | bool | no | |
 
@@ -478,11 +480,13 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 | `refused` | the gateway refused it after acceptance |
 | `cancelled` | undone; the app puts the text back in the composer |
 
-The conductor route (§7.4 step 6) has no turn row: its messages go `in_hold`, `sending`, `sent` ("Sent; no reply matched yet") and `replied`.
+The conductor route (§7.4 step 6) has no turn row: its messages go `in_hold`, `sending`, `sent` ("Sent; no reply matched yet") and `replied`. A send whose text may have landed is `held_uncertain`; one that the session's stop or change kept from going is `held_unsent`, and one refused before anything was typed `refused`. A sent message whose reply cannot be matched, because the session took another human request before or after its prompt, or because no reply came within the hour, is `held_no_reply`.
 
 ### 2.3 Holds (§6.6)
 
-A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (the ids of a batch, else `null`), `state` (`held`, `applied`, `cancelled`, `dropped`), `due_at`, `reason` (a Reason when dropped: `Not sent: already answered in the pane (B)`, `Not sent: gateway restarted`).
+A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (the ids of a batch, else `null`), `state` (`held`, `applied`, `cancelled`, `dropped`), `due_at`, `reason` (a Reason when dropped, with C11.2's code and line for the drop: `Not sent: already answered in the pane (B)`, `Not sent: gateway restarted`, `Not sent`).
+
+A hold leaves `applied` only to be dropped, and only when its op's applier wrote nothing: `not_sent` when the applier says it sent nothing, or fails before its first write, as an item still `held` by the hold shows; and `restart`, with `Not sent: gateway restarted`, when a start finds the applier cut off before its first write: an item still `held` by the hold, a message still `in_hold`, or a steward call that no send names. A write whose outcome is unknown stays `applied`: a chat message whose submit told nothing while the discussion store could not be read stays `sending`, since R2 may have saved its turn, and its hold is never dropped (C8.4).
 
 `op` is one of `answer`, `reply`, `more`, `drop`, `read`, `unread`, `read-batch`, `message`, `resend`, `done`, `digest`, `undo-decision`.
 
@@ -532,7 +536,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 - The `item` frame's `data` is abbreviated above; a real one carries the whole event.
 - It first replays the events after `after`, then goes live.
-- Log events carry `id:` (their seq) and `event:` (their type), and `data:` holds the whole event as compact JSON on one line.
+- Log events carry `id:` (their seq) and `event:` (their type), and `data:` holds the whole event as compact JSON on one line, with C0.2's escapes for the characters a reader could take as line ends.
 - `health`, `counts` and, from slice 4, `fleet` frames carry no `id:`.
 - A comment line every 15 s.
 - The cursor travels in the query, so it is signed; `Last-Event-ID` is ignored.
@@ -564,7 +568,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 - **Signing.** Every request from the app is signed (C4), reads and the stream included. `/v1/ha/*` carry Home Assistant's secret instead (C7.3).
 - **Order of checks.** The gateway applies §12.7's order and stops at the first failure.
-- **Caps** before authentication (§12.7 check 0): headers 8 KiB; bodies 64 KiB from the app, 8 KiB from Home Assistant, 4 KiB for pairing; requests per source address rate-limited.
+- **Caps** before authentication (§12.7 check 0): headers 8 KiB; bodies 64 KiB from the app, 8 KiB from Home Assistant, 4 KiB for pairing; requests per source address rate-limited, and at most 4 of one address with a body still being read, one more getting 429 `rate_limited` with `retry_after_s` 1. A head not whole within 10 s of its connection's opening or of the last response on it, and a body not whole within 10 s of its head, close the connection with no answer, as 10 s idle between requests does.
 - **Holds** (CC-17). Every held write (C3.3, C3.4) carries `hold_ms`, an integer from 0 to 10,000 (the 0-to-5 s setting, doubled while VoiceOver runs), and answers **202** with:
 
   ```json
@@ -580,7 +584,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 - **Idempotency** (§4.9; CC-18).
   - `answer_id`, `message_id` and `resend_id` are keyed by device and id.
   - Only an *accepted* request (202) binds an id. A refusal before acceptance (any 4xx) binds nothing, so the app may correct the request and send it again under the same id, as it must after `confirm_control` or `confirm_command`.
-  - Once bound, a request with the same id and the same binding tuple replays: 202, the current receipt, and `"replayed": true`. The same id with a different tuple gets **422** `idempotency_mismatch`.
+  - Once bound, a request with the same id and the same binding tuple replays: 202, the call's own 202 body with `"replayed": true`. An answer's carries its current receipt (C3.3); a message's carries none, since a message's 202 has none (C3.4). The same id with a different tuple gets **422** `idempotency_mismatch`.
   - The binding tuples are: for an answer, item id, `choice`, `condition`, `display_digest` and `path`; for a message, chat id and `text`; for a reply, item id, `text` and `display_digest`; for a resend, chat id and the original `message_id`.
   - Every transmission is signed afresh, with a new `nonce` and `created`, even when it repeats a body.
 - **One answer wins** (§4.9). A different answer to an item already claimed, held or decided gets **409** `already_answered` with:
@@ -635,22 +639,24 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 - **`GET /v1/items?state=open`** returns `{"items": [Item], "head": <seq>}`: snapshots, text withheld for Positron items, `context` `null`.
 - **`GET /v1/items?ids=<id>,<id>`**, at most 50 ids, returns `{"items": [Item]}` with the text set (`withheld: false`) and `context` `null`: the rows on screen (§13.13).
 - **`GET /v1/items/{item_id}`** returns `{"item": Item}`, whole, context included. 404 `not_found`.
-- **`GET /v1/history?since=<timestamp>&q=<text>&limit=<n>&cursor=<opaque>`** returns `{"items": [Item], "next_cursor": <string or null>, "head": <seq>}`, newest `reason.at` first, `limit` 1 to 200 (default 100). `q` searches on hera, Positron text included, and the results are withheld snapshots like any other.
-- **`GET /v1/chats/{chat_id}/messages?before=<seq>&limit=<n>`** (CC-21) returns `{"messages": [ChatMessage], "more": <bool>}`, newest first, `limit` 1 to 200, with the text set. It is the only source of a Positron chat's messages, and the app's way to refill a chat after a resync.
-- **`GET /v1/sessions/{session_id}/pane`** returns `{"session_id", "text", "captured_at", "lines"}`. The pane is masked, read-only, and refreshed by the app every 2 s while shown (§6.9). Errors: 404 `not_found`; 503 `host_unreachable`; 429 `rate_limited`, since reads are paced to one a second per device.
-- **`GET /v1/fleet`** (CC-22). In slice 1 it returns `{"fleet_rev", "at", "conductors": [Conductor]}`, which is how the app finds the director and the stewards to chat with (§7.8). A Conductor is `{"name", "role" ("director" or "steward"), "session_id", "title", "host", "topic", "text_version", "answers_enabled", "running", "chat_id"}`. Slice 4 adds `hosts`, `sessions` and `topics`, and `fleet` stream frames, in its own contract.
+- **`GET /v1/history?since=<timestamp>&q=<text>&limit=<n>&cursor=<opaque>`** returns `{"items": [Item], "next_cursor": <string or null>, "head": <seq>}`: the items out of the stream that carry a `reason`, newest `reason.at` first and ties by id, the greater first, `limit` 1 to 200 (default 100). `since` and `q` are optional: with no `since` the page reaches back to the oldest item kept. `q` searches on hera, Positron text included, and the results are withheld snapshots like any other. `next_cursor` is `null` on the last page, and a `cursor` not in the form this call gives is 400 `malformed`.
+- **`GET /v1/chats/{chat_id}/messages?before=<seq>&limit=<n>`** (CC-21) returns `{"messages": [ChatMessage], "more": <bool>}`, newest first, `limit` 1 to 200 (default 100), with the text set. A message's place is its `at`, ties by `seq`, since a change to a message gives it a new seq and keeps its `at`; `before` is the seq of one of the chat's messages as the device read it, and the page holds the newest of those placed before that message. It is the only source of a Positron chat's messages, and the app's way to refill a chat after a resync.
+- **`GET /v1/sessions/{session_id}/pane`** returns `{"session_id", "text", "captured_at", "lines"}`. The pane is masked, read-only, and refreshed by the app every 2 s while shown (§6.9). Errors: 404 `not_found` for a session the catalog does not list; 503 `host_unreachable` when its host's last listing failed or the capture fails; 429 `rate_limited` beyond the pace below, and while the device's previous capture is still in flight, with `retry_after_s` 1.
+- **`GET /v1/fleet`** (CC-22). In slice 1 it returns `{"fleet_rev", "at", "conductors": [Conductor]}`, which is how the app finds the director and the stewards to chat with (§7.8). `fleet_rev` counts from 1 at the gateway's start and grows by one whenever the conductors served change; it is kept in memory, so a restart begins it again. A Conductor is `{"name", "role" ("director" or "steward"), "session_id", "title", "host", "topic", "text_version", "text_ok", "answers_enabled", "running", "chat_id"}`. A steward's `text_version` is its `steward-state.json`'s, `text_ok` says whether its own `CLAUDE.md` carries its version line (C8.5), and `answers_enabled` is C8.5's readiness; `text_version` and `text_ok` are `null` for the director and for a steward whose files were not read. The conductors are those that `agent-deck conductor status` names, which says too whether they are enabled; each one's session is the session of hera's listing that agent-deck names that conductor's, the one into which the gateway types its sends, and its `title` (the director's), `host` and `running` are that session's; a conductor with no such session, and every conductor while they are not enabled, has `session_id` and `chat_id` `null`. Slice 4 adds `hosts`, `sessions` and `topics`, and `fleet` stream frames, in its own contract.
+- **Paced reads** (§13.9), per device, the budgets kept in memory: the three item reads (`?state=open`, `?ids=` and `/{item_id}`) at 30 a minute, a minute's worth at once; the history's pages at 10 a minute likewise, on a budget of their own, since a search reads every item out of the stream; and the pane at 30 a minute likewise, on a third budget, never two within a second. A read beyond its budget is 429 `rate_limited`, its `{n}` and `retry_after_s` the whole seconds until it would be taken, and spends nothing. Sync, the stream, a chat's messages and the fleet are not paced.
 - **`GET /v1/router`** returns:
 
   ```json
   {"approved": {"commit": "<40 hex>", "approved_at": "<timestamp>", "approved_by": "terminal"},
    "head": "<40 hex>",
    "commits": [{"commit": "<40 hex>", "subject": "fix(discord): route contextual prose questions into source discussions", "at": "<timestamp>"}],
-   "files": [{"path": "director/direct_threads.py", "approved_sha256": "<64 hex>", "head_sha256": "<64 hex>", "diff": "<unified diff>", "diff_truncated": false}],
+   "files": [{"path": "director/direct_threads.py", "approved_sha256": "<64 hex>", "head_sha256": "<64 hex>", "diff": "<unified diff>", "diff_truncated": false, "diff_altered": false}],
    "drift": {"files": false, "stores": false}}
   ```
 
   `files` covers the six vendored modules of §12.1. Each diff is capped at 256 KiB.
-- **`GET /v1/builds`** returns `{"approved": {…}, "head": "<40 hex>", "commits": […], "diff": "<unified diff>", "diff_truncated": <bool>}`: the app repository since the last approved commit (§14.3).
+- **`GET /v1/builds`** returns `{"approved": {…}, "head": "<40 hex>", "commits": […], "diff": "<unified diff>", "diff_truncated": <bool>, "diff_altered": <bool>}`: the app repository since the last approved commit (§14.3).
+- **A review's diffs**, the router copy's and the builds', run from the approved commit to `head`, and are the sanitizer's output, since sessions write them (C0.4), with each code point that the sanitizer removes shown in its place as `⟨U+XXXX⟩`, so that a change made of nothing else shows as two lines that differ; where an escape would split a credential that the sanitizer masks whole, the diff is the sanitizer's own, the code points removed. `diff_altered` is `true` when the sanitizer changed the diff, masking a span or removing a code point, or when git's diff runs past 1 MiB, which is cut before it is sanitized, or is not UTF-8. The phone approves only a review's `head`, and only while no diff of it is altered (C3.5); the terminal approves any commit.
 
 ### 3.3 Answers and item writes
 
@@ -714,9 +720,11 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 ### 3.5 Approvals and refresh
 
-- **`POST /v1/router/approve`** takes `{"commit"}`, a commit `GET /v1/router` listed, and returns `{"commit", "approved_at", "audit_seq"}`. Errors: 422 `unknown_commit`, 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5).
-- **`POST /v1/builds/approve`** has the same shape, for the app repository (§14.3).
-- **`POST /v1/refresh`** takes `{"profile_expires_at"}` and returns 202 `{"request_id", "requested_at"}`. The app sends it while hera's LAN address answers and 3 days or fewer remain. The gateway refuses (CC-23):
+- **`POST /v1/router/approve`** takes `{"commit"}`, the `head` of the review that `GET /v1/router` served, and returns `{"commit", "approved_at", "audit_seq"}`. Errors, in this order: 400 `malformed` for a body with no commit of C0.5's form; 503 `writes_disabled` and `breaker_tripped` while the kill switch or the breaker stands (§12.7 check 3); 422 `unknown_commit` for a commit that is not one since the approved commit; 409 `review_stale` for one since it that is not the review's head, whether or not it changes the reviewed files, as a head that a later commit superseded, since a review shows the diff to its head alone, and the app reads the review again; 422 `review_altered` while a diff of the review is `diff_altered`, which only the terminal approves; 409 `already_approved`. It is signed with `sig` from John's unlocked phone (answer 5).
+- **`POST /v1/builds/approve`** has the same shape, and the same errors in the same order, for the app repository (§14.3).
+- **`POST /v1/refresh`** takes `{"profile_expires_at"}` and returns 202 `{"request_id", "requested_at"}`. The app sends it while hera's LAN address answers and 3 days or fewer remain. The gateway refuses (CC-23), in this order:
+  - a body that is no object, or whose `profile_expires_at` is neither a timestamp nor null, 400 `malformed`;
+  - a request while the kill switch or the breaker stands, 503 `writes_disabled` or `breaker_tripped`;
   - a request that came through the WireGuard listener, 409 `not_home`, since a refresh needs the home Wi-Fi;
   - a second request from one device within 6 hours, 429 `refresh_too_soon`;
   - a request while one runs, 409 `refresh_running`.
@@ -1178,6 +1186,7 @@ From a notification, `message` is `app:ha:iphone:<answer_id>` (the gateway's UUI
 | `error` | `routing_failed` | settle from the row: its `reply` ours and `submitting` means `uncertain` after 90 s; `pending` means `refused`, "Not sent" |
 
 - Exit status 0 whenever stdout holds the JSON. Anything else, or a timeout, is `error`, and the gateway settles it from the row in the same way. The gateway never retries a call that may have pressed a key.
+- A stdout of `{"handled": false}`, which R1 never answers to the app's payload and a copy approved before R1 landed does, finding no row by the Discord reference that the payload lacks and so pressing nothing, refuses the answer `not_sent` with C11.1's `needs_pane` line, no row read; the call's record names the reason `copy_lacks_r1`, and the gateway's log `router.copy_lacks_r1`.
 - **The task-log line** keeps its prefix, so the director's tools read one stream:
   `\nDiscord Q&A: {"at": <float>, "principal": "app", "question_id": "...", "reference": null, "reply": "<message>", "result": "<response>", "status": "...", "signature": {...}}\n`
 
@@ -1230,7 +1239,7 @@ The gateway opens `director/direct-threads.sqlite3` read-only. The schema is at 
 | `duplicate` | `null` (`state` is the existing turn's) | treat as saved |
 | `refused` | `bad_request`, `unknown_discussion`, `discussion_inactive`, `empty_body`, `body_too_long`, `event_conflict` | the message stays in the composer, "Not sent · Send" |
 
-On a non-zero exit or a timeout, the gateway looks the event up read-only. A row means it was saved; no row means it was not, and the text goes back to the composer. A submit inserts and never types, so this check is safe.
+On a non-zero exit or a timeout, the gateway looks the event up read-only. A row means it was saved; no row means it was not, and the text goes back to the composer. A submit inserts and never types, so this check is safe. A store that cannot be read then tells neither, and nothing is called again: since R2 may have saved the turn, the message stays `sending`, its hold applied (C2.3), until a row that R2 did insert takes it over at the gateway's next read of the store (C2.2). A message still `sending` that no submit of the gateway's is at work on is settled from its turn's row, at a start and at each of the engine's ticks: once R2's bound (its timeout and a grace) has passed since its submit began, and at once when no submit began.
 
 **The turn row gains four columns** (CC-38). R2 adds them with `ALTER TABLE turns ADD COLUMN` when `PRAGMA table_info(turns)` lacks them, and every insert names its columns, `receive()`'s at `:309-310` included.
 
@@ -1268,13 +1277,13 @@ It sits beside the existing receipt, `applied <q-id> <letter> at <HH:MM>Z` (`:33
 
 **What the gateway reads:**
 - `~/.local/share/agent-deck/conductor/<steward>/steward-state.json`, read-only, whenever its mtime changes; on a parse error it keeps the last good read.
-- A steward is ready for answers when `text_version` is an integer of 1 or more (a string of digits is accepted too), and `closed` is absent. Otherwise its options carry the gate's reason (C1.7).
+- A steward is ready for answers when `text_version` is an integer of 1 or more (a string of digits is accepted too), `closed` is absent, and its own `CLAUDE.md` in `~/.local/share/agent-deck/conductor/<steward>/`, read through its link, carries a `Text version:` line of 1 or more (`text_ok`, C3.2; a file that cannot be read leaves `steward-state.json` to decide). Otherwise its options carry the gate's reason (C1.7).
 - The steward's matched reply (§7.5), against `^applied ([a-z0-9-]+-[0-9]+) ([A-Z]|drop) at ([0-2][0-9]:[0-5][0-9])Z$` and `^closed ([a-z0-9-]+-[0-9]+) (D-[0-9]+), nothing applied$`.
 - DECISIONS.md lines `D-<n> <UTC> <q-id> <letter> <option text> | by: <who> | post: <id> | mail: <id>` (`:390`). John's are both `by: John, in my session (pane or Discord, not distinguishable)`, the old label, and `by: John, in my session (pane, Discord or app, not distinguishable)`. `by: steward default` is a default, and `by: <worker>, asserted` a worker's.
 
 ### 8.6 What the gateway types to a steward (§6.4, §7.4)
 
-By the conductor route, one message at a time, requiring `tagged: false`, in the grammar of `steward/CLAUDE.md:296-319`:
+By the conductor route, one message at a time (the send below), in the grammar of `steward/CLAUDE.md:296-319`:
 
 | Operation | Text typed |
 |---|---|
@@ -1284,9 +1293,12 @@ By the conductor route, one message at a time, requiring `tagged: false`, in the
 | digest | `digest` |
 | undo | `D-<n> undo` |
 
-**The grammar check on chat text to a steward**, case-insensitive:
-- Text matching `^\s*[a-z0-9-]+-[0-9]+\s+(?:[a-z](?:\s.*)?|more|drop)\s*$`, `^\s*digest\s*$` or `^\s*rate\s+(?:[a-z0-9-]+-[0-9]+|d-[0-9]+)\s+(?:useful|noise)\s*$` gets 422 `use_answer_bar`.
-- Text with a line whose first word is a control (`channel`, `purpose`, `members`, `add`, `drop` followed by a name, `pause`, `resume`, `close`, or `d-<n> undo`) needs `confirm` naming it, with the effect line of C11.6; the control check and this section's answer patterns are matched against each line of the text, not only the first (the gateway's Task 32 checks every line, failing closed).
+**The send**, for a steward and a conductor alike: `agent-deck session send <session id> --json --no-wait --require-input-prompt --no-tag --message-file -`, the text on stdin. `--no-wait` types the text at once, as the director's worker sends, and `--require-input-prompt` refuses before anything is typed when the session shows no input prompt. The text counts as sent only when agent-deck's reply says `success: true`, `submitted: true` and `tagged: false`, since a tagged line counts as a peer's. A refusal before typing, an exit of 2 with agent-deck's error on stdout or a `menu_open` refusal whose reply shows that nothing was typed, is Not sent. Any other reply is uncertain: a `delivery` of `queued`, `typed_not_submitted` or `pane_gone`, a value the gateway does not know, an exit of 2 with no reply, a crash. Nothing is sent again.
+
+**The grammar check on chat text to a steward**, case-insensitive, failing closed:
+- Text matching `^\s*[a-z0-9-]+-[0-9]+\s+(?:[a-z](?:\s.*)?|more|drop)\s*$`, `^\s*digest\s*$` or `^\s*rate\s+(?:[a-z0-9-]+-[0-9]+|d-[0-9]+)\s+(?:useful|noise)\s*$` gets 422 `use_answer_bar`, and so does text that a reader may take for such an answer: a q-id and its letter, `more` or `drop` with any run of characters that are neither letters nor digits between them and after the word (`nix-4: a`, `nix-4 (a)`, `nix-4 A, please`, `**nix-4** a`), `digest` with punctuation after it, and a `rate` line with any run of characters that are neither letters nor digits between its words and only such a run after them (`rate **nix-4** useful`, ``rate `D-3` noise``, `rate nix-4 useful.`).
+- Text with a line whose first word is a control (`channel`, `purpose`, `members`, `add`, `drop` followed by a name, `pause`, `resume`, `close`, or `d-<n> undo`) needs `confirm` naming it, with the effect line of C11.6; a control's word is read out of the emphasis or code that wraps it (`**D-4** undo`, `**drop** pi`), `drop` and `d-<n>` past the punctuation that may follow them (`drop: pi`, `D-4: undo`), and a drop's name out of a balanced wrapper only where the wrapper holds something, so that `drop *` names `*`.
+- The control check and the answer patterns are matched against each line of the text, not only the first: as it stands, past the marks it may begin with (a list's, a quote's, a heading's, emphasis, an opening quotation mark or bracket) and without the emphasis, quotation mark or bracket that closes it (`“nix-4 a”`, `(nix-4 a)`, `"pause"`), and past an addressee that may begin it (`<name>:` or `@name`, as the bridge reads a conductor's name).
 - Anything else goes as an instruction.
 
 ### 8.7 Running R1 and R2 from the approved copy (§12.1; CC-39)
@@ -1302,11 +1314,12 @@ The gateway runs a copy of the six modules taken from git objects at the commit 
 The launcher's command lines:
 
 ```
-<conductor>/venv/bin/python3 -I <gateway>/launcher.py --code <copy>/director --data <conductor>/director router
-<conductor>/venv/bin/python3 -I <gateway>/launcher.py --code <copy>/director --data <conductor>/director discussion-submit
+<conductor>/venv/bin/python3 -I -B <gateway>/launcher.py --code <copy>/director --data <conductor>/director router
+<conductor>/venv/bin/python3 -I -B <gateway>/launcher.py --code <copy>/director --data <conductor>/director discussion-submit
 ```
 
-- The launcher puts `--code` first on `sys.path`, imports `monitor_sessions`, `discord_qna` and `direct_threads`, sets the constants, and calls `discord_qna.main()` or `direct_threads.submit_main()`.
+- The launcher puts `--code` first on `sys.path`, imports `monitor_sessions`, `discord_qna` and `direct_threads`, sets the constants, and calls `discord_qna.main()` or `direct_threads.submit_main()`. A copy whose `direct_threads` has no `submit_main`, approved before R2 landed, ends `discussion-submit` with exit 4, nothing on stdout and stdin unread; the gateway refuses the message Not sent, no turn looked for, the call's record naming the reason `copy_lacks_r2` and its log `discussion.copy_lacks_r2`.
+- It writes no bytecode into the copy: `-B`, and `sys.dont_write_bytecode` set before it imports the copy, so that nothing stands beside the copy's files but what the approved commit's hashes cover, and no cached `.pyc` is imported in place of a source the hashes checked.
 - R1 and R2 must derive no data path from `ROOT` or `CWD` anywhere else on these paths. The code they read beside themselves stays the copy's: `pi_goal_context.py` (`discord_qna.py:505`) and `thread_transcript.py` (`direct_threads.py:61`).
 - The test of §18 proves that the copy and the live scanner read and write one store.
 
@@ -1365,13 +1378,13 @@ The script writes it; the gateway reads it and moves it to `refresh/results/done
 | `cause` (§14.3's incidents) | `session_expired`, `device_unpaired`, `tunnel_failed`, `keychain_locked`, `build_failed`, `ppq_unavailable`, `profile_too_short` (under the 6-day floor), `not_on_wifi`, `xcode_mismatch`, `install_failed`, `other` |
 | `detail` | the build's last lines, at most 2,000 characters, free of secrets; the gateway sanitizes it before showing it |
 
-A failure raises `pipe:refresh-failed:<n>`: `Refresh failed on hera: {cause} · the {name}'s build expires {date}`.
+A failure raises `pipe:refresh-failed:<n>`: `Refresh failed on hera: {cause} · the {name}'s build expires {date}`. The notice's `context` (C1.1) carries the failed device's `detail`, the build's last lines, sanitized and cut to 2,000 characters. A result file over 1 MiB is logged as invalid and skipped unread, and a file whose name begins with a dot is skipped.
 
 ### 9.4 What the app reports (CC-42)
 
 - **The commit.** The build embeds the commit it was built from in `Info.plist`, under the key `AIBuildCommit` (40 hex). The script passes it, and a Simulator or development build says `dev`. The app reports it as `build=` on every sync.
 - **The expiry.** The app reads `ExpirationDate` from its own `embedded.mobileprovision` and reports it as `profile_expires=`.
-- **The check.** The gateway compares the commit with the approved commits in its audit chain. One that matches none raises `pipe:build-unapproved:<n>`: `Installed build matches no approved commit`.
+- **The check.** The gateway compares the commit with the approved commits in its audit chain. One that matches none raises `pipe:build-unapproved:<n>`: `Installed build matches no approved commit`. The notice's `context` (C1.1) names the device and the build it reports, `{name} reports build {commit}`, and its `notice_action` is `review-builds`, as the refresh notice's is.
 
 ## 10. Health and the freshness line (§5.3, §12.10; CC-43)
 
@@ -1383,7 +1396,7 @@ It rides in every sync and in `health` stream frames:
 {
   "at": "2026-11-07T22:20:05.000Z",
   "gateway": {"env": "prod", "commit": "<40 hex>", "started_at": "<timestamp>"},
-  "scanner": {"last_pass_at": "<timestamp>", "last_pass_ok": true, "silent_s": 40, "hosts_ok": ["hera", "andoria-08"], "hosts_failed": ["clio"]},
+  "scanner": {"last_pass_at": "<timestamp>", "last_pass_ok": false, "silent_s": 60, "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"]},
   "hosts": [{"host": "clio", "reachable": false, "since": "<timestamp>", "open_items": 11, "blocking_items": 9}],
   "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok"},
   "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
@@ -1398,6 +1411,8 @@ It rides in every sync and in `health` stream frames:
 
 | Field | Values |
 |---|---|
+| `scanner.silent_s` | the seconds since the last pass completed, in whole minutes (a multiple of 60, rounded down), so that the stream's `health` frame (C2.4) follows it once a minute, not every second; `null` before any pass |
+| `scanner.hosts_ok`, `scanner.hosts_failed` | the hosts the last pass listed and those it could not, each by name; `[]` before any pass. `last_pass_ok` is `true` when `hosts_failed` is empty, `null` before any pass |
 | `sources.*` | `ok`, `unreadable`, `locked`, `stale` |
 | `writes.paused[]` | `{path: "router" \| "discussion" \| "conductor", cause: "router_drift", since}` |
 | `notifier.state` | `off` (slice 1), `ok`, `down` |
@@ -1428,7 +1443,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 - Every line is fixed text with `{placeholders}`. The gateway composes the ones it sends (`error.reason`, `receipt.text`, `reason.text`, `delivery.line`), and the app shows them as they stand.
 - The app composes only its own device-local lines (C11.7), from the same table.
 - `{time}` is `HH:MM` and `{time_s}` is `HH:MM:SS`, 24-hour, in hera's local zone. A steward's times keep its own `HH:MMZ`.
-- `{key}` is an option key, `{default}` a default's words (never for a Positron item), `{host}` a host, `{title}` a session's title as shown, `{n}` a number.
+- `{key}` is an option key, `{default}` a default's words (never for a Positron item), `{host}` a host, `{title}` a session's title as shown, `{n}` a number: in `text_too_long`, the limit that refused the text, 4000 for a message or a reply and 300 for a condition.
 
 ### 11.1 Refusals
 
@@ -1463,6 +1478,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `not_pending` | 409 | `That device is not waiting for approval.` |
 | `breaker_not_tripped` | 409 | `The breaker is not tripped.` |
 | `already_approved` | 409 | `Already approved.` |
+| `review_stale` | 409 | `The review changed: look again.` |
 | `not_home` | 409 | `Refresh needs the home Wi-Fi.` |
 | `refresh_running` | 409 | `A refresh is already running.` |
 | `resync` | 410 | `Too far behind: reloading.` |
@@ -1478,7 +1494,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `confirm_control` | 422 | `Confirm: {effect}.` (C11.6) |
 | `confirm_command` | 422 | `Send as a command?` |
 | `needs_confirmation` | 422 | `Confirm first.` |
-| `text_too_long` | 422 | `Too long: at most 4000 characters.` |
+| `text_too_long` | 422 | `Too long: at most {n} characters.` |
 | `empty_text` | 422 | `Nothing to send.` |
 | `use_done` | 422 | `A chat leaves with Done for now.` |
 | `notices_only` | 422 | `Only notices can be marked read together.` |
@@ -1489,6 +1505,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `risky_needs_unlock` | 422 | `Not sent: unlock to answer this one.` |
 | `malformed_key` | 422 | `Not a P-256 public key.` |
 | `unknown_commit` | 422 | `Unknown commit.` |
+| `review_altered` | 422 | `Masked or invisible content in the diff: approve it at hera's terminal.` |
 | `invalid_hold` | 422 | `The hold must be 0 to 10 seconds.` |
 | `rate_limited` | 429 | `Too many requests: wait {n} s.` |
 | `device_rate` | 429 | `Too many answers in a minute: wait a moment.` |
@@ -1513,7 +1530,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `unconfirmed` | | `⚠ Unconfirmed: check the pane` |
 | `uncertain` | | `Uncertain: check the session` |
 | `refused` | `changed` | `That question changed or was answered locally. No input sent.` |
-| `refused` | `claimed`, `not_pending` | `Already answered in the pane`, or the winner's line of C11.1 |
+| `refused` | `claimed`, `not_pending` | C11.1's line for the winner, with the option it keyed, as the router's row names them, or as R1 named the winner when the row cannot be read; `Already answered in the pane` when neither names one |
 | `refused` | `label_mismatch` | `Labels differ: answer in the pane` |
 | `refused` | `session_changed` | `Changed in the pane: re-reading` |
 | `refused` | `closed` (S2's line) | `Already decided: {decision}` |
@@ -1523,6 +1540,8 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `not_applied` | | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
 | `dropped` | `resolved` | `Not sent: already answered in the pane ({key})` |
 | `dropped` | `restart` | `Not sent: gateway restarted` |
+| `dropped` | `revoked` (the hold of a device that the roster no longer holds active when the hold falls due: a revocation voids the device's writes, C3.6) | `Not sent` |
+| `dropped` | `not_sent` (a hold that falls due while the kill switch or the breaker stands, or whose op has no applier; and one whose applier sent nothing, as for an answer its item no longer holds, which leaves `applied` for `dropped`, C2.3; an answer to a session whose answers were paused while its hold waited takes C11.1's `target_paused` line without its period) | `Not sent` |
 | `cancelled` | | (the strip closes) |
 
 ### 11.3 History reasons
@@ -1762,7 +1781,7 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-19.** A steward's condition travels on the answer call; reply and drop carry `display_digest`; drop, undo and revoke need `confirmed: true`.
 - **CC-20.** Send again carries a new `resend_id`, which becomes the new turn's message id.
 - **CC-21.** `GET /v1/chats/{chat_id}/messages`, for Positron chats and refilling after a resync.
-- **CC-22.** In slice 1, `GET /v1/fleet` returns the conductors only.
+- **CC-22.** In slice 1, `GET /v1/fleet` returns the conductors only, under a `fleet_rev` kept in memory, with each steward's `text_version` and `text_ok`.
 - **CC-23.** A refresh is refused when it arrives through the WireGuard listener, more than once in 6 hours per device, or while one runs.
 - **CC-24.** Limits: 4,000 characters of text; conditions of 300 characters on one line; 200 ids in a batch read; 50 ids in `?ids=`; 500 events per sync; 200 history items per page.
 - **CC-25.** The signature profile: the label `inbox`, `@query` covered, the fixed order of components and parameters, the strict header patterns, raw `r ‖ s`, a nonce cache filled only after verification.

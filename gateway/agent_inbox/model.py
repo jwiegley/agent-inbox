@@ -1,0 +1,133 @@
+"""The item (C1) and the chat message (C2.2) as plain dicts, and what is derived from them: the display digest (C5),
+the tag (C7.1) and the forms in which an item travels in events and reads (C2.1, C1.6).
+
+An item is a dict so that it is JSON as it stands, with every key of its schema present and null for no value
+(C0.2). No function here changes its argument. No float appears in an item (C0.3).
+"""
+import copy
+import hashlib
+import hmac
+
+from agent_inbox.canonical import canonical_json, sha256_hex
+
+# C1.1's 34 fields in its order, which is the order C1.7 prints them and `blank_item` builds them.
+ITEM_KEYS = (
+    "id", "seq", "rev", "kind", "source", "shape", "positron", "withheld", "asker", "since", "ask", "context",
+    "context_format", "options", "escapes", "blocking", "time_sensitive", "deadline", "default", "risk", "command",
+    "fingerprint", "display_digest", "native", "form", "chat", "state", "stream", "reason", "answer", "marks",
+    "notice_action", "tag", "notified",
+)
+
+# C1.4's closed states: the ones an item is done with. Compaction (C2.5) keeps the latest event of every item that
+# is in none of them.
+CLOSED_STATES = frozenset({"answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "cleared"})
+
+
+def blank_item(item_id: str, kind: str, source: str, host: str = "hera") -> dict:
+    """A new item with every key of C1.1, in its order. Each sub-object of C1.2 that an item always has carries its
+    own keys too; the ones it may lack (`default`, `command`, `form`, `chat`, `answer`, `reason`, `notified`) are
+    null. Native ends with `kind`, a page's kind as the scanner paged it, which C1.2's table gains (the coordinator's
+    ruling on Task 26). A shaper sets what its source knows, `since` among it (C1.1 never leaves it null); the store
+    sets `seq` and `rev` and fills `display_digest` and `tag`."""
+    return {
+        "id": item_id, "seq": 0, "rev": 0, "kind": kind, "source": source, "shape": "derived",
+        "positron": False, "withheld": False,
+        "asker": {"session_id": None, "title": None, "tool": None, "host": host, "group": None,
+                  "conductor": None, "steward": None, "topic": None},
+        "since": None, "ask": None, "context": None, "context_format": None, "options": [],
+        "escapes": {"reply": None, "chat": None, "more": None, "drop": None},
+        "blocking": {"value": False, "how": None, "blocks": None},
+        "time_sensitive": {"value": False, "how": None},
+        "deadline": None, "default": None,
+        "risk": {"level": "routine", "rule": None, "context_word": None},
+        "command": None, "fingerprint": None, "display_digest": "",
+        "native": {"router_id": None, "router_status": None, "question_index": None, "tool_use_id": None,
+                   "steward": None, "q_id": None, "discussion_ids": [], "request_id": None,
+                   "dedupe_key": None, "location": None, "kind": None},
+        "form": None, "chat": None, "state": "open", "stream": None, "reason": None, "answer": None,
+        "marks": {"needs_pane": None, "still_open": False, "reread_at": None, "rereading": False, "returned": False},
+        "notice_action": None, "tag": "", "notified": None,
+    }
+
+
+def blank_message(chat_id: str, message_id: str | None, sender: str, at: str) -> dict:
+    """A new chat message with every key of C2.2, in its order. `sender` is its `from`: `agent`, `john` or `other`.
+    The `message_id` of a message the gateway makes is None until the store gives it `m-<seq>` (C2.2). `format` is
+    `markdown` for the agent's messages, which §7.2 renders as Markdown, and `plain` for the others."""
+    return {
+        "chat_id": chat_id, "message_id": message_id, "seq": 0, "rev": 0, "from": sender, "via": None,
+        "device_id": None, "at": at, "text": None, "format": "markdown" if sender == "agent" else "plain",
+        "ask": None, "binding": None, "divider": None, "after_other_input": False, "delivery": None,
+        "withheld": False,
+    }
+
+
+def option(key: str, label: str | None, description: str | None = None, recommended: bool = False,
+           enabled: bool = True, disabled_reason: str | None = None) -> dict:
+    """An Option of C1.2, with all six of its keys."""
+    return {"key": key, "label": label, "description": description, "recommended": recommended,
+            "enabled": enabled, "disabled_reason": disabled_reason}
+
+
+def display_doc(item: dict) -> dict:
+    """The object C5.1 takes the digest over, built from the item as it stands. A withheld item has lost the words
+    the digest covers, so it has no such object (a ValueError): its digest is the one stored beside it."""
+    if item["withheld"]:
+        raise ValueError(f"{item['id']} is withheld: the text its digest covers is not in it")
+    asker, native, chat, command = item["asker"], item["native"], item["chat"], item["command"]
+    return {
+        "v": 1,
+        "id": item["id"],
+        "kind": item["kind"],
+        "ask": item["ask"],
+        "options": [{"key": o["key"], "label": o["label"]} for o in item["options"]],
+        "command": None if command is None else {"text": command["text"], "warning": command["warning"]},
+        "asker": {"session_id": asker["session_id"], "title": asker["title"], "host": asker["host"]},
+        "router": None if native["router_id"] is None else {
+            "row_id": native["router_id"], "question_index": native["question_index"],
+            "fingerprint": item["fingerprint"]},
+        "binding": None if chat is None else chat["binding"],
+    }
+
+
+def display_digest(item: dict) -> str:
+    """C5.1: the SHA-256, as 64 lowercase hex, of the canonical JSON of the item's display doc."""
+    return sha256_hex(canonical_json(display_doc(item)))
+
+
+def tag_of(item_id: str, key: bytes) -> str:
+    """C7.1: the item's opaque name, the first 16 hex characters of HMAC-SHA256(tag key, UTF-8(item id))."""
+    return hmac.new(key, item_id.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
+def withhold(item: dict) -> dict:
+    """The item with C1.6's text set removed and `withheld` set: the form C1.6 gives a Positron item wherever it is
+    pushed or listed. What remains is ids, hashes and the fields that are not words, `display_digest` and `tag`
+    among them. It is a copy; the item keeps its text."""
+    out = copy.deepcopy(item)
+    out["withheld"] = True
+    for key in ("ask", "context", "options", "default", "command"):
+        out[key] = None  # `options` is null, not []
+    out["asker"]["title"] = None
+    out["risk"].update(rule=None, context_word=None)  # `level` never is
+    out["native"]["location"] = None  # it holds the session's title
+    if out["answer"] is not None:
+        out["answer"].update(text=None, condition=None)
+    if out["chat"] is not None:
+        out["chat"].update(live_line=None, quick_replies=[])
+    return out
+
+
+def withhold_message(message: dict) -> dict:
+    """The chat message with its `text` and `ask` removed (C1.6, C2.2) and `withheld` set, as a copy."""
+    out = copy.deepcopy(message)
+    out.update(text=None, ask=None, withheld=True)
+    return out
+
+
+def snapshot(item: dict) -> dict:
+    """The form of an item that an event carries (C2.1): the context left out and, for a Positron item, the text
+    set as well (C1.6). The item itself is left as it was."""
+    snap = copy.deepcopy(item)
+    snap["context"] = None
+    return withhold(snap) if snap["positron"] else snap

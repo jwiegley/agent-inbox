@@ -1,0 +1,21 @@
+{
+  "daemon_running": true,
+  "notifier_daemon_running": true,
+  "enabled": true,
+  "conductors": [
+    {
+      "name": "nix-steward",
+      "agent": "claude",
+      "description": "Steward of the nix-config topic",
+      "heartbeat": true,
+      "running": true,
+      "session_id": "5e6f7a8b-1794003600",
+      "session_title": "conductor-nix-steward",
+      "last_activity_at": "2026-11-06T19:15:08-08:00",
+      "profile": "default",
+      "dir_exists": true,
+      "session_registered": true,
+      "heartbeat_idle_minutes": 3
+    }
+  ]
+}

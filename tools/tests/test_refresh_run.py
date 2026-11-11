@@ -50,7 +50,8 @@ def tool_step(argv):
 
 class RunTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(dir=Path.home() / "Products", prefix="refresh-test-"))
+        # in the temp directory, not among John's checkouts (M63 of the whole-branch review)
+        self.tmp = Path(tempfile.mkdtemp(prefix="refresh-test-"))
         self.addCleanup(shutil.rmtree, self.tmp)
         self.repo = self.tmp / "repo"
         project = self.repo / "app" / "AgentInbox.xcodeproj" / "project.pbxproj"

@@ -1,0 +1,59 @@
+"""An answer's receipt (contracts C1.2, C3.1, C11.2; design §6.5): made, and given to the answer where the gateway keeps
+it, by the one set of helpers that every writer of a receipt uses, the holds (`holds.Holds`), the router executor
+(`executors.router`) and the engine's withdrawal (`withdrawal`: rule 1, and a steward question that rule 4 or its q-id
+asked again closes, each through `Withdrawal._close`), so that the answers row and the item never take it in two ways.
+A receipt goes on the answer's row of `answers`, which the answer call's replay returns (C3.1), and on the `answer` of
+the item while the item still holds that answer, the one its device gave under its id (a form's next tab may hold a
+later one). Both writes belong in the caller's transaction."""
+import copy
+import json
+import sqlite3
+
+from agent_inbox.clock import ts
+from agent_inbox.vocab import RECEIPTS, line
+
+_UNSETTLED = ("held", "sending")  # the receipts of an answer still on its way, which `record_receipt` may be kept to
+
+
+def new_receipt(state: str, code: str | None, text: str | None, now: float) -> dict:
+    """C1.2's Receipt, `{state, code, text, at}`, stamped `now`."""
+    return {"state": state, "code": code, "text": text, "at": ts(now)}
+
+
+def line_receipt(state: str, code: str | None, now: float, tz: str, **args: object) -> dict:
+    """The receipt of `state` and `code` whose text is C11.2's line for them (`vocab.RECEIPTS`), filled from `args` in
+    the zone `tz` (`vocab.line`). A pair that C11.2 has no line for, or a placeholder with no value, is a KeyError."""
+    return new_receipt(state, code, line(RECEIPTS[(state, code)], tz, **args), now)
+
+
+def holds_answer(item: dict, device_id: str | None, answer_id: str | None) -> bool:
+    """Whether the item's answer is the one `device_id` gave under `answer_id`, an answer from Home Assistant having no
+    device (C1.2); never for an `answer_id` of None, which names no answer."""
+    answer = item["answer"]
+    return (answer_id is not None and answer is not None
+            and (answer.get("device_id"), answer.get("answer_id")) == (device_id, answer_id))
+
+
+def with_receipt(item: dict, device_id: str | None, answer_id: str | None, receipt: dict) -> dict:
+    """`item` with `receipt` as its answer's, as a copy, while its answer is the one `device_id` gave under `answer_id`
+    (`holds_answer`); else `item` itself, so that a caller writes the item only when this changed it."""
+    if not holds_answer(item, device_id, answer_id):
+        return item
+    out = copy.deepcopy(item)
+    out["answer"]["receipt"] = dict(receipt)
+    return out
+
+
+def record_receipt(db: sqlite3.Connection, device_id: str | None, answer_id: str | None, receipt: dict, *,
+                   unsettled_only: bool = False) -> None:
+    """Give the answer `answer_id` of `device_id` `receipt` on its row of `answers`, if it has one, the receipt's state
+    in the row's `state`, as the answer call's replay returns it (C3.1); with `unsettled_only`, only while the row's
+    receipt is still `held` or `sending`. An `answer_id` of None names no row, and nothing is written."""
+    if answer_id is None:
+        return
+    where, params = "device_id = ? AND answer_id = ?", [device_id, answer_id]
+    if unsettled_only:
+        where += f" AND json_extract(receipt, '$.state') IN ({', '.join('?' for _ in _UNSETTLED)})"
+        params += _UNSETTLED
+    db.execute(f"UPDATE answers SET state = ?, receipt = ? WHERE {where}",
+               (receipt["state"], json.dumps(receipt, ensure_ascii=False), *params))
