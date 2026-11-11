@@ -722,11 +722,11 @@ public final class AnswerFlow {
         return showUncertain(Lines.uncertain, tone: .warning, target: write.target, about: write)
     }
 
-    /// John asked to undo `write`, an answer, before a 202 that did not come back, or could not be read (ruling on Task 23's
-    /// lost Undo, Task 25b). hera may hold it and apply it, so it is neither queued nor dropped: it stays, its item `sending`
-    /// and its Undo pending, and the strip shows `line` for 2 s. A later sync decides it (`itemsChanged`, `holdsChanged`),
-    /// unless hera reported the hold while the call was out: the write then takes that hold at once, and its DELETE goes, as
-    /// on a late 202 (Task 25b review 1, I-1).
+    /// John asked to undo `write` before a 202 that did not come back, or, for an answer, could not be read (rulings on Task
+    /// 23's lost Undo, Task 25b, and on F8 and F23). hera may hold it and apply it, so it is neither queued nor dropped: it
+    /// stays, its items `sending` and its Undo pending, and the strip shows `line` for 2 s, unless another write's Undo strip
+    /// is live. A later sync decides it (`itemsChanged`, `holdsChanged`), unless hera reported the hold while the call was
+    /// out: the write then takes that hold at once, and its DELETE goes, as on a late 202 (Task 25b review 1, I-1).
     private func awaitSync(_ write: TrackedWrite, line: String, tone: StripTone) -> FlowResult {
         write.holdUnknown = true
         let result = showUncertain(line, tone: tone, target: write.target, about: write)
