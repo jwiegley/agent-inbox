@@ -1,12 +1,13 @@
 import AgentInboxCore
 import SwiftUI
 
-/// The strip at the top of the screen (§6.5, §6.6, C11.2): the line about John's latest write, as the flow's `Strip` holds
-/// it, `Answered 1 · ares-pipeline · Undo` while the write is held, then its outcome or why it was refused, shown as it stands;
+/// The strip at the top of the screen (§6.5, §6.6, C11.2): the line about John's latest write, as the flow's `Strip` holds it,
+/// `Answered 1 · ares-pipeline · Undo` while the write is held, then its outcome or why it was refused, shown as it stands;
 /// with `Undo` while the strip offers it, which undoes through `InboxApp.undo()`, so that the time log sees a correction
-/// (§5.6). While the button shows, the line's own ` · Undo` is left off, since the button is that Undo (`Strip.line`; ruling
-/// on Task 33's strip, Task 35b). A success taps and a warning buzzes as they come (§15), and VoiceOver hears each new line,
-/// its ` · Undo` with it, at a low priority, after what it is saying (M54); green stays beside a confirmed receipt alone. Its caller gives it its margins from the screen's edges.
+/// (§5.6). While the button shows, the line's own ` · Undo` is left off, since the button is that Undo (`Strip.line`; ruling on
+/// Task 33's strip, Task 35b). A success taps and a warning buzzes as they come (§15), and VoiceOver hears each new line, its `
+/// · Undo` with it, at a low priority, after what it is saying (M54); green stays beside a confirmed receipt alone. Its caller
+/// gives it its margins from the screen's edges.
 ///
 /// On the iPad a screen of the content column draws none while the detail column's screen draws its own beside it
 /// (`stripShownBeside`), so that the line and its Undo show once, and the Undo is the one the pager takes back to the item.

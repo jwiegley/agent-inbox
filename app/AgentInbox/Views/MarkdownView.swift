@@ -3,14 +3,15 @@ import SwiftUI
 
 /// A context whose `context_format` is `markdown` (§6.2, C1.1, C2.2), as `MarkdownBlocks` reads it: the blocks in order, each
 /// one's inline Markdown as `MarkdownBlocks.inline` renders it, and a fenced block set in SF Mono as written, never read as
-/// Markdown. A text whose inline Markdown cannot be read shows as written. Every bullet takes one glyph, the same dot, since
-/// a block cannot tell `- 1. two` from `1. two`: both keep `1. two` as their text, so a numbered item reads with its own
-/// number after the dot. Only this view reads Markdown; a `plain` or `pane` context, and every other string from the gateway,
-/// shows as sent (C0.4).
+/// Markdown. A text whose inline Markdown cannot be read shows as written. Every bullet takes one glyph, the same dot, since a
+/// block cannot tell `- 1. two` from `1. two`: both keep `1. two` as their text, so a numbered item reads with its own number
+/// after the dot. Only this view reads Markdown; a `plain` or `pane` context, and every other string from the gateway, shows as
+/// sent (C0.4).
 ///
 /// The context is an agent's last response, so its links are the agent's: only an `https` link is a link, drawn in the accent
-/// and underlined, since no colour carries a meaning alone (§15), and a tap on one goes to the system; any other URL a tap could reach, the app's own `agentinbox:` links among them, is discarded, so that
-/// no text from the gateway can start a pairing or act in another app (`MarkdownBlocks.opens`; review 1 of Task 33).
+/// and underlined, since no colour carries a meaning alone (§15), and a tap on one goes to the system; any other URL a tap
+/// could reach, the app's own `agentinbox:` links among them, is discarded, so that no text from the gateway can start a
+/// pairing or act in another app (`MarkdownBlocks.opens`; review 1 of Task 33).
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
 

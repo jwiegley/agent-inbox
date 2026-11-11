@@ -26,17 +26,16 @@ struct AnswerBarActions {
 }
 
 /// The answer bar (§6.2 to §6.4, §6.8, §8.3): each `AnswerBar` case as the design draws it. Options keep the producer's order,
-/// two side by side, more stacked as two-line buttons, and from AX3 up stacked at full width, in rounded rectangles rather
-/// than capsules, with a Context button, which a short window, an iPhone's in landscape, also offers
-/// (`AnswerBar.offersContext(compactHeight:)`); each is identified `option-<key>`, the recommended one filled with a ★ and read as
-/// recommended, a disabled one with the gateway's reason under it. Past four, `More options` opens the sheet of every option.
-/// Then More, Reply and Chat, each disabled with its reason where the bar disables it. Every word from the gateway shows as it
-/// was sent (C0.4).
+/// two side by side, more stacked as two-line buttons, and from AX3 up stacked at full width, in rounded rectangles rather than
+/// capsules, with a Context button, which a short window, an iPhone's in landscape, also offers
+/// (`AnswerBar.offersContext(compactHeight:)`); each is identified `option-<key>`, the recommended one filled with a ★ and read
+/// as recommended, a disabled one with the gateway's reason under it. Past four, `More options` opens the sheet of every
+/// option. Then More, Reply and Chat, each disabled with its reason where the bar disables it. Every word from the gateway
+/// shows as it was sent (C0.4).
 ///
 /// Whether the sheet of every option is open is held by the view that sets the bar in its panel, with the sheet itself
-/// (`allOptionsSheet(for:isPresented:answer:)`), above anything that draws the bar more than once, as a panel's
-/// `ViewThatFits` does, so that a change between those drawings leaves the sheet as it is (ruling on Task 33's sheet, Task
-/// 35b).
+/// (`allOptionsSheet(for:isPresented:answer:)`), above anything that draws the bar more than once, as a panel's `ViewThatFits`
+/// does, so that a change between those drawings leaves the sheet as it is (ruling on Task 33's sheet, Task 35b).
 struct AnswerBarView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     let bar: AnswerBar

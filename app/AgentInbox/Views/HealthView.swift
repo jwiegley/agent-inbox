@@ -4,12 +4,12 @@ import UniformTypeIdentifiers
 
 /// The health view (§5.3, C10.1, C10.2), which the freshness line opens: whether the stream can be trusted, and why not.
 ///
-/// First the freshness line itself, a second at a time, over `as of {HH:mm:ss}`, the time of hera's snapshot; then the
-/// device's alarms that stand, each with Acknowledge (§12.9), which the line's `{n} alarms` leads to (ruling on F2); then the
-/// whole snapshot, in C10.1's order: the gateway, the scanner, the hosts, the sources, the writes, with `Clear the breaker` while it
+/// First the freshness line itself, a second at a time, over `as of {HH:mm:ss}`, the time of hera's snapshot; then the device's
+/// alarms that stand, each with Acknowledge (§12.9), which the line's `{n} alarms` leads to (ruling on F2); then the whole
+/// snapshot, in C10.1's order: the gateway, the scanner, the hosts, the sources, the writes, with `Clear the breaker` while it
 /// is tripped, the router copy, with `Review router`, the notifier, the executors, the builds, with `Review builds`, and the
-/// day's reconciliation. A section the gateway left out of its snapshot shows nothing of itself, and before the first sync
-/// none of them shows; the two reviews are offered all the same, since each reads hera for itself.
+/// day's reconciliation. A section the gateway left out of its snapshot shows nothing of itself, and before the first sync none
+/// of them shows; the two reviews are offered all the same, since each reads hera for itself.
 ///
 /// Then "This device" (§13.1, §13.3, §14.3): its name and id, `Secure Enclave` or `software`, the first 16 hex of the SHA-256
 /// of its `sig` and `roster` points (`InboxApp.thisDevice()`), `Listener: LAN` or `Listener: WireGuard` for the listener that

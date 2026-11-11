@@ -77,9 +77,9 @@ struct ChatView: View {
     /// Whether the composer is focused, as SwiftUI's focus says; John writing is this or `editing` (`writing`).
     @FocusState private var composing: Bool
     /// Whether a text field or text view in the chat's window is being typed in, as UIKit tells each one that begins and ends
-    /// editing: the composer, or a field of a sheet over the chat. In the iPad's detail column, with a hardware keyboard, SwiftUI's focus state did
-    /// not follow the composer a tap put John in, though UIKit's editing began (iOS 26.4.1 Simulator; ChatUITests at :43),
-    /// so the screen reads UIKit's too.
+    /// editing: the composer, or a field of a sheet over the chat. In the iPad's detail column, with a hardware keyboard,
+    /// SwiftUI's focus state did not follow the composer a tap put John in, though UIKit's editing began (iOS 26.4.1 Simulator;
+    /// ChatUITests at :43), so the screen reads UIKit's too.
     @State private var editing = false
     /// The window the screen is in, which tells its composer's editing from another window's.
     @State private var place = WindowPlace()
@@ -346,9 +346,9 @@ struct ChatView: View {
     }
 
     /// The bar's title: the model's (`ChatModel.navigationTitle`); until the model is made, the stored chat's
-    /// (`RowPresentation.navigationTitle(of:)`); else the chat's id. A Positron chat's is `Positron item` whatever memory holds,
-    /// since iPadOS hands it to the system, which shows it in App Exposé, the window switcher and the Window menu (F3); its
-    /// asker shows over each agent message, in the content.
+    /// (`RowPresentation.navigationTitle(of:)`); else the chat's id. A Positron chat's is `Positron item` whatever memory
+    /// holds, since iPadOS hands it to the system, which shows it in App Exposé, the window switcher and the Window menu (F3);
+    /// its asker shows over each agent message, in the content.
     private var title: String {
         if let model { return model.navigationTitle }
         return app.items(ids: [chatId]).first.map(RowPresentation.navigationTitle(of:)) ?? chatId

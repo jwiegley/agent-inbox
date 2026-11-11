@@ -18,10 +18,10 @@ public enum FreshnessLine {
     /// the device has never synced, replaced by `refusal` (hera's own line, as it stands) when the last request was refused.
     /// Then `1 alarm` or `{n} alarms` while `alarms`, the device's own alarms John has not acknowledged, stand (§12.9, §13.3),
     /// second so that a line cut short keeps it (ruling on F2: the app posts no notification, and an alarm nobody sees is no
-    /// alarm). Then: `Answers paused on hera` when `writes.enabled` is false; `Scanner silent {n} min: the stream may be incomplete`
-    /// from `scanner.silent_s` of 300; `{host} unreachable {age}` for each `hosts[]` entry that is not reachable, in the
-    /// gateway's order; `Notifications down since {HH:mm}` when `notifier.state` is `down`; `Build expires in {n} days` when
-    /// `buildDaysLeft` is 3 or fewer; and `{n} to check` when `counts.check` is above 0.
+    /// alarm). Then: `Answers paused on hera` when `writes.enabled` is false; `Scanner silent {n} min: the stream may be
+    /// incomplete` from `scanner.silent_s` of 300; `{host} unreachable {age}` for each `hosts[]` entry that is not reachable,
+    /// in the gateway's order; `Notifications down since {HH:mm}` when `notifier.state` is `down`; `Build expires in {n} days`
+    /// when `buildDaysLeft` is 3 or fewer; and `{n} to check` when `counts.check` is above 0.
     ///
     /// A `health` or `counts` the device has not received yet adds nothing: a section the gateway left out says nothing about
     /// itself. Times are `HH:mm` in `timeZone`.
@@ -47,8 +47,8 @@ public enum FreshnessLine {
         var text: String
     }
 
-    /// `segments(connection:refusal:alarms:health:counts:buildDaysLeft:now:timeZone:)`, each with its kind; the first, the connection
-    /// or hera's refusal, is `.connection`.
+    /// `segments(connection:refusal:alarms:health:counts:buildDaysLeft:now:timeZone:)`, each with its kind; the first, the
+    /// connection or hera's refusal, is `.connection`.
     static func kindedSegments(
         connection: ConnectionState, refusal: String?, alarms: Int = 0, health: Health?, counts: Counts?, buildDaysLeft: Int?,
         now: Date, timeZone: TimeZone
@@ -101,8 +101,8 @@ public enum FreshnessLine {
 
 /// The lines of the health snapshot that other screens show, besides the freshness line.
 public enum HealthLines {
-    /// The day's reconciliation, `Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1` (§5.4), for the
-    /// history's footer and the health view. `nil` when the gateway has sent none, so a screen shows no footer.
+    /// The day's reconciliation, `Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1` (§5.4), for
+    /// the history's footer and the health view. `nil` when the gateway has sent none, so a screen shows no footer.
     public static func reconciliation(_ r: Reconciliation?) -> String? {
         r.map { Lines.reconciliation(discordPages: $0.discordPages, appItems: $0.appItems, missedMenus: $0.missedMenus) }
     }
