@@ -712,6 +712,26 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         await a.background()
     }
 
+    /// F26: hera takes a Mark read's notice `held`, out of the stream, while its hold lasts; an Undo gives it back, and the
+    /// stream shows it again at once though the list holds its arrivals, since it is the device's own mark lifted, not an
+    /// arrival (§5.7; ruling on Task 16's holding).
+    @Test func anUndoneBatchReadBringsItsNoticeBackToTheStream() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        try await inFrontAndFollowing(a, f)
+        let notice = item(7)
+        let flow = try #require(a.flow)
+        _ = await flow.write(.readBatch([notice.id]), item: nil)
+        try await until { try a.store.item(id: notice.id)?.state == .held }
+        #expect(!a.stream.displayedIDs.contains(notice.id))
+        a.stream.setHolding(true)
+        await a.undo()
+        try await until { try a.store.item(id: notice.id)?.state == .open }
+        try await until { a.stream.displayedIDs.contains(notice.id) }
+        #expect(a.stream.pill == nil)
+        await a.background()
+    }
+
     /// The `hold` events hera's log holds, each with the seq of its event, read by a sync of the fake's own.
     func heraHolds(_ f: FakeGateway) async throws -> [(seq: Int, hold: Hold)] {
         let request = HTTPRequest(method: "GET", path: "/v1/sync", query: "after=0&audit_after=0&build=dev", headers: [:],

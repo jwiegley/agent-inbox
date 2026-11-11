@@ -109,6 +109,12 @@ public final class StreamModel {
     /// lifted mark brings its row back at once. An item of `latest` that is not among them is an arrival, held while holding
     /// is on.
     private var seen: Set<String> = []
+    /// The ids John has been shown that left the stream while a write of this device's was on them (`local.sending`), counted
+    /// among `seen` while holding: hera takes an item a write holds out of the stream, a Mark read's and a Done's as an
+    /// answer's (C1.4), and an Undo gives it back, which is no arrival but the device's own mark lifted (F26). One is kept
+    /// until it comes back into the stream; while the list does not hold, only while the mark is on, since every row shows
+    /// then. The mark can lift a moment before the item comes back, as the Undo's reply and the item's event race.
+    private var takenByOwnWrite: Set<String> = []
     private var holding = false
     private var lastTouch: Date?
     /// The generation each of the last 100 updates' `departed` left the stream in, less the items that have come back into
@@ -135,7 +141,10 @@ public final class StreamModel {
         for id in departed {
             departures[id] = generation
         }
-        seen = holding ? seen.intersection(latest.members) : latest.members
+        takenByOwnWrite.formUnion(seen.intersection(local.sending))
+        if !holding { takenByOwnWrite.formIntersection(local.sending) }
+        seen = holding ? seen.intersection(latest.members).union(takenByOwnWrite) : latest.members
+        takenByOwnWrite.subtract(latest.members)
         arrange()
     }
 

@@ -300,6 +300,28 @@ import AgentInboxFixtures
         #expect(m.title == "Inbox 9 · 2 on clio" && m.blockingHeader == "BLOCKING 5" && m.restHeader == "THE REST 4")
     }
 
+    /// F26: hera takes the item of a write of this device's out of the stream, `held`, while its hold lasts, a Mark read's as
+    /// an answer's; an Undo gives it back. It is the device's own mark lifted, so its row comes back in place at once though the
+    /// list holds, the mark lifted before the item came back or with it, and whether the list held when it left or not. An
+    /// item that left with no mark of the device's on it, and comes back, is still an arrival.
+    @Test func whileHoldingARowHeraHeldForTheDevicesOwnWriteComesBackAtOnce() throws {
+        let notice = "page:0123456789abcdef0123456789abcdef", poll = "qna:2b3b5c56de32"
+        let marked = LocalState(sending: [notice], queued: [], notSent: [:], opened: [])
+        let held = fixture(changing: notice) { $0.stream = nil }
+        for holdingWhenItLeft in [false, true] {
+            let m = model()
+            m.setHolding(holdingWhenItLeft)
+            update(m, Fixtures.streamBasicItems(), local: marked)
+            update(m, held, local: marked)
+            m.setHolding(true)
+            update(m, held)
+            update(m, fixture(changing: poll) { $0.stream = nil })
+            update(m, Fixtures.streamBasicItems())
+            #expect(m.displayedIDs == model().orderedIDs.filter { $0 != poll } && m.pill == "1 new blocking ↑",
+                    "holding when it left: \(holdingWhenItLeft)")
+        }
+    }
+
     /// A row the `sending` mark took away comes back in place at once when the mark is lifted (Undo, or a refusal): it never
     /// left the stream. An item that left the stream and comes back is an arrival, held like any other.
     @Test func whileHoldingALiftedSendingMarkReturnsItsRowAndAReturnToTheStreamIsHeld() throws {
