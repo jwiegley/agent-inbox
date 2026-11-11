@@ -23,7 +23,8 @@ freshness line shows it.
 
 The reconciliation (§12.10) compares the receipts of the pages that Discord confirmed on a local day with the items
 the gateway holds, after each new `state.json` and once more at local midnight for the day that ended, or at the first
-check after it when the gateway was down at midnight, since the day it is on is kept in `meta` too; each day's
+check after it when the gateway was down at midnight, each day between too, the seven before today at most, since the
+day it is on is kept in `meta`; each day's
 result is kept in `meta`, where the report reads it, and a day with pages that reached Discord but not the app raises
 the `reconcile` notice, which a day that ends with pages still missing leaves in the stream until John reads it. The
 scanner never prunes its receipts, so each day counts only the receipts sent that day, and only those sent since the
@@ -75,6 +76,7 @@ NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "m
 RECONCILE_FROM = "reconcile_from"  # meta: when the gateway first checked its health, from which receipts count
 DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its local date, `YYYY-MM-DD`
 RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on, each day before it settled
+RECONCILE_DAYS = 7  # the reconciliation's window: the ended days a check reconciles at most, those before today
 CHECKED_KEY = "unsigned_checked"  # meta: the router rows' `app:` replies checked, as `[row, reply]` pairs
 _UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's hold untaken (`_signed`)
 # The records of an answer that the gateway applied (`_signed`): its hold's `hold-apply`, and its call of R1 begun,
@@ -272,6 +274,19 @@ def _day_bounds(day: date, tz: str) -> tuple[float, float]:
 
 def _local_day(t: float, tz: str) -> date:
     return datetime.fromtimestamp(t, ZoneInfo(tz)).date()
+
+
+def _ended_days(kept: date | None, own: date | None, today: date) -> list[date]:
+    """The ended days that the first check of `today` reconciles, oldest first (`Health._reconcile`): each from `kept`,
+    the day the reconciliation was on, to yesterday, the RECONCILE_DAYS before today at most; and `own`, the day of a
+    `reconcile` episode still open from before, when it is before today."""
+    days = set()
+    if kept is not None:
+        first = max(kept, today - timedelta(days=RECONCILE_DAYS))
+        days |= {first + timedelta(days=n) for n in range((today - first).days)}
+    if own is not None and own < today:
+        days.add(own)
+    return sorted(days)
 
 
 def _in_range(db: sqlite3.Connection, query: str, prefix: str, *params: object) -> list[sqlite3.Row]:
@@ -586,14 +601,17 @@ class Health:
 
     def _reconcile(self, snap: Snapshot, now: float) -> None:
         """The reconciliation of the local day, after each new `state.json`, and at the first check of a new day, once
-        more for each day that has ended since: the day the reconciliation was on, which `meta.reconcile_day` keeps
-        (RECONCILED_DAY), so that a day that ended while the gateway was down is reconciled at the next check, and the
-        day of a `reconcile` episode still open from before (the coordinator's ruling on Task 36, in 40c). The ended
-        days are settled and the day advanced in one transaction, so that a check that fails after them settles
-        none of them twice (the reviewer's N2). `reconcile` while today's has pages missing from the app, with their
-        number, today's reconciliation made again at each check until it has been made once. A day's notice outlives
-        its day while its pages are still missing (`_day_ended`). Nothing is reconciled before `state.json` has been
-        read once."""
+        more for each day that has ended since (`_ended_days`): every day from the one the reconciliation was on, which
+        `meta.reconcile_day` keeps (RECONCILED_DAY), to yesterday, the RECONCILE_DAYS before today at most, so that the
+        days that ended while the gateway was down, across one midnight or several, are reconciled at the next check
+        (M15 of the whole-branch review), and the day of a `reconcile` episode still open from before (the coordinator's
+        ruling on Task 36, in 40c). The ended days are settled and the day advanced in one transaction, so that a check
+        that fails after them settles none of them twice (the reviewer's N2): the episode's own day as `_day_ended`
+        says, and the pages missing on the days with no episode of their own told by one notice, which carries their
+        total and ends as it begins (`Notices.once`). `reconcile` while today's has pages missing from the app, with
+        their number, today's reconciliation made again at each check until it has been made once. A day's notice
+        outlives its day while its pages are still missing. Nothing is reconciled before `state.json` has been read
+        once."""
         if snap.state is None:
             return
         db, tz = self.ctx.db, self.ctx.cfg.tz
@@ -601,11 +619,17 @@ class Health:
         kept = meta_get(db, RECONCILED_DAY)
         if kept != today.isoformat():
             raised = self.notices.opened_at("reconcile")
-            days = {None if kept is None else date.fromisoformat(kept),
-                    None if raised is None else _local_day(raised, tz)}
+            own = None if raised is None else _local_day(raised, tz)
             with txn(db):
-                for day in sorted(day for day in days if day is not None and day < today):
-                    self._day_ended(_reconciled(db, snap.state, day, tz), now)
+                gap = 0
+                for day in _ended_days(None if kept is None else date.fromisoformat(kept), own, today):
+                    final = _reconciled(db, snap.state, day, tz)
+                    if day == own:
+                        self._day_ended(final, now)
+                    else:
+                        gap += final["missing"]
+                if gap > 0:
+                    self.notices.once("reconcile", now, n=gap)
                 meta_set(db, RECONCILED_DAY, today.isoformat())
         if (snap.state_changed or self._reconciliation is None
                 or self._reconciliation["date"] != today.isoformat()):
@@ -616,19 +640,15 @@ class Health:
                 self.notices.clear("reconcile", now)
 
     def _day_ended(self, final: dict, now: float) -> None:
-        """The `reconcile` notice of a day that has ended, `final` its last reconciliation: the day is reconciled no
-        more, so its count is final and its condition can no longer clear (§8.3, §12.10). The episode raised that day
-        is kept, with the final number, until John reads it (`Notices.settle`) while pages are still missing, and
-        cleared once none is; a day with pages missing and no episode of its own, its receipts first read after its
-        midnight, raises a notice that ends as it begins (`Notices.once`)."""
-        raised = self.notices.opened_at("reconcile")
-        own = raised is not None and _local_day(raised, self.ctx.cfg.tz).isoformat() == final["date"]
-        if own and final["missing"] > 0:
+        """The `reconcile` notice of the day that has ended on which its open episode was raised, `final` the day's
+        last reconciliation: the day is reconciled no more, so its count is final and its condition can no longer clear
+        (§8.3, §12.10). The episode is kept, with the final number, until John reads it (`Notices.settle`) while pages
+        are still missing, and cleared once none is. A day with no episode of its own, its receipts first read after
+        its midnight or the gateway down across it, is told by the one notice of the days between (`_reconcile`)."""
+        if final["missing"] > 0:
             self.notices.settle("reconcile", now, n=final["missing"])
-        elif own:
+        else:
             self.notices.clear("reconcile", now)
-        elif final["missing"] > 0:
-            self.notices.once("reconcile", now, n=final["missing"])
 
     def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
         """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer

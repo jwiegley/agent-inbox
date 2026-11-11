@@ -1035,3 +1035,31 @@ def test_an_answer_the_gateway_applied_signs_its_reply_and_one_applied_then_drop
             for row_id, answer_id in (("aaaaaaaaaaaa", COPIED), ("bbbbbbbbbbbb", DROPPED))]
     check(Health(ctx), T0, router_rows=rows)
     assert unsigned(ctx) == ["pipe:answer-unsigned:1"]  # the dropped one's alone
+
+
+# M15 of the whole-branch review (the coordinator's ruling): a gateway down across several midnights reconciles every
+# day from the one it was on to yesterday, the seven before today at most, in one transaction, with one notice that
+# carries the gap's total.
+
+def test_a_gateway_down_across_midnights_reconciles_each_day_between_with_one_notice_of_their_total(tmp_path):
+    ctx = make_ctx(tmp_path)
+    check(Health(ctx), T0)  # its last check, of 2026-11-07, finds nothing missing, and it stops
+    lost = {c * 64: receipt(c * 64, sent_at=sent) for c, sent in (("a", MIDNIGHT - 600), ("b", MIDNIGHT + 3600),
+                                                                   ("c", MIDNIGHT + DAY + 3600))}
+    view = StateView(1, PASS, lost, {})  # Discord took a page each day, 11-07, 11-08 and 11-09, none of them the app's
+    check(Health(ctx), MIDNIGHT + 2 * DAY + 60, state=view, state_changed=True)  # a gateway started on 11-10
+    assert [json.loads(meta_get(ctx.db, DAY_KEY + day))["missing"] for day in ("2026-11-07", "2026-11-08",
+                                                                               "2026-11-09")] == [1, 1, 1]
+    assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 3 pages reached Discord but not the app"}
+    assert meta_get(ctx.db, RECONCILED_DAY) == "2026-11-10"
+
+def test_the_days_between_are_reconciled_seven_before_today_at_most(tmp_path):
+    ctx = make_ctx(tmp_path)
+    check(Health(ctx), T0)  # 2026-11-07
+    view = StateView(1, PASS, {"a" * 64: receipt("a" * 64, sent_at=MIDNIGHT + 9 * DAY + 60)}, {})  # on 11-17
+    check(Health(ctx), MIDNIGHT + 12 * DAY + 60, state=view, state_changed=True)  # back on 11-20
+    kept = [row["key"].removeprefix(DAY_KEY) for row in ctx.db.execute(
+        "SELECT key FROM meta WHERE key LIKE ? ORDER BY key", (DAY_KEY + "%",))]
+    assert kept == ["2026-11-07", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17",
+                    "2026-11-18", "2026-11-19", "2026-11-20"]  # 11-07 by its own check; 11-08 to 11-12 lie past seven
+    assert reconciles(ctx) == {"pipe:reconcile:1": "Reconciliation: 1 pages reached Discord but not the app"}
