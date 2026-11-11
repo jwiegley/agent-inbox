@@ -23,6 +23,7 @@ Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` make
 resolves to none as unset and dials /tmp's server, hera's live one. Every function refuses a production configuration,
 whose director directory is the live conductor's."""
 import asyncio
+import functools
 import hashlib
 import json
 import os
@@ -41,7 +42,7 @@ from agent_inbox.config import Config, ensure_state_dir, replace_file
 from agent_inbox.devfleet import fake_cli, panes
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
-from agent_inbox.readers.run import EMPTY_SHA256, RunResult
+from agent_inbox.readers.run import run_json
 from agent_inbox.routercopy import CopyInfo, current, verify
 from agent_inbox.sources import STATE_FILE, stewards_dir
 from agent_inbox.store import open_store
@@ -245,39 +246,16 @@ def _approved(cfg: Config) -> CopyInfo:
 def _launch(cfg: Config, copy: CopyInfo, sub: str, payload: dict | None) -> dict:
     """The launcher's `sub` from the copy, with `payload` on its stdin, in development's environment
     (`launch.call_launcher`): the JSON object it printed. One that fails is a FleetError that says why, for the
-    terminal, by the last line that the launcher wrote on its stderr, or why it could not be run (the coordinator's
-    ruling on Task 39, in 40d)."""
+    terminal, by the last line that the launcher wrote on its stderr, which the gateway's one runner keeps for it
+    (`run_json`'s `stderr`), or why it could not be run (the coordinator's rulings on Task 39 and on Task 40d)."""
     said: list[str] = []
-    result = asyncio.run(call_launcher(cfg, copy.dir, sub, payload, LAUNCHER_TIMEOUT_S, run=_keeping_stderr(said)))
+    result = asyncio.run(call_launcher(cfg, copy.dir, sub, payload, LAUNCHER_TIMEOUT_S,
+                                       run=functools.partial(run_json, stderr=said)))
     if result.code != 0 or not isinstance(result.data, dict):
         why = "timed out" if result.timed_out else "not run" if result.code is None else f"exit {result.code}"
         last = [line for line in "".join(said).splitlines() if line.strip()][-1:]
         raise FleetError(f"the approved copy's {sub} failed ({why})" + "".join(f": {line.strip()}" for line in last))
     return result.data
-
-
-def _keeping_stderr(said: list[str]):
-    """A runner for `launch.call_launcher` that runs a program as the gateway's `run_json` does, but keeps what it
-    writes on stderr in `said`, which the gateway's own runner drops (SEC-11): the fleet's calls are made at the
-    terminal, which is told why one failed."""
-    async def run(argv: list[str], *, stdin: str | None = None, timeout: float,
-                  env: dict[str, str] | None = None) -> RunResult:
-        given = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin.encode("utf-8")}
-        try:
-            done = subprocess.run(argv, capture_output=True, timeout=timeout,
-                                  env=None if env is None else {**os.environ, **env}, **given)
-        except subprocess.TimeoutExpired:
-            return RunResult(None, None, 0, EMPTY_SHA256, True)
-        except OSError as error:
-            said.append(f"{argv[0]} could not be started: {type(error).__name__}")
-            return RunResult(None, None, 0, EMPTY_SHA256, False)
-        said.append(done.stderr.decode("utf-8", "replace"))
-        try:
-            data = json.loads(done.stdout)
-        except (ValueError, RecursionError):
-            data = None
-        return RunResult(done.returncode, data, len(done.stdout), hashlib.sha256(done.stdout).hexdigest(), False)
-    return run
 
 
 def _tmux(cfg: Config, *args: str) -> subprocess.CompletedProcess:

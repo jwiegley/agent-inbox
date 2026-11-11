@@ -140,6 +140,23 @@ def test_run_json_keeps_a_failed_exits_json_and_feeds_stdin():
         assert run(run_json([sys.executable, "-c", code], timeout=5)).data is None
 
 
+def test_run_json_keeps_stderr_only_for_a_caller_that_asks_for_it():
+    # The coordinator's ruling on Task 40d (applied in the final wave): the one runner keeps what a program wrote on
+    # stderr for a caller at the terminal, the development fleet's, and drops it for every call of the gateway's.
+    code = "import sys; print('{\"a\": 1}'); print('why it failed', file=sys.stderr); raise SystemExit(4)"
+    said: list[str] = []
+    kept = run(run_json([sys.executable, "-c", code], timeout=5, stderr=said))
+    assert (kept.code, kept.data, kept.timed_out, said) == (4, {"a": 1}, False, ["why it failed\n"])
+    assert run(run_json([sys.executable, "-c", code], timeout=5)) == kept  # dropped: the result is the same
+    said = []
+    gone = run(run_json([sys.executable + "-not-there", "-c", code], timeout=5, stderr=said))
+    assert (gone.code, gone.data, said) == (None, None, [f"{sys.executable}-not-there could not be started: "
+                                                           "FileNotFoundError"])
+    said = []
+    slow = run(run_json([sys.executable, "-c", "import time; time.sleep(5)"], timeout=0.5, stderr=said))
+    assert (slow.timed_out, said) == (True, [])
+
+
 def test_run_json_gives_no_data_for_a_document_the_parser_gives_up_on(monkeypatch):
     def gives_up(text):  # what json.loads does with nesting beyond what the stack of the interpreter allows
         raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
