@@ -15,7 +15,10 @@ the copy approved, its directory the launcher's `--code` (S2130-05), its files i
 `discussion` path, or `Not sent` for the kill switch and the breaker, as the hold manager drops a hold that meets them.
 
 R2 answers with C8.4's object on its stdout: `saved` and `duplicate` are `saved`, and `refused` is `refused`, `Not
-sent`, the message keeping its text for the composer. A call that tells nothing, an exit other than 0, a stdout that is
+sent`, the message keeping its text for the composer. A copy approved before R2 landed, which has no
+`direct_threads.submit_main`, makes the launcher exit COPY_LACKS_R2 having submitted nothing: that is logged as
+`discussion.copy_lacks_r2` and is `Not sent` at once, no row read (the residual round's ruling on F1's runtime
+diagnostics). A call that tells nothing, an exit other than 0, a stdout that is
 not C8.4's object for this message's event, or the 25 s timeout, is never made again: the turn's event is looked up
 read-only in the discussion store (`find_turn`), which is safe since a submit inserts and never types and the
 executor's own launcher has exited, or been killed and reaped, by then (C8.4). A row is `saved`, none is `refused`. A
@@ -75,6 +78,11 @@ CUT_OFF_GRACE_S = 10.0  # past R2_TIMEOUT_S, ample for an orphaned R2's insert, 
 # (`settle_cut_off`; the coordinator's rulings on Task 38 and on Task 40c).
 CUT_OFF_BOUND_S = R2_TIMEOUT_S + CUT_OFF_GRACE_S
 
+# The launcher's exit of `discussion-submit` from a copy without R2, whose `direct_threads` has no `submit_main`
+# (launcher.py's COPY_LACKS_R2): nothing of the copy's was called, so no turn was inserted (the residual round's ruling
+# on F1's runtime diagnostics).
+COPY_LACKS_R2 = 4
+_LACKS_R2 = "copy_lacks_r2"  # the gateway's reason for such a call, in its `discussion-call` record and its log
 _STATUSES = ("saved", "duplicate", "refused")  # R2's (C8.4)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,39}")  # a reason as R2 names one: a code, never text
 _SAVED_LINE = DELIVERY[("saved", None)]  # "Saved"
@@ -191,6 +199,9 @@ async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Out
     if status == "refused":
         log_event("discussion.refused", chat=chat["id"], message=message["message_id"], reason=reason)
         return _Outcome("refused", NOT_SENT_LINE, reason or "not_sent")
+    if reason == _LACKS_R2:  # a copy approved before R2 landed: nothing submitted, so no row is read for it
+        log_event("discussion.copy_lacks_r2", chat=chat["id"], message=message["message_id"])
+        return _REFUSED
     return await _by_row(ctx, chat["id"], message["message_id"], payload["event_id"])
 
 
@@ -308,10 +319,12 @@ def _refused(refusal: GatewayError) -> _Outcome:
 def _reply(result: RunResult, event: str) -> tuple[str, str | None]:
     """R2's reply as C8.4 prints it, `(status, reason)`: a status of its three, and a reason that is null or a code,
     for `event`, this message's; nothing else is read. A call that gave none is `error`, with the gateway's reason:
-    `timeout`; `exit` for an exit other than 0 or a program that did not start; `malformed` for any other stdout, one
-    for another event among them."""
+    `timeout`; `copy_lacks_r2` for the launcher's exit COPY_LACKS_R2, a copy without R2; `exit` for any other exit
+    but 0 or a program that did not start; `malformed` for any other stdout, one for another event among them."""
     if result.timed_out:
         return "error", "timeout"
+    if result.code == COPY_LACKS_R2:
+        return "error", _LACKS_R2
     if result.code != 0:
         return "error", "exit"
     data = result.data

@@ -65,7 +65,7 @@ from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_r
 from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.store import get_item, put_item, txn
-from agent_inbox.vocab import RECEIPTS, GatewayError, already_answered_line
+from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, GatewayError, already_answered_line
 
 R1_TIMEOUT_S = 90.0  # C8.2: R1 is given as long as the bridge gives the router (bridge.py:2552-2558)
 PUBLISHING_POLL_S = 5.0  # C8.2: while the scanner posts the card, its row is read this often
@@ -90,6 +90,10 @@ _OPEN = ("pending", "publishing")  # C8.1: the row statuses that hold a question
 _APP = ("app", "ha")  # `winner_of`'s readings of an `app:` reply, C8.2's `message`
 _STATUSES = ("recorded", "awaiting_confirmation", "unconfirmed", "refused", "submitting", "error")  # R1's (C8.2)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,39}")  # a reason as R1 names one: a code, never text
+# The gateway's reason for a call that the copy answered `{"handled": false}`, which R1 never does for the app's
+# payload and a copy without R1 does, finding no row by the Discord reference that the payload lacks, so that nothing
+# was pressed: in the call's `router-call` record and in the log as `router.copy_lacks_r1`.
+_LACKS_R1 = "copy_lacks_r1"
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]  # `marks.needs_pane` after R1's `label_mismatch` (C8.2)
 _NO_SESSION = ""  # the lock that answers to cards whose session cannot be named share
 # C8.2's order of the receipts of an answer on its way, each the rank of its step: a receipt goes only forward in it
@@ -112,6 +116,10 @@ class _Outcome:
 
 
 _NOT_SENT = _Outcome("refused", "not_sent", "refused")  # nothing was sent, and the question is still open
+# A copy approved before R1 landed handled nothing (`_LACKS_R1`): Not sent, with C11.1's `needs_pane` line, as an item's
+# own fields carry it, so that John answers in the pane until a copy with R1 is approved (the residual round's ruling on
+# F1's runtime diagnostics).
+_COPY_LACKS_R1 = _Outcome("refused", "not_sent", "refused", text=ANSWER_IN_PANE)
 _LEFT = _Outcome("refused", "not_sent", None)  # nothing was sent, and the row went on without the answer: it follows
 _CHANGED = _Outcome("refused", "changed", None)  # the row went on with no reply after a call that told nothing
 _ROW_SETTLES = _Outcome(None, None, None)  # in flight: neither the receipt nor the item moves until the row settles
@@ -317,12 +325,14 @@ def _reply(result: RunResult, called_at: float) -> _Reply:
     boolean or missing (false), and its `winner`, the row's reply, kept when it is a text, for a `not_pending` or
     `claimed` receipt; nothing else is read, since a replay of an answer in flight has a null `response`. A call that
     gave none, `error` with the gateway's reason: `timeout`, `exit` for an exit other than 0 or a program that did not
-    start, `malformed` for any other stdout."""
+    start, `copy_lacks_r1` for `handled` false (`_LACKS_R1`), `malformed` for any other stdout."""
     data = result.data
     if result.timed_out:
         return _Reply("error", "timeout", False, called_at, True)
     if result.code != 0:
         return _Reply("error", "exit", False, called_at, False)
+    if isinstance(data, dict) and data.get("handled") is False:
+        return _Reply("error", _LACKS_R1, False, called_at, False)
     if not (isinstance(data, dict) and data.get("handled") is True and data.get("status") in _STATUSES
             and (data.get("reason") is None or (isinstance(data["reason"], str) and _CODE.fullmatch(data["reason"])))
             and isinstance(data.get("replayed", False), bool)):
@@ -337,9 +347,14 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str) -> _Ou
     session's answers (§13.9). `not_pending` and `claimed` are counted too, and leave the item to follow the row, their
     receipt's text the winner's line (`_taken`), read from the row; the four refusals that mean a bug, and any that C8.2
     names no row for, are `not_sent`, their reason going only to the log, as `router.bug`; `publishing` refused again
-    is `not_sent`; `submitting`, a replay of this answer in flight, waits for the row; and `error` is settled from the
-    row (`_from_row`), a timeout's without waiting out the 90 s that it has already run."""
+    is `not_sent`; `submitting`, a replay of this answer in flight, waits for the row; a call that a copy without R1
+    did not handle (`_LACKS_R1`) pressed nothing, and is `not_sent` with C11.1's `needs_pane` line, logged as
+    `router.copy_lacks_r1`, no row read; and any other `error` is settled from the row (`_from_row`), a timeout's
+    without waiting out the 90 s that it has already run."""
     status, reason = reply.status, reply.reason
+    if (status, reason) == ("error", _LACKS_R1):
+        log_event("router.copy_lacks_r1", target=item["id"], question=item["native"]["router_id"])
+        return _COPY_LACKS_R1
     mapped = OUTCOMES.get((status, reason))
     if mapped is not None:
         receipt, state = mapped

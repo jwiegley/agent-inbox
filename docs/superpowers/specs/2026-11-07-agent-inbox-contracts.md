@@ -1184,6 +1184,7 @@ From a notification, `message` is `app:ha:iphone:<answer_id>` (the gateway's UUI
 | `error` | `routing_failed` | settle from the row: its `reply` ours and `submitting` means `uncertain` after 90 s; `pending` means `refused`, "Not sent" |
 
 - Exit status 0 whenever stdout holds the JSON. Anything else, or a timeout, is `error`, and the gateway settles it from the row in the same way. The gateway never retries a call that may have pressed a key.
+- A stdout of `{"handled": false}`, which R1 never answers to the app's payload and a copy approved before R1 landed does, finding no row by the Discord reference that the payload lacks and so pressing nothing, refuses the answer `not_sent` with C11.1's `needs_pane` line, no row read; the call's record names the reason `copy_lacks_r1`, and the gateway's log `router.copy_lacks_r1`.
 - **The task-log line** keeps its prefix, so the director's tools read one stream:
   `\nDiscord Q&A: {"at": <float>, "principal": "app", "question_id": "...", "reference": null, "reply": "<message>", "result": "<response>", "status": "...", "signature": {...}}\n`
 
@@ -1315,7 +1316,7 @@ The launcher's command lines:
 <conductor>/venv/bin/python3 -I -B <gateway>/launcher.py --code <copy>/director --data <conductor>/director discussion-submit
 ```
 
-- The launcher puts `--code` first on `sys.path`, imports `monitor_sessions`, `discord_qna` and `direct_threads`, sets the constants, and calls `discord_qna.main()` or `direct_threads.submit_main()`.
+- The launcher puts `--code` first on `sys.path`, imports `monitor_sessions`, `discord_qna` and `direct_threads`, sets the constants, and calls `discord_qna.main()` or `direct_threads.submit_main()`. A copy whose `direct_threads` has no `submit_main`, approved before R2 landed, ends `discussion-submit` with exit 4, nothing on stdout and stdin unread; the gateway refuses the message Not sent, no turn looked for, the call's record naming the reason `copy_lacks_r2` and its log `discussion.copy_lacks_r2`.
 - It writes no bytecode into the copy: `-B`, and `sys.dont_write_bytecode` set before it imports the copy, so that nothing stands beside the copy's files but what the approved commit's hashes cover, and no cached `.pyc` is imported in place of a source the hashes checked.
 - R1 and R2 must derive no data path from `ROOT` or `CWD` anywhere else on these paths. The code they read beside themselves stays the copy's: `pi_goal_context.py` (`discord_qna.py:505`) and `thread_transcript.py` (`direct_threads.py:61`).
 - The test of §18 proves that the copy and the live scanner read and write one store.

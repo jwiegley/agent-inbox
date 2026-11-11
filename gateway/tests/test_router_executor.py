@@ -561,7 +561,10 @@ def test_each_call_is_recorded_with_its_ids_status_reason_and_replay_and_never_t
     text = " ".join(row["body"] for row in ctx.db.execute("SELECT body FROM audit"))
     assert "File (2)" not in text and "selected" not in text and SIG["signature"] not in text
 
-@pytest.mark.parametrize("result,reason", [(TIMED_OUT, "timeout"), (EXITED, "exit"), ({"handled": False}, "malformed")])
+# Amended for the residual round's ruling on F1's runtime diagnostics: `{"handled": false}`, which only a copy without
+# R1 answers, is recorded as that, `copy_lacks_r1`, no more as a stdout out of C8.2's shape.
+@pytest.mark.parametrize("result,reason", [(TIMED_OUT, "timeout"), (EXITED, "exit"),
+                                           ({"handled": False}, "copy_lacks_r1"), ({"handled": "no"}, "malformed")])
 def test_a_call_with_no_reply_of_c8_2s_is_recorded_as_an_error_with_the_gateways_reason(tmp_path, result, reason):
     ctx = make_ctx(tmp_path); answered(ctx)
     ctx.run = recording([result], [])
@@ -928,3 +931,28 @@ def test_rule_1_counts_a_call_in_flights_90_s_from_its_own_start_never_from_the_
         await call
     run(go())
     assert router_module._CALLS == {}  # none in flight once the call has returned
+
+
+# F1's runtime diagnostics (the residual round's ruling on the final fix wave's re-review of slice D): a copy approved
+# before R1 landed answers the app's payload `{"handled": false}`, which R1 itself never does, having found no row by
+# the Discord reference that the payload lacks, so that nothing was pressed. The executor logs it as
+# `router.copy_lacks_r1` and refuses the answer `not_sent` with C11.1's `needs_pane` line, the question back in its run,
+# rather than reading a row that will never settle it.
+
+def test_an_answer_that_a_copy_without_r1_did_not_handle_is_refused_not_sent_with_the_needs_pane_line(tmp_path,
+                                                                                                    caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    answered(ctx)
+    calls = []
+    ctx.run = recording([{"handled": False}], calls)
+    def unread(qid):
+        raise AssertionError("no row is read for a call that a copy without R1 answered")
+    ctx.read_row = unread
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == item["answer"]["receipt"] == answers_row(ctx) == {
+        "state": "refused", "code": "not_sent", "text": "Answer in the pane", "at": ts(T0)}
+    assert (item["state"], item["stream"] is not None, len(calls)) == ("refused", True, 1)  # in its run, called once
+    assert [(e["target"], e["question"]) for e in events(caplog) if e["event"] == "router.copy_lacks_r1"] == [
+        (ITEM, "2b3b5c56de32")]

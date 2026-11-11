@@ -12,7 +12,9 @@ files: the gateway counts anything else there as drift (`routercopy.verify`), si
 
 Subcommands, each with at most one JSON object on stdin and one on stdout:
 - `router`: R1, `discord_qna.main()`.
-- `discussion-submit`: R2, `direct_threads.submit_main()`.
+- `discussion-submit`: R2, `direct_threads.submit_main()`; from a copy whose `direct_threads` has no `submit_main`, one
+  approved before R2 landed, exit COPY_LACKS_R2 with nothing on stdout and stdin unread, which the discussion executor
+  reads as such a copy (the residual round's ruling on F1's runtime diagnostics).
 - `transcript`: stdin `{"identity", "request"}`; `direct_threads.transcript(identity, request)`, or a held result with
   the first 300 characters of the reason when it raises ValueError.
 - `identity`: stdin `{"where", "session"}`, `session` naming the agent-deck session by its row's `id`;
@@ -47,6 +49,9 @@ from pathlib import Path
 REASON_CHARS = 300  # of a transcript read's held reason
 LIVE_CONDUCTOR = (".local", "share", "agent-deck", "conductor")  # under Path.home()
 REFUSED_LIVE = 3  # the exit of a development subcommand given the live conductor's data
+# The exit of `discussion-submit` from a copy without R2, whose `direct_threads` has no `submit_main`: the discussion
+# executor's `executors.discussion.COPY_LACKS_R2`, apart from a crash's 1 and argparse's 2.
+COPY_LACKS_R2 = 4
 
 
 def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads) -> None:
@@ -199,6 +204,9 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(args.code))
     import monitor_sessions, discord_qna, direct_threads  # the copy's, from --code
     point_data_at(args.data, monitor_sessions, discord_qna, direct_threads)
+    if args.subcommand == "discussion-submit" and not hasattr(direct_threads, "submit_main"):
+        print("refused: the copy's direct_threads has no submit_main (R2)", file=sys.stderr)
+        return COPY_LACKS_R2
     SUBCOMMANDS[args.subcommand](monitor_sessions, discord_qna, direct_threads)
     return 0
 

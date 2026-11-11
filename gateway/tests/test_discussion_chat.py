@@ -1161,3 +1161,33 @@ def test_the_engines_tick_leaves_a_message_its_executor_still_carries_and_settle
         return await carried
     got = run(go())
     assert (got["state"], len(launcher_calls(ctx)), looked) == ("saved", 1, [])
+
+
+# F1's runtime diagnostics (the residual round's ruling on the final fix wave's re-review of slice D): a copy approved
+# before R2 landed has no `direct_threads.submit_main`, and the launcher's `discussion-submit` ends with its own exit,
+# COPY_LACKS_R2, having run nothing of the copy's; the executor logs it as `discussion.copy_lacks_r2` and refuses the
+# message Not sent at once, without reading the discussion store for a turn that nothing inserted.
+
+def test_a_message_that_a_copy_without_r2_could_not_submit_is_not_sent_and_no_row_is_read(tmp_path, caplog):
+    from agent_inbox.executors.discussion import COPY_LACKS_R2
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = setup(tmp_path)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        return RunResult(COPY_LACKS_R2, None, 0, hashlib.sha256(b"").hexdigest(), False)
+    ctx.run = runner
+    def unread(event):
+        raise AssertionError("no turn is looked for after a submit that a copy without R2 could not make")
+    ctx.find_turn = unread
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    (stored,) = johns(ctx)
+    assert (stored["delivery"]["state"], stored["delivery"]["line"], stored["text"]) == ("refused", "Not sent", TEXT)
+    assert len(launcher_calls(ctx)) == 1
+    assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
+                                                                                    ("error", "copy_lacks_r2")]
+    assert [e["message"] for e in (json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox")
+            if e["event"] == "discussion.copy_lacks_r2"] == [MID]
