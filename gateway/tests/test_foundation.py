@@ -385,3 +385,14 @@ def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_li
     assert main(["--state-dir", str(tmp_path), "probe"]) == 2
     out = capsys.readouterr()
     assert (out.out, out.err) == ("", "agent-inbox: gateway.toml: key not listed: positron_host\n")
+
+# The coordinator's ruling on Task 40c (in the final wave): `report --days` names its range, 1 to 3650, for any count
+# out of it, a negative one included, rather than the "0 or more" of a count of another option.
+@pytest.mark.parametrize("days", ["-1", "0", "3651"])
+def test_report_refuses_days_out_of_its_range_by_naming_the_range(tmp_path, capsys, days):
+    write_toml(tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        main(["--state-dir", str(tmp_path), "report", "--days", days])
+    assert exc.value.code == 2
+    assert capsys.readouterr().err.splitlines()[-1].endswith(f"argument --days: must be 1 to 3650, not {days}")
+    assert not (tmp_path / "inbox.sqlite3").exists()  # refused before anything is read

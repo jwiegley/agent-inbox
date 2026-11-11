@@ -436,12 +436,17 @@ def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, p
               f"{approved['commit']} {commit} -- {' '.join(shlex.quote(path) for path in altered)}")
 
 
-def _count(text: str) -> int:
-    """argparse's type for a count: a whole number of 0 or more, else a usage error, before anything is read."""
+def _whole(text: str) -> int:
+    """A whole number for argparse, else a usage error."""
     try:
-        value = int(text)
+        return int(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+
+
+def _count(text: str) -> int:
+    """argparse's type for a count: a whole number of 0 or more, else a usage error, before anything is read."""
+    value = _whole(text)
     if value < 0:
         raise argparse.ArgumentTypeError(f"must be 0 or more, not {value}")
     return value
@@ -451,10 +456,10 @@ REPORT_DAYS_MOST = 3650  # `report --days`: ten years back at most, well within 
 
 
 def _days(text: str) -> int:
-    """argparse's type for `report --days`: a whole number from 1 to REPORT_DAYS_MOST, else a usage error, before
-    anything is read, so that no count reaches back past what a time can be (the coordinator's ruling on Task 36, in
-    40c)."""
-    value = _count(text)
+    """argparse's type for `report --days`: a whole number from 1 to REPORT_DAYS_MOST, else a usage error that names
+    that range, a negative count's included, before anything is read, so that no count reaches back past what a time
+    can be (the coordinator's rulings on Task 36 and on Task 40c)."""
+    value = _whole(text)
     if not 1 <= value <= REPORT_DAYS_MOST:
         raise argparse.ArgumentTypeError(f"must be 1 to {REPORT_DAYS_MOST}, not {value}")
     return value
