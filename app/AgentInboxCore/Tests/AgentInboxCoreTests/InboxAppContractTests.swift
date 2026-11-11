@@ -100,6 +100,28 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 
     // MARK: Revocation (§13.7, C4.4)
 
+    /// M30: a damaged store moved aside goes at the launch that finds it 7 days old, and every one at a revocation's wipe.
+    @Test func brokenStoresGoAtLaunchOnceAWeekOldAndAllAtARevocation() async throws {
+        let f = fake(), directory = FileManager.default.temporaryDirectory.appending(path: "InboxAppContractTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // t0 is 2026-11-07T22:20:05Z.
+        let old = "inbox.sqlite.20261030T222005.000Z.broken", fresh = "inbox.sqlite.20261106T222005.000Z.broken"
+        for name in [old, old + "-wal", fresh] {
+            try Data("x".utf8).write(to: directory.appending(path: name))
+        }
+        func broken() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).filter { $0.contains(".broken") }
+        }
+        let a = try await launched(platform(f, directory: directory))
+        #expect(try broken() == [fresh])
+        await a.networkChanged()
+        f.script("GET", "/v1/sync", status: 403, json: revokedBody)
+        await a.networkChanged()
+        try await until { try broken().isEmpty }
+        #expect(a.route == .pairing)
+    }
+
     @Test func aRevocationForgetsTheKeysAndShowsPairing() async throws {
         let f = fake(), secrets = MemorySecretStore()
         let a = try await launched(platform(f, secrets: secrets))

@@ -699,6 +699,7 @@ public final class InboxApp {
         await stopTalking()
         let discarded = (try? keys.discard()) != nil
         try? store.wipe()
+        if let directory = platform.storeDirectory { try? InboxStore.removeBrokenStores(in: directory, before: nil) }
         if !discarded { try? store.setMeta(.keysToDiscard, true) }
         timing.discardOpenings()
         await positron.purge()
@@ -1035,7 +1036,20 @@ public final class InboxApp {
     /// first, so that a move that fails leaves the database with its own log, and never a fresh database beside the old one's
     /// log, which SQLite would read as the fresh one's (ruling on Task 30b's store, Task 35b). Any other failure, as a
     /// protection that cannot be set or a file the locked device keeps closed (§13.7), throws, leaving the files as they are.
+    /// Once a store is open, the damaged stores moved aside 7 days or more before go (M30); a revocation's wipe takes the
+    /// others (`forgetRevokedPairing()`).
     private static func openStore(in directory: URL, platform: Platform) throws -> InboxStore {
+        let store = try openOrMoveAside(in: directory, platform: platform)
+        let week = platform.now().addingTimeInterval(-TimeInterval(Self.brokenStoreDays * 86_400))
+        try? InboxStore.removeBrokenStores(in: directory, before: week)
+        return store
+    }
+
+    /// How long a damaged store moved aside is kept, in days: retention's days for content (§13.7; M30).
+    private static let brokenStoreDays = 7
+
+    /// The store in `directory`, a damaged one moved aside first (`openStore(in:platform:)`).
+    private static func openOrMoveAside(in directory: URL, platform: Platform) throws -> InboxStore {
         do {
             return try InboxStore.open(at: directory, protector: platform.protector)
         } catch where InboxStore.isDamaged(error) {

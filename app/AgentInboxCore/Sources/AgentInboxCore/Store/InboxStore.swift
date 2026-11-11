@@ -115,7 +115,48 @@ public final class InboxStore: AnswerJournal, Sendable {
         values.isExcludedFromBackup = true
         try excluded.setResourceValues(values)
         try protector.protect(directory: directory)
-        return try InboxStore(writer: DatabasePool(path: directory.appending(path: "inbox.sqlite").path(percentEncoded: false)))
+        return try InboxStore(writer: DatabasePool(
+            path: directory.appending(path: "inbox.sqlite").path(percentEncoded: false), configuration: configuration))
+    }
+
+    /// Every connection overwrites what a delete frees (`secure_delete`), so that what retention cuts and a wipe removes
+    /// does not stay readable in free pages (§13.7; M29).
+    private static var configuration: Configuration {
+        var configuration = Configuration()
+        configuration.prepareDatabase { db in try db.execute(sql: "PRAGMA secure_delete = ON") }
+        return configuration
+    }
+
+    /// Removes the damaged stores moved aside in `directory` as `inbox.sqlite.{time}.broken`, with their write-ahead logs and
+    /// shared memory (`InboxApp`'s open of a damaged store): those moved aside at `before` or earlier, by the `{time}` in
+    /// their name, or every one for `nil`, as a revocation's wipe asks (M30). One whose time cannot be read counts as old. Nothing
+    /// else in the directory is touched; a file that cannot be removed throws.
+    public static func removeBrokenStores(in directory: URL, before: Date?) throws {
+        let files = FileManager.default
+        for name in try files.contentsOfDirectory(atPath: directory.path(percentEncoded: false)) {
+            guard let stamp = brokenStamp(name) else { continue }
+            if let before, let movedAt = movedAt(stamp), movedAt > before { continue }
+            try files.removeItem(at: directory.appending(path: name))
+        }
+    }
+
+    /// The `{time}` of `inbox.sqlite.{time}.broken`, `-wal` or `-shm`, as written (`20261107T222005.000Z`); `nil` for any
+    /// other name.
+    private static func brokenStamp(_ name: String) -> Substring? {
+        let prefix = "inbox.sqlite.", marker = ".broken"
+        guard name.hasPrefix(prefix), let end = name.range(of: marker, options: .backwards),
+              ["", "-wal", "-shm"].contains(String(name[end.upperBound...]))
+        else { return nil }
+        return name[name.index(name.startIndex, offsetBy: prefix.count)..<end.lowerBound]
+    }
+
+    /// The time a `{time}` stamp names, the `WireTime` string with its `-` and `:` taken out; `nil` when it reads as none.
+    private static func movedAt(_ stamp: Substring) -> Date? {
+        let s = Array(stamp)
+        guard s.count == 20, s[8] == "T" else { return nil }
+        let text = String(s[0..<4]) + "-" + String(s[4..<6]) + "-" + String(s[6..<8]) + "T" + String(s[9..<11]) + ":"
+            + String(s[11..<13]) + ":" + String(s[13...])
+        return WireTime(string: text)?.date
     }
 
     /// Whether `error`, thrown by `open(at:protector:)`, says the database's file is damaged, not a database or corrupt, so
@@ -128,7 +169,7 @@ public final class InboxStore: AnswerJournal, Sendable {
 
     /// A store in memory, which goes with it: for tests, and for a run of the app on its fixtures.
     public static func inMemory() throws -> InboxStore {
-        try InboxStore(writer: DatabaseQueue())
+        try InboxStore(writer: DatabaseQueue(configuration: configuration))
     }
 
     /// The database itself, for code in this module that reads or writes a table the calls below do not cover.
@@ -404,11 +445,21 @@ public final class InboxStore: AnswerJournal, Sendable {
     }
 
     /// Empties every table, as the first sync after a revocation does (§13.7): the checkpoint and the journal go together.
+    /// Then nothing of what it removed stays on disk (M29): the deletes overwrote what they freed (`secure_delete`), the
+    /// write-ahead log is checkpointed into the file, the file is vacuumed, and the log, which the vacuum wrote, is
+    /// checkpointed again and truncated. The wipe itself has worked once its transaction has, so a step after it that fails,
+    /// as while a read holds the log, does not fail the wipe, whose callers go on to forget the pairing: what the deletes
+    /// freed is overwritten already, and the log's old frames go at SQLite's next checkpoint.
     public func wipe() throws {
         try writer.write { db in
             for table in Schema.tables {
                 try db.execute(sql: "DELETE FROM \(table)")
             }
+        }
+        try? writer.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+            try db.execute(sql: "VACUUM")
+            try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
         }
     }
 

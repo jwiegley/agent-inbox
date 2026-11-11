@@ -276,6 +276,46 @@ import AgentInboxFixtures
         try store.prune(now: WireTime(millis: now.millis + 40 * day))
     }
 
+    /// M29: a wipe leaves none of what it removed in the database file or its write-ahead log: deletes overwrite what they
+    /// free (`secure_delete`), and after the wipe the log is checkpointed and truncated and the file vacuumed.
+    @Test func aWipeLeavesNoneOfItsRowsOnDisk() throws {
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let secret = "zq-wipe-marker-7d0e4b1c"
+        try store.apply(page(messages: (0..<40).map { message("chat:c", "m-\($0)", at: ago(1), seq: $0, text: "\(secret) \($0)") }))
+        try store.setDraft(secret, chatId: "chat:c")
+        func leftOnDisk() -> Bool {
+            ["", "-wal"].contains { suffix in
+                let data = (try? Data(contentsOf: URL(filePath: path + suffix))) ?? Data()
+                return data.range(of: Data(secret.utf8)) != nil
+            }
+        }
+        #expect(leftOnDisk())
+        try store.wipe()
+        #expect(!leftOnDisk())
+        #expect(try store.messages(chatId: "chat:c").isEmpty && store.draft(chatId: "chat:c") == nil)
+    }
+
+    /// M30: a damaged store moved aside as `inbox.sqlite.{time}.broken`, with its log and shared memory, goes once it is 7
+    /// days old, and every one of them goes at a revocation's wipe (`nil`); nothing else in the directory is touched.
+    @Test func brokenStoresGoAfterSevenDaysOrAtOnce() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "InboxStoreContractTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let old = "inbox.sqlite.20261031T222005.000Z.broken", fresh = "inbox.sqlite.20261106T222005.000Z.broken"
+        let names = [old, old + "-wal", old + "-shm", fresh, fresh + "-wal", "inbox.sqlite", "inbox.sqlite-wal", "other.broken"]
+        for name in names {
+            try Data("x".utf8).write(to: directory.appending(path: name))
+        }
+        func listed() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).sorted()
+        }
+        try InboxStore.removeBrokenStores(in: directory, before: ago(7).date)
+        #expect(try listed() == [fresh, fresh + "-wal", "inbox.sqlite", "inbox.sqlite-wal", "other.broken"].sorted())
+        try InboxStore.removeBrokenStores(in: directory, before: nil)
+        #expect(try listed() == ["inbox.sqlite", "inbox.sqlite-wal", "other.broken"])
+    }
+
     /// A protection that cannot be set fails the open, and no database is created.
     @Test func aRefusedProtectionOpensNothing() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "InboxStoreContractTests-\(UUID().uuidString)")
