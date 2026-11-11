@@ -181,43 +181,41 @@ public final class InboxStore: AnswerJournal, Sendable {
     // MARK: What a sync brings
 
     /// Writes a page or a frame in one transaction: its items, messages and holds, the cursor, and the roster, counts, health
-    /// and audit checkpoint it carries, each only when it carries one.
+    /// and audit checkpoint it carries, each only when it carries one. Every value's JSON is encoded before the transaction
+    /// opens, so that the database's one writer is held for the SQL alone and the main actor's writes do not wait behind a
+    /// large page's encoding (M38).
     public func apply(_ batch: SyncBatch) throws {
+        let items = try batch.items.map(StoredItem.init)
+        let messages = try batch.messages.map { ($0, try StoredJSON.text($0)) }
+        let holds = try batch.holds.map { ($0, try StoredJSON.text($0)) }
+        var metas: [(MetaKey, String)] = [(.cursor, try StoredJSON.text(batch.next))]
+        if let roster = batch.roster { metas.append((.roster, try StoredJSON.text(roster))) }
+        if let counts = batch.counts { metas.append((.counts, try StoredJSON.text(counts))) }
+        if let health = batch.health { metas.append((.health, try StoredJSON.text(health))) }
+        if let audit = batch.audit { metas.append((.audit, try StoredJSON.text(audit))) }
         try writer.write { db in
-            for item in batch.items {
+            for item in items {
                 try Self.write(item, in: db)
             }
-            for message in batch.messages {
-                let kept = try Self.storedForm(of: message, in: db)
-                try db.execute(
-                    sql: "INSERT OR REPLACE INTO message (chatId, messageId, seq, at, json) VALUES (?, ?, ?, ?, ?)",
-                    arguments: [kept.chatId, kept.messageId, kept.seq, kept.at.millis, StoredJSON.text(kept)])
+            for (message, json) in messages {
+                try Self.write(message, json: json, in: db)
             }
-            for hold in batch.holds {
+            for (hold, json) in holds {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO hold (holdId, dueAt, json) VALUES (?, ?, ?)",
-                    arguments: [hold.holdId, hold.dueAt.millis, StoredJSON.text(hold)])
+                    arguments: [hold.holdId, hold.dueAt.millis, json])
             }
-            try Self.setMeta(.cursor, batch.next, in: db)
-            if let roster = batch.roster {
-                try Self.setMeta(.roster, roster, in: db)
-            }
-            if let counts = batch.counts {
-                try Self.setMeta(.counts, counts, in: db)
-            }
-            if let health = batch.health {
-                try Self.setMeta(.health, health, in: db)
-            }
-            if let audit = batch.audit {
-                try Self.setMeta(.audit, audit, in: db)
+            for (key, json) in metas {
+                try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", arguments: [key.rawValue, json])
             }
         }
     }
 
     /// Writes each item over any stored snapshot of it. A context saved for an item stays, unless the item is Positron's.
     public func upsert(items: [Item]) throws {
+        let stored = try items.map(StoredItem.init)
         try writer.write { db in
-            for item in items {
+            for item in stored {
                 try Self.write(item, in: db)
             }
         }
@@ -227,9 +225,10 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// `history`, and sets the cursor to `head`. Every chat now needs its messages refilled (F12): the resync epoch moves on
     /// and no chat counts as refilled at it. The device's own marks, its journal, its alarms and the other meta values stay.
     public func replaceAll(open: [Item], history: [Item], head: Int) throws {
+        let items = try (open + history).map(StoredItem.init)
         try writer.write { db in
             try db.execute(sql: "DELETE FROM item; DELETE FROM message; DELETE FROM hold")
-            for item in open + history {
+            for item in items {
                 try Self.write(item, in: db)
             }
             try Self.setMeta(.cursor, head, in: db)
@@ -255,16 +254,17 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// message stored with a higher `seq`, as a sync or the stream may have brought meanwhile, stays. Then, when `epoch` is
     /// still the store's resync epoch, the chat counts as refilled at it; a resync since leaves it to be refilled again.
     public func refill(_ messages: [ChatMessage], chatId: String, epoch: Int) throws {
+        let encoded = try messages.filter { $0.chatId == chatId }.map { ($0, try StoredJSON.text($0)) }
         try writer.write { db in
-            for whole in messages where whole.chatId == chatId {
-                let message = try Self.storedForm(of: whole, in: db)
+            for (whole, json) in encoded {
+                let (message, kept) = try Self.storedForm(of: whole, json: json, in: db)
                 try db.execute(
                     sql: """
                         INSERT INTO message (chatId, messageId, seq, at, json) VALUES (?, ?, ?, ?, ?)
                         ON CONFLICT(chatId, messageId) DO UPDATE SET seq = excluded.seq, at = excluded.at, json = excluded.json
                             WHERE excluded.seq >= message.seq
                         """,
-                    arguments: [message.chatId, message.messageId, message.seq, message.at.millis, StoredJSON.text(message)])
+                    arguments: [message.chatId, message.messageId, message.seq, message.at.millis, kept])
             }
             guard try Self.meta(.resyncEpoch, as: Int.self, in: db) == epoch else { return }
             var refills = try Self.meta(.chatRefills, as: [String: Int].self, in: db) ?? [:]
@@ -507,10 +507,23 @@ public final class InboxStore: AnswerJournal, Sendable {
         skipped.withLock { $0 += count }
     }
 
-    /// Writes `item` over any stored snapshot of it, with the columns the store looks it up by. A Positron item is written in
-    /// its withheld form and loses any context saved for it. The new snapshot is whole, so the row is no longer `pruned`.
-    private static func write(_ item: Item, in db: Database) throws {
-        let kept = item.positron ? item.withheldForm() : item
+    /// An item as the store keeps it, a Positron item in its withheld form, with its JSON, encoded before a write's
+    /// transaction opens (M38).
+    private struct StoredItem {
+        let item: Item
+        let json: String
+
+        init(_ item: Item) throws {
+            self.item = item.positron ? item.withheldForm() : item
+            json = try StoredJSON.text(self.item)
+        }
+    }
+
+    /// Writes `stored` over any stored snapshot of its item, with the columns the store looks it up by. A Positron item is
+    /// written in its withheld form and loses any context saved for it. The new snapshot is whole, so the row is no longer
+    /// `pruned`.
+    private static func write(_ stored: StoredItem, in db: Database) throws {
+        let kept = stored.item
         let leftAt = kept.stream == nil ? kept.reason?.at.millis : nil
         try db.execute(sql: """
             INSERT INTO item (id, seq, rev, json, stream, since, leftAt, tag, host, positron)
@@ -519,7 +532,7 @@ public final class InboxStore: AnswerJournal, Sendable {
                 since = excluded.since, leftAt = excluded.leftAt, tag = excluded.tag, host = excluded.host,
                 positron = excluded.positron, pruned = 0
             """, arguments: [
-                kept.id, kept.seq, kept.rev, StoredJSON.text(kept), kept.stream?.rawValue, kept.since.millis, leftAt, kept.tag,
+                kept.id, kept.seq, kept.rev, stored.json, kept.stream?.rawValue, kept.since.millis, leftAt, kept.tag,
                 kept.asker.host, kept.positron,
             ])
         if kept.positron {
@@ -528,17 +541,30 @@ public final class InboxStore: AnswerJournal, Sendable {
         }
     }
 
-    /// `message` as the store keeps it: withheld, its `text` and `ask` blanked, when the store holds its chat as a Positron
-    /// item, whatever the message says of itself, as `write(_:in:)` keeps a Positron item (C1.6; M31, M44); else as it came.
-    /// The chat is read in the write's own transaction, so a page that brings the chat and its message withholds both.
-    private static func storedForm(of message: ChatMessage, in db: Database) throws -> ChatMessage {
+    /// Writes `message`, whose JSON is `json`, over any stored copy of it, in its stored form (`storedForm`).
+    private static func write(_ message: ChatMessage, json: String, in db: Database) throws {
+        let (kept, keptJSON) = try storedForm(of: message, json: json, in: db)
+        try db.execute(
+            sql: "INSERT OR REPLACE INTO message (chatId, messageId, seq, at, json) VALUES (?, ?, ?, ?, ?)",
+            arguments: [kept.chatId, kept.messageId, kept.seq, kept.at.millis, keptJSON])
+    }
+
+    /// `message` as the store keeps it, with its JSON: withheld, its `text` and `ask` blanked, when the store holds its chat
+    /// as a Positron item, whatever the message says of itself, as `write(_:in:)` keeps a Positron item (C1.6; M31, M44);
+    /// else as it came, with `json`, encoded before the transaction (M38). The chat is read in the write's own transaction,
+    /// so a page that brings the chat and its message withholds both. Only a Positron chat's message hera served whole, which
+    /// `_served` never does, is encoded here, inside the transaction.
+    private static func storedForm(
+        of message: ChatMessage, json: String, in db: Database
+    ) throws -> (message: ChatMessage, json: String) {
         let sql = "SELECT positron FROM item WHERE id = ?"
-        guard try Bool.fetchOne(db, sql: sql, arguments: [message.chatId]) == true else { return message }
+        guard try Bool.fetchOne(db, sql: sql, arguments: [message.chatId]) == true else { return (message, json) }
+        if message.withheld && message.text == nil && message.ask == nil { return (message, json) }
         var withheld = message
         withheld.text = nil
         withheld.ask = nil
         withheld.withheld = true
-        return withheld
+        return (withheld, try StoredJSON.text(withheld))
     }
 
     private static func meta<T: Decodable>(_ key: MetaKey, as type: T.Type, in db: Database) throws -> T? {
