@@ -126,6 +126,22 @@ import AgentInboxFixtures
         }
     }
 
+    /// F19: before the scanner's first pass hera sends `silent_s` and `last_pass_ok` null; the snapshot is read, and the
+    /// silence gives no segment, while the rest of the snapshot still speaks.
+    @Test func aScannerBeforeItsFirstPassGivesNoSilenceSegment() throws {
+        let before = #""scanner": {"last_pass_at": null, "last_pass_ok": null, "silent_s": null, "hosts_ok": [], "hosts_failed": []}"#
+        #expect(others(health: try health(before)) == [])
+        #expect(others(health: try health(before, writes(enabled: false))) == ["Answers paused on hera"])
+    }
+
+    /// F19: the health view shows a dash for each field the snapshot gives as null.
+    @Test func theHealthViewsNullFieldsReadAsADash() {
+        #expect(Lines.noValue == "\u{2014}")
+        #expect(Lines.shortCommit(String?.none) == "\u{2014}" && Lines.shortCommit(String?.some("2f9b1d6aa")) == "2f9b1d6")
+        #expect(Lines.seconds(Int?.none) == "\u{2014}" && Lines.seconds(Int?.some(40)) == "40 s")
+        #expect(Lines.yesOrNo(nil) == "\u{2014}" && Lines.yesOrNo(true) == "Yes" && Lines.yesOrNo(false) == "No")
+    }
+
     @Test func eachUnreachableHostNamesItsAgeInTheGatewaysOrder() throws {
         let snapshot = try health(hosts(
             (name: "hera", reachable: true, since: nil),

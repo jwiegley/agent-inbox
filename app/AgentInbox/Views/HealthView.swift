@@ -412,8 +412,9 @@ struct HealthView: View {
         Lines.hm(time.date, app.timeZone)
     }
 
-    private func yesOrNo(_ value: Bool) -> String {
-        value ? Lines.yes : Lines.no
+    /// `Yes`, `No`, or a dash for a field the snapshot gives as null (F19).
+    private func yesOrNo(_ value: Bool?) -> String {
+        Lines.yesOrNo(value)
     }
 }
 

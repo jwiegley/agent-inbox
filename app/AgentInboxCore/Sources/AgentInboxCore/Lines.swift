@@ -829,6 +829,20 @@ public enum Lines {
         "\(n) s"
     }
 
+    /// The health view's value for a field the snapshot gives as null, as the scanner's before any pass or the router copy's
+    /// commit before the first approval (C10.1, CC-3; F19): `—` (a line appendix A does not list yet).
+    public static let noValue = "\u{2014}"
+
+    /// `seconds(_:)`, or `noValue` for `nil`.
+    public static func seconds(_ n: Int?) -> String {
+        n.map { seconds($0) } ?? noValue
+    }
+
+    /// `yes` or `no`, or `noValue` for `nil`: a health field that is a yes or no.
+    public static func yesOrNo(_ value: Bool?) -> String {
+        value.map { $0 ? yes : no } ?? noValue
+    }
+
     /// Names as the gateway sent them, joined by `, `: the hosts the scanner reached and those it failed.
     public static func list(_ names: [String]) -> String {
         names.joined(separator: ", ")
@@ -859,6 +873,11 @@ public enum Lines {
     /// or fewer, as a build's `dev`, stands whole.
     public static func shortCommit(_ commit: String) -> String {
         String(commit.prefix(7))
+    }
+
+    /// `shortCommit(_:)`, or `noValue` for a commit the health snapshot gives as null (C10.1; F19).
+    public static func shortCommit(_ commit: String?) -> String {
+        commit.map { shortCommit($0) } ?? noValue
     }
 
     /// Under a diff that hera cut, `diff_truncated` (C3.2: each diff is capped at 256 KiB; a line appendix A does not list yet).

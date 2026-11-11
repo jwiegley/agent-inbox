@@ -44,11 +44,11 @@ public struct Health: Codable, Hashable, Sendable {
 public struct GatewayInfo: Codable, Hashable, Sendable {
     /// `prod` or `dev`.
     public var env: String
-    /// 40 hex.
-    public var commit: String
+    /// 40 hex; `nil` before the gateway first read its commit, and whenever git cannot read it (C10.1, CC-3).
+    public var commit: String?
     public var startedAt: WireTime?
 
-    public init(env: String, commit: String, startedAt: WireTime?) {
+    public init(env: String, commit: String?, startedAt: WireTime?) {
         self.env = env
         self.commit = commit
         self.startedAt = startedAt
@@ -58,13 +58,14 @@ public struct GatewayInfo: Codable, Hashable, Sendable {
 /// The scanner's last pass and the hosts it reached (C10.1 `scanner`).
 public struct ScannerInfo: Codable, Hashable, Sendable {
     public var lastPassAt: WireTime?
-    public var lastPassOk: Bool
-    /// Seconds since the last pass; 300 or more makes the freshness line say so (C10.2).
-    public var silentS: Int
+    /// `nil` before any pass (C10.1).
+    public var lastPassOk: Bool?
+    /// Seconds since the last pass; 300 or more makes the freshness line say so (C10.2). `nil` before any pass (C10.1).
+    public var silentS: Int?
     public var hostsOk: [String]
     public var hostsFailed: [String]
 
-    public init(lastPassAt: WireTime?, lastPassOk: Bool, silentS: Int, hostsOk: [String], hostsFailed: [String]) {
+    public init(lastPassAt: WireTime?, lastPassOk: Bool?, silentS: Int?, hostsOk: [String], hostsFailed: [String]) {
         self.lastPassAt = lastPassAt
         self.lastPassOk = lastPassOk
         self.silentS = silentS
@@ -77,7 +78,8 @@ public struct ScannerInfo: Codable, Hashable, Sendable {
 public struct HostHealth: Codable, Hashable, Sendable {
     public var host: String
     public var reachable: Bool
-    /// Since when the host has been unreachable; `nil` while it is reachable.
+    /// Since when the host has been in its present state, reachable or not: when `reachable` last changed, or when the host
+    /// was first tried (the gateway sends it for a reachable host too).
     public var since: WireTime?
     public var openItems: Int
     public var blockingItems: Int
@@ -139,14 +141,14 @@ public struct PausedPath: Codable, Hashable, Sendable {
 
 /// The router copy the gateway runs, against the router's repository (C10.1 `router_copy`).
 public struct RouterCopy: Codable, Hashable, Sendable {
-    /// 40 hex.
-    public var commit: String
+    /// 40 hex; `nil` before the first approval (C10.1, CC-3).
+    public var commit: String?
     public var approvedAt: WireTime?
     public var commitsSince: Int
     public var filesChanged: Int
     public var drift: Bool
 
-    public init(commit: String, approvedAt: WireTime?, commitsSince: Int, filesChanged: Int, drift: Bool) {
+    public init(commit: String?, approvedAt: WireTime?, commitsSince: Int, filesChanged: Int, drift: Bool) {
         self.commit = commit
         self.approvedAt = approvedAt
         self.commitsSince = commitsSince
@@ -178,8 +180,8 @@ public struct NotifierInfo: Codable, Hashable, Sendable {
 public struct BuildHealth: Codable, Hashable, Sendable {
     public var deviceId: String
     public var name: String
-    /// 40 hex, or `dev`.
-    public var commit: String
+    /// 40 hex, or `dev`; `nil` for a device that has reported no build (C10.1, CC-3).
+    public var commit: String?
     public var profileExpiresAt: WireTime?
     /// Whether the commit is one the audit chain approved (C9.4).
     public var approved: Bool
@@ -187,7 +189,7 @@ public struct BuildHealth: Codable, Hashable, Sendable {
     public var lastRefresh: LastRefresh?
 
     public init(
-        deviceId: String, name: String, commit: String, profileExpiresAt: WireTime?, approved: Bool, lastRefresh: LastRefresh?
+        deviceId: String, name: String, commit: String?, profileExpiresAt: WireTime?, approved: Bool, lastRefresh: LastRefresh?
     ) {
         self.deviceId = deviceId
         self.name = name

@@ -143,8 +143,9 @@ import AgentInboxFixtures
                 == "Event: dataCorrupted at at")
         #expect(failure(SSEMessage(id: nil, event: "health", data: #"{"hosts": [{"host": "clio", "reachable": false, "since": "\#(secret)", "open_items": 1, "blocking_items": 1}]}"#))
                 == "Health: dataCorrupted at hosts[0].since")
-        #expect(failure(SSEMessage(id: nil, event: "health", data: #"{"router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false}}"#))
-                == "Health: valueNotFound at routerCopy.commit")
+        // F19: a null `gateway.commit` is legal while git cannot read it; a null `env` is not.
+        #expect(failure(SSEMessage(id: nil, event: "health", data: #"{"gateway": {"env": null, "commit": null, "started_at": null}}"#))
+                == "Health: valueNotFound at gateway.env")
         #expect(failure(SSEMessage(id: nil, event: "counts", data: #"{"unread": 1, "blocking": 1, "rest": 0, "check": 0, "unreachable": {}}"#))
                 == "Counts: keyNotFound at badge")
         #expect(failure(SSEMessage(id: nil, event: "health", data: "not JSON")) == "Health: dataCorrupted")

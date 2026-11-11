@@ -71,11 +71,31 @@ private func hex(_ digit: Character, _ count: Int) -> String {
 
     // MARK: Health
 
+    /// The scanner before any pass, the router copy before the first approval, the gateway whose commit git cannot read,
+    /// and a device that reported no build (F19).
+    static let healthWithLegalNulls = #"""
+        {"gateway": {"env": "dev", "commit": null, "started_at": "2026-11-07T22:00:00.000Z"},
+         "scanner": {"last_pass_at": null, "last_pass_ok": null, "silent_s": null, "hosts_ok": [], "hosts_failed": []},
+         "router_copy": {"commit": null, "approved_at": null, "commits_since": 0, "files_changed": 0, "drift": false},
+         "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": null, "profile_expires_at": null,
+                     "approved": false, "last_refresh": null}]}
+        """#
+
+    /// F19: C10.1 and CC-3 give these keys null in normal states, and hera sends them so: the block is read whole, with
+    /// each null as `nil`. The wire model's tests below pinned them as damage before the final contract.
+    @Test func theHealthBlocksLegalNullsAreRead() throws {
+        let health = try #require(try decode(SyncResponse.self, Self.page(health: Self.healthWithLegalNulls)).health)
+        #expect(health.gateway?.commit == nil && health.gateway?.env == "dev")
+        #expect(health.scanner?.lastPassOk == nil && health.scanner?.silentS == nil && health.scanner?.hostsOk == [])
+        #expect(health.routerCopy?.commit == nil && health.routerCopy?.drift == false)
+        #expect(health.builds?.first?.commit == nil && health.builds?.first?.name == "iPhone")
+        #expect(try decode(Health.self, Self.unapprovedRouterCopy).routerCopy?.commit == nil)
+    }
+
     @Test func aHealthBlockThatCannotBeReadCostsTheSyncOnlyItsHealth() throws {
+        // F19: `router_copy.commit` and `scanner.silent_s` null are legal (above); what stays damage is a key missing, a
+        // time that is not one, a value of the wrong kind.
         let damaged: [(String, String)] = [
-            ("router_copy.commit null", Self.unapprovedRouterCopy),
-            ("scanner.silent_s null",
-             #"{"scanner": {"last_pass_at": null, "last_pass_ok": false, "silent_s": null, "hosts_ok": [], "hosts_failed": []}}"#),
             ("scanner.hosts_ok missing", #"{"scanner": {"last_pass_at": null, "last_pass_ok": false, "silent_s": 0, "hosts_failed": []}}"#),
             ("a time that is not one", #"{"at": "yesterday"}"#),
             ("not an object", #""ok""#),
@@ -111,8 +131,12 @@ private func hex(_ digit: Character, _ count: Int) -> String {
 
     @Test func aStreamHealthFrameWithTheSameDefectFailsAlone() throws {
         // A `health` frame carries the snapshot by itself (C2.4, C10.1), and each frame is read on its own: the damaged one
-        // throws, one frame that the stream's reader skips, and the frame after it reads as usual.
-        let frames = [Self.unapprovedRouterCopy, Self.approvedRouterCopy]
+        // throws, one frame that the stream's reader skips, and the frame after it reads as usual. (F19: a null commit is
+        // no damage, so the damaged frame lacks a key.)
+        let frames = [
+            #"{"scanner": {"last_pass_at": null, "last_pass_ok": false, "silent_s": 0, "hosts_failed": []}}"#,
+            Self.approvedRouterCopy,
+        ]
         #expect(throws: DecodingError.self) { try decode(Health.self, frames[0]) }
         #expect(try decode(Health.self, frames[1]).routerCopy?.commit == hex("2", 40))
     }
