@@ -21,6 +21,7 @@ from agent_inbox import engine as engine_module
 from agent_inbox.config import load_config
 from agent_inbox.clock import FakeClock
 from agent_inbox.lifecycle import close, mark_read
+from agent_inbox.model import blank_item
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult
@@ -1277,3 +1278,157 @@ def test_a_head_that_cannot_be_read_after_a_failed_tick_hides_no_error_of_the_ti
         await asyncio.wait_for(woken, 1)
     run(go())
     assert len(heads) == 2
+
+
+# M17 of the final review: each of the engine's own guards keeps a failure to its step and its item. The step raises
+# for one item, its line is logged, the next item still settles, and the tick returns.
+
+ANSWERED_AT = T0 + 5
+
+def sending_question(ctx, n):
+    """nix-steward's question nix-<n>, left `sending` with an answer of the app's, as its applier leaves it."""
+    item = blank_item(f"stq:nix-steward:nix-{n}", "poll", "steward")
+    item["native"].update(steward="nix-steward", q_id=f"nix-{n}")
+    item["asker"].update(session_id="5e6f7a8b-1794003600", steward="nix-steward", conductor="nix-steward")
+    receipt = {"state": "sending", "code": None, "text": "Sending A", "at": ts(T0)}
+    item.update(since=ts(T0 - 600), ask=f"question {n}", state="sending", stream=None, answer={
+        "answer_id": f"0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b1{n}", "by": "app", "device_id": "7c1e2b9a40d3", "via": None,
+        "path": "screen", "choice": "A", "condition": None, "text": None, "given_at": ts(T0 - 5), "hold_id": None,
+        "due_at": None, "receipt": receipt, "decision": None})
+    return put_item(ctx.db, item, T0, ctx.tag_key)["id"]
+
+def answered(item, now):
+    return {"state": "answered", "answer": {**item["answer"], "receipt": {"state": "applied", "code": None,
+                                                                         "text": "Applied", "at": ts(now)}}}
+
+def steward_engine(ctx):
+    """An engine whose snapshot holds no steward's files and whose read of them again, after the replies, holds
+    nix-steward's, with a listener that records what it hears."""
+    fake = FakeSources(now=ANSWERED_AT, router_rows=[], stewards={})
+    async def stewards():
+        return {"nix-steward": "its files"}
+    fake.stewards = stewards
+    engine = Engine(ctx, fake)
+    heard = []
+    engine.listeners.append(lambda item_id, winner: heard.append(item_id))
+    return engine, heard
+
+def settles(monkeypatch, failing=None, notice=None):
+    """The settle of the sent answers, no answer cut off: `sent_answer` finds every question's answer, and `settle`
+    raises for `failing` and answers each other, with `notice`."""
+    monkeypatch.setattr(engine_module, "settle_cut_off", lambda ctx, item, files, now: None)
+    monkeypatch.setattr(engine_module, "sent_answer", lambda db, item: (item["answer"], None))
+    def settle(item, answer, files, reply, now, *, tz):
+        if item["id"] == failing:
+            raise RuntimeError("one question's settle")
+        return "answered", answered(item, now), notice
+    monkeypatch.setattr(engine_module, "settle", settle)
+
+def steward_lines(caplog):
+    return [(e["event"], e.get("item", e.get("check")), e["error"]) for e in events(caplog)
+            if e["event"].startswith(("steward.", "engine.listener"))]
+
+def test_a_stewards_files_read_that_fails_settles_nothing_that_tick_and_the_tick_goes_on(tmp_path, caplog,
+                                                                                         monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    first = sending_question(ctx, 1)
+    engine, heard = steward_engine(ctx)
+    async def unreadable():
+        raise OSError("the conductor's directory went away")
+    engine.sources.stewards = unreadable
+    settles(monkeypatch)
+    went_on = []
+    async def settle_left(ctx):
+        went_on.append("messages")
+        return 0
+    monkeypatch.setattr(engine_module, "settle_left", settle_left)
+    report = run(engine.tick())
+    assert steward_lines(caplog) == [("steward.read_failed", None, "oserror")]
+    assert (get_item(ctx.db, first)["state"], heard, went_on, report.closed) == ("sending", [], ["messages"], 0)
+    async def readable():
+        return {"nix-steward": "its files"}
+    engine.sources.stewards = readable  # the files readable again, at the next tick
+    run(engine.tick())
+    assert (get_item(ctx.db, first)["state"], heard) == ("answered", [first])
+
+def test_one_sent_answers_settle_that_fails_keeps_no_other_from_its_settle(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    first, second = sending_question(ctx, 1), sending_question(ctx, 2)
+    engine, heard = steward_engine(ctx)
+    settles(monkeypatch, failing=first)
+    report = run(engine.tick())
+    assert steward_lines(caplog) == [("steward.settle_failed", first, "runtimeerror")]
+    assert (get_item(ctx.db, first)["state"], get_item(ctx.db, second)["state"]) == ("sending", "answered")
+    assert (heard, report.closed) == ([second], 1)
+
+def test_one_cut_off_answers_settle_that_fails_keeps_no_other_from_its_settle(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    first, second = sending_question(ctx, 1), sending_question(ctx, 2)
+    engine, heard = steward_engine(ctx)
+    def cut_off(ctx, item, files, now):
+        if item["id"] == first:
+            raise RuntimeError("one question's settle")
+        put_item(ctx.db, {**item, **answered(item, now)}, now, ctx.tag_key)
+        return "answered", None
+    monkeypatch.setattr(engine_module, "settle_cut_off", cut_off)
+    monkeypatch.setattr(engine_module, "sent_answer", lambda db, item: None)  # nothing sent to settle after
+    report = run(engine.tick())
+    assert steward_lines(caplog) == [("steward.settle_failed", first, "runtimeerror")]
+    assert (get_item(ctx.db, first)["state"], get_item(ctx.db, second)["state"]) == ("sending", "answered")
+    assert (heard, report.closed) == ([second], 1)
+
+def test_a_settles_notice_that_cannot_be_raised_is_logged_after_its_write_and_keeps_no_other_notice(tmp_path, caplog,
+                                                                                                    monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    first, second = sending_question(ctx, 1), sending_question(ctx, 2)
+    engine, heard = steward_engine(ctx)
+    settles(monkeypatch, notice=("not-applied", {"q_id": "nix-1", "key": "A"}))
+    raised = []
+    def raise_notice(check, **args):
+        raised.append((check, args))
+        if len(raised) == 1:
+            raise sqlite3.OperationalError("database is locked")
+    ctx.raise_notice = raise_notice
+    run(engine.tick())
+    assert steward_lines(caplog) == [("steward.notice_failed", "not-applied", "operationalerror")]
+    assert (get_item(ctx.db, first)["state"], get_item(ctx.db, second)["state"]) == ("answered", "answered")
+    assert (len(raised), heard) == (2, [first, second])  # the second settle's notice raised all the same
+
+def test_a_listener_that_fails_is_logged_and_keeps_no_other_listener_or_item_from_hearing(tmp_path, caplog,
+                                                                                          monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    first, second = sending_question(ctx, 1), sending_question(ctx, 2)
+    engine, heard = steward_engine(ctx)
+    def failing(item_id, winner):
+        raise RuntimeError("one listener's")
+    engine.listeners.insert(0, failing)
+    settles(monkeypatch)
+    report = run(engine.tick())
+    assert steward_lines(caplog) == [("engine.listener_failed", first, "runtimeerror"),
+                                     ("engine.listener_failed", second, "runtimeerror")]
+    assert (heard, report.closed) == ([first, second], 2)
+    assert (get_item(ctx.db, first)["state"], get_item(ctx.db, second)["state"]) == ("answered", "answered")
+
+def test_a_chat_message_the_store_refuses_keeps_no_other_message_of_the_chat_from_its_write(tmp_path, caplog,
+                                                                                            monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    real, tried = engine_module.put_message, []
+    def put_message(db, message, now, source_key, positron):
+        tried.append(source_key)
+        if len(tried) == 1:
+            raise sqlite3.IntegrityError("one message the store refuses")
+        return real(db, message, now, source_key, positron)
+    monkeypatch.setattr(engine_module, "put_message", put_message)
+    report = run(Engine(ctx, FakeSources(now=T0, router_rows=[], stewards={},
+                                         discussions=chat_parts(turns=[turn("1435990000000000000", T0 - 3000)]))).tick())
+    chat = get_item(ctx.db, "chat:c3d4e5f6-1794010000")
+    messages, _ = get_messages(ctx.db, chat["id"], None, 10)
+    assert [(e["event"], e["item"], e["error"]) for e in events(caplog) if e["event"] == "message.failed"] == [
+        ("message.failed", chat["id"], "integrityerror")]
+    assert (len(tried), len(messages), report.created) == (3, 2, 1)  # the chat and its two other messages written
