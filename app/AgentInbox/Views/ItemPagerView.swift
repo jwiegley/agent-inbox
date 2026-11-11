@@ -45,6 +45,7 @@ struct ItemPagerView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The pass and the item shown (§5.7).
     @State private var pager: ItemPager
@@ -59,6 +60,12 @@ struct ItemPagerView: View {
     @State private var answers = 0
     /// Whether the app is in front, as the scene last said.
     @State private var inFront = true
+    /// The answer a key has armed on the item shown, a risky or protected one, which Return confirms (§6.7).
+    @State private var armed: ArmedAnswer?
+    /// The pages Space and ⇧Space have turned on the item shown.
+    @State private var pageTurn = PageTurn()
+    /// The pager's commands, which its keys and the menu bar read as they act (§11).
+    @State private var commands = ScreenCommands()
 
     init(
         app: InboxApp, first: String, path: Binding<[Destination]>, showing: @escaping @MainActor (String?) -> Void = { _ in }
@@ -76,13 +83,22 @@ struct ItemPagerView: View {
         let shown = pager.current.flatMap { shownItem($0, in: walk) }
         let due = pager.due(in: walk)
         let load = LoadKey(ids: slots, revs: slots.map { stored($0, in: walk)?.rev }, inFront: inFront, live: isLive)
-        return chrome(stage(slots, in: walk, line: notice.text), shown: shown, in: walk)
+        let screen = shownScreen(of: shown)
+        let armedKey = armedKey(on: screen)
+        return chrome(stage(slots, in: walk, line: notice.text, armedKey: armedKey), shown: shown, in: walk)
             .sensoryFeedback(.impact(weight: .light), trigger: answers)
             .task(id: load) { await self.load(slots) }
             .onChange(of: shown, initial: true) { _, item in
                 if let item { copies.show(item) }
             }
-            .onChange(of: pager.current, initial: true) { _, current in showing(current) }
+            .onChange(of: pager.current, initial: true) { _, current in
+                armed = nil
+                showing(current)
+            }
+            .takesKeys(
+                in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: armedKey != nil),
+                front: path.last == .item(first), active: path.last == .item(first),
+                screen: KeyResponder(commands) { keyCommand($0, on: screen, armedKey: armedKey, in: walk) })
             .onChange(of: due, initial: true) { _, move in take(move) }
             .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
@@ -90,12 +106,12 @@ struct ItemPagerView: View {
             .onDisappear(perform: disappeared)
     }
 
-    /// The screens drawn, or the line the pass ends on, under the strip. `line` is the line shown for 2 s, which goes in the
-    /// panel of the screen John sees.
-    private func stage(_ slots: [String], in walk: ItemPager.Walk, line: String?) -> some View {
+    /// The screens drawn, or the line the pass ends on, under the strip. `line` is the line shown for 2 s, and `armedKey` the
+    /// answer a key has armed, which go in the panel of the screen John sees.
+    private func stage(_ slots: [String], in walk: ItemPager.Walk, line: String?, armedKey: String?) -> some View {
         ZStack {
             ForEach(slots, id: \.self) { id in
-                page(id, in: walk, line: line)
+                page(id, in: walk, line: line, armedKey: armedKey)
             }
             if pager.hasEnded(in: walk) {
                 EndOfPass(
@@ -177,22 +193,24 @@ struct ItemPagerView: View {
 
     // MARK: What it draws
 
-    /// The screen of `id`: John's when it is the item shown; otherwise the next one, drawn ahead of time past the trailing
-    /// edge, or under John's at Reduce Motion, hidden and out of reach of taps and of VoiceOver, from where it comes in.
-    private func page(_ id: String, in walk: ItemPager.Walk, line: String?) -> some View {
+    /// The screen of `id`: John's when it is the item shown, which takes the answer armed and the pages turned by the keys;
+    /// otherwise the next one, drawn ahead of time past the trailing edge, or under John's at Reduce Motion, hidden and out of
+    /// reach of taps and of VoiceOver, from where it comes in.
+    private func page(_ id: String, in walk: ItemPager.Walk, line: String?, armedKey: String?) -> some View {
         let isCurrent = id == pager.current
         return ZStack {
             if let item = shownItem(id, in: walk) {
                 let version = isCurrent ? copies.version(of: id) : nil, panelLine = isCurrent ? line : nil
+                let turn = isCurrent ? pageTurn : PageTurn()
                 // A notice has its own layout (§8.3): its text scrolls with the header, and only Next and Chat are pinned.
                 if item.kind == .notice {
                     NoticeView(
                         app: app, item: item, version: version, active: isCurrent, notice: panelLine, actions: actions(for: item),
-                        swiped: swiped)
+                        swiped: swiped, pageTurn: turn)
                 } else {
                     ItemScreenView(
                         app: app, item: item, version: version, active: isCurrent, notice: panelLine, actions: actions(for: item),
-                        swiped: swiped)
+                        swiped: swiped, armedKey: isCurrent ? armedKey : nil, pageTurn: turn)
                 }
             }
         }
@@ -296,19 +314,20 @@ struct ItemPagerView: View {
 
     // MARK: What John does
 
-    /// Answers `item` with `key`, and `condition` for a steward's, through the flow (path `screen`), and moves on at once: the
-    /// item leaves the pass as the flow marks it sending, and comes back into the stream only if hera refuses it (§4.7, §6.5).
-    /// The time log closes it once the flow has answered: `answered`, or `left` when the flow refused it.
-    private func answer(_ key: String, condition: String?, on item: Item) {
+    /// Answers `item` with `key`, and `condition` for a steward's, through the flow, by `path`, the panel's `screen` or the
+    /// keys' `keyboard`, and moves on at once: the item leaves the pass as the flow marks it sending, and comes back into the
+    /// stream only if hera refuses it (§4.7, §6.5). The time log closes it once the flow has answered: `answered`, or `left`
+    /// when the flow refused it.
+    private func answer(_ key: String, condition: String?, on item: Item, path: AnswerPath = .screen) {
         guard let flow = app.flow else { return }
         answers += 1
         let shown = item.id == pager.current
         if shown { setAside(item.id) }
         Task {
-            let result = await flow.answer(item, key: key, condition: condition, path: .screen)
+            let result = await flow.answer(item, key: key, condition: condition, path: path)
             pager.settled(item.id)
             guard shown else { return }
-            try? app.timing.closed(item.id, outcome: .answered, key: key, path: .screen, after: result)
+            try? app.timing.closed(item.id, outcome: .answered, key: key, path: path, after: result)
         }
     }
 
@@ -453,6 +472,84 @@ struct ItemPagerView: View {
         go(to: id, forward: true)
     }
 
+    // MARK: The keys (§11)
+
+    /// The screen of the item shown, `item`, as its view lays it out (`ShownScreen`), which the keys answer from.
+    private func shownScreen(of item: Item?) -> ShownScreen? {
+        item.map {
+            ShownScreen.make(
+                item: $0, version: copies.version(of: $0.id), now: app.now(), timeZone: app.timeZone, size: TypeSize(typeSize),
+                local: app.local)
+        }
+    }
+
+    /// The key of the answer armed on `screen`, while its bar still offers that option to be armed (§6.7): once the item
+    /// resolves, changes on screen, or has an answer on its way, the arming lapses.
+    private func armedKey(on screen: ShownScreen?) -> String? {
+        guard let armed, let screen, armed.itemId == screen.item.id,
+              case .options(let buttons, let sheet, _, _, _, _, true) = screen.bar,
+              (sheet ?? buttons).contains(where: { $0.key == armed.key && $0.enabled })
+        else { return nil }
+        return armed.key
+    }
+
+    /// What the keys do on the item shown, `screen`, whose armed answer is `armedKey`, in `walk` (§6.7, §6.10, §11), as the
+    /// pager was last drawn. J or ↓ skips it for the rest of the pass and K or ↑ shows the one before, as ∨ and ∧ do. A
+    /// digit, Y or N picks an option of its bar (`KeyMap.option(for:on:)`), and only of its bar, so that nothing answers an
+    /// item the device cannot act on or a Positron item's withheld form: a routine item is answered at once, by path
+    /// `keyboard`; a risky or protected one has the option armed, which the panel marks, and Return answers it by path
+    /// `keyboard`. R, C and P are the bar's Reply and Chat where it enables them, and Pane; E marks a notice or a question
+    /// read, as the ⋯ menu's Mark read does; Space and ⇧Space page its context; Z undoes John's latest write, the pager then
+    /// going back to the item; and Escape lets an armed answer go, or goes back, as Back does. Everything else is the
+    /// window's.
+    private func keyCommand(
+        _ action: KeyAction, on screen: ShownScreen?, armedKey: String?, in walk: ItemPager.Walk
+    ) -> (@MainActor () -> Void)? {
+        let item = screen?.item
+        switch action {
+        case .next:
+            guard pager.current != nil else { return nil }
+            return { skip() }
+        case .previous:
+            guard pager.previous(in: walk) != nil else { return nil }
+            return { previous() }
+        case .choose, .yes, .no:
+            guard let screen, let item, let option = KeyMap.option(for: action, on: screen) else { return nil }
+            if case .options(_, _, _, _, _, _, true) = screen.bar {
+                return { armed = ArmedAnswer(itemId: item.id, key: option.key) }
+            }
+            return { answer(option.key, condition: nil, on: item, path: .keyboard) }
+        case .confirm:
+            guard let item, let armedKey else { return nil }
+            return {
+                armed = nil
+                answer(armedKey, condition: nil, on: item, path: .keyboard)
+            }
+        case .reply:
+            guard let item, screen?.bar.escapes.reply?.enabled == true else { return nil }
+            return { replying = ReplyRequest(item: item) }
+        case .chat:
+            guard let item, screen?.bar.escapes.chat?.enabled == true else { return nil }
+            return { openChat(from: item) }
+        case .pane:
+            return openPane(of: item)
+        case .markReadOrDone:
+            guard let item, !item.isChatId, item.stream != nil else { return nil }
+            return { markRead(item, noise: false) }
+        case .pageDown, .pageUp:
+            guard item != nil else { return nil }
+            return { pageTurn.turn(up: action == .pageUp) }
+        case .undo:
+            return app.undoCommand(then: returnAfterUndo)
+        case .escape:
+            if armedKey != nil { return { armed = nil } }
+            guard path.last == .item(first) else { return nil }
+            return { path.removeLast() }
+        default:
+            return nil
+        }
+    }
+
     // MARK: The copies, in memory only (C1.6, §13.13)
 
     /// What the loading of the whole copies follows: the items drawn, their stored `rev`s, the app in front, and hera heard.
@@ -513,6 +610,23 @@ extension View {
 private struct ReplyRequest: Identifiable {
     let item: Item
     var id: String { item.id }
+}
+
+/// An answer a key has armed on a risky or protected item, waiting for Return (§6.7).
+private struct ArmedAnswer: Equatable {
+    let itemId: String
+    let key: String
+}
+
+extension AnswerBar {
+    /// The bar's Reply and Chat, where it offers them: an options bar's, and a notice's Chat.
+    fileprivate var escapes: (reply: EscapeButton?, chat: EscapeButton?) {
+        switch self {
+        case .options(_, _, let reply, let chat, _, _, _): (reply, chat)
+        case .notice(let chat): (nil, chat)
+        default: (nil, nil)
+        }
+    }
 }
 
 /// The line the pass ends on (§5.7), and Review, which goes back to the stream, while anything is left to review.

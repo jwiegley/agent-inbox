@@ -5,10 +5,10 @@ import UIKit
 import os
 
 /// The app (§3.3): its windows over one `InboxApp`, the stream's (`RootView`) and, on the iPad, a chat's of its own, which a
-/// chat's ⋯ opens with the chat's id (`ChatWindowView`, §11). It launches the app's model before anything else reaches it,
-/// then tells it of each move to and from the front, each link that opens the app, each change of network path, each touch
-/// and each shake. Every window takes the model's one `Touches`, and is blurred whenever its scene is not active, so that
-/// the app switcher's snapshot shows nothing (§9.4).
+/// chat's ⋯ opens with the chat's id (`ChatWindowView`, §11), and the key map's commands in the menu bar (`KeyCommands`). It
+/// launches the app's model before anything else reaches it, then tells it of each move to and from the front, each link that
+/// opens the app, each change of network path, each touch and each shake. Every window takes the model's one `Touches`, and
+/// is blurred whenever its scene is not active, so that the app switcher's snapshot shows nothing (§9.4).
 @main
 struct AgentInboxApp: App {
     @State private var running = Running()
@@ -22,6 +22,7 @@ struct AgentInboxApp: App {
                     .modifier(NarrowWhenAsked())
             }
         }
+        .commands { KeyCommands() }
         .onChange(of: phase, initial: true) { _, phase in running.phaseChanged(to: phase) }
         // A chat's window: no link opens one, since the stream's window shows what a link names.
         WindowGroup(for: String.self) { $chatId in

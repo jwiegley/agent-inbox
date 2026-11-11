@@ -27,6 +27,8 @@ struct PinnedPanelView: View {
     let swiped: @MainActor (PanelSwipe) -> Void
     /// Whether only the question's line and the bar show.
     var collapsed = false
+    /// The answer a key has armed, which the bar marks until Return answers it (§6.7, §11).
+    var armedKey: String?
     /// Whether the sheet of every option is open, held here above `WholeOrScrolling`, which draws the bar twice to see which
     /// drawing fits, so that a change between them leaves the sheet open (ruling on Task 33's sheet, Task 35b).
     @State private var showingAllOptions = false
@@ -52,7 +54,7 @@ struct PinnedPanelView: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("item-question")
                 }
-                AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions)
+                AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey)
             }
         } else {
             whole
@@ -80,7 +82,7 @@ struct PinnedPanelView: View {
                 Text(verbatim: notice)
                     .font(.footnote)
             }
-            AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions)
+            AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey)
         }
     }
 }

@@ -62,11 +62,14 @@ struct StewardReplySheet: View {
                     } label: {
                         Text(verbatim: Lines.cancel)
                     }
+                    .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: sendIfReady) {
                         Text(verbatim: Lines.send)
                     }
+                    // ⌘Return sends a reply, as it sends in a chat (§11).
+                    .keyboardShortcut(.return, modifiers: .command)
                     .disabled(key == nil)
                 }
             }

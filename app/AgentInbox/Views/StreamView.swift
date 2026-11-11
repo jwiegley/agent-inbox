@@ -60,6 +60,8 @@ struct StreamView: View {
     @State private var fetching = PositronFetching()
     /// A line shown for 2 s under the freshness line: hera's refusal of a chat a row asked for, or the offline line.
     @State private var notice = TransientLine()
+    /// The stream's commands, which its keys and the menu bar read as they act (§11).
+    @State private var commands = ScreenCommands()
     #if DEBUG
     /// Whether the pick a Debug build was launched with has been made (`seedPick`).
     @State private var seeded = false
@@ -126,6 +128,10 @@ struct StreamView: View {
             if phase == .background { forgetPositronText() }
         }
         .task(id: scenePhase == .active) { await followPositronText() }
+        // The keys act on the stream while it is in front and, on the iPad, the detail beside it shows no item or chat.
+        .takesKeys(
+            in: KeyContext(listFocused: true, itemFocused: false, textFieldActive: false, armed: false), front: path.isEmpty,
+            active: path.isEmpty && shown == nil, screen: KeyResponder(commands, keyCommand))
     }
 
     // MARK: What the screen draws
@@ -475,6 +481,36 @@ struct StreamView: View {
     private func write(_ op: WriteOp, on item: Item) {
         guard let flow = app.flow else { return }
         Task { _ = await flow.write(op, item: item) }
+    }
+
+    // MARK: The keys (§11)
+
+    /// What the keys do in the stream: J or ↓, and K or ↑, open the row after, or before, the selected one, the row the
+    /// iPad's detail shows, and with none selected the first row; Return or O opens the selected row, or the first; each
+    /// opens as a tap opens it, beside the stream on the iPad and over it on the iPhone, where the item's screen takes the
+    /// keys. While notices are picked they open nothing, and Escape ends the pick. Everything else is the window's.
+    private func keyCommand(_ action: KeyAction) -> (@MainActor () -> Void)? {
+        switch action {
+        case .next, .previous, .open:
+            guard !picking, let item = keyTarget(action) else { return nil }
+            return { open(item) }
+        case .escape:
+            return picking ? endPicking : nil
+        default:
+            return nil
+        }
+    }
+
+    /// The row `action` opens, in the order the rows show (`StreamModel.displayedIDs`): the selected one for Return or O,
+    /// the one after it for J and before it for K, and the first while none is selected; `nil` past either end.
+    private func keyTarget(_ action: KeyAction) -> Item? {
+        let ids = app.stream.displayedIDs
+        var target = ids.first
+        if let shown, let place = ids.firstIndex(of: shown) {
+            let step = action == .next ? 1 : action == .previous ? -1 : 0
+            target = ids.indices.contains(place + step) ? ids[place + step] : nil
+        }
+        return target.flatMap { id in app.stream.rows.first { $0.id == id } }
     }
 
     // MARK: The rows that leave (§5.7)

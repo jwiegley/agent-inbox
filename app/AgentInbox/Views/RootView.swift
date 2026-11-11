@@ -59,6 +59,10 @@ struct RootView: View {
     @State private var columns: NavigationSplitViewVisibility = .all
     @State private var compactColumn: NavigationSplitViewColumn = .content
     @State private var inspecting = false
+    /// The sheet a key opened over the window: the key map or the palette.
+    @State private var keySheet: KeySheet?
+    /// The window's commands, which the keys and the menu bar read as they act.
+    @State private var windowCommands = WindowCommands()
     @Environment(\.scenePhase) private var scenePhase
     /// The window's width class: compact in a narrow window, where the iPad's columns collapse into one stack.
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -71,6 +75,16 @@ struct RootView: View {
                 split
             } else {
                 stack
+            }
+        }
+        .environment(\.windowKeys, windowKeys)
+        .focusedSceneValue(\.windowKeys, windowKeys)
+        .sheet(item: $keySheet) { sheet in
+            switch sheet {
+            case .keyMap:
+                KeyMapView()
+            case .palette(let screen):
+                CommandPaletteView(app: app, commands: { screen?.command($0) ?? windowCommand($0, from: nil) }, open: show)
             }
         }
         .onChange(of: app.routeRequests) { follow(app.route) }
@@ -252,6 +266,60 @@ struct RootView: View {
         }
     }
 
+    // MARK: The keys (§11)
+
+    /// The window's own commands, which the screens' keys and the menu bar reach.
+    private var windowKeys: WindowKeys {
+        WindowKeys(windowCommands) { action, screen in windowCommand(action, from: screen) }
+    }
+
+    /// What the window does of the key map's actions, `nil` for what it does not do, and for everything while it pairs: ⌘K
+    /// opens the palette, on the commands of `screen`, the screen the keys were in, and the window's; `?` the key map, and
+    /// Escape closes either; `/` and ⌘F the history's search; ⌘1, ⌘2 and ⌘3 the stream, the read history and the
+    /// conductors, the Fleet's part in slice 1, as the sidebar's entries show them; ⌥⌘I the iPad's inspector; and Z or ⌘Z
+    /// undo John's latest write.
+    private func windowCommand(_ action: KeyAction, from screen: KeyResponder?) -> (@MainActor () -> Void)? {
+        guard app.route != .pairing else { return nil }
+        switch action {
+        case .palette: return { keySheet = .palette(screen) }
+        case .keyMap: return { keySheet = .keyMap }
+        case .escape:
+            guard keySheet != nil else { return nil }
+            return { keySheet = nil }
+        case .search: return { go(to: .search) }
+        case .showInbox: return { go(to: nil) }
+        case .showRead: return { go(to: .history) }
+        case .showFleet: return { go(to: .conductors) }
+        case .inspector:
+            guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+            return { inspecting.toggle() }
+        case .undo: return app.undoCommand()
+        default: return nil
+        }
+    }
+
+    /// Shows the stream, `nil`, the history, its search or the conductors: on the iPad in the content column, as the
+    /// sidebar's entries show them, beside what the detail shows; on the iPhone at the root of its stack, the search over
+    /// the screen shown, as ⌕ opens it.
+    private func go(to screen: Destination?) {
+        guard UIDevice.current.userInterfaceIdiom != .pad else {
+            searching = screen == .search
+            section = switch screen {
+            case .history?, .search?: .read
+            case .conductors?: .conductors
+            default: .inbox
+            }
+            compactColumn = .content
+            return
+        }
+        switch screen {
+        case .search?:
+            if path.last != .search { path.append(.search) }
+        default:
+            path = screen.map { [$0] } ?? []
+        }
+    }
+
     // MARK: Links and pairing
 
     /// Whether a pairing link waits for John's answer; the dialog's closing without one, as by a tap outside it, is Cancel.
@@ -282,6 +350,19 @@ struct RootView: View {
             compactColumn = .detail
         case .pairing:
             break
+        }
+    }
+}
+
+/// What a key opens over the window (§11): the key map, or the palette with the commands of the screen the keys were in.
+private enum KeySheet: Identifiable {
+    case keyMap
+    case palette(KeyResponder?)
+
+    var id: String {
+        switch self {
+        case .keyMap: "key-map"
+        case .palette: "palette"
         }
     }
 }

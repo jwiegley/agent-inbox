@@ -896,6 +896,41 @@ public enum Lines {
     /// A chat's ⋯ menu item that opens the chat in a window of its own.
     public static let openInNewWindow = "Open in New Window"
 
+    // MARK: The key map (§11)
+
+    /// The line under a risky or protected item's options once a digit, `y` or `n` has armed one of them, which Return then
+    /// answers (§6.7, §11; a line appendix A does not list yet).
+    public static let returnToConfirm = "Return to confirm"
+
+    // The words of the key map's sheet, the command palette and the menu bar's commands, which appendix A does not list since
+    // they are no lines. The commands are otherwise named as the screens name their controls: `nextItem`, `previousItem`,
+    // `pane`, `undo`, `send`, `search`, `read`, `conductors`, `inspector`, `yes`, `no`, and `RowAction`'s Open and Chat.
+
+    /// The sheet `?` opens, which shows the key map's table (`KeyMap.rows`).
+    public static let keyMap = "Key map"
+    /// The sheet ⌘K opens, which finds any action, conductor or item, and its sections.
+    public static let commandPalette = "Command palette"
+    public static let actions = "Actions"
+    public static let items = "Items"
+    /// The menu bar's menus: the moves and the window's screens, and what is done to the item shown.
+    public static let goMenu = "Go"
+    public static let itemMenu = "Item"
+    /// The Item menu's choice of an option, each `Option 1` to `Option 9`.
+    public static let chooseOption = "Choose option"
+
+    public static func option(_ n: Int) -> String {
+        "Option \(n)"
+    }
+
+    /// The menu bar's commands that no control on screen names.
+    public static let confirm = "Confirm"
+    public static let reply = "Reply"
+    public static let markReadOrDone = "Mark read or Done for now"
+    public static let pageDown = "Page down"
+    public static let pageUp = "Page up"
+    public static let sendAndNext = "Send and next"
+    public static let back = "Back"
+
     // MARK: The settings (§5.6, §6.6; appendix A)
 
     /// The settings screen's line once `.automatic` has turned the full swipe off (`Settings.fullSwipeTrippedAt`): `Full swipe

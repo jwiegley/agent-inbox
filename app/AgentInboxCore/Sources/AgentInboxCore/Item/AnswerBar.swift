@@ -191,7 +191,8 @@ extension AnswerBar {
 
     /// Whether `option` refuses: its label begins with the word `no` or `cancel`, in any case. `\b` is the usual boundary
     /// between a word character and any other, so `No, then chat` and `Cancel` refuse, and `Nope` and `Cancelled` do not.
-    private static func isRefusing(_ option: ItemOption) -> Bool {
+    /// The key map's `n` picks the same option (`KeyMap.option(for:on:)`).
+    static func isRefusing(_ option: ItemOption) -> Bool {
         guard let label = option.label else { return false }
         return label.firstMatch(of: #/^(no|cancel)\b/#.ignoresCase().wordBoundaryKind(.simple)) != nil
     }

@@ -68,6 +68,8 @@ struct ChatView: View {
     @State private var pinned: [Item] = []
     /// Whether John is writing, the composer focused: the pinned questions then collapse to their lines and bars.
     @FocusState private var composing: Bool
+    /// The chat's commands, which its keys and the menu bar read as they act (§11).
+    @State private var commands = ScreenCommands()
     /// Why the chat could not be opened, while it cannot: hera's refusal, or the offline line.
     @State private var unloaded: String?
 
@@ -137,6 +139,9 @@ struct ChatView: View {
         // Task 35b).
         .onChange(of: model?.prompt, initial: true) { _, prompt in asked = prompt }
         .onChange(of: scenePhase) { _, phase in phaseChanged(phase) }
+        .takesKeys(
+            in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: composing, armed: false),
+            front: path.last == .chat(chatId), active: path.last == .chat(chatId), screen: KeyResponder(commands, keyCommand))
         .onDisappear(perform: disappeared)
     }
 
@@ -510,6 +515,50 @@ struct ChatView: View {
             order: app.stream.orderedIDs, items: (try? app.store.unreadItems()) ?? [], sending: app.flow?.sending ?? [],
             queued: app.flow?.queued ?? [], unreachable: app.counts?.unreachable ?? [:])
         path = pager.next(in: walk).map { [.item($0)] } ?? []
+    }
+
+    // MARK: The keys (§11)
+
+    /// What the keys do in the chat. ⌘Return sends what the composer holds, and ⌘⇧Return sends it and goes on once hera has
+    /// taken it, both while John writes too; J goes on, as Next does, marking nothing; C puts John in the composer, where the
+    /// chat takes text; P opens the pane; E is Done for now, or Mark read on a page's chat, where the screen offers it; Z
+    /// undoes John's latest write; and Escape leaves the composer, or else goes back. Everything else is the window's.
+    private func keyCommand(_ action: KeyAction) -> (@MainActor () -> Void)? {
+        guard let model else { return nil }
+        let takesText = if case .needsPane = model.bottom { false } else { true }
+        switch action {
+        case .send:
+            guard model.bottom == .send else { return nil }
+            return { Task { await model.send() } }
+        case .sendAndNext:
+            guard model.bottom == .send else { return nil }
+            return {
+                Task {
+                    await model.send()
+                    if model.bottom == .next { goOn() }
+                }
+            }
+        case .next:
+            return path.last == .chat(chatId) ? goOn : nil
+        case .chat:
+            guard takesText else { return nil }
+            return { composing = true }
+        case .pane:
+            return openPane(of: chat)
+        case .markReadOrDone:
+            switch model.bottom {
+            case .doneForNow, .needsPane: return leave
+            case .send, .next: return nil
+            }
+        case .undo:
+            return app.undoCommand()
+        case .escape:
+            if composing { return { composing = false } }
+            guard path.last == .chat(chatId) else { return nil }
+            return { path.removeLast() }
+        default:
+            return nil
+        }
     }
 
     // MARK: Values

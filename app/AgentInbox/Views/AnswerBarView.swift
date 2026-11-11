@@ -39,6 +39,9 @@ struct AnswerBarView: View {
     let bar: AnswerBar
     let actions: AnswerBarActions
     @Binding var showingAllOptions: Bool
+    /// The answer a key has armed on a risky or protected item (§6.7, §11): its option is filled in place of the recommended
+    /// one and read as selected, with `Return to confirm` under the options, until Return answers it.
+    var armedKey: String?
 
     var body: some View {
         content
@@ -52,7 +55,13 @@ struct AnswerBarView: View {
         case .options(let buttons, let all, let reply, let chat, let more, let style, _):
             VStack(alignment: .leading, spacing: 8) {
                 OptionButtons(
-                    buttons: buttons, style: style, identifier: "option-", showsReasons: true, answer: actions.answer)
+                    buttons: buttons, style: style, identifier: "option-", showsReasons: true, armedKey: armedKey,
+                    answer: actions.answer)
+                if armedKey != nil {
+                    Text(verbatim: Lines.returnToConfirm)
+                        .font(.footnote.weight(.semibold))
+                        .accessibilityIdentifier("armed-line")
+                }
                 if all != nil {
                     secondary(Lines.moreOptions) { showingAllOptions = true }
                 }
@@ -65,7 +74,8 @@ struct AnswerBarView: View {
             VStack(alignment: .leading, spacing: 8) {
                 // The options are disabled under the one line (§6.4), not each under its own.
                 OptionButtons(
-                    buttons: buttons, style: style, identifier: "option-", showsReasons: false, answer: actions.answer)
+                    buttons: buttons, style: style, identifier: "option-", showsReasons: false, armedKey: nil,
+                    answer: actions.answer)
                 Text(verbatim: reason)
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
@@ -221,6 +231,8 @@ private struct OptionButtons: View {
     let identifier: String
     /// Whether a disabled option shows its reason under it.
     let showsReasons: Bool
+    /// The option a key has armed, `nil` while none is.
+    let armedKey: String?
     let answer: @MainActor (OptionButton) -> Void
 
     var body: some View {
@@ -243,24 +255,29 @@ private struct OptionButtons: View {
     private func button(_ option: OptionButton, twoLines: Bool) -> some View {
         OptionButtonView(
             option: option, twoLines: twoLines, identifier: identifier + option.key, showsReason: showsReasons,
-            answer: answer)
+            filled: armedKey.map { $0 == option.key } ?? option.recommended, armed: armedKey == option.key, answer: answer)
     }
 }
 
-/// One option: its key, its label in bold and, on two lines, the first line of its description; filled with a ★ when it is
-/// the recommended one, which is never moved (§6.2); the gateway's reason under it when it is disabled, unless the bar gives
-/// one line for all of them. VoiceOver reads it as the answer it gives, `Answer 1: File (2) only, recommended`, as the row's
-/// menu does, and Voice Control takes it by its label as shown, `File (2) only` (§15).
+/// One option: its key, its label in bold and, on two lines, the first line of its description; with a ★ when it is the
+/// recommended one, which is never moved (§6.2), and filled when it is, unless a key has armed another; the gateway's reason
+/// under it when it is disabled, unless the bar gives one line for all of them. VoiceOver reads it as the answer it gives,
+/// `Answer 1: File (2) only, recommended`, as the row's menu does, and as selected while a key has armed it; Voice Control
+/// takes it by its label as shown, `File (2) only` (§15).
 private struct OptionButtonView: View {
     let option: OptionButton
     let twoLines: Bool
     let identifier: String
     let showsReason: Bool
+    /// Whether it is filled: the recommended option, or the one a key has armed (§6.7).
+    var filled: Bool
+    /// Whether a key has armed it.
+    var armed = false
     let answer: @MainActor (OptionButton) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if option.recommended {
+            if filled {
                 button.buttonStyle(.borderedProminent)
             } else {
                 button.buttonStyle(.bordered)
@@ -302,6 +319,7 @@ private struct OptionButtonView: View {
         .disabled(!option.enabled)
         .accessibilityLabel(Text(verbatim: spokenName))
         .accessibilityValue(Text(verbatim: option.detail ?? ""))
+        .accessibilityAddTraits(armed ? .isSelected : [])
         // Voice Control names a button by the words it shows (§15), its label first, which `Show names` puts on it; its key
         // and the name VoiceOver reads name it too.
         .accessibilityInputLabels([Text(verbatim: option.label), Text(verbatim: option.key), Text(verbatim: spokenName)])
@@ -328,7 +346,7 @@ private struct AllOptionsSheet: View {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                         OptionButtonView(
                             option: option, twoLines: true, identifier: "more-option-" + option.key, showsReason: true,
-                            answer: answer)
+                            filled: option.recommended, answer: answer)
                     }
                 }
                 .padding()
@@ -343,6 +361,7 @@ private struct AllOptionsSheet: View {
                     } label: {
                         Text(verbatim: Lines.cancel)
                     }
+                    .keyboardShortcut(.cancelAction)
                 }
             }
         }

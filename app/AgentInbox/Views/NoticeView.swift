@@ -25,6 +25,8 @@ struct NoticeView: View {
     let notice: String?
     let actions: AnswerBarActions
     let swiped: @MainActor (PanelSwipe) -> Void
+    /// The pages Space and ⇧Space have turned, which page the notice's text (§11).
+    var pageTurn = PageTurn()
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -36,6 +38,7 @@ struct NoticeView: View {
                 NoticeText(screen: shown.content)
             }
             .reportsReading(of: item, in: app, active: active)
+            .pagedByKeys(pageTurn)
             .safeAreaBar(edge: .bottom) {
                 // As on the item screen, only John's screen has its panel, since a bar's views do not take the hiding of the
                 // screen they are set on.

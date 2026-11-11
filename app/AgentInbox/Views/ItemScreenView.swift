@@ -23,6 +23,10 @@ struct ItemScreenView: View {
     let notice: String?
     let actions: AnswerBarActions
     let swiped: @MainActor (PanelSwipe) -> Void
+    /// The answer a key has armed on a risky or protected item, which the panel marks until Return answers it (§6.7, §11).
+    var armedKey: String?
+    /// The pages Space and ⇧Space have turned, which page the context (§11).
+    var pageTurn = PageTurn()
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingContext = false
@@ -34,6 +38,7 @@ struct ItemScreenView: View {
                 ItemText(screen: shown.content)
             }
             .reportsReading(of: item, in: app, active: active)
+            .pagedByKeys(pageTurn)
             .safeAreaBar(edge: .bottom) {
                 // Only John's screen has its panel: a bar's views do not take the hiding of the screen they are set on, so
                 // the next item's panel, drawn unseen, would reach VoiceOver. It comes with the update that brings its
@@ -41,7 +46,7 @@ struct ItemScreenView: View {
                 if active {
                     PinnedPanelView(
                         screen: shown.content, bar: shown.bar, hasDeadline: shown.item.deadline != nil, notice: notice,
-                        actions: actionsWithContext, swiped: swiped)
+                        actions: actionsWithContext, swiped: swiped, armedKey: armedKey)
                 }
             }
             .sheet(isPresented: $showingContext) {
