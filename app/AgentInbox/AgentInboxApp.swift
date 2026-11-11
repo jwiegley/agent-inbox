@@ -58,10 +58,7 @@ private struct AppWindow<Content: View>: View {
                 content(app)
                     .environment(touches)
                     .observingTouches(touches) { app.touched(by: touches.fingerHolder) }
-                    .onChange(of: touches.isDown) { _, down in
-                        if !down { app.stream.setHolding(false, by: touches.fingerHolder) }
-                    }
-                    .onDisappear { app.stream.setHolding(false, by: touches.fingerHolder) }
+                    .background { LetGoAtTheLift(stream: app.stream, touches: touches) }
             } else if running.failed {
                 Text(verbatim: Lines.storeCouldNotOpen)
                     .multilineTextAlignment(.center)
@@ -72,6 +69,22 @@ private struct AppWindow<Content: View>: View {
         }
         .modifier(BlurredUnlessActive())
         .onOpenURL { running.open($0) }
+    }
+}
+
+/// Lets go of the stream's hold by the window's finger once the last finger lifts, and when the window goes
+/// (`StreamModel.setHolding(_:by:)`; the re-review of slice E). It reads the touches itself, so that a touch redraws it
+/// alone, as the stream's `HoldWhileTouched` does, and never the window's whole content.
+private struct LetGoAtTheLift: View {
+    let stream: StreamModel
+    let touches: Touches
+
+    var body: some View {
+        Color.clear
+            .onChange(of: touches.isDown) { _, down in
+                if !down { stream.setHolding(false, by: touches.fingerHolder) }
+            }
+            .onDisappear { stream.setHolding(false, by: touches.fingerHolder) }
     }
 }
 
