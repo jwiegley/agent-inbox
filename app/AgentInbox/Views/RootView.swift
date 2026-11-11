@@ -36,7 +36,7 @@ enum Destination: Hashable {
 /// (§5.7), so that an answer moves the selection to the next item with the detail. The inspector, beside the detail column,
 /// shows the selected item's status line and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
 /// Manager window, the columns collapse into one stack with the stream in front (`preferredCompactColumn`), and what it
-/// opens comes in over it.
+/// opens comes in over it; Back from it is the phone's Back, which leaves the detail empty (`emptyTheDetailBehind()`).
 ///
 /// While the scene is not active, as when the app switcher takes its snapshot, the scene is covered whole, so that no
 /// Positron text shows there: the screens drop the text they hold only at `.background`, after the snapshot (C1.6,
@@ -60,6 +60,8 @@ struct RootView: View {
     @State private var compactColumn: NavigationSplitViewColumn = .content
     @State private var inspecting = false
     @Environment(\.scenePhase) private var scenePhase
+    /// The window's width class: compact in a narrow window, where the iPad's columns collapse into one stack.
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Group {
@@ -136,9 +138,21 @@ struct RootView: View {
         .navigationSplitViewStyle(.balanced)
         .onChange(of: path.first) { _, screen in
             if case .item(let id)? = screen { pagerShows = id }
-            // A detail left empty, as Review leaves it, gives a narrow window's stack back to the stream.
-            if screen == nil { compactColumn = .content }
+            // A detail left empty in front, as Review leaves it, gives a narrow window's stack back to the stream.
+            if screen == nil, compactColumn == .detail { compactColumn = .content }
         }
+        .onChange(of: compactColumn) { emptyTheDetailBehind() }
+        .onChange(of: sizeClass) { emptyTheDetailBehind() }
+    }
+
+    /// In a narrow window the columns are the phone's stack (§11), and the detail column keeps a screen only while it is in
+    /// front. Back from the detail's screen, to the stream or past it to the sidebar, moves the column in front and pops
+    /// nothing of `detailStack`, since that screen is the column's own; it empties the detail, as the phone's Back pops its
+    /// stack, and so does a window that narrows with another column in front. The stream then draws the strip and its Undo
+    /// again, and selects no row (`detailDrawsStrip`, `shown`), and the pager or chat that showed there goes, as on the phone.
+    private func emptyTheDetailBehind() {
+        guard sizeClass == .compact, compactColumn != .detail, !path.isEmpty else { return }
+        path = []
     }
 
     /// The content column: the screen of the sidebar's entry.
@@ -206,7 +220,7 @@ struct RootView: View {
     }
 
     /// The item or chat the detail column shows, whose row is the stream's selection: the item the pager shows, or the chat;
-    /// `nil` for any other screen there, and while the column is empty.
+    /// `nil` for any other screen there, and while the column is empty, as a narrow window's is behind the stream.
     private var shown: String? {
         switch path.first {
         case .item?: pagerShows
@@ -216,7 +230,8 @@ struct RootView: View {
     }
 
     /// Whether the screen on top of the detail column draws the strip, an item's pager or a chat, which the content column's
-    /// screen then leaves to it (`StripView`).
+    /// screen then leaves to it (`StripView`). A narrow window's detail holds no screen behind the stream, which then draws
+    /// its own (`emptyTheDetailBehind()`).
     private var detailDrawsStrip: Bool {
         switch path.last {
         case .item?, .chat?: true

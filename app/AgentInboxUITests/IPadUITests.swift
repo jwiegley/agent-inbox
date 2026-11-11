@@ -151,4 +151,64 @@ final class IPadUITests: XCTestCase {
         app.windows.element(boundBy: 0).buttons["done-for-now"].tap()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: composers)], timeout: 10), .completed)
     }
+
+    // MARK: A narrow window (§11)
+
+    /// Launches the app again in a narrow window, as in Slide Over or a small Stage Manager window, where the columns collapse
+    /// into the phone's stack with the stream in front. A Debug build launched with `-AINarrowWindow` draws its window at that
+    /// width, which XCUITest cannot make.
+    private func relaunchNarrow() {
+        app.terminate()
+        app.launchArguments = [
+            "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AINarrowWindow", "YES",
+        ]
+        app.launch()
+    }
+
+    /// In a narrow window, Back from an item is the phone's Back to the list (review 1 of Task 38): the stream draws the strip
+    /// of the answer given in the item, with the one Undo, and of each answer its rows give after it, and no row stays
+    /// selected. The answer after it is given from the row's menu, which takes the swipe's action.
+    func testBackFromAnItemInANarrowWindowGoesBackToTheList() {
+        relaunchNarrow()
+        let poll = app.row("qna:2b3b5c56de32"), answered = app.staticTexts["Answered 1 · ares-pipeline"]
+        let undos = app.buttons.matching(NSPredicate(format: "label == 'Undo'"))
+        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        poll.tap()
+        detailShows("Write the migration for file (2) only, or both?")
+        XCTAssertFalse(poll.exists && poll.isHittable, "The item shows beside the stream, not over it")
+        app.buttons["option-1"].tap()
+        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(answered.exists)
+        app.itemScreenBar.buttons["BackButton"].tap()
+        XCTAssertTrue(answered.waitForExistence(timeout: 5), "The stream draws no strip after Back")
+        XCTAssertEqual(undos.count, 1)
+        XCTAssertFalse(app.row("qna:7d0e4b1c9a2f").isSelected)
+        undos.firstMatch.tap()
+        XCTAssertTrue(poll.waitForExistence(timeout: 5))
+        XCTAssertTrue(answered.waitForNonExistence(timeout: 5))
+        poll.press(forDuration: 1.2)
+        app.buttons["Answer 1: File (2) only, recommended"].tap()
+        XCTAssertTrue(answered.waitForExistence(timeout: 5), "The stream draws no strip for a row's answer")
+        XCTAssertEqual(undos.count, 1)
+    }
+
+    /// In a narrow window Review, under the line a pass ends on, empties the detail in front and gives the stack back to the
+    /// stream, as on the phone (§5.7): ∨ skips to the end of the pass, past clio's two items, as `ItemPassUITests` does.
+    func testReviewInANarrowWindowGivesTheStackBackToTheStream() {
+        relaunchNarrow()
+        let poll = app.row("qna:2b3b5c56de32")
+        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        poll.tap()
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        for position in ["2 of 11", "3 of 11", "4 of 11", "5 of 11", "6 of 11", "8 of 11", "9 of 11", "10 of 11"] {
+            app.buttons["next-button"].tap()
+            XCTAssertTrue(app.staticTexts[position].waitForExistence(timeout: 5), position)
+        }
+        app.buttons["next-button"].tap()
+        XCTAssertTrue(app.buttons["Review"].waitForExistence(timeout: 5))
+        app.buttons["Review"].tap()
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+        XCTAssertTrue(poll.isHittable)
+        XCTAssertFalse(app.itemScreenBar.exists)
+    }
 }

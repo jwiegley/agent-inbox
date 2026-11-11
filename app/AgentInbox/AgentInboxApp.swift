@@ -19,6 +19,7 @@ struct AgentInboxApp: App {
         WindowGroup {
             AppWindow(running: running, touches: touches) { app in
                 RootView(app: app)
+                    .modifier(NarrowWhenAsked())
             }
         }
         .onChange(of: phase, initial: true) { _, phase in running.phaseChanged(to: phase) }
@@ -232,6 +233,23 @@ private final class BackgroundTask {
         guard id != .invalid else { return }
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
+    }
+}
+
+/// A Debug build launched with `-AINarrowWindow YES` draws the stream's window at a compact width, as an iPad's narrow window
+/// is, in Slide Over or a small Stage Manager window, where the columns collapse into the phone's stack (§11). It is how a UI
+/// test reaches that stack, since XCUITest makes no such window. Any other build, or launch, draws the window as it is.
+private struct NarrowWhenAsked: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "AINarrowWindow") {
+            content.environment(\.horizontalSizeClass, .compact)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
 
