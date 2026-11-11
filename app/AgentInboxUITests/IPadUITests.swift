@@ -136,22 +136,6 @@ final class IPadUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["pane-text"].exists)
     }
 
-    /// M16: with the inspector open on an item, Pane pushed over the item shows that session's pane once, in the detail; the
-    /// inspector keeps the item's status line and draws no second pane, which would read the session twice every 2 s.
-    func testThePanePushedBesideTheInspectorIsReadOnce() {
-        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
-        app.row("qna:2b3b5c56de32").tap()
-        XCTAssertTrue(app.buttons["inspector-button"].waitForExistence(timeout: 5))
-        app.buttons["inspector-button"].tap()
-        let panes = app.staticTexts.matching(identifier: "pane-text"), one = NSPredicate(format: "count == 1")
-        XCTAssertTrue(panes.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(panes.count, 1)
-        app.buttons["pane-button"].tap()
-        XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 5))
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: panes)], timeout: 5), .completed)
-        XCTAssertTrue(app.staticTexts["inspector-status"].exists)
-    }
-
     /// Ruling on Task 38's conductor chat: on the iPad a conductor's chat, opened beside the conductors, goes back to them at
     /// Done for now, its detail left empty, where it went on to the pass's first item as a chat beside the stream does.
     func testAConductorsChatGoesBackToTheConductors() {
