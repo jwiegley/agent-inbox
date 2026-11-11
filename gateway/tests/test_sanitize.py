@@ -1127,6 +1127,12 @@ def test_a_format_character_inside_a_credential_hides_nothing(cp):
      "Authorization: q8Zr⟨masked 16⟩b7Nc sk-a⟨masked 33⟩l2M3"),
     ("authorization: q8Zr2Lm9Xw4Tb7Nc AKIAABCDEFGHIJKLMNOP",
      "authorization: q8Zr⟨masked 16⟩b7Nc AKIA⟨masked 20⟩MNOP"),
+    # the coordinator's adjudication of the R2 round's re-review: a word after the colon too short to be a value
+    # (under 8 characters) is still read as a scheme, whatever its shape, so the value after it is masked
+    ("Authorization: v1.0 secretsecretsecret12", "Authorization: v1.0 secr⟨masked 20⟩et12"),
+    ("Authorization: my_auth secretsecretsecret12", "Authorization: my_auth secr⟨masked 20⟩et12"),
+    ("Authorization: x.y secretsecretsecret12", "Authorization: x.y secr⟨masked 20⟩et12"),
+    ("Authorization: a1b2 c3d4e5f6g7h8i9j0", "Authorization: a1b2 c3d4⟨masked 16⟩i9j0"),
 ])
 def test_the_credential_forms_that_m1_found_are_masked(text, masked):
     once = sanitize(text)

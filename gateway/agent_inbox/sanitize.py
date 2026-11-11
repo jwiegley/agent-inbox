@@ -58,7 +58,9 @@ _BEARER_SHAPED = (rf"(?={_IN_VALUE}*(?:\d|[._]{_IN_VALUE}|-(?!{_LETTER}){_IN_VAL
 # and, for the rule's reading with no scheme, a scheme's word that white space and then a mask, or a mask's head,
 # follow: the scheme that a first pass read, its value masked, which a second pass must not take for the value. A word
 # of another shape before a mask is the header's value, masked on the first pass, though another credential masked
-# before it follows it on the line (the R2 round's ruling on the re-review of slice R).
+# before it follows it on the line (the R2 round's ruling on the re-review of slice R); one too short to be a value
+# itself, under 8 characters, is still read as a scheme whatever its shape (`v1.0`, `my_auth`, `a1b2`), so that the
+# value after it is masked (the coordinator's adjudication of the R2 round's re-review).
 _NOT_A_HEAD = r"""(?![^\s"'⟨]{4}⟨)"""
 _SCHEME = r"[A-Za-z]+\d*(?:-[A-Za-z]*\d*)*"
 _NO_MASK_AFTER = r"""(?!""" + _SCHEME + r"""[ \t]+[^\s"'⟨]{0,4}⟨)"""
@@ -91,7 +93,7 @@ _CREDENTIALS = tuple(re.compile(pattern) for pattern in (
     # the value after Bearer; then an Authorization header's, in any case and of any scheme (Basic, Bearer, Token and
     # the rest), after its colon and the scheme's word, which a header holds rather than prose
     r"Bearer " + _BEARER_SHAPED + _VALUE,
-    r"""(?i)(?<![A-Za-z0-9])authorization["']?[ \t]*:[ \t]*["']?(?:""" + _SCHEME + r"""[ \t]+|""" + _NO_MASK_AFTER
+    r"""(?i)(?<![A-Za-z0-9])authorization["']?[ \t]*:[ \t]*["']?(?:(?:""" + _SCHEME + r"""|(?=[^\s"'⟨]{1,7}[ \t])[a-z][a-z0-9._-]*)[ \t]+|""" + _NO_MASK_AFTER
     + ")" + _VALUE,
     # the value after a key word, a quote that may close the key word, and its : or =; the value may stand in quotes,
     # double or single. Most key words have no letter or digit before them (as in DB_PASSWORD=); password, passwd and
