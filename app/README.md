@@ -184,7 +184,8 @@ These are Task 40's steps and the checks that no automated test and no Simulator
 | D24 | Reduce Transparency turned on and off while composing | John's iPhone | the composer keeps its focus and its text | |
 | D25 | The inspector hidden while a pane is pushed in the detail | John's iPad | the session's pane is read once, by the pushed pane | |
 | D26 | Narrow iPad windows, hover, the two-finger pan and ⇧-click and ⌘-click picks | John's iPad and a pointer | the stream, the selection and the detail behave as §11 says | |
-| D27 | The roster's acts with Face ID: Approve, Revoke (with its question), Clear the breaker; Acknowledge an alarm | John's iPhone; a tripped breaker or a test device on the development gateway | each asks Face ID with `Approve this roster change`, and the roster and the health follow | |
+| D27 | The roster's acts with Face ID: Approve, Revoke (with its question), Clear the breaker | John's iPhone; a tripped breaker or a test device on the development gateway | each asks Face ID with `Approve this roster change`, and the roster and the health follow | |
+| D27a | Acknowledge an alarm | John's iPhone; a standing alarm | no Face ID is asked; the alarm leaves the freshness line and Health at once; acknowledging `The audit ends before this device's checkpoint at record {seq}.` resets the checkpoint, and the next sync verifies from the base | |
 | D28 | Cancel Face ID at a roster act | John's iPhone | nothing is sent, and no line shows | |
 | D29 | Add a face in Settings, then make a roster act | John's iPhone | `Face ID changed: re-pair to approve or revoke devices`, and the `faceid` alarm | |
 | D30 | A roster act with Face ID locked out | John's iPhone | `Not sent: this device could not sign the request.` | |
