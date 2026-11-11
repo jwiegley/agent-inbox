@@ -56,8 +56,9 @@ public enum WriteOp: Equatable, Sendable {
 ///
 /// A write settles once, by whichever comes first of what can settle it: hera's answer to its call or to its Undo, its hold's
 /// end, or its answer's final receipt. The strip offers Undo only for a write that can still be undone, and no longer once its
-/// Undo is under way. An answer whose Undo John asked for before a 202 that never came back, or that could not be read, may
-/// be held on hera all the same: the hold hera reported while its call was out, or else a later sync, decides it.
+/// Undo is under way. A write whose Undo John asked for before a 202 that never came back, an answer's that could not be read,
+/// and a lost answer that may not wait in the outbox, may be held on hera all the same: the hold hera reported while its call
+/// was out, or else a later sync, decides it (rulings on Task 23's lost Undo, Task 25b, and on F8, F9 and F23).
 ///
 /// The flow belongs to one pairing. Once `InboxApp` closes it, as a revocation begins (`close()`), it refuses every write with
 /// C11.1's `device_revoked` line before anything is signed, sends and keeps nothing, and drops every reply that comes back for
@@ -104,6 +105,9 @@ public final class AnswerFlow {
     private let connectionSource: @MainActor () -> ConnectionState
     private let now: @Sendable () -> Date
     private let timeZone: TimeZone
+    /// This device's id (C0.5), which a hold it placed names: a write other than an answer takes a hold it was not told of
+    /// for its own only when this device placed it (ruling on F23); `nil` takes none.
+    private let deviceId: String?
 
     /// The writes that can still be undone or are waiting for their hold to settle, oldest first.
     private var writes: [TrackedWrite] = []
@@ -130,10 +134,11 @@ public final class AnswerFlow {
     private(set) var closed = false
 
     /// `holdMs` and `connection` are read at every write. `now` stamps `given_at` and times the strip, and `timeZone` is the
-    /// zone of the clock times the strip shows.
+    /// zone of the clock times the strip shows. `deviceId` is this device's, the pairing's (`holdsChanged`).
     public init(
         client: GatewayClient, outbox: Outbox, holdMs: @escaping @MainActor () -> Int,
-        connection: @escaping @MainActor () -> ConnectionState, now: @escaping @Sendable () -> Date, timeZone: TimeZone
+        connection: @escaping @MainActor () -> ConnectionState, now: @escaping @Sendable () -> Date, timeZone: TimeZone,
+        deviceId: String? = nil
     ) {
         self.client = client
         self.outbox = outbox
@@ -141,6 +146,7 @@ public final class AnswerFlow {
         connectionSource = connection
         self.now = now
         self.timeZone = timeZone
+        self.deviceId = deviceId
         refreshQueued()
     }
 
@@ -167,8 +173,9 @@ public final class AnswerFlow {
     /// other is refused with C11.1's `risky_outbox` line. Otherwise the strip reads `Answered {key} · {title} · Undo` at once,
     /// the item is `sending`, and the answer goes with a new `answer_id`, `given_at` now, `hold_ms` and the digest of the item
     /// as shown. hera's refusal shows its `error.reason`; a call that no listener answers goes to the outbox under the same
-    /// `answer_id` and `given_at`, as the offline answer does, so that a 202 lost on the way back is replayed, never doubled.
-    /// A 2xx that cannot be read settles `.uncertain` (`unreadable(_:)`). When John asked to undo it before a 202 that never
+    /// `answer_id` and `given_at`, as the offline answer does, so that a 202 lost on the way back is replayed, never doubled,
+    /// when the answer may wait there, and is otherwise uncertain until a sync settles it (`lost`; rulings on F8 and F9). A
+    /// 2xx that cannot be read settles `.uncertain` (`unreadable(_:)`). When John asked to undo it before a 202 that never
     /// came, it does not wait in the outbox: hera may hold it, so the Undo waits for a sync (`awaitSync(_:line:tone:)`).
     public func answer(_ item: Item, key: String, condition: String?, path: AnswerPath) async -> FlowResult {
         await answer(item, key: key, condition: condition, path: path, answerId: Ids.newUUID())
@@ -193,7 +200,7 @@ public final class AnswerFlow {
         let body = AnswerBody(
             answerId: answerId, choice: key, condition: condition, displayDigest: digest, givenAt: givenAt, holdMs: holdMs,
             outbox: false, path: path)
-        let write = TrackedWrite(marks: [item.id], answerId: answerId, target: item.id)
+        let write = TrackedWrite(marks: [item.id], answerId: answerId, target: item.id, key: key)
         if Self.showsPositronText(item) { write.withheldLine = Lines.answered(key: key, title: Lines.positronItem) }
         begin(write, line: Lines.answered(key: key, title: Self.title(of: item)))
         switch await call(.answer(itemId: item.id, body: body)) {
@@ -207,18 +214,63 @@ public final class AnswerFlow {
             return unreadable(write)
         case .lost:
             if write.undoRequested { return awaitSync(write, line: offlineLine, tone: .neutral) }
-            end(write)
-            return queue(item, key: key, condition: condition, path: path, answerId: answerId, givenAt: givenAt, holdMs: holdMs)
+            return lost(
+                write, item: item, key: key, condition: condition, path: path, answerId: answerId, givenAt: givenAt,
+                holdMs: holdMs)
         case .dropped:
             return .refused(line: Lines.deviceRevoked)
         }
+    }
+
+    /// The call of `write`, a live answer to `item` John has not asked to undo, came back with no status: hera may hold it
+    /// all the same (rulings on F8 and F9). An answer that may wait in the outbox, routine and not a Positron item's, goes
+    /// there under the same `answer_id` and `given_at`, and the same write keeps it, its `requestedAt` and the hold hera
+    /// reported meanwhile under the Queued strip, its item no longer `sending`: an Undo within the strip's 2 s takes it out
+    /// of the outbox and waits for a sync, as an Undo before a lost 202 does (`undo()`). Any other answer, and one the outbox
+    /// cannot take, is never kept there (SEC-3): it is uncertain, its item stays `sending` with C11.2's uncertain line, and a
+    /// sync settles it (`settleLostUncertain`).
+    private func lost(
+        _ write: TrackedWrite, item: Item, key: String, condition: String?, path: AnswerPath, answerId: String,
+        givenAt: WireTime, holdMs: Int
+    ) -> FlowResult {
+        guard Self.mayWait(item), (try? outbox.enqueueAnswer(
+            item: item, key: key, condition: condition, path: path, answerId: answerId, givenAt: givenAt, holdMs: holdMs))
+            != nil
+        else { return lostUncertain(write) }
+        refreshQueued()
+        stopSending(write)
+        let until = now().addingTimeInterval(Self.outcomeSeconds)
+        write.outboxId = answerId
+        write.queuedUntil = until
+        if !undoStripIsLive(besides: write) {
+            show(Strip(text: Lines.queued, undoable: true, tone: .neutral, target: item.id, until: until), owner: write)
+        }
+        return .queued
+    }
+
+    /// `write`, a lost answer that may not wait in the outbox (ruling on F9): hera may hold it and apply it, so it is neither
+    /// queued nor refused. It is tracked with its hold unknown, its item stays `sending`, and the strip shows C11.2's
+    /// uncertain line for 2 s, unless a newer write's Undo strip is live. A hold hera reported while the call was out is
+    /// taken as its own at once, with no DELETE, since John asked for no Undo; else a sync decides it, as for an Undo that
+    /// waits (`learn`, `holdsChanged`), and one served at least 60 s after the request that shows the item without the answer
+    /// drops it with C11.1's `risky_outbox` line.
+    private func lostUncertain(_ write: TrackedWrite) -> FlowResult {
+        write.holdUnknown = true
+        if let held = write.heldBeforeReply { takeHold(write, holdId: held.holdId, dueAt: held.dueAt) }
+        if !undoStripIsLive(besides: write) { show(outcome: Lines.uncertain, tone: .warning, target: write.target) }
+        return .uncertain(line: Lines.uncertain)
+    }
+
+    /// Whether an answer to `item` may wait in the outbox: routine, and not a Positron item's (§9.5, §13.13).
+    private static func mayWait(_ item: Item) -> Bool {
+        item.risk.level == .routine && !item.positron
     }
 
     /// Keeps the answer in the outbox when it may wait there: routine, and not a Positron item's (§9.5, §13.13).
     private func queue(
         _ item: Item, key: String, condition: String?, path: AnswerPath, answerId: String, givenAt: WireTime, holdMs: Int
     ) -> FlowResult {
-        guard item.risk.level == .routine, !item.positron else { return refuse(Lines.riskyOutbox, target: item.id) }
+        guard Self.mayWait(item) else { return refuse(Lines.riskyOutbox, target: item.id) }
         do {
             try outbox.enqueueAnswer(
                 item: item, key: key, condition: condition, path: path, answerId: answerId, givenAt: givenAt, holdMs: holdMs)
@@ -249,15 +301,16 @@ public final class AnswerFlow {
     /// once (appendix A), and Mark read, Not a question, Done for now and a batch read make their items `sending`. A Drop is
     /// bound to the item as shown, so it is refused with `Answer in the pane.` when the device cannot act on it. `digest` and
     /// `readBatch` need no item, and every other op needs the item it acts on. hera's refusal shows its `error.reason`, and a
-    /// call no listener answers shows the offline line, for 2 s either way, the latter also when John asked to undo the write
-    /// meanwhile, since hera may have taken it (§9.5: nothing about it is silent). A 2xx that cannot be read settles
-    /// `.uncertain` (`unreadable(_:)`).
+    /// call no listener answers shows the offline line, for 2 s either way (§9.5: nothing about it is silent). When John asked
+    /// to undo the write before a reply that never came, hera may hold it all the same: the Undo waits for a sync, as an
+    /// answer's does (`awaitSync`, `holdsChanged`; ruling on F23). A 2xx that cannot be read settles `.uncertain`
+    /// (`unreadable(_:)`).
     public func write(_ op: WriteOp, item: Item? = nil) async -> FlowResult {
         if closed { return .refused(line: Lines.deviceRevoked) }
         let target = Self.target(of: op, item: item), holdMs = self.holdMs
         if case .offline = connection { return refuse(offlineLine, target: target) }
         guard let plan = plan(op, item: item, holdMs: holdMs) else { return refuse(Lines.answerInThePane, target: target) }
-        let write = TrackedWrite(marks: plan.marks, answerId: nil, target: target)
+        let write = TrackedWrite(marks: plan.marks, answerId: nil, target: target, op: plan.op, opTargets: plan.opTargets)
         if let item, Self.showsPositronText(item) {
             write.withheldLine = self.plan(op, item: item.withheldForm(), holdMs: holdMs)?.line
         }
@@ -272,6 +325,8 @@ public final class AnswerFlow {
         case .unreadable:
             return unreadable(write)
         case .lost:
+            // hera may have taken it: an Undo John asked for meanwhile waits for a sync, as an answer's does (ruling on F23).
+            if write.undoRequested { return awaitSync(write, line: offlineLine, tone: .neutral) }
             end(write)
             return refuse(offlineLine, target: target)
         case .dropped:
@@ -301,10 +356,10 @@ public final class AnswerFlow {
         switch op {
         case .digest(let steward):
             let endpoint = Endpoint.digest(steward: steward, body: HoldBody(holdMs: holdMs))
-            return WritePlan(endpoint, Lines.digest(steward: steward), marks: [])
+            return WritePlan(endpoint, Lines.digest(steward: steward), marks: [], op: .digest, opTargets: nil)
         case .readBatch(let ids):
             let endpoint = Endpoint.readBatch(body: ReadBatchBody(ids: ids, holdMs: holdMs))
-            return WritePlan(endpoint, Lines.markedReadNotices(ids.count), marks: ids)
+            return WritePlan(endpoint, Lines.markedReadNotices(ids.count), marks: ids, op: .readBatch, opTargets: ids)
         default:
             break
         }
@@ -313,26 +368,34 @@ public final class AnswerFlow {
         switch op {
         case .read:
             let body = ReadBody(read: true, reason: "read", holdMs: holdMs)
-            return WritePlan(.read(itemId: item.id, body: body), Lines.markedRead(title), marks: [item.id])
+            return WritePlan(
+                .read(itemId: item.id, body: body), Lines.markedRead(title), marks: [item.id], op: .read, opTargets: [item.id])
         case .noise:
             let body = ReadBody(read: true, reason: "noise", holdMs: holdMs)
-            return WritePlan(.read(itemId: item.id, body: body), Lines.noise(title), marks: [item.id])
+            return WritePlan(
+                .read(itemId: item.id, body: body), Lines.noise(title), marks: [item.id], op: .read, opTargets: [item.id])
         case .unread:
             let body = ReadBody(read: false, reason: nil, holdMs: holdMs)
-            return WritePlan(.read(itemId: item.id, body: body), Lines.markedUnread(title), marks: [])
+            return WritePlan(
+                .read(itemId: item.id, body: body), Lines.markedUnread(title), marks: [], op: .unread, opTargets: [item.id])
         case .more:
-            return WritePlan(.more(itemId: item.id, body: HoldBody(holdMs: holdMs)), Lines.more(qId: qId), marks: [])
+            return WritePlan(
+                .more(itemId: item.id, body: HoldBody(holdMs: holdMs)), Lines.more(qId: qId), marks: [], op: .more,
+                opTargets: [item.id])
         case .drop:
             guard item.deviceCanAct, let digest = DisplayDigest.compute(for: item) else { return nil }
             let body = DropBody(displayDigest: digest, holdMs: holdMs)
-            return WritePlan(.drop(itemId: item.id, body: body), Lines.drop(qId: qId), marks: [])
+            return WritePlan(
+                .drop(itemId: item.id, body: body), Lines.drop(qId: qId), marks: [], op: .drop, opTargets: [item.id])
         case .undoDecision(let steward, let decision):
             let body = UndoDecisionBody(holdMs: holdMs)
             return WritePlan(
                 .undoDecision(steward: steward, decision: decision, body: body), Lines.decisionUndo(decision, steward: steward),
-                marks: [])
+                marks: [], op: .undoDecision, opTargets: nil)
         case .done(let chatId):
-            return WritePlan(.done(chatId: chatId, body: HoldBody(holdMs: holdMs)), Lines.doneForNow(title), marks: [chatId])
+            return WritePlan(
+                .done(chatId: chatId, body: HoldBody(holdMs: holdMs)), Lines.doneForNow(title), marks: [chatId], op: .done,
+                opTargets: [chatId])
         case .digest, .readBatch:
             return nil
         }
@@ -369,7 +432,19 @@ public final class AnswerFlow {
         guard let write = writes.last(where: { $0.undoRequested || $0.inWindow(at: at) }), !write.undoRequested else { return }
         if let answerId = write.answerId { undone.insert(answerId) }
         if let outboxId = write.outboxId {
-            if removeFromOutbox(outboxId) { forget(write) }
+            guard write.requestedAt != nil else {
+                if removeFromOutbox(outboxId) { forget(write) }
+                return
+            }
+            // A live answer whose call was lost (ruling on F8): hera may hold it. It leaves the outbox, or, should the store
+            // keep it, never goes from there (`undone`), and its Undo waits for a sync, its item `sending` again.
+            removeFromOutbox(outboxId)
+            write.outboxId = nil
+            write.queuedUntil = nil
+            write.undoRequested = true
+            onTheirWay.append(write)
+            refreshSending()
+            _ = awaitSync(write, line: offlineLine, tone: .neutral)
             return
         }
         write.undoRequested = true
@@ -438,9 +513,14 @@ public final class AnswerFlow {
     /// request began, since hera may not have taken a slow request when it served an earlier sync. An answer still waiting
     /// for the reply to its call keeps the hold its item's `answer` names for it, so that an Undo that then waits for a sync
     /// takes that hold at once (`awaitSync`).
+    ///
+    /// A lost answer that may not wait, which John has not asked to undo (ruling on F9), learns its fate the same way, but
+    /// for its Undo: a hold the item names is taken as its own with no DELETE, an answer past its hold settles by its receipt
+    /// with no `Too late to undo` line, and a sync 60 s on that shows the item without it drops it with C11.1's
+    /// `risky_outbox` line, unless a newer write's Undo strip is live.
     public func itemsChanged(_ items: [Item], serverTime: WireTime? = nil) {
         for item in items {
-            for write in writes where write.holdUnknown && write.marks.contains(item.id) {
+            for write in writes where write.holdUnknown && write.answerId != nil && write.marks.contains(item.id) {
                 learn(write, from: item, serverTime: serverTime)
             }
             if let answer = item.answer, let holdId = answer.holdId {
@@ -473,15 +553,21 @@ public final class AnswerFlow {
     /// with no hold id has sent no DELETE. A hold the flow has learned is its own, from a 202 or by taking one, is never taken
     /// again for a later answer, however late a lagging stream brings it (ruling on Task 25b's N-1, Task 30b). Other holds the
     /// flow did not place are not its own and are passed over.
-    public func holdsChanged(_ holds: [Hold]) {
+    ///
+    /// Every other held write takes the same path (ruling on F23): a held hold of the write's op on its target, the ids of
+    /// a batch, or for a Digest or `D-n undo`, whose hold names the steward's chat, on any target, and placed by this device
+    /// (`deviceId`), is the write's own, kept while its call is out and taken, its DELETE going at once, once its Undo waits
+    /// for a sync. A sync served at least 60 s after the request of such a write whose Undo waits, `serverTime` as
+    /// `itemsChanged` takes it, that has brought no such hold drops it, since no answer on an item says its fate.
+    public func holdsChanged(_ holds: [Hold], serverTime: WireTime? = nil) {
         for hold in holds {
             if let write = writes.first(where: { $0.holdId == hold.holdId }) {
                 ended(write, hold)
-            } else if hold.op == .answer, hold.state == .held, !ownHolds.contains(hold.holdId) {
-                if let waiting = writes.first(where: { $0.holdUnknown && $0.marks.contains(hold.target) }) {
-                    undoOnceHeld(waiting, holdId: hold.holdId, dueAt: hold.dueAt)
+            } else if hold.state == .held, !ownHolds.contains(hold.holdId) {
+                if let waiting = writes.first(where: { $0.holdUnknown && $0.places(hold, deviceId: deviceId) }) {
+                    takeHold(waiting, holdId: hold.holdId, dueAt: hold.dueAt)
                 } else {
-                    for write in answersAwaitingReply(to: hold.target) {
+                    for write in awaitingReply(placing: hold) {
                         write.heldBeforeReply = (hold.holdId, hold.dueAt)
                     }
                 }
@@ -494,44 +580,72 @@ public final class AnswerFlow {
                 if writes.contains(where: \.awaitsAcceptance) { earlyEnds[hold.holdId] = hold }
             }
         }
+        if let serverTime { dropUnheld(by: serverTime) }
     }
 
-    /// The answers to `itemId` still waiting for the reply to their call.
+    /// The answers to `itemId` still waiting for the reply to their call, a lost one under the Queued strip among them (ruling
+    /// on F8).
     private func answersAwaitingReply(to itemId: String) -> [TrackedWrite] {
-        writes.filter { $0.answerId != nil && $0.awaitsAcceptance && $0.marks.contains(itemId) }
+        writes.filter { $0.answerId != nil && $0.mayBeHeldUnseen && $0.marks.contains(itemId) }
     }
 
-    /// What `item`, as of hera's `serverTime`, says of `write`, an answer whose Undo waits for a sync: held, past its hold, or
-    /// not hera's at all, which only a sync served at least 60 s after the request began can say (ruling on Task 25b's I-2,
-    /// Task 30b).
+    /// The writes still waiting for the reply to their call that `hold` could be the hold of.
+    private func awaitingReply(placing hold: Hold) -> [TrackedWrite] {
+        writes.filter { $0.mayBeHeldUnseen && $0.places(hold, deviceId: deviceId) }
+    }
+
+    /// Drops each write other than an answer whose Undo waits for a sync, once a sync served at `serverTime`, at least 60 s
+    /// after its request began, has brought no hold of it (ruling on F23): hera holds nothing of it, and the drop shows
+    /// nothing new.
+    private func dropUnheld(by serverTime: WireTime) {
+        for write in writes where write.holdUnknown && write.answerId == nil {
+            guard let requestedAt = write.requestedAt,
+                  serverTime.date >= requestedAt.addingTimeInterval(Self.lostUndoBound)
+            else { continue }
+            end(write)
+        }
+    }
+
+    /// What `item`, as of hera's `serverTime`, says of `write`, an answer whose hold the device does not know: held, past its
+    /// hold, or not hera's at all, which only a sync served at least 60 s after the request began can say (ruling on Task
+    /// 25b's I-2, Task 30b). For an answer whose Undo waits, a held one is undone at once and one past its hold reads `Too
+    /// late to undo`; for a lost answer that may not wait, whose Undo John did not ask for (ruling on F9), a held one is taken
+    /// as its own, one past its hold settles by its receipt, and one hera never had leaves with C11.1's `risky_outbox` line.
     private func learn(_ write: TrackedWrite, from item: Item, serverTime: WireTime?) {
         guard let answer = item.answer, answer.answerId == write.answerId else {
             if let serverTime, let requestedAt = write.requestedAt,
                serverTime.date >= requestedAt.addingTimeInterval(Self.lostUndoBound) {
                 end(write)
+                if !write.undoRequested, !undoStripIsLive {
+                    show(outcome: Lines.riskyOutbox, tone: .neutral, target: item.id)
+                }
             }
             return
         }
         if let holdId = answer.holdId {
-            undoOnceHeld(write, holdId: holdId, dueAt: answer.dueAt)
-        } else {
+            takeHold(write, holdId: holdId, dueAt: answer.dueAt)
+        } else if write.undoRequested {
             // Past its hold: hera has sent it, the Undo comes too late, and the receipt settles it, at once when it is final.
             write.holdUnknown = false
             forget(write)
             if Self.finalReceiptStates.contains(answer.receipt.state) { stopSending(write) }
             show(outcome: Lines.tooLateToUndo, tone: .neutral, target: item.id)
+        } else {
+            // Past its hold, with no Undo asked: it can no longer be undone, and its receipt settles it (`itemsChanged`).
+            write.holdUnknown = false
+            forget(write)
         }
     }
 
-    /// `write`, whose Undo waits for a sync, learns the hold hera keeps it under, and is undone at once, as it would have been
-    /// when its 202 came back. The hold is the flow's own from now on.
-    private func undoOnceHeld(_ write: TrackedWrite, holdId: String, dueAt: WireTime?) {
+    /// `write`, whose hold the device did not know, learns the hold hera keeps it under, which is the flow's own from now on;
+    /// a write whose Undo waits is undone at once, as it would have been when its 202 came back.
+    private func takeHold(_ write: TrackedWrite, holdId: String, dueAt: WireTime?) {
         guard write.holdUnknown else { return }
         write.holdUnknown = false
         write.holdId = holdId
         write.dueAt = dueAt?.date
         ownHolds.insert(holdId)
-        Task { await self.cancel(write) }
+        if write.undoRequested { Task { await self.cancel(write) } }
     }
 
     /// Clears a strip whose time is up.
@@ -599,7 +713,7 @@ public final class AnswerFlow {
     private func awaitSync(_ write: TrackedWrite, line: String, tone: StripTone) -> FlowResult {
         write.holdUnknown = true
         let result = showUncertain(line, tone: tone, target: write.target)
-        if let held = write.heldBeforeReply { undoOnceHeld(write, holdId: held.holdId, dueAt: held.dueAt) }
+        if let held = write.heldBeforeReply { takeHold(write, holdId: held.holdId, dueAt: held.dueAt) }
         return result
     }
 
@@ -745,7 +859,7 @@ public final class AnswerFlow {
         let body = AnswerBody(
             answerId: entry.id, choice: key, condition: entry.condition, displayDigest: digest, givenAt: entry.givenAt,
             holdMs: entry.holdMs, outbox: true, path: path)
-        let write = TrackedWrite(marks: [entry.target], answerId: entry.id, target: entry.target)
+        let write = TrackedWrite(marks: [entry.target], answerId: entry.id, target: entry.target, key: key)
         begin(write, line: Lines.sendingOffline(key: key, givenAt: Lines.hm(entry.givenAt.date, timeZone)))
         switch await call(.answer(itemId: entry.target, body: body)) {
         case .accepted(let accepted):
@@ -1004,7 +1118,13 @@ public final class AnswerFlow {
     /// Whether the strip offers Undo for a write and its time is not up. Called once the write it would replace has settled,
     /// whose own strip has gone with it, so that a live one is a newer write's.
     private var undoStripIsLive: Bool {
-        guard let strip, strip.undoable, stripOwner != nil else { return false }
+        undoStripIsLive(besides: nil)
+    }
+
+    /// Whether the strip offers Undo for a write other than `write`, and its time is not up: a line about `write` that comes
+    /// late, as its outcome, a flush's or an Undo's answer, never replaces it (ruling on F10's strip guard).
+    private func undoStripIsLive(besides write: TrackedWrite?) -> Bool {
+        guard let strip, strip.undoable, let owner = stripOwner, owner !== write else { return false }
         return strip.until.map { now() < $0 } ?? true
     }
 
@@ -1067,16 +1187,21 @@ public final class AnswerFlow {
     }
 }
 
-/// A write's call, its line on the strip, and the items it makes `sending`.
+/// A write's call, its line on the strip, the items it makes `sending`, and the op and targets its hold will name (C2.1):
+/// `opTargets` `nil` for a Digest or `D-n undo`, whose hold names the steward's chat, which the device does not know.
 private struct WritePlan {
     let endpoint: Endpoint<HoldAccepted>
     let line: String
     let marks: [String]
+    let op: HoldOp
+    let opTargets: [String]?
 
-    init(_ endpoint: Endpoint<HoldAccepted>, _ line: String, marks: [String]) {
+    init(_ endpoint: Endpoint<HoldAccepted>, _ line: String, marks: [String], op: HoldOp, opTargets: [String]?) {
         self.endpoint = endpoint
         self.line = line
         self.marks = marks
+        self.op = op
+        self.opTargets = opTargets
     }
 }
 
@@ -1086,6 +1211,12 @@ private final class TrackedWrite {
     let marks: [String]
     /// The answer's id, for an answer.
     let answerId: String?
+    /// The answer's option key, for an answer: the bar's `Sending {key}` while it is on its way (M11).
+    let key: String?
+    /// The op its hold names, and the targets it names: an answer's item, a write's item or chat, a batch's ids, or `nil`
+    /// for any, as for a Digest or `D-n undo` (C2.1; ruling on F23).
+    let op: HoldOp
+    let opTargets: [String]?
     let onCancel: (@MainActor () -> Void)?
     /// What the strip names for it: the item, chat, steward or first notice at the tap, then the 202's `target` (C3.1).
     var target: String
@@ -1102,21 +1233,47 @@ private final class TrackedWrite {
     var line = ""
     /// For a write on a Positron item with its text, its line with `Positron item` in place of the item's title (C1.6).
     var withheldLine: String?
-    /// An answer whose Undo John asked for before a 202 that did not come back, or could not be read: hera may hold it
-    /// under a hold the device has not learned, and a sync decides it.
+    /// A write whose Undo John asked for before a 202 that did not come back, or could not be read, or a lost answer that
+    /// may not wait (ruling on F9): hera may hold it under a hold the device has not learned, and a sync decides it.
     var holdUnknown = false
-    /// For an answer waiting for the reply to its call: the hold hera has meanwhile reported for an answer to its item, by the
-    /// hold itself or by the item's `answer`. An Undo that then waits for a sync takes it at once.
+    /// For a write waiting for the reply to its call: the hold hera has meanwhile reported for it, by the hold itself or, for
+    /// an answer, by the item's `answer`. An Undo that then waits for a sync takes it at once.
     var heldBeforeReply: (holdId: String, dueAt: WireTime?)?
-    /// When its request began, by the device's clock: for an answer whose Undo waits for a sync, a sync served at least 60 s
-    /// later that shows its item without it drops it.
+    /// When its request began, by the device's clock: for a write whose Undo waits for a sync, a sync served at least 60 s
+    /// later that shows its item without it, or brings no hold of it, drops it. `nil` for an answer queued at the tap, which
+    /// never left the device.
     var requestedAt: Date?
 
-    init(marks: [String], answerId: String?, target: String, onCancel: (@MainActor () -> Void)? = nil) {
+    init(
+        marks: [String], answerId: String?, target: String, key: String? = nil, op: HoldOp = .answer,
+        opTargets: [String]? = nil, onCancel: (@MainActor () -> Void)? = nil
+    ) {
         self.marks = marks
         self.answerId = answerId
         self.target = target
+        self.key = key
+        self.op = op
+        self.opTargets = opTargets
         self.onCancel = onCancel
+    }
+
+    /// Whether hera may hold it under a hold the device has not been told of while its call is out: no 202 yet, nor waiting
+    /// for a sync, and not an answer queued at the tap; a lost live answer under the Queued strip is (ruling on F8).
+    var mayBeHeldUnseen: Bool {
+        holdId == nil && !holdUnknown && requestedAt != nil
+    }
+
+    /// Whether `hold`, a held hold the flow has not learned is its own, can be this write's: of its op, and on its item for
+    /// an answer; for any other write also placed by `deviceId`, this device, on its targets, the same ids for a batch, or
+    /// on any for a write that names none (ruling on F23). A device whose id the flow was not given takes no hold of another
+    /// write's for its own.
+    func places(_ hold: Hold, deviceId: String?) -> Bool {
+        guard hold.op == op else { return false }
+        if answerId != nil { return marks.contains(hold.target) }
+        guard let deviceId, hold.deviceId == deviceId else { return false }
+        guard let opTargets else { return true }
+        if op == .readBatch { return Set(hold.targets ?? [hold.target]) == Set(opTargets) }
+        return opTargets.contains(hold.target)
     }
 
     /// On its way to hera, with no 202 yet: an answer whose 202 will not come, and which waits for a sync, is not.
