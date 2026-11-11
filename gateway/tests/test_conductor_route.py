@@ -347,6 +347,17 @@ def test_a_failed_identity_launch_is_not_made_either(tmp_path):
                                                       "refusal; pane=\"\"")), "uncertain", None),
     (failed(1, delivery_failed("pane_gone", "target pane is gone; message not submitted")), "uncertain", None),
     (failed(1, delivery_failed("a_later_delivery", NO_KEYS_TYPED)), "uncertain", None),  # a value it does not know
+    # The coordinator's ruling on Task 40d (in the final wave): agent-deck 1.16.38's own nothing-typed set, as its queue
+    # worker reads it (`notSentDeliveries`), whatever the error; the rest of its deliveries may have typed.
+    (failed(1, delivery_failed("composer_blocked", NO_KEYS_TYPED)), "refused", "not_sent"),
+    (failed(1, delivery_failed("composer_blocked", "composer is not empty; message not submitted")),
+     "refused", "not_sent"),
+    (failed(1, delivery_failed("target_busy", "another send holds the session's lock")), "refused", "not_sent"),
+    (failed(1, delivery_failed("acceptance_refused", "")), "refused", "not_sent"),
+    (failed(1, {**delivery_failed("composer_blocked", "x"), "error": None}), "refused", "not_sent"),
+    (failed(1, delivery_failed("line_too_long", "line of 9000 bytes; message not submitted")), "uncertain", None),
+    (failed(1, delivery_failed("queued", NO_KEYS_TYPED)), "uncertain", None),
+    (failed(1, {**delivery_failed("composer_blocked", NO_KEYS_TYPED), "success": True}), "uncertain", None),
     (failed(1, NOT_FOUND), "uncertain", None),  # an error that exit 1 gives may follow typing
     (failed(2, {**NOT_FOUND, "delivery": "typed_not_submitted"}), "uncertain", None),  # past the send: a panic
     (failed(2, SENT), "uncertain", None)])  # a success, then exit 2: a panic after the reply
@@ -386,6 +397,18 @@ def test_the_send_keeps_its_identity_baseline_and_prompt_and_records_no_text(tmp
         "device_id": "7c1e2b9a40d3", "message_id": MID}
     assert text not in json.dumps(records(ctx, "conductor-send"))
     assert all(text not in r.getMessage() and "(echoed text)" not in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("delivery", ["composer_blocked", "target_busy", "acceptance_refused", "menu_open"])
+def test_a_send_that_agent_deck_says_it_typed_nothing_of_is_logged_with_its_delivery(tmp_path, caplog, delivery):
+    # The coordinator's ruling on Task 40d (in the final wave): the delivery of a refusal before typing is in the log.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls, sent=failed(1, delivery_failed(delivery, NO_KEYS_TYPED)))
+    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [{k: v for k, v in e.items() if k != "at"} for e in logged if e["event"] == "send.not_typed"] == [
+        {"event": "send.not_typed", "send": got["send_id"], "delivery": delivery}]
 
 
 def test_a_tagged_send_is_logged_by_its_id_alone(tmp_path, caplog):
