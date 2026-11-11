@@ -883,7 +883,7 @@ agentinbox://pair?v=1&env=prod&gw=hera&code=<22>&lan=<ipv4>:<port>&wg=<ipv4>:<po
 |---|---|
 | `v` | 1 |
 | `env` | `prod` or `dev` (C4.6) |
-| `gw` | the gateway's name, shown on the phone |
+| `gw` | the gateway's name, shown on the phone as data on one line: not empty, at most 64 Unicode scalars, none of them a control, line or paragraph separator, or format character; any other `gw` makes the link malformed |
 | `code` | the one-time code: 128 random bits, base64url without padding. Valid 5 minutes and consumed on first use; the gateway keeps only its SHA-256 |
 | `lan`, `wg` | the two listeners, each an IPv4 address in 10/8, 172.16/12, 192.168/16 or 100.64/10, or in 127/8 when `env` is `dev`; the app tries `lan` first, and refuses a link with a listener anywhere else with `pair_code_invalid`'s line |
 | `pin` | the leaf certificate's SPKI SHA-256, hex (CC-2) |
