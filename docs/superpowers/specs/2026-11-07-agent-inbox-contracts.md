@@ -246,11 +246,11 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 
 | `source` | `kind` | Id | §4.3 rows |
 |---|---|---|---|
-| `menu` | `poll`, or `yesno` with exactly two real options, one affirming and one refusing | `qna:`; `menu:` for a missed menu | 1, 3, 12, 13, 19 |
+| `menu` | `poll`, or `yesno` with exactly two real options, one affirming and one refusing | `qna:`; `menu:` for a missed menu; `page:` for a menu that the scanner paged and the router could not drive | 1, 3, 12, 13, 19 |
 | `review` | `yesno` (Submit answers, Cancel) | `qna:` | 2 |
 | `goal-draft` | `yesno` (Confirm, Cancel) | `qna:` | 4 |
 | `prose-yesno` | `yesno` | `qna:` | 5 |
-| `permission` | `yesno` | `qna:` | 6 (state `policy`, history only), 7, 8 |
+| `permission` | `yesno` | `qna:`; `page:` for a dialog that the scanner paged and the router did not register | 6 (state `policy`, history only), 7, 8 |
 | `steward` | `poll` with letters | `stq:` | 11 |
 | `discussion` | `chat` | `chat:` | 9 |
 | `conductor` | `chat` with a conductor or steward | `chat:` | none (§7.8) |
