@@ -12,20 +12,21 @@ names the conductor that the chat or the call was accepted for, so that a remote
 conductor's id takes no send (`session_changed`, nothing sent; the whole-branch review's F7); the write must be allowed
 through the copy on the `conductor` path, as when it was accepted (`router.writable_copy`, the three routes' one check:
 the kill switch and the breaker, a copy approved with its files intact, and the path's pause: `router_drift`, or
-`not_sent` for the kill switch and the breaker); and the session's identity is taken, the approved copy's own
-`direct_threads.identity_for` (C8.3) through the launcher's `identity`, and then a `snapshot` baseline of its transcript
-with that identity (§7.5), both kept in the send's row just before agent-deck is called, while the row is still
-`sending` and the write that the send carries is still wanted, as its caller reads it in that transaction (the steward
-executor's answer still `sending`, not settled by the engine or withdrawal while the send waited for the lock: else
-`not_sent`, nothing typed; the review of Task 35c). An identity made of the catalog's fields would fail the copy's
-`Live.validate`, and no reply would join; a send whose identity or baseline cannot be had is not made
-(`session_changed`), since no reply to it could be matched. The chat then takes a `fresh-context` divider when the
-session's `claude_session_id`, as the identity names it, is not the one that the last send to the session took its
-identity in (§7.7, UX-9): agent-deck's listing as the copy reads it at the send, which the gateway's catalog follows up
-to 10 s behind, so that no restart between two sends goes unseen. The divider stands just before John's message that the
-send carries, with his message's time to the millisecond before it, since the send that met the new conversation is that
-message's (the coordinator's ruling on Task 34); a send that carries none draws it at the send. The text goes on stdin,
-and no log holds it or agent-deck's echo of it (`message`).
+`not_sent` for the kill switch and the breaker), a check made again just before agent-deck is called, so that a switch
+set while the identity and the baseline are taken stops the send (M19 of the whole-branch review); and the session's
+identity is taken, the approved copy's own `direct_threads.identity_for` (C8.3) through the launcher's `identity`, and
+then a `snapshot` baseline of its transcript with that identity (§7.5), both kept in the send's row just before
+agent-deck is called, while the row is still `sending` and the write that the send carries is still wanted, as its
+caller reads it in that transaction (the steward executor's answer still `sending`, not settled by the engine or
+withdrawal while the send waited for the lock: else `not_sent`, nothing typed; the review of Task 35c). An identity made
+of the catalog's fields would fail the copy's `Live.validate`, and no reply would join; a send whose identity or
+baseline cannot be had is not made (`session_changed`), since no reply to it could be matched. The chat then takes a
+`fresh-context` divider when the session's `claude_session_id`, as the identity names it, is not the one that the last
+send to the session took its identity in (§7.7, UX-9): agent-deck's listing as the copy reads it at the send, which the
+gateway's catalog follows up to 10 s behind, so that no restart between two sends goes unseen. The divider stands just
+before John's message that the send carries, with his message's time to the millisecond before it, since the send that
+met the new conversation is that message's (the coordinator's ruling on Task 34); a send that carries none draws it at
+the send. The text goes on stdin, and no log holds it or agent-deck's echo of it (`message`).
 
 The text is typed now, `--no-wait`, as the director's worker sends, and only while an input prompt shows before each of
 its batches, `--require-input-prompt`: without `--no-wait`, agent-deck 1.16.38 queues a `--json` send for a worker of
@@ -285,10 +286,11 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
         if taken is None or taken.get("outcome") == "held" or not isinstance(taken.get("state"), dict):
             log_event("conductor.no_baseline", session=attempt.session_id, op=attempt.op)
             return _settle(ctx, send_id, attempt, "refused", "session_changed", ctx.clock.now())
-        if not _baselined(ctx, send_id, attempt, {"identity": identity, "state": taken["state"]}, wanted):
-            # never to be made: refused `not_sent`, its write no longer wanted, or, settled meanwhile, what that settle
-            # gave the row, which `_settle` returns
-            return _settle(ctx, send_id, attempt, "refused", "not_sent", ctx.clock.now())
+        refused = _baselined(ctx, send_id, attempt, {"identity": identity, "state": taken["state"]}, wanted)
+        if refused is not None:
+            # never to be made: refused by its code, its write no longer wanted or the switches set meanwhile, or,
+            # settled meanwhile, what that settle gave the row, which `_settle` returns
+            return _settle(ctx, send_id, attempt, "refused", refused, ctx.clock.now())
         flight.called_at = ctx.clock.monotonic()
         result = await ctx.run(send_argv(ctx.cfg, current), stdin=text, timeout=SEND_TIMEOUT_S,
                                env=development_env(ctx.cfg))
@@ -305,24 +307,33 @@ def _its_conductor(session: Session, conductor: str | None) -> bool:
 
 
 def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
-               wanted: Callable[[sqlite3.Connection], bool] | None = None) -> bool:
-    """In one transaction, before agent-deck is called, and only while the send's row is still `sending`, so that a
-    send settled meanwhile is never made, and while its write is still `wanted`, read in this transaction, so that
-    nothing is typed for a write settled while the send waited for the session's lock (the review of Task 35c): the
-    chat's fresh-context divider (`_fresh_context`), and the row's baseline, the identity and the snapshot's state,
-    which a cut-off row's settle reads as the send having gone so far that it may have been typed. Whether the send is
-    still to be made."""
+               wanted: Callable[[sqlite3.Connection], bool] | None = None) -> str | None:
+    """In one transaction, just before agent-deck is called, and only while the send's row is still `sending`, so
+    that a send settled meanwhile is never made; while its write is still `wanted`, read in this transaction, so that
+    nothing is typed for a write settled while the send waited for the session's lock (the review of Task 35c); and
+    while the copy still allows it, the three routes' one check made again (`router.writable_copy`: the kill switch,
+    the breaker, the copy's files and the path's pause), so that a switch set while the copy took the session's
+    identity and its snapshot, each up to the launcher's 30 s, stops the send (M19 of the whole-branch review), the
+    paths that a failed files check pauses kept: the chat's fresh-context divider (`_fresh_context`), and the row's
+    baseline, the identity and the snapshot's state, which a cut-off row's settle reads as the send having gone so far
+    that it may have been typed. None for a send still to be made, else the code of its refusal: `not_sent`, or
+    `router_drift` for the copy and the path."""
     with txn(ctx.db):
         if ctx.db.execute("SELECT 1 FROM conductor_sends WHERE send_id = ? AND state = 'sending'",
                           (send_id,)).fetchone() is None:
-            return False
+            return "not_sent"
         if wanted is not None and not wanted(ctx.db):
             log_event("conductor.not_wanted", send=send_id, op=attempt.op)
-            return False
+            return "not_sent"
+        try:
+            writable_copy(ctx, ctx.clock.now(), path="conductor")
+        except GatewayError as refusal:  # caught here, so that a pause the files check wrote is committed
+            log_event("conductor.refused_at_send", send=send_id, op=attempt.op, code=refusal.code)
+            return "router_drift" if refusal.code == "router_drift" else "not_sent"
         _fresh_context(ctx, attempt, baseline["identity"].get("thread"), ctx.clock.now())
         ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ?",
                        (json.dumps(baseline, ensure_ascii=False), send_id))
-    return True
+    return None
 
 
 def _where(session: Session) -> str:

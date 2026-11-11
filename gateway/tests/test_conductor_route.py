@@ -2221,3 +2221,44 @@ def test_a_reply_that_expired_with_no_chat_keeps_the_request_its_poll_gave(tmp_p
     (row,) = rows(ctx)
     assert row["state"] == "held" and json.loads(row["baseline"])["request_id"] == "req-1"
 
+
+
+# M19 of the whole-branch review: the kill switch, the breaker, the copy's files and the path's pause are checked
+# again just before agent-deck is called, in the transaction that keeps the send's baseline, so that a switch set
+# while the copy takes the session's identity or its snapshot stops the send, nothing typed.
+
+class DriftingCopy:
+    """The copy's guard of `make_ctx`, whose files stop matching once `drift` is set."""
+    def __init__(self):
+        self.drift = False
+    def check_files(self, now):
+        return not self.drift
+    async def check_stores(self, now):
+        return []
+
+
+@pytest.mark.parametrize("switch,code", [("kill_switch", "not_sent"), ("breaker", "not_sent"),
+                                         ("paused", "router_drift"), ("files", "router_drift")])
+def test_a_switch_set_while_the_copy_takes_the_identity_stops_the_send(tmp_path, switch, code):
+    ctx, _ = setup(tmp_path)
+    ctx.copy = DriftingCopy()
+    plain = answering(ctx.calls)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        if str(LAUNCHER) in argv and argv[-1] == "identity":
+            if switch == "kill_switch":
+                ctx.cfg.kill_switch_path.touch()
+            elif switch == "breaker":
+                for _ in range(3):
+                    ctx.switches.note_digest_mismatch(float(NOW))
+            elif switch == "paused":
+                ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+            else:
+                ctx.copy.drift = True
+        return await plain(argv, stdin=stdin, timeout=timeout, env=env)
+    ctx.run = runner
+    got = run(send(ctx, steward_session(ctx), "digest", chat_id=STEWARD_CHAT, op="digest"))
+    assert (got["state"], got["code"]) == ("refused", code) and sends(ctx) == []
+    assert [call[0][-1] for call in ctx.calls] == ["identity", "transcript"]  # both taken, then nothing typed
+    (row,) = rows(ctx)
+    assert (row["state"], row["baseline"]) == ("refused", None)  # never baselined: no cut-off reads it as typed
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
