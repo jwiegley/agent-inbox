@@ -1899,6 +1899,30 @@ import AgentInboxFixtures
         #expect(f.strip?.text == "Answered 1 · ares-pipeline · Undo" && f.strip?.line == "Answered 1 · ares-pipeline")
     }
 
+    /// Ruling on Task 35b's strip and hera's `receipt.text`: the strip drops exactly the trailing ` · Undo` segment of a held
+    /// receipt's line while it draws the Undo button, for hera's own text as for the device's templates, and trims nothing else
+    /// of it: a ` · Undo` that is not the last segment stays, and a text that does not end in it is drawn as hera sent it.
+    @Test func theStripDropsOnlyTheTrailingUndoSegmentOfHerasOwnReceiptText() async throws {
+        func held(_ text: String) -> String {
+            #"{"state": "held", "code": null, "text": "\#(text)", "at": null}"#
+        }
+        for (sent, drawn) in [
+            ("Answered 1 · Undo", "Answered 1"),
+            ("Answered 1 · Undo · ares-pipeline", "Answered 1 · Undo · ares-pipeline"),
+            ("Answered 1 · Undo · Undo", "Answered 1 · Undo"),
+            ("Answered 1 · undo", "Answered 1 · undo"),
+            ("Answered 1 ·Undo", "Answered 1 ·Undo"),
+        ] {
+            let t = ScriptedTransport()
+            t.on("POST", "/v1/items/\(poll)/answer", status: 202,
+                 json: accepted("6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", receipt: held(sent)))
+            let (f, _, _) = try make(t)
+            _ = await f.answer(item(poll), key: "1", condition: nil, path: .screen)
+            #expect(f.strip?.text == sent, "hera's text is kept as it was sent")
+            #expect(f.strip?.undoable == true && f.strip?.line == drawn, "\(sent)")
+        }
+    }
+
     @Test func theHoldAndTheStripsLines() {
         #expect(HoldPolicy.holdMs(seconds: -1, voiceOver: true) == 0 && HoldPolicy.holdMs(seconds: 5, voiceOver: false) == 5000)
         #expect(HoldPolicy.holdMs(seconds: 6, voiceOver: false) == 5000 && HoldPolicy.holdMs(seconds: 4, voiceOver: true) == 8000)
