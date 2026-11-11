@@ -61,6 +61,7 @@ steward call to a question that another write holds, or that is decided, is `alr
 `chat_unavailable`, since the route has nowhere to send it. What the steward calls share is here (`_steward_files`,
 `steward_route`, `place_typed`), for Digest and D-n undo as well (`api.chats`).
 """
+import base64
 import copy
 import json
 import re
@@ -70,7 +71,7 @@ from typing import NoReturn
 from aiohttp import web
 
 from agent_inbox import ids
-from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
+from agent_inbox.api.app import BODY, DEVICE, _refusal_recorded, json_body, json_response, request_sig
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
@@ -507,7 +508,10 @@ def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, give
     with the answer, whose receipt is `held`; the answer's row of `answers`, bound to its tuple, with its receipt, the
     request's signature, which R1 writes to its task log (C8.2), and what its applier sends; and the `answer` record,
     with the request's signature, `replayed` false, as a replay's says true (the coordinator's ruling on Tasks 30c and
-    31, in 35c). C3.1's 202 body."""
+    31, in 35c), the tap's time and the outbox flag, which the row of `answers` holds only until prune, and the body
+    as it was signed, in base64, so that its digest, and then its signature, can be checked off hera against the
+    answer it carried: ids, an option's key, a display digest, a time and a steward's condition, never an item's text
+    (§12.9; M37 and M53 of the whole-branch review). C3.1's 202 body."""
     sig, db = request_sig(request), ctx.db
     with txn(db):
         hold = ctx.holds.place(device_id, "answer", item["id"], given["hold_ms"], now, answer_id=given["answer_id"],
@@ -519,7 +523,9 @@ def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, give
         bind_write(db, device_id, given["answer_id"], "answer", item["id"], binding, hold["hold_id"], receipt, payload,
                    sig, now)
         append_audit(db, audit_body("answer", now, request_sig=sig, device_id=device_id, answer_id=given["answer_id"],
-                                    target=item["id"], path=given["path"], verdict="accepted", replayed=False), now)
+                                    target=item["id"], path=given["path"], given_at=given["given_at"],
+                                    outbox=given["outbox"], body_base64=base64.b64encode(request[BODY]).decode("ascii"),
+                                    verdict="accepted", replayed=False), now)
     ctx.bus.notify()
     return _accepted(hold["hold_id"], hold["due_at"], item["id"], given["answer_id"], receipt, replayed=False)
 

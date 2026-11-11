@@ -789,3 +789,29 @@ def test_an_item_being_sent_refuses_a_second_answer_naming_the_first(tmp_path):
     status, got = run(go())
     assert (status, got["error"]["code"], got["winner"]["by"], got["winner"]["device_id"]) == (
         409, "already_answered", "app", d)
+
+
+# M37 and M53 of the whole-branch review (ruled): the accepted answer's record keeps the request's body as it was
+# signed, in base64, so that off hera its Content-Digest, and then its signature, can be tied to the answer id and the
+# choice it carried, and the tap's time and the outbox flag, which the row of `answers` holds only until prune.
+
+def test_the_accepted_answers_record_keeps_its_signed_body_its_tap_and_its_outbox(tmp_path):
+    import base64
+    from agent_inbox.sigs import content_digest
+    ctx, d, _ = setup(tmp_path)
+    sent = body(given_at="2026-11-07T22:20:01.500Z", outbox=True)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", "/v1/items/qna:2b3b5c56de32/answer", body=sent, keyid=d + ".sig", scalar=1,
+                             created=NOW)
+            assert r.status == 202
+            r = await signed(c, "POST", "/v1/items/qna:2b3b5c56de32/answer", body=sent, keyid=d + ".sig", scalar=1,
+                             created=NOW)
+            assert (await r.json())["replayed"] is True
+    run(go())
+    accepted, replayed = [json.loads(row["body"]) for row in ctx.db.execute(
+        "SELECT body FROM audit WHERE op = 'answer' ORDER BY seq")]
+    assert base64.b64decode(accepted["body_base64"], validate=True) == sent
+    assert content_digest(base64.b64decode(accepted["body_base64"])) == accepted["content_digest"]
+    assert (accepted["given_at"], accepted["outbox"], accepted["replayed"]) == ("2026-11-07T22:20:01.500Z", True, False)
+    assert "body_base64" not in replayed  # the answer's record is the accepted one's
