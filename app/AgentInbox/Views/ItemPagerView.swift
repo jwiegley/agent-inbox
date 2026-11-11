@@ -485,14 +485,10 @@ struct ItemPagerView: View {
         }
     }
 
-    /// The key of the answer armed on `screen`, while its bar still offers that option to be armed (§6.7): once the item
-    /// resolves, changes on screen, or has an answer on its way, the arming lapses.
+    /// The key of the answer armed on `screen`, while its bar still offers that option to be armed (§6.7), as Core decides
+    /// it (`KeyMap.armedKey(_:on:)`; M51).
     private func armedKey(on screen: ShownScreen?) -> String? {
-        guard let armed, let screen, armed.itemId == screen.item.id,
-              case .options(let buttons, let sheet, _, _, _, _, true) = screen.bar,
-              (sheet ?? buttons).contains(where: { $0.key == armed.key && $0.enabled })
-        else { return nil }
-        return armed.key
+        KeyMap.armedKey(armed.map { ($0.itemId, $0.key) }, on: screen)
     }
 
     /// What the keys do on the item shown, `screen`, whose armed answer is `armedKey`, in `walk` (§6.7, §6.10, §11), as the

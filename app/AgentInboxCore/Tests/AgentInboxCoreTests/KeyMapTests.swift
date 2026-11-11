@@ -95,6 +95,39 @@ import AgentInboxFixtures
         #expect(AnswerBar.notice(chat: nil).optionButtons(armedKey: "1").isEmpty)
     }
 
+    /// M51: an answer armed on a risky item lapses once the screen John sees no longer offers that option to be armed: another
+    /// item, the item resolved or changed on screen, an answer on its way or queued, the option disabled or gone, or a bar that
+    /// arms nothing. While it stands, its key is the one Return answers.
+    @Test func anArmedAnswerLapsesWhenTheScreenNoLongerOffersIt() throws {
+        let risky = try fixture("qna:4a5b6c7d8e9f"), poll = try fixture("qna:2b3b5c56de32")
+        func key(_ armed: (itemId: String, key: String)?, _ item: Item, version: Item? = nil, local: LocalState = LocalState())
+            -> String?
+        {
+            KeyMap.armedKey(
+                armed, on: ShownScreen.make(item: item, version: version, now: now, timeZone: tz, size: .standard, local: local))
+        }
+        let armed = (itemId: risky.id, key: "1")
+        #expect(key(armed, risky) == "1")
+        #expect(KeyMap.armedKey(armed, on: nil) == nil && key(nil, risky) == nil)
+        #expect(key(armed, try fixture("qna:9f3c0d1e2a4b")) == nil, "another item")
+        var resolved = risky
+        resolved.stream = nil
+        #expect(key(armed, resolved) == nil, "the item resolved")
+        var changed = risky
+        changed.displayDigest = String(repeating: "0", count: 64)
+        #expect(key(armed, changed, version: risky) == nil, "the item changed on screen")
+        #expect(key(armed, risky, local: LocalState(sending: [risky.id])) == nil, "an answer on its way")
+        #expect(key(armed, risky, local: LocalState(queued: [risky.id])) == nil, "an answer queued")
+        var disabled = risky
+        disabled.options = risky.options?.map {
+            ItemOption(key: $0.key, label: $0.label, description: $0.description, recommended: $0.recommended,
+                       enabled: $0.key != "1", disabledReason: $0.key == "1" ? "Not now" : nil)
+        }
+        #expect(key(armed, disabled) == nil && key((risky.id, "2"), disabled) == "2", "the option disabled")
+        #expect(key((risky.id, "7"), risky) == nil, "an option it does not have")
+        #expect(key((poll.id, "1"), poll) == nil, "a routine bar arms nothing")
+    }
+
     /// Nowhere the bar offers no answers does a key pick one: a withheld Positron item, an answer on its way or queued, a
     /// steward that is not ready, a dialog that needs the pane, a value this build does not know, a notice; nor does any key
     /// but a digit, Y and N.

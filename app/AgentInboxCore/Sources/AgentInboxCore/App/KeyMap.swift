@@ -189,4 +189,17 @@ public enum KeyMap {
         }
         return (sheet ?? buttons).first { $0.key == key && $0.enabled }
     }
+
+    /// The key of the answer `armed` on a risky or protected item, the item's id and the option's key, while `screen`, the
+    /// screen John sees, still offers that option to be armed (§6.7; M51): the same item, an armed options bar, and the option
+    /// enabled on it or on the sheet of every option. The arming lapses, `nil`, once the screen shows another item, or the
+    /// item resolves, changes on screen, has an answer on its way or queued, or its option is disabled or gone, since its bar
+    /// then offers no such option; so that Return never answers what John did not arm on what he sees.
+    public static func armedKey(_ armed: (itemId: String, key: String)?, on screen: ShownScreen?) -> String? {
+        guard let armed, let screen, armed.itemId == screen.item.id,
+              case .options(let buttons, let sheet, _, _, _, _, true) = screen.bar,
+              (sheet ?? buttons).contains(where: { $0.key == armed.key && $0.enabled })
+        else { return nil }
+        return armed.key
+    }
 }
