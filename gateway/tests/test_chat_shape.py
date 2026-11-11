@@ -692,6 +692,27 @@ from agent_inbox.shape.chats import prose_parts
 def test_the_ask_loses_its_marker_and_is_never_a_line_inside_a_fence(text, ask):
     assert prose_ask(text) == ask
 
+# M9 of the whole-branch review: an abbreviation's period, and the last period of a dotted token, end no sentence.
+@pytest.mark.parametrize("text,ask", [
+    ("Should I use e.g. the JSON format?", "Should I use e.g. the JSON format?"),
+    ("Shall I proceed with Dr. Smith's plan?", "Shall I proceed with Dr. Smith's plan?"),
+    ("Shall I tag v1.2. now?", "Shall I tag v1.2. now?"),
+    ("Should I push the branch, e.g. to origin?", "Should I push the branch, e.g. to origin?"),
+    ("Is it ok, i.e. safe?", "Is it ok, i.e. safe?"), ("Fix x, y, etc. first?", "Fix x, y, etc. first?"),
+    ("Tabs vs. spaces?", "Tabs vs. spaces?"), ("Is it fixed, cf. #12?", "Is it fixed, cf. #12?"),
+    ("Ask Mr. Lee, Mrs. Ito or Ms. Roe?", "Ask Mr. Lee, Mrs. Ito or Ms. Roe?"),
+    ("Done with U.S. builds. Next?", "Next?"),  # the dotted token's own period: then a sentence does end
+    ("It is done. Shall I go on?", "Shall I go on?"), ("I read it. Dr. Who? No.", "Dr. Who?"),
+])
+def test_an_abbreviation_ends_no_sentence(text, ask):
+    assert prose_ask(text) == ask
+
+
+def test_an_abbreviation_keeps_the_asks_action_in_the_ask():
+    item = chat([dataclasses.replace(D, context="Should I push the branch, e.g. to origin?")])[0]
+    assert item["risk"] == {"level": "protected", "rule": "vocab:push", "context_word": None}
+
+
 @pytest.mark.parametrize("text,ask,before", [
     ("I will push the branch. Shall I go on?", "Shall I go on?", "I will push the branch."),
     ("Shall I go on? Then I will push the branch.", "Shall I go on?", None),
@@ -703,10 +724,12 @@ def test_the_ask_loses_its_marker_and_is_never_a_line_inside_a_fence(text, ask):
 def test_the_context_of_an_ask_is_everything_before_it(text, ask, before):
     assert prose_parts(text) == (ask, before)
 
-def test_a_chats_risk_reads_the_words_before_its_ask_and_none_after():
+def test_a_chats_risk_reads_the_words_before_its_ask_and_after_it():
+    # Amended for M8 of the whole-branch review: the risk's context is the message with the ask's sentence removed,
+    # what stands before it and after it; the ask stays the question.
     after = chat([dataclasses.replace(D, context="Shall I go on? Then I will push the branch.")])[0]
     assert (after["ask"], after["risk"]) == ("Shall I go on?", {"level": "routine", "rule": None,
-                                                                "context_word": None})
+                                                                "context_word": "push"})
     before = chat([dataclasses.replace(D, context="I will push the branch. Shall I go on?")])[0]
     assert before["risk"]["context_word"] == "push"
     silent = chat([dataclasses.replace(D, context="I will push the branch.")])[0]  # no ask: the message is the context

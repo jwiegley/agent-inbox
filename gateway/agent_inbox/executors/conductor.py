@@ -132,7 +132,7 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, TIMEOUT_S, Transcripts
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.chats import prose_parts, quick_replies, shape_conductor_chat
+from agent_inbox.shape.chats import around_ask, prose_parts, quick_replies, shape_conductor_chat
 from agent_inbox.shape.risk import assess
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, REFUSALS, GatewayError
@@ -1063,9 +1063,9 @@ def _with_reply(chat: dict, reply: dict | None, turn: str, *, bring_back: bool) 
     out = copy.deepcopy(chat)
     out["chat"]["turn"] = turn
     if reply is not None:
-        ask, before = prose_parts(reply["text"])
+        ask = prose_parts(reply["text"])[0]
         out.update(since=reply["at"], ask=ask,
-                   risk=assess(ask=ask, options=[], command=None, context=before if ask is not None else reply["text"]))
+                   risk=assess(ask=ask, options=[], command=None, context=around_ask(reply["text"])))
         out["chat"].update(last_agent_at=reply["at"], quick_replies=quick_replies(ask))
     if bring_back and out["state"] in _BROUGHT_BACK:
         out = reopen(out)

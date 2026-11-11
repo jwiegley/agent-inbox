@@ -378,12 +378,13 @@ def test_a_prose_pages_words_are_assessed_as_a_chats_are():
     marked = shaped(said("I will push to origin. Shall I go on?"))  # a word only the context holds protects nothing
     assert marked["risk"] == {"level": "routine", "rule": None, "context_word": "push"}
     assert shaped(said("Which layout?"))["risk"]["level"] == "routine"  # no floor but routine (§4.6)
-    # The risk's context is everything before the ask (§6.3; the coordinator's ruling on Task 25c, applied in Task
-    # 30c), while the item still serves the whole text as the pane showed it.
+    # The risk's context is the text with the ask's sentence removed, before it and after it (§6.3; the coordinator's
+    # ruling on Task 25c, amended for M8 of the whole-branch review), while the item still serves the whole text as the
+    # pane showed it.
     after = shaped(said("Shall I go on? Then I will push to origin."))
     assert (after["ask"], after["context"], after["risk"]) == (
         "Shall I go on?", "Shall I go on? Then I will push to origin.",
-        {"level": "routine", "rule": None, "context_word": None})
+        {"level": "routine", "rule": None, "context_word": "push"})
 
 
 def test_a_prose_page_whose_session_nobody_knows_is_a_notice_not_a_chat_with_no_session():

@@ -52,6 +52,12 @@ _HOLDS = {"not-sent": "held_unsent", "uncertain": "held_uncertain", "no-reply": 
 # (the coordinator's ruling on Task 25c).
 _CLOSERS = "*_\"')»"
 _SENTENCE_END = re.compile(rf"[.!?][{re.escape(_CLOSERS)}]*(?=\s)")
+# A period that ends no sentence (M9 of the whole-branch review): an abbreviation's, compared without its case, and the
+# last of a token whose periods join letters or digits (`e.g.`, `v1.2.`); the word it ends is read without the
+# brackets, quotes and emphasis that may open it.
+_ABBREVIATIONS = ("e.g", "i.e", "etc", "vs", "cf", "dr", "mr", "mrs", "ms")
+_DOTTED = re.compile(r"\w+(?:\.\w+)+")
+_OPENERS = "([{\"'*_«"
 _LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|[0-9]+\.)[ \t]")
 _ONE_LINE = re.compile(r"[ \t]*(?:#{1,6}(?:[ \t]|$)|\|)")  # a heading or a table row
 _FENCE = re.compile(r"[ \t]*```")
@@ -101,14 +107,39 @@ def _blocks(text: str) -> list[tuple[int, str]]:
 
 def _sentences(block: str) -> list[tuple[int, str]]:
     """`block`'s sentences, each trimmed, with where each starts in `block`: it breaks after each `.`, `!` or `?` that
-    white space follows, closing characters and all, so a `?` inside a word or a URL ends none."""
-    cuts = [0, *(end.end() for end in _SENTENCE_END.finditer(block)), len(block)]
+    white space follows, closing characters and all, so a `?` inside a word or a URL ends none, but for a period that
+    ends an abbreviation or a dotted token (`_ends_sentence`)."""
+    cuts = [0, *(end.end() for end in _SENTENCE_END.finditer(block) if _ends_sentence(block, end.start())), len(block)]
     found = []
     for start, end in zip(cuts, cuts[1:]):
         piece = block[start:end]
         if sentence := piece.strip():
             found.append((start + len(piece) - len(piece.lstrip()), sentence))
     return found
+
+
+def _ends_sentence(block: str, at: int) -> bool:
+    """Whether the mark at `at` in `block` ends a sentence: a `!` or a `?` does, and a period unless it ends one of
+    `_ABBREVIATIONS`, as `e.g.` and `Dr.` do, or a token whose periods join letters or digits, as `v1.2.` does (M9 of
+    the whole-branch review)."""
+    if block[at] != ".":
+        return True
+    words = block[:at].split()
+    word = words[-1].lstrip(_OPENERS) if words else ""
+    return not (word.lower() in _ABBREVIATIONS or _DOTTED.fullmatch(word))
+
+
+def _ask_at(text: str | None) -> tuple[str, int, int] | None:
+    """The ask of a prose message (`prose_parts`), and where its sentence starts and ends in `text`; None for no text,
+    and for a text with no question sentence."""
+    if not text:
+        return None
+    found = [(at + start, sentence) for at, block in _blocks(text) for start, sentence in _sentences(block)]
+    for start, sentence in reversed(found):
+        if sentence.rstrip(_CLOSERS).endswith("?"):
+            bare = _MARKER.sub("", _QUOTE_MARKS.sub("", sentence).strip())
+            return _CLOSING_EMPHASIS.sub("", _OPENING_EMPHASIS.sub("", bare)), start, start + len(sentence)
+    return None
 
 
 def prose_parts(text: str | None) -> tuple[str | None, str | None]:
@@ -120,14 +151,23 @@ def prose_parts(text: str | None) -> tuple[str | None, str | None]:
     blockquote's markers on its lines, a list item's or a heading's marker, and the emphasis that opens and closes it.
     Its context is the text before its sentence, trimmed, None where nothing comes before it. (None, None) for no text,
     and for a text with no such sentence."""
-    if not text:
+    found = _ask_at(text)
+    if found is None:
         return None, None
-    found = [(at + start, sentence) for at, block in _blocks(text) for start, sentence in _sentences(block)]
-    for start, sentence in reversed(found):
-        if sentence.rstrip(_CLOSERS).endswith("?"):
-            bare = _MARKER.sub("", _QUOTE_MARKS.sub("", sentence).strip())
-            return _CLOSING_EMPHASIS.sub("", _OPENING_EMPHASIS.sub("", bare)), text[:start].strip() or None
-    return None, None
+    ask, start, _ = found
+    return ask, text[:start].strip() or None
+
+
+def around_ask(text: str | None) -> str | None:
+    """The words of a prose message that its risk reads beside its ask, as its context (§6.3, §4.6): the message with
+    the ask's sentence removed, what stands before it and what stands after it, trimmed, None where nothing does, so
+    that no word after the ask goes unread (M8 of the whole-branch review); the whole message where it asks nothing;
+    None for no text. What an item serves as its context is not this."""
+    found = _ask_at(text)
+    if found is None:
+        return text or None
+    _, start, end = found
+    return "\n".join(part for part in (text[:start].strip(), text[end:].strip()) if part) or None
 
 
 def prose_ask(text: str | None) -> str | None:
@@ -269,8 +309,9 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     the agent's reply (`reply:<event>`). A reply is at its turn's `sent_at`, else its `created`, since C8.4 records no
     completion time; an opening question is at its discussion's `created`. `since` and `chat.last_agent_at` are the
     newest agent message's time, and the item's `ask` that message's ask, from which the chips come. The risk is
-    `assess` over that ask, no options and no command, with everything before the ask in the message as the context,
-    the whole message where it asks nothing (§6.3, §4.6, C1.2; the coordinator's ruling on Task 25c).
+    `assess` over that ask, no options and no command, with the message as its context but for the ask's sentence,
+    what stands before it and after it, the whole message where it asks nothing (`around_ask`; §6.3, §4.6, C1.2; the
+    coordinator's ruling on Task 25c, and M8 of the whole-branch review).
 
     `chat.binding` is the newest discussion in state `opening` or `active`, the states that R2's submit accepts; one
     that is `new` fills the chat but is never bound. With none, the chat has no route for John's text: its `route` is
@@ -314,9 +355,8 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     item["asker"].update(asker_block(session, location, current.identity), session_id=session_id)
     item["positron"] = is_positron(session, item["asker"]["host"], positron_hosts)
 
-    before = prose_parts(newest["text"])[1] if newest["ask"] is not None else newest["text"]
     item.update(since=newest["at"], ask=newest["ask"], fingerprint=None if bound is None else bound.id,
-                risk=assess(ask=newest["ask"], options=[], command=None, context=before))
+                risk=assess(ask=newest["ask"], options=[], command=None, context=around_ask(newest["text"])))
     item["escapes"]["chat"] = ({"enabled": True, "via": "discussion", "reason": None} if bound is not None
                                else needs_pane_escape("discussion"))
     item["native"].update(discussion_ids=[d.id for d in ordered], request_id=current.request, location=location)
