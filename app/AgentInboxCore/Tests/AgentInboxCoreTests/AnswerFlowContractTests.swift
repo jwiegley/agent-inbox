@@ -1371,10 +1371,13 @@ import AgentInboxFixtures
             #expect(try outbox.all().count == 2 && f.queued == [poll, stq] && f.sending.isEmpty && posts(t).count == 5, "\(status)")
             #expect(f.strip?.undoable == false && f.strip?.until == clock.now + 2, "\(status)")
         }
+        // The re-review of slice C: as above, the Queued strip has gone first, so that the strip asserted is the flush's own.
         let (f, outbox, t) = try await twoQueued()
+        clock.advance(2)
         t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
         await f.flush()
         #expect(try outbox.all().count == 2 && posts(t).count == 6 && f.strip?.text == "Queued: sends when hera answers")
+        #expect(f.strip?.undoable == false && f.strip?.until == clock.now + 2)
     }
 
     /// M11 and the ruling on F26: for each item in `sending` the flow carries the line its bar reads, from the oldest write on
