@@ -39,13 +39,13 @@ public struct PairingInvite: Codable, Equatable, Sendable {
     /// The invite `url` carries, for a build that pairs with `buildEnv` (a Simulator build `dev`, a device build `prod`), at
     /// `now`.
     ///
-    /// Each of C6.1's fields appears exactly once: `v` is `1`; `env` is `prod` or `dev`; `gw` is not empty; `code` is 22
-    /// base64url characters; `lan` and `wg` are each `<ipv4>:<port>`, four octets from 0 to 255 and a port from 1 to 65535,
-    /// at an address hera can have, since the gateway is never reachable from the internet (§13.1; F7): in 10/8, 172.16/12,
-    /// 192.168/16 or 100.64/10, or, for `env` `dev`, the development gateway on this Mac, 127/8; `pin` is 64 lowercase hex;
-    /// `exp` is a number of seconds. Numbers are decimal, as the gateway writes them: no sign, and no
-    /// leading zero, so each listener has one spelling (some address parsers read `010` as octal). Values are read
-    /// percent-decoded, and fields C6.1 does not name are ignored, as unknown JSON keys are (C0.2).
+    /// Each of C6.1's fields appears exactly once: `v` is `1`; `env` is `prod` or `dev`; `gw` is one short line
+    /// (`isOneLine(_:)`); `code` is 22 base64url characters; `lan` and `wg` are each `<ipv4>:<port>`, four octets from 0 to
+    /// 255 and a port from 1 to 65535, at an address hera can have, since the gateway is never reachable from the internet
+    /// (§13.1; F7): in 10/8, 172.16/12, 192.168/16 or 100.64/10, or, for `env` `dev`, the development gateway on this Mac,
+    /// 127/8; `pin` is 64 lowercase hex; `exp` is a number of seconds. Numbers are decimal, as the gateway writes them: no
+    /// sign, and no leading zero, so each listener has one spelling (some address parsers read `010` as octal). Values are
+    /// read percent-decoded, and fields C6.1 does not name are ignored, as unknown JSON keys are (C0.2).
     ///
     /// Throws `malformed` with the name of the first field, in C6.1's order, that is missing, repeated or out of its form, or
     /// with `url` when the link does not start `agentinbox://pair?`; then `wrongEnvironment` with the invite's `env` when it is
@@ -67,7 +67,7 @@ public struct PairingInvite: Codable, Equatable, Sendable {
 
         _ = try field("v") { $0 == "1" ? $0 : nil }
         let env = try field("env", GatewayEnv.init(rawValue:))
-        let gateway = try field("gw") { $0.isEmpty ? nil : $0 }
+        let gateway = try field("gw") { isOneLine($0) ? $0 : nil }
         let code = try field("code") { text in text.wholeMatch(of: /[A-Za-z0-9_-]{22}/) == nil ? nil : text }
         func listener(_ text: String) -> HostPort? {
             HostPort(listener: text).flatMap { $0.isAnAddressHeraCanHave(env: env) ? $0 : nil }
@@ -79,6 +79,21 @@ public struct PairingInvite: Codable, Equatable, Sendable {
         guard env == buildEnv else { throw PairingInviteError.wrongEnvironment(env) }
         guard Date(timeIntervalSince1970: TimeInterval(expires)) > now else { throw PairingInviteError.expired }
         return PairingInvite(env: env, gateway: gateway, code: code, lan: lan, wg: wg, pin: pin, expires: expires)
+    }
+
+    /// Whether `name`, a link's `gw`, is a name the device draws as data on one line under `Lines.differentGateway`: not
+    /// empty, at most 64 Unicode scalars, and none of them a control character (a newline among them), a line or paragraph
+    /// separator, or a format character, such as a bidirectional override, that would break or bend the line, so that a
+    /// link cannot add lines of its own under the device's warning (the re-review of slice B). The gateway's configuration
+    /// constrains its name no further (`gateway.toml`'s `name`).
+    static func isOneLine(_ name: String) -> Bool {
+        let scalars = name.unicodeScalars
+        return !scalars.isEmpty && scalars.count <= 64 && !scalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: true
+            default: false
+            }
+        }
     }
 }
 

@@ -101,6 +101,20 @@ import AgentInboxCore
         #expect(try parse(invite(("gw=hera", "gw=h%C3%A9ra%20one"))).gateway == "h\u{E9}ra one")
     }
 
+    /// The re-review of slice B: `gw` is drawn as data on one line under the different-gateway warning, so a name that would
+    /// break or bend that line, a control character (a newline among them), a line or paragraph separator, or a format
+    /// character such as a bidirectional override, or one longer than 64 characters, is malformed. Any other name is kept as
+    /// sent, spaces and letters beyond ASCII included.
+    @Test func theGatewaysNameIsOneShortLine() throws {
+        for bad in ["hera%0AThis%20is%20your%20usual%20gateway", "hera%0D", "he%09ra", "hera%00", "hera%7F", "hera%C2%85",
+                    "hera%E2%80%A8", "hera%E2%80%A9", "hera%E2%80%AE", "hera%E2%81%A6x", String(repeating: "h", count: 65)] {
+            #expect(throws: PairingInviteError.malformed("gw"), "\(bad)") { try parse(invite(("gw=hera", "gw=\(bad)"))) }
+        }
+        let longest = String(repeating: "h", count: 64)
+        #expect(try parse(invite(("gw=hera", "gw=\(longest)"))).gateway == longest)
+        #expect(try parse(invite(("gw=hera", "gw=hera%20two.local"))).gateway == "hera two.local")
+    }
+
     @Test func listenersAtTheEdgesOfTheirRanges() throws {
         // F7 changes this test: 255.255.255.255 and 0.0.0.0, which it took before, are no address hera can have.
         let i = try parse(invite(("lan=192.168.1.10:7443", "lan=192.168.255.255:65535"), ("wg=10.100.0.1:7443", "wg=10.0.0.0:1")))
