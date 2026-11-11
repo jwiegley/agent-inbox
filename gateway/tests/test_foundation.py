@@ -479,3 +479,47 @@ def test_disable_and_enable_take_the_switch_from_the_state_directory_whatever_ga
     with closing(open_store(tmp_path / "inbox.sqlite3")) as db:
         assert [json.loads(row["body"])["on"] for row in db.execute("SELECT body FROM audit ORDER BY seq")] == [
             True, False]
+
+
+# M29 of the whole-branch review (the coordinator's ruling): the store keeps the environment that made it, meta.env,
+# and an opener of another environment is refused, so that `--env dev` never pairs into production's store and roster
+# with development's rules, and `--env prod` never serves the development gateway's devices; the command says so in one
+# line and exits 2, before anything is asked or written.
+@pytest.mark.parametrize("made,opened", [("prod", "dev"), ("dev", "prod")])
+def test_a_store_made_by_one_environment_is_refused_by_the_other(tmp_path, monkeypatch, capsys, made, opened):
+    # a conductor of the test's own, so that no refusal that failed could lead approve-router to the live one
+    write_toml(tmp_path, f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{tmp_path / "conductor"}"\n')
+    assert main(["--env", made, "--state-dir", str(tmp_path), "audit", "verify"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: pytest.fail("the factor was asked for"))
+    for command in (["audit", "verify"], ["pair", "--name", "iPhone"], ["revoke", "ffffffffffff"],
+                    ["approve-router"]):
+        assert main(["--env", opened, "--state-dir", str(tmp_path), *command]) == 2, command
+        assert capsys.readouterr() == ("", f"agent-inbox: the store {tmp_path / 'inbox.sqlite3'} is the {made} "
+                                           f"gateway's, not the {opened} gateway's: give --env {made}, or the "
+                                           f"{opened} gateway's own --state-dir\n")
+    with closing(open_store(tmp_path / "inbox.sqlite3", made)) as db:
+        assert [row["op"] for row in db.execute("SELECT op FROM audit")] == []  # nothing was written by the other
+
+
+def test_the_store_names_its_environment_from_its_making_and_one_made_unnamed_takes_its_first_namers(tmp_path):
+    from agent_inbox.store import WrongEnvironment, meta_get
+    with closing(open_store(tmp_path / "prod.sqlite3", "prod")) as db:
+        assert meta_get(db, "env") == "prod"
+    with closing(open_store(tmp_path / "unnamed.sqlite3")) as db:  # as a test's store, or one made before meta.env
+        assert meta_get(db, "env") is None
+    with closing(open_store(tmp_path / "unnamed.sqlite3", "dev")) as db:
+        assert meta_get(db, "env") == "dev"
+    with closing(open_store(tmp_path / "unnamed.sqlite3")) as db:  # an opener that names none checks nothing
+        assert meta_get(db, "env") == "dev"
+    with pytest.raises(WrongEnvironment):
+        open_store(tmp_path / "unnamed.sqlite3", "prod")
+
+
+def test_build_context_refuses_a_store_of_the_other_environment(tmp_path):
+    from agent_inbox import server
+    from agent_inbox.store import WrongEnvironment
+    write_toml(tmp_path, 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    open_store(tmp_path / "inbox.sqlite3", "prod").close()  # production's store, given to the development gateway
+    with pytest.raises(WrongEnvironment):
+        server.build_context(load_config("dev", state_dir=tmp_path))

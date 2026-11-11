@@ -233,7 +233,7 @@ def _development(cfg: Config) -> None:
 def _approved(cfg: Config) -> CopyInfo:
     """The router copy approved in the development gateway's own store, whose files match their hashes."""
     _development(cfg)
-    with closing(open_store(cfg.store_path)) as db:
+    with closing(open_store(cfg.store_path, cfg.env)) as db:
         copy = current(db, cfg)
     if copy is None:
         raise FleetError("no router copy is approved for the development gateway: approve one at the terminal with "

@@ -31,7 +31,7 @@ from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import PATHSPECS, approve, router_status
 from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
-from agent_inbox.store import open_ro, open_store
+from agent_inbox.store import WrongEnvironment, open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
 from agent_inbox.vocab import GatewayError, error_body
 
@@ -97,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     """Run the command that `argv` names on the gateway.toml of its environment, or, for a command that reads none,
     `disable` and `enable`, on its state directory's paths alone. A gateway.toml that cannot be read, as one not there,
     or that `load_config` refuses, as one that is not TOML, one with a key not listed or one whose address is not
-    unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`)."""
+    unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`); so is a store that is the
+    other environment's (`store.WrongEnvironment`), which no command acts on."""
     args = build_parser().parse_args(argv)
     paths = StatePaths.of(args.env, args.state_dir)
     if not args.reads_config:
@@ -106,7 +107,11 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.env, args.state_dir)
     except (OSError, ValueError) as err:
         return _config_refused(args, paths, err)
-    return args.fn(args, cfg)
+    try:
+        return args.fn(args, cfg)
+    except WrongEnvironment as err:  # the store is the other gateway's (`store.open_store`): nothing was done
+        print(f"agent-inbox: {err}", file=sys.stderr)
+        return 2
 
 
 def _config_refused(args: argparse.Namespace, paths: StatePaths, err: OSError | ValueError) -> int:
@@ -133,7 +138,7 @@ def _config_refused(args: argparse.Namespace, paths: StatePaths, err: OSError | 
 def audit_verify(args: argparse.Namespace, cfg: Config) -> int:
     """Print `ok <n> records` and return 0, or `broken at <seq>`, naming the first record that does not hold, and
     return 1."""
-    db = open_store(cfg.store_path)
+    db = open_store(cfg.store_path, cfg.env)
     try:
         ok, broken, count = verify_chain(db)
     finally:
@@ -176,7 +181,7 @@ def pair(args: argparse.Namespace, cfg: Config) -> int:
     with the factor again (CC-31). Returns 0 once the terminal has confirmed, else 1. A rekey is refused before the
     factor is asked for when its device is not active. A factor helper refused for its SHA-256 is recorded in the
     audit as `factor-mismatch`."""
-    db = open_store(cfg.store_path)
+    db = open_store(cfg.store_path, cfg.env)
     try:
         return _pair(db, cfg, args.name, args.rekey)
     finally:
@@ -270,7 +275,7 @@ def _wait_for_device(db: sqlite3.Connection, ticket: PairTicket) -> tuple[str, s
 def revoke(args: argparse.Namespace, cfg: Config) -> int:
     """Revoke DEVICE as the terminal (C3.6, design §13.8): print `revoked <id>` and return 0, or say that there is no
     such device and return 1."""
-    db = open_store(cfg.store_path)
+    db = open_store(cfg.store_path, cfg.env)
     try:
         device = revoke_device(db, args.device, "terminal", time.time())
     except GatewayError as err:
@@ -351,7 +356,7 @@ def enable(args: argparse.Namespace, cfg: StatePaths) -> int:
 
 def _record_kill_switch(cfg: StatePaths, on: bool, now: float) -> None:
     """Append `kill-switch` with `on` to the audit (§12.9), committed by the time this returns."""
-    db = open_store(cfg.store_path)
+    db = open_store(cfg.store_path, cfg.env)
     try:
         append_audit(db, audit_body("kill-switch", now, on=on), now)
     finally:
@@ -403,7 +408,7 @@ def _approve_commit(cfg: Config, rev: str, repo: Path, noun: str, scope: str, st
     gone from the repository, after which John may approve all the same; `Approve <commit>? [y/N]`; and on a yes the
     approval, `approve_fn`, with `listed_only` false, since the terminal may approve any commit. `approved <commit>`
     and 0, or why not on stderr and 1."""
-    with closing(open_store(cfg.store_path)) as db:
+    with closing(open_store(cfg.store_path, cfg.env)) as db:
         try:
             commit = resolve_commit(repo, rev)
         except GitFailed as err:

@@ -871,8 +871,8 @@ def test_pair_and_revoke_close_the_store_they_open(tmp_path, monkeypatch, capsys
     db, cfg = setup(tmp_path)
     opened = []
 
-    def open_and_note(path):
-        opened.append(open_store(path))
+    def open_and_note(path, *names):  # amended for M29 of the whole-branch review: the opener names its environment
+        opened.append(open_store(path, *names))
         return opened[-1]
 
     monkeypatch.setattr(cli, "open_store", open_and_note)

@@ -25,8 +25,8 @@ def stores_closed(request, monkeypatch):
     opened = []
     real = request.module.open_store
 
-    def open_and_keep(path):
-        db = real(path)
+    def open_and_keep(path, *names):  # and the environment an opener names (M29 of the whole-branch review)
+        db = real(path, *names)
         opened.append(db)
         return db
 

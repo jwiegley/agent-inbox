@@ -328,8 +328,8 @@ def test_cli_audit_verify_leaves_no_store_open(tmp_path, monkeypatch, capsys):
     append_audit(db, {"op": "pair"}, T0)
     verified = []
 
-    def open_and_note(path):
-        verified.append(open_store(path))
+    def open_and_note(path, *names):  # amended for M29 of the whole-branch review: the opener names its environment
+        verified.append(open_store(path, *names))
         return verified[-1]
 
     monkeypatch.setattr(cli, "open_store", open_and_note)

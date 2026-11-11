@@ -587,9 +587,9 @@ def test_disable_makes_the_file_before_it_opens_the_store(tmp_path, store, monke
     s, cfg = make(tmp_path, store)
     on_when_opened = []
 
-    def note_and_open(path):
+    def note_and_open(path, *names):  # amended for M29 of the whole-branch review: the opener names its environment
         on_when_opened.append(s.kill_switch_on())
-        return open_store(path)
+        return open_store(path, *names)
 
     monkeypatch.setattr(cli, "open_store", note_and_open)
     monkeypatch.setattr(cli, "time", SimpleNamespace(time=lambda: T0))
@@ -690,8 +690,8 @@ def test_disable_and_enable_close_the_store_they_open(tmp_path, monkeypatch, cap
     (tmp_path / "gateway.toml").write_text('lan = "192.168.1.20"\nwg = "10.6.0.1"\n')
     opened = []
 
-    def open_and_note(path):
-        opened.append(open_store(path))
+    def open_and_note(path, *names):  # amended for M29 of the whole-branch review: the opener names its environment
+        opened.append(open_store(path, *names))
         return opened[-1]
 
     monkeypatch.setattr(cli, "open_store", open_and_note)

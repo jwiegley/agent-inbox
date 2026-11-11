@@ -162,7 +162,7 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
         tls = tls_identity(cfg, clock.now())
     tag_key = load_tag_key(cfg)
     pin = leaf_pin(tls)
-    db = open_store(cfg.store_path)
+    db = open_store(cfg.store_path, cfg.env)
     switches = Switches(db, cfg)
     ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, pin=pin, switches=switches,
                   addresses=AddressLimiter())

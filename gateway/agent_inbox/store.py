@@ -177,7 +177,11 @@ def open_ro(path: Path) -> sqlite3.Connection:
     return db
 
 
-def open_store(path: Path) -> sqlite3.Connection:
+class WrongEnvironment(RuntimeError):
+    """A store that its `meta.env` names as another environment's than its opener's (`open_store`)."""
+
+
+def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     """Open the store at `path`, making it if need be. Its directory is made mode 0700 and the file 0600, whatever
     modes they had, before SQLite opens it; SQLite gives the WAL and shared-memory files the database's mode. The
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions, and syncs its
@@ -185,7 +189,13 @@ def open_store(path: Path) -> sqlite3.Connection:
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`) and a version
     4 store to version 5 (`_migrate_from_4`), one step after another, in the transaction that reads its version; a
-    store of any other version is refused with a RuntimeError."""
+    store of any other version is refused with a RuntimeError.
+
+    `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
+    the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
+    review, ruled by the coordinator): a store whose `meta.env` names the other is refused before anything is
+    migrated or written, WrongEnvironment, so that the development gateway, whose devices hold software keys, never
+    pairs into or serves production's store, nor the reverse. An opener that names none checks nothing."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.parent.chmod(0o700)
@@ -202,7 +212,11 @@ def open_store(path: Path) -> sqlite3.Connection:
     db.execute("PRAGMA fullfsync=ON")
     db.execute("PRAGMA checkpoint_fullfsync=ON")
     with txn(db):
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone() is None:
+        made = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone() is not None
+        kept = meta_get(db, "env") if made else None
+        if env is not None and kept not in (None, env):
+            pass  # another environment's store: refused below, nothing migrated or written
+        elif not made:
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     db.execute(statement)
@@ -216,6 +230,12 @@ def open_store(path: Path) -> sqlite3.Connection:
                 _migrate_from_3(db)
             if meta_get(db, "schema_version") == "4":
                 _migrate_from_4(db, time.time())
+        if env is not None and kept is None:
+            meta_set(db, "env", env)
+    if env is not None and kept not in (None, env):
+        db.close()
+        raise WrongEnvironment(f"the store {path} is the {kept} gateway's, not the {env} gateway's: give --env {kept}, "
+                               f"or the {env} gateway's own --state-dir")
     version = meta_get(db, "schema_version")
     if version != SCHEMA_VERSION:
         db.close()
