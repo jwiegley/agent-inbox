@@ -14,6 +14,7 @@ from agent_inbox.ids import SESSION_ID
 from agent_inbox.launch import development_env
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.scanstate import HERA
 
 LOCAL_PERIOD_S = 10  # `agent-deck list --json`
 REMOTE_PERIOD_S = 60  # `agent-deck remote sessions <remote> --json --with-errors`, for each remote
@@ -35,7 +36,7 @@ _REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 class Session:
     id: str
     title: str | None
-    host: str  # hera's name, or the remote's
+    host: str  # `hera`, the literal that every `local/` location's host is (`scanstate.host_of`), or the remote's name
     remote: str | None  # the remote's name, None for a session on hera
     tool: str | None
     status: str | None
@@ -227,12 +228,14 @@ class Catalog:
         self._hosts[host] = HostState(listed, since, listed_at)
 
     async def refresh_local(self) -> None:
-        """Read `agent-deck list --json`: hera's sessions, which it lists alone (§10.7)."""
+        """Read `agent-deck list --json`: hera's sessions, which it lists alone (§10.7). Its state and its sessions'
+        host are keyed by the literal `hera`, as every item's host for a `local/` location is (`scanstate.host_of`),
+        whatever the gateway's `name`, which is for display only (M12 of the whole-branch review)."""
         result = await self._call(["list", "--json"], LIST_TIMEOUT_S)
-        sessions = _listing(result.data, self._cfg.name, None) if result.code == 0 else None
+        sessions = _listing(result.data, HERA, None) if result.code == 0 else None
         if sessions is not None:
             self._local = sessions
-        self._note(self._cfg.name, sessions is not None, self._clock.now())
+        self._note(HERA, sessions is not None, self._clock.now())
 
     async def refresh_remotes(self) -> None:
         """Read each remote's sessions, one `remote sessions <name> --json --with-errors` call a remote, since the rows
@@ -253,7 +256,7 @@ class Catalog:
             rows[name] = self._remote.get(name, {}) if sessions is None else sessions
             self._note(name, sessions is not None, now)
         self._remote = rows
-        for gone in self._hosts.keys() - {self._cfg.name, *names}:
+        for gone in self._hosts.keys() - {HERA, *names}:
             del self._hosts[gone]
 
     async def refresh_conductors(self) -> None:
@@ -303,7 +306,7 @@ class Catalog:
         """The state of hera's listing, the catalog's source (C10.1's `sources.catalog`): `unreadable` where the last
         call failed or none has been made, `stale` where the last good listing is older than three periods, else
         `ok`. A remote's failure shows in `hosts()`."""
-        state = self._hosts.get(self._cfg.name)
+        state = self._hosts.get(HERA)
         if state is None or not state.reachable or state.listed_at is None:
             return "unreadable"
         return "stale" if self._clock.now() - state.listed_at > STALE_AFTER_S else "ok"

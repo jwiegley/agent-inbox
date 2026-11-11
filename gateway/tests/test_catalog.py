@@ -789,3 +789,26 @@ def test_stopping_or_cancelling_the_loop_ends_every_call_in_flight(tmp_path, how
                 await task
         return sorted(started), sorted(cancelled)
     assert run(go()) == (["conductor", "list", "remote"], ["conductor", "list", "remote"])
+
+
+def test_heras_sessions_and_state_are_keyed_by_hera_whatever_the_gateway_is_named(tmp_path):
+    # M12 of the whole-branch review: every item's host for a `local/` location is the literal `hera`
+    # (`scanstate.host_of`), so hera's listing and its sessions are keyed by it, and `name` is for display only.
+    (tmp_path / "gateway.toml").write_text('name = "athena"\nlan = "192.168.1.20"\nwg = "10.6.0.1"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    assert cfg.name == "athena"
+    replies = {("list",): ROWS, ("remote", "list"): [{"name": "andoria-08"}],
+               ("remote", "sessions", "andoria-08"): {"sessions": [], "errors": []}}
+    async def fake(argv, **kw):
+        words = tuple(a for a in argv[1:] if not a.startswith("-"))
+        return RunResult(0, replies[words], 1, "0" * 64, False)
+    clock = FakeClock(1794090000.0)
+    cat = Catalog(cfg, clock, run=fake)
+    async def go():
+        await cat.refresh_local(); await cat.refresh_remotes()
+    run(go())
+    assert {session.host for session in cat.sessions().values()} == {"hera"}
+    assert set(cat.hosts()) == {"hera", "andoria-08"} and cat.hosts()["hera"].reachable
+    assert cat.status_of_source() == "ok"
+    run(cat.refresh_remotes())  # a round of the remotes keeps hera's own state
+    assert "hera" in cat.hosts() and "athena" not in cat.hosts()
