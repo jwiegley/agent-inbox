@@ -284,6 +284,7 @@
 				5D95540A163B03AAE633DB7E /* Sources */,
 				E1DB11AF9506F57D530A274B /* Resources */,
 				6D43436485F44334AE0B6A3A /* Frameworks */,
+				456EDDE4FC6C4CEAB2C21F85 /* Remove the fixtures from a Release build */,
 			);
 			buildRules = (
 			);
@@ -348,6 +349,30 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		456EDDE4FC6C4CEAB2C21F85 /* Remove the fixtures from a Release build */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/AgentInboxCore_AgentInboxFixtures.bundle",
+			);
+			name = "Remove the fixtures from a Release build";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/fixtures-removed.stamp",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nif [ \"$CONFIGURATION\" = Release ]; then\n  rm -rf \"$SCRIPT_INPUT_FILE_0\"\n  test ! -e \"$SCRIPT_INPUT_FILE_0\"\nfi\ntouch \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		5D95540A163B03AAE633DB7E /* Sources */ = {
@@ -514,6 +539,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = AgentInbox/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -535,6 +561,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = AgentInbox/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
