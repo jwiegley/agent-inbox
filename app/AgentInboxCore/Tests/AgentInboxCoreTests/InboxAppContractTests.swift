@@ -536,6 +536,26 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(a.local.reviewLines == [poll: "Answer 1, given \(given) offline"])
     }
 
+    /// Ruling on F10: an outbox answer hera refuses with a 503 for its host stays, and the flush passes over it, at every
+    /// sync's flush too, until the app comes to the front again, which tries it again.
+    @Test func anAnswerRefusedForItsHostWaitsForTheNextForeground() async throws {
+        let f = fake(), clio = item(6), path = "/v1/items/\(item(6).id)/answer"
+        let unreachable = #"{"error": {"code": "host_unreachable", "reason": "clio unreachable: answer when it is back.", "args": {"host": "clio"}, "retry_after_s": null}}"#
+        f.script("POST", path, status: 503, json: unreachable)
+        f.script("POST", path, status: 503, json: unreachable)
+        let a = try await launched(platform(f)) { app in
+            try app.outbox.enqueueAnswer(
+                item: clio, key: "1", condition: nil, path: .screen, answerId: Ids.newUUID(), givenAt: WireTime(date: t0),
+                holdMs: 3000)
+        }
+        await a.foreground()
+        #expect(requests(f, to: path).count == 1 && a.flow?.queued == [clio.id])
+        await a.networkChanged()
+        #expect(requests(f, to: path).count == 1, "a sync's flush passes over it")
+        await a.foreground()
+        #expect(requests(f, to: path).count == 2 && a.flow?.queued == [clio.id])
+    }
+
     @Test func expiredMessagesGoBackToTheirChats() async throws {
         let chat = item(8)
         func keep(_ app: InboxApp) throws {
