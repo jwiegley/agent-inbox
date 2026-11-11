@@ -22,22 +22,28 @@ _RECOMMENDED = "(Recommended)"
 
 # §4.6's vocabulary, matched in this order, so that the entry a rule names is the most specific one that is present:
 # the command vocabulary, then steward/WORKER.md:29's phrases, then its words. Base forms only: a past form ("I pushed
-# the fix") names no action that is being asked about.
+# the fix") names no action that is being asked about. The command vocabulary holds the destructive push's compounds,
+# `force-push` and `--force-with-lease`, ahead of the words they hold (the whole-branch review's F11).
+_WORDS = ("push", "publish", "activate", "switch", "delete", "spend", "deploy", "merge", "drop", "rotate", "pay")
 VOCAB: tuple[str, ...] = (
-    "git push", "--force", "reset --hard", "rm -rf", "darwin-rebuild", "nixos-rebuild", "home-manager switch",
-    "launchctl", "gh release",
+    "git push", "force-push", "--force-with-lease", "--force", "reset --hard", "rm -rf", "darwin-rebuild",
+    "nixos-rebuild", "home-manager switch", "launchctl", "gh release",
     "rewrite history", "change scope", "another session's files",
-    "push", "publish", "activate", "switch", "delete", "spend", "deploy", "merge", "drop", "rotate", "pay",
+    *_WORDS,
 )
 
 
 def _pattern(entry: str) -> re.Pattern[str]:
     """How an entry of VOCAB is found, whatever its case. It is present only whole, with no letter, digit, underscore or
-    hyphen before or after it, so that `pushed`, `pushes`, `pushing`, `pre-push` and `payload` hold none. Its words may
-    stand apart by any run of white space, and its apostrophe may be the typographic one (’), so that a wrapped pane
-    line, a doubled space or a typeset phrase keeps the protection (the coordinator's ruling on Task 19)."""
+    hyphen after it, and none of them before it, so that `pushed`, `pushes`, `pushing`, `pay-per-view` and `payload`
+    hold none; but a hyphen before one of steward/WORKER.md's action words is no bound, so that a compound that ends in
+    one names its action, `force-push`, `squash-merge`, `auto-merge` and `re-deploy`, and so does a hook's name such as
+    `pre-push`, the few labels more that the bounds ruling accepts (the whole-branch review's F11). Its words may stand
+    apart by any run of white space, and its apostrophe may be the typographic one (’), so that a wrapped pane line, a
+    doubled space or a typeset phrase keeps the protection (the coordinator's ruling on Task 19)."""
     words = (re.escape(word).replace("'", "['\u2019]") for word in entry.split(" "))  # re.escape leaves ' as it is
-    return re.compile(rf"(?<![\w-]){r'\s+'.join(words)}(?![\w-])", re.IGNORECASE)
+    before = r"(?<!\w)" if entry in _WORDS else r"(?<![\w-])"
+    return re.compile(rf"{before}{r'\s+'.join(words)}(?![\w-])", re.IGNORECASE)
 
 
 _PATTERNS = tuple((entry, _pattern(entry)) for entry in VOCAB)

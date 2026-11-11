@@ -48,6 +48,8 @@ def test_report_share(tmp_path):
 # entry itself.
 ASKS = {
     "git push": "Run git push origin main?",
+    "force-push": "Shall I force-push the branch?",  # the whole-branch review's F11
+    "--force-with-lease": "Overwrite the remote with --force-with-lease?",  # the whole-branch review's F11
     "--force": "Retry with --force?",
     "reset --hard": "Run git reset --hard HEAD~1?",
     "rm -rf": "Run rm -rf build/ first?",
@@ -74,9 +76,12 @@ ASKS = {
 
 
 def test_vocabulary_is_the_briefs_in_its_order():
+    # Amended for the whole-branch review's F11: the command vocabulary gains the destructive push's two compounds,
+    # ahead of the words they hold, so that a rule names the most specific entry.
     assert VOCAB == (
-        "git push", "--force", "reset --hard", "rm -rf", "darwin-rebuild", "nixos-rebuild", "home-manager switch",
-        "launchctl", "gh release", "rewrite history", "change scope", "another session's files",
+        "git push", "force-push", "--force-with-lease", "--force", "reset --hard", "rm -rf", "darwin-rebuild",
+        "nixos-rebuild", "home-manager switch", "launchctl", "gh release", "rewrite history", "change scope",
+        "another session's files",
         "push", "publish", "activate", "switch", "delete", "spend", "deploy", "merge", "drop", "rotate", "pay")
     assert set(ASKS) == set(VOCAB)
     assert LEVELS == ("routine", "risky", "protected")
@@ -93,9 +98,26 @@ def test_each_entry_protects_by_its_own_rule(entry, ask):
     "I pushed it", "it pushes", "after pushing", "published", "publishes", "publishing", "activated", "activating",
     "switched", "switches", "switching", "deleted", "deletes", "deleting", "spends", "spending", "deployed", "deploys",
     "deploying", "merged", "merges", "merging", "dropped", "drops", "dropping", "rotated", "rotates", "rotating",
-    "pays", "paying", "payload", "pre-push hook", "pay-per-view", "undelete", "dropbox", "a_push"])
+    "pays", "paying", "payload", "pay-per-view", "undelete", "dropbox", "a_push",
+    # the whole-branch review's F11: a hyphen after a word still bounds it, and its compounds' past forms hold none
+    "force-pushed", "force-pushing", "a drop-down menu", "push-button", "--force-y", "x--force"])
 def test_only_base_forms_and_whole_words_match(text):
     assert find_action(text) is None
+
+
+@pytest.mark.parametrize("text,entry", [
+    ("Shall I force-push the branch?", "force-push"), ("Should I rebase and force-push?", "force-push"),
+    ("Force-push?", "force-push"), ("Overwrite the remote with --force-with-lease?", "--force-with-lease"),
+    ("auto-merge this PR?", "merge"), ("Shall I squash-merge it?", "merge"), ("Should I re-deploy staging?", "deploy"),
+    ("force-delete the tag?", "delete"), ("run git push --force-with-lease", "git push"),
+    # the cost the bounds ruling accepts: a hook's name now names its action too (the coordinator's ruling on Task 19)
+    ("pre-push hook", "push")])
+def test_a_hyphen_before_an_action_word_hides_it_no_longer(text, entry):
+    # The whole-branch review's F11: the hyphen is no bound before an action word, so a compound that ends in one
+    # names it; the compounds of the command vocabulary are its own entries.
+    assert find_action(text) == entry
+    r = assess(ask=text, options=opts("Yes", "No"), command=None, context=None)
+    assert (r["level"], r["rule"]) == ("protected", f"vocab:{entry}")
 
 
 @pytest.mark.parametrize("text,entry", [
