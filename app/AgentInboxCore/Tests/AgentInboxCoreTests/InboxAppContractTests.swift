@@ -884,7 +884,9 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         a.touched()
         try await until { requests(f, to: "/v1/presence").count >= 2 }
         try await Task.sleep(for: .milliseconds(100))
-        #expect(bodies(f, to: "/v1/presence") == [
+        // Each report goes in a task of its own, so under load the two can reach hera in either order (F27's proof run saw
+        // it): the reports, not their order, are what this pins.
+        #expect(bodies(f, to: "/v1/presence").sorted() == [
             #"{"foreground":true,"touched_at":"2026-11-07T22:20:35.000Z"}"#,
             #"{"foreground":true,"touched_at":"2026-11-07T22:20:45.000Z"}"#,
         ])
