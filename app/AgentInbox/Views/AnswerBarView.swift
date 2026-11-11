@@ -43,6 +43,8 @@ struct AnswerBarView: View {
     /// one and read as selected, with `Return to confirm` under the options, until Return answers it. An option past the four
     /// the bar shows joins them while it is armed (`AnswerBar.optionButtons(armedKey:)`).
     var armedKey: String?
+    /// The line above the options while hera cannot be reached (M39; `ShownScreen.offlineLine`), `nil` for none.
+    var offlineLine: String?
 
     var body: some View {
         content
@@ -55,6 +57,12 @@ struct AnswerBarView: View {
         switch bar {
         case .options(_, let all, let reply, let chat, let more, let style, _):
             VStack(alignment: .leading, spacing: 8) {
+                if let offlineLine {
+                    Text(verbatim: offlineLine)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondary)
+                        .accessibilityIdentifier("offline-line")
+                }
                 OptionButtons(
                     buttons: bar.optionButtons(armedKey: armedKey), style: style, identifier: "option-", showsReasons: true,
                     armedKey: armedKey, answer: actions.answer)

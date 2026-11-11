@@ -206,10 +206,10 @@ struct ChatView: View {
     private func pinnedPanel(_ item: Item) -> some View {
         let shown = ShownScreen.make(
             item: item, version: copies.version(of: item.id), now: app.now(), timeZone: app.timeZone,
-            size: TypeSize(typeSize), local: app.local)
+            size: TypeSize(typeSize), local: app.local, connection: app.connection)
         return PinnedPanelView(
             screen: shown.content, bar: Self.pinned(shown.bar), hasDeadline: shown.item.deadline != nil, notice: nil,
-            actions: pinnedActions(item), swiped: { _ in }, collapsed: composing)
+            actions: pinnedActions(item), swiped: { _ in }, collapsed: composing, offlineLine: shown.offlineLine)
     }
 
     /// The chat's own panel. A chat that takes text has the chips while the composer is empty, the composer, the line about

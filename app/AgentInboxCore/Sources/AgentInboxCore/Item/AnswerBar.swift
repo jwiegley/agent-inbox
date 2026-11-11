@@ -165,6 +165,15 @@ extension AnswerBar {
             armed: item.isRiskyOrProtected)
     }
 
+    /// The line above this bar's options for `item` while hera cannot be reached, `connection` offline (M39): C11.7's
+    /// `Offline: sends within 10 min of reconnecting` for an answer that may wait in the outbox, routine and not a Positron
+    /// item's, and C11.1's `risky_outbox` line for any other, which the flow refuses offline (§9.5, §13.13). `nil` for a bar
+    /// that offers no options, and while hera is heard or the connection is not known.
+    public func offlineLine(of item: Item, connection: ConnectionState?) -> String? {
+        guard case .offline? = connection, case .options = self else { return nil }
+        return item.risk.level == .routine && !item.positron ? Lines.offlineSends : Lines.riskyOutbox
+    }
+
     /// The option buttons the panel shows on an options bar (§6.2, §6.4, §6.7): the bar's, and with them the option a key has
     /// armed, `armedKey`, when only the sheet of every option lists it, in its place in the producer's order. A digit arms an
     /// option past the four the bar shows as it arms one of them (`KeyMap.option(for:on:)`), and the panel shows the option

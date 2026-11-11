@@ -29,6 +29,8 @@ struct PinnedPanelView: View {
     var collapsed = false
     /// The answer a key has armed, which the bar marks until Return answers it (§6.7, §11).
     var armedKey: String?
+    /// The line above the bar's options while hera cannot be reached (M39).
+    var offlineLine: String?
     /// Whether the sheet of every option is open, held here above `WholeOrScrolling`, which draws the bar twice to see which
     /// drawing fits, so that a change between them leaves the sheet open (ruling on Task 33's sheet, Task 35b).
     @State private var showingAllOptions = false
@@ -54,7 +56,9 @@ struct PinnedPanelView: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("item-question")
                 }
-                AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey)
+                AnswerBarView(
+                    bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey,
+                    offlineLine: offlineLine)
             }
         } else {
             whole
@@ -84,7 +88,9 @@ struct PinnedPanelView: View {
                 Text(verbatim: notice)
                     .font(.footnote)
             }
-            AnswerBarView(bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey)
+            AnswerBarView(
+                bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey,
+                offlineLine: offlineLine)
         }
     }
 }

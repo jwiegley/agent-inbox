@@ -805,6 +805,25 @@ import AgentInboxFixtures
         #expect(Lines.sendingOffline(key: "A", givenAt: "14:02") == "Sending A, given 14:02 offline")
     }
 
+    /// M39: while hera cannot be reached, the line above the options says what an answer will do: C11.7's `Offline: sends
+    /// within 10 min of reconnecting` for one that may wait in the outbox, routine and not a Positron item's, and C11.1's
+    /// `risky_outbox` line for any other. No line shows while hera is heard, with no connection known, or on a bar that offers
+    /// no options.
+    @Test func theBarSaysWhatAnAnswerDoesWhileHeraCannotBeReached() {
+        let offline = ConnectionState.offline(lastSynced: t0), live = ConnectionState.live(lastHeard: t0)
+        func line(_ item: Item, _ connection: ConnectionState?, local: LocalState = LocalState()) -> String? {
+            ShownScreen.make(item: item, version: nil, now: t0, timeZone: tz, size: .standard, local: local, connection: connection)
+                .offlineLine
+        }
+        #expect(line(poll(), offline) == "Offline: sends within 10 min of reconnecting" && Lines.offlineSends == line(poll(), offline))
+        #expect(line(item(readyId), offline) == Lines.offlineSends)
+        #expect(line(item(yesNoId), offline) == "Offline: answer it when hera is reachable.")
+        #expect(line(poll { $0.positron = true }, offline) == Lines.riskyOutbox)
+        #expect(line(poll(), live) == nil && line(poll(), nil) == nil)
+        #expect(line(item(noticeId), offline) == nil && line(item(permissionId), offline) == nil)
+        #expect(line(poll(), offline, local: LocalState(sending: [pollId])) == nil, "an answer on its way offers no options")
+    }
+
     // MARK: Text kept to the byte
 
     @Test func theBarCutsADescriptionAtItsFirstLineBreakOfAnyKind() {

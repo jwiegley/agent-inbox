@@ -46,7 +46,7 @@ struct ItemScreenView: View {
                 if active {
                     PinnedPanelView(
                         screen: shown.content, bar: shown.bar, hasDeadline: shown.item.deadline != nil, notice: notice,
-                        actions: actionsWithContext, swiped: swiped, armedKey: armedKey)
+                        actions: actionsWithContext, swiped: swiped, armedKey: armedKey, offlineLine: shown.offlineLine)
                 }
             }
             .sheet(isPresented: $showingContext) {
@@ -59,7 +59,8 @@ struct ItemScreenView: View {
     /// the screen shows a version the item has changed from, whose text stays still while the bar says so (§6.8).
     private func shownScreen() -> ShownScreen {
         ShownScreen.make(
-            item: item, version: version, now: app.now(), timeZone: app.timeZone, size: TypeSize(typeSize), local: app.local)
+            item: item, version: version, now: app.now(), timeZone: app.timeZone, size: TypeSize(typeSize), local: app.local,
+            connection: app.connection)
     }
 
     private var actionsWithContext: AnswerBarActions {

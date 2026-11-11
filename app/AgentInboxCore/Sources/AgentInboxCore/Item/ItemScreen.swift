@@ -90,19 +90,25 @@ public struct ShownScreen: Equatable, Sendable {
     public let content: ItemScreen
     /// The bar of the item as it now stands.
     public let bar: AnswerBar
+    /// The line above the bar's options while hera cannot be reached (M39; `AnswerBar.offlineLine(of:connection:)`), `nil`
+    /// otherwise.
+    public let offlineLine: String?
 
     /// The screen of `item` while the screen shows `version`, `nil` before it shows one, laid out as `ItemScreen.make` lays
-    /// it out for `now`, `timeZone`, `size` and the device's own marks, `local`.
+    /// it out for `now`, `timeZone`, `size` and the device's own marks, `local`. `connection` is the app's, `nil` for none
+    /// known, which shows no offline line.
     public static func make(
-        item: Item, version: Item?, now: Date, timeZone: TimeZone, size: TypeSize, local: LocalState = LocalState()
+        item: Item, version: Item?, now: Date, timeZone: TimeZone, size: TypeSize, local: LocalState = LocalState(),
+        connection: ConnectionState? = nil
     ) -> ShownScreen {
         func screen(_ item: Item, displayed: String?) -> ItemScreen {
             ItemScreen.make(item: item, displayedDigest: displayed, now: now, timeZone: timeZone, size: size, local: local)
         }
         let current = screen(item, displayed: version?.displayDigest)
+        let offline = current.bar.offlineLine(of: item, connection: connection)
         guard let version, version.displayDigest != item.displayDigest else {
-            return ShownScreen(item: item, content: current, bar: current.bar)
+            return ShownScreen(item: item, content: current, bar: current.bar, offlineLine: offline)
         }
-        return ShownScreen(item: version, content: screen(version, displayed: nil), bar: current.bar)
+        return ShownScreen(item: version, content: screen(version, displayed: nil), bar: current.bar, offlineLine: offline)
     }
 }
