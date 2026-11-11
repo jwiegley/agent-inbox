@@ -13,7 +13,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.shape.cards import join_claude, shape_card
 from agent_inbox.shape.steward import shape_steward_question
 from tests.fakes import FakeSources
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, router_row
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, real_launcher, router_row
 
 FIX = Path(__file__).parent / "fixtures"
 NOW = 1794090010
@@ -662,6 +662,45 @@ def test_a_steward_answer_is_held_with_its_condition_sanitized_and_typed_with_it
     assert [stdin for argv, stdin in ctx.calls if "send" in argv] == ["nix-4 A only if CI passes"]
     assert (item["state"], item["answer"]["receipt"]["text"]) == ("sending", "Sent · the steward applies it at its "
                                                                              "next turn")
+
+# M61 of the whole-branch review: an answer carried through the real launcher, `ctx.run` the real run_json and the
+# approved copy a stub that answers as the director does (`real_launcher`): a card's through R1, and a steward
+# question's through the conductor route, its identity and baseline read through the launcher and its text typed by
+# agent-deck's stand-in.
+
+def test_a_cards_answer_through_the_real_launcher_is_recorded_and_its_call_is_recorded_calling_first(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    real_launcher(ctx, tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await post(c, d)).status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    (row,) = answers(ctx)
+    assert (json.loads(row["receipt"])["state"], stored(ctx)["state"]) == ("recorded", "answered")
+    assert [(body["status"], body["reason"]) for body in records(ctx, "router-call")] == [
+        ("calling", None), ("recorded", None)]
+
+
+def test_a_steward_answer_through_the_real_launcher_is_typed_into_its_session_and_recorded(tmp_path):
+    ctx, d, _ = setup(tmp_path)
+    sends = real_launcher(ctx, tmp_path)
+    digest = steward_question(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "stq:nix-steward:nix-4", choice="A", display_digest=digest)
+            assert r.status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    item = stored(ctx, "stq:nix-steward:nix-4")
+    assert (item["state"], item["answer"]["receipt"]["text"]) == ("sending", "Sent · the steward applies it at its "
+                                                                             "next turn")
+    assert [json.loads(line) for line in sends.read_text().splitlines()] == [
+        {"argv": ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt",
+                  "--", "5e6f7a8b-1794003600"], "stdin": "nix-4 A"}]
+    assert [(body["send_op"], body["state"], body["code"]) for body in records(ctx, "conductor-send")] == [
+        ("answer", "sent", None)]
+
 
 def test_an_answer_sent_nothing_puts_back_an_item_that_came_back_once_with_its_mark(tmp_path, monkeypatch):
     # One return per item, which `marks.returned` records (the coordinator's ruling on Task 24; the review of Task 32);

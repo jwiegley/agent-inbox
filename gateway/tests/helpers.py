@@ -3,13 +3,16 @@ import asyncio
 import atexit
 import base64
 import copy
+import dataclasses
 import functools
 import hashlib
 import json
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
+import textwrap
 import threading
 import time
 import weakref
@@ -39,7 +42,7 @@ from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` 
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
-from agent_inbox.readers.run import RunResult
+from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.sigs import content_digest, signature_base
@@ -417,6 +420,85 @@ def fixture_sources(ctx: Context) -> LiveSources:
     refuse = fake_runner({}, [])
     return LiveSources(ctx.cfg, ctx.catalog, Transcripts(ctx.cfg, lambda: ctx.cfg.router_copy_dir, run=refuse),
                        run=refuse)
+
+
+# The approved copy as a stub that answers each executor's call through the real launcher as the director answers it
+# (the whole-branch review's M61): R1 with C8.2's `recorded`, R2 with C8.4's `saved`, the launcher's `identity` with
+# C8.3's identity of the one row that its listing, a stand-in that runs nothing, holds, the steward's conductor session
+# of the fixture fleet; and a transcript read with a state, as the conductor route's baseline takes it.
+STUB_COPY = {
+    "monitor_sessions.py": textwrap.dedent("""\
+        from pathlib import Path
+        CWD = Path(__file__).resolve().parent
+        STATE = CWD / "state.json"
+        LOG = CWD / "task-log.md"
+        def load_json_cmd(argv):
+            assert argv == ["agent-deck", "list", "--json"], argv
+            return [{"id": "5e6f7a8b-1794003600", "title": "conductor-nix-steward", "tool": "claude"}]
+        def listify(rows):
+            return rows
+        def id_of(row):
+            return row["id"]
+        """),
+    "discord_qna.py": textwrap.dedent("""\
+        import json, sys
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "q.sqlite3"
+        def main():
+            event = json.load(sys.stdin)
+            print(json.dumps({"handled": True, "principal": event["principal"], "question_id": event["question_id"],
+                              "status": "recorded", "reason": None, "row_status": "recorded", "winner": None,
+                              "replayed": False, "enter_sent": True,
+                              "response": f"Q:{event['question_id']}: selected {event['text']}. The menu advanced."}))
+        """),
+    "direct_threads.py": textwrap.dedent("""\
+        import json, sys
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "d.sqlite3"
+        def submit_main():
+            event = json.load(sys.stdin)
+            print(json.dumps({"status": "saved", "reason": None, "event_id": event["event_id"],
+                              "discussion_id": event["discussion_id"], "state": "received"}))
+        def identity_for(where, row):
+            return {"session": row["id"], "where": where, "tool": row["tool"]}
+        def transcript(identity, request):
+            return {"outcome": "pending", "state": {"cursor": 1}}
+        """),
+}
+# agent-deck's stand-in for those calls: each call's argv and stdin noted, one JSON line in `<its name>.calls`, and a
+# send answered as agent-deck 1.16.38 answers one that it typed and submitted; any other call exits 2, as a flag it
+# refuses does, with no JSON.
+STUB_AGENT_DECK = textwrap.dedent("""\
+    import json, sys
+    from pathlib import Path
+    text = sys.stdin.read()
+    with open(Path(__file__).with_suffix(".calls"), "a") as calls:
+        calls.write(json.dumps({"argv": sys.argv[1:], "stdin": text}) + "\\n")
+    if sys.argv[1:3] != ["session", "send"]:
+        raise SystemExit(2)
+    print(json.dumps({"success": True, "submitted": True, "tagged": False}))
+    """)
+
+
+def real_launcher(ctx: Context, tmp_path: Path) -> Path:
+    """`ctx`, a context of the fixture fleet under `tmp_path`, made to carry each write through the real launcher (the
+    whole-branch review's M61): the copy that `make_ctx` approved laid out as STUB_COPY, the conductor venv's python
+    this interpreter, `ctx.run` the real `run_json`, and agent-deck STUB_AGENT_DECK under `tmp_path`, whose calls'
+    file is returned. The live data is the fixture fleet's, so that nothing reaches the live conductor."""
+    assert ctx.cfg.conductor_dir.is_relative_to(tmp_path), "the real launcher runs against the fixture fleet only"
+    copy_dir = tmp_path / "router" / APPROVED_COPY / "director"
+    copy_dir.mkdir(parents=True)
+    for name, text in STUB_COPY.items():
+        (copy_dir / name).write_text(text)
+    stub = tmp_path / "bin" / "agent-deck"
+    stub.parent.mkdir()
+    stub.write_text(f"#!{sys.executable} -I\n" + STUB_AGENT_DECK)
+    stub.chmod(0o755)
+    ctx.cfg = dataclasses.replace(ctx.cfg, conductor_python=Path(sys.executable), agent_deck=str(stub))
+    ctx.run = run_json
+    return stub.with_suffix(".calls")
 
 
 def fixture_catalog(cfg: Config, clock: Clock, conductors: list[dict] | None = None) -> Catalog:

@@ -6,7 +6,7 @@ from agent_inbox.executors.discussion import submit_payload
 from agent_inbox.model import blank_item
 from agent_inbox.readers.run import RunResult
 from agent_inbox.store import put_item, get_item, get_messages
-from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner
+from tests.helpers import run, client_for, signed, make_ctx, enrol, fake_runner, real_launcher
 
 NOW = 1794090010
 CHAT = "chat:c3d4e5f6-1794010000"
@@ -42,6 +42,23 @@ def test_message_is_held_then_submitted(tmp_path):
             (msg,), _ = get_messages(ctx.db, CHAT, None, 10)
             assert (msg["from"], msg["via"], msg["delivery"]["state"], msg["delivery"]["line"]) == ("john", "app", "saved", "Saved")
     run(go())
+
+def test_a_message_through_the_real_launcher_is_saved_and_its_call_is_recorded_calling_first(tmp_path):
+    # M61 of the whole-branch review: John's turn carried through the real launcher to R2, `ctx.run` the real run_json
+    # and the approved copy a stub that answers as C8.4's R2 does (`real_launcher`).
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); chat(ctx); d = enrol(ctx)
+    real_launcher(ctx, tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            # held, so that the hold's tick awaits its applier's call, which a hold of 0 sets going on a task of its own
+            assert (await send(c, d, "Append speed most, size least.", hold_ms=3000)).status == 202
+            await ctx.holds.tick(NOW + 4)
+    run(go())
+    (msg,), _ = get_messages(ctx.db, CHAT, None, 10)
+    assert (msg["delivery"]["state"], msg["delivery"]["line"]) == ("saved", "Saved")
+    calls = ctx.db.execute("SELECT body FROM audit WHERE op = 'discussion-call' ORDER BY seq").fetchall()
+    assert [(json.loads(row["body"])["status"], json.loads(row["body"])["reason"]) for row in calls] == [
+        ("calling", None), ("saved", None)]
 
 @pytest.mark.parametrize("text,kw,code", [(" ", {}, "empty_text"), ("é" * 4001, {}, "text_too_long"),
                                           ("/compact", {}, "confirm_command")])
