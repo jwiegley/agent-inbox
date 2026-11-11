@@ -105,7 +105,6 @@ final class ChatUITests: XCTestCase {
         app.row("chat:48d63b54-1793914207").tap()
         let send = app.buttons["send"]
         XCTAssertTrue(send.waitForExistence(timeout: 5))
-        print("The Send control's frame: \(send.frame)")
         XCTAssertGreaterThanOrEqual(send.frame.width, 44)
         XCTAssertGreaterThanOrEqual(send.frame.height, 44)
     }
