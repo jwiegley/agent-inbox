@@ -158,13 +158,12 @@ def approve_build(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now
     writes nothing here. The approval commits a transaction of its own before it asks for the refresh, so a caller that
     holds one open is a RuntimeError.
 
-    Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, a
-    commit that is neither the repository's HEAD nor one of the commits since the approved one that `app_status`
-    lists, `unknown_commit`, and so is any commit before the first approval, a listed commit that is not HEAD,
-    `review_stale`, and HEAD while the diff from the approved one is one the sanitizer altered, `review_altered`
-    (`gitrepo.check_approval`); the approved
-    commit while `approved.json` still says so, `already_approved` (a file that was lost or changed is written
-    again); then a commit that the repository does not hold, `unknown_commit`."""
+    Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, any
+    commit before the first approval, and a commit that is neither the repository's HEAD nor one since the approved
+    one, `unknown_commit`; any commit since it that is not HEAD, whatever paths it changes, `review_stale`; and HEAD
+    while the diff from the approved one is one the sanitizer altered, `review_altered` (`gitrepo.check_approval`);
+    the approved commit while `approved.json` still says so, `already_approved` (a file that was lost or changed is
+    written again); then a commit that the repository does not hold, `unknown_commit`."""
     if db.in_transaction:
         raise RuntimeError("an approval commits a transaction of its own before it asks for a refresh")
     _check_approvable(cfg, _approved(db), commit, by, listed_only=listed_only)

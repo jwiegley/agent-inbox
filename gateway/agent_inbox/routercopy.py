@@ -191,10 +191,10 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
     guard's reading of it, and a path that the commit's own last readings leave clear, or the first copy's
     `conductor`, goes on at once.
 
-    Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, a
-    commit that is neither the conductor's HEAD nor one of the commits since the copy that `router_status` lists,
-    `unknown_commit`, and so is any commit before the first approval, which is the terminal's (§16.0), a listed
-    commit that is not HEAD, `review_stale`, and HEAD while a file's diff from the copy is one the sanitizer altered,
+    Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, any
+    commit before the first approval, which is the terminal's (§16.0), and a commit that is neither the conductor's
+    HEAD nor one since the approved one, the copy's, `unknown_commit`; any commit since it that is not HEAD, whatever
+    paths it changes, `review_stale`; and HEAD while a file's diff from the copy is one the sanitizer altered,
     `review_altered`; the approved commit while its files still match their hashes, `already_approved` (a copy that
     drifted is taken again); then `vendor`'s `unknown_commit`. The first checks are a build's too
     (`gitrepo.check_approval`)."""
