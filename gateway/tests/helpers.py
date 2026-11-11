@@ -550,6 +550,23 @@ async def until(done: Callable[[], object], timeout: float = 5.0, interval: floa
             await asyncio.sleep(interval)
 
 
+def recording_sites(monkeypatch) -> list[str | None]:
+    """Make each listener that the gateway starts (`api.app.start_listeners`) bind 127.0.0.1, whatever address it
+    names, and return the list that records, in order, the address each one named: so that a test serves the
+    production shape, two addresses, the LAN's and WireGuard's, on a host that holds only the loopback one, each on a
+    port of its own when the port is 0 (the coordinator's rulings on Task 39, in 40d, and on M33 of the whole-branch
+    review)."""
+    named: list[str | None] = []
+
+    class Recorded(web.TCPSite):
+        def __init__(self, runner, host=None, port=None, **options):
+            named.append(host)
+            super().__init__(runner, "127.0.0.1", port, **options)
+
+    monkeypatch.setattr(web, "TCPSite", Recorded)
+    return named
+
+
 def until_sync(done: Callable[[], object], timeout: float = 10.0, interval: float = 0.05) -> None:
     """`until` for a test that waits outside an event loop, on the development fleet's processes: an AssertionError,
     "timed out", once `timeout` seconds have passed without `done()`."""

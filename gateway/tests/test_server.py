@@ -507,7 +507,7 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
 
 # Serving (§12.1, §12.2): one app on both listeners, the loops, and the stop.
 
-from tests.helpers import until  # the whole-branch review's M64
+from tests.helpers import recording_sites, until  # the whole-branch review's M64
 
 def serving_ctx(tmp_path, monkeypatch):
     """A context as build_context makes one, over the fixture fleet, whose every program is refused: its engine,
@@ -529,7 +529,11 @@ def serving_ctx(tmp_path, monkeypatch):
     return ctx
 
 def test_serving_recovers_first_then_one_app_answers_on_both_listeners_until_sigterm(tmp_path, monkeypatch):
+    # Amended for M33 of the whole-branch review: both listeners, production's two addresses, the LAN's and
+    # WireGuard's, each served on this host's loopback address on a port of its own (`recording_sites`).
     ctx = serving_ctx(tmp_path, monkeypatch)
+    ctx.cfg = dataclasses.replace(ctx.cfg, wg="10.6.0.1")
+    named = recording_sites(monkeypatch)
     device = enrol(ctx)
     d1(ctx, "qna:000000000001", "000000000001", "held")
     pending = ctx.holds.place(device, "answer", "qna:000000000001", 0, T0)  # due already: dropped, never applied
@@ -538,6 +542,7 @@ def test_serving_recovers_first_then_one_app_answers_on_both_listeners_until_sig
         serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
         await until(lambda: ctx.runners, timeout=10.0)
         ports = [address[1] for address in ctx.runners[0].addresses]
+        assert len(set(ports)) == 2 and named == ["127.0.0.1", "10.6.0.1"]
         trust = ssl.create_default_context(cafile=paths.ca)
         async with aiohttp.ClientSession() as session:
             for port in ports:
@@ -558,9 +563,66 @@ def test_serving_recovers_first_then_one_app_answers_on_both_listeners_until_sig
     run(go())
     row = ctx.db.execute("SELECT state, reason FROM holds WHERE hold_id = ?", (pending["hold_id"],)).fetchone()
     assert (row["state"], json.loads(row["reason"])["code"]) == ("dropped", "restart")
-    assert [line["event"] for line in logged(tmp_path) if line["event"].startswith("server.")] == [
-        "server.recovered", "server.started", "server.stopped"]
+    # amended for M25 and M69 of the whole-branch review: each listener says that it is bound
+    served = [(line["event"], line.get("listener")) for line in logged(tmp_path) if line["event"].startswith("server.")]
+    assert served == [("server.recovered", None), ("server.listening", "lan"), ("server.listening", "wg"),
+                      ("server.started", None), ("server.stopped", None)]
     assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL  # put back
+
+# M25, M69 and M33 of the whole-branch review (the coordinator's ruling): before its recovery the start checks that a
+# listener can be bound, and fails at once when none can; a stop heard during the startup serves nothing; and while it
+# serves, a listener whose address could not be bound is tried again every LISTEN_RETRY_S, each try logged, until it
+# binds.
+
+def test_a_start_at_which_no_address_can_be_bound_fails_before_its_recovery(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    ctx.cfg = dataclasses.replace(ctx.cfg, lan="192.0.2.1", wg="198.51.100.1")  # TEST-NET-1 and -2: no host holds them
+    recovered = []
+    async def startup(ctx):
+        recovered.append(True)
+        return {}
+    monkeypatch.setattr(server, "startup", startup)
+    paths = ensure_tls(ctx.cfg.tls_dir, ("127.0.0.1", "10.6.0.1"), T0)
+    with pytest.raises(OSError):
+        run(server.serve_context(ctx, server_context(paths)))
+    assert (recovered, ctx.runners, logged(tmp_path)) == ([], [], [])
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+
+def test_a_stop_heard_during_the_startup_serves_nothing(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    async def startup(ctx):
+        os.kill(os.getpid(), signal.SIGTERM)  # launchd's stop, while the recovery runs
+        await asyncio.sleep(0.05)
+        return {"holds_dropped": 0, "sends_settled": 0, "pending_expired": 0}
+    monkeypatch.setattr(server, "startup", startup)
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    run(server.serve_context(ctx, server_context(paths)))
+    assert ctx.runners == [] and [line["event"] for line in logged(tmp_path)] == []  # no listener, no server.started
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+
+def test_serving_binds_a_listener_it_could_not_once_its_address_can_be_trying_again_each_period(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    ctx.cfg = dataclasses.replace(ctx.cfg, wg="192.0.2.1")  # WireGuard's address, down at the start
+    monkeypatch.setattr(server, "LISTEN_RETRY_S", 0.05)
+    paths = ensure_tls(ctx.cfg.tls_dir, ("127.0.0.1", "10.6.0.1"), T0)
+    def tries():
+        return [(line["event"], line["listener"]) for line in logged(tmp_path) if "listener" in line]
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners and tries().count(("server.listener_failed", "wg")) >= 3, timeout=10.0)
+        assert len(ctx.runners[0].addresses) == 1  # the LAN listener serves meanwhile
+        named = recording_sites(monkeypatch)  # the tunnel up: its address held, on this host the loopback's
+        await until(lambda: ("server.listening", "wg") in tries(), timeout=10.0)
+        assert named == ["192.0.2.1"] and len(ctx.runners[0].addresses) == 2
+        os.kill(os.getpid(), signal.SIGTERM)
+        await serving
+    run(go())
+    assert tries()[0] == ("server.listening", "lan") and tries()[-1] == ("server.listening", "wg")
+    assert [line["error"] for line in logged(tmp_path, "server.listener_failed")][0] == "eaddrnotavail"
+    assert ctx.runners[0].addresses == []  # both closed at the stop
+
 
 def test_serving_reads_the_results_and_drops_pending_devices_each_minute_and_prunes_each_hour(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
@@ -619,8 +681,10 @@ def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_pat
         await server.serve(cfg)  # the main task, as under the command: what it leaves at work it cancels
         probing.result()
     run(main())
-    assert [line["event"] for line in logged(tmp_path) if line["event"].startswith("server.")] == [
-        "server.recovered", "server.started", "server.stopped"]
+    # amended for M25 and M69 of the whole-branch review: the one listener says that it is bound
+    served = [(line["event"], line.get("listener")) for line in logged(tmp_path) if line["event"].startswith("server.")]
+    assert served == [("server.recovered", None), ("server.listening", "lan"), ("server.started", None),
+                      ("server.stopped", None)]
     assert sorted(path.name for path in tmp_path.iterdir() if path.name in ("tls", "tag.key", "inbox.sqlite3")) == [
         "inbox.sqlite3", "tag.key", "tls"]
     assert not conductor.exists()  # nothing of the gateway's own reached a conductor directory
@@ -861,8 +925,8 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
             await serving
     run(go())
     # amended for M21, M28 and M43 of the whole-branch review: the engine's tick settles the messages left `sending`,
-    # so the one-shot loop that did so once is gone
-    assert wound == [dict.fromkeys(("engine", "catalog", "holds", "minute", "hour"), False)]  # each ended by the stop
+    # so the one-shot loop that did so once is gone; and for M25 and M69: the listeners' retry is a loop of its own
+    assert wound == [dict.fromkeys(("engine", "catalog", "holds", "minute", "hour", "listeners"), False)]  # each ended
 
 
 def test_before_the_first_approval_a_transcript_read_is_held_and_runs_no_launcher(tmp_path):

@@ -23,8 +23,10 @@ keep these under `web.RequestKey`s, since aiohttp warns of a plain string key. A
 """
 import asyncio
 import collections
+import errno
 import json
 import math
+import socket
 import sqlite3
 import ssl
 from collections.abc import Awaitable, Callable, Iterator
@@ -101,21 +103,111 @@ def build_app(ctx: Context) -> web.Application:
     return app
 
 
-async def start_listeners(app: web.Application, cfg: Config, ssl_ctx: ssl.SSLContext) -> web.AppRunner:
+def _listeners_of(cfg: Config) -> dict[str, str]:
+    """hera's listeners, by name, `lan` then `wg`, each with its address: one named for both, as the development
+    gateway's 127.0.0.1 is, is the `lan` listener alone, bound once (the coordinator's ruling on Task 39, in 40d)."""
+    named: dict[str, str] = {}
+    for name, address in (("lan", cfg.lan), ("wg", cfg.wg)):
+        if address not in named.values():
+            named[name] = address
+    return named
+
+
+def _error_code(error: OSError) -> str:
+    """An OSError as the log names it: its errno's name, as `eaddrnotavail`, or its class for one with no errno."""
+    name = errno.errorcode.get(error.errno) if error.errno else None
+    return (name or type(error).__name__).lower()
+
+
+def _unbindable(address: str) -> OSError | None:
+    """Why `address` cannot be bound on this host now, on a port of the system's choosing, as an address that no
+    interface holds, EADDRNOTAVAIL, cannot be; None when it can. asyncio's own bind gives that error no errno."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind((address, 0))
+        except OSError as error:
+            return error
+    return None
+
+
+def check_bindable(cfg: Config) -> None:
+    """The start's check of hera's addresses, made before its recovery (M25 of the whole-branch review, ruled by the
+    coordinator): each listener's address bound on a port of the system's choosing and let go (`_unbindable`), which
+    tells whether this host holds it now. None that can be bound is an OSError, which fails the start at once, at no
+    cost, launchd starting it again ThrottleInterval later; one that can is enough to serve (`start_listeners`)."""
+    failed = []
+    for name, address in _listeners_of(cfg).items():
+        error = _unbindable(address)
+        if error is None:
+            return
+        failed.append((name, address, error))
+    first = failed[0][2]
+    raise OSError(first.errno, "neither of hera's addresses can be bound ("
+                  + ", ".join(f"{name} {address}: {error.strerror or _error_code(error)}"
+                              for name, address, error in failed) + ")")
+
+
+class Listeners:
+    """The app's listeners on hera's addresses (§13.1, CC-1): one runner, a site for each address that could be bound,
+    and the listeners whose address could not, `missing`, by name, each tried again by `retry`, which the serving runs
+    every `server.LISTEN_RETRY_S` (the coordinator's ruling on M25 and M69 of the whole-branch review: binding fewer
+    addresses only narrows who can reach hera). Each try is a line in the log: `server.listening` with the listener's
+    name once it is bound, and `server.listener_failed` with its name and the error's errno name while it cannot be,
+    a failed site never kept. `cleanup` stops every site, the runner giving a request still at work
+    SHUTDOWN_TIMEOUT_S, cancelling it, and giving it as long again to end; no try binds after it."""
+
+    def __init__(self, runner: web.AppRunner, cfg: Config, ssl_ctx: ssl.SSLContext) -> None:
+        self.runner, self._cfg, self._ssl = runner, cfg, ssl_ctx
+        self._names = _listeners_of(cfg)
+        self.missing: list[str] = list(self._names)
+        self._lock = asyncio.Lock()  # one try, or the cleanup, at a time
+        self._closed = False
+
+    @property
+    def addresses(self) -> list:
+        """Each bound site's socket address, as `web.AppRunner.addresses` gives it."""
+        return self.runner.addresses
+
+    async def retry(self) -> None:
+        """Try each missing listener's address again, at `cfg.port`, in order, logging each try."""
+        async with self._lock:
+            for name in list(self.missing):
+                if self._closed:
+                    return
+                site = web.TCPSite(self.runner, self._names[name], self._cfg.port, ssl_context=self._ssl)
+                try:
+                    await site.start()
+                except OSError as error:
+                    await site.stop()  # a site that failed to start is registered all the same: not kept
+                    # asyncio gives an address that no interface holds no errno: the probe names it
+                    log_event("server.listener_failed", listener=name,
+                              error=_error_code(_unbindable(self._names[name]) or error))
+                    continue
+                self.missing.remove(name)
+                log_event("server.listening", listener=name)
+
+    async def cleanup(self) -> None:
+        async with self._lock:
+            self._closed = True
+            await self.runner.cleanup()
+
+
+async def start_listeners(app: web.Application, cfg: Config, ssl_ctx: ssl.SSLContext) -> Listeners:
     """Serve `app` with `ssl_ctx` on hera's two addresses, the LAN's and WireGuard's, at `cfg.port`, and on no other
     (§13.1, CC-1), with aiohttp's access log off (§12.9); an address named for both, as the development gateway's
-    127.0.0.1 is, is bound once (the coordinator's ruling on Task 39, in 40d). The runner is returned for its cleanup,
-    which gives a request still at work SHUTDOWN_TIMEOUT_S, cancels it, and gives it as long again to end; when a
-    listener cannot start, what was started is cleaned up and the error raised."""
+    127.0.0.1 is, is bound once (the coordinator's ruling on Task 39, in 40d). Each address is bound on its own: one
+    that cannot be is logged and left to `Listeners.retry`, and the other served meanwhile (the coordinator's ruling on
+    M25 and M69). The listeners are returned for their retries and their cleanup; a fault other than a bind's cleans
+    up what was started and is raised."""
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=SHUTDOWN_TIMEOUT_S)
     await runner.setup()
+    listeners = Listeners(runner, cfg, ssl_ctx)
     try:
-        for address in dict.fromkeys((cfg.lan, cfg.wg)):  # in order, each once
-            await web.TCPSite(runner, address, cfg.port, ssl_context=ssl_ctx).start()
+        await listeners.retry()
     except BaseException:
-        await runner.cleanup()
+        await listeners.cleanup()
         raise
-    return runner
+    return listeners
 
 
 def listener_of(request: web.Request) -> str:

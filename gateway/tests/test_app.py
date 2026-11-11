@@ -9,6 +9,7 @@ from agent_inbox.api.app import build_app
 from tests.helpers import run, client_for, signed, point_of, b64url, enrol
 import asyncio
 import dataclasses
+import errno
 import logging
 import socket
 import ssl
@@ -17,7 +18,7 @@ import aiohttp
 import pytest
 from yarl import URL
 from agent_inbox.api import app as api_app
-from agent_inbox.api.app import (DEVICE, KEYID, SIG_HEADERS, json_body, json_response, listener_of,
+from agent_inbox.api.app import (DEVICE, KEYID, SIG_HEADERS, check_bindable, json_body, json_response, listener_of,
                                  start_listeners)
 from agent_inbox.canonical import sha256_hex
 from agent_inbox.ids import new_token
@@ -26,7 +27,7 @@ from agent_inbox.pairing import approve_device, comparison_code, lookup_key, ros
 from agent_inbox.sigs import parse_sig_headers
 from agent_inbox.tlsid import ensure_tls, server_context
 from agent_inbox.vocab import GatewayError
-from tests.helpers import sign_headers
+from tests.helpers import recording_sites, sign_headers
 
 PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 NOW = 1794090005
@@ -592,9 +593,11 @@ def test_any_other_fault_is_internal_and_logs_only_its_class(tmp_path, store):
 def test_the_listeners_serve_tls_1_3_on_both_addresses_with_no_access_log(tmp_path, store, caplog, monkeypatch):
     ctx = app_ctx(tmp_path, store)
     paths = ensure_tls(tmp_path / "tls", ("127.0.0.1", "10.6.0.1"), float(NOW))
-    # amended for the coordinator's ruling on Task 39 (in 40d): the one address this host has, named for both, is bound
-    # once, on a free port
-    cfg = dataclasses.replace(ctx.cfg, wg="127.0.0.1", port=0)
+    # amended for the coordinator's ruling on Task 40d, in the final wave: production's shape, the LAN's address and
+    # WireGuard's, each a listener of its own, the TCPSite calls recorded and served on this host's loopback address,
+    # each on a free port
+    named = recording_sites(monkeypatch)
+    cfg = dataclasses.replace(ctx.cfg, lan="127.0.0.1", wg="10.6.0.1", port=0)
     monkeypatch.setattr(logging.getLogger("aiohttp.access"), "disabled", False)  # whatever setup_logging did
     caplog.set_level(logging.INFO, logger="aiohttp.access")
     async def go():
@@ -616,7 +619,7 @@ def test_the_listeners_serve_tls_1_3_on_both_addresses_with_no_access_log(tmp_pa
                     assert await refused(r) == (401, "signature_missing")
         finally:
             await runner.cleanup()
-        assert len(ports) == 1
+        assert len(set(ports)) == 2 and named == ["127.0.0.1", "10.6.0.1"]
         async with client_for(build_app(ctx)) as c:  # the test server keeps aiohttp's access log, as a control
             await c.post("/v1/breaker/reset", data=b"{}")
     run(go())
@@ -642,19 +645,56 @@ def test_an_address_named_for_both_listeners_is_bound_once_and_served_on_its_por
             await runner.cleanup()
     assert run(go()) == ([("127.0.0.1", port)], (401, "signature_missing"))
 
-def test_a_listener_that_cannot_start_leaves_none_running(tmp_path, store):
+def test_a_listener_that_cannot_start_leaves_the_other_serving_and_is_bound_once_it_can_be(tmp_path, store,
+                                                                                            monkeypatch):
+    # Amended for M25 and M69 of the whole-branch review (the coordinator's ruling): the gateway serves the addresses
+    # it can bind, binding fewer only narrowing who can reach it (§13.1), and each that it cannot, as WireGuard's while
+    # the tunnel is down, is logged and tried again (`Listeners.retry`, which the serving runs every LISTEN_RETRY_S),
+    # until it binds; a stop then closes both.
     ctx = app_ctx(tmp_path, store)
+    setup_logging(tmp_path / "gateway.log")
     paths = ensure_tls(tmp_path / "tls", ("127.0.0.1", "10.6.0.1"), float(NOW))
-    with socket.socket() as probe:  # a port free a moment ago, so that the LAN listener can be looked for after
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    cfg = dataclasses.replace(ctx.cfg, wg="192.0.2.1", port=port)  # TEST-NET-1: no host here holds it
+    cfg = dataclasses.replace(ctx.cfg, wg="192.0.2.1", port=0)  # TEST-NET-1: no host here holds it
+    def events():
+        return [(line["event"], line.get("listener"), line.get("error")) for line in map(
+            json.loads, (tmp_path / "gateway.log").read_text().splitlines())]
     async def go():
-        with pytest.raises(OSError):
-            await start_listeners(build_app(ctx), cfg, server_context(paths))
-        with pytest.raises(ConnectionRefusedError):  # the LAN listener, which did start, is closed again
-            await asyncio.open_connection("127.0.0.1", port)
+        listeners = await start_listeners(build_app(ctx), cfg, server_context(paths))
+        try:
+            ((address, port),) = listeners.addresses
+            assert address == "127.0.0.1" and listeners.missing == ["wg"]
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)  # the LAN listener serves meanwhile
+            writer.close()
+            await writer.wait_closed()
+            await listeners.retry()  # the tunnel still down
+            assert listeners.missing == ["wg"] and len(listeners.runner.sites) == 1  # no failed site is kept
+            named = recording_sites(monkeypatch)  # the tunnel up: its address, on this host the loopback's
+            await listeners.retry()
+            assert (listeners.missing, named) == ([], ["192.0.2.1"])
+            ports = sorted(bound for _, bound in listeners.addresses)
+            assert len(ports) == 2 and port in ports
+        finally:
+            await listeners.cleanup()
+        for closed in ports:
+            with pytest.raises(ConnectionRefusedError):
+                await asyncio.open_connection("127.0.0.1", closed)
     run(go())
+    assert events() == [("server.listening", "lan", None), ("server.listener_failed", "wg", "eaddrnotavail"),
+                        ("server.listener_failed", "wg", "eaddrnotavail"), ("server.listening", "wg", None)]
+
+
+def test_hera_s_addresses_are_checked_bindable_before_anything_and_none_bindable_is_an_oserror(tmp_path, store):
+    # M25 of the whole-branch review (the coordinator's ruling): the start's check, made before its recovery, so that
+    # a start at which no listener could be bound fails at once and costs nothing, launchd trying it again; one address
+    # that binds is enough to serve.
+    ctx = app_ctx(tmp_path, store)
+    for lan, wg in (("127.0.0.1", "192.0.2.1"), ("192.0.2.1", "127.0.0.1"), ("127.0.0.1", "127.0.0.1")):
+        check_bindable(dataclasses.replace(ctx.cfg, lan=lan, wg=wg))
+    with pytest.raises(OSError) as refused:
+        check_bindable(dataclasses.replace(ctx.cfg, lan="192.0.2.1", wg="198.51.100.1"))  # TEST-NET-1 and -2
+    assert refused.value.errno == errno.EADDRNOTAVAIL
+    assert str(refused.value.strerror).startswith("neither of hera's addresses can be bound (lan 192.0.2.1: ")
+    assert ", wg 198.51.100.1: " in refused.value.strerror
 
 
 # M38 of the whole-branch review (the coordinator's ruling): what a request may take before authentication is bounded.

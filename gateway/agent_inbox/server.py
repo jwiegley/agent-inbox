@@ -34,11 +34,13 @@ its `hold-apply`. It returns `{"holds_dropped", "sends_settled", "pending_expire
 the items and messages that it took out of `sending`, and the devices and rekeys that `expire_pending` dropped.
 
 `serve` holds the state directory's lock while it serves, so that a second serve of it starts nothing (`serve_lock`),
-and then serves one app, so one set of reads with one read budget for each device, on hera's two addresses
-(`api.app.start_listeners`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches
-the conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
-scheduler of each (ruling F-10); the catalog's three cadences; the holds; the refresh results and the pending devices
-every minute; and compaction and pruning every hour. It stops on SIGTERM, or SIGINT at a terminal: it stops listening
+and then serves one app, so one set of reads with one read budget for each device, on each of hera's two addresses
+that can be bound, trying one that cannot again every LISTEN_RETRY_S, and failing at once, before the recovery, when
+neither can (`api.app.start_listeners`, `api.app.check_bindable`), and runs the loops: the engine's tick every 5 s,
+which checks the copy's stores, matches the conductor route's replies, settles the steward answers and John's
+discussion messages left `sending`, the one scheduler of each (ruling F-10); the catalog's three cadences; the holds;
+the refresh results and the pending devices every minute; compaction and pruning every hour; and the listeners'
+retry. It stops on SIGTERM, or SIGINT at a terminal: it stops listening
 first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
 `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
 work among them, the holds beginning no further hold, and cuts off what is left, which the next start settles. All of
@@ -59,7 +61,7 @@ from pathlib import Path
 from aiohttp import web
 
 from agent_inbox.api import chats, writes
-from agent_inbox.api.app import build_app, start_listeners
+from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.audit import verify_chain
 from agent_inbox.builds import read_results
 from agent_inbox.clock import Clock
@@ -91,6 +93,7 @@ APPLIER_MODULES = (writes, chats)
 
 RESULTS_S = 60.0  # the refresh results are read, and the pending devices dropped, this often
 MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
+LISTEN_RETRY_S = 30.0  # a listener whose address could not be bound is tried again this often (M25 and M69)
 STREAMS_END_S = 2.0  # at shutdown, an event stream that the bus does not end within this is cancelled
 # At a stop, the loops are given this long to end before what is left is cut off: long enough for an owner's call at
 # work then, a discussion submit's 25 s among them, to end rather than be killed mid-type, within ExitTimeOut's 60 s
@@ -454,10 +457,14 @@ async def serve(cfg: Config) -> None:
 
 async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
     """Serve `ctx`, made by `build_context`, until SIGTERM or SIGINT: the app built first, so that every held op has its
-    applier (`api.app.build_app`), with its streams' end at shutdown (`end_streams_at_shutdown`); the start's recovery
-    (`startup`); then the app on hera's two addresses, one app for both (`api.app.start_listeners`), presenting
-    `ssl_ctx`, logged as `server.started` with the recovery's counts; and the loops (see the module's docstring). A
-    stop is heard from before the startup, and a stop heard during it serves nothing. At a stop the listeners close
+    applier (`api.app.build_app`), with its streams' end at shutdown (`end_streams_at_shutdown`); a check that one of
+    hera's addresses at least can be bound, before anything is recovered, so that a start that could serve nothing
+    fails at once, an OSError, and launchd starts it again at no cost (`api.app.check_bindable`; M25 of the
+    whole-branch review); the start's recovery (`startup`); then the app on each of hera's two addresses that can be
+    bound, one app for both (`api.app.start_listeners`), presenting `ssl_ctx`, logged as `server.started` with the
+    recovery's counts; and the loops (see the module's docstring), among them the retry, every LISTEN_RETRY_S, of a
+    listener whose address could not be bound (`_rebind`; the coordinator's ruling on M25 and M69). A stop is heard
+    from before the startup, and a stop heard during it serves nothing. At a stop the listeners close
     first, so that no request is taken while the loops wind down (`_wind_down`). A loop that ends before the stop, which
     none does unless it fails, ends the serving too, logged as `server.loop_failed`, and is raised as a RuntimeError, so
     that launchd starts the gateway again."""
@@ -468,17 +475,18 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
     try:
         app = build_app(ctx)
         end_streams_at_shutdown(app, ctx)
+        check_bindable(ctx.cfg)
         report = await startup(ctx)
         if stop.is_set():
             return
-        runner = await start_listeners(app, ctx.cfg, ssl_ctx)
+        listeners = await start_listeners(app, ctx.cfg, ssl_ctx)
         log_event("server.started", **report)
-        loops = {name: asyncio.create_task(work) for name, work in _loops(ctx, stop).items()}
+        loops = {name: asyncio.create_task(work) for name, work in _loops(ctx, stop, listeners).items()}
         try:
             await _until_stop(stop, loops)
         finally:
             try:
-                await runner.cleanup()
+                await listeners.cleanup()
             finally:  # a cleanup that fails, an `on_shutdown` hook's among them, still winds the loops down
                 stop.set()
                 await _wind_down(loops)
@@ -488,13 +496,13 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
             loop.remove_signal_handler(signum)
 
 
-def _loops(ctx: Context, stop: asyncio.Event) -> dict[str, Coroutine]:
+def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str, Coroutine]:
     """The loops, by name, each running until `stop` is set: the engine's tick every 5 s, which settles the discussion
     messages that a start left `sending` once R2's bound has passed (`executors.discussion.settle_left`); the
     catalog's three cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s
     (§10.7); the holds, each applied at its due time; every minute the refresh script's results (C9.3) and the pending
-    devices and rekeys past their 10 minutes (C6.3); and every hour the log's compaction (C2.5) and the store's pruning
-    (§12.9)."""
+    devices and rekeys past their 10 minutes (C6.3); every hour the log's compaction (C2.5) and the store's pruning
+    (§12.9); and every LISTEN_RETRY_S each of `listeners` whose address could not be bound, tried again (`_rebind`)."""
     def results(now: float) -> None:
         read_results(ctx.db, ctx.cfg, ctx.health_checks.notices, now)
 
@@ -509,7 +517,24 @@ def _loops(ctx: Context, stop: asyncio.Event) -> dict[str, Coroutine]:
 
     return {"engine": ctx.engine.run(stop), "catalog": ctx.catalog.run(stop), "holds": ctx.holds.run(stop),
             "minute": _every(stop, RESULTS_S, ctx.clock, {"read_results": results, "expire_pending": expire}),
-            "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned})}
+            "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned}),
+            "listeners": _rebind(stop, listeners)}
+
+
+async def _rebind(stop: asyncio.Event, listeners: Listeners) -> None:
+    """Every LISTEN_RETRY_S until `stop` is set, each listener whose address could not be bound, WireGuard's while its
+    tunnel is down, tried again, each try logged (`api.app.Listeners.retry`), until it binds. A try that fails other
+    than by its bind is logged as `server.work_failed`, and the next period tries again."""
+    while True:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), LISTEN_RETRY_S)
+        if stop.is_set():
+            return
+        if listeners.missing:
+            try:
+                await listeners.retry()
+            except Exception as error:
+                log_event("server.work_failed", work="listeners", error=type(error).__name__.lower())
 
 
 async def _every(stop: asyncio.Event, period: float, clock: Clock, works: dict[str, Callable[[float], None]]) -> None:
