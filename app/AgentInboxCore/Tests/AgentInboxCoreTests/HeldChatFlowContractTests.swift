@@ -178,6 +178,51 @@ import AgentInboxFixtures
         #expect(try await syncedHolds(fake).filter { $0.op == .chat && $0.target == permission }.map(\.state) == [.held])
     }
 
+    /// A Chat about this whose call came back with no answer, though hera took it, goes again on John's tap under the same
+    /// `message_id` while the item and its digest are unchanged (C3.3), so that hera replays its 202 with the chat and the
+    /// hold; once a 202 has bound that id, the next Chat about this goes under a new one.
+    @Test func aLostChatAboutThisGoesAgainUnderItsMessageId() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/chat", accepting: true)
+        let (f, outbox, _) = try make(held)
+        let first = Task { await f.heldChat(on: item(poll), text: nil, asCommand: false) }
+        try await held.arrived()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        #expect(await first.value == HeldChat(result: .refused(line: "Not sent · Send"), chatId: nil, asksCommand: false))
+        #expect(try f.sheetDrafts[poll] == nil && outbox.all().isEmpty && f.sending.isEmpty)
+        let again = await f.heldChat(on: item(poll), text: nil, asCommand: false)
+        #expect(heldId(again.result) != nil && again.chatId == "chat:0a1b2c3d-1794000000")
+        let ids = chatBodies(fake, poll).compactMap { $0["message_id"] as? String }
+        #expect(ids.count == 2 && Set(ids).count == 1)
+        #expect(try await syncedHolds(fake).filter { $0.op == .chat && $0.target == poll }.map(\.state) == [.held])
+        await f.undo()
+        f.holdsChanged(try await syncedHolds(fake))
+        try await until { f.sending.isEmpty }
+        _ = await f.heldChat(on: item(poll), text: nil, asCommand: false)
+        let later = chatBodies(fake, poll).compactMap { $0["message_id"] as? String }
+        #expect(later.count == 3 && later[2] != ids[0])
+    }
+
+    /// A Chat about this that hera refused goes again under the same `message_id`, since a refusal binds nothing (C3.1), and
+    /// one whose item's digest changed goes under a new one.
+    @Test func aRefusedChatAboutThisGoesAgainUnderItsMessageIdUntilTheDigestChanges() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        let changedLine = "Item changed: look again."
+        for _ in 0..<3 {
+            fake.script("POST", "/v1/items/\(poll)/chat", status: 409,
+                        json: #"{"error": {"code": "item_changed", "reason": "Item changed: look again.", "args": {}, "retry_after_s": null}}"#)
+        }
+        #expect(await f.heldChat(on: item(poll), text: nil, asCommand: false).result == .refused(line: changedLine))
+        #expect(await f.heldChat(on: item(poll), text: nil, asCommand: false).result == .refused(line: changedLine))
+        var changed = item(poll)
+        changed.asker.title = "ares-pipeline-2"
+        #expect(DisplayDigest.compute(for: changed) != DisplayDigest.compute(for: item(poll)))
+        #expect(await f.heldChat(on: changed, text: nil, asCommand: false).result == .refused(line: changedLine))
+        let ids = chatBodies(fake, poll).compactMap { $0["message_id"] as? String }
+        #expect(ids.count == 3 && ids[0] == ids[1] && ids[2] != ids[0])
+        #expect(f.sheetDrafts[poll] == nil && f.sending.isEmpty)
+    }
+
     /// An Undo tapped while a Chat about this was out, whose 202 is then lost, takes the hold of op `chat` that a sync's holds
     /// show as its own, and undoes it.
     @Test func anUndoDuringALostHeldChatCancelsTheHoldASyncShows() async throws {

@@ -158,6 +158,10 @@ public final class AnswerFlow {
     /// The `message_id`s of Replies and held Chats hera has bound, as a 202 or an item's answer showed: a draft under one of
     /// them goes again under a new id (C3.1).
     private var boundMessageIds: Set<String> = []
+    /// The `message_id` of each item's Chat about this that hera has not bound, with the digest it was written against, by
+    /// item id: it keeps no draft, but goes again under the same id while the item and its digest are unchanged (C3.3).
+    /// Memory only: an id, never text.
+    private var unsentChatIds: [String: (messageId: String, digest: String)] = [:]
     /// The answer ids whose text the flow has put back into a sheet in this launch, so that a text John cleared after it came
     /// back does not come back again (`sheetDraft(for:form:)`).
     private var restoredAnswerIds: Set<String> = []
@@ -362,29 +366,53 @@ public final class AnswerFlow {
         if Self.showsPositronText(item) { write.withheldLine = Lines.replied(nil) }
         begin(write, line: Lines.replied(Self.shownTitle(of: item)))
         let body = ReplyBody(messageId: draft.messageId, text: text, displayDigest: digest, holdMs: holdMs)
-        switch await call(.reply(itemId: item.id, body: body)) {
+        return await send(write, .reply(itemId: item.id, body: body), draft: draft).result
+    }
+
+    /// What a Reply's or a held Chat's call came to: the tap's result, hera's 202 when it took the write, and hera's
+    /// `error.code` when it refused it.
+    private struct DialogOutcome {
+        let result: FlowResult
+        var accepted: HoldAccepted?
+        var code: String?
+    }
+
+    /// Sends `write`, a Reply or a held Chat under its `message_id` (`write.answerId`), to `endpoint`, and settles what comes
+    /// back, as both are settled (`reply(_:text:)`, `heldChat(on:text:asCommand:)`): hera's 202 binds the id, drops `draft`,
+    /// the text the write carries, `nil` for Chat about this, and the unsent id kept for the item (`unsentChatIds`), and
+    /// starts the hold; hera's refusal ends the write and keeps the text under the same id with its `error.reason`; a 2xx that
+    /// cannot be read drops the text and the kept id and settles `.uncertain`; a call that comes back with no status keeps the
+    /// text and the id with `Not sent · Send` and ends, or, when John asked to undo it meanwhile, waits for a sync.
+    private func send(_ write: TrackedWrite, _ endpoint: Endpoint<HoldAccepted>, draft: SheetDraft?) async -> DialogOutcome {
+        let itemId = write.target, messageId = write.answerId ?? ""
+        /// The text and the unsent id go: hera took the write.
+        func release() {
+            if let draft { dropDraft(itemId, positron: draft.positron, messageId: messageId) }
+            if unsentChatIds[itemId]?.messageId == messageId { unsentChatIds[itemId] = nil }
+        }
+        switch await call(endpoint) {
         case .accepted(let accepted):
-            boundMessageIds.insert(draft.messageId)
-            dropDraft(item.id, positron: draft.positron, messageId: draft.messageId)
+            boundMessageIds.insert(messageId)
+            release()
             await accept(write, accepted)
-            return .held(holdId: accepted.holdId)
+            return DialogOutcome(result: .held(holdId: accepted.holdId), accepted: accepted)
         case .refused(_, let refusal):
             end(write)
             keepUnsent(write, line: refusal.error.reason)
-            return .refused(line: refusal.error.reason)
+            return DialogOutcome(result: .refused(line: refusal.error.reason), code: refusal.error.code)
         case .unreadable:
-            dropDraft(item.id, positron: draft.positron, messageId: draft.messageId)
-            return unreadable(write)
+            release()
+            return DialogOutcome(result: unreadable(write))
         case .lost:
             if write.undoRequested {
                 keepUnsent(write, line: offlineLine)
-                return awaitSync(write, line: offlineLine, tone: .neutral)
+                return DialogOutcome(result: awaitSync(write, line: offlineLine, tone: .neutral))
             }
             end(write)
             keepUnsent(write, line: Lines.notSentSend)
-            return .refused(line: Lines.notSentSend)
+            return DialogOutcome(result: .refused(line: Lines.notSentSend))
         case .dropped:
-            return .refused(line: Lines.deviceRevoked)
+            return DialogOutcome(result: .refused(line: Lines.deviceRevoked))
         }
     }
 
@@ -426,7 +454,8 @@ public final class AnswerFlow {
     /// is refused with the escape's `reason` when it is disabled with one, else `Needs the pane for now`; and only a No,
     /// then chat's text is checked by `ReplyText`. A text given is kept in `sheetDrafts`, of form `.noThenChat`, as a Reply's
     /// is, on every refusal but a closed flow's, whatever the item's via now is, and goes under the same `message_id` while
-    /// it is unbound; Chat about this keeps no draft, and goes under a new `message_id` at each tap.
+    /// it is unbound; Chat about this keeps no draft, but keeps its `message_id` for the item (`unsentChatIds`), and goes
+    /// again under it while the item's digest is unchanged and no 202 has bound it, so that hera replays one it took.
     ///
     /// Otherwise the strip reads `Chat · {title} · Undo` or `No, then chat · {title} · Undo` until the 202's `receipt.text`,
     /// and the write, of op `chat`, is held, undone, tracked and settled as a Reply's: its 202 gives `chatId`, the session's
@@ -436,8 +465,8 @@ public final class AnswerFlow {
     /// `as_command` is `true` only for a No, then chat's text that starts with `!` or `/`, and only when `asCommand` says
     /// John confirmed it.
     public func heldChat(on item: Item, text: String?, asCommand: Bool) async -> HeldChat {
-        func refused(_ line: String, asksCommand: Bool = false) -> HeldChat {
-            HeldChat(result: .refused(line: line), chatId: nil, asksCommand: asksCommand)
+        func refused(_ line: String) -> HeldChat {
+            HeldChat(result: .refused(line: line), chatId: nil, asksCommand: false)
         }
         if closed { return refused(Lines.deviceRevoked) }
         let noThenChat = item.escapes.chat?.via == .noThenChat
@@ -451,7 +480,7 @@ public final class AnswerFlow {
         guard let digest = DisplayDigest.compute(for: item) else { return refusedAtTheTap(Lines.answerInThePane) }
         let holdMs = self.holdMs
         let draft = noThenChat ? sendingDraft(text ?? "", for: item, form: .noThenChat, digest: digest) : nil
-        let messageId = draft?.messageId ?? Ids.newUUID()
+        let messageId = draft?.messageId ?? unsentChatId(for: item.id, digest: digest)
         if let draft { setDraft(draft, for: item.id) }
         let write = TrackedWrite(marks: [item.id], answerId: messageId, target: item.id, op: .chat)
         write.sheet = draft
@@ -463,30 +492,21 @@ public final class AnswerFlow {
         let command = noThenChat && asCommand && (text.map { $0.hasPrefix("!") || $0.hasPrefix("/") } ?? false)
         let body = HeldChatBody(
             messageId: messageId, displayDigest: digest, text: noThenChat ? text : nil, asCommand: command, holdMs: holdMs)
-        switch await call(.heldChat(itemId: item.id, body: body)) {
-        case .accepted(let accepted):
-            boundMessageIds.insert(messageId)
-            if let draft { dropDraft(item.id, positron: draft.positron, messageId: messageId) }
-            await accept(write, accepted)
-            return HeldChat(result: .held(holdId: accepted.holdId), chatId: accepted.chatId, asksCommand: false)
-        case .refused(_, let refusal):
-            end(write)
-            keepUnsent(write, line: refusal.error.reason)
-            return refused(refusal.error.reason, asksCommand: refusal.error.code == "confirm_command")
-        case .unreadable:
-            if let draft { dropDraft(item.id, positron: draft.positron, messageId: messageId) }
-            return HeldChat(result: unreadable(write), chatId: nil, asksCommand: false)
-        case .lost:
-            if write.undoRequested {
-                keepUnsent(write, line: offlineLine)
-                return HeldChat(result: awaitSync(write, line: offlineLine, tone: .neutral), chatId: nil, asksCommand: false)
-            }
-            end(write)
-            keepUnsent(write, line: Lines.notSentSend)
-            return refused(Lines.notSentSend)
-        case .dropped:
-            return refused(Lines.deviceRevoked)
+        let outcome = await send(write, .heldChat(itemId: item.id, body: body), draft: draft)
+        return HeldChat(
+            result: outcome.result, chatId: outcome.accepted?.chatId, asksCommand: outcome.code == "confirm_command")
+    }
+
+    /// The `message_id` Chat about this on `itemId` goes under, written against `digest` (C3.3): the one kept for the item
+    /// while its digest is the same and hera has bound no 202 to it, so that a Chat about this that hera took though its
+    /// call came back with no answer goes again under its id and hera replays it; else a new one, kept from now on.
+    private func unsentChatId(for itemId: String, digest: String) -> String {
+        if let kept = unsentChatIds[itemId], kept.digest == digest, !boundMessageIds.contains(kept.messageId) {
+            return kept.messageId
         }
+        let messageId = Ids.newUUID()
+        unsentChatIds[itemId] = (messageId, digest)
+        return messageId
     }
 
     /// The line the device refuses a held Chat of `text` on `item`, a No, then chat when `noThenChat`, with before anything
@@ -641,8 +661,12 @@ public final class AnswerFlow {
 
     /// A sync showed `item`, whose answer is the draft's text under its `message_id`, which hera took though the call came
     /// back with no answer: the draft goes, or, when the receipt puts the text back, comes back under a new id with the
-    /// receipt's `text`.
+    /// receipt's `text`. A Chat about this's unsent id that the item's answer names is bound likewise, and goes.
     private func learnDraft(from item: Item) {
+        if let kept = unsentChatIds[item.id], item.answer?.answerId == kept.messageId {
+            boundMessageIds.insert(kept.messageId)
+            unsentChatIds[item.id] = nil
+        }
         guard let draft = sheetDrafts[item.id], let answer = item.answer, answer.answerId == draft.messageId else { return }
         boundMessageIds.insert(draft.messageId)
         guard Self.textBackStates.contains(answer.receipt.state) else {
@@ -1677,6 +1701,7 @@ public final class AnswerFlow {
         onTheirWay = []
         earlyEnds = [:]
         if !sheetDrafts.isEmpty { sheetDrafts = [:] }
+        unsentChatIds = [:]
         putBack = nil
         clearStrip()
         if !sending.isEmpty { sending = [] }
