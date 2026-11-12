@@ -226,6 +226,7 @@ struct HealthView: View {
                 Field(Lines.commitsSince, String(copy.commitsSince))
                 Field(Lines.filesChanged, String(copy.filesChanged))
                 Field(Lines.drift, yesOrNo(copy.drift))
+                Field(Lines.capabilities, Lines.capabilityNames(copy.capabilities))
             }
             review(Lines.reviewRouter, .router)
         } header: {

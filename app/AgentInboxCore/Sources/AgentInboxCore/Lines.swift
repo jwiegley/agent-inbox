@@ -1192,4 +1192,58 @@ public enum Lines {
         formatter.dateFormat = format
         return formatter.string(from: date)
     }
+
+    // MARK: Phase 2A: dialog
+
+    // The dialog plan's Appendix A, which extends the slice-1 plan's appendix A.
+
+    /// A Reply in its hold, C11.2's `held`/`reply` template: `Replied · ares-pipeline · Undo`, and `Replied · Undo` when no title
+    /// shows, as for a Positron item or an asker without one. The strip shows it from the tap until the 202's receipt text.
+    public static func replied(_ title: String?) -> String {
+        held("Replied", title)
+    }
+
+    /// A Chat about this in its hold, C11.2's `held`/`chat` template: `Chat · ares-pipeline · Undo`, or `Chat · Undo`.
+    public static func chatHeld(_ title: String?) -> String {
+        held("Chat", title)
+    }
+
+    /// A No, then chat in its hold, C11.2's `held`/`no_then_chat` template: `No, then chat · ingest-worker-2 · Undo`, or
+    /// `No, then chat · Undo`.
+    public static func noThenChatHeld(_ title: String?) -> String {
+        held("No, then chat", title)
+    }
+
+    /// `{word} · {title} · Undo`, or `{word} · Undo` with no title: a dialog write's held line (C11.0, C11.2).
+    private static func held(_ word: String, _ title: String?) -> String {
+        [word, title, undo].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// C11.1's `one_line` line, which the device shows itself in the Reply and No, then chat sheet (CC-50).
+    public static let oneLine = "One line only: no line break or tab."
+
+    /// C11.1's `text_too_long` with `{n}` 2000, the limit of a Reply's and a No, then chat's text, shown by the device in the
+    /// sheet (CC-50).
+    public static let replyTooLong = "Too long: at most 2000 characters."
+
+    /// The No, then chat sheet's prompt (C11.7).
+    public static let noThenChatPrompt = "What should the agent do instead?"
+
+    /// Under the field of the Reply sheet and of the No, then chat sheet (C11.7).
+    public static let oneLineHint = "One line, at most 2,000 characters"
+
+    /// The health view's label for the router copy's capabilities (C11.7, C10.1).
+    public static let capabilities = "Capabilities"
+
+    /// The router copy's capabilities as the health view shows them: the names of those that are true, `R1 R2 R6 R8`, and
+    /// `noValue` when none is, or when the gateway reports none (C11.7, C10.1).
+    public static func capabilityNames(_ c: RouterCapabilities?) -> String {
+        guard let c else { return noValue }
+        let names = [(c.r1, "R1"), (c.r2, "R2"), (c.r6, "R6"), (c.r8, "R8")].filter(\.0).map(\.1)
+        return names.isEmpty ? noValue : names.joined(separator: " ")
+    }
+
+    /// The item screen's ⋯ menu entry that opens a chat with the item's session (§7.8; this plan's entry point until the
+    /// dashboard).
+    public static let chatWithSession = "Chat with the session"
 }
