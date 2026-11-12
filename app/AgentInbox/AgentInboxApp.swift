@@ -72,7 +72,8 @@ private struct AppWindow<Content: View>: View {
     }
 }
 
-/// Lets go of the stream's hold by the window's finger once the last finger lifts, and when the window goes
+/// Lets go of the stream's hold by the window's finger once the last finger lifts, and of that and of the window's scroll hold
+/// when the window goes: a stream only covered by a pushed screen keeps its scroll hold (§5.7)
 /// (`StreamModel.setHolding(_:by:)`; the re-review of slice E). It reads the touches itself, so that a touch redraws it
 /// alone, as the stream's `HoldWhileTouched` does, and never the window's whole content.
 private struct LetGoAtTheLift: View {
@@ -84,7 +85,10 @@ private struct LetGoAtTheLift: View {
             .onChange(of: touches.isDown) { _, down in
                 if !down { stream.setHolding(false, by: touches.fingerHolder) }
             }
-            .onDisappear { stream.setHolding(false, by: touches.fingerHolder) }
+            .onDisappear {
+                stream.setHolding(false, by: touches.fingerHolder)
+                stream.setHolding(false, by: touches.scrollHolder)
+            }
     }
 }
 

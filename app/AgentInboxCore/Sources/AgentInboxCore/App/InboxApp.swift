@@ -970,6 +970,7 @@ public final class InboxApp {
     /// Lets go of the model of each chat whose screen has closed and that no pending hold names.
     private func releaseClosedChats() {
         for id in closedChats where flow?.holdsPending(on: id) != true {
+            chats[id]?.cancelRefill()
             chats[id] = nil
             closedChats.remove(id)
         }

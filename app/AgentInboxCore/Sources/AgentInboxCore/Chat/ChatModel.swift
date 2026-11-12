@@ -321,6 +321,13 @@ public final class ChatModel {
         await refilling.value
     }
 
+    /// The chat's last screen closed and its model goes: the refill on its way, if any, is cancelled, so that it writes
+    /// nothing and pages no further for a model nobody holds. The chat is left to be refilled, its resync epoch unmarked, at
+    /// its next load (the re-review of the residual round).
+    public func cancelRefill() {
+        refilling?.cancel()
+    }
+
     /// The connection's line goes: hera was heard.
     private func clearConnectionLine() {
         if connectionLine != nil { setConnectionLine(nil) }

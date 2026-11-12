@@ -98,7 +98,9 @@ public final class RosterModel {
             line = refusal.error.reason
             return .notSent
         } catch GatewayError.notPaired, GatewayError.transport(.notConnected) {
-            // Refused before anything was signed or sent, or no listener reached: the call never went.
+            // No listener reached, or the pairing ended: read as a call that never went, so the id goes. A pairing that
+            // ends while the call is out can give `notPaired` after hera took it; the device then alarms for a device John
+            // did approve, which errs toward the alarm (the re-review of the residual round).
             line = offlineLine()
             return .notSent
         } catch is GatewayError {

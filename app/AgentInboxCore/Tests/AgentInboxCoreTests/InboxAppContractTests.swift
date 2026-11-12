@@ -1588,6 +1588,25 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         await a.background()
     }
 
+    /// The re-review of the residual round: a chat whose last screen closes while its refill is on its way has that refill
+    /// stopped with its model, so that nothing goes on paging and writing for a model nobody holds; the chat is left to be
+    /// refilled. The 200 ms check is of something that must not happen (F27): the held page, let through, written all the same.
+    @Test func aChatClosedWhileItsRefillRunsStopsTheRefill() async throws {
+        let f = fake(), path = "/v1/chats/\(item(8).id)/messages", h = Holding(f, holding: path)
+        let a = try await launched(platform(h))
+        await a.foreground()
+        let chat = try #require(a.chatModel(for: item(8)))
+        await chat.load()
+        f.script("GET", "/v1/sync", status: 410, json: #"{"error": {"code": "resync", "reason": "Too far behind: reloading.", "args": {"oldest": 900, "head": 1012}, "retry_after_s": null}}"#)
+        await a.networkChanged()
+        try await h.arrived()
+        a.chatClosed(item(8).id)
+        h.release()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try a.store.refillEpoch(chatId: item(8).id) != nil && a.store.messages(chatId: item(8).id).isEmpty)
+        await a.background()
+    }
+
     /// F22 (as amended): a resync and the refill after it, end to end against the fake with nothing scripted. A cursor above
     /// hera's head is hera's own 410 `resync` (M23); the resync takes the open items and the head and empties the stored
     /// messages, and the discussion chat, opened, pages its messages back from `GET /v1/chats/{id}/messages`: the three the
