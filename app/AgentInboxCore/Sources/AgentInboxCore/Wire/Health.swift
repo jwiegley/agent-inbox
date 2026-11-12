@@ -147,13 +147,35 @@ public struct RouterCopy: Codable, Hashable, Sendable {
     public var commitsSince: Int
     public var filesChanged: Int
     public var drift: Bool
+    /// Which of R1, R2, R6 and R8 the approved copy carries, by its markers (C8.9); `nil` from a gateway that does not
+    /// report them.
+    public var capabilities: RouterCapabilities?
 
-    public init(commit: String?, approvedAt: WireTime?, commitsSince: Int, filesChanged: Int, drift: Bool) {
+    public init(
+        commit: String?, approvedAt: WireTime?, commitsSince: Int, filesChanged: Int, drift: Bool,
+        capabilities: RouterCapabilities? = nil
+    ) {
         self.commit = commit
         self.approvedAt = approvedAt
         self.commitsSince = commitsSince
         self.filesChanged = filesChanged
         self.drift = drift
+        self.capabilities = capabilities
+    }
+}
+
+/// The router copy's capabilities (C10.1 `router_copy.capabilities`, C8.9): each `false` while its marker cannot be read.
+public struct RouterCapabilities: Codable, Hashable, Sendable {
+    public var r1: Bool
+    public var r2: Bool
+    public var r6: Bool
+    public var r8: Bool
+
+    public init(r1: Bool, r2: Bool, r6: Bool, r8: Bool) {
+        self.r1 = r1
+        self.r2 = r2
+        self.r6 = r6
+        self.r8 = r8
     }
 }
 

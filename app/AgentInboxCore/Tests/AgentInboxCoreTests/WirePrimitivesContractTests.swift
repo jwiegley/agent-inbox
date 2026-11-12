@@ -68,8 +68,8 @@ import Testing
               ["in_hold", "saved", "waiting", "not_picked_up", "sending", "sent", "replied", "held_unsent", "held_uncertain", "held_no_reply",
                "session_stopped", "refused", "cancelled"])
         check([HoldState.held, .applied, .cancelled, .dropped], ["held", "applied", "cancelled", "dropped"])
-        check([HoldOp.answer, .reply, .more, .drop, .read, .unread, .readBatch, .message, .resend, .done, .digest, .undoDecision],
-              ["answer", "reply", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest", "undo-decision"])
+        check([HoldOp.answer, .reply, .chat, .more, .drop, .read, .unread, .readBatch, .message, .resend, .done, .digest, .undoDecision],
+              ["answer", "reply", "chat", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest", "undo-decision"])
         check([DeviceState.pending, .active, .revoked], ["pending", "active", "revoked"])
         #expect([AnswerPath.screen, .swipe, .keyboard].map(\.rawValue) == ["screen", "swipe", "keyboard"])
     }

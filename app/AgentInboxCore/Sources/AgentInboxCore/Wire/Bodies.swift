@@ -48,6 +48,67 @@ public struct AnswerBody: JSONBody, Equatable {
     }
 }
 
+/// `POST /v1/items/{item_id}/reply` (C3.3): John's own text, typed by the router into the question's free-text row. It
+/// carries no `given_at`, no `outbox` and no `choice`: a Reply never waits in the outbox (§9.5).
+public struct ReplyBody: JSONBody, Equatable {
+    /// A new lowercase UUID, or the id of the Reply being sent again; it shares the device's message id space (C3.1).
+    public var messageId: String
+    /// One line of 1 to 2,000 characters, sent as John wrote it (CC-24, CC-50).
+    public var text: String
+    /// The item's `display_digest` that the Reply was written against (C5.1).
+    public var displayDigest: String
+    public var holdMs: Int
+
+    public init(messageId: String, text: String, displayDigest: String, holdMs: Int) {
+        self.messageId = messageId
+        self.text = text
+        self.displayDigest = displayDigest
+        self.holdMs = holdMs
+    }
+
+    public var json: JSONValue {
+        .object([
+            "message_id": .string(messageId),
+            "text": .string(text),
+            "display_digest": .string(displayDigest),
+            "hold_ms": .int(Int64(holdMs)),
+        ])
+    }
+}
+
+/// `POST /v1/items/{item_id}/chat` (C3.3) where the Chat types into a menu or a dialog, via `router-chat` or
+/// `no-then-chat`: a held write, op `chat`, bound to the display digest (CC-46).
+public struct HeldChatBody: JSONBody, Equatable {
+    /// A new lowercase UUID, or the id of the Chat being sent again; it shares the device's message id space (C3.1).
+    public var messageId: String
+    /// The item's `display_digest` that the Chat was given against (C5.1).
+    public var displayDigest: String
+    /// `nil` for `router-chat`; John's one line of 1 to 2,000 characters for `no-then-chat`.
+    public var text: String?
+    /// `false` for `router-chat`; for `no-then-chat`, `true` only for text that starts with `!` or `/` once John has
+    /// confirmed it as a command.
+    public var asCommand: Bool
+    public var holdMs: Int
+
+    public init(messageId: String, displayDigest: String, text: String?, asCommand: Bool, holdMs: Int) {
+        self.messageId = messageId
+        self.displayDigest = displayDigest
+        self.text = text
+        self.asCommand = asCommand
+        self.holdMs = holdMs
+    }
+
+    public var json: JSONValue {
+        .object([
+            "message_id": .string(messageId),
+            "display_digest": .string(displayDigest),
+            "text": orNull(text),
+            "as_command": .bool(asCommand),
+            "hold_ms": .int(Int64(holdMs)),
+        ])
+    }
+}
+
 /// The body of the writes that take nothing but their hold: `POST /v1/items/{item_id}/more`,
 /// `POST /v1/chats/{chat_id}/done` and `POST /v1/stewards/{name}/digest` (C3.3, C3.4).
 public struct HoldBody: JSONBody, Equatable {
@@ -201,8 +262,8 @@ public struct OpenChatBody: JSONBody, Equatable {
     }
 }
 
-/// `{}`: `POST /v1/items/{item_id}/chat`, `POST /v1/devices/{device_id}/approve` and `POST /v1/breaker/reset` take
-/// nothing (C3.3, C3.6).
+/// `{}`: `POST /v1/items/{item_id}/chat` via `conductor` or `discussion`, `POST /v1/devices/{device_id}/approve` and
+/// `POST /v1/breaker/reset` take nothing (C3.3, C3.6).
 public struct EmptyBody: JSONBody, Equatable {
     public init() {}
 

@@ -58,16 +58,19 @@ public struct HoldAccepted: Codable, Hashable, Sendable {
     public var target: String
     /// For an answer.
     public var answerId: String?
-    /// For a reply and a message (C3.3, C3.4).
+    /// For a reply, a held Chat and a message (C3.3, C3.4).
     public var messageId: String?
     /// `true` when the id was already bound and this is the current receipt (C3.1, CC-18).
     public var replayed: Bool
-    /// An answer's receipt (C3.3); `nil` for the other writes.
+    /// The receipt of an answer, a reply or a held Chat (C3.3); `nil` for the other writes.
     public var receipt: Receipt?
+    /// For a held Chat: the session's chat, `chat:<session>`, so that the app can open it at once (C3.3); `nil` for the
+    /// other writes.
+    public var chatId: String?
 
     public init(
         holdId: String, dueAt: WireTime?, op: HoldOp, target: String, answerId: String?, messageId: String?, replayed: Bool,
-        receipt: Receipt?
+        receipt: Receipt?, chatId: String? = nil
     ) {
         self.holdId = holdId
         self.dueAt = dueAt
@@ -77,6 +80,7 @@ public struct HoldAccepted: Codable, Hashable, Sendable {
         self.messageId = messageId
         self.replayed = replayed
         self.receipt = receipt
+        self.chatId = chatId
     }
 }
 

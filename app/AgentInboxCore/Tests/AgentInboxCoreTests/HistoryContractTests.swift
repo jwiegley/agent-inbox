@@ -168,7 +168,7 @@ import AgentInboxFixtures
         let elsewhere = "Today: 1 handled · 0 answered · 1 elsewhere · 0 read"
         let read = "Today: 1 handled · 0 answered · 0 elsewhere · 1 read"
         let lines: [(code: String, line: String)] = [
-            ("answered", answered), ("answered_text", answered),
+            ("answered", answered), ("answered_text", answered), ("answered_chat", answered),
             ("answered_on_discord", elsewhere), ("answered_in_pane", elsewhere), ("superseded", elsewhere),
             ("question_gone", elsewhere), ("session_ended", elsewhere), ("resolved_in_session", elsewhere),
             ("default_applied", elsewhere), ("dropped", elsewhere), ("cleared", elsewhere),

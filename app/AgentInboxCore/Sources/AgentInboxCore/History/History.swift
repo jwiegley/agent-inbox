@@ -36,8 +36,9 @@ public enum HistoryAction: Equatable, Sendable {
 /// Answered. A day is a day of the clock in the time zone given, counted in the Gregorian calendar whatever calendar the
 /// device is set to.
 public enum History {
-    /// `answered` and `answered_text`: what John answered himself, in the app or from a notification (C1.5).
-    private static let answeredCodes: Set<String> = ["answered", "answered_text"]
+    /// `answered`, `answered_text` and `answered_chat`: what John answered himself, in the app or from a notification
+    /// (C1.5).
+    private static let answeredCodes: Set<String> = ["answered", "answered_text", "answered_chat"]
     /// What resolved elsewhere or by itself: the question or the notice no longer needed John (C1.5).
     private static let elsewhereCodes: Set<String> = [
         "answered_on_discord", "answered_in_pane", "superseded", "question_gone", "session_ended", "resolved_in_session",
@@ -91,7 +92,7 @@ public enum History {
     /// {elsewhere} elsewhere · {read} read`. It counts the items that left the stream today, the local day `now` is in, by
     /// their `reason.at`.
     ///
-    /// - answered: reasons `answered` and `answered_text`;
+    /// - answered: reasons `answered`, `answered_text` and `answered_chat`;
     /// - elsewhere: `answered_on_discord`, `answered_in_pane`, `superseded`, `question_gone`, `session_ended`,
     ///   `resolved_in_session`, `default_applied`, `dropped` and `cleared`;
     /// - read: `marked_read`, `noise` and `done_for_now`;
@@ -146,8 +147,8 @@ public enum History {
         }
     }
 
-    /// Recently Answered, the history's untimed alternative to the undo strip (§5.4): the items whose reason is `answered` or
-    /// `answered_text`, newest first.
+    /// Recently Answered, the history's untimed alternative to the undo strip (§5.4): the items whose reason is `answered`,
+    /// `answered_text` or `answered_chat`, newest first.
     public static func recentlyAnswered(_ items: [Item]) -> [Item] {
         newestFirst(items).filter { answeredCodes.contains($0.reason.code) }.map(\.item)
     }
