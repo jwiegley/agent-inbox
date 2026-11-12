@@ -164,6 +164,30 @@ XCTest could not show these in the Simulator, which remain to be tried by hand w
 
 Full Keyboard Access (§11, §15). Throwaway UI tests turned it on in the Simulator's Settings, Accessibility → Keyboards & Typing → Full Keyboard Access, and off again after. XCTest's Tab, typed 45 times on the stream and 30 times on an item's screen, moved no focus that could be seen: XCTest's `hasFocus` named no element, and neither XCTest's screenshots nor the Simulator's own, `xcrun simctl io <Simulator id> screenshot`, showed the focus ring. XCTest's keys do not drive Full Keyboard Access here, so whether it reaches every control was not seen, and the check by hand, with a hardware keyboard on the iPad or the Mac's keyboard in the Simulator, is still to be made. With it on, the key map's keys acted: after ten Tabs a digit answered the routine poll, after ten more a digit armed the protected poll the pass came to, and `?` showed the key map.
 
+## The Mac
+
+### The roster guard on hera
+
+A Mac's `roster` key is guarded by Touch ID where it has it, else by Apple Watch approval where the Mac offers it, else by the login password (C4.4); `RosterGuardChoice` makes that choice afresh each time a `roster` key is made, by what LocalAuthentication offers and what the Secure Enclave can make. A Watch paired with the Mac counts whether or not it is near: the companion policy's evaluation fails with `companionNotAvailable` whenever no paired companion is near, as when the Watch is off the wrist, so the choice takes a paired one as offered, and a Mac with none paired is not offered it.
+
+The probe prints, for each guard in order, whether its policy is offered and whether a key with its flags was made, then whether any companion is paired with the Mac and the guard chosen. Each key it makes is CryptoKit's, kept in no keychain, never used to sign, and dropped at once, so it asks nothing. It tries the guards once each, in order, and stops at the first key made, so it makes one key at most, and a guard after the chosen one reads `made=untried`. From the repository's root:
+
+```sh
+AI_SE_TESTS=1 swift test --package-path app/AgentInboxCore --filter RosterGuardTests/rosterGuardProbe 2>&1 | grep roster-guard-probe
+```
+
+Run on hera on 2026-11-12 at 13:46 PST, on `work/mac` at 128fe3d with this section's `RosterGuard.swift` (the commit that adds this section), at no prompt:
+
+```text
+roster-guard-probe biometry policy=false made=false
+roster-guard-probe companion policy=false made=false
+roster-guard-probe user-presence policy=true made=true
+roster-guard-probe companions-paired=false
+roster-guard-probe chosen=user-presence
+```
+
+hera has no Touch ID, and no companion is paired with it for LocalAuthentication, so it offers no Apple Watch approval and its `roster` key is guarded by the login password: `roster_guard` `user-presence`. Whether John's Watch was on his wrist and unlocked was not seen, since nobody was asked during the run; with none paired, its state could not change the result. No code depends on this result. Task 13 runs the probe again just before its pairing and expects the guard it prints, which reads `companion` only once a Watch is paired with hera for approvals and a key with its flags can be made.
+
 ## Runbook
 
 These are Task 40's steps and the checks that no automated test and no Simulator can make: they need the development gateway on hera, John's iPhone and iPad, a hardware keyboard, or John himself. **Steps 1 and 2 were run on 2026-11-11 in the Simulator; nothing else in this section has been run.** Every pairing needs John at hera's terminal. The development gateway asks no factor (C4.6): step 1 needs only the terminal's `y` at the confirmation of the comparison code. A production pairing, from step 3.2 on and in D1 to D4, asks hera's factor (localauth: an Apple Watch approval or Touch ID) at `agent-inbox pair`, before it prints its code, and again at the terminal's confirmation of the comparison code (C6.3). The device rows need his devices in his hands, with Face ID; the iPad's keyboard rows need a hardware keyboard. Each result goes in the last column with its date; a row whose result differs from what is expected stops the rows that depend on it until John has seen it.
