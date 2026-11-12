@@ -591,7 +591,7 @@ import AgentInboxFixtures
 
     // MARK: The escapes
 
-    @Test func replyIsEnabledOnlyForAStewardsCondition() {
+    @Test func replyIsEnabledForAStewardsConditionOrTheRouterText() {
         let pane = "Needs the pane for now"
         let table: [(Escape?, EscapeButton?)] = [
             (nil, nil),
@@ -603,7 +603,7 @@ import AgentInboxFixtures
                 Escape(enabled: true, via: "steward-condition", reason: "stale"),
                 EscapeButton(title: "Reply (letter, condition)", enabled: true, reason: nil)
             ),
-            (Escape(enabled: true, via: "router-text", reason: nil), EscapeButton(title: "Reply", enabled: false, reason: pane)),
+            (Escape(enabled: true, via: "router-text", reason: nil), EscapeButton(title: "Reply", enabled: true, reason: nil)),
             (Escape(enabled: true, via: "discussion", reason: nil), EscapeButton(title: "Reply", enabled: false, reason: pane)),
             (Escape(enabled: true, via: nil, reason: nil), EscapeButton(title: "Reply", enabled: false, reason: pane)),
             (

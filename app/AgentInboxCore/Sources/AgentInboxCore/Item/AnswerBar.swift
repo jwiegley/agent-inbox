@@ -112,11 +112,12 @@ extension AnswerBar {
     ///    is not among them, else the fourth, and the sheet lists them all (UX-17). A risky or protected yes/no puts its
     ///    refusing option, the one whose label begins with the word `no` or `cancel` in any case, first, its key unchanged.
     ///    Reply is `Reply (letter, condition)` for a steward's condition, Chat is `Chat (No, then chat)` for that `via`, and a
-    ///    steward question has More. Each is enabled only when the gateway enables it and its `via` is one slice 1 carries
-    ///    out: a steward's condition for Reply, the conductor or a discussion for Chat, the conductor for More. A `via` the
-    ///    contracts list for that escape that slice 1 does not carry out, or none, shows disabled with `Needs the pane for
-    ///    now`; a disabled one keeps the gateway's reason. A `via` outside the escape's own list is a value this build does
-    ///    not know, which rule 3 has sent to the pane (ruling on Task 21's `via`, Task 25b).
+    ///    steward question has More. Reply is enabled exactly when `EscapeAction.reply(for:)` gives it an action: a
+    ///    steward's condition or the router's free text (C1.2). Chat and More are enabled only when the gateway enables them
+    ///    and their `via` is one slice 1 carries out: the conductor or a discussion for Chat, the conductor for More. An
+    ///    enabled escape the app does not carry out, a `via` the contracts list for it or none, shows disabled with `Needs the
+    ///    pane for now`; a disabled one keeps the gateway's reason. A `via` outside the escape's own list is a value this
+    ///    build does not know, which rule 3 has sent to the pane (ruling on Task 21's `via`, Task 25b).
     static func make(item: Item, displayedDigest: String?, size: TypeSize, local: LocalState) -> AnswerBar {
         if local.sending.contains(item.id) {
             return .settled(line: local.sendingLines[item.id] ?? Lines.sending(key: appAnswerOnItsWay(of: item)?.choice))
@@ -158,7 +159,7 @@ extension AnswerBar {
         return .options(
             buttons: buttons,
             moreSheet: options.count > 4 ? options.map(barButton) : nil,
-            reply: item.escapes.reply.map(replyButton),
+            reply: item.escapes.reply.map { replyButton($0, on: item) },
             chat: item.escapes.chat.map(chatButton),
             more: more,
             style: style(of: buttons, size: size),
@@ -237,27 +238,27 @@ extension AnswerBar {
         return String(text[..<end])
     }
 
-    private static func replyButton(_ escape: Escape) -> EscapeButton {
+    /// `item`'s Reply, `escape`: enabled exactly when `EscapeAction.reply(for:)` gives it an action.
+    private static func replyButton(_ escape: Escape, on item: Item) -> EscapeButton {
         let title = escape.via == .stewardCondition ? Lines.replyWithCondition : Lines.reply
-        return button(escape, title: title, carriedBy: [.stewardCondition])
+        return button(escape, title: title, carried: EscapeAction.reply(for: item) != .none)
     }
 
     private static func chatButton(_ escape: Escape) -> EscapeButton {
         button(
-            escape, title: escape.via == .noThenChat ? Lines.chatAfterNo : Lines.chatAction, carriedBy: [.conductor, .discussion])
+            escape, title: escape.via == .noThenChat ? Lines.chatAfterNo : Lines.chatAction,
+            carried: escape.via.map([.conductor, .discussion].contains) == true)
     }
 
     private static func moreButton(_ escape: Escape) -> EscapeButton {
-        button(escape, title: Lines.more, carriedBy: [.conductor])
+        button(escape, title: Lines.more, carried: escape.via == .conductor)
     }
 
-    /// `escape` as a button titled `title`: enabled only when the gateway enables it and it goes by one of `carriedBy`, the
-    /// ways slice 1 carries it out.
-    private static func button(_ escape: Escape, title: String, carriedBy: Set<EscapeVia>) -> EscapeButton {
+    /// `escape` as a button titled `title`: enabled only when the gateway enables it and the app `carried` it out; an enabled
+    /// one the app does not carry out reads `Needs the pane for now`, and a disabled one the gateway's reason.
+    private static func button(_ escape: Escape, title: String, carried: Bool) -> EscapeButton {
         guard escape.enabled else { return EscapeButton(title: title, enabled: false, reason: escape.reason) }
-        guard let via = escape.via, carriedBy.contains(via) else {
-            return EscapeButton(title: title, enabled: false, reason: Lines.needsThePaneForNow)
-        }
+        guard carried else { return EscapeButton(title: title, enabled: false, reason: Lines.needsThePaneForNow) }
         return EscapeButton(title: title, enabled: true, reason: nil)
     }
 }

@@ -149,7 +149,7 @@ struct ItemPagerView: View {
         path.removeAll()
     }
 
-    /// The navigation bar, the reply sheet and Drop's confirmation around `content`.
+    /// The navigation bar, the Reply's sheet and Drop's confirmation around `content`.
     private func chrome(_ content: some View, shown: Item?, in walk: ItemPager.Walk) -> some View {
         content
             // `Positron item` for a Positron item even with its text, since iPadOS hands the title to the system (F3).
@@ -157,9 +157,7 @@ struct ItemPagerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(shown, in: walk) }
             .sheet(item: $replying) { request in
-                StewardReplySheet(item: request.item) { key, condition in
-                    answer(key, condition: condition, on: request.item)
-                }
+                replySheet(request)
             }
             .confirmationDialog(
                 Text(verbatim: dropping.map { Lines.confirmDrop(qId: Self.qId(of: $0)) } ?? ""),
@@ -308,7 +306,7 @@ struct ItemPagerView: View {
     private func actions(for item: Item) -> AnswerBarActions {
         AnswerBarActions(
             answer: { option in answer(option.key, condition: nil, on: item) },
-            reply: { replying = ReplyRequest(item: item) },
+            reply: { reply(on: item) },
             chat: { openChat(from: item) },
             more: { write(.more, on: item) },
             pane: openPane(of: item),
@@ -399,6 +397,42 @@ struct ItemPagerView: View {
     private func goOn(from item: Item) {
         guard item.stream == nil else { return skip() }
         close(item.id, .left)
+        go(to: pager.next(in: walk()), forward: true)
+    }
+
+    /// Reply on `item`, as `EscapeAction.reply(for:)` decides it (§6.4, §6.9): a steward's letter sheet, the text sheet, or
+    /// nothing.
+    private func reply(on item: Item) {
+        let action = EscapeAction.reply(for: item)
+        guard action != .none else { return }
+        replying = ReplyRequest(item: item, action: action)
+    }
+
+    /// The sheet `request` opens: the steward's letters and condition, answered as an option is, or the text sheet, sent as
+    /// a held Reply.
+    @ViewBuilder
+    private func replySheet(_ request: ReplyRequest) -> some View {
+        switch request.action {
+        case .letterSheet:
+            StewardReplySheet(item: request.item) { key, condition in
+                answer(key, condition: condition, on: request.item)
+            }
+        case .textSheet:
+            if let flow = app.flow {
+                ReplySheet(item: request.item, form: .reply, flow: flow) { chatId in
+                    sent(chatId, from: request.item)
+                }
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    /// A text sheet's write on `item` is held (C3.3): with no chat to open, the pager goes on from the item, as after an
+    /// answer, and the time log closes it as answered.
+    private func sent(_ chatId: String?, from item: Item) {
+        guard chatId == nil, item.id == pager.current else { return }
+        close(item.id, .answered)
         go(to: pager.next(in: walk()), forward: true)
     }
 
@@ -538,7 +572,7 @@ struct ItemPagerView: View {
             }
         case .reply:
             guard let item, screen?.bar.escapes.reply?.enabled == true else { return nil }
-            return { replying = ReplyRequest(item: item) }
+            return { reply(on: item) }
         case .chat:
             guard let item, screen?.bar.escapes.chat?.enabled == true else { return nil }
             return { openChat(from: item) }
@@ -628,9 +662,10 @@ extension View {
     }
 }
 
-/// The steward question the reply sheet is open on.
+/// The item a Reply's sheet is open on, and which sheet (`EscapeAction.reply(for:)`).
 private struct ReplyRequest: Identifiable {
     let item: Item
+    let action: EscapeAction
     var id: String { item.id }
 }
 

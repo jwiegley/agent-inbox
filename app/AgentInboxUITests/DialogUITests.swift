@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Phase 2A's dialog, on the fixture `dialog-basic`.
@@ -22,5 +23,89 @@ final class DialogUITests: XCTestCase {
         for _ in 0..<6 where !label.exists { app.swipeTheDetail(up: true) }
         XCTAssertTrue(label.waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["R1 R2 R6 R8"].exists)
+    }
+
+    // MARK: Reply on a menu (Task 7)
+
+    func testAMenusReplyOpensTheTextSheetAndHolds() {
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
+        app.buttons["Reply"].tap()
+        let field = app.textFields["reply-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5) && app.staticTexts["One line, at most 2,000 characters"].exists)
+        XCTAssertFalse(app.segmentedControls.firstMatch.exists)   // never the letter picker
+        field.typeText("Rename the columns only; keep the index as it is.")
+        app.buttons["reply-send"].tap()
+        XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 5) && app.buttons["Undo"].exists)
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
+        app.buttons["Reply"].tap()
+        XCTAssertEqual(app.textFields["reply-field"].value as? String, "Rename the columns only; keep the index as it is.")
+    }
+
+    /// Review Focus 1 on the screen: the field keeps a typed line break, Send refuses it, and nothing goes.
+    func testALineBreakTypedInTheSheetIsRefusedAndKept() {
+        app.row("qna:2b3b5c56de32").tap()
+        app.buttons["Reply"].tap()
+        let field = app.textFields["reply-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("a")
+        field.typeText(XCUIKeyboardKey.return.rawValue)   // Return in the field is a line break, not a send
+        field.typeText("b")
+        app.buttons["reply-send"].tap()
+        XCTAssertTrue(app.staticTexts["One line only: no line break or tab."].waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "a\nb")
+        XCTAssertFalse(app.buttons["Undo"].exists)          // no strip: nothing was sent
+    }
+
+    /// A steward's Reply still opens the letter sheet, never the text sheet.
+    func testAStewardsReplyStillOpensTheLetterSheet() {
+        app.row("stq:ingest-steward:ingest-2").tap()
+        let reply = app.buttons["Reply (letter, condition)"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.segmentedControls.firstMatch.buttons["A"].exists)
+        XCTAssertFalse(app.textFields["reply-field"].exists)
+    }
+
+    /// The prose chat pins the poll of its session, whose Reply opens the text sheet over the chat.
+    func testAPinnedMenusReplyInTheChatOpensTheTextSheet() {
+        app.row("chat:0a1b2c3d-1794000000").tap()
+        let reply = app.buttons["Reply"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+        XCTAssertTrue(app.textFields["reply-field"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.segmentedControls.firstMatch.exists)
+    }
+
+    /// R opens the text sheet from the iPad's keyboard (§11), on a fresh launch each time, whose text then goes, or not. In the
+    /// iOS 26.4.1 Simulator XCTest's Return reaches no app, a text field's included (`KeyMapUITests`), nor do its Escape,
+    /// Enter and Tab, with ⌘ held or not, by the app's `typeKey` or the field's: the sheet's ⌘Return and Esc, its Send's
+    /// `.keyboardShortcut(.return, modifiers: .command)` and its Cancel's `.cancelAction`, are stood in for by a tap on Send
+    /// and on Cancel, the buttons they press.
+    func testRAndCommandReturnReplyFromTheKeyboard() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        replyFromTheKeyboard()
+        app.buttons["reply-send"].tap()
+        XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        replyFromTheKeyboard()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.textFields["reply-field"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Undo"].exists)
+    }
+
+    /// Opens the poll, types R, and writes `Both.` in the text sheet R opens.
+    private func replyFromTheKeyboard() {
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 5))
+        app.typeKey("r", modifierFlags: [])
+        let field = app.textFields["reply-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Both.")
     }
 }

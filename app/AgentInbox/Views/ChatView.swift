@@ -67,7 +67,7 @@ struct ChatView: View {
     @State private var copies = ItemCopies()
     /// The confirmation hera asked for, as the dialog shows it.
     @State private var asked: ChatPrompt?
-    /// The pinned steward question the reply sheet is open on.
+    /// The pinned question a Reply's sheet is open on.
     @State private var replying: PinnedReply?
     /// Counts the answers given on the pinned bars, each a light haptic (§6.5).
     @State private var answers = 0
@@ -137,9 +137,7 @@ struct ChatView: View {
             }
         }
         .sheet(item: $replying) { request in
-            StewardReplySheet(item: request.item) { key, condition in
-                answer(request.item, key: key, condition: condition)
-            }
+            replySheet(request)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: answers)
         .task { await open() }
@@ -510,12 +508,38 @@ struct ChatView: View {
     private func pinnedActions(_ item: Item) -> AnswerBarActions {
         AnswerBarActions(
             answer: { option in answer(item, key: option.key, condition: nil) },
-            reply: { replying = PinnedReply(item: item) },
+            reply: { reply(on: item) },
             more: { write(.more, on: item) },
             pane: openPane(of: item),
             notAQuestion: { write(.noise, on: item) },
             next: { goOn() },
             showNewVersion: { copies.takeNewVersion(item) })
+    }
+
+    /// Reply on a pinned question, `item`, as `EscapeAction.reply(for:)` decides it (§6.4, §6.9): a steward's letter sheet,
+    /// the text sheet, or nothing.
+    private func reply(on item: Item) {
+        let action = EscapeAction.reply(for: item)
+        guard action != .none else { return }
+        replying = PinnedReply(item: item, action: action)
+    }
+
+    /// The sheet `request` opens over the chat: the steward's letters and condition, answered as an option is, or the text
+    /// sheet, sent as a held Reply, after which the chat stays as it is.
+    @ViewBuilder
+    private func replySheet(_ request: PinnedReply) -> some View {
+        switch request.action {
+        case .letterSheet:
+            StewardReplySheet(item: request.item) { key, condition in
+                answer(request.item, key: key, condition: condition)
+            }
+        case .textSheet:
+            if let flow = app.flow {
+                ReplySheet(item: request.item, form: .reply, flow: flow) { _ in }
+            }
+        default:
+            EmptyView()
+        }
     }
 
     /// What Pane does on the chat's bars (§6.9): on the needs-the-pane bar it opens the pane of the chat's session, and on a
@@ -644,9 +668,10 @@ struct ChatView: View {
     }
 }
 
-/// The pinned steward question the reply sheet is open on.
+/// The pinned question a Reply's sheet is open on, and which sheet (`EscapeAction.reply(for:)`).
 private struct PinnedReply: Identifiable {
     let item: Item
+    let action: EscapeAction
     var id: String { item.id }
 }
 
