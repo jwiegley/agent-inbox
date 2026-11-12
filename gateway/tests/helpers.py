@@ -30,6 +30,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
+from agent_inbox import copycaps
 from agent_inbox.clock import Clock, FakeClock, ts
 from agent_inbox.config import Config, load_config
 from agent_inbox.context import Context
@@ -47,7 +48,7 @@ from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import SCHEMA, meta_set, open_items, open_ro, open_store, put_item, txn
+from agent_inbox.store import SCHEMA, meta_get, meta_set, open_items, open_ro, open_store, put_item, txn
 from tests.fakes import FIXTURES
 
 
@@ -296,19 +297,31 @@ class ApprovedCopy:
         return []
 
     def status(self) -> dict:
-        """C10.1's `router_copy`: the approved commit, nothing committed since, no drift."""
+        """C10.1's `router_copy`: the approved commit, nothing committed since, no drift, and the slice-1 copy's
+        capabilities, R1 and R2."""
         return {"commit": APPROVED_COPY, "approved_at": ts(CTX_NOW), "commits_since": 0, "files_changed": 0,
-                "drift": False}
+                "drift": False, "capabilities": copycaps.NONE.as_json() | {"r1": True, "r2": True}}
 
 
 def approve_copy(ctx: Context) -> None:
     """Record APPROVED_COPY in `meta.router_copy` in `routercopy`'s own format, so that `routercopy.current` returns it,
-    its directory under the state directory's `router/`. No audit record is written, as `approve` would write one, so
-    that the store's audit stays the test's own: its `audit_seq` is 0, before any record."""
+    its directory under the state directory's `router/`, with the slice-1 copy's markers, R1 and R2 (C8.9), so that
+    a context serves slice 1's cards as before; a test that needs R6 or R8 sets them (`set_capabilities`). No audit
+    record is written, as `approve` would write one, so that the store's audit stays the test's own: its `audit_seq`
+    is 0, before any record."""
     record = {"commit": APPROVED_COPY, "sha256": {name: hashlib.sha256(b"").hexdigest() for name in COPY_FILES},
-              "approved_at": ts(CTX_NOW), "approved_by": "terminal", "audit_seq": 0}
+              "approved_at": ts(CTX_NOW), "approved_by": "terminal", "audit_seq": 0,
+              "capabilities": {"r1": True, "r2": True, "r6": False, "r8": False}}
     with txn(ctx.db):
         meta_set(ctx.db, COPY_KEY, json.dumps(record, separators=(",", ":")))
+
+
+def set_capabilities(ctx: Context, caps: copycaps.Capabilities) -> None:
+    """Rewrite the capabilities that `meta.router_copy` keeps for the approved copy (C8.9), as a test that needs R6
+    or R8 does; the rest of the record stays as it is."""
+    record = json.loads(meta_get(ctx.db, COPY_KEY))
+    with txn(ctx.db):
+        meta_set(ctx.db, COPY_KEY, json.dumps({**record, "capabilities": caps.as_json()}, separators=(",", ":")))
 
 
 # The stores of contexts that the collector freed in a thread other than the one that opened them, each with that

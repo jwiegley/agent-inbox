@@ -60,6 +60,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from agent_inbox import copycaps
 from agent_inbox.api import chats, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.audit import verify_chain
@@ -417,8 +418,9 @@ def _verify_audit(ctx: Context) -> None:
 
 async def _check_copy(ctx: Context, now: float) -> None:
     """The router copy's files checked against their hashes and the live stores against its schema
-    (`CopyGuard.check_files`, `CopyGuard.check_stores`), each settling the write paths; a check that fails is logged
-    as `startup.copy_check_failed` with what it checked, and the paths stay as the store holds them."""
+    (`CopyGuard.check_files`, `CopyGuard.check_stores`), each settling the write paths, then its capabilities read
+    again (C8.9, `copycaps.refresh`); a check that fails is logged as `startup.copy_check_failed` with what it checked,
+    and the paths and the capabilities stay as the store holds them."""
     if ctx.copy is None:
         return
     try:
@@ -429,6 +431,10 @@ async def _check_copy(ctx: Context, now: float) -> None:
         await ctx.copy.check_stores(now)
     except Exception as error:
         log_event("startup.copy_check_failed", check="stores", error=type(error).__name__.lower())
+    try:
+        await copycaps.refresh(ctx)
+    except Exception as error:
+        log_event("startup.copy_check_failed", check="capabilities", error=type(error).__name__.lower())
 
 
 # Serving (§12.1, §12.2).

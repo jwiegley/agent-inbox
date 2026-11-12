@@ -17,10 +17,12 @@ STUBS = {
                           "def transcript(identity, request):\n    if request.get('op') == 'fail':\n        raise ValueError('Conversation changed')\n    return {'outcome': 'pending', 'tool': identity['tool']}\n"),
 }
 
-def launch(tmp_path, sub, payload):
+def launch(tmp_path, sub, payload, extra: dict[str, str] = {}):
+    """Run the launcher's `sub` on a copy made of STUBS, each text of `extra` appended to its stub of that name, or
+    added beside them as a file of its own where STUBS has none."""
     code = tmp_path / "copy" / "director"; code.mkdir(parents=True)
-    for name, text in STUBS.items():
-        (code / name).write_text(text)
+    for name in STUBS.keys() | extra.keys():
+        (code / name).write_text(STUBS.get(name, "") + extra.get(name, ""))
     data = tmp_path / "live"; data.mkdir()
     out = subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(data), sub],
                          input=json.dumps(payload), capture_output=True, text=True, timeout=30)
@@ -282,7 +284,8 @@ def test_launcher_imports_only_the_standard_library_and_the_copy():
     nodes = list(ast.walk(ast.parse(LAUNCHER.read_text())))
     names = {alias.name.split(".")[0] for node in nodes if isinstance(node, ast.Import) for alias in node.names}
     names |= {node.module.split(".")[0] for node in nodes if isinstance(node, ast.ImportFrom)}
-    assert names - sys.stdlib_module_names == {"monitor_sessions", "discord_qna", "direct_threads"}
+    # amended for Task 2 of the dialog plan: J7's command_judge, imported where the copy holds it (C8.7)
+    assert names - sys.stdlib_module_names == {"monitor_sessions", "discord_qna", "direct_threads", "command_judge"}
 
 
 def test_call_launcher_sends_json_on_stdin_and_adds_no_environment_in_production(tmp_path, monkeypatch):
@@ -471,3 +474,26 @@ def test_discussion_submit_from_a_copy_without_submit_main_exits_with_its_own_co
     (tmp_path / "with-r2").mkdir()
     code, data = code_and_data(tmp_path / "with-r2", R_STUBS)
     assert launcher(code, data, "discussion-submit", {"n": 1}).returncode == 0  # a copy with R2 submits as before
+
+
+# Task 2 of the dialog plan: the copy's markers of R1, R2, R6 and R8 (C8.9), read by `capabilities`, which reads no
+# store, and J7's command_judge, its judgment log pointed into the data where the copy holds it (C8.7).
+
+@pytest.mark.parametrize("qna,threads,expected", [
+    ("", "", {"r1": False, "r2": False, "r6": False, "r8": False}),
+    ("def app_main(event): pass\n", "def submit_main(): pass\n", {"r1": True, "r2": True, "r6": False, "r8": False}),
+    ("APP_OPS = ('answer', 'text', 'chat')\n", "", {"r1": False, "r2": False, "r6": True, "r8": False}),
+    ("APP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "", {"r1": False, "r2": False, "r6": True, "r8": True}),
+    ("APP_OPS = ('answer', 'text')\n", "", {"r1": False, "r2": False, "r6": False, "r8": False}),
+    ("APP_OPS = ('answer', 'no-then-chat')\n", "", {"r1": False, "r2": False, "r6": False, "r8": True}),
+    # a text is no tuple of op names, though each name is a part of it
+    ("APP_OPS = 'answer text chat no-then-chat'\n", "", {"r1": False, "r2": False, "r6": False, "r8": False}),
+])
+def test_capabilities_reads_the_copys_markers_and_no_store(tmp_path, qna, threads, expected):
+    got, code, data = launch(tmp_path, "capabilities", {}, extra={"discord_qna.py": qna, "direct_threads.py": threads})
+    assert got == expected and list(data.iterdir()) == []
+
+def test_command_judge_log_is_pointed_at_the_data_when_the_copy_holds_it(tmp_path):
+    got, _, data = launch(tmp_path, "router", {}, extra={"command_judge.py": "JUDGMENT_LOG = None\n",
+        "discord_qna.py": "def main():\n    import command_judge, json\n    print(json.dumps(str(command_judge.JUDGMENT_LOG)))\n"})
+    assert got == str(data / "command-judgments.log")

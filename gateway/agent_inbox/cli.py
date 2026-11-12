@@ -561,7 +561,8 @@ def _whole(text: str) -> int:
 
 def _copy_files(repo: Path, commit: str) -> dict[str, str | None]:
     """The router copy's six files at `commit`, each by its path, `director/<name>`, with its SHA-256, None for one the
-    commit lacks (`routercopy._hashes`), as the first approve-router shows them."""
+    commit lacks, and each optional file it holds, `command_judge.py` and `turn_reader.py` (`routercopy._hashes`), as
+    the first approve-router shows them."""
     return {f"director/{name}": digest for name, digest in _hashes(repo, commit).items()}
 
 

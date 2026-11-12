@@ -3,12 +3,13 @@
     <conductor>/venv/bin/python3 -I -B launcher.py --code <copy>/director --data <conductor>/director <subcommand>
 
 It runs under the conductor venv's interpreter in isolated mode, so it imports only the standard library and the
-copy's modules. `--code` goes first on `sys.path`, so `monitor_sessions`, `discord_qna` and `direct_threads` are the
-copy's own. C8.7's data constants are then pointed into `--data`, and every `ROOT` and `CWD` stays at the copy, where
-the modules find the code they read beside themselves (`thread_transcript.py`, `pi_goal_context.py`). No bytecode is
-written, by `-B` and again by `sys.dont_write_bytecode` before the copy is imported, so `--code` keeps only the copy's
-files: the gateway counts anything else there as drift (`routercopy.verify`), since CPython would import a cached
-`.pyc` there in place of the source the gateway checked.
+copy's modules. `--code` goes first on `sys.path`, so `monitor_sessions`, `discord_qna` and `direct_threads`, and
+J7's `command_judge` where the copy holds it, are the copy's own. C8.7's data constants are then pointed into
+`--data`, and every `ROOT` and `CWD` stays at the copy, where the modules find the code they read beside themselves
+(`thread_transcript.py`, `pi_goal_context.py`). No bytecode is written, by `-B` and again by
+`sys.dont_write_bytecode` before the copy is imported, so `--code` keeps only the copy's files: the gateway counts
+anything else there as drift (`routercopy.verify`), since CPython would import a cached `.pyc` there in place of the
+source the gateway checked.
 
 Subcommands, each with at most one JSON object on stdin and one on stdout:
 - `router`: R1, `discord_qna.main()`.
@@ -28,6 +29,9 @@ Subcommands, each with at most one JSON object on stdin and one on stdout:
   `task_log`, `discussion_db`, `state` and `log`, each as a string, and `question_ids`, the ids of the router store's
   questions in rowid order, read through the copy's own `discord_qna.connect()`; a store not there has none, and is
   not made.
+- `capabilities`, read-only and allowed everywhere: C8.9's markers of R1, R2, R6 and R8 in the copy,
+  `{"r1", "r2", "r6", "r8"}`, each a bool: `discord_qna` defines `app_main`; `direct_threads` defines `submit_main`;
+  `discord_qna.APP_OPS` holds `text` and `chat`; it holds `no-then-chat`. It reads no store.
 
 The development fleet's three (Task 39), each refused, exit 3 and nothing imported, for a `--data` inside the live
 conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, by whatever name (`in_live_conductor`):
@@ -54,13 +58,16 @@ REFUSED_LIVE = 3  # the exit of a development subcommand given the live conducto
 COPY_LACKS_R2 = 4
 
 
-def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads) -> None:
-    """Point C8.7's data constants into `data`, leaving every ROOT and CWD at the copy."""
+def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads, command_judge=None) -> None:
+    """Point C8.7's data constants into `data`, leaving every ROOT and CWD at the copy: `command_judge`'s too, J7's,
+    for a copy that holds it."""
     monitor_sessions.STATE = data / "state.json"
     monitor_sessions.LOG = data / "task-log.md"
     discord_qna.DB = data / "discord-qna.sqlite3"
     discord_qna.TASK_LOG = data / "task-log.md"  # R1's constant, set whether or not the copy defines it yet
     direct_threads.DB = data / "direct-threads.sqlite3"
+    if command_judge is not None:
+        command_judge.JUDGMENT_LOG = data / "command-judgments.log"
 
 
 def run_router(monitor_sessions, discord_qna, direct_threads) -> None:
@@ -118,7 +125,7 @@ def run_schema(monitor_sessions, discord_qna, direct_threads) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
         # every data constant, so that no connect() reaches a live file; direct_threads.connect() takes no path
-        point_data_at(scratch, monitor_sessions, discord_qna, direct_threads)
+        point_data_at(scratch, monitor_sessions, discord_qna, direct_threads, sys.modules.get("command_judge"))
         with closing(discord_qna.connect(scratch / "discord-qna.sqlite3")) as db:
             router = table_columns(db)
         with closing(direct_threads.connect()) as db:
@@ -134,6 +141,15 @@ def run_probe(monitor_sessions, discord_qna, direct_threads) -> None:
     print(json.dumps({"router_db": str(discord_qna.DB), "task_log": str(discord_qna.TASK_LOG),
                       "discussion_db": str(direct_threads.DB), "state": str(monitor_sessions.STATE),
                       "log": str(monitor_sessions.LOG), "question_ids": ids}))
+
+
+def run_capabilities(monitor_sessions, discord_qna, direct_threads) -> None:
+    """C8.9's markers of R1, R2, R6 and R8 in the copy. A copy with no `APP_OPS` takes `answer` alone, and one whose
+    `APP_OPS` is no collection of names, a text among them, takes none of R6's and R8's ops."""
+    ops = getattr(discord_qna, "APP_OPS", ("answer",))
+    ops = set(ops) if isinstance(ops, (tuple, list, set, frozenset)) else set()
+    print(json.dumps({"r1": hasattr(discord_qna, "app_main"), "r2": hasattr(direct_threads, "submit_main"),
+                      "r6": {"text", "chat"} <= ops, "r8": "no-then-chat" in ops}))
 
 
 def run_init_stores(monitor_sessions, discord_qna, direct_threads) -> None:
@@ -160,8 +176,8 @@ def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
 
 
 SUBCOMMANDS = {"router": run_router, "discussion-submit": run_discussion_submit, "transcript": run_transcript,
-               "identity": run_identity, "schema": run_schema, "probe": run_probe, "init-stores": run_init_stores,
-               "dev-register": run_dev_register, "dev-bind": run_dev_bind}
+               "identity": run_identity, "schema": run_schema, "probe": run_probe, "capabilities": run_capabilities,
+               "init-stores": run_init_stores, "dev-register": run_dev_register, "dev-bind": run_dev_bind}
 DEV_ONLY = ("init-stores", "dev-register", "dev-bind")  # the development fleet's, which live data refuses
 
 
@@ -203,7 +219,10 @@ def main(argv: list[str] | None = None) -> int:
     sys.dont_write_bytecode = True  # before the copy is imported, even when run without -B: -I alone writes bytecode
     sys.path.insert(0, str(args.code))
     import monitor_sessions, discord_qna, direct_threads  # the copy's, from --code
-    point_data_at(args.data, monitor_sessions, discord_qna, direct_threads)
+    command_judge = None
+    if (args.code / "command_judge.py").exists():  # J7's, which its discord_qna imports (C8.7)
+        import command_judge
+    point_data_at(args.data, monitor_sessions, discord_qna, direct_threads, command_judge)
     if args.subcommand == "discussion-submit" and not hasattr(direct_threads, "submit_main"):
         print("refused: the copy's direct_threads has no submit_main (R2)", file=sys.stderr)
         return COPY_LACKS_R2
