@@ -114,6 +114,7 @@ from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import submit_turn
 from agent_inbox.launch import data_dir
+from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.routerstore import RouterUnavailable
@@ -456,7 +457,10 @@ def test_a_message_that_cannot_be_carried_when_its_hold_falls_due_is_sent_nothin
 
 def test_a_chat_done_for_now_takes_a_message_and_stays_done_until_the_reply(tmp_path):
     ctx, d = setup(tmp_path)
-    rewrite(ctx, CHAT, state="done_for_now", stream=None)
+    # Amended for phase 2A (C3.4, the plan's decision 6): John's Done for now gives the chat its reason, which tells it
+    # apart from a chat that a call made empty, and which his message brings into the stream as it goes `sending`.
+    put_item(ctx.db, close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", NOW, ctx.cfg.tz), float(NOW),
+             ctx.tag_key)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await message(c, d)).status == 202

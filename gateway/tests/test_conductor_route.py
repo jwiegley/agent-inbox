@@ -135,7 +135,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import send
 from agent_inbox.launch import LAUNCHER
-from agent_inbox.lifecycle import close
+from agent_inbox.lifecycle import close, reopen
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import RunResult
 from agent_inbox.routercopy import COPY_KEY
@@ -640,14 +640,16 @@ def test_a_positron_conductors_chat_withholds_its_messages_in_every_event(tmp_pa
     assert [m["text"] for m in messages(ctx, chat_id)] == ["Status, please.", "Kernels green."]  # stored whole
 
 
-# `POST /v1/chats` (C3.4, §7.8).
+# `POST /v1/chats` (C3.4, §7.8). Amended for phase 2A (the coordinator's ruling 1; C3.4): any session the catalog
+# lists opens its chat, so the refused one is a session it does not list; and the chat made is empty, out of the
+# stream (tests/test_session_chats.py).
 
-def test_a_chat_opens_only_a_conductors_session_and_is_made_once(tmp_path):
+def test_a_chat_opens_only_a_listed_session_and_is_made_once(tmp_path):
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             got = []
-            for payload in ({"session": "0a1b2c3d-1794000000"}, {"session": "nobody"}, {}, {"session": SID},
+            for payload in ({"session": "0f0f0f0f-1794000000"}, {"session": "nobody"}, {}, {"session": SID},
                             {"session": SID}):
                 r = await post(c, d, "/v1/chats", payload)
                 got.append((r.status, await r.json()))
@@ -660,9 +662,9 @@ def test_a_chat_opens_only_a_conductors_session_and_is_made_once(tmp_path):
     chat = get_item(ctx.db, STEWARD_CHAT)
     assert (chat["kind"], chat["source"], chat["chat"]["route"], chat["chat"]["turn"], chat["since"], chat["stream"],
             chat["state"], chat["positron"], chat["asker"]["topic"]) == (
-        "chat", "conductor", "conductor", "john", ts(NOW), "rest", "open", False, "nix-config")
+        "chat", "conductor", "conductor", "john", ts(NOW), None, "done_for_now", False, "nix-config")
     assert [(r["verdict"], r.get("code"), r["target"], r.get("created")) for r in records(ctx, "chat")] == [
-        ("refused", "chat_unavailable", "chat:0a1b2c3d-1794000000", None), ("refused", "malformed", None, None),
+        ("refused", "chat_unavailable", "chat:0f0f0f0f-1794000000", None), ("refused", "malformed", None, None),
         ("refused", "malformed", None, None), ("accepted", None, STEWARD_CHAT, True),
         ("accepted", None, STEWARD_CHAT, False)]
     assert all(r["device_id"] == d and r["keyid"] == d + ".sig" for r in records(ctx, "chat"))
@@ -1355,6 +1357,9 @@ def test_a_chat_writes_end_leaves_the_chat_to_the_done_for_now_that_holds_it(tmp
     async def go():
         async with client_for(build_app(ctx)) as c:
             await open_chat(c, d)
+            # Amended for phase 2A (C3.4): the chat that `POST /v1/chats` makes is empty, out of the stream, until the
+            # agent writes or John sends; here the agent has written, and Done for now takes a chat in the stream.
+            put_item(ctx.db, reopen(get_item(ctx.db, STEWARD_CHAT)), float(NOW), ctx.tag_key)
             if call == "message":
                 placed = await (await chat_message(c, d, "Status, please.", hold_ms=3000)).json()
             elif call == "digest":

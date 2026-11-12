@@ -7,8 +7,9 @@ opening question, John's turns, and the replies that the bridge's worker matched
 never sends a discussion turn itself, so such a chat is read from the discussion store alone, and each of its messages
 is named by exactly one source key, `disc:<discussion>`, `turn:<event>` or `reply:<event>`, by which the store upserts
 it (Task 5). `shape_conductor_chat` makes the chat that opens a steward's or a conductor's session to John by the
-conductor route (§7.8), which has no discussion and no turn row; the messages of that route are its executor's
-(`executors.conductor`).
+conductor route (§7.8), which has no discussion and no turn row, and `shape_session_chat` the chat of any other session
+that a call opens, by the route C1.2's rule gives it (the coordinator's ruling 1 of phase 2A); the messages of the
+direct route, which the wire names `conductor`, are its executor's (`executors.conductor`).
 
 The shapers read no stored state: a chat that John closed, or that was answered in the pane, comes back when its newest
 agent message does (§7.3, C1.4), and the engine keeps the lifecycle. What a session or John wrote is sanitized here,
@@ -27,7 +28,8 @@ from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.scanstate import host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.common import asker_block, chat_block, needs_pane_escape
+from agent_inbox.shape.common import asker_block, chat_block
+from agent_inbox.shape.escapes import route_escape
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE, DELIVERY, line
 
@@ -298,6 +300,22 @@ def _live_line(session: Session | None) -> str | None:
     return sanitize(session.substate_detail) or None
 
 
+def newest_binding(discussions: list[Discussion]) -> Discussion | None:
+    """The discussion that John's text goes to, C1.2's `chat.binding`: the newest of `discussions` in state `opening` or
+    `active`, the states that R2's submit accepts, by creation and then by id; one that is `new` is never bound. None
+    for none."""
+    bindable = [d for d in discussions if d.state in _BINDABLE]
+    return max(bindable, key=lambda d: (d.created, d.id)) if bindable else None
+
+
+def chat_route(binding: str | None, listed: bool) -> str:
+    """C1.2's `chat.route`: `discussion` while the chat holds an active discussion binding, else `conductor`, the
+    gateway's direct route, while the catalog lists the session, else `pane`, no text path."""
+    if binding is not None:
+        return "discussion"
+    return "conductor" if listed else "pane"
+
+
 def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns: list[Turn], *, session: Session | None,
                           positron_hosts: tuple[str, ...], tz: str, now: float, remote_unproven: bool = False,
                           absent_from: frozenset[str] = frozenset()) -> tuple[dict, list[tuple[str, dict]]]:
@@ -322,11 +340,13 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     what stands before it and after it, the whole message where it asks nothing (`around_ask`; §6.3, §4.6, C1.2; the
     coordinator's ruling on Task 25c, and M8 of the whole-branch review).
 
-    `chat.binding` is the newest discussion in state `opening` or `active`, the states that R2's submit accepts; one
-    that is `new` fills the chat but is never bound. With none, the chat has no route for John's text: its `route` is
-    `pane`, so that a message gets 422 `needs_pane` (C3.4), and it is marked and its escape disabled as a native menu's
-    are. The turn is the agent's while any of John's turns is unfinished. A chat on a Positron session is Positron's,
-    and a session the catalog lacks counts as Positron (Task 13's `is_positron`)."""
+    `chat.binding` is the newest discussion in state `opening` or `active`, the states that R2's submit accepts
+    (`newest_binding`); one that is `new` fills the chat but is never bound. The route is C1.2's rule (`chat_route`):
+    `discussion` while a discussion is bound; else `conductor`, the direct route, while `session`, the catalog's row,
+    is given; else `pane`, no route for John's text, so that a message gets 422 `needs_pane` (C3.4), and the chat is
+    marked as a native menu is. `escapes.chat` is the route's (`escapes.route_escape`). The turn is the agent's while
+    any of John's turns is unfinished. A chat on a Positron session is Positron's, and a session the catalog lacks
+    counts as Positron (Task 13's `is_positron`)."""
     if not SESSION_ID.fullmatch(session_id):
         raise ValueError("a chat's id is C0.5's chat:<session>")
     if not discussions:
@@ -336,7 +356,7 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     known = {d.id for d in ordered}
     registered = sorted((t for t in turns if t.discussion in known and t.created >= now - RETENTION_S),
                         key=lambda t: (t.created, t.event))
-    bound = next((d for d in reversed(ordered) if d.state in _BINDABLE), None)
+    bound = newest_binding(ordered)
     current = bound or ordered[-1]  # the discussion that places the chat: the one John's text goes to, else the newest
     location = sanitize(current.location)
     remote = session.remote is not None if session is not None else not location.startswith("local/")
@@ -366,17 +386,42 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
 
     item.update(since=newest["at"], ask=newest["ask"], fingerprint=None if bound is None else bound.id,
                 risk=assess(ask=newest["ask"], options=[], command=None, context=around_ask(newest["text"])))
-    item["escapes"]["chat"] = ({"enabled": True, "via": "discussion", "reason": None} if bound is not None
-                               else needs_pane_escape("discussion"))
+    route = chat_route(None if bound is None else bound.id, session is not None)
+    item["escapes"]["chat"] = route_escape(route)
     item["native"].update(discussion_ids=[d.id for d in ordered], request_id=current.request, location=location)
-    item["chat"] = chat_block(session_id, "discussion" if bound is not None else "pane",
-                              binding=None if bound is None else bound.id,
+    item["chat"] = chat_block(session_id, route, binding=None if bound is None else bound.id,
                               turn="agent" if any(t.state in _UNFINISHED for t in registered) else "john",
                               live_line=_live_line(session), quick_replies=quick_replies(newest["ask"]),
                               last_agent_at=newest["at"])
-    if bound is None:
+    if route == "pane":
         item["marks"]["needs_pane"] = ANSWER_IN_PANE
     return item, messages
+
+
+def shape_session_chat(session_id: str, session: Session | None, *, host: str, route: str, binding: str | None,
+                       positron_hosts: tuple[str, ...]) -> dict:
+    """The `chat:` item of the session `session_id` that a call opens when the store holds none and the session is no
+    conductor's (C3.4; the coordinator's ruling 1 of phase 2A), all of it but `seq`, `rev`, `display_digest` and
+    `tag`, which the store fills: source `conductor`, the wire's name for the gateway's direct route, its `route`
+    `route` with `binding` the discussion bound, None on the direct route and the pane's (the caller's, by C1.2's rule,
+    `chat_route`), and `escapes.chat` that route's (`escapes.route_escape`). `session` is the catalog's row, None when
+    it lacks one; the asker is its row, sanitized (`asker_block`), named by `session_id` always, on `host`. The chat has
+    no message yet, so no ask and no chips, and it is John's turn; `native.discussion_ids` holds the binding. A `pane`
+    route is marked as a native menu is. A chat on a Positron session is Positron's, and a session the catalog lacks
+    counts as Positron (`is_positron`). `since` is left None, as `shape_conductor_chat` leaves it, for the caller to
+    set (`executors.conductor.empty`). A session id outside C0.5 is a ValueError."""
+    if not SESSION_ID.fullmatch(session_id):
+        raise ValueError("a chat's id is C0.5's chat:<session>")
+    item = blank_item(f"chat:{session_id}", "chat", "conductor", host)
+    item["asker"].update(asker_block(session), session_id=session_id)
+    item["positron"] = is_positron(session, host, positron_hosts)
+    item["escapes"]["chat"] = route_escape(route)
+    item["native"]["discussion_ids"] = [] if binding is None else [binding]
+    item["chat"] = chat_block(session_id, route, binding=binding, turn="john", live_line=_live_line(session),
+                              quick_replies=[], last_agent_at=None)
+    if route == "pane":
+        item["marks"]["needs_pane"] = ANSWER_IN_PANE
+    return item
 
 
 def shape_conductor_chat(name: str, session: Session, *, steward: StewardFiles | None) -> dict:

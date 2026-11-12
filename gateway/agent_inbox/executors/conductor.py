@@ -107,7 +107,8 @@ The conductor that a session is has one evidence rule, the session's own `conduc
 (`conductor_name_of`), which `conductor_of`, `conductor_session` and the engine's `_steward_session` share through one
 helper (`session_of_conductor`), `conductor status` naming no conductor's session, and a chat that a call of the
 app's opens is made and recorded by one transaction (`open_chat`), for `POST /v1/chats` and for Chat on a steward
-question alike.
+question alike. The chat that `POST /v1/chats` opens for any session of the catalog is `session_chat`'s, made empty,
+out of the stream, when the store holds none (`empty`; C3.4).
 
 A chat's messages, the reply, a divider and John's own, are stored withheld in their events when the chat is Positron's
 (C1.6; the coordinator's ruling on Task 22: a conductor's chat is Positron's exactly when `is_positron` says so for its
@@ -141,7 +142,8 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, TIMEOUT_S, Transcripts
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.chats import around_ask, prose_parts, quick_replies, shape_conductor_chat
+from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
+                                     shape_conductor_chat, shape_session_chat)
 from agent_inbox.shape.risk import assess
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, REFUSALS, GatewayError
@@ -726,6 +728,56 @@ def new_chat(name: str, session: Session, files: StewardFiles | None, now: float
     chat["since"] = ts(now)
     chat["stream"] = stream_of(chat)
     return chat
+
+
+def empty(chat: dict, now: float) -> dict:
+    """`chat`, as a copy, as a call that makes it leaves it (C3.4): holding no message and out of the stream until John
+    sends in it or the agent writes, `since` `now`, state `done_for_now` with no reason, which tells it apart from a
+    chat that John put down by Done for now, no `stream`, and John's turn. John's message brings it into its run when
+    it goes `sending` (`api.chats._apply_message`; the plan's decision 6), so that an Undo leaves it empty."""
+    out = copy.deepcopy(chat)
+    out.update(since=ts(now), state="done_for_now", stream=None, reason=None)
+    out["chat"]["turn"] = "john"
+    return out
+
+
+async def session_chat(ctx: Context, session_id: str, now: float) -> dict | None:
+    """The chat that a call of the app's opens for the session `session_id` (C3.4; the coordinator's ruling 1 of
+    phase 2A): None while the catalog lists no such session, hera's or a remote's, and with no catalog; else the chat
+    the store holds; else one made now and `empty`: a conductor's or a steward's as its conductor (`new_chat`, by the
+    one evidence rule, `conductor_of`, with the steward's files read off the event loop for its topic), and any other
+    session's by `shape_session_chat`, its route by C1.2's rule (`shape.chats.chat_route`): `discussion` while the
+    discussion store holds an active binding for the session (`_bound_discussion`), else `conductor`, the direct route.
+    It stores nothing: the caller does, `open_chat` for the calls that only open it."""
+    session = None if ctx.catalog is None else ctx.catalog.session(session_id)
+    if session is None:
+        return None
+    chat_id = f"chat:{session_id}"
+    stored = get_item(ctx.db, chat_id)
+    if stored is not None:
+        return stored
+    found = conductor_of(ctx, session_id)
+    if found is not None:
+        name, conductor = found
+        return empty(new_chat(name, conductor, await steward_files(ctx, name), now), now)
+    binding = await _bound_discussion(ctx, session_id)
+    made = shape_session_chat(session_id, session, host=session.host, route=chat_route(binding, True),
+                              binding=binding, positron_hosts=ctx.cfg.positron_hosts)
+    return empty(made, now)
+
+
+async def _bound_discussion(ctx: Context, session_id: str) -> str | None:
+    """The discussion that the director has bound for the session `session_id`, read off the event loop from the
+    discussion store (`Context.sources`): the newest of the session's discussions in state `opening` or `active`, by
+    the rule the discussion chat's shaper binds by (`shape.chats.newest_binding`). None for none, and for a store
+    that cannot be read or no sources, logged as `chat.bindings_unread`: the chat then takes the direct route, and
+    the engine's next good read of the store shapes the session's discussion chat over it (`engine.merge`)."""
+    read = None if ctx.sources is None else await ctx.sources.discussions()
+    if read is None:
+        log_event("chat.bindings_unread", session=session_id)
+        return None
+    bound = newest_binding([d for d in read[0] if d.identity.get("session") == session_id])
+    return None if bound is None else bound.id
 
 
 def conductor_session(ctx: Context, name: str) -> Session | None:

@@ -2,11 +2,16 @@
 §7.3, §7.4, §7.6, §7.7, §7.8, §12.5, §12.7; contracts C2.2, C2.3, C3.1, C3.4, C8.6, C11.4, C11.6; CC-17, CC-18, CC-20):
 the chat calls, each write held like every write John makes in the app.
 
-`POST /v1/chats` (C3.4, §7.8) opens the chat of a conductor's or a steward's session, by the conductor route, made when
-the store holds none (`executors.conductor.new_chat`): a session whose row in the catalog names no conductor
-(`executors.conductor.conductor_of`, the one rule for it) is `chat_unavailable` until slice 4. It types nothing, so it
-is not held, and it is made and recorded as `chat` by the one block that Chat on an item uses too
-(`executors.conductor.open_chat`).
+`POST /v1/chats` (C3.4, §7.8; the coordinator's ruling 1 of phase 2A) takes `{"session"}`: any session the catalog
+lists, hera's or a remote's, opens its chat, `chat:<session>`, the one the store holds, else one made now
+(`executors.conductor.session_chat`): a conductor's or a steward's as its conductor (`new_chat`: its conductor's name
+and, for a steward, its topic), any other session's with source `conductor`, its route `discussion` where the director
+has bound an active discussion for the session, else `conductor`, the direct route, with no binding (C1.2). A chat made
+by this call holds no message and is out of the stream (`state` `done_for_now`, `stream` null, `reason` null,
+`chat.turn` `john`; `executors.conductor.empty`) until John sends in it or the agent writes; an existing chat is
+returned as it stands. It types nothing, so it is not held. A session id out of C0.5's form is `malformed`, and a
+session the catalog does not list `chat_unavailable`. It is made and recorded as `chat` by the one block that Chat on
+an item uses too (`executors.conductor.open_chat`).
 
 `POST /v1/chats/{chat_id}/messages` (C3.4) takes John's text for a chat through its checks, the first failure its
 refusal, in this order: the body's shape; the switches, the kill switch and the breaker, and for a chat whose route is
@@ -14,8 +19,9 @@ refusal, in this order: the body's shape; the switches, the kill switch and the 
 (`executors.router.writable_copy`; §12.7 check 3; the coordinator's rulings on Tasks 30, 33 and 34); idempotency, by
 the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
 body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write (the
-coordinator's ruling on Task 29), and one with no text path in this build, `needs_pane`: a `pane` route and a discussion
-route that binds no discussion; the text, as it would be typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
+coordinator's ruling on Task 29), and one with no text path, `needs_pane`: a `pane` route, and a discussion route that
+binds no discussion or whose copy lacks R2 (C8.9); on the direct route, a session whose host's last listing failed,
+`host_unreachable` (C3.4); the text, as it would be typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
 one that starts with `!` or `/` for a Claude session without `as_command`, `confirm_command` (§7.4), a session whose
 tool is unknown counting as Claude's, so that it fails closed; for a steward's chat, the steward's grammar
 (`grammar.check_steward_text`, C8.6, SEC-1): a line in its answer grammar, `use_answer_bar`, and a control that
@@ -28,10 +34,11 @@ request's signature and the hold's id, which no record of the hold's own names (
 device's journal is never told a message id as an answer's). The chat itself stays where it is: replying does not take
 it out of the stream (§7.3).
 
-The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, and hands
-it to its route's executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the
-outcome, and leaves the message `sending`, its hold applied, when its submit told nothing and the discussion store
-could not be read, since R2 may have saved the turn (the coordinator's ruling on Task 33, in 35c); the conductor
+The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, a chat
+that a call made empty coming into its run of the stream with it (the plan's decision 6), and hands it to its route's
+executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the outcome, and leaves
+the message `sending`, its hold applied, when its submit told nothing and the discussion store could not be read,
+since R2 may have saved the turn (the coordinator's ruling on Task 33, in 35c); the conductor
 route's sends it into the session by agent-deck (`executors.conductor.send_message`), and its reply joins the chat at
 the engine's ticks (`match_replies`). A message that its applier sends nothing has its hold dropped `not_sent`
 (`NOT_SENT`). The hold's `on_drop` settles a message still `in_hold` when its hold ends without taking effect:
@@ -67,7 +74,7 @@ from typing import NoReturn
 
 from aiohttp import web
 
-from agent_inbox import ids
+from agent_inbox import copycaps, ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
 # The writes' own helpers, each kept in one copy there: C3.1's `hold_ms` and its 202, the binding tuple's hash, an id
 # bound in `answers` and its replay, the states in which a write's hold or send is its pending write, the item a
@@ -80,12 +87,12 @@ from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import apply_typed, conductor_of, new_chat, open_chat, send_message, steward_note
+from agent_inbox.executors.conductor import apply_typed, open_chat, send_message, session_chat, steward_note
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
                                               repark, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.grammar import check_steward_text
-from agent_inbox.lifecycle import close
+from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.receipts import new_receipt
@@ -101,9 +108,9 @@ _PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write pat
 
 def routes(ctx: Context) -> list[web.RouteDef]:
     async def chat(request: web.Request) -> web.Response:
-        """C3.4: the chat with a conductor or a steward, 200 with `{"chat_id", "created"}`, or the first refusal of
-        `_open`. Each is recorded as `chat`, with the device and the chat, where the request names a session of C0.5's
-        form. Named for its record, as each handler here is, so that it shadows no executor's `open_chat` (the
+        """C3.4: the chat with any session the catalog lists, 200 with `{"chat_id", "created"}`, or the first refusal
+        of `_open`. Each is recorded as `chat`, with the device and the chat, where the request names a session of
+        C0.5's form. Named for its record, as each handler here is, so that it shadows no executor's `open_chat` (the
         coordinator's ruling on Task 35c, in 40d)."""
         device_id = request[DEVICE]["device_id"]
         named = {"device_id": device_id, "target": None}
@@ -194,27 +201,20 @@ def _chat(ctx: Context, chat_id: str) -> dict | None:
     return item if item is not None and item["chat"] is not None else None
 
 
-# A chat with a conductor or a steward (C3.4, §7.8).
+# A chat with any session (C3.4, §7.8; the coordinator's ruling 1 of phase 2A).
 
 async def _open(ctx: Context, request: web.Request, device_id: str, session_id: object) -> dict:
     """The chat that `session_id` opens, `{"chat_id", "created"}`: `session` a session id of C0.5's form, else
-    `malformed`; a session that the catalog lists, its row naming its conductor, else `chat_unavailable` (C3.4: slice 1
-    opens no other session's chat; `executors.conductor.conductor_of`); then `chat:<session>`, made by `new_chat` when
-    the store holds none, with a steward's files read off the event loop for its topic, and recorded as `chat`, with the
-    chat and whether it was made (`executors.conductor.open_chat`)."""
+    `malformed`; a session that the catalog lists, else `chat_unavailable`; then `chat:<session>`, the stored one, else
+    made empty by `executors.conductor.session_chat`, and recorded as `chat`, with the chat and whether it was made
+    (`executors.conductor.open_chat`)."""
     if not (isinstance(session_id, str) and ids.SESSION_ID.fullmatch(session_id)):
         raise GatewayError("malformed")
-    found = conductor_of(ctx, session_id)
-    if found is None:
-        raise GatewayError("chat_unavailable")
-    name, session = found
-    chat_id = f"chat:{session_id}"
-    files = None
-    if get_item(ctx.db, chat_id) is None and ids.STEWARD.fullmatch(name):
-        files = await _steward_files(ctx, name)
     now = ctx.clock.now()
-    return open_chat(ctx, chat_id, new_chat(name, session, files, now), device_id=device_id, target=chat_id,
-                     sig=request_sig(request), now=now)
+    chat = await session_chat(ctx, session_id, now)
+    if chat is None:
+        raise GatewayError("chat_unavailable")
+    return open_chat(ctx, chat["id"], chat, device_id=device_id, target=chat["id"], sig=request_sig(request), now=now)
 
 
 # John's message (C3.4, §7.4).
@@ -271,8 +271,10 @@ def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str
 def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str:
     """The chat's checks and the text's, in their order, and the text as it will be typed (§7.4): `not_found`; a chat
     held or being sent, `already_answered` with the winner, as an answer to it would be; no text path, `needs_pane`: a
-    chat whose route is `pane`, or `discussion` with no discussion bound; the text through the sanitizer of outbound
-    text (`empty_text`, `text_too_long`); a command for a composer that takes one without `as_command`,
+    chat whose route is `pane`, or `discussion` with no discussion bound or while the approved copy lacks R2 (C8.9); on
+    the direct route, `host_unreachable` while the catalog's last listing of the chat's host failed (C3.4), after the
+    chat's checks and before the text's; the text through the sanitizer of outbound text (`empty_text`,
+    `text_too_long`); a command for a composer that takes one without `as_command`,
     `confirm_command`, asked of the text as the composer would receive it; and for a steward's chat by the conductor
     route, the steward's grammar on every line of the text (C8.6): `use_answer_bar`, or `confirm_control` for a control
     that `confirm` does not name, its effect naming the steward and its topic (C11.6)."""
@@ -281,8 +283,14 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
     if chat["state"] in _IN_FLIGHT:
         raise _chat_taken(ctx, chat, now)
     route = chat["chat"]["route"]
-    if route not in _ROUTES or (route == "discussion" and chat["chat"]["binding"] is None):
+    if route not in _ROUTES or (route == "discussion" and (chat["chat"]["binding"] is None
+                                                           or not copycaps.of(ctx.db).r2)):
         raise GatewayError("needs_pane")
+    if route == "conductor":  # a host the catalog has not tried is no host known to be down
+        host = chat["asker"]["host"]
+        reach = None if ctx.catalog is None else ctx.catalog.hosts().get(host)
+        if reach is not None and not reach.reachable:
+            raise GatewayError("host_unreachable", host=host)
     text = outbound(given["text"])
     if looks_like_command(text) and not given["as_command"] and chat["asker"]["tool"] in _COMMAND_TOOLS:
         raise GatewayError("confirm_command")
@@ -332,10 +340,13 @@ async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
     """`HOLD_APPLIERS["message"]`: John's message carried to its route's executor once its hold falls due (§7.4 step
     2). Before anything is awaited, in one transaction, the message still `in_hold` is set `sending`, on the message
     and on its row of `answers`, and the event streams are woken; then its route's executor is awaited with the chat
-    and the message, and writes the outcome. A hold that no message call placed, a message its hold no longer holds, a
-    chat no longer stored and a route that no executor carries are sent nothing, which the applier returns
-    (`NOT_SENT`): the hold manager drops the hold `not_sent`, and its `on_drop` settles a message still `in_hold`
-    `refused`, `Not sent` (`_message_dropped`; the coordinator's ruling on Tasks 30c and 31, in 35c)."""
+    and the message, and writes the outcome. A chat that a call made empty (`executors.conductor.empty`:
+    `done_for_now` with no reason) comes into its run of the stream in that transaction (`lifecycle.reopen`; the plan's
+    decision 6), so that an undo or a drop before it leaves the chat empty. A hold that no message call placed, a
+    message its hold no longer holds, a chat no longer stored and a route that no executor carries are sent nothing,
+    which the applier returns (`NOT_SENT`): the hold manager drops the hold `not_sent`, and its `on_drop` settles a
+    message still `in_hold` `refused`, `Not sent` (`_message_dropped`; the coordinator's ruling on Tasks 30c and 31, in
+    35c)."""
     db, now = ctx.db, ctx.clock.now()
     with txn(db):
         bound = _bound(db, hold["hold_id"])
@@ -350,6 +361,8 @@ async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
         message = put_message(db, {**message, "delivery": delivery("sending", SENDING_LINE)}, now, key,
                               chat["positron"])
         record_delivery(db, bound["device_id"], bound["answer_id"], message["delivery"], None, now)
+        if chat["chat"] is not None and chat["state"] == "done_for_now" and chat["reason"] is None:
+            chat = put_item(db, reopen(chat), now, ctx.tag_key)
     ctx.bus.notify()
     await send(ctx, chat, message)
     return None
