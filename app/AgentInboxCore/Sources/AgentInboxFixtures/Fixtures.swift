@@ -10,11 +10,16 @@ public enum Fixtures {
         return try! Data(contentsOf: url)
     }
 
-    /// The items of `stream-basic.json` as a sync serves them, in the order of its events: each event's item file with the
-    /// event's `seq` as its own (C1.1) and `context` `nil`, since only `GET /v1/items/{id}` carries it (C2.1). This is what
-    /// `FakeGateway` serves from the same manifest.
+    /// The items of `stream-basic.json` as a sync serves them (`manifestItems`).
     public static func streamBasicItems() -> [Item] {
-        streamBasic.events.map { event in
+        manifestItems("stream-basic")
+    }
+
+    /// The items of the manifest `<name>.json` (`stream-basic`, `dialog-basic`) as a sync serves them, in the order of its
+    /// events: each event's item file with the event's `seq` as its own (C1.1) and `context` `nil`, since only
+    /// `GET /v1/items/{id}` carries it (C2.1). This is what `FakeGateway` serves from the same manifest.
+    public static func manifestItems(_ name: String) -> [Item] {
+        decode(Manifest.self, name).events.map { event in
             var item = decode(Item.self, event.item)
             item.seq = event.seq
             item.context = nil
@@ -32,7 +37,8 @@ public enum Fixtures {
         streamBasic.health
     }
 
-    /// `stream-basic.json`: the log's events, each naming the file of its item, and what every sync serves beside them.
+    /// A manifest such as `stream-basic.json`: the log's events, each naming the file of its item, and what every sync serves
+    /// beside them.
     private struct Manifest: Decodable {
         struct Event: Decodable {
             var seq: Int

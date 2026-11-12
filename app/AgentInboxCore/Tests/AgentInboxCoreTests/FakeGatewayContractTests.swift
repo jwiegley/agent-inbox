@@ -574,6 +574,7 @@ import AgentInboxFixtures
              #"{"message_id": "\#(Ids.newUUID())", "text": "Yes.", "as_command": false, "confirm": null, "hold_ms": 3000}"#, "not_found"),
             ("/v1/items/\(poll)/more", #"{"hold_ms": 3000}"#, "not_answerable"),
             ("/v1/items/\(steward)/drop", #"{"display_digest": "\#(digest)", "hold_ms": 3000}"#, "needs_confirmation"),
+            // The item's Reply is disabled.
             ("/v1/items/\(poll)/reply",
              #"{"message_id": "\#(Ids.newUUID())", "text": "Ship it.", "display_digest": "\#(digest)", "hold_ms": 3000}"#, "not_answerable"),
             ("/v1/chats/\(discussion)/messages/m-1000/resend", #"{"resend_id": "\#(Ids.newUUID())", "hold_ms": 3000}"#,
