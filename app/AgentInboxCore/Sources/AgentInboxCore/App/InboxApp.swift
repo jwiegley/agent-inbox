@@ -34,6 +34,10 @@ public struct Platform: Sendable {
     public let biometryState: @Sendable () -> Data?
     /// A Mac's paired companions now, Apple Watch among them, `nil` without one, and `nil` on an iPhone or an iPad (C4.4).
     public let companionState: @Sendable () -> Data?
+    /// How long the app stays in front with no click or key press in it before its Positron text goes (`InboxApp.idle()`):
+    /// 600 s on a Mac, whose window stays in sight when John has gone (§13.13, C1.6); `nil` on an iPhone and an iPad, which
+    /// never idle.
+    public let idlePurgeAfter: TimeInterval?
     public let now: @Sendable () -> Date
     /// The zone the device's own times show in: the device's, `.current`, in the app (C11.0; ruling on Task 18).
     public let timeZone: TimeZone
@@ -44,7 +48,8 @@ public struct Platform: Sendable {
         secrets: any SecretStore, keyFactory: any KeyFactory, transport: @escaping @Sendable (Pairing) -> any HTTPTransport,
         badge: any BadgeSetter, protector: any FileProtector, storeDirectory: URL?, build: BuildReport, deviceName: String,
         model: String, os: String, platformName: String, env: GatewayEnv, biometryState: @escaping @Sendable () -> Data?,
-        companionState: @escaping @Sendable () -> Data? = { nil }, now: @escaping @Sendable () -> Date, timeZone: TimeZone, sleep: @escaping @Sendable (Duration) async throws -> Void
+        companionState: @escaping @Sendable () -> Data? = { nil }, idlePurgeAfter: TimeInterval? = nil,
+        now: @escaping @Sendable () -> Date, timeZone: TimeZone, sleep: @escaping @Sendable (Duration) async throws -> Void
     ) {
         self.secrets = secrets
         self.keyFactory = keyFactory
@@ -60,6 +65,7 @@ public struct Platform: Sendable {
         self.env = env
         self.biometryState = biometryState
         self.companionState = companionState
+        self.idlePurgeAfter = idlePurgeAfter
         self.now = now
         self.timeZone = timeZone
         self.sleep = sleep
@@ -134,6 +140,13 @@ public final class InboxApp {
     public private(set) var flow: AnswerFlow?
     /// The Positron items' text, in memory while the app is in front (C1.6).
     public let positron: PositronTextCache
+    /// Counts the purges of the Positron text: each time the app leaves the front and each idle purge (`idle()`). The screens
+    /// that hold Positron text of their own drop it at each change (C1.6, §13.13).
+    public private(set) var positronPurges = 0
+    /// Whether the screens may show and fetch Positron text: while the app is in front and has not idled (C1.6, §13.13).
+    public var mayShowPositronText: Bool {
+        inFront && !idled
+    }
     public let store: InboxStore
     public let outbox: Outbox
     public let timing: TimingLog
@@ -231,7 +244,10 @@ public final class InboxApp {
     /// The last presence report on its way: each waits for the one before it, so that hera hears them in the order John made
     /// them, and never hears him in front after he has left (`report(_:via:)`; the re-review of slice A).
     @ObservationIgnored private var presenceReport: Task<Void, Never>?
-    @ObservationIgnored private var inFront = false
+    /// Whether the app is in front, which `mayShowPositronText` reads.
+    private var inFront = false
+    /// Whether the app has idled in front (`idle()`) since its coming to the front, a touch or a key press, which end it.
+    private var idled = false
     /// When John last did something in the app: its coming to the front, a touch, or a key press (CC-16, §11).
     @ObservationIgnored private var lastActivityAt: Date?
     /// Counts each coming to and leaving the front, and each revocation, so that a foreground that waited can tell that the
@@ -307,6 +323,7 @@ public final class InboxApp {
         visits += 1
         let visit = visits
         inFront = true
+        if idled { idled = false }
         lastActivityAt = now()
         noteFaceIDChange()
         try? timing.resumed()
@@ -328,8 +345,8 @@ public final class InboxApp {
     }
 
     /// The app left the front: the ticks and the time log stop, the Positron text in memory goes (C1.6), the titles in the
-    /// flow's lines with it, the live loop, the syncs and the flush on their way stop, as before the device locks (§13.7), and
-    /// then hera hears that John left (CC-16).
+    /// flow's lines with it, and the screens' with `positronPurges`, the live loop, the syncs and the flush on their way stop,
+    /// as before the device locks (§13.7), and then hera hears that John left (CC-16).
     public func background() async {
         visits += 1
         let visit = visits
@@ -338,6 +355,7 @@ public final class InboxApp {
         ticking = nil
         try? timing.paused()
         await forgetPositronText()
+        positronPurges += 1
         guard visit == visits else { return }
         await stopTalking()
         guard visit == visits, let client else { return }
@@ -440,25 +458,27 @@ public final class InboxApp {
         }
     }
 
-    /// A touch went down: it restarts the filter's idle clock (§5.5), holds the stream's arrivals for `holder`, the window's
-    /// touches, until that window lets them go (`StreamModel.setHolding(_:by:)`, §5.7), and, at most once every 10 s, tells
-    /// hera that John is here (CC-16).
+    /// A touch went down: it restarts the filter's idle clock (§5.5) and the idle purge's, ending an idle purge
+    /// (`mayShowPositronText`), holds the stream's arrivals for `holder`, the window's touches, until that window lets them go
+    /// (`StreamModel.setHolding(_:by:)`, §5.7), and, at most once every 10 s, tells hera that John is here (CC-16).
     public func touched(by holder: String = "") {
         let at = now()
         stream.touched(at: at)
         lastActivityAt = at
+        if idled { idled = false }
         stream.setHolding(true, by: holder)
         guard inFront, let client, let body = presence.touched(at: at) else { return }
         report(body, via: client)
     }
 
-    /// A key went down, from the keyboard or a command of the menu bar: a touch for presence and the filter's idle clock, as
-    /// `touched(by:)` is, that holds no arrivals, since no finger is on the list (CC-16, §5.5, §11). An iPad's keyboard counts
-    /// the same.
+    /// A key went down, from the keyboard or a command of the menu bar: a touch for presence, the filter's idle clock and the
+    /// idle purge's, as `touched(by:)` is, that holds no arrivals, since no finger is on the list (CC-16, §5.5, §11). An
+    /// iPad's keyboard counts the same.
     public func keyed() {
         let at = now()
         stream.touched(at: at)
         lastActivityAt = at
+        if idled { idled = false }
         guard inFront, let client, let body = presence.touched(at: at) else { return }
         report(body, via: client)
     }
@@ -505,7 +525,7 @@ public final class InboxApp {
                     fetched = item
                     if !item.positron {
                         keepWhole(item)
-                    } else if inFront {
+                    } else if mayShowPositronText {
                         await positron.store([item], epoch: epoch)
                     }
                 } else if item.id != id {
@@ -1132,7 +1152,8 @@ public final class InboxApp {
     }
 
     /// One tick: the strip's time and the filter's idle time (§5.5, §6.5), the engine's state, the outbox's answers that have
-    /// aged into `Not sent ({n}) · Review`, and its messages that have aged past going by themselves (§9.5).
+    /// aged into `Not sent ({n}) · Review`, its messages that have aged past going by themselves (§9.5), and, where the
+    /// platform idles, the idle purge once `idlePurgeAfter` has passed in front with no click or key press (§13.13, C1.6).
     private func tick() async {
         let at = now()
         flow?.tick(now: at)
@@ -1140,6 +1161,21 @@ public final class InboxApp {
         await readEngine()
         if let counts = try? outbox.notSentCounts(now: WireTime(date: at)), counts != notSent { updateStream() }
         moveExpiredMessages()
+        if let after = platform.idlePurgeAfter, inFront, !idled, let lastActivityAt,
+           at.timeIntervalSince(lastActivityAt) >= after {
+            await idle()
+        }
+    }
+
+    /// The app has stayed in front with no click or key press in it for `Platform.idlePurgeAfter`, as a Mac's window does when
+    /// John has gone from it: the Positron text goes as at the background, the titles in the flow's lines with it, and the
+    /// screens' with `positronPurges`, and `mayShowPositronText` turns false until a touch, a key press or the next coming to
+    /// the front (§13.13, C1.6). Nothing else stops: the ticks, the live stream and the presence reports go on, and hera hears
+    /// nothing of it.
+    public func idle() async {
+        await forgetPositronText()
+        idled = true
+        positronPurges += 1
     }
 
     /// Stops the live loop, the syncs, the flush and the chats' refills on their way, and waits for each to end, so that

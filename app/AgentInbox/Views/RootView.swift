@@ -40,9 +40,10 @@ enum Destination: Hashable {
 ///
 /// While the scene is not active, as when the app switcher takes its snapshot, the scene is covered whole, so that no
 /// Positron text shows there: the screens drop the text they hold only at `.background`, after the snapshot (C1.6,
-/// §13.13; ruling on Task 32's cover, Task 35b). The cover is a window of its own (`SceneCover`), above the window and every
-/// sheet, dialog and menu presented in it, such as the sheet of every option, a steward's reply and the context from AX3
-/// up, which a cover drawn in the window would lie under (review 1 of Task 35b).
+/// §13.13; ruling on Task 32's cover, Task 35b). On a Mac the cover lies over it only in the background and while the screen
+/// is locked, and another app in front leaves it in sight (`FrontRule`, §9.4, §11). The cover is a window of its own
+/// (`SceneCover`), above the window and every sheet, dialog and menu presented in it, such as the sheet of every option, a
+/// steward's reply and the context from AX3 up, which a cover drawn in the window would lie under (review 1 of Task 35b).
 struct RootView: View {
     let app: InboxApp
     /// The iPhone's stack over the stream, and the iPad's detail column: its first destination the column's screen, the rest
@@ -83,7 +84,7 @@ struct RootView: View {
             KeySheetContent(sheet: sheet, app: app, windowCommand: { windowCommand($0, from: $1) }, open: show)
         }
         .onChange(of: app.routeRequests) { follow(app.route) }
-        .background(SceneCover(covered: scenePhase != .active))
+        .background(SceneCover(covered: FrontRule.covered(phase: scenePhase)))
         .confirmationDialog(
             Text(verbatim: Lines.confirmReplacePairing), isPresented: replacingPairing, titleVisibility: .visible,
             presenting: app.pairingLinkToConfirm
@@ -487,7 +488,7 @@ struct ChatWindowView: View {
         .sheet(item: $keySheet) { sheet in
             KeySheetContent(sheet: sheet, app: app, windowCommand: windowCommand) { path.append($0) }
         }
-        .background(SceneCover(covered: scenePhase != .active))
+        .background(SceneCover(covered: FrontRule.covered(phase: scenePhase)))
     }
 
     /// The window's own commands, which the chat's keys and the menu bar reach.

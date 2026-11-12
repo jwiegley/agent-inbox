@@ -9,8 +9,9 @@ import AgentInboxFixtures
 /// The `Platform` the app runs on (§3.3, §11, §13.1, §13.3, §13.7): the keychain (on a Mac the login keychain, C4.4), the
 /// Secure Enclave on a device and a Mac and software keys in the Simulator, the pinned transport, the badge, the store under
 /// Application Support with complete protection, the build's own report, `prod` on a device and `dev` in the Simulator, a
-/// Mac's Debug build `dev` and its Release build `prod`, each with its own keychain service and store directory (C4.6), and
-/// the device's clock and zone.
+/// Mac's Debug build `dev` and its Release build `prod`, each with its own keychain service and store directory (C4.6), the
+/// idle purge of Positron text after 600 s on a Mac and none on an iPhone or an iPad (§13.13, C1.6), and the device's clock
+/// and zone.
 ///
 /// A Debug build launched with `-AIFixture <name>` runs on the fixtures instead: `FakeGateway(fixture: name)` (`name` names a
 /// file in `AgentInboxFixtures/Resources`, `unpaired` runs `stream-basic` with no pairing, and `unopenable` has a store whose
@@ -33,7 +34,8 @@ enum AppPlatform {
                 path: PlatformNames.storeDirectoryName(env: env, mac: mac), directoryHint: .isDirectory),
             build: BuildInfo.report(bundle: .main), deviceName: UIDevice.current.name, model: modelIdentifier,
             os: osVersion, platformName: platformName, env: env, biometryState: biometryState,
-            companionState: companionState, now: { Date() }, timeZone: .current, sleep: { try await Task.sleep(for: $0) })
+            companionState: companionState, idlePurgeAfter: idlePurgeAfter, now: { Date() }, timeZone: .current,
+            sleep: { try await Task.sleep(for: $0) })
     }
 
     /// The probe pairing makes of hera's LAN listener (§13.1): `LocalNetworkProbe`, and in fixture mode one that answers
@@ -50,6 +52,10 @@ enum AppPlatform {
     #else
     private static let mac = false
     #endif
+
+    /// How long a Mac stays in front with no click or key press before its Positron text goes; an iPhone and an iPad never
+    /// idle (§13.13, C1.6).
+    private static let idlePurgeAfter: TimeInterval? = mac ? 600 : nil
 
     #if targetEnvironment(simulator)
     private static let simulator = true
@@ -148,7 +154,7 @@ enum AppPlatform {
             secrets: MemorySecretStore(), keyFactory: SoftwareKeyFactory(), transport: { _ in gateway }, badge: AppBadge(),
             protector: protector, storeDirectory: storeDirectory, build: BuildInfo.report(bundle: .main),
             deviceName: UIDevice.current.name, model: modelIdentifier, os: osVersion,
-            platformName: platformName, env: env, biometryState: biometryState, now: { frozen },
+            platformName: platformName, env: env, biometryState: biometryState, idlePurgeAfter: idlePurgeAfter, now: { frozen },
             timeZone: TimeZone(identifier: "America/Los_Angeles")!, sleep: { try await Task.sleep(for: $0) })
     }
 

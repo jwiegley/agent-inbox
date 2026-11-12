@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		021AB4B038A4EB2C81DC548E /* ScreenLockObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01DCE9AC8B2B527307F0A46 /* ScreenLockObserver.swift */; };
 		0BBD461FA685F767C5DBEBCB /* ChatUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BACF33129E7FE9EE2C75BFF /* ChatUITests.swift */; };
 		0BE9A1CC59CAB4C48D447F34 /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F74D207658A1A428587D8A /* InspectorView.swift */; };
 		0F5CE0D314ADA572D1A046C6 /* FilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7183E8CFF3AE535F7E39FAD /* FilterSheet.swift */; };
@@ -115,6 +116,7 @@
 		B7061A7AEED005A9A4510762 /* AgentInboxApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentInboxApp.swift; sourceTree = "<group>"; };
 		B7183E8CFF3AE535F7E39FAD /* FilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterSheet.swift; sourceTree = "<group>"; };
 		B726F85C299C418FCD1A0F83 /* ReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewView.swift; sourceTree = "<group>"; };
+		C01DCE9AC8B2B527307F0A46 /* ScreenLockObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLockObserver.swift; sourceTree = "<group>"; };
 		C36D1357E554C09F09BCF482 /* ChatMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageView.swift; sourceTree = "<group>"; };
 		C57CDA31AC96407DAD555A25 /* ConductorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConductorsView.swift; sourceTree = "<group>"; };
 		C93F4F398C01F4BF852C63E1 /* LinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkUITests.swift; sourceTree = "<group>"; };
@@ -197,6 +199,7 @@
 				FCA068FE91DEB28D87731A40 /* BadgeSetter.swift */,
 				EA860F95AE5744C5EF828B76 /* LocalNetworkProbe.swift */,
 				E3BF3D6E89A54500211FA174 /* QRScannerView.swift */,
+				C01DCE9AC8B2B527307F0A46 /* ScreenLockObserver.swift */,
 				3DA91A7E986976F42E221B14 /* ShakeDetector.swift */,
 				B6683017D2467E6BAAB76EA3 /* TouchObserver.swift */,
 			);
@@ -411,6 +414,7 @@
 				94574AEEB366456B1B786B52 /* QRScannerView.swift in Sources */,
 				E82D3E5DCB68123DEFA264F2 /* ReviewView.swift in Sources */,
 				DD7DE1B090AC4EA49FA3441E /* RootView.swift in Sources */,
+				021AB4B038A4EB2C81DC548E /* ScreenLockObserver.swift in Sources */,
 				F758F42F33F67D705B5A515E /* SettingsView.swift in Sources */,
 				60B6FC7FA85C25A2FF245ADA /* ShakeDetector.swift in Sources */,
 				C88FF37D67C440A92CE59DFD /* SidebarView.swift in Sources */,

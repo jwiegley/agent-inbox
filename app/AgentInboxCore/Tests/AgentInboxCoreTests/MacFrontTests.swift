@@ -6,8 +6,9 @@ import AgentInboxFixtures
 /// 2026-11-07T22:20:05Z, the fixtures' now.
 private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 
-/// A desktop's front (§11, CC-16): on a Mac a key press is a touch, for presence and the filter's idle clock, and holds no
-/// arrivals.
+/// A desktop's front (§9.4, §11, §13.13, C1.6, CC-16): on a Mac a key press is a touch, for presence and the filter's idle
+/// clock, and holds no arrivals; another app in front covers nothing, the background and the screen lock cover the window,
+/// and Positron text goes after 10 minutes with no click or key press in the app.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct MacFrontTests {
@@ -17,14 +18,15 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         name: "Mac", keysEnrolled: true)
 
     func platform(
-        _ transport: any HTTPTransport, platformName: String = "macos", now: @escaping @Sendable () -> Date,
+        _ transport: any HTTPTransport, platformName: String = "macos", idlePurgeAfter: TimeInterval? = nil,
+        now: @escaping @Sendable () -> Date,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in throw CancellationError() }
     ) -> Platform {
         Platform(
             secrets: MemorySecretStore(), keyFactory: SoftwareKeyFactory(), transport: { _ in transport }, badge: Recorder(),
             protector: NoProtection(), storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil),
             deviceName: "Mac", model: "Mac16,10", os: "26.2", platformName: platformName, env: .prod,
-            biometryState: { nil }, now: now, timeZone: .gmt, sleep: sleep)
+            biometryState: { nil }, idlePurgeAfter: idlePurgeAfter, now: now, timeZone: .gmt, sleep: sleep)
     }
 
     /// An app on `platform`, paired unless `paired` is false, after `prepare` and `launched()`.
@@ -66,5 +68,93 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
             #"{"foreground":true,"touched_at":"2026-11-07T22:20:20.000Z"}"#,
             #"{"foreground":false,"touched_at":null}"#,
         ])
+    }
+
+    // MARK: The cover and the front (§9.4, §11)
+
+    @Test func theIPhoneKeepsItsRules() {
+        var r = FrontRule(desktop: false)
+        #expect(r.phase(.inactive) == nil && r.phase(.active) == .cameToFront && r.phase(.inactive) == nil)
+        #expect(r.phase(.background) == .leftFront)
+        #expect(FrontRule.covered(phase: .inactive, locked: false, desktop: false))
+    }
+
+    @Test func anotherAppInFrontCoversNothingOnTheMac() {
+        var r = FrontRule(desktop: true)
+        #expect(r.phase(.inactive) == .cameToFront && r.phase(.active) == nil && r.phase(.inactive) == nil)
+        #expect(!FrontRule.covered(phase: .inactive, locked: false, desktop: true))
+        #expect(FrontRule.showsPositronText(phase: .inactive, locked: false, desktop: true))
+        #expect(FrontRule.covered(phase: .background, locked: false, desktop: true))
+    }
+
+    @Test func aScreenLockLeavesTheFrontAndAnUnlockComesBack() {
+        var r = FrontRule(desktop: true)
+        _ = r.phase(.active)
+        #expect(r.screenLocked(true) == .leftFront && r.screenLocked(true) == nil)
+        #expect(FrontRule.covered(phase: .active, locked: true, desktop: true))
+        #expect(r.screenLocked(false) == .cameToFront)
+        _ = r.phase(.background)
+        #expect(r.screenLocked(true) == nil && r.screenLocked(false) == nil)
+    }
+
+    // MARK: The idle purge (§13.13, C1.6)
+
+    @Test func idlePurgeComesAtTenMinutesAndNotBefore() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "macos", idlePurgeAfter: 600, now: { clock.now },
+                                            sleep: { _ in try await ticks.sleep() }))
+        await a.foreground()
+        try await ticks.sleeping()
+        await a.positron.store([Fixtures.streamBasicItems()[1].withText(from: "positron-text")], epoch: a.positron.epoch)
+        let purges = a.positronPurges
+        clock.advance(599); try await ticks.step()
+        #expect(await a.positron.count == 1 && a.mayShowPositronText)
+        clock.advance(1); try await ticks.step()
+        #expect(await a.positron.count == 0 && !a.mayShowPositronText && a.positronPurges == purges + 1)
+        #expect(bodies(f, to: "/v1/presence").isEmpty)  // the idle purge reports nothing
+        await a.background()
+    }
+
+    @Test func aKeyAfterTheIdlePurgeLetsTheTextBack() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "macos", idlePurgeAfter: 600, now: { clock.now },
+                                            sleep: { _ in try await ticks.sleep() }))
+        await a.foreground()
+        try await ticks.sleeping()
+        clock.advance(600); try await ticks.step()
+        #expect(!a.mayShowPositronText)
+        a.keyed()
+        #expect(a.mayShowPositronText)
+        clock.advance(599); try await ticks.step()
+        #expect(a.mayShowPositronText)                 // the clock counts from the key
+        await a.background()
+    }
+
+    /// Coming to the front is John's doing, as a click is: the text may show again, and the idle clock starts afresh.
+    @Test func comingToTheFrontEndsTheIdlePurge() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "macos", idlePurgeAfter: 600, now: { clock.now },
+                                            sleep: { _ in try await ticks.sleep() }))
+        await a.foreground()
+        try await ticks.sleeping()
+        clock.advance(600); try await ticks.step()
+        #expect(!a.mayShowPositronText)
+        await a.background()
+        #expect(!a.mayShowPositronText)
+        await a.foreground()
+        #expect(a.mayShowPositronText)
+        await a.background()
+    }
+
+    @Test func anIPhoneNeverIdles() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "ios", idlePurgeAfter: nil, now: { clock.now },
+                                            sleep: { _ in try await ticks.sleep() }))
+        await a.foreground()
+        try await ticks.sleeping()
+        await a.positron.store([Fixtures.streamBasicItems()[1].withText(from: "positron-text")], epoch: a.positron.epoch)
+        clock.advance(3_600); try await ticks.step()
+        #expect(await a.positron.count == 1 && a.mayShowPositronText)
+        await a.background()
     }
 }

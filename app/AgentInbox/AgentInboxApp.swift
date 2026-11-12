@@ -8,7 +8,7 @@ import os
 /// chat's ⋯ opens with the chat's id (`ChatWindowView`, §11), and the key map's commands in the menu bar (`KeyCommands`). It
 /// launches the app's model before anything else reaches it, then tells it of each move to and from the front, each link that
 /// opens the app, each change of network path, each touch and each shake. Each window keeps its own `Touches`, and is
-/// blurred whenever its scene is not active, so that the app switcher's snapshot shows nothing (§9.4).
+/// blurred whenever the front's rule covers it, so that the app switcher's snapshot shows nothing (§9.4).
 @main
 struct AgentInboxApp: App {
     @State private var running = Running()
@@ -44,7 +44,8 @@ struct AgentInboxApp: App {
 }
 
 /// A window over the app's model: what `content` draws of it once it is made, with the window's touches, and meanwhile the
-/// line of a store that cannot open. It is blurred whenever its scene is not active, and hands each link it gets to the model.
+/// line of a store that cannot open. It is blurred whenever the front's rule covers it, and hands each link it gets to the
+/// model.
 /// Each window keeps its own finger state, so that a lift in one window does not release the arrivals a finger still holds
 /// in another (ruling on Task 38's touches): a finger down holds the stream by the window's own name, and its lift, or the
 /// window's going, lets go of that hold alone (`StreamModel.setHolding(_:by:)`; the re-review of slice E).
@@ -157,20 +158,26 @@ private final class Running {
     }
 }
 
-/// What reaches `InboxApp` from outside the window: `launched()` first, then each move to and from the front, each link, each
-/// change of network path, each shake (Undo, §6.6) that no item screen in front of the shaken window takes (`ShakeTakers`),
-/// and VoiceOver turning on or off, which doubles a write's hold (§6.6). It also announces each new line of the strip to
+/// What reaches `InboxApp` from outside the window: `launched()` first, then each move to and from the front that the scene's
+/// phase and, on a Mac, the screen's lock make (`FrontRule`), each link, each change of network path, each shake (Undo, §6.6)
+/// that no item screen in front of the shaken window takes (`ShakeTakers`), and VoiceOver turning on or off, which doubles a
+/// write's hold (§6.6). It also announces each new line of the strip to
 /// VoiceOver, once for the app, however many strips its windows and screens draw (`announceStrip()`).
 @MainActor
 private final class Lifecycle {
     private let app: InboxApp
     private var launched = false
-    /// The scene's phase and the links that came before `launched()` ended, which follow it.
+    /// The scene's phase, the screen's lock and the links that came before `launched()` ended, which follow it.
     private var phaseBeforeLaunch: ScenePhase?
+    private var lockBeforeLaunch: Bool?
     private var linksBeforeLaunch: [URL] = []
-    /// Whether the app has been away from the front since it was last there, which a return to `.active` from `.inactive`
-    /// alone, as after Notification Center, has not.
-    private var away = true
+    /// When the app comes to the front and leaves it (§9.4, §11): on an iPhone and an iPad, a return to `.active` from
+    /// `.inactive` alone, as after Notification Center, moves nothing; on a Mac, another app in front moves nothing, and the
+    /// screen's lock leaves the front.
+    private var front = FrontRule(desktop: FrontRule.isDesktop)
+    #if targetEnvironment(macCatalyst)
+    private var screenLock: ScreenLockObserver?
+    #endif
     private let paths = NWPathMonitor()
     private var lastPath: NWPath?
     private var shakes: ShakeDetector?
@@ -183,6 +190,8 @@ private final class Lifecycle {
         Task {
             await app.launched()
             launched = true
+            // The lock first, so that a window shown while the screen is locked does not come to the front.
+            if let lockBeforeLaunch { screenLocked(lockBeforeLaunch) }
             if let phaseBeforeLaunch { phaseChanged(to: phaseBeforeLaunch) }
             linksBeforeLaunch.forEach(open)
             linksBeforeLaunch = []
@@ -203,6 +212,9 @@ private final class Lifecycle {
             Task { @MainActor in self?.pathChanged(to: path) }
         }
         paths.start(queue: DispatchQueue(label: "com.newartisans.agentinbox.paths"))
+        #if targetEnvironment(macCatalyst)
+        screenLock = ScreenLockObserver { [weak self] locked in self?.screenLocked(locked) }
+        #endif
         announceStrip()
     }
 
@@ -228,19 +240,30 @@ private final class Lifecycle {
         voiceOver.map(NotificationCenter.default.removeObserver)
     }
 
-    /// The app came to the front from away, or left it; a pass through `.inactive` alone changes nothing.
+    /// The scene's phase changed: the app came to the front from away, or left it, as `FrontRule` reads the phase.
     func phaseChanged(to phase: ScenePhase) {
         guard launched else {
             phaseBeforeLaunch = phase
             return
         }
-        switch phase {
-        case .active:
-            guard away else { return }
-            away = false
+        move(front.phase(WindowPhase(phase)))
+    }
+
+    /// The Mac's screen locked, `locked`, or unlocked: the lock leaves the front, and the unlock comes back to it unless the
+    /// window is in the background (`FrontRule`).
+    func screenLocked(_ locked: Bool) {
+        guard launched else {
+            lockBeforeLaunch = locked
+            return
+        }
+        move(front.screenLocked(locked))
+    }
+
+    private func move(_ move: FrontMove?) {
+        switch move {
+        case .cameToFront:
             Task { await app.foreground() }
-        case .background:
-            away = true
+        case .leftFront:
             // iOS may suspend the app soon after it leaves the front: the purge of Positron text and the stop of what talks to
             // hera run under a background task, so that they end first (C1.6, §13.7; ruling on Task 26's replies after the
             // purge, Task 30b).
@@ -249,7 +272,7 @@ private final class Lifecycle {
                 await app.background()
                 task.end()
             }
-        default:
+        case nil:
             break
         }
     }
@@ -313,11 +336,13 @@ private struct NarrowWhenAsked: ViewModifier {
     }
 }
 
-/// Blurs the window while its scene is not active, so that the app switcher's snapshot shows nothing of the inbox (§9.4).
+/// Blurs the window while the front's rule covers it (`FrontRule.covered`), so that the app switcher's snapshot shows nothing of
+/// the inbox (§9.4): on an iPhone and an iPad whenever its scene is not active, on a Mac in the background and while the
+/// screen is locked, not while another app is in front.
 private struct BlurredUnlessActive: ViewModifier {
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
-        content.blur(radius: phase == .active ? 0 : 24)
+        content.blur(radius: FrontRule.covered(phase: phase) ? 24 : 0)
     }
 }

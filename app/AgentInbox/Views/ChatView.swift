@@ -23,9 +23,10 @@ import os
 /// unopened dot (§5.2, UX-9). A chat the store holds no snapshot of, which hera does not give, shows why, hera's refusal or
 /// the offline line, and is tried again as the screen appears and as the app comes back to the front.
 ///
-/// When the app leaves the front, a Positron chat's text goes from its model, and the pinned Positron questions' text from
-/// memory (C1.6, §13.13). The model loads again once the app is back, and the questions are fetched again. The screen keeps
-/// of a Positron chat only its withheld form, so that no text of it stays in the screen's own state.
+/// When the app leaves the front, idles or the Mac's screen locks, a Positron chat's text goes from its model, and the pinned
+/// Positron questions' text from memory (C1.6, §13.13). The model loads again once the window shows Positron text again, and
+/// the questions are fetched again. The screen keeps of a Positron chat only its withheld form, so that no text of it stays
+/// in the screen's own state.
 ///
 /// Next, Done for now, Mark read and Not a question go on (§5.7). From a chat opened over another screen, as the item screen
 /// Chat was tapped on, they go back to it. From the stream they go to the item screen of the first item a pass would come
@@ -60,7 +61,8 @@ struct ChatView: View {
     /// Counts the app's returns to the front while the screen is shown, each of which loads the chat again, in a task tied to
     /// the screen's life (M34).
     @State private var returns = 0
-    /// Whether the app is in front, as the scene last said.
+    /// Whether the screen holds Positron text, from its opening or its last return (`cameBack()`) to the app's leaving the
+    /// front, an idle purge or a screen lock (`forgetPositronText()`).
     @State private var inFront = true
     /// The pinned Positron questions' whole copies, in memory only (C1.6), and the version of each pinned question the screen
     /// shows (§6.8).
@@ -153,7 +155,9 @@ struct ChatView: View {
                 await open()
             }
         }
-        .task(id: WholeLoad(positron, inFront: inFront, live: isLive)) { await loadWhole(positron, drawn: pinned) }
+        .task(id: WholeLoad(positron, inFront: inFront && app.showsPositronText(at: scenePhase), live: isLive)) {
+            await loadWhole(positron, drawn: pinned)
+        }
         // The pinned questions follow the stream's updates, each of which follows every change to the items.
         .onChange(of: PinnedSource(chat: chat?.id, generation: app.stream.generation), initial: true) { refreshPinned() }
         // Each pinned question as drawn is the version shown, unless its display digest differs from the one John read.
@@ -163,7 +167,22 @@ struct ChatView: View {
         // A model InboxApp kept while a hold was pending comes back holding the prompt it asked (ruling on Task 34's dialog,
         // Task 35b).
         .onChange(of: model?.prompt, initial: true) { _, prompt in asked = prompt }
-        .onChange(of: scenePhase) { _, phase in phaseChanged(phase) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { forgetPositronText() }
+        }
+        // Back in front, or past an idle purge or a screen lock, the chat loads again.
+        .onChange(of: app.showsPositronText(at: scenePhase)) { _, shows in
+            if shows { cameBack() }
+        }
+        // A purge that comes while the window shows Positron text, as when the app was back in front before it ended, loads
+        // the chat again at once.
+        .onChange(of: app.positronPurges) {
+            forgetPositronText()
+            if app.showsPositronText(at: scenePhase) { cameBack() }
+        }
+        .onChange(of: ScreenLock.shared.locked) { _, locked in
+            if locked { forgetPositronText() }
+        }
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: writing, armed: false),
             front: path.last == .chat(chatId), active: path.last == .chat(chatId), screen: KeyResponder(commands, keyCommand))
@@ -425,23 +444,21 @@ struct ChatView: View {
         }
     }
 
-    /// The app left the front: a Positron chat's text goes from its model, the pinned Positron questions' from memory, and a
-    /// reply sheet on a Positron question closes (C1.6, §13.13). Back in front, the model loads again (`returns`), and the
-    /// questions are fetched again (`WholeLoad`).
-    private func phaseChanged(_ phase: ScenePhase) {
-        switch phase {
-        case .background:
-            inFront = false
-            model?.forgetPositronText()
-            copies.leftFront()
-            if replying?.item.positron == true { replying = nil }
-        case .active:
-            guard !inFront else { return }
-            inFront = true
-            returns += 1
-        default:
-            break
-        }
+    /// The app left the front, idled, or the Mac's screen locked: a Positron chat's text goes from its model, the pinned
+    /// Positron questions' from memory, and a reply sheet on a Positron question closes (C1.6, §13.13).
+    private func forgetPositronText() {
+        inFront = false
+        model?.forgetPositronText()
+        copies.leftFront()
+        if replying?.item.positron == true { replying = nil }
+    }
+
+    /// The window shows Positron text again (`InboxApp.showsPositronText(at:)`) after the app left the front, idled or the
+    /// screen locked: the model loads again (`returns`), and the questions are fetched again (`WholeLoad`).
+    private func cameBack() {
+        guard !inFront else { return }
+        inFront = true
+        returns += 1
     }
 
     /// What the loading of the pinned Positron questions follows: their ids and stored `rev`s, the app in front, and hera

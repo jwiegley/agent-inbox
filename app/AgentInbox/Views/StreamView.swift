@@ -129,7 +129,11 @@ struct StreamView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { forgetPositronText() }
         }
-        .task(id: scenePhase == .active) { await followPositronText() }
+        .onChange(of: app.positronPurges) { forgetPositronText() }
+        .onChange(of: ScreenLock.shared.locked) { _, locked in
+            if locked { forgetPositronText() }
+        }
+        .task(id: app.showsPositronText(at: scenePhase)) { await followPositronText() }
         // The keys act on the stream while it is in front and, on the iPad, the detail beside it shows no item or chat.
         .takesKeys(
             in: KeyContext(listFocused: true, itemFocused: false, textFieldActive: false, armed: false), front: path.isEmpty,
@@ -546,10 +550,11 @@ struct StreamView: View {
 
     // MARK: Positron text (C1.6, C3.2)
 
-    /// About once a second while the app is in front, fetches the text of the Positron rows on screen whose text is withheld,
-    /// as often as `VisibleFetch`'s pace lets it: once every 2 s at most, and not before a 429's `retry_after_s` (M9).
+    /// About once a second while the window shows Positron text (`InboxApp.showsPositronText(at:)`), fetches the text of the
+    /// Positron rows on screen whose text is withheld, as often as `VisibleFetch`'s pace lets it: once every 2 s at most, and
+    /// not before a 429's `retry_after_s` (M9).
     private func followPositronText() async {
-        guard scenePhase == .active else { return }
+        guard app.showsPositronText(at: scenePhase) else { return }
         while !Task.isCancelled {
             await fetchPositronText()
             do {
@@ -586,7 +591,8 @@ struct StreamView: View {
         copies.merge(fetching.rows.received(request, held: held)) { _, fetched in fetched }
     }
 
-    /// The app left the front: the copies go, and nothing a fetch on its way brings back is shown (C1.6).
+    /// The app left the front, idled, or the Mac's screen locked: the copies go, and nothing a fetch on its way brings back is
+    /// shown (C1.6, §13.13).
     private func forgetPositronText() {
         copies = [:]
         fetching.rows.forget()

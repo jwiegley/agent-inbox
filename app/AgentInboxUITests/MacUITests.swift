@@ -98,4 +98,26 @@ final class MacUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.windows.count, 1)
     }
+
+    /// Another app in front leaves the inbox in sight on the Mac: no cover, and the rows as they were (§9.4, §11).
+    func testAnotherAppInFrontLeavesTheInboxUncovered() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("stream-basic")
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+        XCTAssertFalse(app.otherElements["inactive-cover"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)
+    }
+
+    /// The inspector's pane goes on showing while another app is in front, so that John answers and watches it together (§11).
+    func testTheInspectorsPaneFollowsWithAnotherAppInFront() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("stream-basic")
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        app.row("qna:2b3b5c56de32").tap()
+        app.typeKey("i", modifierFlags: [.command, .option])
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 5))
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+        XCTAssertFalse(app.staticTexts["pane-text"].waitForNonExistence(timeout: 5))   // still there, with hera's pane beside
+    }
 }

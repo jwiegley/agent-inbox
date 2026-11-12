@@ -9,9 +9,12 @@ import UIKit
 /// command that attaches a terminal to the session there instead (`AttachCommand`).
 ///
 /// The text is work content, a Positron session's included, so it lives in the model, in memory only: when the app goes to the
-/// background the model forgets it, and when the app is back in front the view runs the model again, from a task tied to the
-/// view's life, since forgetting ends the run (C1.6, §13.13; ruling on Task 28's pane, Task 30b). While the scene is not active
-/// the window's cover hides it (`RootView`). Views call `Lines` members and compose no text (C11.0).
+/// background, at each purge of Positron text (`InboxApp.positronPurges`, as the Mac's idle purge) and when the Mac's screen
+/// locks, the model forgets it, and when the window may show it again (`InboxApp.showsPositronText(at:)`) the view runs the
+/// model again, from a task tied to the view's life, since forgetting ends the run (C1.6, §13.13; ruling on Task 28's pane,
+/// Task 30b). On a Mac it goes on reading while another app is in front, so that John answers and watches a pane together
+/// (§11). While the front's rule covers the window, its cover hides it (`RootView`). Views call `Lines` members and compose no
+/// text (C11.0).
 struct PaneView: View {
     let app: InboxApp
     let session: PaneSession
@@ -51,9 +54,13 @@ struct PaneView: View {
                 }
             }
         }
-        .task(id: scenePhase) { await follow() }
+        .task(id: Following(shows: app.showsPositronText(at: scenePhase), purges: app.positronPurges)) { await follow() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { model?.forgetText() }
+        }
+        .onChange(of: app.positronPurges) { model?.forgetText() }
+        .onChange(of: ScreenLock.shared.locked) { _, locked in
+            if locked { model?.forgetText() }
         }
     }
 
@@ -74,9 +81,17 @@ struct PaneView: View {
         .padding(.horizontal)
     }
 
-    /// Reads the pane every 2 s while the app is in front, until the scene's phase changes or the view goes, which cancel it.
+    /// What the reading follows: whether the window shows Positron text, and the purges, after each of which a pane forgotten
+    /// while the window still shows it is read again.
+    private struct Following: Equatable {
+        let shows: Bool
+        let purges: Int
+    }
+
+    /// Reads the pane every 2 s while the window shows Positron text, until that changes, a purge comes or the view goes, which
+    /// cancel it.
     private func follow() async {
-        guard scenePhase == .active, let model else { return }
+        guard app.showsPositronText(at: scenePhase), let model else { return }
         await model.run()
     }
 

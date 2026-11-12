@@ -87,7 +87,9 @@ struct ItemPagerView: View {
         let slots = pager.slots(in: walk)
         let shown = pager.current.flatMap { shownItem($0, in: walk) }
         let due = pager.due(in: walk)
-        let load = LoadKey(ids: slots, revs: slots.map { stored($0, in: walk)?.rev }, inFront: inFront, live: isLive)
+        let load = LoadKey(
+            ids: slots, revs: slots.map { stored($0, in: walk)?.rev }, inFront: inFront && app.showsPositronText(at: scenePhase),
+            live: isLive, purges: app.positronPurges)
         let screen = shownScreen(of: shown)
         let armedKey = armedKey(on: screen)
         return chrome(stage(slots, in: walk, line: notice.text, armedKey: armedKey), shown: shown, in: walk)
@@ -109,6 +111,14 @@ struct ItemPagerView: View {
             .onChange(of: due, initial: true) { _, move in take(move) }
             .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
+            .onChange(of: app.positronPurges) { forgetPositronText() }
+            .onChange(of: ScreenLock.shared.locked) { _, locked in
+                if locked { forgetPositronText() }
+            }
+            // A Mac's window back from the background while another app is in front shows its text again.
+            .onChange(of: app.showsPositronText(at: scenePhase)) { _, shows in
+                if shows { inFront = true }
+            }
             .onChange(of: app.routeRequests) { followLink() }
             .onAppear {
                 kept.state.pagerAppeared()
@@ -563,12 +573,14 @@ struct ItemPagerView: View {
 
     // MARK: The copies, in memory only (C1.6, §13.13)
 
-    /// What the loading of the whole copies follows: the items drawn, their stored `rev`s, the app in front, and hera heard.
+    /// What the loading of the whole copies follows: the items drawn, their stored `rev`s, the app in front with the window
+    /// showing Positron text, hera heard, and the purges, after each of which the copies load again.
     private struct LoadKey: Equatable {
         let ids: [String]
         let revs: [Int?]
         let inFront: Bool
         let live: Bool
+        let purges: Int
     }
 
     private var isLive: Bool {
@@ -586,20 +598,26 @@ struct ItemPagerView: View {
         copies.keep(only: ids)
     }
 
-    /// The app left the front: the copies go, every Positron text kept for a version with them, and a sheet on a Positron
-    /// item closes (C1.6, §13.13). They load again when the app is back in front.
+    /// The app left the front: the copies go, with every Positron text the pager holds (`forgetPositronText()`). They load
+    /// again when the app is back in front.
     private func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
             inFront = false
-            copies.leftFront()
-            if replying?.item.positron == true { replying = nil }
-            if dropping?.positron == true { dropping = nil }
+            forgetPositronText()
         case .active:
             inFront = true
         default:
             break
         }
+    }
+
+    /// The app left the front, idled, or the Mac's screen locked: the copies go, every Positron text kept for a version with
+    /// them, and a sheet on a Positron item closes (C1.6, §13.13).
+    private func forgetPositronText() {
+        copies.leftFront()
+        if replying?.item.positron == true { replying = nil }
+        if dropping?.positron == true { dropping = nil }
     }
 
     /// A steward question's q-id, as its Drop names it.
