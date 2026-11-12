@@ -46,6 +46,7 @@
 		ABD3D1CCE33B399A5DECA227 /* AgentInboxFixtures in Frameworks */ = {isa = PBXBuildFile; productRef = 78E52709421D7FE840E26CE6 /* AgentInboxFixtures */; };
 		ABFB4854EF43A99FE79FBF6F /* StripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA43250067C40A9CBD99522 /* StripView.swift */; };
 		AE480BD14DE6166EE9477016 /* AccessibilityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A0CB39B8B41D770BA56C3AE /* AccessibilityUITests.swift */; };
+		BC33303EB1F2CCC3F7CF7080 /* MacUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8E5B58473D016A92CF503B /* MacUITests.swift */; };
 		BFF1D7292AA3868E7733F752 /* ConductorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57CDA31AC96407DAD555A25 /* ConductorsView.swift */; };
 		C88FF37D67C440A92CE59DFD /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 006AE73EBE16243A061BB1BD /* SidebarView.swift */; };
 		D687FC3E05817F4B68577997 /* TouchObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6683017D2467E6BAAB76EA3 /* TouchObserver.swift */; };
@@ -97,6 +98,7 @@
 		69E2315F8C9FBA470BCC5AD6 /* ItemScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemScreenView.swift; sourceTree = "<group>"; };
 		753D65158661B0D788F2F1EA /* AppPlatform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPlatform.swift; sourceTree = "<group>"; };
 		76D47B40DDDAA9105D0286A4 /* HealthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthView.swift; sourceTree = "<group>"; };
+		7D8E5B58473D016A92CF503B /* MacUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUITests.swift; sourceTree = "<group>"; };
 		8152BACB2B99AAB08089B1ED /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		851FA656F6C5F321EA61D222 /* AgentInboxCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AgentInboxCore; path = AgentInboxCore; sourceTree = SOURCE_ROOT; };
 		8EF568CB143641078DF9738D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -152,6 +154,7 @@
 				A527F6B57CA5085B4B236A94 /* KeyMapUITests.swift */,
 				CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */,
 				C93F4F398C01F4BF852C63E1 /* LinkUITests.swift */,
+				7D8E5B58473D016A92CF503B /* MacUITests.swift */,
 				9D8682CB7A761CE9D5EACF56 /* PairingUITests.swift */,
 				03462B2EEA73EFD37459BD01 /* SideUITests.swift */,
 				95E125FB1386782B947070E1 /* StreamUITests.swift */,
@@ -431,6 +434,7 @@
 				63A491DFA198ADA188A3C4FF /* KeyMapUITests.swift in Sources */,
 				7AE26019CE6683B36869C0E3 /* LaunchUITests.swift in Sources */,
 				86B377635CA5D18C9915EFE5 /* LinkUITests.swift in Sources */,
+				BC33303EB1F2CCC3F7CF7080 /* MacUITests.swift in Sources */,
 				41B02072E01DE8DEEE4EE3B4 /* PairingUITests.swift in Sources */,
 				FF1D77082ADA5DA78D1C9B2B /* SideUITests.swift in Sources */,
 				10519745DF93A45706C272F8 /* StreamUITests.swift in Sources */,
@@ -452,6 +456,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -460,6 +465,8 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.newartisans.AgentInboxUITests;
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = AgentInbox;
 			};
@@ -539,6 +546,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = AgentInbox/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -549,6 +557,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.newartisans.agentinbox;
 				PRODUCT_NAME = AgentInbox;
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -561,6 +571,7 @@
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				INFOPLIST_FILE = AgentInbox/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -570,6 +581,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.newartisans.agentinbox;
 				PRODUCT_NAME = AgentInbox;
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -637,6 +650,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -645,6 +659,8 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.newartisans.AgentInboxUITests;
 				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = AgentInbox;
 			};

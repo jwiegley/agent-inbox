@@ -1,6 +1,6 @@
 # app
 
-The agent inbox's iPhone and iPad app. `AgentInboxCore` is a SwiftPM package holding everything that can be decided without a screen; the SwiftUI app target sits on top of it.
+The agent inbox's iPhone, iPad and Mac app; the Mac's is a Mac Catalyst build of the same target. `AgentInboxCore` is a SwiftPM package holding everything that can be decided without a screen; the SwiftUI app target sits on top of it.
 
 ## Destinations
 
@@ -14,8 +14,21 @@ A UI test run's output carries two lines that are no failure and stand in every 
 | --- | --- | --- |
 | iPhone | `platform=iOS Simulator,name=iPhone 17,OS=26.4.1` | `EF2E4240-8960-4159-932F-978D7CD8BBFF` |
 | iPad | `platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=26.4.1` | `BACC4CE3-5B2E-494D-8C88-480C7A10342B` |
+| Mac | `platform=macOS,variant=Mac Catalyst` | none: hera itself |
 
 `platform=iOS Simulator,id=<Simulator id>` selects the same device and names no version.
+
+The Mac's build is Mac Catalyst of the `AgentInbox` target, its interface scaled to match the iPad's (`SUPPORTS_MACCATALYST: YES`, `SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO`, `TARGETED_DEVICE_FAMILY: "1,2"`), under the bundle id of every other platform (`DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO`). Under that scaling `UIDevice.current.userInterfaceIdiom` is `.pad`, so the Mac shows the iPad's layout. VisionKit's scanner is compiled out of it (`#if !targetEnvironment(macCatalyst)`), and so are the UI tests' presses of the Home button, which the Catalyst SDK does not declare; those tests skip on the Mac, and `MacUITests` skips everywhere else. A UI test on the Mac destination takes hera's keyboard and pointer: `xcodebuild build-for-testing` is the check, and a run is made only with John.
+
+Every change builds for `platform=macOS,variant=Mac Catalyst` too: a view that uses an API Catalyst lacks, as VisionKit's scanner, fails it. The compile check, unsigned, and the UI tests' build, signed locally, from the repository's root:
+
+```sh
+xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configuration Debug \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath app/build/mac CODE_SIGNING_ALLOWED=NO
+xcodebuild build-for-testing -project app/AgentInbox.xcodeproj -scheme AgentInbox \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath app/build/mac \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+```
 
 ## The generated project
 
@@ -49,6 +62,18 @@ APP=app/build/release/Build/Products/Release-iphonesimulator/AgentInbox.app
 find "$APP" -name '*.bundle' -o -name '*.json'      # GRDB_GRDB.bundle alone
 strings "$APP/AgentInbox" | grep -c AIFixture          # 0
 codesign --verify --deep --strict "$APP"
+```
+
+The Mac's Release build holds the same, its executable under `Contents/MacOS`, and keeps the bundle id and the iPad's device family (`UIDeviceFamily` holds `2` and no `6`, which would mean "Optimize Interface for Mac"):
+
+```sh
+xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configuration Release \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath app/build/mac-release CODE_SIGNING_ALLOWED=NO
+APP=app/build/mac-release/Build/Products/Release-maccatalyst/AgentInbox.app
+find "$APP/Contents/Resources" -name '*.bundle'                               # GRDB_GRDB.bundle alone
+strings "$APP/Contents/MacOS/AgentInbox" | grep -c AIFixture                   # 0
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"  # com.newartisans.agentinbox
+/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$APP/Contents/Info.plist"      # no 6
 ```
 
 ## Accessibility checks

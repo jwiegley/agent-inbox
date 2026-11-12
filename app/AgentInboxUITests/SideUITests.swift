@@ -143,13 +143,16 @@ final class SideUITests: XCTestCase {
     /// back (C1.6, §13.13; ruling on Task 28's pane, Task 30b): the text is there again once the app is in front, from a read
     /// made since, whose `as of` is later than the last one shown before (ruling on Task 36's pane test; the fake's captures
     /// follow each other by a second at least though fixture mode's clock stands still).
-    func testThePaneReadsAgainWhenTheAppComesBack() {
+    func testThePaneReadsAgainWhenTheAppComesBack() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no Home button")
         app.row("qna:2b3b5c56de32").tap(); app.buttons["pane-button"].tap()
         XCTAssertTrue(paneText.waitForExistence(timeout: 5))
         let asOf = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'as of '")).firstMatch
         XCTAssertTrue(asOf.waitForExistence(timeout: 5))
         let before = asOf.label
+        #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.press(.home)
+        #endif
         app.activate()
         XCTAssertTrue(paneText.waitForExistence(timeout: 10))
         let later = NSPredicate(format: "label BEGINSWITH 'as of ' AND label > %@", before)

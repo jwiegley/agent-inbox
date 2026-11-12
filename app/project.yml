@@ -52,6 +52,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.newartisans.agentinbox
         PRODUCT_NAME: AgentInbox
         TARGETED_DEVICE_FAMILY: "1,2"
+        # Mac Catalyst of the same target, its interface scaled to match the iPad's ("Scale Interface to Match iPad"), with
+        # the bundle id of every other platform (MAC-1).
+        SUPPORTS_MACCATALYST: YES
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         CODE_SIGN_STYLE: Automatic
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -90,6 +95,10 @@ targets:
       base:
         # XcodeGen gives a UI test bundle no Info.plist, and Xcode refuses to sign a bundle without one.
         GENERATE_INFOPLIST_FILE: YES
+        # The UI tests build for Mac Catalyst with the app they test (MAC-1).
+        SUPPORTS_MACCATALYST: YES
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
 schemes:
   AgentInbox:
     build:

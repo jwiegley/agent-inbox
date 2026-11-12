@@ -1,4 +1,6 @@
+#if !targetEnvironment(macCatalyst)
 import AVFoundation
+#endif
 import AgentInboxCore
 import SwiftUI
 
@@ -8,13 +10,15 @@ import SwiftUI
 /// `InboxApp.open`, as one the Camera app opens does. A camera the app may not use shows `Lines.cameraDenied` in place of
 /// the scanner, asked for first when John has not yet been asked, rather than an empty sheet (ruling on Task 31's scanner,
 /// Task 35b). While the device keeps a pairing, as during a rekey, the stream's title leads back to the stream. Every line
-/// is `PairingFlow`'s or hera's, shown as it stands.
+/// is `PairingFlow`'s or hera's, shown as it stands. The Mac's build, which has no camera's scanner, leaves Scan out.
 struct PairingView: View {
     let app: InboxApp
     let flow: PairingFlow
+    #if !targetEnvironment(macCatalyst)
     @State private var scanning = false
     /// Whether the camera turned out not to be the app's to use, so that the screen says how to allow it.
     @State private var cameraDenied = false
+    #endif
 
     /// The stream's link, which the way back follows.
     private static let streamLink = URL(string: "agentinbox://stream")!
@@ -24,6 +28,7 @@ struct PairingView: View {
             Spacer()
             stepLines
             if scanAllowed {
+                #if !targetEnvironment(macCatalyst)
                 Text(verbatim: Lines.scanHint)
                     .font(.body)
                     .foregroundStyle(Theme.secondary)
@@ -42,6 +47,7 @@ struct PairingView: View {
                         .foregroundStyle(Theme.secondary)
                         .multilineTextAlignment(.center)
                 }
+                #endif
             }
             Spacer()
             if app.pairing != nil {
@@ -54,6 +60,7 @@ struct PairingView: View {
             }
         }
         .padding()
+        #if !targetEnvironment(macCatalyst)
         .sheet(isPresented: $scanning) {
             QRScannerView { link in
                 scanning = false
@@ -64,8 +71,10 @@ struct PairingView: View {
             }
             .ignoresSafeArea()
         }
+        #endif
     }
 
+    #if !targetEnvironment(macCatalyst)
     /// Scan: the scanner once the camera is the app's to use, after the system has asked John when it has not yet; else the
     /// line that says how to allow it.
     private func scan() async {
@@ -78,6 +87,7 @@ struct PairingView: View {
         cameraDenied = !allowed
         scanning = allowed
     }
+    #endif
 
     /// The step's lines: none before a code, a spinner while the keys go, the code to compare, the code and the line that
     /// says what hera waits for, or the line that stopped the pairing.
