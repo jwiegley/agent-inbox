@@ -1,15 +1,19 @@
-"""The conductor route (design §7.4 step 6, §7.5, §7.7, §7.8, §12.8; contracts C2.2, C3.3, C3.4, C8.3, C8.6, C11.4):
-John's chat messages to a conductor or a steward, and the lines of the steward's own grammar that the app's steward
-calls type (`<q-id> more`, `<q-id> drop`, `digest`, `D-<n> undo`; C8.6), each sent into the session by agent-deck,
+"""The direct route, which the wire names `conductor` after the conductors it first served (design §7.4 step 6, §7.5,
+§7.7, §7.8, §12.8; contracts C2.2, C3.3, C3.4, C8.3, C8.6, C11.4; the coordinator's ruling 1 of phase 2A): John's chat
+messages to any session that the catalog lists, hera's and the remotes', that the director has not bound to a
+discussion, and the lines of the steward's own grammar that the app's steward calls type (`<q-id> more`, `<q-id> drop`,
+`digest`, `D-<n> undo`; C8.6), each sent into the session by agent-deck,
 `session send --json --no-tag --message-file - --no-wait --require-input-prompt`, and the reply that the session's
 transcript gives each, matched into the session's chat.
 
 `send` makes a send once, under the session's lock, which every executor shares, so that a session takes one send at a
 time (§7.4 step 6, §12.2 item 5). Its row of `conductor_sends` is written first, `sending`, with the hold and the device
 of the write that it carries, before anything is awaited. Then, under the lock, in this order: the session is read again
-in the catalog, which must list it, neither stopped nor in error, as hera's own row, whose own `conductor_name` still
-names the conductor that the chat or the call was accepted for, so that a remote that lists a row under a hera
-conductor's id takes no send (`session_changed`, nothing sent; the whole-branch review's F7); the write must be allowed
+in the catalog, which must list it, neither deleted nor in error, on the host that the chat or the call was accepted
+for, and, for a conductor's or a steward's, as hera's own row, whose own `conductor_name` still names that conductor, so
+that a remote that lists a row under a hera session's id takes no send (`session_changed`, nothing sent; the
+whole-branch review's F7), and a session still its own but stopped takes none either (`session_stopped`,
+`_still_its`); the write must be allowed
 through the copy on the `conductor` path, as when it was accepted (`router.writable_copy`, the three routes' one check:
 the kill switch and the breaker, a copy approved with its files intact, and the path's pause: `router_drift`, or
 `not_sent` for the kill switch and the breaker), a check made again just before agent-deck is called, so that a switch
@@ -31,18 +35,22 @@ the send. The text goes on stdin, and no log holds it or agent-deck's echo of it
 The text is typed now, `--no-wait`, as the director's worker sends, and only while an input prompt shows before each of
 its batches, `--require-input-prompt`: without `--no-wait`, agent-deck 1.16.38 queues a `--json` send for a worker of
 its own and answers at once, before anything is typed (the coordinator's ruling on Task 40, in 40d). What agent-deck
-1.16.38 answers then decides the send (`_outcome`). It is `sent` only when it says `success: true`, `submitted: true`,
-the one field that it says a caller may trust, which rests on positive evidence that the agent took the message up, and
-`tagged: false`, since a tagged line counts as a peer's (SEC-5). It is `refused`, `not_sent`, only on positive evidence
-that nothing was typed (`_untyped`), as agent-deck's own queue worker reads its refusals (`notSentDeliveries`,
-`classifyChild`; the coordinator's ruling on Task 40d): a JSON error whose `delivery` is `composer_blocked`,
-`target_busy` or `acceptance_refused`, whatever its error, which it gives before its first batch of keys; a `menu_open`
-refusal whose error is the input prompt's guard's before its first batch, `... no keys typed`; an exit of 2 with its
-JSON error and no `delivery`, which it gives only for a session it cannot find (`NOT_FOUND`), before the send is begun;
-and a program that could not be started. The delivery of such a refusal is logged (`send.not_typed`). Everything else
-is `uncertain`, since the text may have landed: a tagged line (logged `send.tagged`), `queued` (typed and entered on a
-turn still running), `delivered`, `typed_not_submitted`, `pane_gone`, `line_too_long`, a `menu_open` that may have come
-after typing, a `delivery` it does not know, an exit of 2 with no JSON, which agent-deck 1.16.38 gives for a flag it
+1.16.38 answers then decides the send (`_outcome`), as C8.6 reads it. It is `sent` only when it exits 0 and says
+`success: true` and `tagged: false`, since a tagged line counts as a peer's (SEC-5), and either `submitted: true`, the
+one field that it says a caller may trust, which rests on positive evidence that the agent took the message up, or
+`delivery: queued`, a line that a working Claude session took into its composer's queue for the end of its turn, which
+is `sent`, `queued`, and reads `Queued; the session is working`, its reply polled as any sent message's (the
+coordinator's ruling on queued deliveries). It is `refused` only on positive evidence that nothing was typed
+(`_untyped`), as agent-deck's own queue worker reads its refusals (`notSentDeliveries`, `classifyChild`; the
+coordinator's ruling on Task 40d), its code saying why, which John's message reads (C8.6, C11.4): a JSON error whose
+`delivery` is `composer_blocked`, `working` when its error is the input prompt's guard's, `input prompt unavailable; no
+keys typed`, else `menu`, or `target_busy` or `acceptance_refused`, `working`, each of which it gives only before its
+first batch of keys; a `menu_open` refusal whose error ends `no keys typed`, `menu`; an exit of 2 with its JSON error
+and no `delivery`, which it gives only for a session it cannot find (`NOT_FOUND`), before the send is begun, and a
+program that could not be started, each `not_sent`. The delivery of such a refusal is logged (`send.not_typed`).
+Everything else is `uncertain`, since the text may have landed: a tagged line (logged `send.tagged`), `delivered`,
+`typed_not_submitted`, `pane_gone`, `line_too_long`, any other `menu_open`, a `delivery` it does not know, a
+`success: false` that names `queued`, an exit of 2 with no JSON, which agent-deck 1.16.38 gives for a flag it
 refuses, printing its usage, and which an unrecovered panic gives too, a timeout, and a stdout out of that form. The
 runner keeps a failed exit's JSON, and nothing of it but `success`, `submitted`, `tagged`, `delivery`, `error` and
 `code` is read.
@@ -129,6 +137,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.run import RunResult
+from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, TIMEOUT_S, Transcripts
 from agent_inbox.sanitize import sanitize
@@ -136,6 +145,7 @@ from agent_inbox.shape.chats import around_ask, prose_parts, quick_replies, shap
 from agent_inbox.shape.risk import assess
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, REFUSALS, GatewayError
+from agent_inbox.vocab import line as vocab_line
 # Rule 5's own, so that each has one copy: the chats that a reply brings back, and the reading of the newest request
 # that a read of the copy found in the session's transcript.
 from agent_inbox.withdrawal import _BROUGHT_BACK, _observed_request, settle_unapplied
@@ -146,14 +156,18 @@ CUT_OFF_GRACE_S = 30.0  # past SEND_TIMEOUT_S, ample for the runner to kill and 
 #                         then is cut off (`settle_cut_off`)
 REFUSED_EXIT = 2  # agent-deck's exit, with its JSON error, for a session it cannot find (NOT_FOUND), before it types
 _MENU_OPEN = "menu_open"  # agent-deck's `delivery` for a send that an open menu or dialog kept from the composer
+_QUEUED = "queued"  # agent-deck's `delivery` for a line that a working Claude session took into its composer's queue
+_COMPOSER_BLOCKED = "composer_blocked"  # ... for a composer that is not the input prompt, or is not empty
 # agent-deck 1.16.38's deliveries that it gives only before its first batch of keys, whatever their error, as its queue
 # worker reads them (`notSentDeliveries`, cmd/agent-deck/session_send_queue_cmd.go; the coordinator's ruling on Task
-# 40d): a composer that is not the input prompt or is not empty, the session's send lock held, and its acceptance's
-# refusal.
-_UNTYPED_DELIVERIES = ("composer_blocked", "target_busy", "acceptance_refused")
-# The end of agent-deck's error when its input prompt's guard refused the send before its first batch of keys
-# (`--require-input-prompt`; cmd/agent-deck/session_send_prompt_guard.go, `refusal`).
-_NOTHING_TYPED = "input prompt unavailable; no keys typed"
+# 40d): `_COMPOSER_BLOCKED`, which John's line reads by its error (`_untyped`), and these two, the session's send lock
+# held and its acceptance's refusal, which it reads as the session working (C8.6).
+_BUSY_DELIVERIES = ("target_busy", "acceptance_refused")
+# The end of agent-deck's error for a refusal before its first batch of keys (cmd/agent-deck/session_send_prompt_
+# guard.go, `refusal`): any of them, a `menu_open` refusal's among them; and its input prompt's guard's, no input prompt
+# showing (`--require-input-prompt`), the session working.
+_NO_KEYS = "no keys typed"
+_NO_PROMPT = "input prompt unavailable; no keys typed"
 POLLS_AT_ONCE = 2  # the replies' polls in flight at once, each up to the launcher's 30 s (`match_replies`)
 NO_REPLY_S = 3600.0  # a send whose reply has not come this long after it ends `held` (§7.6: the worker's own hour)
 POLL_RETRY_S = 60.0  # a poll that the launcher failed is made again this long after the failure, not at every tick
@@ -169,9 +183,9 @@ _JOHNS = ("message", "more", "digest")  # John's own asks, whose reply brings a 
 _ON_QUESTION = ("more", "drop")  # the steward calls on a steward question, `<q-id> more` and `<q-id> drop` (C8.6)
 _DIVIDER = "fresh-context"  # C2.2: "Fresh context 14:40", which the app composes from the message's `at`
 _BEFORE_S = 0.001  # a divider stands this far before John's message, a C0.3 timestamp's one millisecond
-_SENT_LINE = DELIVERY[("sent", "conductor")]  # "Sent; no reply matched yet"
 _UNCERTAIN_LINE = DELIVERY[("held_uncertain", None)]  # "Held: input may have landed; check the session"
-_UNSENT_LINE = DELIVERY[("held_unsent", None)]  # "Held: the session changed; nothing sent"
+_HELD_UNSENT = ("session_changed", "working", "menu")  # the refusals that hold John's message with Send again (C8.6)
+_CONTINUATION = ""  # a continuation's prompt (`add_continuation`): no text of the gateway's, polled for none
 _NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check the session"
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
 _PAUSED = REFUSALS["router_drift"][1].format(path="conductor").removesuffix(".")
@@ -191,11 +205,13 @@ def send_argv(cfg: Config, session: Session) -> list[str]:
 async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None,
                message_id: str | None = None, device_id: str | None = None, hold_id: str | None = None,
                send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None,
-               conductor: str | None = None) -> dict:
+               conductor: str | None = None, host: str | None = None) -> dict:
     """Send `text`, as it is to be typed, to `session` once, for the hold `hold_id` of `device_id`'s write `op` (C2.3),
-    its reply to come in the chat `chat_id`, and return `{"state", "code", "send_id"}`: `sent`; `uncertain`; or
-    `refused`, its code C11.2's `session_changed`, `router_drift` or `not_sent`; and for a send that `settle_cut_off`
-    settled meanwhile, the state that it gave the row, with no code. `send_id` names the send's row of
+    its reply to come in the chat `chat_id`, and return `{"state", "code", "send_id"}`: `sent`, its code None or
+    `queued` for a line that a working Claude session queued (C8.6); `uncertain`; or `refused`, its code `working` or
+    `menu` for agent-deck's refusals before typing, `session_changed`, `session_stopped`, `router_drift` or `not_sent`;
+    and for a send that `settle_cut_off` settled meanwhile, the state that it gave the row, with no code. `send_id`
+    names the send's row of
     `conductor_sends`, which a refused send has too: a new id, or the one that the caller gives, which it may keep
     before the call, as the steward executor keeps it on the answer's row, so that an answer whose send is cut off is
     settled from that row. `session` names the session as the caller knows it; what is read again, and sent to, is the
@@ -206,18 +222,22 @@ async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: s
     whose write is no longer wanted, the steward executor's answer settled while the send waited for the session's
     lock, is `refused`, `not_sent`, with nothing typed (the review of Task 35c). `conductor` is the conductor that the
     write was accepted for, the steward's name for an answer, else the one that the caller's row of `session` names
-    (`conductor_name_of`): the row read again under the lock must still be hera's own and name it (`_locked`)."""
+    (`conductor_name_of`), None for a session of no conductor's: the row read again under the lock must still be
+    hera's own and name it when there is one (`_still_its`). `host` is the host that the write was accepted for, None
+    for `session.host`: the row read again must still be that host's."""
     return await _send(ctx, session.id, text, chat_id=chat_id, op=op, item_id=item_id, message_id=message_id,
                        device_id=device_id, hold_id=hold_id, send_id=send_id, wanted=wanted,
-                       conductor=conductor_name_of(session) if conductor is None else conductor)
+                       conductor=conductor_name_of(session) if conductor is None else conductor,
+                       host=session.host if host is None else host)
 
 
 @dataclass(frozen=True)
 class _Send:
     """What one call of `send` is for, as its row and its record name it; the session None only for a message of
     John's that no send was made for, its chat no longer stored (`settle_cut_off_message`). `conductor` is the
-    conductor that the chat or the call was accepted for, which the row read again under the lock must still name
-    (`_locked`); a cut-off send's settle, which types nothing, reads none."""
+    conductor that the chat or the call was accepted for, None for a session of no conductor's, and `host` the host,
+    which the row read again under the lock must still name (`_still_its`); a cut-off send's settle, which types
+    nothing, reads neither."""
     session_id: str | None
     chat_id: str
     op: str
@@ -226,6 +246,7 @@ class _Send:
     device_id: str | None
     hold_id: str | None
     conductor: str | None = None
+    host: str | None = None
 
 
 @dataclass
@@ -253,12 +274,14 @@ _LATE_POLLED: dict[str, float] = {}
 
 async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: str, item_id: str | None,
                 message_id: str | None, device_id: str | None, hold_id: str | None, conductor: str | None,
-                send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
-    """`send` for the session `session_id` of the conductor `conductor`, the one its write was accepted for: its row
-    of `conductor_sends`, `sending` with no baseline yet, written before anything is awaited, so that the send is
-    settled from it wherever it is cut off (`settle_cut_off`); then the send itself, under the session's lock
-    (`_locked`), made only while its write is `wanted`. The row's id is `send_id`, else a new one."""
-    attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id, conductor)
+                send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None,
+                host: str | None = None) -> dict:
+    """`send` for the session `session_id` on the host `host` of the conductor `conductor`, the ones its write was
+    accepted for, None for a session of no conductor's: its row of `conductor_sends`, `sending` with no baseline yet,
+    written before anything is awaited, so that the send is settled from it wherever it is cut off (`settle_cut_off`);
+    then the send itself, under the session's lock (`_locked`), made only while its write is `wanted`. The row's id is
+    `send_id`, else a new one."""
+    attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id, conductor, host)
     send_id = send_id or new_uuid()
     with txn(ctx.db):
         _insert(ctx.db, send_id, attempt, text, ctx.clock.now())
@@ -276,17 +299,18 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
     """The send whose row is `send_id`, under its session's lock, and its outcome (`_settle`): the checks, each a
     refusal with nothing typed, then the identity and the baseline, kept in the row with the fresh-context divider
     while the write is still `wanted` (`_baselined`), and last agent-deck's call, made once. The session read again
-    must be listed, neither stopped nor in error, hera's own and still the conductor that the write was accepted for,
-    by its own row's word (`_its_conductor`), else `session_changed`: a remote that lists a row under a hera
-    conductor's id, which the catalog's merge lays over hera's, takes no send (the whole-branch review's F7)."""
+    must still be the one that the write was accepted for (`_still_its`), else `session_stopped` or `session_changed`:
+    a remote that lists a row under a hera session's id, which the catalog's merge lays over hera's, takes no send (the
+    whole-branch review's F7). A send to a remote's session before its supervised test says that its outcome may be
+    unconfirmed (`remote_unproven`, C11.4)."""
     async with ctx.locks.lock(attempt.session_id):
         now = ctx.clock.now()
         current = None if ctx.catalog is None else ctx.catalog.session(attempt.session_id)
-        if current is None or current.status in _GONE:
-            return _settle(ctx, send_id, attempt, "refused", "session_changed", now)
-        if not _its_conductor(current, attempt.conductor):
-            log_event("conductor.not_its_conductor", send=send_id, op=attempt.op, remote=current.remote is not None)
-            return _settle(ctx, send_id, attempt, "refused", "session_changed", now)
+        changed = _still_its(current, attempt)
+        if changed is not None:
+            if changed == "session_changed" and current is not None and current.status not in _GONE:  # listed, live
+                log_event("conductor.not_its_session", send=send_id, op=attempt.op, remote=current.remote is not None)
+            return _settle(ctx, send_id, attempt, "refused", changed, now)
         try:
             copy_dir = writable_copy(ctx, now, path="conductor")
         except GatewayError as refusal:
@@ -307,15 +331,26 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
         result = await ctx.run(send_argv(ctx.cfg, current), stdin=text, timeout=SEND_TIMEOUT_S,
                                env=development_env(ctx.cfg))
         state, code = _outcome(result, send_id)
-        return _settle(ctx, send_id, attempt, state, code, ctx.clock.now())
+        unproven = current.remote is not None and not ctx.cfg.remote_delivery_proven
+        return _settle(ctx, send_id, attempt, state, code, ctx.clock.now(), remote_unproven=unproven)
 
 
-def _its_conductor(session: Session, conductor: str | None) -> bool:
-    """Whether `session`, the row read again under the lock, is hera's own and names, by its own word
-    (`conductor_name_of`), the conductor `conductor` that the write was accepted for, compared as both are served,
-    sanitized, since a chat keeps its conductor's name so; never for a write accepted for none."""
-    named = conductor_name_of(session)
-    return named is not None and conductor is not None and sanitize(named) == sanitize(conductor)
+def _still_its(current: Session | None, attempt: _Send) -> str | None:
+    """Whether `current`, the catalog's row of the session read again under the lock, is still the session that the
+    write `attempt` was accepted for (C8.6): None when it is, else the code of the refusal. The catalog must list it,
+    neither deleted nor in error; on the host that the write was accepted for, when it names one; and, for a write
+    accepted for a conductor, as hera's own row that names, by its own word (`conductor_name_of`), that conductor,
+    compared as both are served, sanitized, since a chat keeps its conductor's name so. Else `session_changed`, and a
+    row that is still the session's but stopped `session_stopped`."""
+    if current is None or current.status in ("deleted", "error"):
+        return "session_changed"
+    if attempt.host is not None and current.host != attempt.host:
+        return "session_changed"
+    if attempt.conductor is not None:
+        named = conductor_name_of(current)
+        if named is None or sanitize(named) != sanitize(attempt.conductor):
+            return "session_changed"
+    return "session_stopped" if current.status == "stopped" else None
 
 
 def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
@@ -367,10 +402,11 @@ async def _identity(ctx: Context, copy_dir: Path, session: Session) -> dict | No
 
 
 def _outcome(result: RunResult, send_id: str) -> tuple[str, str | None]:
-    """What agent-deck 1.16.38's answer makes of a send (see the module's docstring), as (state, code): `sent` by its
-    exit 0 with `success`, `submitted` and no tag; `refused`, `not_sent`, for a program that could not be started and
-    a refusal before typing (`_untyped`); and `uncertain` otherwise. Nothing of its stdout but `success`, `submitted`,
-    `tagged`, `delivery`, `error` and `code` is read."""
+    """What agent-deck 1.16.38's answer makes of a send (C8.6; see the module's docstring), as (state, code): `sent` by
+    its exit 0 with `success`, no tag and either `submitted`, code None, or `delivery` `queued`, code `queued`, a line
+    that a working Claude session queued for the end of its turn; `refused` for a program that could not be started,
+    `not_sent`, and for a refusal before typing, its code saying why (`_untyped`); and `uncertain` otherwise. Nothing
+    of its stdout but `success`, `submitted`, `tagged`, `delivery`, `error` and `code` is read."""
     if result.timed_out:
         return "uncertain", None
     if result.code is None:  # the program could not be started: nothing was typed
@@ -381,32 +417,43 @@ def _outcome(result: RunResult, send_id: str) -> tuple[str, str | None]:
             log_event("send.tagged", send=send_id)
         elif reply.get("tagged") is False and reply.get("submitted") is True:
             return "sent", None
+        elif reply.get("tagged") is False and reply.get("delivery") == _QUEUED:
+            return "sent", _QUEUED
         return "uncertain", None
-    if not _untyped(result.code, reply):
+    code = _untyped(result.code, reply)
+    if code is None:
         return "uncertain", None
     log_event("send.not_typed", send=send_id, delivery=reply.get("delivery"))  # one of `_untyped`'s, or none
-    return "refused", "not_sent"
+    return "refused", code
 
 
-def _untyped(code: int, reply: dict) -> bool:
+def _untyped(code: int, reply: dict) -> str | None:
     """Whether agent-deck's `reply` to a send that failed with the exit `code` is positive evidence that it typed
     nothing, as agent-deck 1.16.38's own queue worker reads it (the coordinator's rulings on Task 40, in 40d, and on
-    Task 40d): its JSON error, `success` false, whose `delivery` is one that it gives only before its first batch of
-    keys, `composer_blocked`, `target_busy` or `acceptance_refused`, whatever its error (`_UNTYPED_DELIVERIES`); or,
-    with its `error` text, the `menu_open` refusal of its input prompt's guard before the first batch, its error ending
-    `no keys typed`; or, with the exit REFUSED_EXIT, an error that names its `code` and no `delivery`, as it refuses a
-    session it cannot find before the send is begun. Any other `delivery` it reports is a send begun, which may have
-    typed; a flag that it refuses exits 2 with its usage and no JSON; and a panic that it does not recover exits 2
-    too, with no JSON error, or after a reply it printed."""
+    Task 40d), and if so why, as C8.6 reads it for John's line: None for no such evidence, else the refusal's code. Its
+    JSON error, `success` false, whose `delivery` is one that it gives only before its first batch of keys, whatever
+    its error: `composer_blocked`, `working` when its error is the input prompt's guard's, no input prompt showing,
+    else `menu`, a draft or a composer that it cannot read; `target_busy` and `acceptance_refused`, `working` (the
+    session's send lock held, a Codex turn's acceptance not established). Or, with its `error` text, a `menu_open`
+    refusal before the first batch, its error ending `no keys typed`: `menu`. Or, with the exit REFUSED_EXIT, an error
+    that names its `code` and no `delivery`, as it refuses a session it cannot find before the send is begun:
+    `not_sent`. Any other `delivery` it reports is a send begun, which may have typed; a flag that it refuses exits 2
+    with its usage and no JSON; and a panic that it does not recover exits 2 too, with no JSON error, or after a reply
+    it printed."""
     if reply.get("success") is not False:
-        return False
-    if reply.get("delivery") in _UNTYPED_DELIVERIES:
-        return True
-    if not isinstance(reply.get("error"), str):
-        return False
+        return None
+    error = reply.get("error") if isinstance(reply.get("error"), str) else None
+    if reply.get("delivery") == _COMPOSER_BLOCKED:
+        return "working" if error is not None and error.endswith(_NO_PROMPT) else "menu"
+    if reply.get("delivery") in _BUSY_DELIVERIES:
+        return "working"
+    if error is None:
+        return None
     if reply.get("delivery") == _MENU_OPEN:
-        return reply["error"].endswith(_NOTHING_TYPED)
-    return code == REFUSED_EXIT and isinstance(reply.get("code"), str) and "delivery" not in reply
+        return "menu" if error.endswith(_NO_KEYS) else None
+    if code == REFUSED_EXIT and isinstance(reply.get("code"), str) and "delivery" not in reply:
+        return "not_sent"
+    return None
 
 
 def _insert(db: sqlite3.Connection, send_id: str, attempt: _Send, text: str, now: float) -> None:
@@ -432,16 +479,18 @@ def _record(ctx: Context, send_id: str | None, attempt: _Send, state: str, code:
                                     hold_id=attempt.hold_id, state=state, code=code), now)
 
 
-def _settle(ctx: Context, send_id: str, attempt: _Send, state: str, code: str | None, now: float) -> dict:
+def _settle(ctx: Context, send_id: str, attempt: _Send, state: str, code: str | None, now: float, *,
+            remote_unproven: bool = False) -> dict:
     """A send's outcome written in one transaction: its row, with its `sent_at` when it was sent, and what its end
-    writes (`_ended`); a refusal's row keeps the baseline it had, none when the refusal came before it. A row that
-    `settle_cut_off` settled meanwhile keeps what that gave it, which is returned."""
+    writes (`_ended`), John's line saying that the outcome may be unconfirmed while `remote_unproven`; a refusal's row
+    keeps the baseline it had, none when the refusal came before it. A row that `settle_cut_off` settled meanwhile
+    keeps what that gave it, which is returned."""
     with txn(ctx.db):
         if not _move(ctx.db, send_id, state, now if state == "sent" else None):
             log_event("conductor.cut_off_before", send=send_id)
             row = ctx.db.execute("SELECT state FROM conductor_sends WHERE send_id = ?", (send_id,)).fetchone()
             return {"state": row["state"], "code": None, "send_id": send_id}
-        _ended(ctx, send_id, attempt, state, code, now)
+        _ended(ctx, send_id, attempt, state, code, now, remote_unproven=remote_unproven)
     return {"state": state, "code": code, "send_id": send_id}
 
 
@@ -453,13 +502,13 @@ def _move(db: sqlite3.Connection, send_id: str, state: str, sent_at: float | Non
 
 
 def _ended(ctx: Context, send_id: str | None, attempt: _Send, state: str, code: str | None, now: float, *,
-           recorded: str | None = None) -> None:
+           recorded: str | None = None, remote_unproven: bool = False) -> None:
     """In the caller's transaction, once the send's row is settled, or for a message of John's that no send's row names
     (`send_id` None, `settle_cut_off_message`): its record, its code `recorded` when given, else `code`; John's message
     that it carries, given the delivery its outcome makes (`_johns_outcome`); and the turn of its chat, the agent's
     while a send to it waits for its reply."""
     _record(ctx, send_id, attempt, state, recorded or code, now)
-    _johns_outcome(ctx, attempt, state, code, now)
+    _johns_outcome(ctx, attempt, state, code, now, remote_unproven)
     _turn_follows(ctx, attempt.chat_id, now)
 
 
@@ -521,15 +570,13 @@ def _divider_at(ctx: Context, attempt: _Send) -> str | None:
 # John's message by the conductor route (C3.4, C2.2, C11.4): the executor of the chat's `conductor` route.
 
 async def send_message(ctx: Context, chat: dict, message: dict) -> dict | None:
-    """Send John's `message`, `sending` as its applier left it, to the session of `chat` (`send`), and return the
-    message's delivery as the send left it, None for a message no longer stored: `sent`, `Sent; no reply matched yet`;
-    `held_uncertain` when the text may have landed; `held_unsent` when nothing was sent because the session stopped or
-    changed, its text kept with Send again (§7.7); and `refused` otherwise, `Answers paused on conductor until you
-    approve the refresh` or `Not sent`. The send writes it, with its outcome, on the message's row of `answers` and on
-    the message while that is still `sending` (`_johns_outcome`)."""
+    """Send John's `message`, `sending` as its applier left it, to the session of `chat`, any session that the catalog
+    lists, on the host and for the conductor, if any, that the chat names (`send`), and return the message's delivery
+    as the send left it (`delivery_of`), None for a message no longer stored. The send writes it, with its outcome, on
+    the message's row of `answers` and on the message while that is still `sending` (`_johns_outcome`)."""
     await _send(ctx, chat["chat"]["session_id"], message["text"], chat_id=chat["id"], op="message", item_id=None,
                 message_id=message["message_id"], device_id=message["device_id"], hold_id=_hold_of(ctx.db, message),
-                conductor=chat["asker"]["conductor"])
+                conductor=chat["asker"]["conductor"], host=chat["asker"]["host"])
     stored = stored_message(ctx.db, turn_key(app_event(message["device_id"], message["message_id"])))
     return None if stored is None else stored["delivery"]
 
@@ -567,25 +614,37 @@ def settle_cut_off_message(ctx: Context, chat_id: str, message: dict, now: float
     return True
 
 
-def _delivery_of(state: str, code: str | None, now: float) -> tuple[dict, str | None]:
-    """The delivery of John's message after a send whose outcome is `state` and `code`, and the code its row of
-    `answers` keeps."""
+def delivery_of(state: str, code: str | None, now: float, tz: str, *, remote_unproven: bool) -> tuple[dict, str | None]:
+    """The delivery of John's message after a direct-route send whose outcome is `state` and `code`, settled at `now`,
+    and the code its row of `answers` keeps (C8.6, C2.2, C11.4): `sent`, `Sent; no reply matched yet`, or for a line
+    that a working Claude session queued `Queued; the session is working`, each saying that the outcome may be
+    unconfirmed while `remote_unproven`; `held_uncertain` when the text may have landed; `held_unsent`, with Send again,
+    for agent-deck's refusals before typing, `Not sent: the session is working` or `Not sent: a menu or a draft is open
+    in the session`, and for a session changed at the recheck; `session_stopped` for one that the recheck found
+    stopped, its time `now` printed in the zone `tz`; and `refused` otherwise, `Answers paused on conductor until you
+    approve the refresh` or `Not sent`."""
     if state == "sent":
-        return {**delivery("sent", _SENT_LINE), "sent_at": ts(now)}, None
+        variant = ("queued" if code == _QUEUED else "conductor") + ("-remote-unproven" if remote_unproven else "")
+        return {**delivery("sent", DELIVERY[("sent", variant)]), "sent_at": ts(now)}, None
     if state == "uncertain":
         return delivery("held_uncertain", _UNCERTAIN_LINE), None
-    if code == "session_changed":
-        return {**delivery("held_unsent", _UNSENT_LINE), "resend": True}, code
+    if code in _HELD_UNSENT:
+        line = DELIVERY[("held_unsent", None if code == "session_changed" else code)]
+        return {**delivery("held_unsent", line), "resend": True}, code
+    if code == "session_stopped":
+        stopped = vocab_line(DELIVERY[("session_stopped", "not-sent")], tz, time=ts(now))  # HH:MM in hera's zone
+        return delivery("session_stopped", stopped), code
     return delivery("refused", _PAUSED if code == "router_drift" else NOT_SENT_LINE), code
 
 
-def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, now: float) -> None:
+def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, now: float,
+                   remote_unproven: bool = False) -> None:
     """In the caller's transaction: John's message that the send carries, if any, given the delivery of the send's
-    outcome (`_delivery_of`), on the message and on its row of `answers`, while the message is still `sending`, as its
+    outcome (`delivery_of`), on the message and on its row of `answers`, while the message is still `sending`, as its
     applier left it; a message settled meanwhile keeps what it was given, and its row of `answers` with it."""
     if attempt.message_id is None or attempt.device_id is None:
         return
-    given, kept = _delivery_of(state, code, now)
+    given, kept = delivery_of(state, code, now, ctx.cfg.tz, remote_unproven=remote_unproven)
     key = turn_key(app_event(attempt.device_id, attempt.message_id))
     stored = stored_message(ctx.db, key)
     if stored is not None and (stored["delivery"] or {}).get("state") != "sending":
@@ -617,7 +676,8 @@ async def apply_typed(ctx: Context, hold: dict) -> NotSent | None:
         return NOT_SENT
     session_id, text, item_id, steward = typed
     sent = await _send(ctx, session_id, text, chat_id=f"chat:{session_id}", op=hold["op"], item_id=item_id,
-                       message_id=None, device_id=hold["device_id"], hold_id=hold["hold_id"], conductor=steward)
+                       message_id=None, device_id=hold["device_id"], hold_id=hold["hold_id"], conductor=steward,
+                       host=HERA)  # a steward's session is hera's own
     return NOT_SENT if sent["state"] == "refused" else None
 
 
@@ -743,6 +803,28 @@ async def _first_chat(ctx: Context, session_id: str, now: float) -> dict | None:
     return new_chat(name, session, await steward_files(ctx, name), now)
 
 
+# Continuations (C8.8): the reply to text that the router typed into a session for a `chat` or a `no-then-chat`.
+
+def add_continuation(ctx: Context, *, session_id: str, chat_id: str, item_id: str | None, message_id: str | None,
+                     device_id: str | None, hold_id: str | None, baseline: dict, now: float) -> str:
+    """A continuation of the session `session_id` in the chat `chat_id`, from `baseline`, the identity and the
+    snapshot's state taken before the router's write that `item_id`, `message_id`, `device_id` and `hold_id` name, and
+    its id: in one transaction, a row of `conductor_sends`, op `chat`, its prompt `_CONTINUATION`, `sent` at `now`,
+    with its `conductor-send` record, and the chat's turn following (the agent's while it waits). Nothing is typed by
+    it: `match_replies` polls the row for the session's next completed turn, no prompt named (`_poll`), whose reply
+    joins the chat as any send's does. No store migration: the row is told apart by its prompt alone."""
+    send_id = new_uuid()
+    attempt = _Send(session_id, chat_id, "chat", item_id, message_id, device_id, hold_id)
+    with txn(ctx.db):
+        _insert(ctx.db, send_id, attempt, _CONTINUATION, now)
+        ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ?",
+                       (json.dumps(baseline, ensure_ascii=False), send_id))
+        _move(ctx.db, send_id, "sent", now)
+        _record(ctx, send_id, attempt, "sent", None, now)
+        _turn_follows(ctx, chat_id, now)
+    return send_id
+
+
 # Sends cut off before their settle (§7.4, §7.6).
 
 def settle_cut_off(ctx: Context, now: float) -> int:
@@ -856,10 +938,12 @@ def _poll_due(ctx: Context, row: sqlite3.Row) -> bool:
 
 
 async def _poll(transcripts: Transcripts, row: sqlite3.Row) -> dict:
-    """One `sent` row's poll from its baseline, for its prompt."""
+    """One `sent` row's poll from its baseline, for its prompt; a continuation's (`add_continuation`) for none, the
+    session's next completed turn."""
     baseline = json.loads(row["baseline"])
     identity = baseline["identity"]
-    return await transcripts.poll(identity, identity.get("tool"), baseline["state"], row["prompt"])
+    prompt = None if row["prompt"] == _CONTINUATION else row["prompt"]
+    return await transcripts.poll(identity, identity.get("tool"), baseline["state"], prompt)
 
 
 async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int:

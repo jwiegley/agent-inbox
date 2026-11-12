@@ -257,8 +257,9 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
     program that exits 0 and prints its reply as JSON, `data` a fresh copy each time. A call to the launcher is
     answered by `replies[<its subcommand>]`, the last word of its command line; any other, to agent-deck, by the
     longest key of `replies` that is a prefix of the tuple of its words after the program that do not begin with `-`,
-    so `("session", "output")` answers any session. A call that no key answers is a KeyError: the test's mistake,
-    never a program's failure."""
+    so `("session", "output")` answers any session. A reply given as a RunResult is given back as it is: an exit other
+    than 0, a timeout or a program never started. A call that no key answers is a KeyError: the test's mistake, never
+    a program's failure."""
     async def fake(argv: list[str], *, stdin: str | None = None, timeout: float,
                    env: dict[str, str] | None = None) -> RunResult:
         calls.append((list(argv), stdin))
@@ -270,6 +271,8 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
             if not prefixes:
                 raise KeyError(words)
             key = max(prefixes, key=len)
+        if isinstance(replies[key], RunResult):
+            return replies[key]
         stdout = json.dumps(replies[key]).encode("utf-8")
         return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
     return fake
