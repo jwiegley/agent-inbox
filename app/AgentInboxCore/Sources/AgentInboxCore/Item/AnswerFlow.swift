@@ -60,6 +60,11 @@ public enum WriteOp: Equatable, Sendable {
 /// and a lost answer that may not wait in the outbox, may be held on hera all the same: the hold hera reported while its call
 /// was out, or else a later sync, decides it (rulings on Task 23's lost Undo, Task 25b, and on F8, F9 and F23).
 ///
+/// A Reply is an answer to this machinery, under its `message_id`, held and undone, tracked and settled by its receipt as an
+/// answer is, but it never waits in the outbox (C3.3, §9.5): the text John wrote stays in its item's sheet draft
+/// (`sheetDrafts`) until hera takes it, and comes back there on an Undo, a dropped hold or a refused receipt, so that it is
+/// never lost; a Positron item's draft is in memory only and goes when the app leaves the front (C1.6).
+///
 /// The flow belongs to one pairing. Once `InboxApp` closes it, as a revocation begins (`close()`), it refuses every write with
 /// C11.1's `device_revoked` line before anything is signed, sends and keeps nothing, and drops every reply that comes back for
 /// a call made before (ruling on Task 30's revocation, Task 30b).
@@ -75,6 +80,10 @@ public final class AnswerFlow {
     /// F26): `Sending {key}` for an answer, and the write's own line, the device's or the 202's `receipt.text`, without its
     /// ` · Undo` for any other, whose Undo is the strip's.
     public private(set) var sendingLines: [String: String] = [:]
+    /// The text John left unsent in each item's Reply or No, then chat sheet, by item id (C3.3, §9.5): a non-Positron item's
+    /// text is mirrored to the store's draft under the item id, so that it outlives the app; its `message_id` and a Positron
+    /// item's draft live in memory only (C1.6).
+    public private(set) var sheetDrafts: [String: SheetDraft] = [:]
     /// Puts text back into the composer of the chat `chatId` with `line`, `nil` for none, and says whether an open chat took
     /// it. `InboxApp` sets it (Task 30) and routes the text to the `ChatModel` it keeps open for that chat, through
     /// `ChatModel.takeBack(text:line:)`. The flow calls it for every text it puts back (§9.5): a message whose Undo hera
@@ -130,6 +139,12 @@ public final class AnswerFlow {
     /// The answers John undid, by id, kept for the pairing's life: an outbox entry under one of them never goes, however the
     /// store kept it (ruling on Task 25b's M-1, Task 30b).
     private var undone: Set<String> = []
+    /// The `message_id`s of Replies and held Chats hera has bound, as a 202 or an item's answer showed: a draft under one of
+    /// them goes again under a new id (C3.1).
+    private var boundMessageIds: Set<String> = []
+    /// The answer ids whose text the flow has put back into a sheet in this launch, so that a text John cleared after it came
+    /// back does not come back again (`sheetDraft(for:form:)`).
+    private var restoredAnswerIds: Set<String> = []
     private var flushing = false
     /// When the outbox may be flushed again, after hera asked to wait (`retry_after_s`).
     private var retryNotBefore: Date?
@@ -294,6 +309,266 @@ public final class AnswerFlow {
         write.queuedUntil = until
         writes.append(write)
         show(Strip(text: Lines.queued, undoable: true, tone: .neutral, target: target, until: until), owner: write)
+    }
+
+    // MARK: Reply and held Chat (C3.3 "A Reply's and a held Chat's text in the app", §9.5)
+
+    /// Sends John's `text` as a Reply to `item`, which the router types into the question's free-text row once its hold is
+    /// due (C3.3). A Reply never waits in the outbox, whatever the item's risk.
+    ///
+    /// The device refuses, before anything is sent and in this order: a closed flow (`device_revoked`); an item that holds a
+    /// value this build does not know (`Answer in the pane.`); an item whose Reply is not enabled via `router-text` (the
+    /// escape's `reason` when it is disabled with one, else `Needs the pane for now`); an item the device cannot act on or
+    /// digest (`Answer in the pane.`); a text `ReplyText` refuses; an item whose answer waits in the outbox, or that has a
+    /// write on its way, with that write's line; and, offline, `Not sent · Send`. Every refusal but the first keeps the text
+    /// in `sheetDrafts` with its line.
+    ///
+    /// Otherwise the Reply goes under the draft's `message_id`, while its digest is the item's and hera has bound no 202 to
+    /// it, else under a new one, and the strip reads `Replied · {title} · Undo` until the 202's `receipt.text`. Its write is
+    /// an answer to the flow's machinery, under its `message_id`, and carries the draft, which leaves `sheetDrafts` and the
+    /// store at the 202. hera's refusal keeps the draft under the same id with its `error.reason`, since a refusal binds
+    /// nothing; a call that comes back with no status keeps it with `Not sent · Send` and ends, so that John sends it again
+    /// under the same id and hera replays one it took; and when John asked to undo it meanwhile, its Undo waits for a sync,
+    /// as an answer's does (`awaitSync`). A 2xx that cannot be read settles `.uncertain` and drops the draft, as a 202 does.
+    /// An Undo, a dropped hold and a receipt `refused` put the text back as an unsent draft under a new id; `unconfirmed`,
+    /// `uncertain` and `recorded` do not, since the text may have been entered.
+    public func reply(_ item: Item, text: String) async -> FlowResult {
+        if closed { return .refused(line: Lines.deviceRevoked) }
+        if let line = replyRefusal(item, text: text) { return keepRefused(text, for: item, form: .reply, line: line) }
+        guard let digest = DisplayDigest.compute(for: item) else {
+            return keepRefused(text, for: item, form: .reply, line: Lines.answerInThePane)
+        }
+        let holdMs = self.holdMs
+        let draft = sendingDraft(text, for: item, form: .reply, digest: digest)
+        setDraft(draft, for: item.id)
+        let write = TrackedWrite(marks: [item.id], answerId: draft.messageId, target: item.id, op: .reply)
+        write.sheet = draft
+        if Self.showsPositronText(item) { write.withheldLine = Lines.replied(nil) }
+        begin(write, line: Lines.replied(Self.shownTitle(of: item)))
+        let body = ReplyBody(messageId: draft.messageId, text: text, displayDigest: digest, holdMs: holdMs)
+        switch await call(.reply(itemId: item.id, body: body)) {
+        case .accepted(let accepted):
+            boundMessageIds.insert(draft.messageId)
+            dropDraft(item.id, positron: draft.positron, messageId: draft.messageId)
+            await accept(write, accepted)
+            return .held(holdId: accepted.holdId)
+        case .refused(_, let refusal):
+            end(write)
+            keepUnsent(write, line: refusal.error.reason)
+            return .refused(line: refusal.error.reason)
+        case .unreadable:
+            dropDraft(item.id, positron: draft.positron, messageId: draft.messageId)
+            return unreadable(write)
+        case .lost:
+            if write.undoRequested {
+                keepUnsent(write, line: offlineLine)
+                return awaitSync(write, line: offlineLine, tone: .neutral)
+            }
+            end(write)
+            keepUnsent(write, line: Lines.notSentSend)
+            return .refused(line: Lines.notSentSend)
+        case .dropped:
+            return .refused(line: Lines.deviceRevoked)
+        }
+    }
+
+    /// The line the device refuses a Reply of `text` to `item` with before anything is sent, `nil` when it may go:
+    /// `reply(_:text:)` says in which order.
+    private func replyRefusal(_ item: Item, text: String) -> String? {
+        if item.hasUnknownValues { return Lines.answerInThePane }
+        if let line = Self.escapeRefusal(item.escapes.reply, via: .routerText) { return line }
+        guard item.deviceCanAct, DisplayDigest.compute(for: item) != nil else { return Lines.answerInThePane }
+        if let line = ReplyText.refusal(text) { return line }
+        if queued.contains(item.id) { return queuedLine(item.id) }
+        if let first = firstOnItsWay(to: item.id) { return first.line }
+        if case .offline = connection { return Lines.notSentSend }
+        return nil
+    }
+
+    /// Why `escape` does not take text via `via` (C1.2): its `reason` when it is disabled with one, else `Needs the pane for
+    /// now`; `nil` when it is enabled via `via`.
+    private static func escapeRefusal(_ escape: Escape?, via: EscapeVia) -> String? {
+        guard let escape else { return Lines.needsThePaneForNow }
+        if escape.enabled { return escape.via == via ? nil : Lines.needsThePaneForNow }
+        return escape.reason ?? Lines.needsThePaneForNow
+    }
+
+    /// The text John left unsent in `item`'s sheet of `form`, `nil` for none (C3.3, §9.5): the draft the flow keeps; else, for
+    /// a non-Positron item no write on its way marks, a text the flow put back in an earlier launch, whose write went with the
+    /// old process. That is the text of this device's answer of the form's path (`text` for a Reply, `chat` for a No, then
+    /// chat) whose receipt says hera refused, dropped or cancelled it, once per answer id in a launch, with the receipt's
+    /// `text` as its line; or the store's draft of an item whose sheet is of `form` and that holds no answer, or one whose
+    /// receipt puts the text back. Either is kept from then on as any draft, under a new `message_id`, the store's text
+    /// preferred, as John's latest.
+    public func sheetDraft(for item: Item, form: SheetDraft.Form) -> SheetDraft? {
+        if let kept = sheetDrafts[item.id] { return kept.form == form ? kept : nil }
+        guard !closed, !item.positron, !isMarked(item.id) else { return nil }
+        let stored = ((try? outbox.store.draft(chatId: item.id)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
+        let text: String, line: String?
+        if let answer = restorable(item.answer, form: form), let answerId = answer.answerId, let given = answer.text {
+            restoredAnswerIds.insert(answerId)
+            text = stored ?? given
+            line = answer.receipt.text
+        } else if let stored, Self.textForm(of: item) == form,
+                  item.answer.map({ Self.textBackStates.contains($0.receipt.state) }) ?? true {
+            text = stored
+            line = nil
+        } else {
+            return nil
+        }
+        let draft = SheetDraft(
+            form: form, text: text, messageId: Ids.newUUID(),
+            displayDigest: DisplayDigest.compute(for: item) ?? item.displayDigest, line: line, positron: false)
+        setDraft(draft, for: item.id)
+        return draft
+    }
+
+    /// `answer` when it is this device's answer of `form`'s path, with its text, whose receipt puts the text back, and whose
+    /// text the flow has not put back in this launch.
+    private func restorable(_ answer: Answer?, form: SheetDraft.Form) -> Answer? {
+        guard let answer, let answerId = answer.answerId, answer.by == .app, let deviceId, answer.deviceId == deviceId,
+              answer.path == Self.answerPath(of: form), answer.text != nil,
+              Self.textBackStates.contains(answer.receipt.state), !restoredAnswerIds.contains(answerId)
+        else { return nil }
+        return answer
+    }
+
+    /// Keeps `text` as John types it into `item`'s sheet of `form`, under the draft's `message_id`, or a new one; an empty
+    /// `text` drops the draft and the store's copy.
+    public func keepTyping(_ text: String, for item: Item, form: SheetDraft.Form) {
+        guard !closed else { return }
+        guard !text.isEmpty else { return dropDraft(item.id, positron: item.positron) }
+        if let kept = sheetDrafts[item.id], kept.form == form, kept.text == text { return }
+        var draft = sheetDrafts[item.id].flatMap { $0.form == form ? $0 : nil } ?? newDraft(text, for: item, form: form)
+        draft.text = text
+        setDraft(draft, for: item.id)
+    }
+
+    /// The app left the front (C1.6): every Positron item's draft goes, and the text a write on a Positron item carries, so
+    /// that an Undo or a refused receipt after it puts no Positron text back.
+    public func forgetPositronDrafts() {
+        for write in writes + onTheirWay where write.sheet?.positron == true {
+            write.sheet = nil
+        }
+        let kept = sheetDrafts.filter { !$0.value.positron }
+        if kept.count != sheetDrafts.count { sheetDrafts = kept }
+    }
+
+    /// The `{title}` of a dialog write's held line (C11.0, C11.2): the asker's title, `nil` for a withheld Positron item or
+    /// one whose asker has none, whose line then names no title.
+    public static func shownTitle(of item: Item) -> String? {
+        item.withheld && item.positron ? nil : item.asker.title
+    }
+
+    /// The receipt states that put a sent text back into its sheet (C3.3): a refusal, a drop, and a cancel, which is an Undo.
+    private static let textBackStates: Set<ReceiptState> = [.refused, .dropped, .cancelled]
+
+    /// The answer `path` a text of `form` is recorded under (C3.3).
+    private static func answerPath(of form: SheetDraft.Form) -> String {
+        switch form {
+        case .reply: "text"
+        case .noThenChat: "chat"
+        }
+    }
+
+    /// The sheet `item` takes text in: a Reply's via `router-text`, else a No, then chat's; `nil` for neither.
+    private static func textForm(of item: Item) -> SheetDraft.Form? {
+        if item.escapes.reply?.via == .routerText { return .reply }
+        if item.escapes.chat?.via == .noThenChat { return .noThenChat }
+        return nil
+    }
+
+    /// A new draft of `text` in `item`'s sheet of `form`, under a new `message_id`.
+    private func newDraft(_ text: String, for item: Item, form: SheetDraft.Form) -> SheetDraft {
+        SheetDraft(
+            form: form, text: text, messageId: Ids.newUUID(),
+            displayDigest: DisplayDigest.compute(for: item) ?? item.displayDigest, line: nil, positron: item.positron)
+    }
+
+    /// The draft a text of `form` to `item` goes as, written against `digest`: under the kept draft's `message_id` while that
+    /// draft is of `form` and of the same digest and hera has bound no 202 to it, else under a new one.
+    private func sendingDraft(_ text: String, for item: Item, form: SheetDraft.Form, digest: String) -> SheetDraft {
+        let kept = sheetDrafts[item.id]
+        let reused = kept.flatMap {
+            $0.form == form && $0.displayDigest == digest && !boundMessageIds.contains($0.messageId) ? $0.messageId : nil
+        }
+        return SheetDraft(
+            form: form, text: text, messageId: reused ?? Ids.newUUID(), displayDigest: digest, line: nil,
+            positron: item.positron)
+    }
+
+    /// Keeps `text` in `item`'s sheet of `form` with `line`, the refusal's, under the kept draft's `message_id` or a new one,
+    /// and refuses with `line`.
+    private func keepRefused(_ text: String, for item: Item, form: SheetDraft.Form, line: String) -> FlowResult {
+        var draft = sheetDrafts[item.id].flatMap { $0.form == form ? $0 : nil } ?? newDraft(text, for: item, form: form)
+        draft.text = text
+        draft.line = line
+        setDraft(draft, for: item.id)
+        return .refused(line: line)
+    }
+
+    /// Keeps the text `write` carried in its item's sheet, under the same `message_id`, with `line`: no 202 bound the id.
+    private func keepUnsent(_ write: TrackedWrite, line: String) {
+        guard var draft = write.sheet, let itemId = write.marks.first else { return }
+        draft.line = line
+        setDraft(draft, for: itemId)
+    }
+
+    /// Puts the text `write` carries back into its item's sheet as an unsent draft, with `line`, under a new `message_id`,
+    /// since hera has bound the old one: on an Undo, a dropped hold, and a receipt that puts it back (C3.3). It goes back once.
+    private func putBackDraft(_ write: TrackedWrite, line: String?) {
+        guard var draft = write.sheet, let itemId = write.marks.first else { return }
+        write.sheet = nil
+        boundMessageIds.insert(draft.messageId)
+        restoredAnswerIds.insert(draft.messageId)
+        draft.messageId = Ids.newUUID()
+        draft.line = line
+        setDraft(draft, for: itemId)
+    }
+
+    /// `write`'s answer settled with `receipt`: the text it carries goes back into its sheet when the receipt puts it back,
+    /// else goes for good, from the write and, under its `message_id`, from the sheet.
+    private func settleSheet(of write: TrackedWrite, receipt: Receipt) {
+        guard let draft = write.sheet, let itemId = write.marks.first else { return }
+        if Self.textBackStates.contains(receipt.state) { return putBackDraft(write, line: receipt.text) }
+        write.sheet = nil
+        dropDraft(itemId, positron: draft.positron, messageId: draft.messageId)
+    }
+
+    /// A sync showed `item`, whose answer is the draft's text under its `message_id`, which hera took though the call came
+    /// back with no answer: the draft goes, or, when the receipt puts the text back, comes back under a new id with the
+    /// receipt's `text`.
+    private func learnDraft(from item: Item) {
+        guard let draft = sheetDrafts[item.id], let answer = item.answer, answer.answerId == draft.messageId else { return }
+        boundMessageIds.insert(draft.messageId)
+        guard Self.textBackStates.contains(answer.receipt.state) else {
+            return dropDraft(item.id, positron: draft.positron, messageId: draft.messageId)
+        }
+        restoredAnswerIds.insert(draft.messageId)
+        var back = draft
+        back.messageId = Ids.newUUID()
+        back.line = answer.receipt.text
+        setDraft(back, for: item.id)
+    }
+
+    /// Keeps `draft` in `itemId`'s sheet, and its text in the store's draft unless it is a Positron item's (C1.6).
+    private func setDraft(_ draft: SheetDraft, for itemId: String) {
+        if sheetDrafts[itemId] != draft { sheetDrafts[itemId] = draft }
+        guard !draft.positron else { return }
+        try? outbox.store.setDraft(draft.text, chatId: itemId)
+    }
+
+    /// Drops `itemId`'s draft, or only the one under `messageId`, and the store's copy, which a Positron item never has.
+    private func dropDraft(_ itemId: String, positron: Bool, messageId: String? = nil) {
+        if let messageId, let kept = sheetDrafts[itemId], kept.messageId != messageId { return }
+        if sheetDrafts[itemId] != nil { sheetDrafts[itemId] = nil }
+        guard !positron else { return }
+        try? outbox.store.setDraft(nil, chatId: itemId)
+    }
+
+    /// Whether a write the flow tracks marks `itemId`.
+    private func isMarked(_ itemId: String) -> Bool {
+        (writes + onTheirWay).contains { $0.marks.contains(itemId) }
     }
 
     // MARK: Other writes (§6.6, C3.3, C3.4)
@@ -498,16 +773,19 @@ public final class AnswerFlow {
     private func undoRefused(_ write: TrackedWrite, status: Int) {
         switch status {
         case 409: settleApplied(write)
-        case 404: end(write)
+        case 404:
+            end(write)
+            putBackDraft(write, line: nil)
         default: write.undoRequested = false
         }
     }
 
-    /// `write` is dropped on hera: its items leave `sending`, its strip clears, and its `onCancel` runs, once, whether hera's
-    /// answer to the DELETE or the hold's end says so first.
+    /// `write` is dropped on hera: its items leave `sending`, its strip clears, the text it carries goes back into its sheet,
+    /// and its `onCancel` runs, once, whether hera's answer to the DELETE or the hold's end says so first.
     private func cancelled(_ write: TrackedWrite) {
         guard isTracked(write) else { return }
         end(write)
+        putBackDraft(write, line: nil)
         write.onCancel?()
     }
 
@@ -535,6 +813,10 @@ public final class AnswerFlow {
     /// for its Undo: a hold the item names is taken as its own with no DELETE, an answer past its hold settles by its receipt
     /// with no `Too late to undo` line, and a sync 60 s on that shows the item without it drops it with C11.1's
     /// `risky_outbox` line, unless a newer write's Undo strip is live.
+    ///
+    /// A sheet draft whose `message_id` an item's answer names was taken by hera though its call came back with no answer:
+    /// it goes, or, when the receipt puts the text back, comes back under a new id with the receipt's `text` (C3.3). The
+    /// feed holds the stored items of the sheet drafts too (`InboxApp.refresh`), whose items have left `sending`.
     public func itemsChanged(_ items: [Item], serverTime: WireTime? = nil) {
         for item in items {
             for write in writes where write.holdUnknown && write.answerId != nil && write.marks.contains(item.id) {
@@ -550,6 +832,9 @@ public final class AnswerFlow {
                   onTheirWay.contains(where: { $0.answerId == answerId && $0.marks.contains(item.id) })
             else { continue }
             settle(itemId: item.id, answerId: answerId, receipt: answer.receipt)
+        }
+        for item in items {
+            learnDraft(from: item)
         }
     }
 
@@ -656,7 +941,10 @@ public final class AnswerFlow {
             // Past its hold: hera has sent it, the Undo comes too late, and the receipt settles it, at once when it is final.
             write.holdUnknown = false
             forget(write)
-            if Self.finalReceiptStates.contains(answer.receipt.state) { stopSending(write) }
+            if Self.finalReceiptStates.contains(answer.receipt.state) {
+                settleSheet(of: write, receipt: answer.receipt)
+                stopSending(write)
+            }
             show(outcome: Lines.tooLateToUndo, tone: .neutral, target: item.id)
         } else {
             // Past its hold, with no Undo asked: it can no longer be undone, and its receipt settles it (`itemsChanged`).
@@ -691,6 +979,7 @@ public final class AnswerFlow {
             cancelled(write)
         case .dropped:
             end(write)
+            putBackDraft(write, line: hold.reason?.text)
             if let text = hold.reason?.text, !undoStripIsLive {
                 show(outcome: text, tone: .neutral, target: hold.target)
             }
@@ -707,9 +996,13 @@ public final class AnswerFlow {
         if write.answerId == nil { stopSending(write) }
     }
 
-    /// The answer `answerId` to `itemId` settled with `receipt`: its writes leave `sending` and can no longer be undone, and
-    /// no other write on the item is touched.
+    /// The answer `answerId` to `itemId` settled with `receipt`: its writes leave `sending` and can no longer be undone, the
+    /// text a Reply's carries goes back into its sheet or for good by the receipt's state (`settleSheet`), and no other write
+    /// on the item is touched.
     private func settle(itemId: String, answerId: String, receipt: Receipt) {
+        for write in onTheirWay + writes where write.answerId == answerId {
+            settleSheet(of: write, receipt: receipt)
+        }
         onTheirWay.removeAll { $0.answerId == answerId }
         refreshSending()
         for write in writes where write.answerId == answerId {
@@ -1273,12 +1566,13 @@ public final class AnswerFlow {
 
     /// The pairing ended (§13.7; ruling on Task 30's revocation, Task 30b): from now on the flow refuses every write with
     /// C11.1's `device_revoked` line before anything is signed, sends and keeps nothing, and drops every reply that comes back
-    /// for a call made before. What it tracked, its marks and its strip go at once.
+    /// for a call made before. What it tracked, its marks, its sheet drafts and its strip go at once.
     func close() {
         closed = true
         writes = []
         onTheirWay = []
         earlyEnds = [:]
+        if !sheetDrafts.isEmpty { sheetDrafts = [:] }
         putBack = nil
         clearStrip()
         if !sending.isEmpty { sending = [] }
@@ -1385,7 +1679,7 @@ private struct WritePlan {
 private final class TrackedWrite {
     /// The items it makes `sending`.
     let marks: [String]
-    /// The answer's id, for an answer.
+    /// The answer's id, for an answer, and the `message_id`, for a Reply, which hera records as its answer's id (C3.3).
     let answerId: String?
     /// The answer's option key, for an answer: the bar's `Sending {key}` while it is on its way (M11).
     let key: String?
@@ -1419,6 +1713,10 @@ private final class TrackedWrite {
     /// later that shows its item without it, or brings no hold of it, drops it. `nil` for an answer queued at the tap, which
     /// never left the device.
     var requestedAt: Date?
+    /// For a Reply: the draft it sent, which goes back into its item's sheet on an Undo, a dropped hold or a receipt that
+    /// puts it back, and goes for good on any other end (C3.3); `nil` once it has, and once the app has left the front for a
+    /// Positron item's (C1.6).
+    var sheet: SheetDraft?
 
     init(
         marks: [String], answerId: String?, target: String, key: String? = nil, op: HoldOp = .answer,

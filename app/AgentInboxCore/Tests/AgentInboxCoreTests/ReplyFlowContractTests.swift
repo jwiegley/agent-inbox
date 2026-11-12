@@ -1,0 +1,361 @@
+import Foundation
+import Testing
+import AgentInboxCore
+import AgentInboxFixtures
+
+/// The answer flow's Reply and the sheet draft (C3.3 "A Reply's and a held Chat's text in the app", §9.5, C1.6, C11.1, C11.2):
+/// a Reply held, undone and recorded; the text refused at the tap and kept; a lost Reply sent again under its `message_id`,
+/// and one hera took meanwhile; an Undo during a lost Reply; never queued offline, and never sent past an answer queued for
+/// its item; a refused receipt and a dropped hold put the text back, an unconfirmed receipt does not; a refused Reply found
+/// after a relaunch; hera's refusal; a steward's Reply; a Positron item's draft in memory only.
+///
+/// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
+@MainActor @Suite struct ReplyFlowContractTests {
+    let clock = TestClock()
+    let zone = TimeZone(identifier: "America/Los_Angeles")!
+    let poll = "qna:2b3b5c56de32"
+    let steward = "stq:ingest-steward:ingest-2"
+    let mismatch = "Not sent: the typed text did not match; nothing entered"
+
+    /// What the flow reads at every write, changed between writes.
+    @MainActor final class Knobs {
+        var connection: ConnectionState
+        init(_ connection: ConnectionState) { self.connection = connection }
+    }
+
+    // MARK: Helpers
+
+    func item(_ id: String, _ change: (inout Item) -> Void = { _ in }) -> Item {
+        var item = Fixtures.manifestItems("dialog-basic").first { $0.id == id }!
+        change(&item)
+        return item
+    }
+
+    func make(_ t: any HTTPTransport, store: InboxStore? = nil, knobs: Knobs? = nil) throws -> (AnswerFlow, Outbox, Knobs) {
+        let clock = self.clock, knobs = knobs ?? Knobs(.live(lastHeard: clock.now))
+        let store = try store ?? InboxStore.inMemory(), outbox = Outbox(store: store)
+        let client = GatewayClient(transport: t, identity: TestIdentity(), journal: store, now: { clock.now })
+        let flow = AnswerFlow(
+            client: client, outbox: outbox, holdMs: { HoldPolicy.holdMs(seconds: 3, voiceOver: false) },
+            connection: { knobs.connection }, now: { clock.now }, timeZone: zone, deviceId: "7c1e2b9a40d3")
+        return (flow, outbox, knobs)
+    }
+
+    func fake() -> FakeGateway { FakeGateway(fixture: "dialog-basic", now: { [clock] in clock.now }) }
+
+    func body(_ r: HTTPRequest) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.body) as? [String: Any]) ?? [:] }
+
+    func heldId(_ result: FlowResult) -> String? {
+        if case .held(let id) = result { id } else { nil }
+    }
+
+    /// The `message_id` of each Reply to `id` that reached `fake`, in order.
+    func replyIds(_ fake: FakeGateway, _ id: String) -> [String?] {
+        fake.requests.filter { $0.path == "/v1/items/\(id)/reply" }.map { body($0)["message_id"] as? String }
+    }
+
+    /// One sync of the fake's own from 0, as the app's first would read it.
+    func syncPage(_ fake: FakeGateway) async throws -> SyncResponse {
+        let request = HTTPRequest(method: "GET", path: "/v1/sync", query: "after=0&audit_after=0&build=dev", headers: [:],
+                                  body: Data())
+        return try WireCoding.decoder.decode(SyncResponse.self, from: try await fake.send(request, via: .lan, timeout: .seconds(1)).body)
+    }
+
+    /// Each item's latest snapshot in hera's log.
+    func syncedItems(_ fake: FakeGateway) async throws -> [Item] {
+        var latest: [String: Item] = [:]
+        for event in try await syncPage(fake).events.compactMap(\.value) {
+            if case .item(let item) = event.payload { latest[item.id] = item }
+        }
+        return latest.keys.sorted().compactMap { latest[$0] }
+    }
+
+    /// Each hold's latest state in hera's log.
+    func syncedHolds(_ fake: FakeGateway) async throws -> [Hold] {
+        var latest: [String: Hold] = [:]
+        for event in try await syncPage(fake).events.compactMap(\.value) {
+            if case .hold(let hold) = event.payload { latest[hold.holdId] = hold }
+        }
+        return latest.keys.sorted().compactMap { latest[$0] }
+    }
+
+    /// Waits, 2 ms at a time and for at most 60 s, until `ready` holds (F27).
+    func until(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !ready() {
+            try #require(ContinuousClock.now < deadline, "waited 60 s")
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    /// The poll with this device's Reply `answerId` of `text`, its receipt `state`.
+    func answered(_ answerId: String, text: String?, _ state: ReceiptState, code: String? = nil, line: String? = nil,
+                  deviceId: String = "7c1e2b9a40d3", holdId: String? = nil) -> Item {
+        item(poll) {
+            $0.answer = Answer(
+                answerId: answerId, by: .app, deviceId: deviceId, via: nil, path: "text", choice: nil, condition: nil,
+                text: text, givenAt: WireTime(date: clock.now), holdId: holdId, dueAt: nil,
+                receipt: Receipt(state: state, code: code, text: line, at: nil), decision: nil)
+        }
+    }
+
+    // MARK: Held, undone, recorded
+
+    @Test func aReplyIsHeldUndoableAndRecorded() async throws {
+        let fake = fake(), store = try InboxStore.inMemory(), (f, outbox, _) = try make(fake, store: store)
+        let result = await f.reply(item(poll), text: "Rename the columns only; keep the index as it is.")
+        #expect(heldId(result) != nil)
+        #expect(f.strip?.text == "Replied · ares-pipeline · Undo" && f.strip?.undoable == true)
+        #expect(f.sending == [poll] && f.sendingLines[poll] == "Sending")
+        let sent = body(fake.requests.last { $0.path == "/v1/items/\(poll)/reply" }!)
+        #expect(sent["text"] as? String == "Rename the columns only; keep the index as it is." && sent["hold_ms"] as? Int == 3000)
+        #expect(sent["display_digest"] as? String == "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a")
+        #expect(sent.keys.sorted() == ["display_digest", "hold_ms", "message_id", "text"])
+        #expect(try outbox.all().isEmpty && f.sheetDrafts[poll] == nil && store.draft(chatId: poll) == nil)
+        clock.advance(3); fake.advance(to: clock.now)
+        f.itemsChanged(try await syncedItems(fake))        // the poll answered, reason "Answered (text)", receipt ✓ Recorded
+        #expect(f.sending.isEmpty && f.strip?.text == "✓ Recorded" && f.sheetDrafts[poll] == nil)
+    }
+
+    @Test func undoingAReplyPutsTheTextBackUnderANewId() async throws {
+        let fake = fake(), store = try InboxStore.inMemory(), (f, _, _) = try make(fake, store: store)
+        #expect(heldId(await f.reply(item(poll), text: "Both, one migration.")) != nil)
+        let first = try #require(replyIds(fake, poll).first ?? nil)
+        await f.undo()
+        f.holdsChanged(try await syncedHolds(fake))
+        let back = try #require(f.sheetDrafts[poll])
+        #expect(back.text == "Both, one migration." && back.line == nil && back.messageId != first && back.form == .reply)
+        #expect(try f.sending.isEmpty && store.draft(chatId: poll) == "Both, one migration.")
+    }
+
+    // MARK: Refused at the tap
+
+    /// Review Focus 1.
+    @Test func aLineBreakIsRefusedAtTheTapAndKept() async throws {
+        for text in ["Rename the columns\nonly", "a\u{2028}b", "a\u{2029}b", "a\tb", "a\rb"] {
+            let fake = fake(), (f, _, _) = try make(fake)
+            #expect(await f.reply(item(poll), text: text) == .refused(line: "One line only: no line break or tab."))
+            #expect(f.sheetDrafts[poll]?.text == text && fake.requests.allSatisfy { !$0.path.hasSuffix("/reply") })
+            #expect(f.sheetDrafts[poll]?.line == "One line only: no line break or tab.")
+        }
+        let (f, _, _) = try make(fake())
+        #expect(await f.reply(item(poll), text: String(repeating: "é", count: 2001)) == .refused(line: "Too long: at most 2000 characters."))
+        #expect(await f.reply(item(poll), text: "  ") == .refused(line: "Nothing to send."))
+        #expect(ReplyText.refusal(String(repeating: "a", count: 2000)) == nil)
+        #expect(ReplyText.refusal("a\u{0B}b") == "One line only: no line break or tab.")
+        #expect(ReplyText.refusal("a\u{85}b") == "One line only: no line break or tab.")
+        #expect(ReplyText.refusal("\n") == "Nothing to send.")
+        #expect(ReplyText.refusal(String(repeating: "\n", count: 2001) + "a") == "Too long: at most 2000 characters.")
+        #expect(ReplyText.limit == 2000)
+    }
+
+    @Test func aStewardsReplyIsNotThisCall() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        #expect(await f.reply(item(steward), text: "A if green") == .refused(line: "Needs the pane for now"))
+        #expect(fake.requests.allSatisfy { !$0.path.hasSuffix("/reply") } && f.sheetDrafts[steward]?.text == "A if green")
+        let disabled = item(poll) { $0.escapes.reply = Escape(enabled: false, via: nil, reason: "Answer in Discord for now") }
+        #expect(await f.reply(disabled, text: "x") == .refused(line: "Answer in Discord for now"))
+    }
+
+    @Test func offlineAReplyIsNeverQueued() async throws {
+        let fake = fake(), (f, outbox, _) = try make(fake, knobs: Knobs(.offline(lastSynced: clock.now)))
+        #expect(await f.reply(item(poll), text: "Both.") == .refused(line: "Not sent · Send"))
+        #expect(try fake.requests.isEmpty && outbox.all().isEmpty && f.queued.isEmpty && f.sending.isEmpty)
+        #expect(f.sheetDrafts[poll]?.text == "Both." && f.sheetDrafts[poll]?.line == "Not sent · Send")
+    }
+
+    @Test func aReplyWaitsOutAnAnswerQueuedForItsItem() async throws {
+        let fake = fake(), knobs = Knobs(.offline(lastSynced: clock.now)), (f, _, _) = try make(fake, knobs: knobs)
+        #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .queued)
+        knobs.connection = .live(lastHeard: clock.now)
+        guard case .refused(let line) = await f.answer(item(poll), key: "2", condition: nil, path: .screen) else {
+            Issue.record("a second answer was not refused"); return
+        }
+        #expect(await f.reply(item(poll), text: "Both.") == .refused(line: line))
+        #expect(f.sheetDrafts[poll]?.text == "Both." && replyIds(fake, poll).isEmpty)
+    }
+
+    // MARK: Lost
+
+    /// Review Focus 2: hera takes the first call and its 202 is lost on both listeners; the second Send goes under the same
+    /// message_id and is hera's replay.
+    @Test func aLostReplyGoesAgainUnderItsMessageId() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/reply", accepting: true)
+        let (f, outbox, _) = try make(held)
+        let first = Task { await f.reply(item(poll), text: "Both, one migration.") }
+        try await held.arrived()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        #expect(await first.value == .refused(line: "Not sent · Send"))
+        let kept = try #require(f.sheetDrafts[poll])
+        #expect(try kept.line == "Not sent · Send" && outbox.all().isEmpty && f.sending.isEmpty)
+        #expect(heldId(await f.reply(item(poll), text: "Both, one migration.")) != nil)
+        let ids = replyIds(fake, poll)
+        #expect(ids.count == 2 && Set(ids) == [kept.messageId])
+        // hera's replay (202 replayed: true): its log holds one hold of op reply on the poll.
+        #expect(try await syncedHolds(fake).filter { $0.op == .reply && $0.target == poll }.map(\.state) == [.held])
+    }
+
+    @Test func aReplyHeraTookWhileTheCallWasLostClearsItsDraft() async throws {
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, _, _) = try make(t)
+        #expect(await f.reply(item(poll), text: "Both, one migration.") == .refused(line: "Not sent · Send"))
+        let kept = try #require(f.sheetDrafts[poll])
+        f.itemsChanged([item(poll)])
+        #expect(f.sheetDrafts[poll] == kept)
+        f.itemsChanged([answered(kept.messageId, text: "Both, one migration.", .held)])
+        #expect(f.sheetDrafts[poll] == nil)
+    }
+
+    @Test func aLostReplyHeraThenRefusedComesBackWithItsLine() async throws {
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, _, _) = try make(t)
+        _ = await f.reply(item(poll), text: "Both, one migration.")
+        let kept = try #require(f.sheetDrafts[poll])
+        f.itemsChanged([answered(kept.messageId, text: "Both, one migration.", .refused, code: "draft_mismatch", line: mismatch)])
+        let back = try #require(f.sheetDrafts[poll])
+        #expect(back.text == "Both, one migration." && back.line == mismatch && back.messageId != kept.messageId)
+    }
+
+    /// Review Focus 2: an Undo tapped while the call was out, whose 202 is then lost, is honoured once a sync shows the hold.
+    @Test func anUndoDuringALostReplyCancelsTheHoldASyncShows() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/reply", accepting: true)
+        let (f, _, _) = try make(held)
+        let replying = Task { await f.reply(item(poll), text: "Both, one migration.") }
+        try await held.arrived()
+        await f.undo()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        guard case .uncertain(let line) = await replying.value else { Issue.record("not uncertain"); return }
+        #expect(line.hasPrefix("Offline · last synced"))
+        let callId = try #require(replyIds(fake, poll).first ?? nil)
+        #expect(f.sending == [poll] && f.sheetDrafts[poll]?.messageId == callId)
+        #expect(fake.requests.allSatisfy { $0.method != "DELETE" })
+        let holdId = try #require(try await syncedItems(fake).first { $0.id == poll }?.answer?.holdId)
+        f.itemsChanged(try await syncedItems(fake))
+        try await until { fake.requests.contains { $0.method == "DELETE" && $0.path == "/v1/holds/\(holdId)" } }
+        f.holdsChanged(try await syncedHolds(fake))
+        try await until { f.sending.isEmpty }
+        let back = try #require(f.sheetDrafts[poll])
+        #expect(back.text == "Both, one migration." && back.line == nil && back.messageId != callId)
+    }
+
+    // MARK: Receipts and holds
+
+    @Test func aRefusedReceiptPutsTheTextBackAndAnUnconfirmedOneDoesNot() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        fake.nextTextOutcome(.draftMismatch)
+        #expect(heldId(await f.reply(item(poll), text: "Both, one migration.")) != nil)
+        let first = try #require(replyIds(fake, poll).first ?? nil)
+        clock.advance(3); fake.advance(to: clock.now)
+        f.itemsChanged(try await syncedItems(fake))
+        #expect(f.strip?.text == mismatch && f.sending.isEmpty)
+        let back = try #require(f.sheetDrafts[poll])
+        #expect(back.text == "Both, one migration." && back.line == mismatch && back.messageId != first)
+
+        let other = FakeGateway(fixture: "dialog-basic", now: { [clock] in clock.now }), (g, _, _) = try make(other)
+        other.nextTextOutcome(.unconfirmed)
+        #expect(heldId(await g.reply(item(poll), text: "Both, one migration.")) != nil)
+        clock.advance(3); other.advance(to: clock.now)
+        g.itemsChanged(try await syncedItems(other))
+        #expect(g.strip?.text == "⚠ Unconfirmed: check the pane" && g.sheetDrafts[poll] == nil)
+    }
+
+    @Test func aDroppedHoldPutsTheTextBackWithItsReason() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        let holdId = try #require(heldId(await f.reply(item(poll), text: "Both, one migration.")))
+        let dropped = Hold(holdId: holdId, deviceId: "7c1e2b9a40d3", op: .reply, target: poll, targets: nil, state: .dropped,
+                           dueAt: WireTime(date: clock.now + 3), reason: Reason(code: "not_sent_restart", text: "Not sent: hera restarted", at: WireTime(date: clock.now)))
+        f.holdsChanged([dropped])
+        let back = try #require(f.sheetDrafts[poll])
+        #expect(back.text == "Both, one migration." && back.line == "Not sent: hera restarted" && f.sending.isEmpty)
+    }
+
+    @Test func aHeraRefusalKeepsTheIdAndShowsItsLine() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        let reason = "hera unreachable: answer when it is back."
+        fake.script("POST", "/v1/items/\(poll)/reply", status: 503,
+                    json: #"{"error": {"code": "host_unreachable", "reason": "\#(reason)", "args": {}, "retry_after_s": null}}"#)
+        #expect(await f.reply(item(poll), text: "Both.") == .refused(line: reason))
+        let kept = try #require(f.sheetDrafts[poll])
+        #expect(kept.line == reason && kept.text == "Both." && f.sending.isEmpty)
+        #expect(heldId(await f.reply(item(poll), text: "Both.")) != nil)
+        #expect(replyIds(fake, poll) == [kept.messageId, kept.messageId])
+    }
+
+    // MARK: Relaunch
+
+    @Test func aRefusedReplyFoundAfterARelaunchReopensItsText() async throws {
+        let x = "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b"
+        let refused = answered(x, text: "Both, one migration.", .refused, code: "draft_mismatch", line: mismatch)
+        let store = try InboxStore.inMemory(), (f, _, _) = try make(fake(), store: store)
+        let draft = try #require(f.sheetDraft(for: refused, form: .reply))
+        #expect(draft.text == "Both, one migration." && draft.messageId != x && draft.line == mismatch && draft.form == .reply)
+        #expect(try store.draft(chatId: poll) == "Both, one migration.")
+        #expect(f.sheetDraft(for: refused, form: .reply) == draft && f.sheetDrafts[poll] == draft)
+        f.keepTyping("", for: refused, form: .reply)
+        #expect(try f.sheetDrafts[poll] == nil && store.draft(chatId: poll) == nil)
+        #expect(f.sheetDraft(for: refused, form: .reply) == nil)
+
+        let theirs = answered(x, text: "Both.", .refused, code: "draft_mismatch", line: mismatch, deviceId: "aaaaaaaaaaaa")
+        let unconfirmed = answered(x, text: "Both.", .unconfirmed, line: "⚠ Unconfirmed: check the pane")
+        for (it, form) in [(theirs, SheetDraft.Form.reply), (refused, .noThenChat), (unconfirmed, .reply)] {
+            let (g, _, _) = try make(fake())
+            #expect(g.sheetDraft(for: it, form: form) == nil)
+        }
+    }
+
+    @Test func aDraftTypedOutlivesTheFlowInTheStore() async throws {
+        let store = try InboxStore.inMemory()
+        func flow() -> AnswerFlow {
+            let clock = self.clock
+            let client = GatewayClient(transport: fake(), identity: TestIdentity(), journal: store, now: { clock.now })
+            return AnswerFlow(client: client, outbox: Outbox(store: store), holdMs: { 3000 },
+                              connection: { .live(lastHeard: clock.now) }, now: { clock.now }, timeZone: zone, deviceId: "7c1e2b9a40d3")
+        }
+        let f = flow()
+        f.keepTyping("Rename only", for: item(poll), form: .reply)
+        let typed = try #require(f.sheetDrafts[poll])
+        #expect(try typed.line == nil && store.draft(chatId: poll) == "Rename only")
+        let g = flow()
+        let read = try #require(g.sheetDraft(for: item(poll), form: .reply))
+        #expect(read.text == "Rename only" && read.messageId != typed.messageId && read.form == .reply)
+        #expect(g.sheetDraft(for: item(poll), form: .noThenChat) == nil)
+    }
+
+    // MARK: Positron (C1.6)
+
+    /// Review Focus 5, the flow's part.
+    @Test func aPositronDraftStaysInMemoryAndGoesAtBackground() async throws {
+        let offline = Knobs(.offline(lastSynced: clock.now))
+        let store = try InboxStore.inMemory(), (f, _, _) = try make(fake(), store: store, knobs: offline)
+        let positron = item(poll) { $0.positron = true }
+        #expect(await f.reply(positron, text: "Both.") == .refused(line: "Not sent · Send"))
+        #expect(try f.sheetDrafts[poll]?.positron == true && store.draft(chatId: poll) == nil)
+        f.forgetPositronDrafts()
+        #expect(f.sheetDrafts[poll] == nil)
+
+        let other = try InboxStore.inMemory(), (g, _, _) = try make(fake(), store: other, knobs: offline)
+        #expect(await g.reply(item(poll), text: "Both.") == .refused(line: "Not sent · Send"))
+        #expect(try other.draft(chatId: poll) == "Both." && g.sheetDrafts[poll]?.positron == false)
+        g.forgetPositronDrafts()
+        #expect(try g.sheetDrafts[poll]?.text == "Both." && other.draft(chatId: poll) == "Both.")
+    }
+
+    /// C1.6: a purge while a Positron item's Reply is held leaves no text for its Undo to put back.
+    @Test func aPositronReplyUndoneAfterThePurgePutsNothingBack() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        let positron = item(poll) { $0.positron = true }
+        #expect(heldId(await f.reply(positron, text: "Both.")) != nil)
+        f.forgetPositronDrafts()
+        await f.undo()
+        #expect(f.sending.isEmpty && f.sheetDrafts.isEmpty)
+    }
+
+    @Test func theShownTitleIsTheAskersUnlessWithheld() {
+        #expect(AnswerFlow.shownTitle(of: item(poll)) == "ares-pipeline")
+        #expect(AnswerFlow.shownTitle(of: item(poll) { $0.asker.title = nil }) == nil)
+        #expect(AnswerFlow.shownTitle(of: item("qna:7d0e4b1c9a2f")) == nil)
+        #expect(AnswerFlow.shownTitle(of: item("qna:7d0e4b1c9a2f").withText(from: "positron-text")) == "pos-train")
+    }
+}

@@ -221,7 +221,7 @@ import AgentInboxFixtures
         let movedItem = try WireCoding.decoder.decode(Item.self, from: Data(moved.utf8))
         let movedDigest = try #require(DisplayDigest.compute(for: movedItem))
         moved = moved.replacingOccurrences(of: pollDigest, with: movedDigest)
-        fake.emit(#"{"seq": 1011, "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(moved)}"#)
+        fake.emit(#"{"seq": 1012, "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(moved)}"#)
         let held = try await c.call(.heldChat(itemId: poll, body: heldChat(nil, digest: movedDigest)))
         #expect(held.chatId == "chat:9f8e7d6c-1794030000")
         #expect(try await c.call(.cancelHold(id: held.holdId)).state == .cancelled)

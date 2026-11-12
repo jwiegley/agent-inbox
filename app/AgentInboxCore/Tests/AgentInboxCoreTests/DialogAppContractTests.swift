@@ -1,0 +1,105 @@
+import Foundation
+import Testing
+import AgentInboxCore
+import AgentInboxFixtures
+
+/// 2026-11-07T22:20:05Z, the fixtures' now.
+private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
+
+/// The app's side of the dialog (C3.3, C1.6): the sheet drafts a sync brings the flow, and a Positron item's draft and title
+/// at background. The helpers are `InboxAppContractTests`'s, copied so that no existing suite is edited.
+///
+/// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
+@MainActor @Suite struct DialogAppContractTests {
+    let poll = "qna:2b3b5c56de32"
+    let positronId = "qna:7d0e4b1c9a2f"
+    let pairing = Pairing(
+        gateway: "hera", env: .prod, lan: HostPort(host: "192.168.1.10", port: 7443),
+        wg: HostPort(host: "10.100.0.1", port: 7443), pin: String(repeating: "a", count: 64), deviceId: "7c1e2b9a40d3",
+        name: "iPhone", keysEnrolled: true)
+
+    var positronPoll: Item {
+        Fixtures.manifestItems("dialog-basic").first { $0.id == positronId }!.withText(from: "positron-text")
+    }
+
+    func platform(_ transport: any HTTPTransport) -> Platform {
+        Platform(
+            secrets: MemorySecretStore(), keyFactory: SoftwareKeyFactory(), transport: { _ in transport }, badge: Recorder(),
+            protector: NoProtection(), storeDirectory: nil,
+            build: BuildReport(commit: "dev", profileExpiresAt: nil), deviceName: "iPhone",
+            model: "iPhone17,1", os: "26.4", platformName: "ios", env: .prod, biometryState: { nil }, now: { t0 }, timeZone: .gmt,
+            sleep: { _ in throw CancellationError() })
+    }
+
+    /// An app on `platform`, paired, after `launched()`.
+    func launched(_ platform: Platform) async throws -> InboxApp {
+        let app = try InboxApp(platform: platform)
+        try app.store.setMeta(.pairing, pairing)
+        await app.launched()
+        return app
+    }
+
+    func fake() -> FakeGateway {
+        FakeGateway(fixture: "dialog-basic", now: { t0 })
+    }
+
+    /// Waits, 2 ms at a time and for at most 60 s, until `ready` holds (F27).
+    func until(_ ready: () throws -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while try !ready() {
+            try #require(ContinuousClock.now < deadline, "waited 60 s")
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    /// Review Focus 2, in the app: the lost Reply's item has left `sending`, and the sync still brings it to the flow.
+    @Test func aReplyHeraTookWhileTheCallWasLostClearsItsDraftInTheApp() async throws {
+        let f = fake(), held = Holding(f, holding: "/v1/items/\(poll)/reply", accepting: true)
+        let a = try await launched(platform(held))
+        await a.networkChanged()
+        let flow = try #require(a.flow), stored = try #require(try a.store.item(id: poll))
+        let replying = Task { await flow.reply(stored, text: "Both, one migration.") }
+        try await held.arrived()
+        f.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        #expect(await replying.value == .refused(line: "Not sent · Send"))
+        let kept = try #require(flow.sheetDrafts[poll])
+        #expect(!flow.sending.contains(poll))
+        await a.networkChanged()
+        #expect(try a.store.item(id: poll)?.answer?.answerId == kept.messageId)
+        #expect(flow.sheetDrafts[poll] == nil)
+    }
+
+    /// Review Focus 5, the app's part: leaving the front drops a Positron item's draft.
+    @Test func aPositronReplyDraftGoesWhenTheAppLeavesTheFront() async throws {
+        let f = fake()
+        f.script("POST", "/v1/items/\(positronId)/reply", status: 503,
+                 json: #"{"error": {"code": "host_unreachable", "reason": "hera unreachable: answer when it is back.", "args": {}, "retry_after_s": null}}"#)
+        let a = try await launched(platform(f))
+        await a.foreground()
+        let flow = try #require(a.flow)
+        #expect(await flow.reply(positronPoll, text: "Both.") == .refused(line: "hera unreachable: answer when it is back."))
+        #expect(try flow.sheetDrafts[positronId]?.positron == true && a.store.draft(chatId: positronId) == nil)
+        await a.background()
+        #expect(try a.flow?.sheetDrafts.isEmpty == true && a.store.draft(chatId: positronId) == nil)
+    }
+
+    /// C1.6: a Positron Reply's title leaves the strip and the line a second Reply is refused with when the app leaves the
+    /// front, as an answer's does (`InboxAppContractTests.aPositronTitleLeavesTheFlowsLinesWhenTheAppLeavesTheFront`). The
+    /// call is held, since the 202's receipt names no Positron title.
+    @Test func aPositronReplysTitleLeavesItsLinesAtBackground() async throws {
+        let held = Holding(fake(), holding: "/v1/items/\(positronId)/reply")
+        let a = try await launched(platform(held))
+        await a.foreground()
+        let flow = try #require(a.flow)
+        let replying = Task { await flow.reply(positronPoll, text: "Retry it.") }
+        try await held.arrived()
+        #expect(flow.strip?.text == "Replied · pos-train · Undo")
+        #expect(await flow.reply(positronPoll, text: "x") == .refused(line: "Replied · pos-train · Undo"))
+        await a.background()
+        #expect(flow.strip == nil)
+        #expect(await flow.reply(positronPoll, text: "x") == .refused(line: "Replied · Undo"))
+        held.release()
+        _ = await replying.value
+    }
+}

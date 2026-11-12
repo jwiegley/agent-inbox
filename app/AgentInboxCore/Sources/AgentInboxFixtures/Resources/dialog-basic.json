@@ -5,7 +5,8 @@
     {"seq": 1003, "item": "steward-ready"},
     {"seq": 1004, "item": "prose-chat"},
     {"seq": 1005, "item": "prose-yesno-chat"},
-    {"seq": 1006, "item": "chat-dialogs"}
+    {"seq": 1006, "item": "chat-dialogs"},
+    {"seq": 1011, "item": "c17-positron-r6"}
   ],
   "messages": [
     {"seq": 1007, "message": "m-1007"},
@@ -13,7 +14,7 @@
     {"seq": 1009, "message": "m-1009"},
     {"seq": 1010, "message": "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"}
   ],
-  "counts": {"unread": 6, "blocking": 4, "rest": 2, "badge": 4, "check": 0, "unreachable": {}},
+  "counts": {"unread": 7, "blocking": 5, "rest": 2, "badge": 5, "check": 0, "unreachable": {}},
   "health": {
     "at": "2026-11-07T22:20:05.000Z",
     "gateway": {"env": "dev", "commit": "9d1f3a5c7e0b2d4f6a8c0e1b3d5f7a9c1e3b5d7f", "started_at": "2026-11-07T15:00:00.000Z"},

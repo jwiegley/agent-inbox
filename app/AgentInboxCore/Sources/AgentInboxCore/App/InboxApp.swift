@@ -939,19 +939,22 @@ public final class InboxApp {
 
     /// Brings the screens into step with the store: the counts, the health, the roster and the alarms; the flow, with the
     /// stored snapshot of every item it marks as sending, changed or not, in the stream or out of it, so that an Undo that
-    /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), with `serverTime`, the `server_time` of the
-    /// sync page the change applied when that page reached hera's head, `nil` for any other (`SyncChange.serverTime`; ruling on
-    /// Task 25b's I-2, Task 30b), and `holds`, with the same `serverTime`, by which a write other than an answer whose Undo
-    /// waits learns that hera holds nothing of it (ruling on F23); then the models of the chats closed whose holds have all
-    /// settled go, and the stream; then `updates` moves on. When the store cannot be read, as while the device locks (§13.7;
-    /// ruling on Task 11), what the screens show stays as it is.
+    /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), and of every item it keeps a sheet draft
+    /// for, so that a draft whose Reply hera took though its call was lost goes (C3.3), with `serverTime`, the `server_time`
+    /// of the sync page the change applied when that page reached hera's head, `nil` for any other (`SyncChange.serverTime`;
+    /// ruling on Task 25b's I-2, Task 30b), and `holds`, with the same `serverTime`, by which a write other than an answer
+    /// whose Undo waits learns that hera holds nothing of it (ruling on F23); then the models of the chats closed whose holds
+    /// have all settled go, and the stream; then `updates` moves on. When the store cannot be read, as while the device locks
+    /// (§13.7; ruling on Task 11), what the screens show stays as it is.
     private func refresh(holds: [Hold] = [], serverTime: WireTime? = nil) {
         do {
             let counts = try store.meta(.counts, as: Counts.self)
             let health = try store.meta(.health, as: Health.self)
             let roster = try store.meta(.roster, as: [Device].self) ?? []
             let alarms = try store.alarms().filter { $0.acknowledgedAt == nil }
-            let marked = try flow.map { flow in try flow.sending.sorted().compactMap { try store.item(id: $0) } } ?? []
+            let marked = try flow.map { flow in
+                try Set(flow.sending).union(flow.sheetDrafts.keys).sorted().compactMap { try store.item(id: $0) }
+            } ?? []
             if self.counts != counts { self.counts = counts }
             if self.health != health { self.health = health }
             if self.roster != roster { self.roster = roster }
@@ -1133,9 +1136,11 @@ public final class InboxApp {
     }
 
     /// Drops the Positron text the app holds (C1.6, §13.13): the titles in the flow's lines (`withholdPositronTitles()`), the
-    /// strip when it names a Positron item, the cache, and every open chat's.
+    /// flow's Positron sheet drafts and the text its writes carry (`forgetPositronDrafts()`), the strip when it names a
+    /// Positron item, the cache, and every open chat's.
     private func forgetPositronText() async {
         flow?.withholdPositronTitles()
+        flow?.forgetPositronDrafts()
         if let flow, let target = flow.strip?.target, await isPositron(target), flow.strip?.target == target {
             flow.clearStrip()
         }
