@@ -6,9 +6,10 @@ import UIKit
 import AgentInboxFixtures
 #endif
 
-/// The `Platform` the app runs on (§3.3, §13.1, §13.3, §13.7): the keychain, the Secure Enclave on a device and software
-/// keys in the Simulator, the pinned transport, the badge, the store under Application Support with complete protection,
-/// the build's own report, `prod` on a device and `dev` in the Simulator, and the device's clock and zone.
+/// The `Platform` the app runs on (§3.3, §11, §13.1, §13.3, §13.7): the keychain, the Secure Enclave on a device and a Mac
+/// and software keys in the Simulator, the pinned transport, the badge, the store under Application Support with complete
+/// protection, the build's own report, `prod` on a device and `dev` in the Simulator, a Mac's Debug build `dev` and its
+/// Release build `prod`, each with its own keychain service and store directory (C4.6), and the device's clock and zone.
 ///
 /// A Debug build launched with `-AIFixture <name>` runs on the fixtures instead: `FakeGateway(fixture: name)` (`name` names a
 /// file in `AgentInboxFixtures/Resources`, `unpaired` runs `stream-basic` with no pairing, and `unopenable` has a store whose
@@ -23,12 +24,13 @@ enum AppPlatform {
         if let fixture { return fixturePlatform(fixture) }
         #endif
         return Platform(
-            secrets: KeychainSecretStore(), keyFactory: keyFactory,
+            secrets: KeychainSecretStore(service: PlatformNames.keychainService(env: env, mac: mac)), keyFactory: keyFactory,
             transport: { PinnedTransport(lan: $0.lan, wg: $0.wg, pin: $0.pin) }, badge: AppBadge(),
             protector: CompleteFileProtector(),
-            storeDirectory: URL.applicationSupportDirectory.appending(path: "AgentInbox", directoryHint: .isDirectory),
+            storeDirectory: URL.applicationSupportDirectory.appending(
+                path: PlatformNames.storeDirectoryName(env: env, mac: mac), directoryHint: .isDirectory),
             build: BuildInfo.report(bundle: .main), deviceName: UIDevice.current.name, model: modelIdentifier,
-            os: UIDevice.current.systemVersion, platformName: platformName, env: env, biometryState: biometryState,
+            os: osVersion, platformName: platformName, env: env, biometryState: biometryState,
             now: { Date() }, timeZone: .current, sleep: { try await Task.sleep(for: $0) })
     }
 
@@ -41,32 +43,68 @@ enum AppPlatform {
         return LocalNetworkProbe()
     }
 
-    #if targetEnvironment(simulator)
-    private static let keyFactory: any KeyFactory = SoftwareKeyFactory()
-    private static let env = GatewayEnv.dev
+    #if targetEnvironment(macCatalyst)
+    private static let mac = true
     #else
-    private static let keyFactory: any KeyFactory = SecureEnclaveKeyFactory()
-    private static let env = GatewayEnv.prod
+    private static let mac = false
     #endif
 
-    /// `simulator`, `ipados` or `ios`, as pairing reports the platform (C6.2).
+    #if targetEnvironment(simulator)
+    private static let simulator = true
+    private static let keyFactory: any KeyFactory = SoftwareKeyFactory()
+    #else
+    private static let simulator = false
+    private static let keyFactory: any KeyFactory = SecureEnclaveKeyFactory()
+    #endif
+
+    #if DEBUG
+    private static let debug = true
+    #else
+    private static let debug = false
+    #endif
+
+    /// The build's gateway (C4.6): `dev` in the Simulator and in a Mac's Debug build, `prod` on a device and in a Mac's
+    /// Release build.
+    private static let env = PlatformNames.buildEnv(mac: mac, simulator: simulator, debug: debug)
+
+    /// `macos`, `simulator`, `ipados` or `ios`, as pairing reports the platform (C6.2).
     private static var platformName: String {
-        #if targetEnvironment(simulator)
-        return "simulator"
+        PlatformNames.platformName(mac: mac, simulator: simulator, pad: UIDevice.current.userInterfaceIdiom == .pad)
+    }
+
+    /// The OS version as pairing reports it (C6.2): a Mac's macOS version, which `UIDevice` does not give under Catalyst, or
+    /// the device's or the Simulator's iOS version.
+    private static var osVersion: String {
+        #if targetEnvironment(macCatalyst)
+        return PlatformNames.osVersion(ProcessInfo.processInfo.operatingSystemVersion)
         #else
-        return UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"
+        return UIDevice.current.systemVersion
         #endif
     }
 
-    /// The model identifier, such as `iPhone17,1`: the one the Simulator stands for, or the device's own.
+    /// The model identifier, such as `iPhone17,1`: the one the Simulator stands for, a Mac's `hw.model`, such as `Mac16,10`
+    /// (C6.2), or the device's own.
     private static var modelIdentifier: String {
         #if targetEnvironment(simulator)
         if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return simulated }
+        #elseif targetEnvironment(macCatalyst)
+        if let model = hardwareModel { return model }
         #endif
         var system = utsname()
         uname(&system)
         return withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// The Mac's `hw.model`, `nil` if `sysctlbyname` cannot read it.
+    private static var hardwareModel: String? {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &bytes, &size, nil, 0) == 0 else { return nil }
+        return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    }
+    #endif
 
     /// Face ID's enrolment now (§13.3): `nil` while no face is enrolled.
     private static let biometryState: @Sendable () -> Data? = { LAContext().domainState.biometry.stateHash }
@@ -91,7 +129,7 @@ enum AppPlatform {
         return Platform(
             secrets: MemorySecretStore(), keyFactory: SoftwareKeyFactory(), transport: { _ in gateway }, badge: AppBadge(),
             protector: protector, storeDirectory: storeDirectory, build: BuildInfo.report(bundle: .main),
-            deviceName: UIDevice.current.name, model: modelIdentifier, os: UIDevice.current.systemVersion,
+            deviceName: UIDevice.current.name, model: modelIdentifier, os: osVersion,
             platformName: platformName, env: env, biometryState: biometryState, now: { frozen },
             timeZone: TimeZone(identifier: "America/Los_Angeles")!, sleep: { try await Task.sleep(for: $0) })
     }
