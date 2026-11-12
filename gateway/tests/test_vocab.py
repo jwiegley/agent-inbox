@@ -8,15 +8,15 @@ import pytest
 from agent_inbox.ids import PIPE_CHECKS
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
                                already_answered_line, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE,
-                               DELIVERY, NOTICE_ASKS, REASONS)
+                               DELIVERY, NOTICE_ASKS, REASONS, REPLY_MOST, SENDING_LINE)
 
 TZ = "America/Los_Angeles"
 
 def test_refusal_table_is_c11_1():
     # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it. Amended for the
     # whole-branch review's finding on gitrepo.py:79 and M36 (the coordinator's rulings): `review_altered` and
-    # `review_stale`, the phone's two refusals of an approval whose review it may not approve
-    assert len(REFUSALS) == 67
+    # `review_stale`, the phone's two refusals of an approval whose review it may not approve; phase 2A's `one_line`
+    assert len(REFUSALS) == 68
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers paused on hera.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -93,7 +93,8 @@ def placeholders(template):
 
 def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
-    assert len(rows) == 67  # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale
+    # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale; phase 2A: one_line
+    assert len(rows) == 68
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
@@ -114,7 +115,7 @@ def test_already_answered_lines_are_the_six_of_c11_1(by, n):
 
 def test_reasons_are_c1_5():
     rows = contract_table("1.5")
-    assert len(rows) == 20
+    assert len(rows) == 21  # phase 2A: answered_chat
     assert REASONS == {quoted(code)[0]: tuple(quoted(text)) for code, text in rows}
 
 def test_receipts_are_c11_2():
@@ -134,6 +135,9 @@ def test_receipts_are_c11_2():
             assert len(texts) == 1, state
     assert RECEIPTS == expected
 
+QUEUED_CELL = ("`sent`, conductor route, `queued` (a working Claude session took it into its composer's queue, "
+               "C8.6)")
+
 # Which line of which C11.4 row each key of DELIVERY takes: the row's first cell, and the index of the line in
 # its second.
 DELIVERY_LINES = {
@@ -146,7 +150,12 @@ DELIVERY_LINES = {
     ("sent", "discussion"): ("`sent`, discussion", 0),
     ("sent", "remote-unproven"): ("`sent`, discussion", 1),
     ("sent", "conductor"): ("`sent`, conductor route", 0),
+    ("sent", "conductor-remote-unproven"): ("`sent`, conductor route", 1),
+    ("sent", "queued"): (QUEUED_CELL, 0),
+    ("sent", "queued-remote-unproven"): (QUEUED_CELL, 1),
     ("held_unsent", None): ("`held_unsent`", 0),
+    ("held_unsent", "working"): ("`held_unsent`", 1),
+    ("held_unsent", "menu"): ("`held_unsent`", 2),
     ("held_uncertain", None): ("`held_uncertain`", 0),
     ("held_no_reply", None): ("`held_no_reply`", 0),
     ("session_stopped", "not-sent"): ("`session_stopped`", 0),
@@ -428,6 +437,40 @@ def test_text_too_long_names_the_limit_that_refused_the_text():
 
 
 def test_the_held_line_without_its_title_is_an_entry_of_its_own():
-    assert HELD_UNTITLED == "Answered {key} · Undo"
-    assert line(HELD_UNTITLED, TZ, key="A") == "Answered A · Undo"
+    assert HELD_UNTITLED[None] == "Answered {key} · Undo"
+    assert line(HELD_UNTITLED[None], TZ, key="A") == "Answered A · Undo"
     assert line(RECEIPTS[("held", None)], TZ, key="A", title="nix-steward") == "Answered A · nix-steward · Undo"
+
+
+# Phase 2A (the amended contracts): a Reply, a held Chat and a No, then chat; the direct route's delivery lines.
+
+def test_phase_2a_refusals():
+    assert len(REFUSALS) == 68 and len(contract_table("11.1")) == 68
+    assert REFUSALS["one_line"] == (422, "One line only: no line break or tab.")
+    assert REFUSALS["resend_needs_pane"] == (422, "Not sent: the session is no longer listed.")
+    assert REFUSALS["roster_required"] == (
+        403, "This needs the roster key (Face ID, Touch ID, Apple Watch or the login password).")
+    assert REFUSALS["sig_required"] == (403, "The roster key is only for approvals.")
+    assert REFUSALS["breaker_tripped"] == (
+        503, "Answers paused: too many in a short time. Clear it from a paired device's roster.")
+    assert REPLY_MOST == 2000
+
+
+def test_phase_2a_receipts_reasons_and_lines():
+    assert RECEIPTS[("held", "reply")] == "Replied · {title} · Undo"
+    assert RECEIPTS[("held", "chat")] == "Chat · {title} · Undo"
+    assert RECEIPTS[("held", "no_then_chat")] == "No, then chat · {title} · Undo"
+    assert RECEIPTS[("refused", "draft_mismatch")] == "Not sent: the typed text did not match; nothing entered"
+    assert REASONS["answered_chat"] == ("Continued in the chat", "Answered {key}, then chat")
+    assert len(contract_table("1.5")) == 21
+    assert DELIVERY[("sent", "queued")] == "Queued; the session is working"
+    assert DELIVERY[("held_unsent", "working")] == "Not sent: the session is working"
+    assert DELIVERY[("held_unsent", "menu")] == "Not sent: a menu or a draft is open in the session"
+    assert SENDING_LINE == "Sending"
+
+
+def test_untitled_held_lines_are_c11_0s():
+    text = CONTRACTS.read_text(encoding="utf-8")
+    assert HELD_UNTITLED == {None: "Answered {key} · Undo", "reply": "Replied · Undo", "chat": "Chat · Undo",
+                             "no_then_chat": "No, then chat · Undo"}
+    assert all(f"`{line}`" in text for line in HELD_UNTITLED.values())

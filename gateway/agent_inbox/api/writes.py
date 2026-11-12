@@ -542,7 +542,7 @@ def _held_receipt(item: dict, key: str, now: float, tz: str) -> dict:
     every event that pushes the item, names no Positron title. The app's strip keeps the title in memory alone."""
     title = item["asker"]["title"]
     if item["positron"] or title is None:
-        return new_receipt("held", None, line(HELD_UNTITLED, tz, key=key), now)
+        return new_receipt("held", None, line(HELD_UNTITLED[None], tz, key=key), now)
     return line_receipt("held", None, now, tz, key=key, title=title)
 
 

@@ -100,6 +100,8 @@ TEXTS = [
     ("answered", 0, "answered", {"key": "A", "secs": 9}, "Answered A · 9 s"),
     ("answered", 1, "answered", {"key": "A", "via": "Watch"}, "Answered A from the Watch"),
     ("answered_text", 0, "answered", {}, "Answered (text)"),
+    ("answered_chat", 0, "answered", {}, "Continued in the chat"),  # phase 2A: a held Chat recorded (C8.8)
+    ("answered_chat", 1, "answered", {"key": "3"}, "Answered 3, then chat"),  # and a No, then chat's, its No's key
     ("answered_on_discord", 0, "answered_on_discord", {}, "Answered on Discord"),
     ("answered_in_pane", 0, "resolved_elsewhere", {}, "Answered in the pane"),
     ("answered_in_pane", 1, "resolved_elsewhere", {"key": "B"}, "Answered in the pane: B"),
