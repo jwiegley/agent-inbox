@@ -88,7 +88,7 @@ struct ItemPagerView: View {
         let shown = pager.current.flatMap { shownItem($0, in: walk) }
         let due = pager.due(in: walk)
         let load = LoadKey(
-            ids: slots, revs: slots.map { stored($0, in: walk)?.rev }, inFront: inFront && app.showsPositronText(at: scenePhase),
+            ids: slots, revs: slots.map { stored($0, in: walk)?.rev }, inFront: mayLoad,
             live: isLive, purges: app.positronPurges)
         let screen = shownScreen(of: shown)
         let armedKey = armedKey(on: screen)
@@ -587,12 +587,19 @@ struct ItemPagerView: View {
         if case .live = app.connection { true } else { false }
     }
 
-    /// Loads whole each of `ids` that needs it, while the app is in front, and lets go of the copies of every other item.
+    /// Whether the pager may load whole copies: the app in front and the window showing Positron text, so not while the
+    /// Mac's screen is locked or the app has idled, which leave `inFront` as it was (`InboxApp.showsPositronText(at:)`).
+    private var mayLoad: Bool {
+        inFront && app.showsPositronText(at: scenePhase)
+    }
+
+    /// Loads whole each of `ids` that needs it, while the pager may (`mayLoad`), and lets go of the copies of every other
+    /// item.
     private func load(_ ids: [String]) async {
-        guard inFront else { return }
+        guard mayLoad else { return }
         for id in ids where copies.needsWhole(id, stored: app.items(ids: [id]).first) {
             let copy = await app.whole(id)
-            guard !Task.isCancelled, inFront else { return }
+            guard !Task.isCancelled, mayLoad else { return }
             copies.took(copy, for: id, live: isLive)
         }
         copies.keep(only: ids)
