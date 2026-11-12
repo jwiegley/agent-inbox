@@ -33,6 +33,20 @@ public enum Lines {
     }
 
     public static let faceIDChanged = "Face ID changed: re-pair to approve or revoke devices"
+    /// `faceIDChanged` on a Mac whose `roster` key Touch ID guards (C4.4, C11.7).
+    public static let touchIDChanged = "Touch ID changed: re-pair to approve or revoke devices"
+    /// `faceIDChanged` on a Mac whose `roster` key Apple Watch approval guards (C4.4, C11.7).
+    public static let appleWatchChanged = "Apple Watch changed: re-pair to approve or revoke devices"
+
+    /// The line for a change of the enrolment that guards the `roster` key, for the alarm and the roster's line: Face ID's,
+    /// on a Mac Touch ID's, Apple Watch's; none for the login password, whose change invalidates no key (C4.4, C11.7).
+    public static func rosterGuardChanged(_ rosterGuard: RosterGuard, mac: Bool) -> String? {
+        switch rosterGuard {
+        case .biometry: mac ? touchIDChanged : faceIDChanged
+        case .companion: appleWatchChanged
+        case .userPresence: nil
+        }
+    }
     /// A roster act whose `roster` key could not sign, so that nothing went: a keychain that cannot be read, Face ID locked
     /// out, or any other failure but John's own cancel of the prompt, which shows nothing, and a changed enrolment, which shows
     /// `faceIDChanged` (ruling on F24, an appendix A row).

@@ -31,7 +31,7 @@ enum AppPlatform {
                 path: PlatformNames.storeDirectoryName(env: env, mac: mac), directoryHint: .isDirectory),
             build: BuildInfo.report(bundle: .main), deviceName: UIDevice.current.name, model: modelIdentifier,
             os: osVersion, platformName: platformName, env: env, biometryState: biometryState,
-            now: { Date() }, timeZone: .current, sleep: { try await Task.sleep(for: $0) })
+            companionState: companionState, now: { Date() }, timeZone: .current, sleep: { try await Task.sleep(for: $0) })
     }
 
     /// The probe pairing makes of hera's LAN listener (§13.1): `LocalNetworkProbe`, and in fixture mode one that answers
@@ -52,6 +52,13 @@ enum AppPlatform {
     #if targetEnvironment(simulator)
     private static let simulator = true
     private static let keyFactory: any KeyFactory = SoftwareKeyFactory()
+    #elseif targetEnvironment(macCatalyst)
+    private static let simulator = false
+    /// A Mac's keys, whose `roster` key's guard is chosen each time one is made (C4.4): Touch ID, else Apple Watch approval
+    /// where the Mac offers it, else the login password, so that a launch made while the Watch was away fixes the weaker
+    /// guard for no key made later.
+    private static let keyFactory: any KeyFactory = SecureEnclaveKeyFactory(
+        choosingRosterGuard: { RosterGuardChoice.choose(canMake: RosterGuardChoice.canMake) })
     #else
     private static let simulator = false
     private static let keyFactory: any KeyFactory = SecureEnclaveKeyFactory()
@@ -106,8 +113,17 @@ enum AppPlatform {
     }
     #endif
 
-    /// Face ID's enrolment now (§13.3): `nil` while no face is enrolled.
+    /// Face ID's enrolment now, or a Mac's Touch ID's (§13.3): `nil` while no face or finger is enrolled.
     private static let biometryState: @Sendable () -> Data? = { LAContext().domainState.biometry.stateHash }
+
+    #if targetEnvironment(macCatalyst)
+    /// A Mac's paired companions now (C4.4), whose change invalidates a `roster` key Apple Watch approval guards: `nil`
+    /// without one.
+    private static let companionState: @Sendable () -> Data? = { LAContext().domainState.companion.stateHash }
+    #else
+    /// An iPhone or an iPad has no companion guard.
+    private static let companionState: @Sendable () -> Data? = { nil }
+    #endif
 
     #if DEBUG
     /// The fixture `-AIFixture` names, `nil` outside fixture mode.

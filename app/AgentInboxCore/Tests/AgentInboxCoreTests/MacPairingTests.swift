@@ -16,15 +16,32 @@ import AgentInboxFixtures
 
     /// A Mac's flow over `fake`, run by `InboxApp.open(_:)` as the app's is; its sleep ends `awaitConfirmation()` after its
     /// first poll instead of polling a frozen clock for ever.
-    func flow(_ fake: FakeGateway, env: GatewayEnv, platformName: String, keyFactory: any KeyFactory = SoftwareKeyFactory()) throws -> PairingFlow {
+    func flow(_ fake: FakeGateway, env: GatewayEnv, platformName: String, keyFactory: any KeyFactory = SoftwareKeyFactory(),
+              companionState: @escaping @Sendable () -> Data? = { nil }) throws -> PairingFlow {
         let p = Platform(secrets: MemorySecretStore(), keyFactory: keyFactory, transport: { _ in fake }, badge: Recorder(), protector: NoProtection(),
                          storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil), deviceName: "Mac", model: "Mac16,10", os: "26.2",
-                         platformName: platformName, env: env, biometryState: { nil }, now: { Date(timeIntervalSince1970: 1_794_090_005) }, timeZone: .gmt,
-                         sleep: { _ in throw CancellationError() })
+                         platformName: platformName, env: env, biometryState: { nil }, companionState: companionState,
+                         now: { Date(timeIntervalSince1970: 1_794_090_005) }, timeZone: .gmt, sleep: { _ in throw CancellationError() })
         let a = try InboxApp(platform: p)
         let f = PairingFlow(app: a, probe: Granted())
         a.pairingFlow = f
         return f
+    }
+
+    /// A paired Mac Debug build over `fake`, built as `InboxAppTests.app` builds its own: `prepare` runs on the store before
+    /// `launched()` reads it.
+    func app(_ fake: FakeGateway, keyFactory: any KeyFactory = SoftwareKeyFactory(), companionState: @escaping @Sendable () -> Data?,
+             prepare: (InboxApp) throws -> Void) async throws -> InboxApp {
+        let p = Platform(secrets: MemorySecretStore(), keyFactory: keyFactory, transport: { _ in fake }, badge: Recorder(), protector: NoProtection(),
+                         storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil), deviceName: "Mac", model: "Mac16,10", os: "26.2",
+                         platformName: "macos", env: .dev, biometryState: { nil }, companionState: companionState,
+                         now: { Date(timeIntervalSince1970: 1_794_090_005) }, timeZone: .gmt, sleep: { _ in throw CancellationError() })
+        let a = try InboxApp(platform: p)
+        try a.store.setMeta(.pairing, Pairing(gateway: "hera", env: .dev, lan: HostPort(host: "127.0.0.1", port: 7445),
+            wg: HostPort(host: "127.0.0.1", port: 7445), pin: pin, deviceId: "7c1e2b9a40d3", name: "Mac", keysEnrolled: true))
+        try prepare(a)
+        await a.launched()
+        return a
     }
 
     @Test func aPastedLinkIsTrimmedAndOtherTextIsNoPairingLink() {
@@ -60,6 +77,63 @@ import AgentInboxFixtures
         let f = try flow(FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) }), env: .prod, platformName: "macos")
         await f.handle(URL(string: link("dev"))!)
         #expect(f.step == .failed(line: "This code is for the development gateway."))
+    }
+    @Test func aMacDeclaresItsGuardAndSavesItsState() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: GuardedSoftware(rosterGuard: .companion),
+                         companionState: { Data([7]) })
+        await f.handle(URL(string: link("dev"))!)
+        let body = try JSONSerialization.jsonObject(with: fake.requests.last!.body) as! [String: Any]
+        #expect(body["roster_guard"] as? String == "companion")
+        #expect(try f.app.store.meta(.rosterGuard, as: RosterGuard.self) == .companion)
+        #expect(try f.app.store.meta(.faceIDState, as: Data.self) == Data([7]))
+    }
+    @Test func aChangedWatchRaisesItsOwnLine() async throws {
+        let a = try await app(FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) }), companionState: { Data([8]) }) {
+            try $0.store.setMeta(.rosterGuard, RosterGuard.companion)
+            try $0.store.setMeta(.faceIDState, Data([7]))
+        }
+        #expect(a.alarms.map(\.text) == ["Apple Watch changed: re-pair to approve or revoke devices"])
+    }
+    /// The roster's line for a key that could not sign after its guard's enrolment changed names that guard, as the alarm
+    /// does: a Mac's Touch ID, or Apple Watch.
+    @Test func aMacsRosterNamesTheGuardThatChanged() async throws {
+        for (rosterGuard, line) in [(RosterGuard.biometry, Lines.touchIDChanged), (.companion, Lines.appleWatchChanged)] {
+            let a = try await app(FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) }),
+                                  keyFactory: InboxAppContractTests.RosterCannotSignFactory(), companionState: { Data([8]) }) {
+                try $0.store.setMeta(.rosterGuard, rosterGuard)
+                try $0.store.setMeta(.faceIDState, Data([7]))
+            }
+            #expect(a.alarms.map(\.text) == [line])
+            let roster = try #require(a.rosterModel())
+            #expect(await !roster.resetBreaker() && roster.line == line)
+        }
+    }
+    @Test func aPairingWithAnotherGatewayKeepsItsGuardThroughTheWipe() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: GuardedSoftware(rosterGuard: .companion),
+                         companionState: { Data([7]) })
+        // A kept pairing whose pin is not the link's: hera's confirmation wipes the store (`forgetAnotherGateway(before:)`).
+        try f.app.store.setMeta(.pairing, Pairing(gateway: "hera", env: .dev, lan: HostPort(host: "127.0.0.1", port: 7445),
+            wg: HostPort(host: "127.0.0.1", port: 7445), pin: String(repeating: "0", count: 64), deviceId: "000000000000",
+            name: "Mac", keysEnrolled: true))
+        await f.handle(URL(string: link("dev"))!)
+        fake.confirmPairing()
+        await f.awaitConfirmation()
+        #expect(f.step == .paired)
+        #expect(try f.app.store.meta(.rosterGuard, as: RosterGuard.self) == .companion)
+        #expect(try f.app.store.meta(.faceIDState, as: Data.self) == Data([7]))
+    }
+    @Test func aFailedAttemptPutsBackTheGuardKeptBefore() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: GuardedSoftware(rosterGuard: .companion))
+        try f.app.store.setMeta(.rosterGuard, RosterGuard.userPresence)
+        await f.handle(URL(string: link("dev"))!)                  // a matching 202: the attempt's guard is saved
+        #expect(try f.app.store.meta(.rosterGuard, as: RosterGuard.self) == .companion)
+        fake.script("GET", "/v1/sync", status: 403, json: #"{"error": {"code": "device_revoked", "reason": "This device was revoked.", "args": {}, "retry_after_s": null}}"#)
+        await f.awaitConfirmation()                                 // hera refuses: the attempt ends unpaired
+        guard case .failed = f.step else { Issue.record("\(f.step)"); return }
+        #expect(try f.app.store.meta(.rosterGuard, as: RosterGuard.self) == .userPresence)
     }
     @Test func theMacsLinesAreTheContractsRows() {
         #expect(Lines.pasteHint == "Paste the pairing link from agent-inbox pair on hera.")

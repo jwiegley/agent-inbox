@@ -30,8 +30,10 @@ public struct Platform: Sendable {
     public let platformName: String
     /// The gateway the build pairs with: `prod` on a device, `dev` in the Simulator (C4.6).
     public let env: GatewayEnv
-    /// Face ID's enrolment now, `nil` while no face is enrolled (§13.3).
+    /// Face ID's enrolment now, or a Mac's Touch ID's, `nil` while no face or finger is enrolled (§13.3).
     public let biometryState: @Sendable () -> Data?
+    /// A Mac's paired companions now, Apple Watch among them, `nil` without one, and `nil` on an iPhone or an iPad (C4.4).
+    public let companionState: @Sendable () -> Data?
     public let now: @Sendable () -> Date
     /// The zone the device's own times show in: the device's, `.current`, in the app (C11.0; ruling on Task 18).
     public let timeZone: TimeZone
@@ -42,7 +44,7 @@ public struct Platform: Sendable {
         secrets: any SecretStore, keyFactory: any KeyFactory, transport: @escaping @Sendable (Pairing) -> any HTTPTransport,
         badge: any BadgeSetter, protector: any FileProtector, storeDirectory: URL?, build: BuildReport, deviceName: String,
         model: String, os: String, platformName: String, env: GatewayEnv, biometryState: @escaping @Sendable () -> Data?,
-        now: @escaping @Sendable () -> Date, timeZone: TimeZone, sleep: @escaping @Sendable (Duration) async throws -> Void
+        companionState: @escaping @Sendable () -> Data? = { nil }, now: @escaping @Sendable () -> Date, timeZone: TimeZone, sleep: @escaping @Sendable (Duration) async throws -> Void
     ) {
         self.secrets = secrets
         self.keyFactory = keyFactory
@@ -57,9 +59,21 @@ public struct Platform: Sendable {
         self.platformName = platformName
         self.env = env
         self.biometryState = biometryState
+        self.companionState = companionState
         self.now = now
         self.timeZone = timeZone
         self.sleep = sleep
+    }
+
+    /// The enrolment that guards a `roster` key made under `rosterGuard` now, which pairing saves and each launch and
+    /// foreground compares (§13.3, C4.4): `biometryState()` for Face ID or a Mac's Touch ID, `companionState()` for Apple
+    /// Watch approval, and `nil` for the login password, whose change invalidates no key.
+    public func enrolmentState(of rosterGuard: RosterGuard) -> Data? {
+        switch rosterGuard {
+        case .biometry: biometryState()
+        case .companion: companionState()
+        case .userPresence: nil
+        }
     }
 }
 
@@ -633,13 +647,13 @@ public final class InboxApp {
     }
 
     /// The roster's acts for the pairing in force (C3.6), `nil` without one: signed through its client as this device, an
-    /// approval recorded first in the store's known devices (F13), and a `roster` key that could not sign read against Face
-    /// ID's enrolment, whose change raises the `faceid` alarm (F24).
+    /// approval recorded first in the store's known devices (F13), and a `roster` key that could not sign read against the
+    /// enrolment of its guard, whose change raises the `faceid` alarm and shows the guard's own line (F24, C4.4).
     public func rosterModel() -> RosterModel? {
         guard let client, let pairing else { return nil }
         return RosterModel(
             client: client, ownDeviceId: pairing.deviceId, knownDevices: store,
-            faceIDChanged: { [weak self] in self?.noteFaceIDChange() ?? false },
+            faceIDChanged: { [weak self] in self?.noteFaceIDChange() ?? false }, changedLine: rosterGuardChangedLine,
             offlineLine: { [weak self] in self?.offlineLine ?? Lines.offline(lastSynced: nil) })
     }
 
@@ -1211,18 +1225,32 @@ public final class InboxApp {
         }
     }
 
-    /// Raises `faceid` when Face ID's enrolment differs from the one saved at pairing (§13.3), under the id of the enrolment
-    /// saved (`faceIDEpoch`), so that it is raised once for that enrolment, and again for the next, and shows it among the
-    /// alarms at once; and says whether it differs. Before a pairing nothing is saved, and there is nothing to compare. It runs
-    /// at each launch and foreground, and when a roster act's key could not sign (`rosterModel()`; F24).
+    /// Raises `faceid` when the enrolment of the saved guard (`MetaKey.rosterGuard`, `biometry` when none is saved) differs
+    /// from the one saved at pairing (§13.3, C4.4), under the id of the enrolment saved (`faceIDEpoch`), so that it is raised
+    /// once for that enrolment, and again for the next, and shows it among the alarms at once, with the guard's own line
+    /// (`rosterGuardChangedLine`); and says whether it differs. Before a pairing nothing is saved, and there is nothing to
+    /// compare; nor is there under the login password, which saves no enrolment. It runs at each launch and foreground, and
+    /// when a roster act's key could not sign (`rosterModel()`; F24).
     @discardableResult
     private func noteFaceIDChange() -> Bool {
         guard let saved = try? store.meta(.faceIDState, as: Data.self),
-              BiometryWatch.changed(saved: saved, current: platform.biometryState())
+              BiometryWatch.changed(saved: saved, current: platform.enrolmentState(of: savedRosterGuard))
         else { return false }
-        try? store.raise(.faceIDChanged(at: WireTime(date: now()), epoch: faceIDEpoch))
+        try? store.raise(.faceIDChanged(at: WireTime(date: now()), epoch: faceIDEpoch, text: rosterGuardChangedLine))
         if let standing = try? store.alarms().filter({ $0.acknowledgedAt == nil }), standing != alarms { alarms = standing }
         return true
+    }
+
+    /// The guard of the `roster` key the pairing in force enrolled (`MetaKey.rosterGuard`): `biometry` when none is saved, as
+    /// for a pairing made before the guard existed, or when the store cannot be read.
+    private var savedRosterGuard: RosterGuard {
+        (try? store.meta(.rosterGuard, as: RosterGuard.self)) ?? .biometry
+    }
+
+    /// The line for a change of the saved guard's enrolment: Face ID's, a Mac's Touch ID's or Apple Watch's
+    /// (`Lines.rosterGuardChanged(_:mac:)`), and Face ID's for a guard with no enrolment, which never changes.
+    private var rosterGuardChangedLine: String {
+        Lines.rosterGuardChanged(savedRosterGuard, mac: platform.platformName == "macos") ?? Lines.faceIDChanged
     }
 
     /// The epoch of the Face ID enrolment saved at pairing (`MetaKey.faceIDEpoch`), which numbers its `faceid` alarm; 0 when

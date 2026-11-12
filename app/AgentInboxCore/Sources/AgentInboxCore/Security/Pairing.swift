@@ -115,7 +115,7 @@ public struct PairBody: JSONBody, Equatable {
     public var code: String
     /// The device's name, as the roster shows it.
     public var name: String
-    /// `ios`, `ipados` or `simulator`.
+    /// `ios`, `ipados`, `macos` or `simulator`.
     public var platform: String
     /// The model identifier, such as `iPhone17,1`.
     public var model: String
@@ -123,6 +123,8 @@ public struct PairBody: JSONBody, Equatable {
     public var os: String
     /// `secure-enclave` or `software` (C4.6).
     public var keyStorage: String
+    /// What guards the `roster` key (C4.4): `biometry`, `companion` or `user-presence` (`RosterGuard`).
+    public var rosterGuard: String
     /// The `sig` key's uncompressed P-256 point in base64url without padding, 87 characters.
     public var sigKey: String
     /// The `roster` key's point, in the same form.
@@ -133,8 +135,8 @@ public struct PairBody: JSONBody, Equatable {
     public var rekey: String?
 
     public init(
-        code: String, name: String, platform: String, model: String, os: String, keyStorage: String, sigKey: String, rosterKey: String,
-        build: BuildReport, rekey: String?
+        code: String, name: String, platform: String, model: String, os: String, keyStorage: String,
+        rosterGuard: String = "biometry", sigKey: String, rosterKey: String, build: BuildReport, rekey: String?
     ) {
         self.code = code
         self.name = name
@@ -142,6 +144,7 @@ public struct PairBody: JSONBody, Equatable {
         self.model = model
         self.os = os
         self.keyStorage = keyStorage
+        self.rosterGuard = rosterGuard
         self.sigKey = sigKey
         self.rosterKey = rosterKey
         self.build = build
@@ -156,6 +159,7 @@ public struct PairBody: JSONBody, Equatable {
             "model": .string(model),
             "os": .string(os),
             "key_storage": .string(keyStorage),
+            "roster_guard": .string(rosterGuard),
             "sig_key": .string(sigKey),
             "roster_key": .string(rosterKey),
             "build": .object([

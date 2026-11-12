@@ -8,8 +8,11 @@ import Testing
 /// to make a `roster` key.
 @Suite struct KeyAccessTests {
     @Test func onlyRosterDemandsTheFacesEnrolledNow() {
-        #expect(SecureEnclaveKeyFactory.flags(for: .sig) == .privateKeyUsage)
-        #expect(SecureEnclaveKeyFactory.flags(for: .roster) == [.privateKeyUsage, .biometryCurrentSet])
+        // amended for work/mac: the roster guard
+        #expect(SecureEnclaveKeyFactory.flags(for: .sig, rosterGuard: .companion) == .privateKeyUsage)
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster, rosterGuard: .biometry) == [.privateKeyUsage, .biometryCurrentSet])
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster, rosterGuard: .companion) == [.privateKeyUsage, .companion])
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster, rosterGuard: .userPresence) == [.privateKeyUsage, .userPresence])
         #expect(Lines.approveRosterChange == "Approve this roster change")
     }
 

@@ -19,11 +19,26 @@ public protocol KeyFactory: Sendable {
     /// Where every key this factory makes lives.
     var storage: KeyStorageKind { get }
 
+    /// The guard the next `roster` key is made under (C4.4), which a factory may choose afresh at each read. `.biometry`
+    /// unless the factory says otherwise.
+    var rosterGuard: RosterGuard { get }
+
     /// A new key for `slot`, and the bytes from which `restore(_:from:)` gives it back.
     func make(_ slot: KeySlot) throws -> (key: any SigningKey, persisted: Data)
 
+    /// A new key for `slot`, a `roster` key under `rosterGuard`. A factory whose keys have no guard makes it as `make(_:)`.
+    func make(_ slot: KeySlot, rosterGuard: RosterGuard) throws -> (key: any SigningKey, persisted: Data)
+
     /// The key that `make(slot)` returned with `persisted`.
     func restore(_ slot: KeySlot, from persisted: Data) throws -> any SigningKey
+}
+
+extension KeyFactory {
+    public var rosterGuard: RosterGuard { .biometry }
+
+    public func make(_ slot: KeySlot, rosterGuard: RosterGuard) throws -> (key: any SigningKey, persisted: Data) {
+        try make(slot)
+    }
 }
 
 /// Makes `SoftwareSigningKey`s, persisted as their private scalars: for the Simulator, which has no Secure Enclave (§13.3), and
@@ -43,16 +58,18 @@ public struct SoftwareKeyFactory: KeyFactory {
     }
 }
 
-/// The device's two keys and where they live.
+/// The device's two keys, where they live, and what guards `roster` (C4.4), as pairing declares it (C6.2).
 public struct DeviceKeys: Sendable {
     public let sig: any SigningKey
     public let roster: any SigningKey
     public let storage: KeyStorageKind
+    public let rosterGuard: RosterGuard
 
-    public init(sig: any SigningKey, roster: any SigningKey, storage: KeyStorageKind) {
+    public init(sig: any SigningKey, roster: any SigningKey, storage: KeyStorageKind, rosterGuard: RosterGuard = .biometry) {
         self.sig = sig
         self.roster = roster
         self.storage = storage
+        self.rosterGuard = rosterGuard
     }
 }
 
@@ -64,7 +81,9 @@ public struct DeviceKeys: Sendable {
 /// keys in place. A rekey after a Face ID change replaces only `roster` (C6.4).
 ///
 /// Each slot is one secret, under the account `sig` or `roster`: `{"storage", "persisted"}` as JSON, the factory's kind and
-/// the bytes it persisted. A later pairing's fresh pair is staged in this ring, in memory, until it is committed or dropped,
+/// the bytes it persisted, and for `roster` alone `"roster_guard"`, the guard the factory made it under (`KeyFactory.rosterGuard`,
+/// read once for each `roster` key made), which a record kept before the guard existed lacks and reads as `biometry`. A later
+/// pairing's fresh pair is staged in this ring, in memory, until it is committed or dropped,
 /// so the pairing that stages it commits it through the same ring, and a relaunch drops it. Each call runs alone, so
 /// concurrent callers never make two sets of keys.
 public final class KeyRing: Sendable {
@@ -93,7 +112,7 @@ public final class KeyRing: Sendable {
     /// Throws when the store or the factory does for `sig`, and when its slot holds a key of another kind than the factory
     /// makes.
     public func signingKey() throws -> any SigningKey {
-        try staging.withLock { _ in try stored(.sig) }
+        try staging.withLock { _ in try stored(.sig).key }
     }
 
     /// The keys to pair with. `enrolledBefore` says whether the ring's keys have been sent in a pairing before (the stored
@@ -107,9 +126,10 @@ public final class KeyRing: Sendable {
         try staging.withLock { staged in
             staged = nil
             guard enrolledBefore else { return try held() }
-            let pair = try StagedPair(sig: factory.make(.sig), roster: factory.make(.roster))
+            let pair = try StagedPair(sig: factory.make(.sig), roster: madeRoster())
             staged = pair
-            return DeviceKeys(sig: pair.sig.key, roster: pair.roster.key, storage: factory.storage)
+            return DeviceKeys(
+                sig: pair.sig.key, roster: pair.roster.key, storage: factory.storage, rosterGuard: pair.roster.rosterGuard)
         }
     }
 
@@ -127,7 +147,7 @@ public final class KeyRing: Sendable {
             let enrolledSig = try store.read(KeySlot.sig.rawValue)
             try keep(.sig, pair.sig.persisted)
             do {
-                try keep(.roster, pair.roster.persisted)
+                try keep(.roster, pair.roster.persisted, rosterGuard: pair.roster.rosterGuard)
             } catch {
                 try? put(.sig, enrolledSig)
                 throw error
@@ -147,7 +167,9 @@ public final class KeyRing: Sendable {
     public func keysForRekey() throws -> DeviceKeys {
         try staging.withLock { staged in
             staged = nil
-            return try DeviceKeys(sig: stored(.sig), roster: replaced(.roster), storage: factory.storage)
+            let sig = try stored(.sig).key
+            let roster = try replaced(.roster)
+            return DeviceKeys(sig: sig, roster: roster.key, storage: factory.storage, rosterGuard: roster.rosterGuard)
         }
     }
 
@@ -162,29 +184,49 @@ public final class KeyRing: Sendable {
 
     /// The keys kept for both slots, made and kept now for a slot that holds none.
     private func held() throws -> DeviceKeys {
-        try DeviceKeys(sig: stored(.sig), roster: stored(.roster), storage: factory.storage)
+        let sig = try stored(.sig).key
+        let roster = try stored(.roster)
+        return DeviceKeys(sig: sig, roster: roster.key, storage: factory.storage, rosterGuard: roster.rosterGuard)
     }
 
-    /// The key kept for `slot`, or a new one made and kept when there is none.
-    private func stored(_ slot: KeySlot) throws -> any SigningKey {
+    /// The key kept for `slot` and the guard its record names (`biometry` when it names none, as `sig`'s never does), or a
+    /// new one made and kept when there is none.
+    private func stored(_ slot: KeySlot) throws -> Made {
         guard let secret = try store.read(slot.rawValue) else { return try replaced(slot) }
         let record = try JSONDecoder().decode(Record.self, from: secret)
         guard record.storage == factory.storage else {
             throw KeyRingError.storageMismatch(slot: slot, stored: record.storage, factory: factory.storage)
         }
-        return try factory.restore(slot, from: record.persisted)
+        return Made(key: try factory.restore(slot, from: record.persisted), persisted: record.persisted,
+                    rosterGuard: record.rosterGuard ?? .biometry)
     }
 
-    /// A new key for `slot`, kept in place of the old.
-    private func replaced(_ slot: KeySlot) throws -> any SigningKey {
-        let (key, persisted) = try factory.make(slot)
-        try keep(slot, persisted)
-        return key
+    /// A new key for `slot`, kept in place of the old: a `roster` key under the guard the factory gives now, kept with it.
+    private func replaced(_ slot: KeySlot) throws -> Made {
+        switch slot {
+        case .sig:
+            let (key, persisted) = try factory.make(.sig)
+            try keep(.sig, persisted)
+            return Made(key: key, persisted: persisted, rosterGuard: .biometry)
+        case .roster:
+            let made = try madeRoster()
+            try keep(.roster, made.persisted, rosterGuard: made.rosterGuard)
+            return made
+        }
     }
 
-    /// Keeps `persisted`, the bytes of a key the factory made, as `slot`'s record in place of the old.
-    private func keep(_ slot: KeySlot, _ persisted: Data) throws {
-        try store.write(slot.rawValue, JSONEncoder().encode(Record(storage: factory.storage, persisted: persisted)))
+    /// A new `roster` key, not yet kept, under the guard the factory gives now, read once (`KeyFactory.rosterGuard`).
+    private func madeRoster() throws -> Made {
+        let rosterGuard = factory.rosterGuard
+        let (key, persisted) = try factory.make(.roster, rosterGuard: rosterGuard)
+        return Made(key: key, persisted: persisted, rosterGuard: rosterGuard)
+    }
+
+    /// Keeps `persisted`, the bytes of a key the factory made, as `slot`'s record in place of the old, with `rosterGuard`
+    /// for a `roster` key.
+    private func keep(_ slot: KeySlot, _ persisted: Data, rosterGuard: RosterGuard? = nil) throws {
+        let record = Record(storage: factory.storage, persisted: persisted, rosterGuard: rosterGuard)
+        try store.write(slot.rawValue, JSONEncoder().encode(record))
     }
 
     /// Puts back `record`, `slot`'s record as the store gave it, or empties the slot when it held none.
@@ -196,16 +238,29 @@ public final class KeyRing: Sendable {
         }
     }
 
-    /// What the ring keeps for a slot.
+    /// What the ring keeps for a slot. `rosterGuard` is `roster`'s alone, left out of `sig`'s record.
     private struct Record: Codable {
         let storage: KeyStorageKind
         let persisted: Data
+        let rosterGuard: RosterGuard?
+
+        enum CodingKeys: String, CodingKey {
+            case storage, persisted
+            case rosterGuard = "roster_guard"
+        }
     }
 
-    /// A later pairing's fresh keys, each with the bytes `commitPairing()` keeps for it.
+    /// A key the factory made or the ring restored, with the bytes kept for it and, for `roster`, its guard.
+    private struct Made: Sendable {
+        let key: any SigningKey
+        let persisted: Data
+        let rosterGuard: RosterGuard
+    }
+
+    /// A later pairing's fresh keys, each with the bytes `commitPairing()` keeps for it, and `roster`'s guard.
     private struct StagedPair: Sendable {
         let sig: (key: any SigningKey, persisted: Data)
-        let roster: (key: any SigningKey, persisted: Data)
+        let roster: Made
     }
 }
 

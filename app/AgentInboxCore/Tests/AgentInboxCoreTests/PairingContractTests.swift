@@ -224,7 +224,8 @@ import AgentInboxCore
         let body = PairBody(code: "day6-mTEWr8OgGabwfPAjg", name: "iPhone", platform: "ios", model: "iPhone17,1", os: "26.2",
                             keyStorage: "secure-enclave", sigKey: Self.sigKey, rosterKey: Self.rosterKey, build: build,
                             rekey: "7c1e2b9a40d3")
-        #expect(String(decoding: CanonicalJSON.encode(body.json), as: UTF8.self) == #"{"build":{"commit":"0123456789abcdef0123456789abcdef01234567","profile_expires_at":"2026-11-14T22:20:05.311Z"},"code":"day6-mTEWr8OgGabwfPAjg","key_storage":"secure-enclave","model":"iPhone17,1","name":"iPhone","os":"26.2","platform":"ios","rekey":"7c1e2b9a40d3","roster_key":"BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E","sig_key":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"}"#)
+        // amended for work/mac: C6.2's roster_guard
+        #expect(String(decoding: CanonicalJSON.encode(body.json), as: UTF8.self) == #"{"build":{"commit":"0123456789abcdef0123456789abcdef01234567","profile_expires_at":"2026-11-14T22:20:05.311Z"},"code":"day6-mTEWr8OgGabwfPAjg","key_storage":"secure-enclave","model":"iPhone17,1","name":"iPhone","os":"26.2","platform":"ios","rekey":"7c1e2b9a40d3","roster_guard":"biometry","roster_key":"BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E","sig_key":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"}"#)
     }
 
     @Test func thePairingAndTheInviteReadBackAsKept() throws {

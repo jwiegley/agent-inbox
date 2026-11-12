@@ -24,6 +24,10 @@ public enum MetaKey: String, Sendable {
     /// approves goes in it before the approval is sent (`InboxStore.recordKnownDevice(_:)`, F13).
     case knownDevices
     case faceIDState, lastRefreshRequestAt
+    /// A `RosterGuard`: what guards the `roster` key the pairing in force enrolled (C4.4), saved with `faceIDState`, which
+    /// holds that guard's enrolment (`Platform.enrolmentState(of:)`). A pairing saved before the guard existed has none, read
+    /// as `biometry`.
+    case rosterGuard
     /// An `Int`, 0 when none is kept: how many Face ID enrolments saved at pairing had their `faceid` alarm raised before a
     /// pairing or a rekey saved the next. It numbers the alarm (`DeviceAlarm.faceIDChanged(at:epoch:)`), so that a change of
     /// the enrolment after a rekey raises an alarm of its own (ruling carried to Task 31).

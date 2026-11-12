@@ -73,8 +73,9 @@ public final class PairingFlow {
     /// or expired code is `Lines.pairCodeInvalid`. Then the LAN listener is probed, which raises the Local Network prompt
     /// (§13.1); the keys are taken (fresh ones, staged, once any key may have been enrolled: a stored pairing's, or keys the
     /// keychain holds without one, as after a delete and reinstall; for a rekey the enrolled `sig` and a new `roster`); and
-    /// `PairBody` goes (CC-31). A 202 whose comparison code differs from the device's own is `Lines.pairingCodesDiffer`; a
-    /// match stores Face ID's state now and shows the code. A refusal shows hera's line; no listener answering shows
+    /// `PairBody` goes (CC-31), declaring the guard the `roster` key was made under (`roster_guard`, C6.2). A 202 whose
+    /// comparison code differs from the device's own is `Lines.pairingCodesDiffer`; a match stores that guard and its
+    /// enrolment now (`Platform.enrolmentState(of:)`: Face ID's, a Mac's Touch ID's or Apple Watch's) and shows the code. A refusal shows hera's line; no listener answering shows
     /// `Lines.pairingCertificateMismatch` for a certificate the code does not pin, else `Lines.pairingHeraDidNotAnswer` when
     /// the probe reached the LAN listener and `Lines.allowLocalNetwork` when it did not.
     ///
@@ -116,7 +117,8 @@ public final class PairingFlow {
         }
         let body = PairBody(
             code: invite.code, name: app.platform.deviceName, platform: app.platform.platformName, model: app.platform.model,
-            os: app.platform.os, keyStorage: keys.storage.rawValue, sigKey: RequestSigning.base64url(keys.sig.publicKeyX963),
+            os: app.platform.os, keyStorage: keys.storage.rawValue, rosterGuard: keys.rosterGuard.rawValue,
+            sigKey: RequestSigning.base64url(keys.sig.publicKeyX963),
             rosterKey: RequestSigning.base64url(keys.roster.publicKeyX963), build: app.build, rekey: rekeyOf)
         let transport = app.platform.transport(pairing(invite, deviceId: rekeyOf ?? ""))
         let client = GatewayClient(
@@ -136,12 +138,15 @@ public final class PairingFlow {
             fail(Lines.pairingCodesDiffer)
             return
         }
-        let state = app.platform.biometryState()
+        let state = app.platform.enrolmentState(of: keys.rosterGuard)
         let stateBefore = try? app.store.meta(.faceIDState, as: Data.self)
+        let rosterGuardBefore = try? app.store.meta(.rosterGuard, as: RosterGuard.self)
         try? app.store.setMeta(.faceIDState, state)
+        try? app.store.setMeta(.rosterGuard, keys.rosterGuard)
         attempt.accepted = Accepted(
             pairing: pairing(invite, deviceId: accepted.deviceId), keys: keys, rekey: rekeyOf != nil, transport: transport,
-            postedAt: postedAt, faceIDState: state, faceIDStateBefore: stateBefore)
+            postedAt: postedAt, faceIDState: state, faceIDStateBefore: stateBefore, rosterGuard: keys.rosterGuard,
+            rosterGuardBefore: rosterGuardBefore)
         let shown = ComparisonCode.display(expected)
         comparisonCode = shown
         show(.confirm(code: shown))
@@ -166,7 +171,7 @@ public final class PairingFlow {
     /// Once hera takes the device, the pairing in force ends, unless it is the one kept next, as a rekey's is, a revocation of
     /// it on its way or met as it ends running to its end first (`InboxApp.endPairingInForce(before:)`); then the key ring
     /// commits the staged keys, retried every 2 s while it throws and never dropped then, since hera holds them (ruling 10b);
-    /// the pairing is stored with Face ID's state, a pairing's known devices become hera's whole roster as that answer gives
+    /// the pairing is stored with the `roster` key's guard and its enrolment, a pairing's known devices become hera's whole roster as that answer gives
     /// it, the `faceid` alarm of the enrolment it replaced is acknowledged and the next is numbered on
     /// (`InboxApp.faceIDEnrolmentReplaced()`); then `.paired`, and the app takes the pairing (`InboxApp.completePairing()`).
     ///
@@ -261,12 +266,14 @@ public final class PairingFlow {
         if await !app.completePairing() { show(.failed(line: Lines.storeCouldNotOpen)) }
     }
 
-    /// Stores what a pairing keeps (C6.2, §13.3): the pairing; Face ID's state, which the next launch compares; for a
-    /// pairing, hera's whole roster as the devices this one knows, so that none of them raises `unseen` (§13.3); and the
-    /// `faceid` alarm's epoch. Each write may be made again.
+    /// Stores what a pairing keeps (C6.2, §13.3): the pairing; the `roster` key's guard and its enrolment, which the next
+    /// launch compares, both written again since a pairing with another gateway wiped the store after the 202 saved them
+    /// (`InboxApp.forgetAnotherGateway(before:)`); for a pairing, hera's whole roster as the devices this one knows, so that
+    /// none of them raises `unseen` (§13.3); and the `faceid` alarm's epoch. Each write may be made again.
     private func keep(_ accepted: Accepted, roster: [Device]) throws {
         try app.store.setMeta(.pairing, accepted.pairing)
         try app.store.setMeta(.faceIDState, accepted.faceIDState)
+        try app.store.setMeta(.rosterGuard, accepted.rosterGuard)
         if !accepted.rekey {
             try app.store.setMeta(.knownDevices, roster.map(\.deviceId).sorted())
         }
@@ -285,12 +292,13 @@ public final class PairingFlow {
         show(.failed(line: line))
     }
 
-    /// Ends `attempt` unpaired: the keys it staged go, and the Face ID state it stored gives way to the one stored before,
-    /// unless another has been stored since, as by a revocation's wipe.
+    /// Ends `attempt` unpaired: the keys it staged go, and the enrolment and the guard it stored give way to the ones stored
+    /// before, unless another enrolment has been stored since, as by a revocation's wipe.
     private func end(_ attempt: Attempt) {
         app.keys.discardPairing()
         if let accepted = attempt.accepted, (try? app.store.meta(.faceIDState, as: Data.self)) == accepted.faceIDState {
             try? app.store.setMeta(.faceIDState, accepted.faceIDStateBefore)
+            try? app.store.setMeta(.rosterGuard, accepted.rosterGuardBefore)
         }
         if self.attempt === attempt { self.attempt = nil }
     }
@@ -371,9 +379,12 @@ private struct Accepted {
     let transport: any HTTPTransport
     /// When the pairing call went, from which hera keeps the pending device 10 minutes (C6.3).
     let postedAt: Date
-    /// Face ID's state at the 202, and the one the store held before it.
+    /// The enrolment of the `roster` key's guard at the 202 (`MetaKey.faceIDState`), and the one the store held before it.
     let faceIDState: Data?
     let faceIDStateBefore: Data?
+    /// The guard the `roster` key was made under, saved at the 202, and the one the store held before it.
+    let rosterGuard: RosterGuard
+    let rosterGuardBefore: RosterGuard?
 
     /// Whether a sync hera answered shows the device taken: any answer for a pairing, since hera answers a pending device
     /// `device_pending`; for a rekey, during which hera keeps the device active, a roster whose entry for the device holds
