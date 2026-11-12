@@ -16,6 +16,21 @@ public enum FlowResult: Equatable, Sendable {
     case uncertain(line: String)
 }
 
+/// What became of a held Chat, Chat about this or No, then chat (C3.3): the tap's result; the session's chat that hera's 202
+/// names, which the app opens at once, `nil` for anything but a 202; and whether hera asks first whether the text goes as a
+/// command (C11.1's `confirm_command`), whose Yes sends it again with `asCommand` under the same `message_id`.
+public struct HeldChat: Equatable, Sendable {
+    public let result: FlowResult
+    public let chatId: String?
+    public let asksCommand: Bool
+
+    public init(result: FlowResult, chatId: String?, asksCommand: Bool) {
+        self.result = result
+        self.chatId = chatId
+        self.asksCommand = asksCommand
+    }
+}
+
 /// A held write other than an answer (§6.6, C3.3, C3.4). `digest` and `readBatch` name what they act on; the others act on the
 /// item `AnswerFlow.write` is given.
 public enum WriteOp: Equatable, Sendable {
@@ -60,10 +75,11 @@ public enum WriteOp: Equatable, Sendable {
 /// and a lost answer that may not wait in the outbox, may be held on hera all the same: the hold hera reported while its call
 /// was out, or else a later sync, decides it (rulings on Task 23's lost Undo, Task 25b, and on F8, F9 and F23).
 ///
-/// A Reply is an answer to this machinery, under its `message_id`, held and undone, tracked and settled by its receipt as an
-/// answer is, but it never waits in the outbox (C3.3, §9.5): the text John wrote stays in its item's sheet draft
-/// (`sheetDrafts`) until hera takes it, and comes back there on an Undo, a dropped hold or a refused receipt, so that it is
-/// never lost; a Positron item's draft is in memory only and goes when the app leaves the front (C1.6).
+/// A Reply and a held Chat are answers to this machinery, each under its `message_id`, held and undone, tracked and settled
+/// by its receipt as an answer is, but neither ever waits in the outbox (C3.3, §9.5): the text John wrote, a Reply's or a
+/// No, then chat's, stays in its item's sheet draft (`sheetDrafts`) until hera takes it, and comes back there on an Undo, a
+/// dropped hold or a refused receipt, so that it is never lost; a Positron item's draft is in memory only and goes when the
+/// app leaves the front (C1.6).
 ///
 /// The flow belongs to one pairing. Once `InboxApp` closes it, as a revocation begins (`close()`), it refuses every write with
 /// C11.1's `device_revoked` line before anything is signed, sends and keeps nothing, and drops every reply that comes back for
@@ -375,22 +391,110 @@ public final class AnswerFlow {
     /// The line the device refuses a Reply of `text` to `item` with before anything is sent, `nil` when it may go:
     /// `reply(_:text:)` says in which order.
     private func replyRefusal(_ item: Item, text: String) -> String? {
+        dialogRefusal(item, escape: Self.escapeRefusal(item.escapes.reply, via: .routerText), text: text)
+    }
+
+    /// The line the device refuses a Reply or a held Chat on `item` with before anything is sent, in their order, `nil` when
+    /// it may go: `escape`, the item's escape's refusal, comes after an unknown value and before the item's own checks, and
+    /// `text`, `nil` for Chat about this, which takes none, is checked by `ReplyText` after them.
+    private func dialogRefusal(_ item: Item, escape: String?, text: String?) -> String? {
         if item.hasUnknownValues { return Lines.answerInThePane }
-        if let line = Self.escapeRefusal(item.escapes.reply, via: .routerText) { return line }
+        if let escape { return escape }
         guard item.deviceCanAct, DisplayDigest.compute(for: item) != nil else { return Lines.answerInThePane }
-        if let line = ReplyText.refusal(text) { return line }
+        if let text, let line = ReplyText.refusal(text) { return line }
         if queued.contains(item.id) { return queuedLine(item.id) }
         if let first = firstOnItsWay(to: item.id) { return first.line }
         if case .offline = connection { return Lines.notSentSend }
         return nil
     }
 
-    /// Why `escape` does not take text via `via` (C1.2): its `reason` when it is disabled with one, else `Needs the pane for
-    /// now`; `nil` when it is enabled via `via`.
-    private static func escapeRefusal(_ escape: Escape?, via: EscapeVia) -> String? {
+    /// Why `escape` is not this call's (C1.2): its `reason` when it is disabled with one, else `Needs the pane for now`; `nil`
+    /// when it is enabled via one of `vias`.
+    private static func escapeRefusal(_ escape: Escape?, via vias: EscapeVia...) -> String? {
         guard let escape else { return Lines.needsThePaneForNow }
-        if escape.enabled { return escape.via == via ? nil : Lines.needsThePaneForNow }
+        if escape.enabled { return escape.via.map(vias.contains) == true ? nil : Lines.needsThePaneForNow }
         return escape.reason ?? Lines.needsThePaneForNow
+    }
+
+    /// Places a held Chat on `item` (C3.3, CC-46): Chat about this, via `router-chat`, with `text` `nil`, which the router
+    /// chooses once its hold is due; or No, then chat, via `no-then-chat`, with John's `text`, which says what the agent
+    /// should do differently, after the dialog's No. Neither ever waits in the outbox, whatever the item's risk, and neither
+    /// has a swipe path.
+    ///
+    /// The device refuses as a Reply is refused (`reply(_:text:)`), in the same order, but for the escape: an item whose Chat
+    /// is not enabled via `router-chat` or `no-then-chat`, or a `text` that does not fit its via, a text for `router-chat`,
+    /// is refused with the escape's `reason` when it is disabled with one, else `Needs the pane for now`; and only a No,
+    /// then chat's text is checked by `ReplyText`. A text given is kept in `sheetDrafts`, of form `.noThenChat`, as a Reply's
+    /// is, on every refusal but a closed flow's, whatever the item's via now is, and goes under the same `message_id` while
+    /// it is unbound; Chat about this keeps no draft, and goes under a new `message_id` at each tap.
+    ///
+    /// Otherwise the strip reads `Chat · {title} · Undo` or `No, then chat · {title} · Undo` until the 202's `receipt.text`,
+    /// and the write, of op `chat`, is held, undone, tracked and settled as a Reply's: its 202 gives `chatId`, the session's
+    /// chat; hera's refusal shows its `error.reason`, and for 422 `confirm_command` asks first (`asksCommand`), its text and
+    /// `message_id` kept, so that the Yes goes again with `asCommand` under the same id; and a call that comes back with no
+    /// status is refused with `Not sent · Send`, unless John asked to undo it meanwhile, when its Undo waits for a sync.
+    /// `as_command` is `true` only for a No, then chat's text that starts with `!` or `/`, and only when `asCommand` says
+    /// John confirmed it.
+    public func heldChat(on item: Item, text: String?, asCommand: Bool) async -> HeldChat {
+        func refused(_ line: String, asksCommand: Bool = false) -> HeldChat {
+            HeldChat(result: .refused(line: line), chatId: nil, asksCommand: asksCommand)
+        }
+        if closed { return refused(Lines.deviceRevoked) }
+        let noThenChat = item.escapes.chat?.via == .noThenChat
+        /// Refuses at the tap, keeping the text of a No, then chat sheet, whatever the item's via now is.
+        func refusedAtTheTap(_ line: String) -> HeldChat {
+            guard let text else { return refused(line) }
+            let kept = keepRefused(text, for: item, form: .noThenChat, line: line)
+            return HeldChat(result: kept, chatId: nil, asksCommand: false)
+        }
+        if let line = heldChatRefusal(item, text: text, noThenChat: noThenChat) { return refusedAtTheTap(line) }
+        guard let digest = DisplayDigest.compute(for: item) else { return refusedAtTheTap(Lines.answerInThePane) }
+        let holdMs = self.holdMs
+        let draft = noThenChat ? sendingDraft(text ?? "", for: item, form: .noThenChat, digest: digest) : nil
+        let messageId = draft?.messageId ?? Ids.newUUID()
+        if let draft { setDraft(draft, for: item.id) }
+        let write = TrackedWrite(marks: [item.id], answerId: messageId, target: item.id, op: .chat)
+        write.sheet = draft
+        func heldLine(_ title: String?) -> String {
+            noThenChat ? Lines.noThenChatHeld(title) : Lines.chatHeld(title)
+        }
+        if Self.showsPositronText(item) { write.withheldLine = heldLine(nil) }
+        begin(write, line: heldLine(Self.shownTitle(of: item)))
+        let command = noThenChat && asCommand && (text.map { $0.hasPrefix("!") || $0.hasPrefix("/") } ?? false)
+        let body = HeldChatBody(
+            messageId: messageId, displayDigest: digest, text: noThenChat ? text : nil, asCommand: command, holdMs: holdMs)
+        switch await call(.heldChat(itemId: item.id, body: body)) {
+        case .accepted(let accepted):
+            boundMessageIds.insert(messageId)
+            if let draft { dropDraft(item.id, positron: draft.positron, messageId: messageId) }
+            await accept(write, accepted)
+            return HeldChat(result: .held(holdId: accepted.holdId), chatId: accepted.chatId, asksCommand: false)
+        case .refused(_, let refusal):
+            end(write)
+            keepUnsent(write, line: refusal.error.reason)
+            return refused(refusal.error.reason, asksCommand: refusal.error.code == "confirm_command")
+        case .unreadable:
+            if let draft { dropDraft(item.id, positron: draft.positron, messageId: messageId) }
+            return HeldChat(result: unreadable(write), chatId: nil, asksCommand: false)
+        case .lost:
+            if write.undoRequested {
+                keepUnsent(write, line: offlineLine)
+                return HeldChat(result: awaitSync(write, line: offlineLine, tone: .neutral), chatId: nil, asksCommand: false)
+            }
+            end(write)
+            keepUnsent(write, line: Lines.notSentSend)
+            return refused(Lines.notSentSend)
+        case .dropped:
+            return refused(Lines.deviceRevoked)
+        }
+    }
+
+    /// The line the device refuses a held Chat of `text` on `item`, a No, then chat when `noThenChat`, with before anything
+    /// is sent, `nil` when it may go: `heldChat(on:text:asCommand:)` says in which order.
+    private func heldChatRefusal(_ item: Item, text: String?, noThenChat: Bool) -> String? {
+        let escape = Self.escapeRefusal(item.escapes.chat, via: .routerChat, .noThenChat)
+            ?? (!noThenChat && text != nil ? Lines.needsThePaneForNow : nil)
+        return dialogRefusal(item, escape: escape, text: noThenChat ? text ?? "" : nil)
     }
 
     /// The text John left unsent in `item`'s sheet of `form`, `nil` for none (C3.3, §9.5): the draft the flow keeps; else, for
@@ -997,8 +1101,8 @@ public final class AnswerFlow {
     }
 
     /// The answer `answerId` to `itemId` settled with `receipt`: its writes leave `sending` and can no longer be undone, the
-    /// text a Reply's carries goes back into its sheet or for good by the receipt's state (`settleSheet`), and no other write
-    /// on the item is touched.
+    /// text a Reply's or a No, then chat's carries goes back into its sheet or for good by the receipt's state
+    /// (`settleSheet`), and no other write on the item is touched.
     private func settle(itemId: String, answerId: String, receipt: Receipt) {
         for write in onTheirWay + writes where write.answerId == answerId {
             settleSheet(of: write, receipt: receipt)
@@ -1679,7 +1783,8 @@ private struct WritePlan {
 private final class TrackedWrite {
     /// The items it makes `sending`.
     let marks: [String]
-    /// The answer's id, for an answer, and the `message_id`, for a Reply, which hera records as its answer's id (C3.3).
+    /// The answer's id, for an answer, and the `message_id`, for a Reply or a held Chat, which hera records as its answer's
+    /// id (C3.3).
     let answerId: String?
     /// The answer's option key, for an answer: the bar's `Sending {key}` while it is on its way (M11).
     let key: String?
@@ -1713,9 +1818,9 @@ private final class TrackedWrite {
     /// later that shows its item without it, or brings no hold of it, drops it. `nil` for an answer queued at the tap, which
     /// never left the device.
     var requestedAt: Date?
-    /// For a Reply: the draft it sent, which goes back into its item's sheet on an Undo, a dropped hold or a receipt that
-    /// puts it back, and goes for good on any other end (C3.3); `nil` once it has, and once the app has left the front for a
-    /// Positron item's (C1.6).
+    /// For a Reply or a No, then chat: the draft it sent, which goes back into its item's sheet on an Undo, a dropped hold or
+    /// a receipt that puts it back, and goes for good on any other end (C3.3); `nil` once it has, and once the app has left
+    /// the front for a Positron item's (C1.6), and for Chat about this, which carries no text.
     var sheet: SheetDraft?
 
     init(
