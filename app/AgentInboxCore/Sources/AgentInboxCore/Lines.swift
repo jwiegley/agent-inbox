@@ -425,6 +425,16 @@ public enum Lines {
     /// row).
     public static let scanHint = "Run agent-inbox pair on hera, then scan its code."
 
+    /// A Mac's pairing screen, which has no scanner: the line above Paste (C6.1, C11.7).
+    public static let pasteHint = "Paste the pairing link from agent-inbox pair on hera."
+    /// The Mac's paste control, the system's `PasteButton`, which draws this word itself (C11.7).
+    public static let paste = "Paste"
+    /// Pasted text that is no pairing link (C6.1, C11.7).
+    public static let notAPairingLink = "Not a pairing link."
+    /// A Mac's Debug build, the development gateway's, given a production gateway's code (C4.6, C11.7). A Mac's Release build
+    /// given a development code reads `codeForTheDevelopmentGateway`.
+    public static let macDebugGivenProductionCode = "This code is for production: pair the Mac's Release build."
+
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 
     // The device's line for each held write, shown from the tap until the gateway's `receipt.text` replaces it. `title` is the

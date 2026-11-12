@@ -68,7 +68,8 @@ public final class PairingFlow {
     /// Starts pairing with the code `url` carries, through to the comparison code (`.confirm`), or to the line that stops it.
     ///
     /// The link is parsed for the build's gateway (C4.6): a Simulator build refuses a production code with
-    /// `Lines.simulatorRefused`, a device build a development one with `Lines.codeForTheDevelopmentGateway`, and a malformed
+    /// `Lines.simulatorRefused`, a Mac's Debug build with `Lines.macDebugGivenProductionCode`, a device build and a Mac's
+    /// Release build a development one with `Lines.codeForTheDevelopmentGateway`, and a malformed
     /// or expired code is `Lines.pairCodeInvalid`. Then the LAN listener is probed, which raises the Local Network prompt
     /// (§13.1); the keys are taken (fresh ones, staged, once any key may have been enrolled: a stored pairing's, or keys the
     /// keychain holds without one, as after a delete and reinstall; for a rekey the enrolled `sig` and a new `roster`); and
@@ -87,7 +88,7 @@ public final class PairingFlow {
         do {
             invite = try PairingInvite.parse(url, now: app.now(), buildEnv: app.platform.env)
         } catch {
-            if attempt == nil { fail(Self.line(refusing: error)) }
+            if attempt == nil { fail(line(refusing: error)) }
             return
         }
         if let current = attempt { end(current) }
@@ -144,6 +145,18 @@ public final class PairingFlow {
         let shown = ComparisonCode.display(expected)
         comparisonCode = shown
         show(.confirm(code: shown))
+    }
+
+    /// Takes text pasted on a Mac's pairing screen (C6.1): a pairing link, its surrounding whitespace trimmed
+    /// (`DeepLink.pastedPairingLink(_:)`), goes to `InboxApp.open(_:)` as an opened link does, so that the question about
+    /// replacing a kept pairing applies to it too; any other text is `Lines.notAPairingLink` while no attempt runs, and leaves
+    /// an attempt that runs as it is.
+    public func pasted(_ text: String) async {
+        guard let url = DeepLink.pastedPairingLink(text) else {
+            if attempt == nil { fail(Lines.notAPairingLink) }
+            return
+        }
+        await app.open(url)
     }
 
     /// Waits for hera's terminal after a matching 202: polls `GET /v1/sync` every 2 s, signed with the attempt's keys under
@@ -306,11 +319,13 @@ public final class PairingFlow {
         }
     }
 
-    /// The line for a link `PairingInvite.parse` refuses (C4.6, C11.1): the other gateway's, which `wrongEnvironment` names
-    /// by the invite's `env`, and `pair_code_invalid`'s for a code that is malformed or has expired.
-    private static func line(refusing error: any Error) -> String {
+    /// The line for a link `PairingInvite.parse` refuses (C4.6, C11.1, C11.7): the other gateway's, which `wrongEnvironment`
+    /// names by the invite's `env`, a production code given to a Mac's Debug build saying which build to pair, and
+    /// `pair_code_invalid`'s for a code that is malformed or has expired.
+    private func line(refusing error: any Error) -> String {
         switch error as? PairingInviteError {
-        case .wrongEnvironment(.prod): Lines.simulatorRefused
+        case .wrongEnvironment(.prod):
+            app.platform.platformName == "macos" ? Lines.macDebugGivenProductionCode : Lines.simulatorRefused
         case .wrongEnvironment(.dev): Lines.codeForTheDevelopmentGateway
         case .malformed, .expired, nil: Lines.pairCodeInvalid
         }

@@ -26,6 +26,8 @@ struct AgentInboxApp: App {
                 RootView(app: app)
                     .modifier(NarrowWhenAsked())
             }
+            // Every link goes to the stream's window, one already open, so that on a Mac no link opens another (C6.1).
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
         .commands { KeyCommands() }
         .onChange(of: phase, initial: true) { _, phase in running.phaseChanged(to: phase) }

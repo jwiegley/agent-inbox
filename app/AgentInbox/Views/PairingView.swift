@@ -10,7 +10,9 @@ import SwiftUI
 /// `InboxApp.open`, as one the Camera app opens does. A camera the app may not use shows `Lines.cameraDenied` in place of
 /// the scanner, asked for first when John has not yet been asked, rather than an empty sheet (ruling on Task 31's scanner,
 /// Task 35b). While the device keeps a pairing, as during a rekey, the stream's title leads back to the stream. Every line
-/// is `PairingFlow`'s or hera's, shown as it stands. The Mac's build, which has no camera's scanner, leaves Scan out.
+/// is `PairingFlow`'s or hera's, shown as it stands. The Mac's build, which has no camera's scanner, shows
+/// `Paste the pairing link from agent-inbox pair on hera.` over the system's Paste in place of Scan; pasted text goes to
+/// `PairingFlow.pasted(_:)`, and a link opened on the Mac reaches `InboxApp.open` as on the iPhone (C6.1).
 struct PairingView: View {
     let app: InboxApp
     let flow: PairingFlow
@@ -47,6 +49,16 @@ struct PairingView: View {
                         .foregroundStyle(Theme.secondary)
                         .multilineTextAlignment(.center)
                 }
+                #else
+                Text(verbatim: Lines.pasteHint)
+                    .font(.body)
+                    .foregroundStyle(Theme.secondary)
+                    .multilineTextAlignment(.center)
+                // The system's paste control, drawn `Lines.paste`, which reads the pasteboard without asking.
+                PasteButton(payloadType: String.self) { strings in
+                    Task { @MainActor in await flow.pasted(strings.first ?? "") }
+                }
+                .controlSize(.large)
                 #endif
             }
             Spacer()

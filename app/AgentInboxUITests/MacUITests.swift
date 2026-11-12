@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Whether these tests run in the Mac's Catalyst build, where the tests of the Mac alone run and those that need an iPhone's
@@ -12,6 +13,22 @@ let onTheMac = false
 /// iPhone and the iPad skip these.
 @MainActor
 final class MacUITests: XCTestCase {
+    /// A pairing link of the development gateway's, as `agent-inbox --env dev pair` prints it.
+    static let devLink = "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305"
+
+    // On the Mac the runner's `UIPasteboard.general` is John's own clipboard: what it held goes back after each test. XCTest's
+    // `setUp()` and `tearDown()` are nonisolated, so the class's `@MainActor` does not reach their overrides, which XCTest
+    // calls on the main thread.
+    nonisolated(unsafe) private var pasteboardBefore: [[String: Any]] = []
+    override func setUp() {
+        super.setUp()
+        pasteboardBefore = UIPasteboard.general.items
+    }
+    override func tearDown() {
+        UIPasteboard.general.items = pasteboardBefore
+        super.tearDown()
+    }
+
     /// The app launched in fixture mode on `fixture`, its clock standing at the fixtures' time.
     func launch(_ fixture: String) -> XCUIApplication {
         let app = XCUIApplication()
@@ -29,5 +46,56 @@ final class MacUITests: XCTestCase {
         app.row("qna:2b3b5c56de32").tap()                                                        // the inspector shows a selection
         app.typeKey("i", modifierFlags: [.command, .option])
         XCTAssertTrue(app.staticTexts["inspector-status"].waitForExistence(timeout: 5))
+    }
+
+    /// The Mac's pairing screen has no scanner: a pairing link opened, as by `open '<link>'`, shows the comparison code.
+    func testAnOpenedPairingLinkShowsTheComparisonCode() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("unpaired")
+        XCTAssertTrue(app.staticTexts["Paste the pairing link from agent-inbox pair on hera."].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Scan"].exists)
+        app.open(URL(string: Self.devLink)!)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
+    }
+
+    /// A pairing link pasted as a terminal hands it over, with whitespace around it, pairs as an opened one does.
+    func testAPastedPairingLinkShowsTheComparisonCode() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("unpaired")
+        UIPasteboard.general.string = "  \(Self.devLink)\n"
+        app.buttons["Paste"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
+    }
+
+    /// Pasted text that is no pairing link says so.
+    func testPastedTextThatIsNoLinkSaysSo() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("unpaired")
+        UIPasteboard.general.string = "agentinbox://stream"
+        app.buttons["Paste"].tap()
+        XCTAssertTrue(app.staticTexts["Not a pairing link."].waitForExistence(timeout: 5))
+    }
+
+    /// Links opened again and again while the app runs reach the one stream window, and none adds a window.
+    func testLinksReachTheOneStreamWindow() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("stream-basic")
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        for link in ["agentinbox://stream", "agentinbox://item/2805c8d5d9dfcc11", "agentinbox://stream"] {
+            app.open(URL(string: link)!)
+            XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+        }
+        XCTAssertEqual(app.windows.count, 1)
+    }
+
+    /// A link that launches the app opens one window.
+    func testALinkThatLaunchesTheAppOpensOneWindow() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("stream-basic")                 // sets the fixture's launch arguments on `app`
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        app.terminate()
+        app.open(URL(string: "agentinbox://stream")!)    // launches it, with the same arguments
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.windows.count, 1)
     }
 }
