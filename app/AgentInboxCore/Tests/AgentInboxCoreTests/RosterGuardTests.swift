@@ -45,6 +45,22 @@ import Testing
         #expect(Lines.rosterGuardChanged(.companion, mac: true) == "Apple Watch changed: re-pair to approve or revoke devices")
         #expect(Lines.rosterGuardChanged(.userPresence, mac: true) == nil)
     }
+    @Test func theRosterRowNamesAGuardOtherThanBiometry() {
+        #expect(Lines.rosterDevice(platform: "macos", state: "pending", keyStorage: "secure-enclave", rosterGuard: "companion", isThisDevice: false)
+                == "macos · pending · secure-enclave · Apple Watch")
+        #expect(Lines.rosterDevice(platform: "macos", state: "active", keyStorage: "secure-enclave", rosterGuard: "user-presence", isThisDevice: true)
+                == "macos · active · secure-enclave · login password · this device")
+        #expect(Lines.rosterDevice(platform: "ios", state: "active", keyStorage: "secure-enclave", rosterGuard: nil, isThisDevice: false)
+                == "ios · active · secure-enclave")
+        #expect(Lines.loginPasswordOnly == "Its roster key is guarded by the login password only.")
+    }
+    @Test func aDeviceDecodesItsGuardAndAnOldGatewaysDeviceHasNone() throws {
+        let decoder = WireCoding.decoder   // as the client decodes
+        let with = #"{"device_id":"7c1e2b9a40d3","name":"Mac","platform":"macos","key_storage":"secure-enclave","roster_guard":"companion","state":"active","awaiting":[],"paired_at":null,"revoked_at":null,"approved_by":"terminal","sig_key_sha256":"\#(String(repeating: "a", count: 64))","roster_key_sha256":"\#(String(repeating: "b", count: 64))","build":null}"#
+        #expect(try decoder.decode(Device.self, from: Data(with.utf8)).rosterGuard == "companion")
+        let without = with.replacingOccurrences(of: #""roster_guard":"companion","#, with: "")
+        #expect(try decoder.decode(Device.self, from: Data(without.utf8)).rosterGuard == nil)
+    }
     /// The probe (ruling 11): on hera, which guards LocalAuthentication offers and which a Secure Enclave key can be made with.
     /// Each key is CryptoKit's, kept in no keychain, and dropped at once; nothing is signed, so nothing asks John.
     /// At most one key is made in a run: the guards are tried once each, in `order`, and the trying stops at the first key

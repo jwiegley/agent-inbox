@@ -33,6 +33,8 @@ struct HealthView: View {
     @State private var listener: Listener?
     /// The device John asked to revoke and has not yet confirmed.
     @State private var revoking: Device?
+    /// The device John asked to approve whose roster key the login password alone guards, not yet confirmed (C11.7).
+    @State private var approving: Device?
     /// Whether a roster act is on its way, so that a second tap sends nothing more.
     @State private var acting = false
     /// Where the roster's line goes: beside the breaker, or under the roster.
@@ -83,6 +85,16 @@ struct HealthView: View {
                 revoking = nil
             } label: {
                 Text(verbatim: Lines.cancel)
+            }
+        }
+        .confirmationDialog(
+            Text(verbatim: Lines.loginPasswordOnly), isPresented: approveConfirming, titleVisibility: .visible,
+            presenting: approving
+        ) { device in
+            Button {
+                approve(device)
+            } label: {
+                Text(verbatim: Lines.approve)
             }
         }
         .task { device = await app.thisDevice() }
@@ -323,20 +335,21 @@ struct HealthView: View {
     }
 
     /// A device on the roster: Approve while it is pending and awaits a device's approval alone (C6.5's `awaiting`;
-    /// `Device.awaitsADevicesApproval`, M53), and Revoke unless it is this device or revoked already.
+    /// `Device.awaitsADevicesApproval`, M53), confirmed first with `Lines.loginPasswordOnly` for a device whose roster key the
+    /// login password alone guards (C11.7), and Revoke unless it is this device or revoked already.
     private func rosterRow(_ device: Device) -> some View {
         let isThisDevice = device.deviceId == app.pairing?.deviceId
         return VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: device.name)
             Text(verbatim: Lines.rosterDevice(
                 platform: device.platform, state: device.state.rawValue, keyStorage: device.keyStorage,
-                isThisDevice: isThisDevice))
+                rosterGuard: device.rosterGuard, isThisDevice: isThisDevice))
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
             HStack(spacing: 8) {
                 if device.awaitsADevicesApproval {
                     Button {
-                        act(.roster) { await $0.approve(device) }
+                        if device.rosterGuard == "user-presence" { approving = device } else { approve(device) }
                     } label: {
                         Text(verbatim: Lines.approve)
                             .frame(minWidth: 44, minHeight: 44)
@@ -395,6 +408,16 @@ struct HealthView: View {
     private func revoke(_ device: Device) {
         revoking = nil
         act(.roster) { await $0.revoke(device) }
+    }
+
+    private var approveConfirming: Binding<Bool> {
+        Binding(get: { approving != nil }, set: { if !$0 { approving = nil } })
+    }
+
+    /// Approves `device`; one whose roster key the login password alone guards comes here once John has confirmed.
+    private func approve(_ device: Device) {
+        approving = nil
+        act(.roster) { await $0.approve(device) }
     }
 
     /// Makes one roster act, which Face ID asks for, one at a time; once hera has taken it, a sync brings the roster and the

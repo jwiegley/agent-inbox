@@ -744,7 +744,8 @@ private struct Gateway {
         let sha = { (key: String) in SHA256.hash(data: Data("\(key):\(id)".utf8)).hex }
         return reply(200, obj(["device": obj([
             "device_id": .string(id), "name": .string("iPad"), "platform": .string("ipados"),
-            "key_storage": .string("secure-enclave"), "state": .string(revoked ? "revoked" : "active"), "awaiting": .array([]),
+            "key_storage": .string("secure-enclave"), "roster_guard": .string("biometry"),
+            "state": .string(revoked ? "revoked" : "active"), "awaiting": .array([]),
             "rekey_pending": .bool(false),
             "paired_at": stamp(currentTime), "revoked_at": revoked ? stamp(currentTime) : .null,
             "approved_by": .string("device:\(Self.deviceId)"), "sig_key_sha256": .string(sha("sig")),

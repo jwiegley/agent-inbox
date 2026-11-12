@@ -934,11 +934,23 @@ public enum Lines {
     }
 
     /// A device on the roster (C6.5): `ipados · pending · secure-enclave`, its platform, state and key storage as the gateway
-    /// sent them, then `this device` for the one the app runs on.
-    public static func rosterDevice(platform: String, state: String, keyStorage: String, isThisDevice: Bool) -> String {
-        let parts = [platform, state, keyStorage] + (isThisDevice ? ["this device"] : [])
+    /// sent them, then its roster guard when it is not `biometry` (`Apple Watch` for `companion`, `login password` for
+    /// `user-presence`; C11.7), then `this device` for the one the app runs on.
+    public static func rosterDevice(
+        platform: String, state: String, keyStorage: String, rosterGuard: String? = nil, isThisDevice: Bool
+    ) -> String {
+        let guardName: [String] = switch rosterGuard {
+        case "companion": ["Apple Watch"]
+        case "user-presence": ["login password"]
+        default: []
+        }
+        let parts = [platform, state, keyStorage] + guardName + (isThisDevice ? ["this device"] : [])
         return parts.joined(separator: " · ")
     }
+
+    /// The title of Approve's confirmation for a device whose roster key the login password alone guards (C6.5's
+    /// `user-presence`, C11.7).
+    public static let loginPasswordOnly = "Its roster key is guarded by the login password only."
 
     /// The question asked before a revocation goes, which C3.6's `confirmed` stands for: `Revoke iPad?`, the device's name as it
     /// stands (an appendix A row).

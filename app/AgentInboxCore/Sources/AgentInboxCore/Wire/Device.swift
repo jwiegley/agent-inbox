@@ -2,10 +2,13 @@
 public struct Device: Codable, Hashable, Sendable {
     public var deviceId: String
     public var name: String
-    /// `ios`, `ipados` or `simulator`.
+    /// `ios`, `ipados`, `macos` or `simulator`.
     public var platform: String
     /// `secure-enclave` or `software`.
     public var keyStorage: String
+    /// What guards the device's roster key (C4.4, C6.2): `biometry`, `companion` or `user-presence`; `nil` from a gateway
+    /// that sends none, which reads as `biometry`.
+    public var rosterGuard: String?
     public var state: DeviceState
     /// `terminal` and `device`, whichever approvals are still missing; `[]` once active.
     public var awaiting: [String]
@@ -23,12 +26,13 @@ public struct Device: Codable, Hashable, Sendable {
     public init(
         deviceId: String, name: String, platform: String, keyStorage: String, state: DeviceState, awaiting: [String],
         pairedAt: WireTime?, revokedAt: WireTime?, approvedBy: String?, sigKeySha256: String, rosterKeySha256: String,
-        build: BuildReport?
+        build: BuildReport?, rosterGuard: String? = nil
     ) {
         self.deviceId = deviceId
         self.name = name
         self.platform = platform
         self.keyStorage = keyStorage
+        self.rosterGuard = rosterGuard
         self.state = state
         self.awaiting = awaiting
         self.pairedAt = pairedAt
