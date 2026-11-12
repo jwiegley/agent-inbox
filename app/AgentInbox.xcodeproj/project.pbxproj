@@ -86,6 +86,7 @@
 		32F74D207658A1A428587D8A /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
 		37B36D253170DF9DA020E555 /* NotSentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotSentSheet.swift; sourceTree = "<group>"; };
 		3DA91A7E986976F42E221B14 /* ShakeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetector.swift; sourceTree = "<group>"; };
+		446557B0F2BC7F4C46864D54 /* AgentInbox-mac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "AgentInbox-mac.entitlements"; sourceTree = "<group>"; };
 		45579C4EF37EB7114AC0E510 /* IPadUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadUITests.swift; sourceTree = "<group>"; };
 		4D54E94E408C8ECC85D190E0 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		4EDAC39AA571772E713855F6 /* ItemPassUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemPassUITests.swift; sourceTree = "<group>"; };
@@ -213,6 +214,7 @@
 		9729AC24D0D6BA687E170E97 /* AgentInbox */ = {
 			isa = PBXGroup;
 			children = (
+				446557B0F2BC7F4C46864D54 /* AgentInbox-mac.entitlements */,
 				B7061A7AEED005A9A4510762 /* AgentInboxApp.swift */,
 				753D65158661B0D788F2F1EA /* AppPlatform.swift */,
 				04E9505D61CD86B7B292BF96 /* Assets.xcassets */,
@@ -543,7 +545,9 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "AgentInbox/AgentInbox-mac.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_INJECT_BASE_ENTITLEMENTS[sdk=macosx*]" = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
@@ -568,6 +572,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "AgentInbox/AgentInbox-mac.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;

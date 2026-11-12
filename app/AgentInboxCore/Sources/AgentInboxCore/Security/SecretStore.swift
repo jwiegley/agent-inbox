@@ -40,11 +40,17 @@ public final class MemorySecretStore: SecretStore {
 ///
 /// It needs a process with an application identifier, as the app has: the package's test runner, on macOS and in the
 /// Simulator alike, gets `errSecMissingEntitlement` (-34018) from every write and delete.
+///
+/// A Mac's store passes `dataProtection: false` (C4.4): its items go to the login keychain, which needs no restricted
+/// entitlement and no profile, has no access group, and locks with the login session; there
+/// `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` is set but not honoured.
 public struct KeychainSecretStore: SecretStore {
     private let service: String
+    private let dataProtection: Bool
 
-    public init(service: String = "agentinbox.keys") {
+    public init(service: String = "agentinbox.keys", dataProtection: Bool = true) {
         self.service = service
+        self.dataProtection = dataProtection
     }
 
     public func read(_ account: String) throws -> Data? {
@@ -74,13 +80,14 @@ public struct KeychainSecretStore: SecretStore {
         if status != errSecItemNotFound { try check(status) }
     }
 
-    /// The query that names `account`'s item. It sets no access group, so the keychain uses the app's default one.
+    /// The query that names `account`'s item, in the data protection keychain or the login keychain as `dataProtection` says.
+    /// It sets no access group, so the data protection keychain uses the app's default one.
     func item(_ account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecUseDataProtectionKeychain as String: true,
+            kSecUseDataProtectionKeychain as String: dataProtection,
         ]
     }
 

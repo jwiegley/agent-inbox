@@ -188,6 +188,26 @@ roster-guard-probe chosen=user-presence
 
 hera has no Touch ID, and no companion is paired with it for LocalAuthentication, so it offers no Apple Watch approval and its `roster` key is guarded by the login password: `roster_guard` `user-presence`. Whether John's Watch was on his wrist and unlocked was not seen, since nobody was asked during the run; with none paired, its state could not change the result. No code depends on this result. Task 13 runs the probe again just before its pairing and expects the guard it prints, which reads `companion` only once a Watch is paired with hera for approvals and a key with its flags can be made.
 
+### Signing, the sandbox and the keychain
+
+The Mac build runs in the App Sandbox with the network client alone beside it (§11): `AgentInbox/AgentInbox-mac.entitlements` holds exactly `com.apple.security.app-sandbox` and `com.apple.security.network.client`, both `true`, and `project.yml` gives it to the Mac SDK alone (`CODE_SIGN_ENTITLEMENTS[sdk=macosx*]`), so the iOS build carries no entitlements file, as before. Xcode adds `com.apple.security.get-task-allow`, which lets a debugger attach, to every build but an archive; a Mac Release build leaves it out (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS[sdk=macosx*]: NO` on the Release configuration) and signs with the two alone, while a Debug build keeps it, and its `build-for-testing` adds Xcode's own exceptions for the test runner as well. The checks, from the repository's root, with a local signature:
+
+```sh
+xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configuration Release \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath app/build/mac-release \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+codesign -d --entitlements - --xml app/build/mac-release/Build/Products/Release-maccatalyst/AgentInbox.app | plutil -p -
+# "com.apple.security.app-sandbox" => true and "com.apple.security.network.client" => true, nothing else
+xcodebuild -showBuildSettings -project app/AgentInbox.xcodeproj -scheme AgentInbox \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.4.1' | grep -c 'CODE_SIGN_ENTITLEMENTS = .'   # 0
+```
+
+The Mac keeps its two key blobs in the login (file-based) keychain, under its build's service (`agentinbox.keys` in Release, `agentinbox.keys.dev` in Debug, C4.6): `KeychainSecretStore(service:dataProtection: false)` sets `kSecUseDataProtectionKeychain` to `false`. So the app needs no restricted entitlement, no enforced provisioning profile and no device registration for a profile's sake, and its keys stay across rebuilds signed by the same team identity. The login keychain has no access group, and it does not honour `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, which the store still sets: it locks its items with the login session instead (C4.4). The iPhone and the iPad keep the data protection keychain. This holds only once J2 and J3 pass. If J3 shows a keychain prompt, or the items are lost after a rebuild, stop and report to the coordinator for option (i): the data protection keychain with `keychain-access-groups`.
+
+The team-signed build, whether Xcode embeds a profile in it and enforces it, and whether hera must be registered as one of the team's devices, are John's row J2 (Task 13); whether the keys survive a rebuild with no keychain prompt is his row J3. Neither has been run. What they would overturn: J2 decides the Release build's provisioning flags in hera's refresh (Task 14) and whether a Mac build has a profile to report; J3, failing, overturns the login keychain itself, for option (i) above, a `keychain-access-groups` entitlement beside the two here and a profile the build cannot run without, which reshapes Task 14. The builds here are signed locally (`CODE_SIGN_IDENTITY=-`) or not at all (`CODE_SIGNING_ALLOWED=NO`); no committed file names a team.
+
+The Mac's build report (C9.4) reads `ExpirationDate` from `Contents/embedded.provisionprofile` when the bundle holds no `embedded.mobileprovision`, and a build without a profile, such as every locally signed one, leaves `profile_expires=` out.
+
 ## Runbook
 
 These are Task 40's steps and the checks that no automated test and no Simulator can make: they need the development gateway on hera, John's iPhone and iPad, a hardware keyboard, or John himself. **Steps 1 and 2 were run on 2026-11-11 in the Simulator; nothing else in this section has been run.** Every pairing needs John at hera's terminal. The development gateway asks no factor (C4.6): step 1 needs only the terminal's `y` at the confirmation of the comparison code. A production pairing, from step 3.2 on and in D1 to D4, asks hera's factor (localauth: an Apple Watch approval or Touch ID) at `agent-inbox pair`, before it prints its code, and again at the terminal's confirmation of the comparison code (C6.3). The device rows need his devices in his hands, with Face ID; the iPad's keyboard rows need a hardware keyboard. Each result goes in the last column with its date; a row whose result differs from what is expected stops the rows that depend on it until John has seen it.

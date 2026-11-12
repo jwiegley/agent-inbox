@@ -31,4 +31,12 @@ import Testing
         #expect(values[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
         #expect(values.count == 2)
     }
+
+    @Test func theMacsKeychainItemsAreTheLoginKeychainsUnderTheBuildsService() {
+        let item = KeychainSecretStore(service: "agentinbox.keys.dev", dataProtection: false).item("sig")
+        #expect(item[kSecAttrService as String] as? String == "agentinbox.keys.dev")
+        #expect(item[kSecUseDataProtectionKeychain as String] as? Bool == false)
+        #expect(item.count == 4)
+        #expect(KeychainSecretStore().item("sig")[kSecUseDataProtectionKeychain as String] as? Bool == true)
+    }
 }

@@ -879,7 +879,7 @@ The gateway, in this order: caps and per-address rate; header grammar (C4.1); `c
 
 | Key | Made | Access | Signs |
 |---|---|---|---|
-| `sig` | at first launch, and afresh at each new pairing (CC-31); in the Secure Enclave, P-256, in the default keychain access group, so it survives each reinstall; on a Mac, under its build's keychain service (C4.6) | `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometric condition | every request except the three below |
+| `sig` | at first launch, and afresh at each new pairing (CC-31); in the Secure Enclave, P-256, in the default keychain access group, so it survives each reinstall; on a Mac, in the login keychain under its build's service (C4.6), which has no access group | `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometric condition; on a Mac the login keychain locks the item with the login session rather than by `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` | every request except the three below |
 | `roster` | the same; also afresh at a rekey (C6.4) | `.biometryCurrentSet` (Face ID, or Touch ID on a Mac that has it); on a Mac without Touch ID, Apple Watch approval (`.companion`) where the Mac offers it, else the login password (`.userPresence`); evaluated afresh each time (no reuse window). The pairing body's `roster_guard` names which (C6.2) | `POST /v1/devices/{id}/approve`, `POST /v1/devices/{id}/revoke`, `POST /v1/breaker/reset` |
 
 - **CC-26.** Each call accepts exactly one key type. A roster call signed with `sig` gets 403 `roster_required`; any other call signed with `roster` gets 403 `sig_required`.

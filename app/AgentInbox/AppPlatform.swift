@@ -6,10 +6,11 @@ import UIKit
 import AgentInboxFixtures
 #endif
 
-/// The `Platform` the app runs on (§3.3, §11, §13.1, §13.3, §13.7): the keychain, the Secure Enclave on a device and a Mac
-/// and software keys in the Simulator, the pinned transport, the badge, the store under Application Support with complete
-/// protection, the build's own report, `prod` on a device and `dev` in the Simulator, a Mac's Debug build `dev` and its
-/// Release build `prod`, each with its own keychain service and store directory (C4.6), and the device's clock and zone.
+/// The `Platform` the app runs on (§3.3, §11, §13.1, §13.3, §13.7): the keychain (on a Mac the login keychain, C4.4), the
+/// Secure Enclave on a device and a Mac and software keys in the Simulator, the pinned transport, the badge, the store under
+/// Application Support with complete protection, the build's own report, `prod` on a device and `dev` in the Simulator, a
+/// Mac's Debug build `dev` and its Release build `prod`, each with its own keychain service and store directory (C4.6), and
+/// the device's clock and zone.
 ///
 /// A Debug build launched with `-AIFixture <name>` runs on the fixtures instead: `FakeGateway(fixture: name)` (`name` names a
 /// file in `AgentInboxFixtures/Resources`, `unpaired` runs `stream-basic` with no pairing, and `unopenable` has a store whose
@@ -24,7 +25,8 @@ enum AppPlatform {
         if let fixture { return fixturePlatform(fixture) }
         #endif
         return Platform(
-            secrets: KeychainSecretStore(service: PlatformNames.keychainService(env: env, mac: mac)), keyFactory: keyFactory,
+            secrets: KeychainSecretStore(service: PlatformNames.keychainService(env: env, mac: mac), dataProtection: !mac),
+            keyFactory: keyFactory,
             transport: { PinnedTransport(lan: $0.lan, wg: $0.wg, pin: $0.pin) }, badge: AppBadge(),
             protector: CompleteFileProtector(),
             storeDirectory: URL.applicationSupportDirectory.appending(
