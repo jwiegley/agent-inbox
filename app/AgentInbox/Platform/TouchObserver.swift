@@ -15,14 +15,24 @@ final class Touches {
     var scrollHolder: String { "scroll \(window)" }
 }
 
-/// A gesture recognizer on the whole window that never claims a touch: it reports when the first touch goes down and when
-/// the last one lifts or is cancelled, and lets every touch through to the views and their gestures as if it were not there.
+/// Where a key press goes, from the window's `TouchObserver` or a command of the menu bar: to `InboxApp.keyed()`, which
+/// `Running` sets when it makes the model, so that a key in the app is presence as a touch is (CC-16, §11).
+@MainActor
+enum KeyActivity {
+    static var noted: (@MainActor () -> Void)?
+}
+
+/// A gesture recognizer on the whole window that never claims a touch or a press: it reports when the first touch goes down
+/// and when the last one lifts or is cancelled, and each key that goes down, and lets every touch and press through to the
+/// views and their gestures as if it were not there.
 final class TouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let onChange: (_ isDown: Bool) -> Void
+    private let onPress: () -> Void
     private var touchesDown = 0
 
-    init(onChange: @escaping (_ isDown: Bool) -> Void) {
+    init(onChange: @escaping (_ isDown: Bool) -> Void, onPress: @escaping () -> Void) {
         self.onChange = onChange
+        self.onPress = onPress
         super.init(target: nil, action: nil)
         cancelsTouchesInView = false
         delaysTouchesBegan = false
@@ -33,6 +43,11 @@ final class TouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if touchesDown == 0 { onChange(true) }
         touchesDown += touches.count
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        onPress()
+        super.pressesBegan(presses, with: event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -112,10 +127,12 @@ private struct TouchObserverInstaller: UIViewRepresentable {
             super.didMoveToWindow()
             guard let window, !(window.gestureRecognizers ?? []).contains(where: { $0 is TouchObserver }) else { return }
             let touches = touches, onDown = onDown
-            window.addGestureRecognizer(TouchObserver { isDown in
-                touches.isDown = isDown
-                if isDown { onDown() }
-            })
+            window.addGestureRecognizer(TouchObserver(
+                onChange: { isDown in
+                    touches.isDown = isDown
+                    if isDown { onDown() }
+                },
+                onPress: { KeyActivity.noted?() }))
         }
     }
 }

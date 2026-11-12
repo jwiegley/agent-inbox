@@ -637,6 +637,8 @@ struct KeyCommands: Commands {
     {
         let screen = item ?? stream, window = window, bare = key != nil && modifiers.isSubset(of: .shift)
         return Button {
+            // A command is a key press, whether or not the screen takes it: presence (CC-16).
+            KeyActivity.noted?()
             guard action == .escape || !KeyCommands.presenting, !(bare && Typing.watch.isTyping()) else { return }
             (screen?.command(action) ?? window?.command(action, screen))?()
         } label: {

@@ -232,6 +232,8 @@ public final class InboxApp {
     /// them, and never hears him in front after he has left (`report(_:via:)`; the re-review of slice A).
     @ObservationIgnored private var presenceReport: Task<Void, Never>?
     @ObservationIgnored private var inFront = false
+    /// When John last did something in the app: its coming to the front, a touch, or a key press (CC-16, §11).
+    @ObservationIgnored private var lastActivityAt: Date?
     /// Counts each coming to and leaving the front, and each revocation, so that a foreground that waited can tell that the
     /// app has left the front since.
     @ObservationIgnored private var visits = 0
@@ -305,6 +307,7 @@ public final class InboxApp {
         visits += 1
         let visit = visits
         inFront = true
+        lastActivityAt = now()
         noteFaceIDChange()
         try? timing.resumed()
         startTicking()
@@ -443,7 +446,19 @@ public final class InboxApp {
     public func touched(by holder: String = "") {
         let at = now()
         stream.touched(at: at)
+        lastActivityAt = at
         stream.setHolding(true, by: holder)
+        guard inFront, let client, let body = presence.touched(at: at) else { return }
+        report(body, via: client)
+    }
+
+    /// A key went down, from the keyboard or a command of the menu bar: a touch for presence and the filter's idle clock, as
+    /// `touched(by:)` is, that holds no arrivals, since no finger is on the list (CC-16, §5.5, §11). An iPad's keyboard counts
+    /// the same.
+    public func keyed() {
+        let at = now()
+        stream.touched(at: at)
+        lastActivityAt = at
         guard inFront, let client, let body = presence.touched(at: at) else { return }
         report(body, via: client)
     }
