@@ -419,8 +419,8 @@ def test_importing_the_server_registers_every_held_ops_applier():
             "print(' '.join(sorted(HOLD_APPLIERS)))")
     out = subprocess.run([sys.executable, "-c", code], cwd=GATEWAY, env={**os.environ, "PYTHONPATH": str(GATEWAY)},
                          check=True, capture_output=True, text=True).stdout.split()
-    assert out == sorted(["answer", "read", "read-batch", "unread", "more", "drop", "message", "done", "digest",
-                          "undo-decision"])
+    assert out == sorted(["answer", "read", "read-batch", "unread", "more", "drop", "message", "resend", "done",
+                          "digest", "undo-decision"])
 
 def test_a_message_held_at_the_restart_is_not_sent_by_its_ops_on_drop(tmp_path):
     ctx = make_ctx(tmp_path); chat(ctx)

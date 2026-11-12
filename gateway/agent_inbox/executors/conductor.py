@@ -181,7 +181,7 @@ _LATE = "late"  # the baseline's mark of a row held for want of a reply in its h
 _MARKED_LATE = f"CASE WHEN json_valid(baseline) THEN json_extract(baseline, '$.{_LATE}') END = 1"
 _GONE = ("stopped", "deleted", "error")  # a session no longer active, as the copy's `Live.validate` reads one
 _BEGINS = ("more", "digest")  # the sends whose reply begins the steward's chat when it has none (§7.1)
-_JOHNS = ("message", "more", "digest")  # John's own asks, whose reply brings a chat done for now back (§7.3, §7.8)
+_JOHNS = ("message", "resend", "more", "digest")  # John's own asks, whose reply brings a chat done for now back (§7.3)
 _ON_QUESTION = ("more", "drop")  # the steward calls on a steward question, `<q-id> more` and `<q-id> drop` (C8.6)
 _DIVIDER = "fresh-context"  # C2.2: "Fresh context 14:40", which the app composes from the message's `at`
 _BEFORE_S = 0.001  # a divider stands this far before John's message, a C0.3 timestamp's one millisecond
@@ -576,7 +576,23 @@ async def send_message(ctx: Context, chat: dict, message: dict) -> dict | None:
     lists, on the host and for the conductor, if any, that the chat names (`send`), and return the message's delivery
     as the send left it (`delivery_of`), None for a message no longer stored. The send writes it, with its outcome, on
     the message's row of `answers` and on the message while that is still `sending` (`_johns_outcome`)."""
-    await _send(ctx, chat["chat"]["session_id"], message["text"], chat_id=chat["id"], op="message", item_id=None,
+    return await _send_johns(ctx, chat, message, "message")
+
+
+async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
+    """Send again (C3.4, CC-20, §7.7): John's new `message`, stored under its `resend_id` with the text of the message
+    that it sends again and `sending` as its applier left it, sent by the direct route whatever `chat`'s route, a
+    discussion's included, to the session's current conversation, with a fresh identity and a fresh baseline, as any
+    send takes them (`send`), its row and its record op `resend`; and the message's delivery as the send left it, the
+    direct route's (C2.2), None for a message no longer stored."""
+    return await _send_johns(ctx, chat, message, "resend")
+
+
+async def _send_johns(ctx: Context, chat: dict, message: dict, op: str) -> dict | None:
+    """John's `message` sent once for his write `op`, `message` or `resend`, into the session of `chat` on the host and
+    for the conductor, if any, that the chat names, under the hold that its row of `answers` names, and its delivery as
+    the send left it, None for a message no longer stored."""
+    await _send(ctx, chat["chat"]["session_id"], message["text"], chat_id=chat["id"], op=op, item_id=None,
                 message_id=message["message_id"], device_id=message["device_id"], hold_id=_hold_of(ctx.db, message),
                 conductor=chat["asker"]["conductor"], host=chat["asker"]["host"])
     stored = stored_message(ctx.db, turn_key(app_event(message["device_id"], message["message_id"])))
@@ -584,21 +600,27 @@ async def send_message(ctx: Context, chat: dict, message: dict) -> dict | None:
 
 
 def _hold_of(db: sqlite3.Connection, message: dict) -> str | None:
-    """The hold that carried John's `message`, as its row of `answers` names it; None for none."""
-    bound = db.execute("SELECT hold_id FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'message'",
-                       (message["device_id"], message["message_id"])).fetchone()
+    """The hold that carried John's `message`, as its row of `answers` names it (`_johns_write`); None for none."""
+    bound = _johns_write(db, message)
     return None if bound is None else bound["hold_id"]
 
 
+def _johns_write(db: sqlite3.Connection, message: dict) -> sqlite3.Row | None:
+    """The row of `answers` of John's write that carries `message`, a message's or a Send again's, with its `op` and
+    its `hold_id`; None for none."""
+    return db.execute("SELECT op, hold_id FROM answers WHERE device_id = ? AND answer_id = ? AND op IN ('message', "
+                      "'resend')", (message["device_id"], message["message_id"])).fetchone()
+
+
 def settle_cut_off_message(ctx: Context, chat_id: str, message: dict, now: float) -> bool:
-    """John's `message` in the chat `chat_id`, `sending` by this route when the gateway stopped, settled at the
-    gateway's startup, never sent (§4.7, UX-16); and whether it was settled here. One that a send's row names is that
-    row's, which `settle_cut_off` settles with it, and is left as it is. One that none names was cut off between its
-    applier's write and its send's row, which `_send` writes before anything is awaited, so that only a crash leaves
-    it, and agent-deck was never called for it: it is settled as `_cut_off` settles a send cut off before its baseline,
-    in one transaction (`_ended`): `refused`, `not_sent`, `Not sent`, on the message and its row of `answers`, the
-    chat's turn and its `parked` following, and the `conductor-send` record, its code `cut_off`, naming the hold and
-    the device and no send. A message no longer `sending` is left as it is."""
+    """John's `message` in the chat `chat_id`, a message's or a Send again's, `sending` by this route when the gateway
+    stopped, settled at the gateway's startup, never sent (§4.7, UX-16); and whether it was settled here. One that a
+    send's row names is that row's, which `settle_cut_off` settles with it, and is left as it is. One that none names
+    was cut off between its applier's write and its send's row, which `_send` writes before anything is awaited, so
+    that only a crash leaves it, and agent-deck was never called for it: it is settled as `_cut_off` settles a send cut
+    off before its baseline, in one transaction (`_ended`): `refused`, `not_sent`, `Not sent`, on the message and its
+    row of `answers`, the chat's turn and its `parked` following, and the `conductor-send` record, its code `cut_off`,
+    naming the write's op, its hold and the device and no send. A message no longer `sending` is left as it is."""
     key = turn_key(app_event(message["device_id"], message["message_id"]))
     db = ctx.db
     with txn(db):
@@ -609,10 +631,11 @@ def settle_cut_off_message(ctx: Context, chat_id: str, message: dict, now: float
             return False
         chat = get_item(db, chat_id)
         session_id = None if chat is None or chat["chat"] is None else chat["chat"]["session_id"]
-        attempt = _Send(session_id, chat_id, "message", None, message["message_id"], message["device_id"],
-                        _hold_of(db, message))
+        bound = _johns_write(db, message)
+        op, hold_id = ("message", None) if bound is None else (bound["op"], bound["hold_id"])
+        attempt = _Send(session_id, chat_id, op, None, message["message_id"], message["device_id"], hold_id)
         _ended(ctx, None, attempt, "refused", "not_sent", now, recorded="cut_off")
-    log_event("conductor.cut_off", chat=chat_id, message=message["message_id"], op="message", state="refused")
+    log_event("conductor.cut_off", chat=chat_id, message=message["message_id"], op=op, state="refused")
     return True
 
 

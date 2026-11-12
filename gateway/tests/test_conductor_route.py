@@ -23,6 +23,7 @@ def setup(tmp_path, send_reply=SENT):
     item.update(since="2026-11-07T22:10:00.000Z", stream="rest")
     item["asker"].update(session_id="5e6f7a8b-1794003600", title="nix-steward", steward="nix-steward", conductor="nix-steward")
     item["native"].update(steward="nix-steward", q_id="nix-4")
+    item["escapes"]["chat"] = {"enabled": True, "via": "conductor", "reason": None}  # as the steward shaper gives it
     put_item(ctx.db, item, float(NOW), ctx.tag_key)
     return ctx, d
 

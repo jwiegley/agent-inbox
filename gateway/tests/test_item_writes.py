@@ -18,6 +18,10 @@ def add(ctx, item_id, kind, **kw):
 def post(c, d, path, payload):
     return signed(c, "POST", path, body=json.dumps(payload).encode(), keyid=d + ".sig", scalar=1, created=NOW)
 
+def chat_by(via):
+    """An item's escapes whose Chat is enabled by `via`, as a shaper gives it (C1.2), and no other escape."""
+    return {"reply": None, "chat": {"enabled": True, "via": via, "reason": None}, "more": None, "drop": None}
+
 def test_read_noise_and_return(tmp_path, capsys):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     add(ctx, "qna:000000000001", "poll"); add(ctx, "page:" + "4" * 32, "notice"); add(ctx, "chat:0a1b2c3d-1794000000", "chat")
@@ -43,9 +47,12 @@ def test_read_noise_and_return(tmp_path, capsys):
 
 def test_reply_and_chat(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    add(ctx, "qna:000000000001", "poll")
-    add(ctx, "stq:nix-steward:nix-4", "poll", asker={"session_id": "5e6f7a8b-1794003600", "title": "nix-steward", "tool": "claude",
-        "host": "hera", "group": "conductor", "conductor": "nix-steward", "steward": "nix-steward", "topic": "nix-config"})
+    # Task 5b: an ordinary session's item opens its session's chat by the direct route (C3.3; the ruling 1 of phase 2A)
+    add(ctx, "qna:000000000001", "poll", escapes=chat_by("conductor"),
+        asker={**blank_item("qna:000000000001", "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"})
+    add(ctx, "stq:nix-steward:nix-4", "poll", escapes=chat_by("conductor"), asker={"session_id": "5e6f7a8b-1794003600",
+        "title": "nix-steward", "tool": "claude", "host": "hera", "group": "conductor", "conductor": "nix-steward",
+        "steward": "nix-steward", "topic": "nix-config"})
     async def go():
         async with client_for(build_app(ctx)) as c:
             r = await post(c, d, "/v1/items/qna:000000000001/reply", {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d",
@@ -54,7 +61,7 @@ def test_reply_and_chat(tmp_path):
             r = await post(c, d, "/v1/items/stq:nix-steward:nix-4/chat", {})
             assert (r.status, await r.json()) == (200, {"chat_id": "chat:5e6f7a8b-1794003600", "created": True})
             r = await post(c, d, "/v1/items/qna:000000000001/chat", {})
-            assert (await r.json())["error"]["code"] == "chat_unavailable"
+            assert (r.status, await r.json()) == (200, {"chat_id": "chat:0a1b2c3d-1794000000", "created": True})
     run(go())
 
 
@@ -547,7 +554,7 @@ def test_a_reply_to_an_item_held_or_decided_names_the_winner_and_the_switches_co
 
 def test_a_steward_questions_chat_is_its_stewards_conductor_chat_made_once(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    add(ctx, STQ, "poll")
+    add(ctx, STQ, "poll", escapes=chat_by("conductor"))
     async def go():
         async with client_for(build_app(ctx)) as c:
             first = await (await post(c, d, f"/v1/items/{STQ}/chat", {})).json()
@@ -564,13 +571,15 @@ def test_a_steward_questions_chat_is_its_stewards_conductor_chat_made_once(tmp_p
         ("accepted", STQ, STEWARD_CHAT, True), ("accepted", STQ, STEWARD_CHAT, False)]
 
 def test_an_item_whose_session_has_a_discussion_chat_opens_that_chat(tmp_path):
-    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    # Task 5b: the session's chat as `POST /v1/chats` opens it, the stored one while the catalog lists the session
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
     chat = blank_item(CHAT, "chat", "discussion")
     chat.update(since="2026-11-07T22:08:10.000Z", stream="rest")
     chat["chat"] = {"session_id": "0a1b2c3d-1794000000", "route": "pane", "binding": None, "turn": "john",
                     "parked": False, "live_line": None, "quick_replies": [], "last_agent_at": None}
     put_item(ctx.db, chat, float(NOW), ctx.tag_key)
-    add(ctx, QNA, "poll", asker={**blank_item(QNA, "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"})
+    add(ctx, QNA, "poll", escapes=chat_by("discussion"),
+        asker={**blank_item(QNA, "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"})
     async def go():
         async with client_for(build_app(ctx)) as c:
             r = await post(c, d, f"/v1/items/{QNA}/chat", {})
@@ -578,9 +587,10 @@ def test_an_item_whose_session_has_a_discussion_chat_opens_that_chat(tmp_path):
     assert run(go()) == (200, {"chat_id": CHAT, "created": False})
 
 def test_a_conductor_chat_is_no_discussion_chat_for_another_item_of_its_session(tmp_path):
-    # C3.3: only a steward question opens its steward's chat; a notice from the steward's own session opens none
+    # C3.3: a steward question opens its steward's chat; a notice from the steward's own session, which offers no Chat
+    # (Task 5b: `escapes.chat` null), opens none
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    add(ctx, STQ, "poll")
+    add(ctx, STQ, "poll", escapes=chat_by("conductor"))
     add(ctx, PAGE, "notice", asker={**blank_item(PAGE, "notice", "page")["asker"], "session_id": "5e6f7a8b-1794003600"})
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -589,9 +599,10 @@ def test_a_conductor_chat_is_no_discussion_chat_for_another_item_of_its_session(
     assert run(go()) == (422, "chat_unavailable")
 
 def test_chat_on_an_item_with_no_chat_to_open_is_unavailable(tmp_path):
-    ctx = make_ctx(tmp_path); d = enrol(ctx)  # no catalog: no steward's session is known
-    add(ctx, STQ, "poll"); add(ctx, PAGE, "notice", asker={**blank_item(PAGE, "notice", "page")["asker"],
-                                                           "session_id": "0a1b2c3d-1794000000"})
+    ctx = make_ctx(tmp_path); d = enrol(ctx)  # no catalog: no steward's session is known, and no session is listed
+    add(ctx, STQ, "poll", escapes=chat_by("conductor"))
+    add(ctx, PAGE, "notice", escapes=chat_by("conductor"), asker={**blank_item(PAGE, "notice", "page")["asker"],
+                                                                  "session_id": "0a1b2c3d-1794000000"})
     async def go():
         async with client_for(build_app(ctx)) as c:
             return [await refusal(await post(c, d, f"/v1/items/{item_id}/chat", {}))

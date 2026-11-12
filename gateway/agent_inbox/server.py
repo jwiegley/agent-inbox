@@ -365,11 +365,12 @@ async def _settle_messages(ctx: Context, now: float) -> None:
 
 def _sending_messages(ctx: Context) -> list[sqlite3.Row]:
     """The row of each message of John's still `sending`, in the order of their last change: its chat, its id, its
-    data and the payload of its row of `answers`, which names its route, None when it has none; a row whose data is
-    not JSON passed over (`_json_at`)."""
+    data and the payload of its row of `answers`, a message's or a Send again's, which names its route (a Send again's
+    always `conductor`, C3.4), None when it has none; a row whose data is not JSON passed over (`_json_at`)."""
     return ctx.db.execute(
         "SELECT m.chat_id, m.message_id, m.data, a.payload FROM messages AS m LEFT JOIN answers AS a "
-        f"ON a.device_id = {_json_at('m.data', '$.device_id')} AND a.answer_id = m.message_id AND a.op = 'message' "
+        f"ON a.device_id = {_json_at('m.data', '$.device_id')} AND a.answer_id = m.message_id "
+        "AND a.op IN ('message', 'resend') "
         f"WHERE {_json_at('m.data', '$.delivery.state')} = 'sending' ORDER BY m.seq").fetchall()
 
 

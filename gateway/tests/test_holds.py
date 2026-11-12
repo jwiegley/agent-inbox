@@ -814,10 +814,10 @@ def test_a_hold_whose_applier_passes_over_what_left_it_is_not_dropped_when_its_t
 # The review of Task 34: a hold's end, or its applier's failure, returns only the items that the hold itself holds.
 
 def test_the_ops_whose_holds_hold_no_item_say_so():
-    # More, Drop, Digest and D-n undo change no item, a message's hold holds the message, and an unread leaves its item
-    # marked read; the others hold an open item out of the stream while they wait.
+    # More, Drop, Digest and D-n undo change no item, a message's hold and Send again's hold their messages, and an
+    # unread leaves its item marked read; the others hold an open item out of the stream while they wait.
     assert [op for op in sorted(HOLD_APPLIERS) if not HOLD_APPLIERS[op].holds_target] == [
-        "digest", "drop", "message", "more", "undo-decision", "unread"]
+        "digest", "drop", "message", "more", "resend", "undo-decision", "unread"]
     assert [op for op in sorted(HOLD_APPLIERS) if HOLD_APPLIERS[op].holds_target] == [
         "answer", "done", "read", "read-batch"]
     assert Applier(recording([])).holds_target is True

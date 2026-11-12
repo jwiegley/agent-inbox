@@ -45,10 +45,22 @@ the engine's ticks (`match_replies`). A message that its applier sends nothing h
 `cancelled` on an undo, the app putting the text back in the composer, else `refused` with the drop's line, `Not sent:
 gateway restarted` after a restart (C2.2, C3.1).
 
-`POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20) is Send again, for a message that a turn held
-before its send keeps (§7.7). It binds the session's current conversation, which is R5's, slice 2's, so slice 1 refuses
-every one, after the body's shape, the kill switch and the breaker, and the chat: `resend_needs_pane` while the
-message's delivery offers Send again, else `resend_unavailable`. It binds no id and places no hold.
+`POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20, §7.7) is Send again, for a message that a turn
+held before its send keeps, with Send again offered. Its checks, in this order, the first failure its refusal: the
+body's shape (`resend_id` a lowercase UUID v4, `malformed`; `hold_ms`, `invalid_hold`); the switches and `router_drift`
+on the `conductor` path (`executors.router.writable_copy`), since Send again goes by the direct route whatever the
+chat's route; idempotency, by the device and `resend_id` over the chat id and the original message's id, a replay
+answering its 202 again; the chat, `not_found`, and one held or being sent, `already_answered`; `resend_unavailable`
+unless the original message's delivery offers `resend`; `resend_needs_pane` for a session that the catalog no longer
+lists, a context with no catalog listing none; `host_unreachable` while the catalog's last listing of the chat's host
+failed; and last the device's rate. Accepted, in one transaction: its hold, op `resend`, on the chat; the new message,
+John's, stored at once under `resend_id` with the original's text, `in_hold` with the hold, binding no discussion; its
+row of `answers`, keyed by the device and `resend_id`, bound to its tuple, with the original's id; the original's
+`resend` turned false; and the `resend` record. C3.1's 202 body, `op` `resend`, `target` the chat and `message_id` the
+`resend_id`. Its applier is the message's (`_apply_message`), which hands the new message to the direct route
+(`executors.conductor.send_again`): a fresh identity and baseline, the session's current conversation, the direct
+route's delivery (C2.2; the coordinator's ruling 2 of phase 2A). Its `on_drop` settles the new message as a message's
+does (`_message_dropped`) and offers the original's Send again once more (`_resend_dropped`).
 
 `POST /v1/chats/{chat_id}/done` (C3.4, §7.3) is Done for now, which lives only in the app: it types nothing, so it
 takes no typed-operation token and no path's pause, only the kill switch and the breaker (§13.10). It takes a chat in
@@ -70,7 +82,7 @@ Every one of these calls is recorded under its op, `chat`, `message`, `resend`, 
 accepted or refused, with the request's signature."""
 import json
 import sqlite3
-from typing import NoReturn
+from collections.abc import Awaitable, Callable
 
 from aiohttp import web
 
@@ -87,7 +99,8 @@ from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import apply_typed, open_chat, send_message, session_chat, steward_note
+from agent_inbox.executors.conductor import (apply_typed, open_chat, send_again, send_message, session_chat,
+                                             steward_note)
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
                                               repark, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
@@ -136,10 +149,11 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             accepted = _message(ctx, request, device_id, chat_id, body)
         return json_response(accepted, 202)
 
-    async def resend(request: web.Request) -> NoReturn:
-        """C3.4, CC-20: Send again, which slice 1 refuses (`_resend`). Each refusal is recorded as `resend`, with the
-        device, the chat, the message to send again as `resend_of` and the new one's id, `resend_id`, as `message_id`,
-        each where the request names one in its form."""
+    async def resend(request: web.Request) -> web.Response:
+        """C3.4, CC-20: Send again, held for `hold_ms` (C3.1): 202 with C3.1's body and the new message's id, a
+        replay's included, or the first refusal of `_resend`. Each is recorded as `resend`, with the device, the chat,
+        the message to send again as `resend_of` and the new one's id, `resend_id`, as `message_id`, each where the
+        request names one in its form."""
         device_id, chat_id, again = (request[DEVICE]["device_id"], request.match_info["chat_id"],
                                      request.match_info["message_id"])
         named = {"device_id": device_id, "message_id": None, "resend_of": _uuid(again), "target": _named_item(chat_id)}
@@ -147,7 +161,8 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             body = json_body(request)
         named["message_id"] = _uuid(body.get("resend_id"))
         with _refusal_recorded(ctx, request, "resend", **named):
-            _resend(ctx, chat_id, again, body)
+            accepted = _resend(ctx, request, device_id, chat_id, again, body)
+        return json_response(accepted, 202)
 
     async def done(request: web.Request) -> web.Response:
         """C3.4: Done for now, held for `hold_ms`: 202 with C3.1's body, or the first refusal of `_done`. Each is
@@ -265,7 +280,7 @@ def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str
     answer is (`writes.replay_bound`): C3.1's body with `replayed`."""
     due_at = replay_bound(ctx, request, bound, "message", binding, now, message_id=bound["answer_id"],
                           hold_id=bound["hold_id"])
-    return _accepted(bound["hold_id"], due_at, bound["target"], bound["answer_id"], replayed=True)
+    return _accepted(bound["hold_id"], due_at, "message", bound["target"], bound["answer_id"], replayed=True)
 
 
 def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str:
@@ -286,11 +301,8 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
     if route not in _ROUTES or (route == "discussion" and (chat["chat"]["binding"] is None
                                                            or not copycaps.of(ctx.db).r2)):
         raise GatewayError("needs_pane")
-    if route == "conductor":  # a host the catalog has not tried is no host known to be down
-        host = chat["asker"]["host"]
-        reach = None if ctx.catalog is None else ctx.catalog.hosts().get(host)
-        if reach is not None and not reach.reachable:
-            raise GatewayError("host_unreachable", host=host)
+    if route == "conductor":
+        _check_host(ctx, chat)
     text = outbound(given["text"])
     if looks_like_command(text) and not given["as_command"] and chat["asker"]["tool"] in _COMMAND_TOOLS:
         raise GatewayError("confirm_command")
@@ -298,6 +310,15 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
     if route == "conductor" and steward is not None:
         check_steward_text(text, given["confirm"], steward=steward, topic=chat["asker"]["topic"], tz=ctx.cfg.tz)
     return text
+
+
+def _check_host(ctx: Context, chat: dict) -> None:
+    """C3.4's check of the direct route's host: `host_unreachable` while the catalog's last listing of the chat's host
+    failed. A host that the catalog has not tried is no host known to be down."""
+    host = chat["asker"]["host"]
+    reach = None if ctx.catalog is None else ctx.catalog.hosts().get(host)
+    if reach is not None and not reach.reachable:
+        raise GatewayError("host_unreachable", host=host)
 
 
 def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, given: dict, text: str, binding: str,
@@ -321,24 +342,26 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
         append_audit(db, audit_body("message", now, request_sig=sig, device_id=device_id, message_id=message_id,
                                     target=chat["id"], hold_id=hold["hold_id"], verdict="accepted"), now)
     ctx.bus.notify()
-    return _accepted(hold["hold_id"], hold["due_at"], chat["id"], message_id, replayed=False)
+    return _accepted(hold["hold_id"], hold["due_at"], "message", chat["id"], message_id, replayed=False)
 
 
-def _accepted(hold_id: str, due_at: str | None, target: str, message_id: str, *, replayed: bool) -> dict:
-    """C3.1's 202 body of a message, every key in its order, with the message's id (C3.4)."""
-    return {**_hold_body(hold_id, due_at, "message", target, replayed=replayed), "message_id": message_id}
+def _accepted(hold_id: str, due_at: str | None, op: str, target: str, message_id: str, *, replayed: bool) -> dict:
+    """C3.1's 202 body of a message or a Send again, op `op`, every key in its order, with the new message's id
+    (C3.4)."""
+    return {**_hold_body(hold_id, due_at, op, target, replayed=replayed), "message_id": message_id}
 
 
 def _bound(db: sqlite3.Connection, hold_id: str) -> sqlite3.Row | None:
-    """The row of `answers` of the message that the hold `hold_id` holds, which names the message's device and id, as
-    the hold does not; None for a hold that no message call placed."""
-    return db.execute("SELECT device_id, answer_id, payload FROM answers WHERE hold_id = ? AND op = 'message'",
-                      (hold_id,)).fetchone()
+    """The row of `answers` of the message that the hold `hold_id` holds, a message's or a Send again's, which names
+    the message's device and id, as the hold does not; None for a hold that neither call placed."""
+    return db.execute("SELECT device_id, answer_id, payload FROM answers WHERE hold_id = ? AND op IN ('message', "
+                      "'resend')", (hold_id,)).fetchone()
 
 
 async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
-    """`HOLD_APPLIERS["message"]`: John's message carried to its route's executor once its hold falls due (§7.4 step
-    2). Before anything is awaited, in one transaction, the message still `in_hold` is set `sending`, on the message
+    """`HOLD_APPLIERS["message"]` and `HOLD_APPLIERS["resend"]`: John's message carried to its route's executor once its
+    hold falls due (§7.4 step 2), a Send again's always to the direct route's (`executors.conductor.send_again`, C3.4).
+    Before anything is awaited, in one transaction, the message still `in_hold` is set `sending`, on the message
     and on its row of `answers`, and the event streams are woken; then its route's executor is awaited with the chat
     and the message, and writes the outcome. A chat that a call made empty (`executors.conductor.empty`:
     `done_for_now` with no reason) comes into its run of the stream in that transaction (`lifecycle.reopen`; the plan's
@@ -353,7 +376,7 @@ async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
         key = None if bound is None else turn_key(app_event(bound["device_id"], bound["answer_id"]))
         message = None if key is None else stored_message(db, key)
         chat = get_item(db, hold["target"])
-        send = None if bound is None else _ROUTES.get(json.loads(bound["payload"])["route"])
+        send = None if bound is None else _sender(hold["op"], json.loads(bound["payload"])["route"])
         held = message is not None and message["delivery"]["state"] == "in_hold"
         if not held or chat is None or send is None:
             log_event("message.not_sent", target=hold["target"], hold=hold["hold_id"])
@@ -366,6 +389,12 @@ async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
     ctx.bus.notify()
     await send(ctx, chat, message)
     return None
+
+
+def _sender(op: str, route: str) -> Callable[[Context, dict, dict], Awaitable[object]] | None:
+    """The executor that carries a message of the write `op` accepted for `route`: Send again's own, by the direct
+    route whatever the chat's route (C3.4); else the route's (`_ROUTES`), None for a route that none carries."""
+    return send_again if op == "resend" else _ROUTES.get(route)
 
 
 def _message_dropped(ctx: Context, hold: dict) -> None:
@@ -405,21 +434,95 @@ def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict
 
 # Send again (C3.4, CC-20, §7.7).
 
-def _resend(ctx: Context, chat_id: str, message_id: str, body: dict) -> NoReturn:
-    """The checks of Send again, in their order, each a refusal: `resend_id` a lowercase UUID v4, else `malformed`, and
-    `hold_ms` (`_hold_ms`); the kill switch and the breaker; the chat, `not_found`; and then, since slice 1 binds no new
-    conversation (CC-20), `resend_needs_pane` for the chat's message `message_id` while its delivery offers Send again,
-    and `resend_unavailable` for any other, one the chat lacks included."""
-    if _uuid(body.get("resend_id")) is None:
+def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, message_id: str,
+            body: dict) -> dict:
+    """The checks of Send again of the chat's message `message_id`, in C3.4's order, and then its acceptance
+    (`_accept_resend`) or its replay: `resend_id` a lowercase UUID v4, else `malformed`, and `hold_ms` (`_hold_ms`);
+    the switches, the copy and the `conductor` path's pause (`executors.router.writable_copy`); idempotency, by the
+    device and `resend_id`, bound to the chat id and `message_id`, a replay answering C3.1's body again; the chat,
+    `not_found`, and one held or being sent, `already_answered` with the winner; the original message,
+    `resend_unavailable` unless its delivery offers Send again, one the chat lacks included; the session,
+    `resend_needs_pane` while the catalog does not list it; the host, `host_unreachable` (`_check_host`); and last the
+    device's rate. Nothing is awaited, so that the checks that read the store and the write see one state of it."""
+    resend_id = _uuid(body.get("resend_id"))
+    if resend_id is None:
         raise GatewayError("malformed")
-    _hold_ms(body)
-    ctx.switches.check_writes(ctx.clock.now())
-    if _chat(ctx, chat_id) is None:
+    hold_ms = _hold_ms(body)
+    now = ctx.clock.now()
+    writable_copy(ctx, now, "conductor")
+    binding = binding_sha256(chat_id, message_id)
+    bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
+                           (device_id, resend_id)).fetchone()
+    if bound is not None:
+        due_at = replay_bound(ctx, request, bound, "resend", binding, now, message_id=resend_id,
+                              resend_of=message_id, hold_id=bound["hold_id"])
+        return _accepted(bound["hold_id"], due_at, "resend", bound["target"], resend_id, replayed=True)
+    chat = _chat(ctx, chat_id)
+    if chat is None:
         raise GatewayError("not_found")
-    row = ctx.db.execute("SELECT data FROM messages WHERE chat_id = ? AND message_id = ?",
-                         (chat_id, message_id)).fetchone()
-    offered = row is not None and (json.loads(row["data"])["delivery"] or {}).get("resend") is True
-    raise GatewayError("resend_needs_pane" if offered else "resend_unavailable")
+    if chat["state"] in _IN_FLIGHT:
+        raise _chat_taken(ctx, chat, now)
+    original = _original(ctx.db, chat_id, message_id)
+    if original is None or not (original[1]["delivery"] or {}).get("resend"):
+        raise GatewayError("resend_unavailable")
+    if ctx.catalog is None or ctx.catalog.session(chat["chat"]["session_id"]) is None:
+        raise GatewayError("resend_needs_pane")
+    _check_host(ctx, chat)
+    ctx.switches.take_typed(device_id, False, now)
+    return _accept_resend(ctx, request, device_id, chat, original, resend_id, hold_ms, binding, now)
+
+
+def _original(db: sqlite3.Connection, chat_id: str, message_id: str) -> tuple[str, dict] | None:
+    """The chat's message `message_id` as `(its source key, the message)`; None for one the chat lacks."""
+    row = db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND message_id = ?",
+                     (chat_id, message_id)).fetchone()
+    return None if row is None else (row["source_key"], json.loads(row["data"]))
+
+
+def _accept_resend(ctx: Context, request: web.Request, device_id: str, chat: dict, original: tuple[str, dict],
+                   resend_id: str, hold_ms: int, binding: str, now: float) -> dict:
+    """Send again accepted, in one transaction (§12.9): its hold, op `resend`, on the chat, due `hold_ms` from now;
+    the new message, John's, stored under its turn's source key with `resend_id`, the original's text, `in_hold` with
+    the hold, binding no discussion, since the direct route carries it (C2.2); its row of `answers`, bound to its
+    tuple, with the original's id, which its `on_drop` reads; the original's `resend` turned false; and the `resend`
+    record, with the request's signature and the hold's id. C3.1's 202 body, `message_id` the `resend_id`."""
+    sig, db = request_sig(request), ctx.db
+    key, again = original
+    with txn(db):
+        hold = ctx.holds.place(device_id, "resend", chat["id"], hold_ms, now, request_sig=sig)
+        held = delivery("in_hold", None, hold_id=hold["hold_id"], due_at=hold["due_at"])
+        message = blank_message(chat["id"], resend_id, "john", ts(now))
+        message.update(via="app", device_id=device_id, text=again["text"], delivery=held)
+        put_message(db, message, now, turn_key(app_event(device_id, resend_id)), chat["positron"])
+        _offer_again(ctx, key, again, False, chat["positron"], now)
+        payload = {"route": "conductor", "resend_of": again["message_id"], "hold_ms": hold_ms}
+        bind_write(db, device_id, resend_id, "resend", chat["id"], binding, hold["hold_id"],
+                   new_receipt(held["state"], None, None, now), payload, sig, now)
+        append_audit(db, audit_body("resend", now, request_sig=sig, device_id=device_id, message_id=resend_id,
+                                    resend_of=again["message_id"], target=chat["id"], hold_id=hold["hold_id"],
+                                    verdict="accepted"), now)
+    ctx.bus.notify()
+    return _accepted(hold["hold_id"], hold["due_at"], "resend", chat["id"], resend_id, replayed=False)
+
+
+def _offer_again(ctx: Context, key: str, message: dict, offered: bool, positron: bool, now: float) -> None:
+    """In the caller's transaction: the message stored under `key`, its Send again `offered` or not (C2.2's
+    `resend`)."""
+    put_message(ctx.db, {**message, "delivery": {**message["delivery"], "resend": offered}}, now, key, positron)
+
+
+def _resend_dropped(ctx: Context, hold: dict) -> None:
+    """The `on_drop` of Send again, in the transaction that ends its hold: the new message settled as a message's
+    drop settles it (`_message_dropped`), and the original, while the chat still holds it, offering Send again once
+    more (C3.4). A hold that no Send again placed settles nothing."""
+    _message_dropped(ctx, hold)
+    bound = _bound(ctx.db, hold["hold_id"])
+    original = None if bound is None else _original(ctx.db, hold["target"],
+                                                    json.loads(bound["payload"])["resend_of"])
+    if original is None:
+        return
+    chat = get_item(ctx.db, hold["target"])
+    _offer_again(ctx, *original, True, True if chat is None else chat["positron"], ctx.clock.now())
 
 
 # Done for now (C3.4, §7.3, UX-9).
@@ -527,9 +630,10 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
                        note=steward_note(steward, decision), steward=steward, decision=decision)
 
 
-# A message's hold holds the message, and Digest and D-n undo change no item: none of them holds the chat out of the
-# stream, so that an undo or a drop of one leaves the chat to a Done for now that holds it meanwhile.
+# A message's hold and Send again's hold their messages, and Digest and D-n undo change no item: none of them holds the
+# chat out of the stream, so that an undo or a drop of one leaves the chat to a Done for now that holds it meanwhile.
 HOLD_APPLIERS["message"] = Applier(_apply_message, on_drop=_message_dropped, holds_target=False)
+HOLD_APPLIERS["resend"] = Applier(_apply_message, on_drop=_resend_dropped, holds_target=False)
 HOLD_APPLIERS["done"] = Applier(_apply_done)
 HOLD_APPLIERS["digest"] = Applier(apply_typed, holds_target=False)
 HOLD_APPLIERS["undo-decision"] = Applier(apply_typed, holds_target=False)
