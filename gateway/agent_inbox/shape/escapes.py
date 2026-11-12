@@ -8,12 +8,13 @@ goal draft's "Continue chatting" row, and `one_time`, R8's keys of a permission 
 route is served only while the card's router row is `pending`. Where a form offers an escape that no route carries,
 the escape is present and disabled (`OFF`). A permission dialog's always-allow row is never served, whatever its
 `one_time` says (`PERSISTENT_CHOICE`). An item that leaves its run, answered or closed, keeps no Reply, and its Chat is
-its session's chat, unheld (`closed_escapes`).
+its session's chat, unheld (`closed_escapes`); back in its run, its escapes fail closed until its shaper gives it its own
+again (`reopened_escapes`).
 """
 import re
 import sqlite3
 
-from agent_inbox.copycaps import Capabilities
+from agent_inbox.copycaps import NONE, Capabilities
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.sanitize import sanitize
@@ -134,6 +135,25 @@ def closed_escapes(item: dict, *, listed: bool, bound: bool) -> dict:
     if escapes["chat"] is not None:
         escapes["chat"] = session_chat_escape(listed, bound)
     return escapes
+
+
+def reopened_escapes(item: dict) -> dict:
+    """The escapes of `item` back in its run after a close gave it a closed item's (`closed_escapes`): what it had
+    before the close is not kept, and the closed item's are wrong for an open question (C1.2), so they fail closed
+    until its shaper gives it its own again. A chat, and an item with no Chat, keep theirs, as `closed_escapes` left
+    them. A router card takes its form's escapes with no route to carry them, `card_escapes` with no capability, no join
+    and its row not pending: no Reply for a permission dialog or a prose yes/no, else Reply and Chat present and
+    disabled. Any other item has Reply and Chat present and disabled, which a missed menu's and a pane modal page's
+    always are. The engine's next tick re-shapes a card, a steward question and a page whose source still holds it
+    open; it never re-shapes an open missed menu, whose escapes these are."""
+    escapes = dict(item["escapes"])
+    if item["chat"] is not None or escapes["chat"] is None:
+        return escapes
+    if item["id"].startswith("qna:"):
+        shaped = card_escapes(item["source"], {"options": {}}, joined=False, multi_select=False, tool=None,
+                              listed=False, bound=False, caps=NONE, row_pending=False)
+        return {**escapes, "reply": shaped["reply"], "chat": shaped["chat"]}
+    return {**escapes, "reply": _off(), "chat": _off()}
 
 
 def reach(db: sqlite3.Connection, catalog: Catalog | None, session_id: str | None) -> dict:

@@ -11,7 +11,7 @@ from collections.abc import Iterable
 
 from agent_inbox.clock import ts
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.shape.escapes import closed_escapes
+from agent_inbox.shape.escapes import closed_escapes, reopened_escapes
 from agent_inbox.vocab import POSITRON_REASONS, REASONS, line, positron_line
 
 # C1.4's states, and the three that keep an item in its run of the unread stream. `refused` stays in its run only
@@ -86,8 +86,12 @@ def reopen(item: dict, *, returned: bool = False) -> dict:
     """`item` back in its run of the unread stream, as a copy: state `open` with no reason (C1.4: back after an undo,
     an agent's new message, or Mark read's 4 hours). `marks.returned` says whether this is Mark read's return
     (`returned`), so the mark holds only while the item is back for that reason. A chat is no longer parked, since only
-    a chat done for now is (C1.2, C1.4)."""
+    a chat done for now is (C1.2, C1.4). An item whose close gave it a closed item's escapes, its state outside
+    ESCAPES_KEPT, has them fail closed until its shaper gives it its own again (`escapes.reopened_escapes`); one in
+    ESCAPES_KEPT, a held item given back among them, keeps its own."""
     out = copy.deepcopy(item)
+    if item["state"] not in ESCAPES_KEPT:
+        out["escapes"] = reopened_escapes(out)
     out.update(state="open", reason=None)
     out["marks"]["returned"] = returned
     if out["chat"] is not None:

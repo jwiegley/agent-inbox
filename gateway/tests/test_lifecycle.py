@@ -401,3 +401,51 @@ def test_mark_read_takes_its_callers_reach():
     out, _ = mark_read(card_with_router_escapes(), NOW, TZ, noise=False, reach=LISTED)
     assert (out["escapes"]["reply"], out["escapes"]["chat"]["via"]) == (None, "conductor")
     assert mark_read(card_with_router_escapes(), NOW, TZ, noise=False)[0]["escapes"]["chat"] == OFF
+
+# The review of Task 3, I1: a close gives an item a closed item's escapes, and reopen never leaves them standing on an
+# open question; they fail closed until the item's shaper gives it its own again (`escapes.reopened_escapes`).
+
+def missed_menu():
+    """A missed menu as `shape_missed_menu` gives it: Reply and Chat present and disabled, which no tick re-shapes."""
+    i = item("menu:0a1b2c3d-1794000000", blocking=True)
+    i["asker"]["session_id"] = "0a1b2c3d-1794000000"
+    i["escapes"].update(reply=OFF, chat=OFF)
+    i["marks"]["needs_pane"] = "Answer in the pane"
+    return i
+
+@pytest.mark.parametrize("returned", [False, True])  # Mark unread, and Mark read's 4-hour return
+def test_a_missed_menu_marked_read_then_back_has_its_escapes_present_and_disabled_again(returned):
+    menu = missed_menu()
+    read, _ = mark_read(menu, NOW, TZ, noise=False, reach=LISTED)
+    assert (read["escapes"]["reply"], read["escapes"]["chat"]["via"]) == (None, "conductor")
+    back = reopen(read, returned=returned)
+    assert back["escapes"] == menu["escapes"] and back["state"] == "open"
+
+@pytest.mark.parametrize("source,reply", [("menu", OFF), ("review", OFF), ("goal-draft", OFF), ("permission", None),
+                                          ("prose-yesno", None)])
+def test_a_card_back_in_its_run_has_its_forms_escapes_with_no_route_until_it_is_shaped_again(source, reply):
+    card = card_with_router_escapes()
+    card["source"] = source
+    closed = close(card, "marked_read", "marked_read", NOW, TZ, reach={"listed": True, "bound": True})
+    assert closed["escapes"]["chat"]["via"] == "discussion"
+    assert reopen(closed)["escapes"] == {"reply": reply, "chat": OFF, "more": None, "drop": None}
+
+def test_a_steward_question_back_in_its_run_has_reply_and_chat_disabled_and_keeps_more_and_drop():
+    on = {"enabled": True, "via": "conductor", "reason": None}
+    stq = item("stq:nix-steward:nix-4")
+    stq["asker"]["session_id"] = "5e6f7a8b-1794003600"
+    stq["escapes"] = {"reply": {"enabled": True, "via": "steward-condition", "reason": None}, "chat": on, "more": on,
+                      "drop": on}
+    back = reopen(close(stq, "answered", "answered", NOW, TZ, key="A", secs=9, reach=LISTED))
+    assert back["escapes"] == {"reply": OFF, "chat": OFF, "more": on, "drop": on}
+
+def test_an_item_whose_close_kept_its_escapes_and_a_chat_or_notice_reopened_keep_theirs():
+    for state in ("held", "uncertain", "refused"):  # a held item given back among them (holds.py), and the run's own
+        card = card_with_router_escapes()
+        card["state"] = state
+        assert reopen(card)["escapes"] == card["escapes"]
+    chat = prose_chat(state="done_for_now")
+    chat["escapes"]["chat"] = {"enabled": True, "via": "conductor", "reason": None}
+    assert reopen(chat)["escapes"] == chat["escapes"]
+    notice = close(item("pipe:router-changed:1", kind="notice"), "marked_read", "marked_read", NOW, TZ, reach=LISTED)
+    assert reopen(notice)["escapes"] == {"reply": None, "chat": None, "more": None, "drop": None}

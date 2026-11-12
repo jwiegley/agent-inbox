@@ -945,9 +945,9 @@ def test_a_card_being_sent_is_not_gone_from_a_clean_pass(tmp_path):
     run(engine.tick())
     assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "sending"
 
-def read_then_due(ctx, item_id, at):
-    """The stored item marked read at `at`, its return due at once."""
-    read, _ = mark_read(get_item(ctx.db, item_id), at, TZ, noise=False)
+def read_then_due(ctx, item_id, at, reach=None):
+    """The stored item marked read at `at` with `reach` (`lifecycle.close`'s), its return due at once."""
+    read, _ = mark_read(get_item(ctx.db, item_id), at, TZ, noise=False, reach=reach)
     put_item(ctx.db, read, at, ctx.tag_key)
     set_return_at(ctx.db, item_id, at)
 
@@ -996,6 +996,42 @@ def test_a_marked_read_missed_menu_comes_back_only_while_its_session_waits_in_it
     run(engine.tick())
     assert (get_item(ctx.db, f"menu:{ARES}")["state"], due_returns(ctx.db, T0 + 200)) == (
         state, [f"menu:{ARES}"] if due else [])
+
+# The review of Task 3, I1: Mark read gives an item a closed item's escapes, its session's chat unheld; back by the
+# return, a missed menu, which no tick re-shapes, has its own again, and a card never offers that chat while open.
+
+LISTED = {"listed": True, "bound": False}
+
+def test_a_missed_menu_back_by_its_return_has_reply_and_chat_present_and_disabled(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, menu_sources(T0))
+    for now in (T0, T0 + 180):
+        engine.sources = menu_sources(now)
+        run(engine.tick())
+    shaped = get_item(ctx.db, f"menu:{ARES}")["escapes"]
+    off = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    assert (shaped["reply"], shaped["chat"]) == (off, off)
+    read_then_due(ctx, f"menu:{ARES}", T0 + 190, reach=LISTED)
+    assert get_item(ctx.db, f"menu:{ARES}")["escapes"]["chat"]["via"] == "conductor"
+    for now in (T0 + 200, T0 + 205):
+        engine.sources = menu_sources(now)
+        run(engine.tick())
+        menu = get_item(ctx.db, f"menu:{ARES}")
+        assert (menu["state"], menu["marks"]["returned"], menu["escapes"]) == ("open", True, shaped)
+
+def test_a_card_back_by_its_return_never_offers_its_sessions_chat_and_is_shaped_again(tmp_path):
+    ctx, engine = settle(tmp_path)
+    shaped = get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]
+    read_then_due(ctx, "qna:2b3b5c56de32", T0 + 5, reach=LISTED)
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]["chat"]["via"] == "conductor"
+    seen = []
+    for now in (T0 + 10, T0 + 15):
+        engine.sources = snap([ROW], changed=False, now=now)
+        run(engine.tick())
+        card = get_item(ctx.db, "qna:2b3b5c56de32")
+        assert card["state"] == "open" and card["escapes"]["chat"]["via"] != "conductor"
+        seen.append(card["escapes"])
+    assert seen[-1] == shaped
 
 # The review of Task 30c: a page stored before `native.kind` takes, as the store opens at version 3, the kind that
 # version 2 read it as, so no tick stops on one; and an open item whose kind cannot be read all the same is passed over
