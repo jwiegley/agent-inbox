@@ -60,6 +60,7 @@ from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.routercopy import NO_COPY
+from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
@@ -206,7 +207,8 @@ class Notices:
             db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
             item = get_item(db, _item_id(check, row["episode"]))
             if item is not None and (item["stream"] is not None or item["state"] == "held"):
-                out = close(item, "cleared", "cleared", now, self.ctx.cfg.tz, variant=1)
+                out = close(item, "cleared", "cleared", now, self.ctx.cfg.tz, variant=1,
+                            reach=escapes.reach(db, self.ctx.catalog, item["asker"]["session_id"]))
                 if item["stream"] is not None or restate_held(db, item["id"], {"state": out["state"],
                                                                                "reason": out["reason"]}):
                     put_item(db, out, now, self.ctx.tag_key)

@@ -56,13 +56,14 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import match_replies, session_of_conductor
 from agent_inbox.executors.discussion import settle_left
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
-from agent_inbox.lifecycle import close, reopen, stream_of
+from agent_inbox.lifecycle import ESCAPES_KEPT, close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -92,6 +93,7 @@ _LEAVING = ("held", "sending")  # the states that a form's later tab takes an it
 _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu (§4.3 row 19)
 _REDETECTED = "resolved_elsewhere"  # the state of a missed menu that closed; a new one in its session reopens it
 _STEWARD_PANE = re.compile(rf"local/conductor-({STEWARD.pattern})")  # a steward's own conductor session (UX-7, SEC-5)
+_IN_FLIGHT = ("held", "sending", "awaiting_confirmation")  # an answer on its way: the item keeps its escapes (C1.2)
 
 # What a shaper decides of an item, every field that its source says; the stored item keeps the rest (`merge`).
 _SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "escapes", "blocking",
@@ -118,8 +120,10 @@ def merge(stored: dict | None, shaped: dict, *, keep: tuple[str, ...] = ()) -> d
     keeps its state. Two things are the shaper's all the same. A chat's `since` is its newest agent message (C1.1,
     §7.3). And the needs-pane mark is the shaper's (§4.9), but while the stored answer's receipt is R1's
     `label_mismatch` refusal and the item still shows the router row and fingerprint it refused, the item keeps its
-    own, since another answer would be refused the same (C8.2). Either way the stream is the one the item's state puts
-    it in (`lifecycle.stream_of`)."""
+    own, since another answer would be refused the same (C8.2). The stored item keeps its escapes while an answer is
+    on its way, `held`, `sending` or `awaiting_confirmation`, and once it has left its run, answered or closed, but for
+    a chat's, whose route the shaper says: the escapes its close gave it are read at the close and never again (C1.2).
+    Either way the stream is the one the item's state puts it in (`lifecycle.stream_of`)."""
     if stored is None:
         out = copy.deepcopy(shaped)
     else:
@@ -133,6 +137,8 @@ def merge(stored: dict | None, shaped: dict, *, keep: tuple[str, ...] = ()) -> d
         out["marks"] = {**stored["marks"], "needs_pane": marks["needs_pane"], "still_open": marks["still_open"]}
         if _label_refusal_stands(stored, shaped):
             out["marks"]["needs_pane"] = stored["marks"]["needs_pane"]
+        if stored["state"] in _IN_FLIGHT or (stored["state"] not in ESCAPES_KEPT and stored["chat"] is None):
+            out["escapes"] = copy.deepcopy(stored["escapes"])
     out["stream"] = stream_of(out)
     return out
 
@@ -186,6 +192,7 @@ class Engine(Withdrawal):
         self._first_rows: dict | None = None
         self._first_waiting_at: float | None = None
         self._report: Counter = Counter()
+        self._caps = copycaps.NONE  # the approved copy's capabilities, read once a tick (C8.9)
 
     async def run(self, stop: asyncio.Event) -> None:
         """A tick every 5 s until `stop` is set, each starting 5 s after the one before it started, or at once when that
@@ -228,6 +235,8 @@ class Engine(Withdrawal):
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
+        self._caps = copycaps.of(self.ctx.db)
+        self._read_reach(snap)
         seen = _first_start_read(self.ctx.db)
         if snap.router_rows is not None:
             await self._register_cards(snap, seen)
@@ -367,8 +376,10 @@ class Engine(Withdrawal):
 
     def _register_policy(self, row: RouterRow, snap: Snapshot) -> None:
         """A card that the standing policy answered, straight into the history, never into the stream (§4.3 row 6)."""
-        item = shape_card(row, join=None, session=_session(row, snap), positron_hosts=self.ctx.cfg.positron_hosts)
-        self._store(close(item, "policy", "policy", snap.now, self.ctx.cfg.tz), None, snap.now)
+        item = shape_card(row, join=None, session=_session(row, snap), positron_hosts=self.ctx.cfg.positron_hosts,
+                          caps=self._caps, bound=self._bound(row.identity.get("session")))
+        self._store(close(item, "policy", "policy", snap.now, self.ctx.cfg.tz, reach=self._reach(item)), None,
+                    snap.now)
 
     async def _register_card(self, row: RouterRow, snap: Snapshot) -> None:
         """Shape `row` as its own item, as the current step of its form, or as a later tab of its form, which returns
@@ -404,7 +415,8 @@ class Engine(Withdrawal):
         own = stored is None  # the row is an item of its own, new in this tick
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
-                          first_created=None if first is None else parse_ts(first["since"]), capture=pane)
+                          first_created=None if first is None else parse_ts(first["since"]), capture=pane,
+                          caps=self._caps, bound=self._bound(row.identity.get("session")))
         if (stored is not None and stored["form"] is not None and stored["native"]["router_id"] == row.id
                 and (join is None or not join.ok)):
             # A form's current step re-read to no join, a later step's (`stored` is then `first`) or the first tab's,
@@ -414,8 +426,8 @@ class Engine(Withdrawal):
                                   tool_use_id=stored["native"]["tool_use_id"])
         merged = merge(stored, item)
         later = first is not None and first["native"]["router_id"] != row.id
-        if later:
-            merged = reopen(merged)
+        if later:  # back in its run at a new step, with that step's escapes
+            merged = {**reopen(merged), "escapes": copy.deepcopy(item["escapes"])}
         written = self._store(merged, stored, snap.now)
         if later and first["state"] in _LEAVING:
             self._tell(written["id"], None)
@@ -586,7 +598,7 @@ class Engine(Withdrawal):
                 if found is None:
                     continue
                 answer, reply = found
-                settled = settle(item, answer, files, reply, now, tz=self.ctx.cfg.tz)
+                settled = settle(item, answer, files, reply, now, tz=self.ctx.cfg.tz, reach=self._reach(item))
                 if settled is None:
                     continue
                 _, fields, notice = settled
@@ -798,8 +810,8 @@ class Engine(Withdrawal):
         item = shape_missed_menu(session, minutes=minutes, pane_text=pane_text,
                                  positron_hosts=self.ctx.cfg.positron_hosts, first_seen=snap.now)
         merged = merge(stored, item)
-        if stored is not None:
-            merged = {**reopen(merged), "since": item["since"]}
+        if stored is not None:  # a new wait, with its escapes as shaped
+            merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
 
 

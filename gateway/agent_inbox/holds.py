@@ -71,6 +71,7 @@ from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
+from agent_inbox.shape import escapes
 from agent_inbox.store import append_event, get_item, head_seq, items_by_ids, put_item, txn
 from agent_inbox.vocab import RECEIPTS, GatewayError, already_answered_line
 
@@ -545,7 +546,8 @@ class Holds:
             item = get_item(db, item_id)
             if item is None or item["state"] != "held":
                 return 0
-            put_item(db, close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz), now, self.ctx.tag_key)
+            put_item(db, close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz, reach=self._reach(item)), now,
+                     self.ctx.tag_key)
         return 1
 
     def _uncertain(self, hold: dict, now: float, code: str) -> int:
@@ -565,7 +567,7 @@ class Holds:
             for item in items_by_ids(db, [hold["target"], *(hold["targets"] or ())]):
                 if ((item["state"] == "held" and self._holds(hold, item))
                         or (item["state"] == "sending" and holds_answer(item, hold["device_id"], hold["answer_id"]))):
-                    out = close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz)
+                    out = close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz, reach=self._reach(item))
                     put_item(db, with_receipt(out, hold["device_id"], hold["answer_id"], receipt), now,
                              self.ctx.tag_key)
                     moved += 1
@@ -625,12 +627,16 @@ class Holds:
                 else:
                     out = reopen(item, returned=item["marks"]["returned"])
                     if restart:
-                        out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz)
+                        out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz, reach=self._reach(out))
             out = with_receipt(out, row["device_id"], row["answer_id"], receipt)
             if out is not item:
                 put_item(db, out, now, self.ctx.tag_key)
         record_receipt(db, row["device_id"], row["answer_id"], receipt)
         on_drop(self.ctx, _as_given(row))
+
+    def _reach(self, item: dict) -> dict:
+        """`lifecycle.close`'s reach for `item`'s session (`escapes.reach`)."""
+        return escapes.reach(self.ctx.db, self.ctx.catalog, item["asker"]["session_id"])
 
     def _holds(self, hold: sqlite3.Row | dict, item: dict) -> bool:
         """Whether `item`, `held`, is held by `hold`, a row of `holds` or the Hold its applier got: only when the hold's

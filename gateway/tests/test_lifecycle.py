@@ -348,3 +348,56 @@ def test_mark_read_brings_an_item_back_once_at_most():
     assert mark_read(item("qna:000000000001"), NOW, TZ, noise=True, return_at=at)[1] is None  # noise: none at all
     chat = reopen(mark_read(prose_chat(), NOW, TZ, noise=False)[0], returned=True)
     assert mark_read(chat, NOW + 20000, TZ, noise=False)[1] is None
+
+
+# A closed item's escapes (C1.2).
+
+OFF = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+LISTED = {"listed": True, "bound": False}
+
+def card_with_router_escapes():
+    i = item("qna:2b3b5c56de32", blocking=True)
+    i["asker"]["session_id"] = "0a1b2c3d-1794000000"
+    i["escapes"].update(reply={"enabled": True, "via": "router-text", "reason": None},
+                        chat={"enabled": True, "via": "router-chat", "reason": None})
+    return i
+
+def card_with_no_session():
+    i = card_with_router_escapes()
+    i["asker"]["session_id"] = None
+    return i
+
+def test_closing_a_card_leaves_its_sessions_chat_unheld():
+    out = close(card_with_router_escapes(), "answered", "answered", NOW, TZ, key="1", secs=3, reach=LISTED)
+    assert out["escapes"]["reply"] is None
+    assert out["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+    bound = close(card_with_router_escapes(), "answered", "answered", NOW, TZ, key="1", secs=3,
+                  reach={"listed": True, "bound": True})
+    assert bound["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
+    assert close(card_with_no_session(), "resolved_elsewhere", "question_gone", NOW, TZ)["escapes"]["chat"] == OFF
+    assert close(card_with_router_escapes(), "refused", "refused", NOW, TZ,
+                 reach=LISTED)["escapes"]["reply"]["via"] == "router-text"
+
+def test_a_closed_card_whose_session_the_catalog_no_longer_lists_has_chat_off():
+    out = close(card_with_router_escapes(), "answered", "answered", NOW, TZ, key="1", secs=3,
+                reach={"listed": False, "bound": False})
+    assert out["escapes"]["chat"] == OFF
+    assert close(card_with_router_escapes(), "answered", "answered", NOW, TZ, key="1", secs=3)["escapes"]["chat"] == OFF
+
+@pytest.mark.parametrize("state", ["open", "refused", "uncertain", "held", "sending", "awaiting_confirmation"])
+def test_an_item_still_in_its_run_or_in_flight_keeps_its_escapes(state):
+    card = card_with_router_escapes()
+    code = "not_sent_restart" if state == "open" else "uncertain" if state in ("held", "sending") else state
+    assert close(card, state, code, NOW, TZ, reach=LISTED)["escapes"] == card["escapes"]
+
+def test_a_chat_closed_keeps_its_escapes_and_a_notice_with_no_chat_gains_none():
+    chat = prose_chat()
+    chat["escapes"]["chat"] = {"enabled": True, "via": "conductor", "reason": None}
+    assert close(chat, "done_for_now", "done_for_now", NOW, TZ)["escapes"] == chat["escapes"]
+    notice = item("pipe:router-changed:1", kind="notice")
+    assert close(notice, "cleared", "cleared", NOW, TZ, variant=1)["escapes"] == notice["escapes"]
+
+def test_mark_read_takes_its_callers_reach():
+    out, _ = mark_read(card_with_router_escapes(), NOW, TZ, noise=False, reach=LISTED)
+    assert (out["escapes"]["reply"], out["escapes"]["chat"]["via"]) == (None, "conductor")
+    assert mark_read(card_with_router_escapes(), NOW, TZ, noise=False)[0]["escapes"]["chat"] == OFF

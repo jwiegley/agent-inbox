@@ -1364,7 +1364,7 @@ def settles(monkeypatch, failing=None, notice=None):
     raises for `failing` and answers each other, with `notice`."""
     monkeypatch.setattr(engine_module, "settle_cut_off", lambda ctx, item, files, now: None)
     monkeypatch.setattr(engine_module, "sent_answer", lambda db, item: (item["answer"], None))
-    def settle(item, answer, files, reply, now, *, tz):
+    def settle(item, answer, files, reply, now, *, tz, reach):
         if item["id"] == failing:
             raise RuntimeError("one question's settle")
         return "answered", answered(item, now), notice
@@ -1521,3 +1521,96 @@ def test_a_claude_cards_context_is_its_pane_above_the_menu_captured_once_a_finge
     run(engine.tick())
     moved = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (moved["context"], len(calls(fake, "pane"))) == ("⏺ Something else entirely.", 2)
+
+
+# Escapes (C1.2, C8.9).
+
+from agent_inbox.copycaps import Capabilities
+from tests.helpers import set_capabilities
+
+R6 = Capabilities(True, True, True, False)
+MARKED = router_row(snapshot={**router_row()["snapshot"], "escapes": {"text": "3", "chat": "4"}})
+ROUTED = {"reply": {"enabled": True, "via": "router-text", "reason": None},
+          "chat": {"enabled": True, "via": "router-chat", "reason": None}, "more": None, "drop": None}
+APP_REPLY = "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"  # an answer of the app's, not yet settled
+PROSE = router_row(id="5b5b5b5b5b5b", snapshot={
+    "body": "Should I run the tests?\n\n1. Yes\n2. No", "question": "Should I run the tests?",
+    "options": {"1": "Yes", "2": "No"}, "selected": 1, "tool": "claude", "reply_mode": "text", "fingerprint": "b" * 64})
+
+def test_the_engine_shapes_escapes_from_the_copys_capabilities_read_each_tick(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, sources([MARKED]))
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]["reply"]["via"] is None  # the slice-1 copy: no R6
+    set_capabilities(ctx, R6)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"] == ROUTED
+
+@pytest.mark.parametrize("status", ["submitting", "publishing"])
+def test_a_held_card_keeps_its_escapes_while_its_row_is_submitting(tmp_path, status):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, R6)
+    engine = Engine(ctx, sources([MARKED]))
+    run(engine.tick())
+    before = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert before["escapes"] == ROUTED
+    for state in ("held", "sending", "awaiting_confirmation"):
+        put_item(ctx.db, {**get_item(ctx.db, "qna:2b3b5c56de32"), "state": state, "stream": None}, T0, ctx.tag_key)
+        engine.sources = sources([{**MARKED, "status": status, "reply": APP_REPLY}])
+        run(engine.tick())
+        assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"] == before["escapes"], state
+
+def test_a_closed_card_keeps_the_escapes_its_close_gave_it_while_its_row_stays_pending(tmp_path):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, R6)
+    engine = Engine(ctx, sources([MARKED]))
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    put_item(ctx.db, close(item, "resolved_elsewhere", "question_gone", T0, "America/Los_Angeles",
+                           reach={"listed": True, "bound": False}), T0, ctx.tag_key)
+    run(engine.tick())
+    closed = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert closed["escapes"]["reply"] is None
+    assert closed["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+def test_a_prose_yes_no_of_a_session_whose_chat_is_bound_chats_by_its_discussion(tmp_path):
+    ctx = make_ctx(tmp_path)
+    bound = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ares-pipeline", identity={"session": ARES},
+                       context="Which constraints matter to you?", state="active", thread=None, created=T0 - 60,
+                       request="r1")
+    fake = sources([PROSE])
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:5b5b5b5b5b5b")["escapes"]["chat"]["via"] == "conductor"
+    fake.discussion_rows = ([bound], [])
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:5b5b5b5b5b5b")["escapes"]["chat"]["via"] == "discussion"
+
+def test_a_rule_closes_a_card_with_the_ticks_catalog_and_bindings(tmp_path):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, R6)
+    engine = Engine(ctx, sources([MARKED]))
+    run(engine.tick())
+    engine.sources = sources([{**MARKED, "status": "resolved_elsewhere"}])
+    run(engine.tick())
+    gone = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert gone["state"] == "resolved_elsewhere" and gone["escapes"]["reply"] is None
+    assert gone["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+def test_a_missed_menu_detected_again_takes_its_shaped_escapes(tmp_path):
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[], stewards={}, sessions={ARES: SESSIONS[ARES]},
+                       hosts={"hera": HostState(True, 0.0, T0)})
+    engine = Engine(ctx, fake)
+    for now in (T0, T0 + 180):
+        fake.now = now
+        run(engine.tick())
+    menu = get_item(ctx.db, f"menu:{ARES}")
+    put_item(ctx.db, close(menu, "resolved_elsewhere", "question_gone", T0 + 190, "America/Los_Angeles",
+                           reach={"listed": True, "bound": False}), T0 + 190, ctx.tag_key)
+    for now, substate in ((T0 + 200, "idle-at-empty-prompt"), (T0 + 210, "interactive-menu"),
+                          (T0 + 390, "interactive-menu")):
+        fake.now, fake.sessions = now, {ARES: dataclasses.replace(SESSIONS[ARES], substate=substate)}
+        run(engine.tick())
+    again = get_item(ctx.db, f"menu:{ARES}")
+    assert (again["state"], again["escapes"]) == ("open", menu["escapes"])

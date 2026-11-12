@@ -725,12 +725,14 @@ def test_each_session_is_judged_alone_and_they_come_in_the_order_given():
 # needs-pane escape, shared by the four shapers in place of their copies.
 
 from agent_inbox.ids import DEVICE_ID
-from agent_inbox.shape import cards, chats, common, pages, steward
+from agent_inbox.shape import cards, chats, common, escapes, pages, steward
 
 
 def test_the_shapers_share_their_blocks_and_copy_none():
     for module in (cards, chats, pages, steward):
-        assert module.asker_block is common.asker_block and module.needs_pane_escape is common.needs_pane_escape
+        assert module.asker_block is common.asker_block
+    for module in (escapes, chats, pages, steward):  # the cards' escapes are `escapes`' (Task 3 of phase 2A)
+        assert module.needs_pane_escape is common.needs_pane_escape
     assert chats.chat_block is pages.chat_block is common.chat_block
     assert chats._APP_EVENT.pattern.startswith(f"app:(?:({DEVICE_ID.pattern})|")  # the device id is ids.DEVICE_ID's
 

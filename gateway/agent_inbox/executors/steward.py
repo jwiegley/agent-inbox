@@ -107,6 +107,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.stewards import Decision, StewardFiles, ready
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import RECEIPTS, line, positron_line
 # Rule 4's reading of a steward's files, taken from its own module so that the last look, the settle and rule 4 read a
@@ -303,7 +304,8 @@ def _write(ctx: Context, item_id: str, answer: dict, receipt: dict, state: str |
         stored = get_item(db, item_id)
         if stored is not None and stored["state"] == "sending" and holds_answer(stored, device_id, answer_id):
             out = ({**stored, **fields} if fields is not None else stored if state is None
-                   else close(stored, state, state, now, ctx.cfg.tz))
+                   else close(stored, state, state, now, ctx.cfg.tz,
+                              reach=escapes.reach(db, ctx.catalog, stored["asker"]["session_id"])))
             put_item(db, with_receipt(out, device_id, answer_id, receipt), now, ctx.tag_key)
         elif stored is not None:
             log_event("steward.settled_elsewhere", target=item_id, answer=answer_id)
@@ -378,7 +380,8 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
              "signature": None if row["signature"] is None else json.loads(row["signature"])}
     linked = {"send_id": None if send_row is None else send_id,
               "sent_at": None if send_row is None else send_row["sent_at"]}
-    settled = None if files is None else _by_line(item, answer, files, linked["sent_at"], now, ctx.cfg.tz)
+    settled = None if files is None else _by_line(item, answer, files, linked["sent_at"], now, ctx.cfg.tz,
+                                                  escapes.reach(db, ctx.catalog, item["asker"]["session_id"]))
     if settled is not None:
         state, fields, notice = settled
         log_event("steward.cut_off", target=item["id"], answer=answer["answer_id"], state=state)
@@ -394,22 +397,22 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
     return kept["state"], None
 
 
-def _by_line(item: dict, answer: dict, files: StewardFiles, sent_at: float | None, now: float, tz: str
-             ) -> tuple[str, dict, tuple[str, dict] | None] | None:
+def _by_line(item: dict, answer: dict, files: StewardFiles, sent_at: float | None, now: float, tz: str,
+             reach: dict | None) -> tuple[str, dict, tuple[str, dict] | None] | None:
     """What a DECISIONS.md line makes of a cut-off answer before its send's row is read (`settle_cut_off`), as the
     settle reads the line: John's line for its letter `applied`, a default `not_applied`, its notice when `sent_at`,
     when the send's row says the send returned, is before the default's stamp; None for any other line, or none. The
-    answer's seconds count from its tap, else from `sent_at`, else from `now`."""
+    answer's seconds count from its tap, else from `sent_at`, else from `now`. `reach` is `lifecycle.close`'s."""
     item = _seen(item, now)
     found = question_evidence(item, files, now)
     if found is None or found[0] != "decided":
         return None
     decided, choice = found[1], answer["choice"]
     if decided.who_kind == "john" and decided.letter == choice:
-        return _applied(item, {**answer, "sent_at": now if sent_at is None else sent_at}, decided, now, tz)
+        return _applied(item, {**answer, "sent_at": now if sent_at is None else sent_at}, decided, now, tz, reach)
     if decided.who_kind == "default":
         late = sent_at is not None and decided.at > sent_at
-        return _not_applied(item, choice, decided, now, tz, notice=_notice(item, choice) if late else None)
+        return _not_applied(item, choice, decided, now, tz, reach, notice=_notice(item, choice) if late else None)
     return None
 
 
@@ -419,8 +422,8 @@ def _notice(item: dict, choice: str) -> tuple[str, dict]:
     return "not-applied", {"q_id": item["native"]["q_id"], "key": choice}
 
 
-def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now: float, *, tz: str = ZONE
-           ) -> tuple[str, dict, tuple[str, dict] | None] | None:
+def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now: float, *, tz: str = ZONE,
+           reach: dict | None = None) -> tuple[str, dict, tuple[str, dict] | None] | None:
     """What settles `answer`, the app's answer to the steward question `item`, sent, at `now` (see the module's
     docstring): the receipt's state; the item's new fields, its `state`, `stream` and `reason`, and its `answer` with
     the receipt and the steward's `decision`, its `D-<n>` where one is known; and the `not-applied` notice of a default
@@ -430,8 +433,9 @@ def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now
     Unix seconds, `send_state`, its send's row's state, and `given_at`, the tap, from which `Answered {key} · {secs} s`
     counts, else from the send. `reply` is the steward's matched reply to the send, None for none yet; `files` its
     steward's files, as the engine read them once the replies were matched. `tz` is the zone of the context
-    (`ctx.cfg.tz`) in which a reason's time prints. The files' evidence is read in rule 4's order
-    (`question_evidence`): a q-id asked again settles nothing but by the reply's receipt."""
+    (`ctx.cfg.tz`) in which a reason's time prints, and `reach` `lifecycle.close`'s for the item's session, the
+    engine's tick's. The files' evidence is read in rule 4's order (`question_evidence`): a q-id asked again settles
+    nothing but by the reply's receipt."""
     item = _seen(item, now)
     q_id, choice = item["native"]["q_id"], answer["choice"]
     found = question_evidence(item, files, now)
@@ -439,20 +443,21 @@ def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now
     said = reply_receipt(reply, q_id)
     if said is not None and said[0] == "applied" and said[2] == choice:
         johns = decided is not None and decided.who_kind == "john" and decided.letter == choice
-        return _applied(item, answer, decided if johns else None, now, tz)
+        return _applied(item, answer, decided if johns else None, now, tz, reach)
     if found is not None and found[0] == "asked_again":
         return None
     if decided is not None:
         if decided.who_kind == "john":
-            return _applied(item, answer, decided, now, tz) if decided.letter == choice else None
+            return _applied(item, answer, decided, now, tz, reach) if decided.letter == choice else None
         if decided.who_kind == "default":
             late = decided.at > answer["sent_at"]
-            return _not_applied(item, choice, decided, now, tz, notice=_notice(item, choice) if late else None)
+            return _not_applied(item, choice, decided, now, tz, reach,
+                                notice=_notice(item, choice) if late else None)
         state, code, variant, args = decision_outcome(decided, item)
-        return _settled(item, close(item, state, code, now, tz, variant=variant, **args),
+        return _settled(item, close(item, state, code, now, tz, variant=variant, reach=reach, **args),
                         line_receipt("refused", "closed", now, tz, decision=f"D-{decided.n}"), f"D-{decided.n}")
     if said is not None and said[0] == "closed":
-        return _settled(item, close(item, "resolved_elsewhere", "resolved_in_session", now, tz),
+        return _settled(item, close(item, "resolved_elsewhere", "resolved_in_session", now, tz, reach=reach),
                         line_receipt("refused", "closed", now, tz, decision=said[3]), said[3])
     if _overdue(item, answer, files, now):
         return _settled(item, close(item, "uncertain", "uncertain", now, tz), line_receipt("uncertain", None, now, tz),
@@ -460,17 +465,18 @@ def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now
     return None
 
 
-def _applied(item: dict, answer: dict, decided: Decision | None, now: float, tz: str
+def _applied(item: dict, answer: dict, decided: Decision | None, now: float, tz: str, reach: dict | None
              ) -> tuple[str, dict, tuple[str, dict] | None]:
     """The answer applied: `✓ Applied`, the item answered, `Answered {key} · {secs} s` counted from the tap, else from
     the send, and the line that recorded it, when one is known, the answer's decision."""
     given = answer.get("given_at")
     begun = answer["sent_at"] if given is None else parse_ts(given)
-    closed = close(item, "answered", "answered", now, tz, key=answer["choice"], secs=max(0, round(now - begun)))
+    closed = close(item, "answered", "answered", now, tz, key=answer["choice"], secs=max(0, round(now - begun)),
+                   reach=reach)
     return _settled(item, closed, line_receipt("applied", None, now, tz), None if decided is None else f"D-{decided.n}")
 
 
-def _not_applied(item: dict, choice: str, decided: Decision, now: float, tz: str, *,
+def _not_applied(item: dict, choice: str, decided: Decision, now: float, tz: str, reach: dict | None, *,
                  notice: tuple[str, dict] | None = None) -> tuple[str, dict, tuple[str, dict] | None]:
     """The steward's default applied in place of the answer: the item back in its run, `not_applied`, with C1.5's
     reason, and the receipt C11.2's line, the default's words cleaned as `lifecycle.close` cleans them, or for a
@@ -482,16 +488,18 @@ def _not_applied(item: dict, choice: str, decided: Decision, now: float, tz: str
     else:
         text = line(RECEIPTS[("not_applied", None)], tz, hhmm=args["hhmm"], key=choice,
                     default=sanitize(strip_ansi(args["default"])))
-    return _settled(item, close(item, "not_applied", "not_applied", now, tz, key=choice, **args),
+    return _settled(item, close(item, "not_applied", "not_applied", now, tz, key=choice, reach=reach, **args),
                     new_receipt("not_applied", None, text, now), f"D-{decided.n}", notice)
 
 
 def _settled(item: dict, closed: dict, receipt: dict, decision: str | None, notice: tuple[str, dict] | None = None
              ) -> tuple[str, dict, tuple[str, dict] | None]:
-    """The receipt's state, the item's new fields and the notice, as `settle` returns them: `closed`'s state, stream
-    and reason, and the item's answer with `receipt` and `decision`, the decision it had where none is known."""
+    """The receipt's state, the item's new fields and the notice, as `settle` returns them: `closed`'s state, stream,
+    reason and escapes, and the item's answer with `receipt` and `decision`, the decision it had where none is
+    known."""
     answer = item["answer"] or {}
     fields = {"state": closed["state"], "stream": closed["stream"], "reason": closed["reason"],
+              "escapes": closed["escapes"],
               "answer": {**answer, "receipt": receipt, "decision": answer.get("decision") if decision is None
                          else decision}}
     return receipt["state"], fields, notice

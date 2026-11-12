@@ -93,6 +93,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt
 from agent_inbox.sanitize import outbound
+from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import get_item, items_by_ids, put_item, return_at, set_return_at, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, HELD_UNTITLED, RECEIPTS, GatewayError, error_body, line
@@ -376,8 +377,10 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     The item (5): `not_found`; held, being sent or decided, a card marked read whose router row has left `pending` and
     a steward question marked read whose steward's files close it included (`_taken`), `already_answered` with the
     winner (`_already_answered`); a kind but poll and yes/no, `not_answerable`; a needs-pane mark, `labels_differ`
-    when it is the labels' line, else `needs_pane`; a steward question whose steward has not read S2 and S3, or whose
-    files were not read, `steward_not_ready`. The binding (6): a display digest other than the item's, `item_changed`,
+    when it is the labels' line, else `needs_pane`, but `invalid_choice` for a choice that is none of the item's
+    options, so that a permission dialog's always-allow key, which the card never serves, is refused as no option
+    (C1.2); a steward question whose steward has not read S2 and S3, or whose files were not read,
+    `steward_not_ready`. The binding (6): a display digest other than the item's, `item_changed`,
     which counts toward the breaker (§13.9). The choice (7): one of the item's options, else `invalid_choice`, and an
     enabled one, else refused by the reason that disables it (`_DISABLED`); a condition only on a steward question,
     else `condition_not_allowed`, through the sanitizer of outbound text with its limit of 300 (`empty_text`,
@@ -395,7 +398,10 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if item["kind"] not in _ANSWERABLE:
         raise GatewayError("not_answerable")
     mark = item["marks"]["needs_pane"]
+    chosen = next((option for option in item["options"] or () if option["key"] == given["choice"]), None)
     if mark is not None:
+        if chosen is None:  # a key the item never served, a permission dialog's always-allow row's among them (C1.2)
+            raise GatewayError("invalid_choice")
         raise GatewayError("labels_differ" if mark == _LABELS_DIFFER else "needs_pane")
     steward = item["id"].startswith("stq:")
     if steward and (files is None or not ready(files.state)):
@@ -403,7 +409,6 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if given["display_digest"] != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
-    chosen = next((option for option in item["options"] or () if option["key"] == given["choice"]), None)
     if chosen is None:
         raise GatewayError("invalid_choice")
     if not chosen["enabled"]:
@@ -820,7 +825,8 @@ def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: b
     dedupe key and location as the scanner gave them, the device and the time, once for an item, so that a second Not
     a question of an item already reported reports nothing more (the coordinator's ruling on Task 32, in 35c)."""
     db = ctx.db
-    marked, back_at = mark_read(item, now, ctx.cfg.tz, noise=noise, return_at=return_at(db, item["id"]))
+    marked, back_at = mark_read(item, now, ctx.cfg.tz, noise=noise, return_at=return_at(db, item["id"]),
+                                reach=escapes.reach(db, ctx.catalog, item["asker"]["session_id"]))
     put_item(db, marked, now, ctx.tag_key)
     set_return_at(db, item["id"], back_at)
     if noise:

@@ -82,6 +82,26 @@ class Withdrawal:
         self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
         self._new_cards: list[tuple[RouterRow, str]] = []  # rows registered as items of their own, until rule 5 ran
         self._new_agent_messages: set[str] = set()  # chats that took an agent's new message, until rule 5 ran
+        self._listed: frozenset[str] = frozenset()  # the sessions that the tick's catalog lists
+        self._bound_sessions: frozenset[str] = frozenset()  # those whose chat an active discussion binds, this tick
+
+    def _read_reach(self, snap: Snapshot) -> None:
+        """What a closed item's Chat can reach this tick (C1.2), read once from its snapshot: the sessions its catalog
+        lists, and those with a discussion in `new`, `opening` or `active`, whose chat is bound. A discussion store
+        that could not be read binds none."""
+        self._listed = frozenset(snap.sessions)
+        discussions = () if snap.discussions is None else snap.discussions[0]
+        self._bound_sessions = frozenset(discussion.identity.get("session") for discussion in discussions
+                                         if discussion.state in ACTIVE)
+
+    def _bound(self, session_id: object) -> bool:
+        """Whether this tick's discussions bind the chat of `session_id`; false for no session."""
+        return session_id is not None and session_id in self._bound_sessions
+
+    def _reach(self, item: dict) -> dict:
+        """`lifecycle.close`'s reach for `item`, by this tick's catalog and bindings (`_read_reach`)."""
+        session_id = item["asker"]["session_id"]
+        return {"listed": session_id is not None and session_id in self._listed, "bound": self._bound(session_id)}
 
     async def _withdraw(self, snap: Snapshot) -> None:
         """The rules, in their order (§4.8); the cards that registration noted are done with once rule 5 has run."""
@@ -96,12 +116,12 @@ class Withdrawal:
 
     def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
                receipt: dict | None = None, decision: str | None = None, **args: object) -> dict:
-        """`item` in `state` for the reason `code` (`lifecycle.close`), written, and told to the listeners with `winner`
-        when it left `open`, `held` or `sending`. `receipt`, when one is given, is the receipt of the item's answer,
-        given it by the shared helpers (`receipts`) in the item's own transaction: on the answer's row of `answers`, as
-        the answer call's replay returns it (C3.1), and on the item while the item holds that answer, with `decision`,
-        when one is given, as the answer's `D-<n>`."""
-        closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, **args)
+        """`item` in `state` for the reason `code` (`lifecycle.close`, with this tick's reach, `_reach`), written, and
+        told to the listeners with `winner` when it left `open`, `held` or `sending`. `receipt`, when one is given, is
+        the receipt of the item's answer, given it by the shared helpers (`receipts`) in the item's own transaction: on
+        the answer's row of `answers`, as the answer call's replay returns it (C3.1), and on the item while the item
+        holds that answer, with `decision`, when one is given, as the answer's `D-<n>`."""
+        closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, reach=self._reach(item), **args)
         answer = item["answer"]
         with txn(self.ctx.db):
             if receipt is not None and answer is not None:

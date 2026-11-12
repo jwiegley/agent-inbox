@@ -559,6 +559,10 @@ def test_an_answer_whose_applier_is_cancelled_while_agent_deck_types_is_uncertai
     item.update(since="2026-11-07T22:10:00.000Z", stream="rest", ask="pin nixpkgs",
                 options=[option("A", "pin"), option("B", "follow unstable")])
     item["asker"].update(title="nix-steward", conductor="nix-steward")
+    # The escapes its steward's shaper gives it, as a registered question carries them, so that the engine, which
+    # keeps an item's escapes while its answer is on its way (C1.2), has none to change once the answer settles.
+    item["escapes"].update({name: {"enabled": True, "via": via, "reason": None} for name, via in (
+        ("reply", "steward-condition"), ("chat", "conductor"), ("more", "conductor"), ("drop", "conductor"))})
     digest = put_item(ctx.db, item, CTX_NOW, ctx.tag_key)["display_digest"]
     body = json.dumps({"answer_id": ANSWER_ID, "choice": "A", "condition": None, "display_digest": digest,
                        "given_at": ts(CTX_NOW), "hold_ms": 3000, "outbox": False, "path": "screen"}).encode()

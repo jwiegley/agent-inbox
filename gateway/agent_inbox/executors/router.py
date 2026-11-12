@@ -64,6 +64,7 @@ from agent_inbox.pairing import roster
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_row, winner_of
 from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, GatewayError, already_answered_line
 
@@ -459,7 +460,8 @@ def _write(ctx: Context, item_id: str, answer: dict, outcome: _Outcome, now: flo
         if stored is not None:
             out = stored
             if outcome.state is not None and stored["state"] == "sending":
-                out = _moved(stored, outcome, answer, now, ctx.cfg.tz)
+                out = _moved(stored, outcome, answer, now, ctx.cfg.tz,
+                             escapes.reach(db, ctx.catalog, stored["asker"]["session_id"]))
             if not (holds_answer(out, device_id, answer_id) and _behind(out["answer"].get("receipt"), receipt)):
                 out = with_receipt(out, device_id, answer_id, receipt)
             if out is not stored:
@@ -481,17 +483,18 @@ def _behind(kept: dict | None, receipt: dict) -> bool:
             and _ORDER[receipt["state"]] < _ORDER[kept["state"]])
 
 
-def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str) -> dict:
+def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str, reach: dict) -> dict:
     """`item` in the outcome's state, as a copy, with C1.5's reason of that state: `Answered {key} · {secs} s`, counted
-    from the tap (`given_at`) while the item holds this answer, else from the item's `since`. A `label_mismatch` makes
-    the item need the pane, its labels differing (C8.2); a `session_changed` marks it re-reading until the engine's
-    next clean pass (UX-15)."""
+    from the tap (`given_at`) while the item holds this answer, else from the item's `since`; `reach` is
+    `lifecycle.close`'s, for the escapes of an item answered. A `label_mismatch` makes the item need the pane, its
+    labels differing (C8.2); a `session_changed` marks it re-reading until the engine's next clean pass (UX-15)."""
     if outcome.state == "answered":
         held = holds_answer(item, answer["device_id"], answer["answer_id"]) and item["answer"].get("given_at")
         given = parse_ts(item["answer"]["given_at"] if held else item["since"])
-        out = close(item, "answered", "answered", now, tz, key=answer["choice"], secs=max(0, round(now - given)))
+        out = close(item, "answered", "answered", now, tz, key=answer["choice"], secs=max(0, round(now - given)),
+                    reach=reach)
     else:  # awaiting_confirmation, uncertain and refused are C1.5's codes as well as C1.4's states
-        out = close(item, outcome.state, outcome.state, now, tz)
+        out = close(item, outcome.state, outcome.state, now, tz, reach=reach)
     if outcome.code == "label_mismatch":
         out["marks"]["needs_pane"] = _LABELS_DIFFER
     if outcome.code == "session_changed":
