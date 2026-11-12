@@ -7,8 +7,9 @@ import os
 /// The app (§3.3): its windows over one `InboxApp`, the stream's (`RootView`) and, on the iPad, a chat's of its own, which a
 /// chat's ⋯ opens with the chat's id (`ChatWindowView`, §11), and the key map's commands in the menu bar (`KeyCommands`). It
 /// launches the app's model before anything else reaches it, then tells it of each move to and from the front, each link that
-/// opens the app, each change of network path, each touch and each shake. Each window keeps its own `Touches`, and is
-/// blurred whenever the front's rule covers it, so that the app switcher's snapshot shows nothing (§9.4).
+/// opens the app, each change of network path, each touch and, on an iPhone and an iPad, each shake. Each window keeps its own
+/// `Touches`, and is blurred whenever the front's rule covers it, so that the app switcher's snapshot shows nothing (§9.4).
+/// On the Mac the stream's window opens at its default size, and the menu bar holds neither Format nor Help (§11).
 @main
 struct AgentInboxApp: App {
     @State private var running = Running()
@@ -29,7 +30,15 @@ struct AgentInboxApp: App {
             // Every link goes to the stream's window, one already open, so that on a Mac no link opens another (C6.1).
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
-        .commands { KeyCommands() }
+        .streamWindowDefaultSize()
+        .commands {
+            KeyCommands()
+            // On the Mac the menu bar holds no Format menu, since nothing in the app formats text, and no Help (§11).
+            #if targetEnvironment(macCatalyst)
+            CommandGroup(replacing: .textFormatting) {}
+            CommandGroup(replacing: .help) {}
+            #endif
+        }
         .onChange(of: phase, initial: true) { _, phase in running.phaseChanged(to: phase) }
         // A chat's window: no link opens one, since the stream's window shows what a link names.
         WindowGroup(for: String.self) { $chatId in
@@ -40,6 +49,18 @@ struct AgentInboxApp: App {
             }
         }
         .handlesExternalEvents(matching: [])
+    }
+}
+
+extension Scene {
+    /// The stream's window on the Mac opens at 1280 x 820 pt, room for the three columns and the inspector (§11); the
+    /// iPhone and the iPad size their windows themselves.
+    func streamWindowDefaultSize() -> some Scene {
+        #if targetEnvironment(macCatalyst)
+        defaultSize(width: 1280, height: 820)
+        #else
+        self
+        #endif
     }
 }
 
@@ -159,8 +180,8 @@ private final class Running {
 }
 
 /// What reaches `InboxApp` from outside the window: `launched()` first, then each move to and from the front that the scene's
-/// phase and, on a Mac, the screen's lock make (`FrontRule`), each link, each change of network path, each shake (Undo, §6.6)
-/// that no item screen in front of the shaken window takes (`ShakeTakers`), and VoiceOver turning on or off, which doubles a
+/// phase and, on a Mac, the screen's lock make (`FrontRule`), each link, each change of network path, each shake (Undo, §6.6;
+/// none on a Mac, §11) that no item screen in front of the shaken window takes (`ShakeTakers`), and VoiceOver turning on or off, which doubles a
 /// write's hold (§6.6). It also announces each new line of the strip to
 /// VoiceOver, once for the app, however many strips its windows and screens draw (`announceStrip()`).
 @MainActor
@@ -180,7 +201,10 @@ private final class Lifecycle {
     #endif
     private let paths = NWPathMonitor()
     private var lastPath: NWPath?
+    /// The shakes, on an iPhone and an iPad: the Mac has none, and Undo there is the strip's button, Z or ⌘Z (§11).
+    #if !targetEnvironment(macCatalyst)
     private var shakes: ShakeDetector?
+    #endif
     private var voiceOver: (any NSObjectProtocol)?
     /// The strip's line last announced, so that only a new one is.
     private var stripAnnounced: String?
@@ -197,11 +221,14 @@ private final class Lifecycle {
             linksBeforeLaunch = []
         }
         // A shake the item screen in front of the shaken window takes goes back to the item it undid (F1); any other is
-        // the plain Undo.
+        // the plain Undo. The Mac makes no detector; UIWindow's `motionEnded` override stays all the same, so that
+        // `WindowOverrides.check()` reads the same set of overrides on every platform.
+        #if !targetEnvironment(macCatalyst)
         shakes = ShakeDetector { window in
             if ShakeTakers.take(in: window) { return }
             Task { await app.undo() }
         }
+        #endif
         app.voiceOverRunning = UIAccessibility.isVoiceOverRunning
         voiceOver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main

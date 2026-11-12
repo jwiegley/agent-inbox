@@ -37,6 +37,30 @@ final class MacUITests: XCTestCase {
         return app
     }
 
+    /// A Debug launch on the Mac passes `WindowOverrides.check()`, which runs in `AgentInboxApp.init` and asserts should
+    /// Catalyst's UIWindow hold its own implementation of a selector the app overrides, and the menu bar holds the key map's
+    /// Go and Item menus (`Lines.goMenu`, `Lines.itemMenu`) and neither Format nor Help (§11).
+    func testADebugLaunchPassesTheWindowOverridesCheckAndShowsTheMenus() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("stream-basic")                   // WindowOverrides.check() runs in AgentInboxApp.init
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.menuBars.menuBarItems["Go"].exists && app.menuBars.menuBarItems["Item"].exists)
+        XCTAssertFalse(app.menuBars.menuBarItems["Format"].exists)
+        XCTAssertFalse(app.menuBars.menuBarItems["Help"].exists)
+    }
+
+    /// The Mac has no shake: Z undoes, here John's answer to the routine poll that heads `stream-basic`, which J opens and
+    /// 1 answers, as `KeyMapUITests.testADigitActsOnEachItemThePassComesTo` does by its row (§11).
+    func testZUndoesOnTheMacWithNoShake() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("stream-basic")
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        app.typeKey("j", modifierFlags: []); app.typeKey("1", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answered 1'")).firstMatch.waitForExistence(timeout: 5))
+        app.typeKey("z", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answered 1'")).firstMatch.waitForNonExistence(timeout: 5))
+    }
+
     /// The Mac shows the iPad's layout: the sidebar beside the stream, and the inspector on ⌥⌘I for the selected item.
     func testTheMacShowsTheThreeColumnsAndTheInspector() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")

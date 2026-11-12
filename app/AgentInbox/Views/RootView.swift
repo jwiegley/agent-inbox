@@ -85,6 +85,9 @@ struct RootView: View {
         }
         .onChange(of: app.routeRequests) { follow(app.route) }
         .background(SceneCover(covered: FrontRule.covered(phase: scenePhase)))
+        #if targetEnvironment(macCatalyst)
+        .background(WindowSizeLimits(minimum: WindowSizeLimits.stream))
+        #endif
         .confirmationDialog(
             Text(verbatim: Lines.confirmReplacePairing), isPresented: replacingPairing, titleVisibility: .visible,
             presenting: app.pairingLinkToConfirm
@@ -489,6 +492,9 @@ struct ChatWindowView: View {
             KeySheetContent(sheet: sheet, app: app, windowCommand: windowCommand) { path.append($0) }
         }
         .background(SceneCover(covered: FrontRule.covered(phase: scenePhase)))
+        #if targetEnvironment(macCatalyst)
+        .background(WindowSizeLimits(minimum: WindowSizeLimits.chat))
+        #endif
     }
 
     /// The window's own commands, which the chat's keys and the menu bar reach.
