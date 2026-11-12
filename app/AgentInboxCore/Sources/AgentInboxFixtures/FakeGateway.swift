@@ -1,0 +1,1512 @@
+import AgentInboxCore
+import CryptoKit
+import Foundation
+
+/// The gateway on hera, in process, for the tests of everything that talks to it and for the app's fixture mode.
+///
+/// It simulates the parts of the gateway that the app sees: the event log, holds, receipts and pairing. It verifies no
+/// signature and checks no digest; it records every request that reaches it. Its log starts as the fixture's events, and
+/// every write the app makes appends events to it, which `GET /v1/sync` serves and `GET /v1/stream` pushes.
+///
+/// Time is the injected clock's, and it moves only when a test says so: a hold takes effect at the first `advance(to:)` that
+/// reaches its `due_at`. The counts and the health snapshot are the fixture's and do not follow the writes.
+///
+/// What each request does:
+/// - `GET /v1/sync`: the log's events after `after`, at most `limit`, with `next`, `head` and `more`; the fixture's counts and
+///   health; an empty audit chain and roster; `server_time` now. Between a `POST /v1/pair` and `confirmPairing()` it is refused
+///   with 403 `device_pending`, and so is the stream.
+/// - `GET /v1/stream`: the events after `after`, a `counts` frame and a `health` frame, then each event the log gains, as
+///   `id:`, `event:` and `data:` lines, and a `: keepalive` comment on every `advance`.
+/// - Either with an `after` above the head is 410 `resync` (C2.5), and a query out of hera's form (a count that is no count
+///   or out of its range, a parameter given twice, a history cursor this fake did not give) is 400 `malformed` (M23).
+/// - `GET /v1/items?state=open`, `/v1/history`, `/v1/items?ids=` and `/v1/items/{id}`: the log's newest snapshots. `?ids=`
+///   (at most 50, each once) and `{id}` carry a Positron item's text set, and `{id}` the context.
+/// Every held write is logged in hera's order (C2.1; F25): its `hold` event, `held`, before any item it takes; when it falls
+/// due, the `hold` event `applied` before what it changes; and at an undo each item it took, back as it was, before the `hold`
+/// event `cancelled`.
+/// - `POST /v1/items/{id}/answer`: 202 held, and the item `held` with `stream` null. The same `answer_id` and body again is 202
+///   `replayed`; another `answer_id` on a held item is 409 `already_answered`. When the hold is due, the item is `sending`
+///   with C11.2's `Sending {key}`, then `answered` with `✓ Recorded`.
+/// - `DELETE /v1/holds/{id}`: before the hold is due by the clock, 200 `cancelled` and each item it took back as it was;
+///   after, 409 `hold_applied`, which takes effect then if no `advance` has reached it.
+/// - `POST /v1/items/{id}/read`, `/v1/items/read` and `/v1/chats/{id}/done`: 202 held, and each item they take `held` with
+///   `stream` and `reason` null while the hold lasts (F26: a Mark read takes any item not marked read already, a batch each
+///   such notice, a Done an open chat); when the hold is due, the item is `marked_read` or `done_for_now`. `…/more`,
+///   `…/drop`, `/v1/stewards/{name}/digest` and `/v1/decisions/{steward}/{decision}/undo`: 202 held, and no item changes.
+/// - `POST /v1/chats/{id}/messages`: 202, a `message` event from John, `in_hold`, then `sending` and `saved` when the hold is
+///   due. `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the messages posted since.
+/// - `POST /v1/items/{id}/chat` and `POST /v1/chats`: the chat of a steward, of a session's stored discussion chat, or of a
+///   conductor the fleet names (422 `chat_unavailable` for any other session). A conductor's chat item is logged once, in the
+///   `rest` run, and `created` is true then (F21). Digest and `D-n undo` hold the steward's chat (M20), and a steward the fleet
+///   does not list is 404 `not_a_steward`.
+/// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), `/v1/fleet`, and `/v1/router` and `/v1/builds`, which start as
+///   their files: the router's head is a commit it does not list, one outside the six files, and the builds' diff is altered.
+/// - `POST /v1/router/approve` and `/v1/builds/approve`: as hera judges the phone's (C3.5): the head alone, 409 `review_stale`
+///   for another listed commit, 422 `unknown_commit` for any other, 422 `review_altered` while a diff is altered, 409
+///   `already_approved`; one it takes moves the review on, as hera's does. The roster calls: 200. `POST /v1/presence`: 204.
+///   `POST /v1/refresh`: 202. `POST /v1/pair`: 202 with the comparison code of C6.3.
+///
+/// Anything scripted wins over all of it, and anything else is answered 404 `not_found`.
+public final class FakeGateway: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    // Every access goes through `lock`.
+    private var gateway: Gateway
+
+    /// A gateway whose log is the events of the fixture `<fixture>.json` (`stream-basic`, the one the plan names). `now`
+    /// stamps what the gateway stamps: `due_at`, `server_time`, `captured_at` and the events its writes append.
+    public init(fixture: String = "stream-basic", now: @escaping @Sendable () -> Date) {
+        gateway = Gateway(fixture: fixture, now: now)
+    }
+
+    /// Every request that reached the gateway, in order. An attempt that `fail` turned into a transport error is not one.
+    public var requests: [HTTPRequest] {
+        lock.withLock { gateway.requests }
+    }
+
+    /// How many of the streams `GET /v1/stream` opened are still open: a client that stopped its live loop holds none (M49).
+    public var openStreams: Int {
+        lock.withLock { gateway.streams.count }
+    }
+
+    /// Moves the gateway's time to `date`: every hold due by then takes effect, in the order of their due times, and a
+    /// keepalive goes to every open stream.
+    public func advance(to date: Date) {
+        lock.withLock { gateway.advance(to: date) }
+    }
+
+    /// Appends `event`, a whole event as it travels, `{"seq": 1013, "at": "…", "type": "item", "data": {…}}`, to the log and
+    /// pushes it to every open stream. Its `seq` must be above the log's head, and its `data` is kept as written. A malformed
+    /// event is a mistake in the test and stops it.
+    public func emit(_ event: String) {
+        lock.withLock { gateway.emit(event) }
+    }
+
+    /// Confirms the pairing at hera's terminal, so that `GET /v1/sync` stops answering 403 `device_pending`.
+    public func confirmPairing() {
+        lock.withLock { gateway.pairing = .confirmed }
+    }
+
+    /// Queues a response with `status` and `json` as its body, for the first request after it whose method is `method` and
+    /// whose path starts with `path`. Responses are used once each, in the order they were queued, and a request they match
+    /// gets nothing else.
+    public func script(_ method: String, _ path: String, status: Int, json: String) {
+        lock.withLock { gateway.scripted.append(Scripted(method: method, path: path, status: status, body: Data(json.utf8))) }
+    }
+
+    /// Makes the next `times` requests to `listener` fail with `error`, before the gateway sees them.
+    public func fail(_ listener: Listener, with error: TransportError, times: Int) {
+        lock.withLock { gateway.failures[listener, default: []] += Array(repeating: error, count: times) }
+    }
+
+    public func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
+        let reply = try lock.withLock { try gateway.answer(request, via: listener) }
+        return HTTPResponse(status: reply.status, body: reply.body, listener: listener)
+    }
+
+    /// `GET /v1/stream` stays open until the caller stops reading it. A scripted answer, or any other request, comes back as
+    /// `ScriptedTransport` returns one: a 2xx body as its lines, any other status with its body and no lines.
+    public func lines(_ request: HTTPRequest, via listener: Listener) async throws
+        -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>)
+    {
+        let id = UUID()
+        return try lock.withLock {
+            try gateway.open(request, via: listener, as: id) { [weak self] in self?.closeStream(id) }
+        }
+    }
+
+    private func closeStream(_ id: UUID) {
+        lock.withLock { gateway.streams[id] = nil }
+    }
+}
+
+// MARK: - The gateway's state
+
+private struct Scripted {
+    let method: String
+    let path: String
+    let status: Int
+    let body: Data
+}
+
+private struct Reply {
+    let status: Int
+    let body: Data
+}
+
+/// A refusal, as C0.6's body.
+private struct Refusal: Error {
+    let reply: Reply
+}
+
+private enum PairingState {
+    case unpaired, pending, confirmed
+}
+
+/// One entry of the event log (C2.1).
+private struct LoggedEvent {
+    let seq: Int
+    let at: WireTime
+    let type: String
+    let data: JSONValue
+
+    var json: JSONValue {
+        obj(["seq": num(seq), "at": stamp(at), "type": .string(type), "data": data])
+    }
+
+    /// The stream's frame (C2.4): `id:`, `event:`, `data:` with the whole event on one line, and the empty line that ends it.
+    var frame: [String] {
+        ["id: \(seq)", "event: \(type)", "data: " + String(decoding: CanonicalJSON.encode(json), as: UTF8.self), ""]
+    }
+}
+
+/// A write that waits out its hold (C3.1, C2.3).
+private struct HoldRecord {
+    enum Effect {
+        case answer(key: String)
+        case read(code: String, text: String)
+        case unread
+        case readBatch
+        case done
+        case message(chatId: String, messageId: String)
+        case nothing
+    }
+
+    let id: String
+    let op: String
+    let target: String
+    var targets: [String]?
+    let dueAt: WireTime
+    var state = "held"
+    let effect: Effect
+    /// Each item the write took `held`, by its id, as it was before: undoing the hold puts each back (hera's `prior_state`,
+    /// F26). An answer's item, a Mark read's, a batch's notices and a Done's chat.
+    var before: [String: JSONValue] = [:]
+    var answerId: String?
+    var messageId: String?
+    /// An answer's receipt text while the hold lasts.
+    var heldText: String?
+    /// An answer's tap, from which its `Answered {key} · {secs} s` counts (M22), and whether it came from the outbox, which
+    /// its `Sending` line says.
+    var givenAt: WireTime?
+    var outbox = false
+    /// When it was placed, at which a write that holds an item and is no answer wins it (hera's `_write_holding`).
+    var placedAt = WireTime(millis: 0)
+
+    init(op: String, target: String, dueAt: WireTime, effect: Effect) {
+        id = Ids.newUUID()
+        self.op = op
+        self.target = target
+        self.dueAt = dueAt
+        self.effect = effect
+    }
+
+    /// The target and a batch's targets, each once, in their order.
+    var named: [String] {
+        var seen: Set<String> = []
+        return ([target] + (targets ?? [])).filter { seen.insert($0).inserted }
+    }
+}
+
+/// What an `answer_id` or a `message_id` was accepted with, and the hold it made (C3.1, CC-18).
+private struct Binding {
+    let tuple: JSONValue
+    let holdId: String
+}
+
+/// The text set of C1.6 for the Positron item of the fixture.
+private struct PositronText {
+    let id: String
+    let title: String
+    let ask: String
+    let context: String?
+    let options: JSONValue
+}
+
+private struct Gateway {
+    /// The device that is paired, and that every write of the app comes from (the id of the plan's `TestIdentity`).
+    static let deviceId = "7c1e2b9a40d3"
+    /// The leaf pin of vector P1, which the comparison code of a pairing covers.
+    static let pin = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
+    /// hera's zone, which composes the times in the gateway's lines (C11.0).
+    static let zone = TimeZone(identifier: "America/Los_Angeles")!
+
+    let now: @Sendable () -> Date
+    var requests: [HTTPRequest] = []
+    var scripted: [Scripted] = []
+    var failures: [Listener: [TransportError]] = [:]
+    var streams: [UUID: AsyncThrowingStream<String, any Error>.Continuation] = [:]
+    /// When the last pane was captured, which the next capture follows.
+    var lastPaneCapture: Date?
+    var pairing = PairingState.unpaired
+
+    var log: [LoggedEvent]
+    /// Each item's context, which only `GET /v1/items/{id}` carries.
+    let contexts: [String: String]
+    let counts: JSONValue
+    let health: JSONValue
+    let positron: PositronText?
+
+    var holds: [String: HoldRecord] = [:]
+    var holdOrder: [String] = []
+    var bindings: [String: Binding] = [:]
+    var approvals = 0
+    /// The name the pairing gave this device, by which a 409 `already_answered` names it (C11.1).
+    var deviceName = "iPhone"
+    /// The two reviews as `GET /v1/router` and `GET /v1/builds` serve them now, by name: their files at first, then as each
+    /// approval leaves them (M45).
+    var reviews: [String: JSONValue]
+
+    /// Reads the fixture's manifest: its events, each the item of a file with the event's `seq` as its own (C1.1), and the
+    /// context moved out of the snapshot (C2.1) and kept for the call that returns it; and its `messages`, each a message of
+    /// `chat-messages.json` named by its id, logged as a `message` event at the message's `at` (C2.2; M46).
+    init(fixture: String, now: @escaping @Sendable () -> Date) {
+        self.now = now
+        reviews = ["router": parse(Fixtures.data("router")), "builds": parse(Fixtures.data("builds"))]
+        let manifest = parse(Fixtures.data(fixture))
+        guard let entries = manifest["events"]?.arrayValue, let counts = manifest["counts"] else {
+            preconditionFailure("FakeGateway: \(fixture).json holds no events and counts")
+        }
+        var log: [LoggedEvent] = []
+        var contexts: [String: String] = [:]
+        for entry in entries {
+            let item = parse(Fixtures.data(entry["item"]?.stringValue ?? ""))
+            guard let seq = entry["seq"]?.intValue, let id = item["id"]?.stringValue,
+                  let at = item["since"]?.stringValue.flatMap(WireTime.init(string:))
+            else { preconditionFailure("FakeGateway: \(fixture).json has an event that names no item file") }
+            contexts[id] = item["context"]?.stringValue
+            log.append(LoggedEvent(seq: seq, at: at, type: "item", data: item.setting("seq", num(seq)).setting("context", .null)))
+        }
+        let messages = parse(Fixtures.data("chat-messages"))["messages"]?.arrayValue ?? []
+        for entry in manifest["messages"]?.arrayValue ?? [] {
+            guard let seq = entry["seq"]?.intValue, let message = messages.first(where: { $0["message_id"] == entry["message"] }),
+                  let at = message["at"]?.stringValue.flatMap(WireTime.init(string:))
+            else { preconditionFailure("FakeGateway: \(fixture).json names a message chat-messages.json does not hold") }
+            log.append(LoggedEvent(seq: seq, at: at, type: "message", data: message.setting("seq", num(seq))))
+        }
+        log.sort { $0.seq < $1.seq }
+        self.log = log
+        self.contexts = contexts
+        self.counts = counts
+        health = manifest["health"] ?? .null
+        let text = parse(Fixtures.data("positron-text"))
+        positron = text["id"]?.stringValue.map {
+            PositronText(id: $0, title: text["title"]?.stringValue ?? "", ask: text["ask"]?.stringValue ?? "",
+                         context: text["context"]?.stringValue, options: text["options"] ?? .array([]))
+        }
+    }
+
+    var head: Int {
+        log.last?.seq ?? 0
+    }
+
+    var currentTime: WireTime {
+        WireTime(date: now())
+    }
+
+    // MARK: Requests
+
+    /// Records the request and answers it: a failure queued for `listener` first, which the gateway never sees; then a
+    /// scripted response; then the gateway's own behaviour.
+    mutating func answer(_ request: HTTPRequest, via listener: Listener) throws -> Reply {
+        try failIfQueued(for: listener)
+        requests.append(request)
+        return takeScripted(for: request) ?? handle(request)
+    }
+
+    mutating func open(
+        _ request: HTTPRequest, via listener: Listener, as id: UUID, onClose: @escaping @Sendable () -> Void
+    ) throws -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>) {
+        try failIfQueued(for: listener)
+        requests.append(request)
+        let reply: Reply
+        if let scripted = takeScripted(for: request) {
+            reply = scripted
+        } else if request.method == "GET" && request.path == "/v1/stream" {
+            let after: Int
+            do throws(Refusal) {
+                if pairing == .pending { throw pendingRefusal }
+                after = try count(Query(request.query), "after")
+                try checkCursor(after)
+            } catch {
+                return (error.reply.status, error.reply.body, AsyncThrowingStream { $0.finish() })
+            }
+            // The replay, then a `counts` frame and a `health` frame, as hera's stream sends them after it (C2.4; M23); the
+            // fake's counts and health never change, so neither is sent again.
+            var replay = log.filter { $0.seq > after }.flatMap(\.frame)
+            replay += ["event: counts", "data: " + String(decoding: CanonicalJSON.encode(counts), as: UTF8.self), ""]
+            if !health.isNull {
+                replay += ["event: health", "data: " + String(decoding: CanonicalJSON.encode(health), as: UTF8.self), ""]
+            }
+            let stream = AsyncThrowingStream<String, any Error> { continuation in
+                replay.forEach { continuation.yield($0) }
+                streams[id] = continuation
+                continuation.onTermination = { _ in onClose() }
+            }
+            return (200, nil, stream)
+        } else {
+            reply = notFound.reply
+        }
+        guard (200..<300).contains(reply.status) else { return (reply.status, reply.body, AsyncThrowingStream { $0.finish() }) }
+        let text = String(decoding: reply.body, as: UTF8.self)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+        return (reply.status, nil, AsyncThrowingStream { continuation in
+            lines.forEach { continuation.yield(String($0)) }
+            continuation.finish()
+        })
+    }
+
+    private mutating func failIfQueued(for listener: Listener) throws {
+        if let error = failures[listener]?.first {
+            failures[listener]?.removeFirst()
+            throw error
+        }
+    }
+
+    private mutating func takeScripted(for request: HTTPRequest) -> Reply? {
+        guard let index = scripted.firstIndex(where: { $0.method == request.method && request.path.hasPrefix($0.path) }) else {
+            return nil
+        }
+        let response = scripted.remove(at: index)
+        return Reply(status: response.status, body: response.body)
+    }
+
+    private mutating func handle(_ request: HTTPRequest) -> Reply {
+        do throws(Refusal) {
+            return try route(request)
+        } catch {
+            return error.reply
+        }
+    }
+
+    /// The call of C3 that `request` is, with the ids of its path.
+    private mutating func route(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        let segments = request.path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        func path(_ pattern: String) -> [String]? {
+            let expected = pattern.split(separator: "/").map(String.init)
+            guard expected.count == segments.count else { return nil }
+            var ids: [String] = []
+            for (want, got) in zip(expected, segments) {
+                if want == "*" { ids.append(got) } else if want != got { return nil }
+            }
+            return ids
+        }
+        let query = Query(request.query)
+        switch request.method {
+        case "GET":
+            if path("v1/sync") != nil { return try sync(query) }
+            if path("v1/items") != nil { return try items(query) }
+            if let ids = path("v1/items/*") { return try item(ids[0]) }
+            if path("v1/history") != nil { return try history(query) }
+            if let ids = path("v1/chats/*/messages") { return try messages(chat: ids[0], query) }
+            if let ids = path("v1/sessions/*/pane") { return pane(session: ids[0]) }
+            if path("v1/fleet") != nil { return Reply(status: 200, body: Fixtures.data("fleet")) }
+            if path("v1/router") != nil { return reply(200, reviews["router"] ?? .null) }
+            if path("v1/builds") != nil { return reply(200, reviews["builds"] ?? .null) }
+        case "POST":
+            if path("v1/pair") != nil { return try pair(request) }
+            if path("v1/presence") != nil { return Reply(status: 204, body: Data()) }
+            if path("v1/refresh") != nil {
+                return reply(202, obj(["request_id": .string(Ids.newUUID()), "requested_at": stamp(currentTime)]))
+            }
+            if path("v1/router/approve") != nil { return try approve(request, review: "router") }
+            if path("v1/builds/approve") != nil { return try approve(request, review: "builds") }
+            if let ids = path("v1/devices/*/approve") { return device(ids[0], revoked: false) }
+            if let ids = path("v1/devices/*/revoke") { return device(ids[0], revoked: true) }
+            if path("v1/breaker/reset") != nil {
+                return reply(200, obj(["breaker": obj(["tripped": .bool(false), "since": .null, "cause": .null])]))
+            }
+            if let ids = path("v1/items/*/answer") { return try answerItem(ids[0], request) }
+            if let ids = path("v1/items/*/read") { return try readItem(ids[0], request) }
+            if path("v1/items/read") != nil { return try readBatch(request) }
+            if let ids = path("v1/items/*/more") { return try stewardCall("more", ids[0], request) }
+            if let ids = path("v1/items/*/drop") { return try stewardCall("drop", ids[0], request) }
+            if let ids = path("v1/items/*/reply") { return try replyItem(ids[0], request) }
+            if let ids = path("v1/chats/*/messages/*/resend") { return try resend(chat: ids[0], message: ids[1], request) }
+            if let ids = path("v1/items/*/chat") { return try chatFromItem(ids[0]) }
+            if path("v1/chats") != nil { return try openChat(request) }
+            if let ids = path("v1/chats/*/messages") { return try postMessage(chat: ids[0], request) }
+            if let ids = path("v1/chats/*/done") { return try done(ids[0], request) }
+            if let ids = path("v1/stewards/*/digest") { return try digest(ids[0], request) }
+            if let ids = path("v1/decisions/*/*/undo") { return try undoDecision(ids[0], ids[1], request) }
+        case "DELETE":
+            if let ids = path("v1/holds/*") { return try cancelHold(ids[0]) }
+        default:
+            break
+        }
+        throw notFound
+    }
+
+    // MARK: Time
+
+    mutating func advance(to date: Date) {
+        applyDue(upTo: WireTime(date: date))
+        push([": keepalive \(WireTime(date: date).string)", ""])
+    }
+
+    mutating func emit(_ text: String) {
+        let event = parse(Data(text.utf8))
+        guard let seq = event["seq"]?.intValue, seq > head, let at = event["at"]?.stringValue.flatMap(WireTime.init(string:)),
+              let type = event["type"]?.stringValue, let data = event["data"]
+        else { preconditionFailure("FakeGateway.emit: not an event whose seq follows the log's head \(head)") }
+        add(LoggedEvent(seq: seq, at: at, type: type, data: data))
+    }
+
+    /// Takes effect every hold that is due by `time`, the earliest first.
+    private mutating func applyDue(upTo time: WireTime) {
+        let due = holdOrder.enumerated().filter { holds[$0.element]!.state == "held" && holds[$0.element]!.dueAt <= time }
+        for (_, id) in due.sorted(by: { (holds[$0.element]!.dueAt, $0.offset) < (holds[$1.element]!.dueAt, $1.offset) }) {
+            apply(id)
+        }
+    }
+
+    // MARK: The log
+
+    private mutating func add(_ event: LoggedEvent) {
+        log.append(event)
+        push(event.frame)
+    }
+
+    private mutating func append(_ type: String, _ data: JSONValue, at: WireTime) {
+        add(LoggedEvent(seq: head + 1, at: at, type: type, data: data))
+    }
+
+    private func push(_ lines: [String]) {
+        for continuation in streams.values {
+            lines.forEach { continuation.yield($0) }
+        }
+    }
+
+    /// The newest snapshot of the item `id`.
+    private func snapshot(_ id: String) -> JSONValue? {
+        log.last { $0.type == "item" && $0.data["id"]?.stringValue == id }?.data
+    }
+
+    /// The newest snapshot of each item, in the order of the events that carry them.
+    private var snapshots: [JSONValue] {
+        var newest: [String: Int] = [:]
+        for (index, event) in log.enumerated() where event.type == "item" {
+            if let id = event.data["id"]?.stringValue { newest[id] = index }
+        }
+        return newest.values.sorted().map { log[$0].data }
+    }
+
+    /// Appends the item `id` as `change` makes it, with its next `rev` and the new event's `seq`.
+    private mutating func changeItem(_ id: String, at: WireTime, _ change: (JSONValue) -> JSONValue) {
+        guard let current = snapshot(id) else { return }
+        append("item", next(change(current), after: current), at: at)
+    }
+
+    /// The newest copy of the message `messageId` of `chatId`.
+    private func message(_ chatId: String, _ messageId: String) -> JSONValue? {
+        log.last {
+            $0.type == "message" && $0.data["chat_id"]?.stringValue == chatId && $0.data["message_id"]?.stringValue == messageId
+        }?.data
+    }
+
+    private mutating func changeMessage(_ chatId: String, _ messageId: String, at: WireTime, _ change: (JSONValue) -> JSONValue) {
+        guard let current = message(chatId, messageId) else { return }
+        append("message", next(change(current), after: current), at: at)
+    }
+
+    /// `changed` as the next version of `current`: its `rev` plus 1, and the `seq` of the event that will carry it.
+    private func next(_ changed: JSONValue, after current: JSONValue) -> JSONValue {
+        changed.setting("rev", num((current["rev"]?.intValue ?? 0) + 1)).setting("seq", num(head + 1))
+    }
+
+    // MARK: Reads
+
+    /// The query's `name` as an integer from `low` to `high` in ASCII digits alone, or `default` when it is not given; any other
+    /// text, one given twice, and a missing one with no default are 400 `malformed`, as hera's `_count` and `_one` are (M23).
+    private func count(_ query: Query, _ name: String, default fallback: Int? = nil, low: Int = 0,
+                       high: Int = 9_007_199_254_740_991) throws(Refusal) -> Int {
+        let text = try one(query, name)
+        if text == nil, let fallback { return fallback }
+        guard let text, text.wholeMatch(of: /[0-9]{1,16}/) != nil, let n = Int(text), (low...high).contains(n) else {
+            throw malformed
+        }
+        return n
+    }
+
+    /// The query's `name`, `nil` when it is not given; one given twice is 400 `malformed` (hera's `_one`).
+    private func one(_ query: Query, _ name: String) throws(Refusal) -> String? {
+        let values = query.all(name)
+        guard values.count <= 1 else { throw malformed }
+        return values.first
+    }
+
+    /// The cursor `after` of a sync or the stream checked as hera's `_check_cursor` checks it (C2.5; M23): one above the head
+    /// names no event of this log, 410 `resync`; nothing has been compacted, so `oldest` is 0.
+    private func checkCursor(_ after: Int) throws(Refusal) {
+        guard after <= head else {
+            throw refusal(410, "resync", "Too far behind: reloading.", args: obj(["oldest": num(0), "head": num(head)]))
+        }
+    }
+
+    private func sync(_ query: Query) throws(Refusal) -> Reply {
+        if pairing == .pending { throw pendingRefusal }
+        let after = try count(query, "after")
+        let limit = try count(query, "limit", default: 500, low: 1, high: 500)
+        _ = try count(query, "audit_after")
+        try checkCursor(after)
+        let later = log.filter { $0.seq > after }
+        let page = Array(later.prefix(limit))
+        return reply(200, obj([
+            "events": .array(page.map(\.json)),
+            "next": num(page.last?.seq ?? after), "head": num(head), "more": .bool(later.count > page.count),
+            "audit": obj(["records": .array([]), "head": num(0), "more": .bool(false),
+                          "base": obj(["seq": num(0), "hash": .string(String(repeating: "0", count: 64))])]),
+            "roster": .array([]),
+            "counts": counts, "health": health,
+            "server_time": stamp(currentTime),
+        ]))
+    }
+
+    /// An item in the stream, or one that a hold keeps out of it for now (the gateway's `open_items`).
+    private func isOpen(_ item: JSONValue) -> Bool {
+        if item["stream"]?.isNull == false { return true }
+        return ["held", "sending", "awaiting_confirmation"].contains(item["state"]?.stringValue ?? "")
+    }
+
+    /// `item` with the text set that C1.6 withholds, when it is the Positron item whose text the fixture holds.
+    private func withText(_ item: JSONValue, context: Bool) -> JSONValue {
+        guard item["positron"] == .bool(true), let text = positron, item["id"]?.stringValue == text.id else { return item }
+        let shown = item.setting("withheld", .bool(false)).setting(["asker", "title"], .string(text.title))
+            .setting("ask", .string(text.ask)).setting("options", text.options)
+        return context ? shown.setting("context", str(text.context)) : shown
+    }
+
+    /// The open items (`state=open`) or the rows on screen (`ids=`), whichever one the query names, else 400 `malformed`; the
+    /// rows at most 50, none empty, each served once in the order asked, an unknown one left out (hera's `items`; M23).
+    private func items(_ query: Query) throws(Refusal) -> Reply {
+        let state = try one(query, "state"), ids = try one(query, "ids")
+        guard (state == nil) != (ids == nil), state == nil || state == "open" else { throw malformed }
+        if let ids {
+            let wanted = ids.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard wanted.count <= 50, !wanted.contains("") else { throw malformed }
+            var seen: Set<String> = []
+            let found = wanted.filter { seen.insert($0).inserted }.compactMap { snapshot($0) }
+            return reply(200, obj(["items": .array(found.map { withText($0, context: false) })]))
+        }
+        return reply(200, obj(["items": .array(snapshots.filter(isOpen)), "head": num(head)]))
+    }
+
+    private func item(_ id: String) throws(Refusal) -> Reply {
+        guard let found = snapshot(id) else { throw notFound }
+        var whole = withText(found, context: true)
+        if whole["context"]?.isNull != false, let context = contexts[id] {
+            whole = whole.setting("context", .string(context))
+        }
+        return reply(200, obj(["item": whole]))
+    }
+
+    /// The items that left the stream, newest `reason.at` first, from `since`, matching `q` in what they say. A `since` that is
+    /// no timestamp, a `limit` outside 1 to 200 and a `cursor` this call did not give are 400 `malformed` (M23).
+    private func history(_ query: Query) throws(Refusal) -> Reply {
+        let since: WireTime
+        if let text = try one(query, "since") {
+            guard let time = WireTime(string: text) else { throw malformed }
+            since = time
+        } else {
+            since = WireTime(millis: 0)
+        }
+        let needle = try one(query, "q")?.lowercased()
+        let limit = try count(query, "limit", default: 100, low: 1, high: 200)
+        let cursor = try one(query, "cursor")
+        guard cursor.map({ $0.wholeMatch(of: /[0-9]{1,9}/) != nil }) ?? true else { throw malformed }
+        let left = snapshots.filter { item in
+            guard !isOpen(item), let at = item["reason"]?["at"]?.stringValue.flatMap(WireTime.init(string:)), at >= since else {
+                return false
+            }
+            guard let needle else { return true }
+            return said(by: item).contains { $0.lowercased().contains(needle) }
+        }.sorted { ($0["reason"]?["at"]?.stringValue ?? "") > ($1["reason"]?["at"]?.stringValue ?? "") }
+        let start = min(cursor.flatMap { Int($0) } ?? 0, left.count)
+        let page = Array(left.dropFirst(start).prefix(limit))
+        let more = start + page.count < left.count
+        return reply(200, obj(["items": .array(page), "next_cursor": more ? .string(String(start + page.count)) : .null,
+                               "head": num(head)]))
+    }
+
+    /// What a search of the history reads: the ask, the title and the reason, and a Positron item's text set.
+    private func said(by item: JSONValue) -> [String] {
+        let shown = withText(item, context: false)
+        let labels = (shown["options"]?.arrayValue ?? []).compactMap { $0["label"]?.stringValue }
+        return [shown["ask"]?.stringValue, shown["asker"]?["title"]?.stringValue, item["reason"]?["text"]?.stringValue]
+            .compactMap { $0 } + labels
+    }
+
+    /// The messages of `chat`, those of `chat-messages.json` and those posted since, newest first by their place, `at` with
+    /// ties by `seq`, as hera's `get_messages` orders them (C3.2; F22 point 5, M24): a change to a message gives it a new seq
+    /// and keeps its `at`. `before` is the seq of one of the chat's messages, as a device read it, found by the seq it has or
+    /// by the event that carried it under that seq, and the page holds the newest `limit` of those placed before it; a seq
+    /// that names none of them has none before it. `limit` is 1 to 200, 100 when not given; any other, and a `before` below
+    /// 1, are 400 `malformed`.
+    private func messages(chat: String, _ query: Query) throws(Refusal) -> Reply {
+        let before = try one(query, "before") == nil ? nil : try count(query, "before", low: 1)
+        let limit = try count(query, "limit", default: 100, low: 1, high: 200)
+        let all = messageList(chat: chat)
+        func place(_ message: JSONValue) -> (String, Int) {
+            (message["at"]?.stringValue ?? "", message["seq"]?.intValue ?? 0)
+        }
+        var placed = all
+        if let before {
+            let named = all.first { $0["seq"]?.intValue == before } ?? log.first {
+                $0.seq == before && $0.type == "message" && $0.data["chat_id"]?.stringValue == chat
+            }.flatMap { event in all.first { $0["message_id"] == event.data["message_id"] } }
+            guard let named else { return reply(200, obj(["messages": .array([]), "more": .bool(false)])) }
+            let at = (named["at"]?.stringValue ?? "", before)
+            placed = all.filter { place($0) < at }
+        }
+        let newest = placed.sorted { place($0) > place($1) }
+        return reply(200, obj(["messages": .array(Array(newest.prefix(limit))), "more": .bool(newest.count > limit)]))
+    }
+
+    /// The messages of `chat`, each in its newest copy: those of `chat-messages.json` and those the log carries.
+    private func messageList(chat: String) -> [JSONValue] {
+        var byId: [String: JSONValue] = [:]
+        let fixture = parse(Fixtures.data("chat-messages"))["messages"]?.arrayValue ?? []
+        for message in fixture where message["chat_id"]?.stringValue == chat {
+            byId[message["message_id"]?.stringValue ?? ""] = message
+        }
+        for event in log where event.type == "message" && event.data["chat_id"]?.stringValue == chat {
+            byId[event.data["message_id"]?.stringValue ?? ""] = event.data
+        }
+        return Array(byId.values)
+    }
+
+    /// `pane.json`, as captured now from the session named in the path. Each capture is later than the one before, a second
+    /// on at least, as hera's are, though the clock stands still, as fixture mode's frozen one does: a read the app makes
+    /// again shows a later `as of` (ruling on Task 36's pane test).
+    private mutating func pane(session: String) -> Reply {
+        let pane = parse(Fixtures.data("pane"))
+        let at = max(now(), lastPaneCapture.map { $0 + 1 } ?? .distantPast)
+        lastPaneCapture = at
+        return reply(200, obj(["session_id": .string(session), "text": pane["text"] ?? .string(""),
+                               "captured_at": stamp(WireTime(date: at)), "lines": pane["lines"] ?? num(0)]))
+    }
+
+    // MARK: Pairing, approvals and the roster
+
+    private mutating func pair(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let code = body["code"]?.stringValue, let sigKey = body["sig_key"]?.stringValue,
+              let rosterKey = body["roster_key"]?.stringValue
+        else { throw malformed }
+        pairing = .pending
+        deviceName = body["name"]?.stringValue ?? deviceName
+        return reply(202, obj([
+            "device_id": .string(Self.deviceId), "state": .string("pending"), "awaiting": .array([.string("terminal")]),
+            "comparison_code": .string(ComparisonCode.compute(code: code, sigKey: sigKey, rosterKey: rosterKey, pin: Self.pin)),
+            "gateway": .string("hera"), "env": .string("dev"),
+        ]))
+    }
+
+    /// An approval of the review `name` as hera judges the phone's (C3.5; `gitrepo.check_approval` with `listed_only`; F22
+    /// point 1), in hera's order: a body with no commit of C0.5's form is 400 `malformed`; before the first approval, and for a
+    /// commit that is neither the review's head nor one it lists, 422 `unknown_commit`; a listed commit that is not the head,
+    /// 409 `review_stale`; the head while a diff is altered, 422 `review_altered`; the approved commit again, 409
+    /// `already_approved`. One it takes moves the review on as hera's does (M45): its head is approved, by this device, and it
+    /// lists no commit and no change since.
+    private mutating func approve(_ request: HTTPRequest, review name: String) throws(Refusal) -> Reply {
+        guard let commit = try object(of: request)["commit"]?.stringValue, Ids.isCommit(commit) else { throw malformed }
+        let unknownCommit = refusal(422, "unknown_commit", "Unknown commit.")
+        guard let review = reviews[name], let approved = review["approved"]?["commit"]?.stringValue else { throw unknownCommit }
+        let files = review["files"]?.arrayValue ?? []
+        if commit != review["head"]?.stringValue {
+            let listed = review["commits"]?.arrayValue?.contains { $0["commit"]?.stringValue == commit } == true
+            throw listed ? refusal(409, "review_stale", "The review changed: look again.") : unknownCommit
+        }
+        if review["diff_altered"]?.boolValue == true || files.contains(where: { $0["diff_altered"]?.boolValue == true }) {
+            throw refusal(422, "review_altered", "Masked or invisible content in the diff: approve it at hera's terminal.")
+        }
+        if commit == approved { throw refusal(409, "already_approved", "Already approved.") }
+        approvals += 1
+        var moved = review
+            .setting("approved", obj([
+                "commit": .string(commit), "approved_at": stamp(currentTime), "approved_by": .string("device:\(Self.deviceId)"),
+            ]))
+            .setting("commits", .array([]))
+        if name == "router" {
+            moved = moved.setting("files", .array(files.map { file in
+                file.setting("approved_sha256", file["head_sha256"] ?? .null).setting("diff", .string(""))
+                    .setting("diff_truncated", .bool(false)).setting("diff_altered", .bool(false))
+            }))
+        } else {
+            moved = moved.setting("diff", .string("")).setting("diff_truncated", .bool(false))
+                .setting("diff_altered", .bool(false))
+        }
+        reviews[name] = moved
+        return reply(200, obj(["commit": .string(commit), "approved_at": stamp(currentTime), "audit_seq": num(approvals)]))
+    }
+
+    /// The device of an approval or a revocation, made up from its id: the roster of a sync stays empty.
+    private func device(_ id: String, revoked: Bool) -> Reply {
+        let sha = { (key: String) in SHA256.hash(data: Data("\(key):\(id)".utf8)).hex }
+        return reply(200, obj(["device": obj([
+            "device_id": .string(id), "name": .string("iPad"), "platform": .string("ipados"),
+            "key_storage": .string("secure-enclave"), "state": .string(revoked ? "revoked" : "active"), "awaiting": .array([]),
+            "rekey_pending": .bool(false),
+            "paired_at": stamp(currentTime), "revoked_at": revoked ? stamp(currentTime) : .null,
+            "approved_by": .string("device:\(Self.deviceId)"), "sig_key_sha256": .string(sha("sig")),
+            "roster_key_sha256": .string(sha("roster")), "build": .null,
+        ])]))
+    }
+
+    // MARK: Holds
+
+    /// `hold_ms` of a held write's body, from 0 to 10,000 (C3.1).
+    private func holdMs(_ body: JSONValue) throws(Refusal) -> Int {
+        guard let ms = body["hold_ms"]?.intValue else { throw malformed }
+        guard (0...10_000).contains(ms) else { throw refusal(422, "invalid_hold", "The hold must be 0 to 10 seconds.") }
+        return ms
+    }
+
+    private func due(in ms: Int) -> WireTime {
+        WireTime(millis: currentTime.millis + Int64(ms))
+    }
+
+    /// Takes the hold in and logs its `hold` event, `held`, as hera's `Holds.place` announces a hold before the write changes
+    /// the items it takes (C2.1; F25): so the event comes ahead of each item it holds.
+    private mutating func place(_ hold: HoldRecord) {
+        var hold = hold
+        hold.placedAt = currentTime
+        holds[hold.id] = hold
+        holdOrder.append(hold.id)
+        append("hold", holdEvent(hold), at: currentTime)
+    }
+
+    /// Answers 202 with the hold `id`, placed already. A hold of 0 takes effect at once (C3.1).
+    private mutating func accept(_ id: String) -> Reply {
+        if let hold = holds[id], hold.dueAt <= currentTime { apply(id) }
+        return reply(202, accepted(holds[id]!, replayed: false))
+    }
+
+    /// Places `hold`, takes each item of `taking` `held` with no reason and out of the stream, as hera's `_held_by_write` does
+    /// (C1.4; F26), keeping each as it was for an undo, and answers 202.
+    private mutating func hold(_ hold: HoldRecord, taking: [String] = []) -> Reply {
+        var hold = hold
+        for id in taking {
+            if let item = snapshot(id) { hold.before[id] = item }
+        }
+        place(hold)
+        for id in taking {
+            changeItem(id, at: currentTime) {
+                $0.setting("state", .string("held")).setting("stream", .null).setting("reason", .null)
+            }
+        }
+        return accept(hold.id)
+    }
+
+    /// C3.1's 202 body, with an answer's `receipt` (C3.3).
+    private func accepted(_ hold: HoldRecord, replayed: Bool) -> JSONValue {
+        obj(["hold_id": .string(hold.id), "due_at": stamp(hold.dueAt), "op": .string(hold.op), "target": .string(hold.target),
+             "answer_id": str(hold.answerId), "message_id": str(hold.messageId), "replayed": .bool(replayed),
+             "receipt": hold.op == "answer" ? receiptNow(of: hold) : .null])
+    }
+
+    private func receiptNow(of hold: HoldRecord) -> JSONValue {
+        switch hold.state {
+        case "applied": receiptJSON("recorded", text: "✓ Recorded", at: hold.dueAt)
+        case "cancelled": receiptJSON("cancelled", text: nil, at: nil)
+        default: receiptJSON("held", text: hold.heldText, at: nil)
+        }
+    }
+
+    /// More or Drop on the steward question `id` (C3.3; hera's `_more`, `_drop`, `_steward_question`; M21), which hold it and
+    /// change no item, refused in hera's order: for a Drop, a `display_digest` that is no text, 400 `malformed`; `hold_ms`;
+    /// 404 `not_found`; an item that is no steward question, 422 `not_answerable`; one taken, 409 `already_answered`; for a
+    /// Drop, `confirmed: true`, else 422 `needs_confirmation`, and a digest not of C5.1's form, 400 `malformed`; and a steward
+    /// with no conductor session, 422 `chat_unavailable`. Whether the steward is ready, and the digest the item has, are hera's
+    /// evidence, for `script`.
+    private mutating func stewardCall(_ op: String, _ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        if op == "drop", body["display_digest"]?.stringValue == nil { throw malformed }
+        let ms = try holdMs(body)
+        guard let item = snapshot(id) else { throw notFound }
+        guard id.hasPrefix("stq:") else { throw refused("not_answerable") }
+        if taken(item) { throw alreadyAnswered(item) }
+        if op == "drop" {
+            guard body["confirmed"]?.boolValue == true else { throw refused("needs_confirmation") }
+            guard body["display_digest"]?.stringValue?.wholeMatch(of: /[0-9a-f]{64}/) != nil else { throw malformed }
+        }
+        guard stewardSession(String(id.split(separator: ":")[1]), asking: item) != nil else { throw chatUnavailable }
+        return hold(HoldRecord(op: op, target: id, dueAt: due(in: ms), effect: .nothing))
+    }
+
+    /// A reply (C3.3; hera's `_reply`), which no item takes in slice 1: the body's shape, 400 `malformed`; `hold_ms`; 404
+    /// `not_found`; a taken item, 409 `already_answered`; and then, whatever the text, 422 `not_answerable` (M21). Whether a
+    /// line is in a steward's answer grammar, `use_answer_bar`, is hera's to judge, for `script`.
+    private func replyItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard body["message_id"]?.stringValue.map(Ids.isUUID) == true, body["text"]?.stringValue != nil,
+              body["display_digest"]?.stringValue?.wholeMatch(of: /[0-9a-f]{64}/) != nil
+        else { throw malformed }
+        _ = try holdMs(body)
+        guard let item = snapshot(id) else { throw notFound }
+        if taken(item) { throw alreadyAnswered(item) }
+        throw refused("not_answerable")
+    }
+
+    /// Send again (C3.4, CC-20; hera's `_resend`), which slice 1 refuses: `resend_id` a UUID, else 400 `malformed`;
+    /// `hold_ms`; 404 `not_found` for no chat; then 422 `resend_needs_pane` for a message of the chat whose delivery offers
+    /// Send again, and 409 `resend_unavailable` for any other (M21).
+    private func resend(chat chatId: String, message messageId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard body["resend_id"]?.stringValue.map(Ids.isUUID) == true else { throw malformed }
+        _ = try holdMs(body)
+        guard chat(chatId) != nil else { throw notFound }
+        let offered = messageList(chat: chatId).first { $0["message_id"]?.stringValue == messageId }?["delivery"]?["resend"]
+        throw refused(offered?.boolValue == true ? "resend_needs_pane" : "resend_unavailable")
+    }
+
+    /// The chat `id` names, whole: an item whose id is a chat's and that carries `chat`; `nil` for any other.
+    private func chat(_ id: String) -> JSONValue? {
+        guard id.hasPrefix("chat:"), let item = snapshot(id), item["chat"]?.isNull == false else { return nil }
+        return item
+    }
+
+    /// Done for now (C3.4; hera's `_done`): `hold_ms`; 404 `not_found` for an id that names no chat; 409 `already_answered`
+    /// for a chat out of the stream, held or being sent among them (M21). An open chat is `held` while the hold lasts, and a
+    /// chat in another state of its run is left as it is (F26).
+    private mutating func done(_ chatId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let ms = try holdMs(try object(of: request))
+        guard let chat = self.chat(chatId) else { throw notFound }
+        if chat["stream"]?.isNull != false { throw alreadyAnswered(chat) }
+        let taking = chat["state"]?.stringValue == "open" ? [chatId] : []
+        return hold(HoldRecord(op: "done", target: chatId, dueAt: due(in: ms), effect: .done), taking: taking)
+    }
+
+    /// Mark read, Not a question, or with `read` false an unread (C3.3; hera's `_read_given`, `_markable`; M21): `read` true
+    /// with `reason` `read` or `noise`, or false with `reason` null, else 400 `malformed`; `hold_ms`; then the item
+    /// (`markable`).
+    private mutating func readItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let read = body["read"]?.boolValue else { throw malformed }
+        let reason = body["reason"] ?? .null
+        guard read ? ["read", "noise"].contains(reason.stringValue ?? "") : reason.isNull else { throw malformed }
+        let ms = try holdMs(body)
+        let item = try markable(snapshot(id), read: read)
+        let effect: HoldRecord.Effect = if !read {
+            .unread
+        } else if body["reason"]?.stringValue == "noise" {
+            .read(code: "noise", text: "Noise")
+        } else {
+            .read(code: "marked_read", text: "Marked read")
+        }
+        // A Mark read takes its item `held`, but one marked read already, which it leaves as it is (hera's `_takes`; F26); an
+        // unread leaves its item marked read while it is held.
+        let taking = read && item["state"]?.stringValue != "marked_read" ? [id] : []
+        return hold(HoldRecord(op: read ? "read" : "unread", target: id, dueAt: due(in: ms), effect: effect), taking: taking)
+    }
+
+    /// Hera's `_markable`: 404 `not_found`; a chat, 422 `use_done`; an item held or being sent, 409 `already_answered`; for an
+    /// unread, an item no longer marked read, 409 `item_changed`; for a Mark read, an item neither in the stream nor marked
+    /// read already, 409 `already_answered`.
+    private func markable(_ item: JSONValue?, read: Bool) throws(Refusal) -> JSONValue {
+        guard let item else { throw notFound }
+        let state = item["state"]?.stringValue ?? ""
+        if item["id"]?.stringValue?.hasPrefix("chat:") == true { throw refused("use_done") }
+        if ["held", "sending"].contains(state) { throw alreadyAnswered(item) }
+        if !read, state != "marked_read" { throw refused("item_changed") }
+        if read, item["stream"]?.isNull != false, state != "marked_read" { throw alreadyAnswered(item) }
+        return item
+    }
+
+    /// A batch of notices marked read (C3.3; hera's `_batch_given`, `_mark_batch`; M21): `ids` a list of 1 to 200 strings,
+    /// each kept once in its order, else 400 `malformed`; `hold_ms`; then 404 `not_found` for any id that names no item, 422
+    /// `notices_only` for any that is no notice, and each `markable`.
+    private mutating func readBatch(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let given = body["ids"]?.arrayValue, (1...200).contains(given.count) else { throw malformed }
+        let strings = given.compactMap(\.stringValue)
+        guard strings.count == given.count, let first = strings.first else { throw malformed }
+        var seen: Set<String> = []
+        let ids = strings.filter { seen.insert($0).inserted }
+        let ms = try holdMs(body)
+        let items = ids.compactMap { snapshot($0) }
+        guard items.count == ids.count else { throw notFound }
+        guard items.allSatisfy({ $0["kind"]?.stringValue == "notice" }) else { throw refused("notices_only") }
+        for item in items { _ = try markable(item, read: true) }
+        var hold = HoldRecord(op: "read-batch", target: first, dueAt: due(in: ms), effect: .readBatch)
+        hold.targets = ids
+        let taking = ids.filter { snapshot($0).map { $0["state"]?.stringValue != "marked_read" } ?? false }
+        return self.hold(hold, taking: taking)
+    }
+
+    /// An answer, checked in hera's order (`_given`, `_check_item`; M21): the body's shape, 400 `malformed`, and its
+    /// `hold_ms`; a replay; then the item: 404 `not_found`; 409 `already_answered` for one held, being sent or decided
+    /// (`taken`); 422 `not_answerable` for a kind but poll and yes/no; a needs-pane mark, 409 `labels_differ` for the labels'
+    /// line, else 422 `needs_pane`; the choice, 422 `invalid_choice` for none of its options, and an option its own reason
+    /// disables refused by that reason; a condition on an item that is no steward question, 422 `condition_not_allowed`; and
+    /// for a risky or protected item a swipe, 422 `risky_path`, or the outbox, 422 `risky_outbox`. The display digest and a
+    /// steward's readiness are hera's evidence, which `script` stands for.
+    private mutating func answerItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let answerId = body["answer_id"]?.stringValue, Ids.isUUID(answerId), let key = body["choice"]?.stringValue,
+              body["condition"].map({ $0.isNull || $0.stringValue != nil }) ?? true,
+              let digest = body["display_digest"]?.stringValue, digest.wholeMatch(of: /[0-9a-f]{64}/) != nil,
+              body["given_at"]?.stringValue.flatMap(WireTime.init(string:)) != nil, body["outbox"]?.boolValue != nil,
+              let path = body["path"]?.stringValue, ["screen", "swipe", "keyboard"].contains(path)
+        else { throw malformed }
+        let ms = try holdMs(body)
+        let tuple = JSONValue.array([.string(id), .string(key), body["condition"] ?? .null, body["display_digest"] ?? .null,
+                                     body["path"] ?? .null])
+        if let bound = bindings[answerId] {
+            guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
+            return reply(202, accepted(hold, replayed: true))
+        }
+        guard let item = snapshot(id) else { throw notFound }
+        if taken(item) { throw alreadyAnswered(item) }
+        guard ["poll", "yesno"].contains(item["kind"]?.stringValue ?? "") else { throw refused("not_answerable") }
+        if let mark = item["marks"]?["needs_pane"]?.stringValue {
+            throw refused(mark == Self.labelsDiffer ? "labels_differ" : "needs_pane")
+        }
+        let options = withText(item, context: false)["options"]?.arrayValue ?? []
+        guard let chosen = options.first(where: { $0["key"]?.stringValue == key }) else { throw refused("invalid_choice") }
+        if chosen["enabled"]?.boolValue == false {
+            let reason = chosen["disabled_reason"]?.stringValue ?? ""
+            throw refused(Self.disabledBy[reason] ?? "choice_needs_pane")
+        }
+        if body["condition"]?.stringValue != nil, !id.hasPrefix("stq:") { throw refused("condition_not_allowed") }
+        if item["risk"]?["level"]?.stringValue != "routine" {
+            if path == "swipe" { throw refused("risky_path") }
+            if body["outbox"]?.boolValue == true { throw refused("risky_outbox") }
+        }
+        let positron = item["positron"] == .bool(true)
+        // C1.6 withholds `asker.title` from every stored or pushed form, as C1.5 drops `{default}`, so the receipt of a Positron
+        // answer leaves the title out, in the 202 and in the stored `answer.receipt` (the gateway plan's reading of C11.2), and
+        // so does that of an item whose asker shows no title (hera's HELD_UNTITLED; M22).
+        let title = positron ? nil : item["asker"]?["title"]?.stringValue
+        let text = title.map { "Answered \(key) · \($0) · Undo" } ?? "Answered \(key) · Undo"
+        var hold = HoldRecord(op: "answer", target: id, dueAt: due(in: ms), effect: .answer(key: key))
+        hold.before[id] = item
+        hold.answerId = answerId
+        hold.heldText = text
+        hold.givenAt = body["given_at"]?.stringValue.flatMap(WireTime.init(string:)) ?? currentTime
+        hold.outbox = body["outbox"]?.boolValue == true
+        bindings[answerId] = Binding(tuple: tuple, holdId: hold.id)
+        let given = body["given_at"] ?? stamp(currentTime)
+        let answer = obj([
+            "answer_id": .string(answerId), "by": .string("app"), "device_id": .string(Self.deviceId), "via": .null,
+            "path": body["path"] ?? .null, "choice": .string(key), "condition": positron ? .null : body["condition"] ?? .null,
+            "text": .null, "given_at": given, "hold_id": .string(hold.id), "due_at": stamp(hold.dueAt),
+            "receipt": receiptJSON("held", text: text, at: nil), "decision": .null,
+        ])
+        // hera's `_accept`: the hold is placed, and announced, before the item that holds the answer (F25).
+        place(hold)
+        changeItem(id, at: currentTime) {
+            $0.setting("state", .string("held")).setting("stream", .null).setting("reason", .null).setting("answer", answer)
+        }
+        return accept(hold.id)
+    }
+
+    /// C1.4's states in which an item's own answer is under way or has decided it, and those in which another decided it:
+    /// either is taken, as hera's `_taken` reads them (an item marked read stays answerable, its source being hera's evidence).
+    private static let ownAnswer = ["held", "sending", "answered", "awaiting_confirmation", "uncertain"]
+    private static let decidedElsewhere = ["not_applied", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy"]
+
+    /// Whether another write holds `item` or it is decided (hera's `_taken`, its source unread).
+    private func taken(_ item: JSONValue) -> Bool {
+        let state = item["state"]?.stringValue ?? ""
+        return Self.ownAnswer.contains(state) || Self.decidedElsewhere.contains(state)
+    }
+
+    /// C3.1's 409 for a taken `item` (hera's `_already_answered`): its winner beside it, and as args its choice, the item's
+    /// default and its Positron flag, a Positron item's default left out (C1.6); the line by the winner's `by`, C11.1's six
+    /// (M22). The winner is the Mark read, batch or Done for now that holds the item, by this device, with no choice; else the
+    /// answer the item holds or was decided by, at its tap; else an unknown one.
+    private func alreadyAnswered(_ item: JSONValue) -> Refusal {
+        let winner: JSONValue
+        let answer = item["answer"] ?? .null
+        if item["state"]?.stringValue == "held", answer["hold_id"]?.stringValue == nil,
+           let holding = holdOrder.reversed().compactMap({ holds[$0] }).first(where: {
+               $0.state == "held" && ["read", "read-batch", "done"].contains($0.op)
+                   && $0.named.contains(item["id"]?.stringValue ?? "")
+           }) {
+            winner = obj(["by": .string("app"), "device_id": .string(Self.deviceId), "via": .null, "choice": .null,
+                          "at": stamp(holding.placedAt)])
+        } else if Self.ownAnswer.contains(item["state"]?.stringValue ?? ""), !answer.isNull {
+            winner = obj(["by": answer["by"] ?? .string("unknown"), "device_id": answer["device_id"] ?? .null,
+                          "via": answer["via"] ?? .null, "choice": answer["choice"] ?? .null,
+                          "at": answer["given_at"] ?? stamp(currentTime)])
+        } else {
+            winner = obj(["by": .string("unknown"), "device_id": .null, "via": .null, "choice": .null,
+                          "at": item["reason"]?["at"] ?? stamp(currentTime)])
+        }
+        let positron = item["positron"] == .bool(true)
+        let key = winner["choice"]?.stringValue
+        let dflt = item["default"]?["text"]?.stringValue
+        var args: [String: JSONValue] = ["key": str(key), "positron": .bool(positron)]
+        if !positron { args["default"] = str(dflt) }
+        return refusal(409, "already_answered", winnerLine(winner, default: positron ? nil : dflt), args: .object(args),
+                       beside: ["winner": winner])
+    }
+
+    /// C11.1's line of `already_answered` for `winner` (hera's `already_answered_line`): by its `by`, the key left out when the
+    /// choice is unknown; this device named by the name its pairing gave, any other as `another device`.
+    private func winnerLine(_ winner: JSONValue, default dflt: String?) -> String {
+        let key = winner["choice"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        switch winner["by"]?.stringValue {
+        case "discord": return key.map { "Already answered on Discord: \($0)." } ?? "Already answered on Discord."
+        case "app":
+            let device = winner["device_id"]?.stringValue == Self.deviceId ? deviceName : "another device"
+            return key.map { "Already answered on \(device): \($0)." } ?? "Already answered on \(device)."
+        case "ha": return key.map { "Already answered from a notification: \($0)." } ?? "Already answered from a notification."
+        case "policy": return "Approved by your standing policy."
+        case "steward-default":
+            let at = winner["at"]?.stringValue.flatMap(WireTime.init(string:)) ?? currentTime
+            let hhmm = Lines.hm(at.date, TimeZone(identifier: "UTC")!)
+            return dflt.map { "Default applied \(hhmm)Z: \($0)." } ?? "Default applied \(hhmm)Z."
+        default: return key.map { "Already answered in the pane (\($0))." } ?? "Already answered in the pane."
+        }
+    }
+
+    private mutating func cancelHold(_ id: String) throws(Refusal) -> Reply {
+        guard var hold = holds[id] else { throw refusal(404, "hold_not_found", "Nothing to undo.") }
+        if hold.state == "held", hold.dueAt <= currentTime {
+            apply(id)
+            hold = holds[id]!
+        }
+        if hold.state == "applied" { throw refusal(409, "hold_applied", "Too late to undo: already sent.") }
+        if hold.state == "held" {
+            hold.state = "cancelled"
+            holds[id] = hold
+            let at = currentTime
+            // hera's `_release`: each item the write took, still `held`, back as it was, each with its own event, before the
+            // hold's (F26).
+            for target in hold.named {
+                guard let before = hold.before[target], snapshot(target)?["state"]?.stringValue == "held" else { continue }
+                changeItem(target, at: at) { _ in before }
+            }
+            if case .message(let chatId, let messageId) = hold.effect {
+                changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("cancelled")) }
+            }
+            append("hold", holdEvent(hold), at: at)
+        }
+        return reply(200, obj(["hold_id": .string(id), "state": .string("cancelled"), "op": .string(hold.op),
+                               "target": .string(hold.target)]))
+    }
+
+    /// Takes the hold `id` effect, at its due time (C2.3), in hera's order (F25): the `hold` event `applied` first, as
+    /// `Holds._begin` announces it before the applier runs; then an answer's item `sending`, with C11.2's `Sending {key}`, as
+    /// `_apply_answer` sets it before its executor, and `answered` with `✓ Recorded`; a message `sending`, as `_apply_message`
+    /// sets it, and `saved` (M24); and the items of every other write as their appliers leave them.
+    private mutating func apply(_ id: String) {
+        guard var hold = holds[id], hold.state == "held" else { return }
+        hold.state = "applied"
+        holds[id] = hold
+        let at = hold.dueAt
+        append("hold", holdEvent(hold), at: at)
+        switch hold.effect {
+        case .answer(let key):
+            let given = hold.givenAt ?? at
+            let sending = hold.outbox ? Lines.sendingOffline(key: key, givenAt: Lines.hm(given.date, Self.zone))
+                : Lines.sending(key: key)
+            changeItem(hold.target, at: at) {
+                $0.setting("state", .string("sending")).setting("stream", .null)
+                    .setting(["answer", "receipt"], receiptJSON("sending", text: sending, at: at))
+                    .setting(["answer", "hold_id"], .null).setting(["answer", "due_at"], .null)
+            }
+            let secs = max(0, Int(((Double(at.millis - given.millis)) / 1000).rounded()))
+            changeItem(hold.target, at: at) {
+                $0.setting("state", .string("answered")).setting("stream", .null)
+                    .setting("reason", reasonJSON("answered", "Answered \(key) · \(secs) s", at: at))
+                    .setting(["answer", "receipt"], receiptJSON("recorded", text: "✓ Recorded", at: at))
+            }
+        case .read(let code, let text):
+            markRead(hold.target, reasonJSON(code, text, at: at), at: at)
+        case .unread:
+            changeItem(hold.target, at: at) {
+                let run = $0["blocking"]?["value"] == .bool(true) ? "blocking" : "rest"
+                return $0.setting("state", .string("open")).setting("stream", .string(run)).setting("reason", .null)
+            }
+        case .readBatch:
+            for target in hold.named {
+                markRead(target, reasonJSON("marked_read", "Marked read", at: at), at: at)
+            }
+        case .done:
+            let line = "Done for now \(Lines.hm(at.date, Self.zone))"
+            changeItem(hold.target, at: at) {
+                $0.setting("state", .string("done_for_now")).setting("stream", .null)
+                    .setting("reason", reasonJSON("done_for_now", line, at: at))
+            }
+        case .message(let chatId, let messageId):
+            changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("sending", line: "Sending")) }
+            changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("saved", line: "Saved", savedAt: at)) }
+        case .nothing:
+            break
+        }
+    }
+
+    private mutating func markRead(_ id: String, _ reason: JSONValue, at: WireTime) {
+        changeItem(id, at: at) { $0.setting("state", .string("marked_read")).setting("stream", .null).setting("reason", reason) }
+    }
+
+    private func holdEvent(_ hold: HoldRecord) -> JSONValue {
+        obj(["hold_id": .string(hold.id), "device_id": .string(Self.deviceId), "op": .string(hold.op),
+             "target": .string(hold.target), "targets": hold.targets.map { .array($0.map(JSONValue.string)) } ?? .null,
+             "state": .string(hold.state), "due_at": stamp(hold.dueAt), "reason": .null])
+    }
+
+    // MARK: Chats
+
+    /// John's message (C3.4; hera's `_message_given`, `_check_chat`; M21): the body's shape, 400 `malformed`; `hold_ms`; a
+    /// replay; then 404 `not_found` for an id that names no chat; 409 `already_answered` for a chat held or being sent; and 422
+    /// `needs_pane` for a chat with no text path, a `pane` route or a discussion that binds none. The text's own checks are
+    /// hera's (the sanitizer, a command, a steward's grammar), for `script`.
+    private mutating func postMessage(chat chatId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        guard let messageId = body["message_id"]?.stringValue, Ids.isUUID(messageId), let text = body["text"]?.stringValue,
+              body["as_command"]?.boolValue != nil, body["confirm"].map({ $0.isNull || $0.stringValue != nil }) ?? true
+        else { throw malformed }
+        let ms = try holdMs(body)
+        let tuple = JSONValue.array([.string(chatId), .string(text)])
+        if let bound = bindings[messageId] {
+            guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
+            return reply(202, accepted(hold, replayed: true))
+        }
+        guard let chat = self.chat(chatId) else { throw notFound }
+        if ["held", "sending"].contains(chat["state"]?.stringValue ?? "") { throw alreadyAnswered(chat) }
+        let route = chat["chat"]?["route"]?.stringValue
+        if route != "conductor" && !(route == "discussion" && chat["chat"]?["binding"]?.isNull == false) {
+            throw refused("needs_pane")
+        }
+        var hold = HoldRecord(op: "message", target: chatId, dueAt: due(in: ms),
+                              effect: .message(chatId: chatId, messageId: messageId))
+        hold.messageId = messageId
+        bindings[messageId] = Binding(tuple: tuple, holdId: hold.id)
+        // hera's `_accept`: the hold is placed, and announced, before John's message is stored (F25).
+        place(hold)
+        append("message", obj([
+            "chat_id": .string(chatId), "message_id": .string(messageId), "seq": num(head + 1), "rev": num(1),
+            "from": .string("john"), "via": .string("app"), "device_id": .string(Self.deviceId), "at": stamp(currentTime),
+            "text": .string(text), "format": .string("plain"), "ask": .null, "binding": chat["chat"]?["binding"] ?? .null,
+            "divider": .null, "after_other_input": .bool(false),
+            "delivery": deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), "withheld": .bool(false),
+        ]), at: currentTime)
+        return accept(hold.id)
+    }
+
+    /// `POST /v1/items/{id}/chat`, as hera's `_open_chat` (C3.3; F22 point 4): a steward question opens its steward's conductor
+    /// chat, `chat:<session>` of the session the fake's catalog names for the steward its id names (`stewardSession`), made and
+    /// logged when the log holds none, and then `created` true (F21); any other item opens the chat its session has stored,
+    /// `chat:<session>`, when that chat's source is `discussion`; else 422 `chat_unavailable`.
+    private mutating func chatFromItem(_ id: String) throws(Refusal) -> Reply {
+        guard let item = snapshot(id) else { throw notFound }
+        if id.hasPrefix("stq:") {
+            let steward = String(id.split(separator: ":")[1])
+            guard let found = stewardSession(steward, asking: item) else { throw chatUnavailable }
+            let created = logConductorChat(
+                session: found.session, title: steward, host: found.host, conductor: steward, steward: steward,
+                topic: found.topic)
+            return reply(200, obj(["chat_id": .string("chat:\(found.session)"), "created": .bool(created)]))
+        }
+        guard let session = item["asker"]?["session_id"]?.stringValue,
+              let chat = snapshot("chat:\(session)"), chat["source"]?.stringValue == "discussion"
+        else { throw chatUnavailable }
+        return reply(200, obj(["chat_id": chat["id"] ?? .null, "created": .bool(false)]))
+    }
+
+    /// `POST /v1/chats`, as hera's `_open` (C3.4): a session of C0.5's form, else 400 `malformed`; one the fleet names as a
+    /// conductor's, else 422 `chat_unavailable` (F21); its chat made and logged when the log holds none, `created` saying so.
+    private mutating func openChat(_ request: HTTPRequest) throws(Refusal) -> Reply {
+        guard let session = try object(of: request)["session"]?.stringValue, Ids.isItemId("chat:\(session)") else {
+            throw malformed
+        }
+        guard let conductor = Self.conductors.first(where: { $0["session_id"]?.stringValue == session }),
+              let name = conductor["name"]?.stringValue
+        else { throw chatUnavailable }
+        let steward = conductor["role"]?.stringValue == "steward"
+        let created = logConductorChat(
+            session: session, title: conductor["title"]?.stringValue ?? name, host: conductor["host"]?.stringValue ?? "hera",
+            conductor: name, steward: steward ? name : nil, topic: conductor["topic"]?.stringValue)
+        return reply(200, obj(["chat_id": .string("chat:\(session)"), "created": .bool(created)]))
+    }
+
+    /// The conductors of `fleet.json`, which stand for the conductor sessions of hera's catalog.
+    private static var conductors: [JSONValue] {
+        parse(Fixtures.data("fleet"))["conductors"]?.arrayValue ?? []
+    }
+
+    /// The conductor session of the steward `name`, as hera's `conductor_session` reads it from its catalog: the fleet's
+    /// conductor of that name, with its host and topic; else, for a steward the fleet does not list, the session that
+    /// `question`, one of its questions, names, which the fake's catalog holds too. `nil` for none.
+    private func stewardSession(_ name: String, asking question: JSONValue? = nil)
+        -> (session: String, host: String, topic: String?)?
+    {
+        if let conductor = Self.conductors.first(where: { $0["name"]?.stringValue == name }) {
+            return conductor["session_id"]?.stringValue.map {
+                ($0, conductor["host"]?.stringValue ?? "hera", conductor["topic"]?.stringValue)
+            }
+        }
+        guard let asker = question?["asker"], asker["steward"]?.stringValue == name,
+              let session = asker["session_id"]?.stringValue
+        else { return nil }
+        return (session, asker["host"]?.stringValue ?? "hera", asker["topic"]?.stringValue)
+    }
+
+    /// The chat a Digest or a `D-n undo` of the steward `name` holds (C2.3, C3.4; M20), as hera's `place_typed` targets it:
+    /// `chat:<session>` of the steward's conductor session. A name the fleet does not list as a steward is 404
+    /// `not_a_steward`; one listed with no session, 422 `chat_unavailable`.
+    private func stewardChat(_ name: String) throws(Refusal) -> String {
+        guard let conductor = Self.conductors.first(where: {
+            $0["name"]?.stringValue == name && $0["role"]?.stringValue == "steward"
+        }) else { throw refusal(404, "not_a_steward", "No such steward.") }
+        guard let session = conductor["session_id"]?.stringValue else { throw chatUnavailable }
+        return "chat:\(session)"
+    }
+
+    /// Digest from the steward `name` (C3.4; hera's `_digest`): `hold_ms`, then the steward (`stewardChat`); its hold holds
+    /// the steward's chat and changes no item.
+    private mutating func digest(_ name: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let ms = try holdMs(try object(of: request))
+        let chat = try stewardChat(name)
+        return hold(HoldRecord(op: "digest", target: chat, dueAt: due(in: ms), effect: .nothing))
+    }
+
+    /// `D-n undo` of the steward `steward`'s decision (C3.4; hera's `_undo`), refused in hera's order: `hold_ms`; the steward
+    /// (`stewardChat`, its chat's session checked last); a decision not of C0.5's form, 404 `unknown_decision` (which decisions
+    /// DECISIONS.md holds is hera's evidence, for `script`); and `confirmed: true`, else 422 `needs_confirmation`. Its hold
+    /// holds the steward's chat and changes no item.
+    private mutating func undoDecision(_ steward: String, _ decision: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
+        let body = try object(of: request)
+        let ms = try holdMs(body)
+        guard Self.conductors.contains(where: { $0["name"]?.stringValue == steward && $0["role"]?.stringValue == "steward" })
+        else { throw refusal(404, "not_a_steward", "No such steward.") }
+        guard decision.wholeMatch(of: /D-[1-9][0-9]{0,5}/) != nil else {
+            throw refusal(404, "unknown_decision", "No such decision.")
+        }
+        guard body["confirmed"]?.boolValue == true else { throw refusal(422, "needs_confirmation", "Confirm first.") }
+        let chat = try stewardChat(steward)
+        return hold(HoldRecord(op: "undo-decision", target: chat, dueAt: due(in: ms), effect: .nothing))
+    }
+
+    /// Logs the conductor's chat item (C1.3: source `conductor`, route `conductor`, John's turn) unless the log has that chat;
+    /// says whether it did. It is open and in the run its blocking puts it in, `rest`, as hera's `new_chat` sets `stream_of`
+    /// (C1.4; F21).
+    @discardableResult
+    private mutating func logConductorChat(
+        session: String, title: String, host: String, conductor: String?, steward: String?, topic: String?
+    ) -> Bool {
+        let id = "chat:\(session)"
+        guard snapshot(id) == nil else { return false }
+        let at = currentTime
+        let chat = obj([
+            "id": .string(id), "seq": num(head + 1), "rev": num(1), "kind": .string("chat"), "source": .string("conductor"),
+            "shape": .string("derived"), "positron": .bool(false), "withheld": .bool(false),
+            "asker": obj(["session_id": .string(session), "title": .string(title), "tool": .string("claude"),
+                          "host": .string(host), "group": .string("conductor"), "conductor": str(conductor),
+                          "steward": str(steward), "topic": str(topic)]),
+            "since": stamp(at), "ask": .null, "context": .null, "context_format": .string("markdown"), "options": .array([]),
+            "escapes": obj(["reply": .null, "chat": obj(["enabled": .bool(true), "via": .string("conductor"), "reason": .null]),
+                            "more": .null, "drop": .null]),
+            "blocking": obj(["value": .bool(false), "how": .null, "blocks": .null]),
+            "time_sensitive": obj(["value": .bool(false), "how": .null]), "deadline": .null, "default": .null,
+            "risk": obj(["level": .string("routine"), "rule": .null, "context_word": .null]), "command": .null,
+            "fingerprint": .null, "display_digest": .string(""),
+            "native": obj(["router_id": .null, "router_status": .null, "question_index": .null, "tool_use_id": .null,
+                           "steward": str(steward), "q_id": .null, "discussion_ids": .array([]), "request_id": .null,
+                           "dedupe_key": .null, "location": str(conductor.map { "local/conductor-\($0)" })]),
+            "form": .null,
+            "chat": obj(["session_id": .string(session), "route": .string("conductor"), "binding": .null, "turn": .string("john"),
+                         "parked": .bool(false), "live_line": .null, "quick_replies": .array([]), "last_agent_at": .null]),
+            "state": .string("open"), "stream": .string("rest"), "reason": .null, "answer": .null,
+            "marks": obj(["needs_pane": .null, "still_open": .bool(false), "reread_at": .null, "rereading": .bool(false),
+                          "returned": .bool(false)]),
+            "notice_action": .null, "tag": .string(String(SHA256.hash(data: Data(id.utf8)).hex.prefix(16))), "notified": .null,
+        ])
+        guard let typed = try? WireCoding.decoder.decode(Item.self, from: CanonicalJSON.encode(chat)),
+              let digest = DisplayDigest.compute(for: typed)
+        else { preconditionFailure("FakeGateway: the conductor's chat item has no display digest") }
+        append("item", chat.setting("display_digest", .string(digest)), at: at)
+        return true
+    }
+
+    // MARK: Refusals
+
+    private var notFound: Refusal {
+        refusal(404, "not_found", "Item not found.")
+    }
+
+    private var malformed: Refusal {
+        refusal(400, "malformed", "Malformed request.")
+    }
+
+    private var idempotencyMismatch: Refusal {
+        refusal(422, "idempotency_mismatch", "That answer was already sent with different content.")
+    }
+
+    private var chatUnavailable: Refusal {
+        refusal(422, "chat_unavailable", "Chat with this session in the pane for now.")
+    }
+
+    /// C11.1's status and line of each refusal the fake gives by its code alone (hera's `vocab.REFUSALS`).
+    private static let refusals: [String: (Int, String)] = [
+        "not_answerable": (422, "Needs the pane for now."),
+        "needs_pane": (422, "Answer in the pane."),
+        "labels_differ": (409, "Labels differ: answer in the pane."),
+        "steward_not_ready": (422, "Answer in the pane or on Discord: the steward has not read the app's label yet."),
+        "invalid_choice": (422, "Not one of its options."),
+        "choice_needs_pane": (422, "This option needs the pane."),
+        "condition_not_allowed": (422, "A condition goes only with a steward's letter."),
+        "risky_path": (422, "Risky: answer it on the item screen."),
+        "risky_outbox": (422, "Offline: answer it when hera is reachable."),
+        "use_done": (422, "A chat leaves with Done for now."),
+        "notices_only": (422, "Only notices can be marked read together."),
+        "item_changed": (409, "Item changed: look again."),
+        "needs_confirmation": (422, "Confirm first."),
+        "resend_needs_pane": (422, "Session restarted: answer in the pane."),
+        "resend_unavailable": (409, "Nothing to send again."),
+    ]
+
+    /// The refusal `code` with its line, and no args (C0.6).
+    private func refused(_ code: String) -> Refusal {
+        let (status, reason) = Self.refusals[code] ?? (400, "Malformed request.")
+        return refusal(status, code, reason)
+    }
+
+    /// The needs-pane mark, or an option's reason, where the labels differ (C8.2's `label_mismatch`), and the refusal of a
+    /// choice of an option by the reason that disables it (hera's `_DISABLED`).
+    private static let labelsDiffer = "Labels differ: answer in the pane"
+    private static let disabledBy = [
+        labelsDiffer: "labels_differ", "Answer in the pane": "needs_pane",
+        "Answer in the pane or on Discord: the steward has not read the app's label yet": "steward_not_ready",
+    ]
+
+    private var pendingRefusal: Refusal {
+        refusal(403, "device_pending", "Confirm the code on hera.", args: obj(["awaiting": .array([.string("terminal")])]))
+    }
+
+    /// The body of a request, which must be a JSON object.
+    private func object(of request: HTTPRequest) throws(Refusal) -> JSONValue {
+        guard let body = try? JSONDecoder().decode(JSONValue.self, from: request.body), body.objectValue != nil else {
+            throw malformed
+        }
+        return body
+    }
+}
+
+// MARK: - JSON
+
+/// The query of a request, percent-decoded.
+private struct Query {
+    private let pairs: [(name: String, value: String)]
+
+    init(_ raw: String) {
+        pairs = raw.split(separator: "&").map { pair in
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let value = parts.count > 1 ? parts[1] : ""
+            return (parts[0].removingPercentEncoding ?? parts[0], value.removingPercentEncoding ?? value)
+        }
+    }
+
+    subscript(name: String) -> String? {
+        pairs.first { $0.name == name }?.value
+    }
+
+    /// Every value given for `name`, in order.
+    func all(_ name: String) -> [String] {
+        pairs.filter { $0.name == name }.map(\.value)
+    }
+
+    func int(_ name: String) -> Int? {
+        self[name].flatMap { Int($0) }
+    }
+}
+
+/// `data` as the JSON the wire carries. The fixture files and the events of `emit` are written by hand, so a mistake in one
+/// stops the test.
+private func parse(_ data: Data) -> JSONValue {
+    guard let value = try? JSONDecoder().decode(JSONValue.self, from: data) else {
+        preconditionFailure("FakeGateway: not JSON the wire carries")
+    }
+    return value
+}
+
+/// A JSON object of `members`, for the bodies the gateway sends.
+private func obj(_ members: KeyValuePairs<String, JSONValue>) -> JSONValue {
+    .object(Dictionary(members.map { ($0.key, $0.value) }, uniquingKeysWith: { _, last in last }))
+}
+
+/// An integer.
+private func num(_ n: Int) -> JSONValue {
+    .int(Int64(n))
+}
+
+/// A string, or `null` for none.
+private func str(_ text: String?) -> JSONValue {
+    text.map(JSONValue.string) ?? .null
+}
+
+/// A timestamp's wire string, or `null` for none.
+private func stamp(_ time: WireTime?) -> JSONValue {
+    time.map { .string($0.string) } ?? .null
+}
+
+private func reply(_ status: Int, _ value: JSONValue) -> Reply {
+    Reply(status: status, body: CanonicalJSON.encode(value))
+}
+
+/// C0.6's body, every key present.
+private func refusal(
+    _ status: Int, _ code: String, _ reason: String, args: JSONValue = .object([:]), beside: [String: JSONValue] = [:]
+) -> Refusal {
+    var body: [String: JSONValue] = [
+        "error": obj(["code": .string(code), "reason": .string(reason), "args": args, "retry_after_s": .null]),
+    ]
+    body.merge(beside) { _, new in new }
+    return Refusal(reply: reply(status, .object(body)))
+}
+
+/// C1.2's Receipt.
+private func receiptJSON(_ state: String, text: String?, at: WireTime?) -> JSONValue {
+    obj(["state": .string(state), "code": .null, "text": str(text), "at": stamp(at)])
+}
+
+/// C1.5's Reason.
+private func reasonJSON(_ code: String, _ text: String, at: WireTime) -> JSONValue {
+    obj(["code": .string(code), "text": .string(text), "at": stamp(at)])
+}
+
+/// C2.2's Delivery of one of John's messages.
+private func deliveryJSON(
+    _ state: String, line: String? = nil, holdId: String? = nil, dueAt: WireTime? = nil, savedAt: WireTime? = nil
+) -> JSONValue {
+    obj(["state": .string(state), "wait": .null, "line": str(line), "hold_id": str(holdId), "due_at": stamp(dueAt),
+         "saved_at": stamp(savedAt), "sent_at": .null, "replied_at": .null, "resend": .bool(false)])
+}
+
+extension JSONValue {
+    fileprivate var intValue: Int? {
+        if case .int(let n) = self { Int(n) } else { nil }
+    }
+
+    fileprivate var boolValue: Bool? {
+        if case .bool(let flag) = self { flag } else { nil }
+    }
+
+    fileprivate var arrayValue: [JSONValue]? {
+        if case .array(let elements) = self { elements } else { nil }
+    }
+
+    fileprivate var objectValue: [String: JSONValue]? {
+        if case .object(let members) = self { members } else { nil }
+    }
+
+    fileprivate var isNull: Bool {
+        self == .null
+    }
+
+    /// This object with `key` set to `value`.
+    fileprivate func setting(_ key: String, _ value: JSONValue) -> JSONValue {
+        guard case .object(var members) = self else { preconditionFailure("FakeGateway: not an object") }
+        members[key] = value
+        return .object(members)
+    }
+
+    /// This object with the member at `path` set to `value`.
+    fileprivate func setting(_ path: [String], _ value: JSONValue) -> JSONValue {
+        guard let key = path.first else { return value }
+        return setting(key, path.count == 1 ? value : (self[key] ?? .object([:])).setting(Array(path.dropFirst()), value))
+    }
+}

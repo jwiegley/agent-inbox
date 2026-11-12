@@ -1,0 +1,183 @@
+import UIKit
+import XCTest
+
+extension XCUIApplication {
+    /// The stream's row of the item `id`: the row's own element, which carries the identifier `row-<id>`, whatever its type,
+    /// rather than the list's cell, which SwiftUI gives no identifier (ruling on Task 32's row queries, Task 35b).
+    @MainActor
+    func row(_ id: String) -> XCUIElement {
+        descendants(matching: .any).matching(identifier: "row-\(id)").firstMatch
+    }
+
+    /// Whether the app shows the iPad's columns, where the stream stays beside what it opens, in the detail column, and what
+    /// an iPhone's stack pushes over the stream (§11).
+    @MainActor
+    var showsColumns: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    /// Back from the screen shown on an iPhone's stack, with its navigation bar's Back, the button iOS 26 identifies
+    /// `BackButton`, never by its place in the bar (M50); on an iPad, nothing, since the stream stays beside the screen it
+    /// opened, and the screen beside it, in the detail column.
+    @MainActor
+    func backOnTheStack() {
+        guard !showsColumns else { return }
+        navigationBars.buttons["BackButton"].firstMatch.tap()
+    }
+
+    /// Swipes up, or down, the screen a notice, the health view or a review is on: the whole screen on an iPhone, and on an
+    /// iPad the detail column, at the right of its screen, where a swipe at the screen's centre scrolls the stream.
+    @MainActor
+    func swipeTheDetail(up: Bool) {
+        guard showsColumns else { return up ? swipeUp() : swipeDown() }
+        let low = coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.75))
+        let high = coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
+        let (from, to) = up ? (low, high) : (high, low)
+        from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    /// The navigation bar of the item the pager shows, the one with the Pane button, which spans the item's screen: the
+    /// window on an iPhone, and on an iPad the detail column.
+    @MainActor
+    var itemScreenBar: XCUIElement {
+        navigationBars.containing(.button, identifier: "pane-button").firstMatch
+    }
+
+    /// The cover that hides the app while its scene is not active (`RootView`).
+    @MainActor
+    var inactiveCover: XCUIElement {
+        descendants(matching: .any).matching(identifier: "inactive-cover").firstMatch
+    }
+
+    /// Brings Control Center down over the app, which makes its scene inactive. It comes down from the top right on an iPhone
+    /// and an iPad alike, where a drag from the iPad's top centre, or left of it, left its scene active in the iOS 26.4.1
+    /// Simulator.
+    @MainActor
+    func bringControlCenterDown() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.001))
+            .press(forDuration: 0.1, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.7)))
+    }
+}
+
+@MainActor
+final class StreamUITests: XCTestCase {
+    // XCTest's `setUp()` is nonisolated, so the class's `@MainActor` does not reach its override, which sets `app`. XCTest
+    // calls `setUp()` and each test on the main thread, which `MainActor.assumeIsolated` checks.
+    nonisolated(unsafe) var app: XCUIApplication!
+    override func setUp() {
+        app = MainActor.assumeIsolated {
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            return app
+        }
+    }
+    func testRunsHeadersFreshnessAndRows() {
+        XCTAssertTrue(app.staticTexts["Inbox 11 · 2 on clio"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists && app.staticTexts["THE REST 4"].exists)
+        XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · clio unreachable 1h")
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").label.hasPrefix("Poll, blocking, ares-pipeline, on hera, 11 minutes ago."))
+    }
+    /// The menu closes by a tap outside it, near the top of the screen, which answers nothing; and the second menu offers no
+    /// answer, the strip's `Answered …` aside (ruling on Task 32's menu test, Task 35b).
+    func testMenusOfferWhatSwipesOffer() {
+        app.row("qna:2b3b5c56de32").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForNonExistence(timeout: 5))
+        app.row("qna:4a5b6c7d8e9f").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Answer '")).firstMatch.exists)
+    }
+    /// Chat is in the menu of a steward's question, where hera has a chat to open for it, and opens that chat.
+    func testChatOnAStewardsRowOpensTheStewardsChat() {
+        XCTAssertTrue(app.row("stq:ingest-steward:ingest-2").waitForExistence(timeout: 10))
+        app.row("stq:ingest-steward:ingest-2").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 5))
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
+    }
+    /// While the scene is not active, as when Control Center comes down over it, a cover hides the window, the Positron row's
+    /// text drawn under it, which the screen drops only at `.background` (C1.6; ruling on Task 32's cover, Task 35b).
+    func testTheWindowIsCoveredWhileItsSceneIsNotActive() {
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+        let cover = app.inactiveCover
+        XCTAssertFalse(cover.exists)
+        app.bringControlCenterDown()
+        XCTAssertTrue(cover.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(cover.waitForNonExistence(timeout: 10))
+    }
+    /// F3: a Positron item's screen is titled `Positron item` even once its whole copy, with its text, has come, since iPadOS
+    /// hands the navigation title to the system's window lists (C1.6); the asker shows in the screen's header instead.
+    func testAPositronItemsScreenIsTitledPositronItem() {
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        XCTAssertTrue(positron.waitForExistence(timeout: 10))
+        for _ in 0..<3 where !positron.isHittable { app.swipeUp() }
+        positron.tap()
+        let context = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shard 12 failed twice.'")).firstMatch
+        XCTAssertTrue(context.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Positron item"].exists)
+        XCTAssertFalse(app.navigationBars["pos-train"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' · pos-train · '")).firstMatch.exists)
+    }
+    /// The cover lies over a sheet open on a Positron item too, not only over the window's own screens: here the item
+    /// screen's context sheet, which from AX3 up holds the context (§6.2), the fixture's Positron context and options, and
+    /// whose Done the cover keeps out of reach while the scene is not active (C1.6, §13.13; review 1 of Task 35b). The
+    /// fixture's Positron item has two options and no steward, so of the sheets that can show Positron text only this one
+    /// opens on it.
+    func testASheetOnAPositronItemIsCoveredWhileItsSceneIsNotActive() {
+        app.terminate()
+        app.launchArguments = [
+            "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL",
+        ]
+        app.launch()
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        XCTAssertTrue(positron.waitForExistence(timeout: 10))
+        for _ in 0..<3 where !positron.isHittable { app.swipeUp() }
+        positron.tap()
+        // The bar has its options, and the Context button with them, once the item's whole copy, its text, has come.
+        XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 10))
+        app.buttons["Context"].tap()
+        let done = app.navigationBars["Context"].buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shard 12 failed twice.'")).count > 0)
+        let cover = app.inactiveCover
+        XCTAssertFalse(cover.exists)
+        XCTAssertTrue(done.isHittable)
+        app.bringControlCenterDown()
+        XCTAssertTrue(cover.waitForExistence(timeout: 5))
+        XCTAssertEqual(cover.frame, app.frame)
+        XCTAssertFalse(done.isHittable, "The sheet's Done is in reach above the cover")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(cover.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(done.isHittable)
+    }
+    /// The cover lies over a row's menu too, which stays open while the scene is not active: here the Positron row's, whose
+    /// lifted row shows its text (C1.6, §13.13; review 1 of Task 35b).
+    func testAPositronRowsMenuIsCoveredWhileItsSceneIsNotActive() {
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+        positron.press(forDuration: 1.2)
+        let open = app.buttons["Open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        app.bringControlCenterDown()
+        XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 5))
+        XCTAssertTrue(open.exists)
+        XCTAssertFalse(open.isHittable, "The menu is in reach above the cover")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.inactiveCover.waitForNonExistence(timeout: 10))
+    }
+    func testFilterBarNamesWhatItHides() {
+        app.buttons["more-menu"].tap(); app.buttons["Filter"].tap()
+        app.buttons["host-andoria-08"].tap(); app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].waitForExistence(timeout: 5))
+        app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].tap()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 5))
+    }
+}

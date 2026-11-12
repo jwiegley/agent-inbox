@@ -1,0 +1,111 @@
+{
+  "events": [
+    {
+      "seq": 1012,
+      "item": "answered"
+    },
+    {
+      "seq": 1013,
+      "item": "history-decision"
+    },
+    {
+      "seq": 1014,
+      "item": "history-read"
+    },
+    {
+      "seq": 1015,
+      "item": "history-noise"
+    }
+  ],
+  "counts": {
+    "unread": 0,
+    "blocking": 0,
+    "rest": 0,
+    "badge": 0,
+    "check": 0,
+    "unreachable": {}
+  },
+  "health": {
+    "at": "2026-11-07T22:20:05.000Z",
+    "gateway": {
+      "env": "dev",
+      "commit": "9d1f3a5c7e0b2d4f6a8c0e1b3d5f7a9c1e3b5d7f",
+      "started_at": "2026-11-07T15:00:00.000Z"
+    },
+    "scanner": {
+      "last_pass_at": "2026-11-07T22:19:25.000Z",
+      "last_pass_ok": true,
+      "silent_s": 40,
+      "hosts_ok": [
+        "hera",
+        "andoria-08"
+      ],
+      "hosts_failed": [
+        "clio"
+      ]
+    },
+    "hosts": [
+      {
+        "host": "clio",
+        "reachable": false,
+        "since": "2026-11-07T21:02:00.000Z",
+        "open_items": 2,
+        "blocking_items": 1
+      }
+    ],
+    "sources": {
+      "router_store": "ok",
+      "discussion_store": "ok",
+      "state_json": "ok",
+      "catalog": "ok",
+      "stewards": "ok"
+    },
+    "writes": {
+      "enabled": true,
+      "kill_switch": false,
+      "breaker": {
+        "tripped": false,
+        "since": null,
+        "cause": null
+      },
+      "paused": []
+    },
+    "router_copy": {
+      "commit": "5c7dd70579944159c140abf02bf4e6a3dbaa33d7",
+      "approved_at": "2026-11-07T20:00:00.000Z",
+      "commits_since": 1,
+      "files_changed": 0,
+      "drift": false
+    },
+    "notifier": {
+      "state": "off",
+      "since": null,
+      "sent_today": 0,
+      "limit": 500,
+      "mode": "normal"
+    },
+    "executors": {
+      "router": 0,
+      "discussion": 0,
+      "conductor": 0
+    },
+    "builds": [
+      {
+        "device_id": "7c1e2b9a40d3",
+        "name": "iPhone",
+        "commit": "dev",
+        "profile_expires_at": null,
+        "approved": true,
+        "last_refresh": null
+      }
+    ],
+    "reconciliation": {
+      "date": "2026-11-07",
+      "discord_pages": 142,
+      "app_items": 142,
+      "missing": 0,
+      "app_only": 0,
+      "missed_menus": 1
+    }
+  }
+}

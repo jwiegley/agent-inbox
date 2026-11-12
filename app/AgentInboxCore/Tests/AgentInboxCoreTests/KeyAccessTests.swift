@@ -1,0 +1,31 @@
+import Foundation
+import Security
+import Testing
+@testable import AgentInboxCore
+
+/// The access each device key and each keychain item gets (§13.3, C4.4), which no test can watch at work here: the package's
+/// test runner has no application identifier, so the data protection keychain refuses it, and hera has no biometry with which
+/// to make a `roster` key.
+@Suite struct KeyAccessTests {
+    @Test func onlyRosterDemandsTheFacesEnrolledNow() {
+        #expect(SecureEnclaveKeyFactory.flags(for: .sig) == .privateKeyUsage)
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster) == [.privateKeyUsage, .biometryCurrentSet])
+        #expect(Lines.approveRosterChange == "Approve this roster change")
+    }
+
+    @Test func keychainItemsStayOnThisDeviceInTheDataProtectionKeychain() {
+        let item = KeychainSecretStore().item("sig")
+        #expect(item[kSecClass as String] as? String == kSecClassGenericPassword as String)
+        #expect(item[kSecAttrService as String] as? String == "agentinbox.keys")
+        #expect(item[kSecAttrAccount as String] as? String == "sig")
+        #expect(item[kSecUseDataProtectionKeychain as String] as? Bool == true)
+        #expect(item[kSecAttrAccessGroup as String] == nil)
+        #expect(item.count == 4)
+        #expect(KeychainSecretStore(service: "agentinbox.other").item("roster")[kSecAttrService as String] as? String == "agentinbox.other")
+
+        let values = KeychainSecretStore.values(Data([1, 2]))
+        #expect(values[kSecValueData as String] as? Data == Data([1, 2]))
+        #expect(values[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+        #expect(values.count == 2)
+    }
+}

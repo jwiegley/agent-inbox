@@ -1,0 +1,200 @@
+# app
+
+The agent inbox's iPhone and iPad app. `AgentInboxCore` is a SwiftPM package holding everything that can be decided without a screen; the SwiftUI app target sits on top of it.
+
+## Destinations
+
+Simulator destinations for `xcodebuild`, found on hera with Xcode 27.2 on 2026-11-07 by `xcrun simctl list devices available`. Both devices exist under iOS 26.2, 26.4 and 27.2, so every string names a runtime.
+
+The iOS 26.4 runtime that `xcrun simctl` lists is version 26.4.1 (build 23E254a), and `xcodebuild` with `OS=26.4` stops with `Unable to find a device matching the provided destination specifier`. The strings below name `26.4.1`.
+
+A UI test run's output carries two lines that are no failure and stand in every run: XCTest's `Failed to send CA Event for app launch measurements` and, on the iPad, `Ignoring failure to get hierarchy for remote element`.
+
+| Device | Destination | Simulator id |
+| --- | --- | --- |
+| iPhone | `platform=iOS Simulator,name=iPhone 17,OS=26.4.1` | `EF2E4240-8960-4159-932F-978D7CD8BBFF` |
+| iPad | `platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=26.4.1` | `BACC4CE3-5B2E-494D-8C88-480C7A10342B` |
+
+`platform=iOS Simulator,id=<Simulator id>` selects the same device and names no version.
+
+## The generated project
+
+`project.yml` is the source of the Xcode project. XcodeGen generates `AgentInbox.xcodeproj` and `AgentInbox/Info.plist` from it, and both are committed with it: after editing `project.yml`, run `./scripts/generate-project.sh` from `app/`, which runs `xcodegen generate` with the XcodeGen that `Tools/Package.resolved` pins, and commit what it writes. `options.xcodeVersion` names the Xcode the project is built with, so that Xcode offers no upgrade of the generated settings.
+
+The drift check, from the repository's root, regenerates the project and exits 0 only when the committed files are what `project.yml` generates:
+
+```sh
+(cd app && ./scripts/generate-project.sh)
+git diff --exit-code app/AgentInbox.xcodeproj app/AgentInbox/Info.plist
+```
+
+The build settings that the build and hera's refresh script read from `Info.plist` must reach it unexpanded. Each check prints the setting it names:
+
+```sh
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' app/AgentInbox/Info.plist             # $(CURRENT_PROJECT_VERSION)
+/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' app/AgentInbox/Info.plist  # $(MARKETING_VERSION)
+/usr/libexec/PlistBuddy -c 'Print :AIBuildCommit' app/AgentInbox/Info.plist               # $(AI_BUILD_COMMIT)
+```
+
+## The Release build
+
+Fixture mode is a Debug build's alone: `AppPlatform` imports `AgentInboxFixtures` only under `DEBUG`. Xcode still copies the package's fixtures, `AgentInboxCore_AgentInboxFixtures.bundle`, into every configuration's app, so the app target's one post-build script removes that bundle from a Release build and fails the build if it is still there. In a Release build the script runs outside the user script sandbox (`ENABLE_USER_SCRIPT_SANDBOXING: NO` on the app target's Release configuration alone), since the bundle is Xcode's own copy and cannot be the script's output; a Debug build, whose script only touches its stamp, keeps the sandbox. `FakeGateway`'s code stays linked in Release, unreachable with fixture mode compiled out.
+
+The check, from the repository's root (`app/build/` is ignored): a Release build for the Simulator holds `GRDB_GRDB.bundle` and no other bundle, no `.json` file, and no `AIFixture` string, signs clean, and launches to the pairing screen.
+
+```sh
+xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configuration Release \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.4.1' -derivedDataPath app/build/release
+APP=app/build/release/Build/Products/Release-iphonesimulator/AgentInbox.app
+find "$APP" -name '*.bundle' -o -name '*.json'      # GRDB_GRDB.bundle alone
+strings "$APP/AgentInbox" | grep -c AIFixture          # 0
+codesign --verify --deep --strict "$APP"
+```
+
+## Accessibility checks
+
+Two checks run with every change from here on. `scripts/check-copy.sh` (§15, §13.7) exits 1 when the app's sources hold sparkles, party or robot emoji, `AI summary`, cheerful copy (`Great job`, `Awesome`, `Oops`, `all caught up`, `Inbox zero`, each matched in any case), `LocalizedStringKey(` at all, or `markdown:` outside `MarkdownView.swift`, and prints `copy ok` otherwise. `AccessibilityUITests` checks that at AX3 and at AX5 the item screen stacks its options at full width under a Context button; that a row reads its kind, blocking state, risk, asker and host, and `unopened` until its item opens; that every button of the app's own on the stream, a question, a steward's question, a notice and a chat is at least 44 by 44 pt; that a tap anywhere on the composer's capsule puts the cursor in its field; that in light mode the accent's words keep 4.5:1 on each ground its controls stand on, as their screenshots read in the Simulator's settings as they stand: white words on a filled button and on the recommended option's swipe, and the accent on a bordered button's fill on the panel, in a chat and in a list, on the panel's and the strip's glass and on the bar above the list, and, when the Simulator has Reduce Transparency on, on the panels' and the strip's solid ground and a bordered button's fill there, where the accent reads lowest (below, "Increase Contrast and Reduce Transparency"); and that the white words of the rows' other swipe buttons, on the stream and in the history, keep 4.5:1 in both appearances.
+
+The icon (§18: a plain glyph, no mascot) is drawn by `scripts/make-icon.swift`, a white open tray outline on the slate `#1C2430`. From `app/`:
+
+```sh
+swift scripts/make-icon.swift AgentInbox/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+```
+
+### The manual list
+
+Walked on 2026-11-10 in the iOS 26.4.1 Simulator on iPhone 17, in fixture mode (`-AIFixture stream-basic -AIFixtureNow 2026-11-07T22:20:05.000Z`). Throwaway UI tests opened each screen and kept its screenshot, its accessibility tree (each element's label, value and frame) and the system's accessibility audit, and a screen recording kept the advance. Text sizes came from `-UIPreferredContentSizeCategoryName`, appearance and Increase Contrast from `xcrun simctl ui`, and Reduce Motion and Reduce Transparency from the Simulator's accessibility settings, which were put back afterwards. Neither VoiceOver nor Voice Control runs in the Simulator, so their rows record what the accessibility tree gives them; both run on the iPhone in Task 40's runbook.
+
+| Check | Result on 2026-11-10 |
+| --- | --- |
+| VoiceOver over the stream | Each row is one button, read as `{kind}, {blocking, }{risky, \| protected, }{title}, on {host}, {age}. {ask}` and then each mark, for example `Yes or no, blocking, risky, ingest-worker-2, on andoria-08, 8 minutes ago. Shall I restart ingest-worker on andoria-08 now?`, with the value `unopened` until its item opens and none after; its long-press actions are its custom actions. A dimmed row's value leads with why it is dimmed (`waiting on agent, unopened`): no fixture row is dimmed, and `StreamModelContractTests` holds the words. A deadline mark is read as written, `⏲ 17:00Z`, so VoiceOver speaks the character's name. The run headers, the freshness line and Select read as they show. |
+| VoiceOver over the panel | The question is a header; then the default line; each option is a button read as the answer it gives, `Answer 1: File (2) only, recommended`, with the first line of its description as its value; disabled Reply and Chat have their reason, `Needs the pane for now`, beside them. |
+| VoiceOver over the strip | `Answered 1 · ares-pipeline`, then its `Undo` button. |
+| The hold doubled while VoiceOver runs (§6.6) | `HoldPolicy.holdMs` gives 6 s for the default 3 s while VoiceOver runs (`MeasureContractTests`, `AnswerFlowTests`); the app sets `InboxApp.voiceOverRunning` from `UIAccessibility.isVoiceOverRunning` at launch and on each `voiceOverStatusDidChangeNotification`. To be seen with VoiceOver on the iPhone. |
+| Voice Control naming every button by its label | Every button in the trees has a name, and the audit's element-description check flags none; the one without a name is the system's chevron on an unreachable host's row, whose label opens the group as well. Icon buttons are named for what they do (`Search`, `History`, `More`, `Previous item`, `Next item`, `Send`). The buttons whose VoiceOver name is longer than what they show take their Voice Control names from what they show: an option `File (2) only` (then its key and its VoiceOver name), a swipe's button its key, a row its title. To be tried with Voice Control on the iPhone. |
+| Light and dark | In both: the stream, a poll, a risky yes/no, a steward's question, the Positron item, the strip, a notice, a chat, the history, health, settings, conductors and the filter; in light only, the pane, the router's review and pairing. Measured on iOS 26.4.1, the system's secondary label, orange and green keep 3.4:1, 2.3:1 and 2.2:1 on white, short of §15's 4.5:1, so in light mode `Theme.secondary`, `Theme.deadline` and `Theme.confirmed` are darker: 6.0:1, 5.3:1 and 5.3:1 on white, and 5.8:1, 5.0:1 and 5.1:1 on the panel's glass, which renders as (250, 250, 250). In dark mode they are the system's, 6.4:1, 9.4:1 and 10.4:1 on black. The accent is the asset catalog's `AccentColor`, which the system's controls and `Color.accentColor` take. In light mode its words stand on white, on a bordered button's fill on the panel or in a chat, (253, 253, 253), on the panel's and the strip's glass, (250, 250, 250) and (251, 251, 254), on a bordered button's fill in a list, (233, 233, 235), and under Reduce Transparency on the panels' and the strip's solid ground, (242, 242, 247), and a bordered button's fill there, (222, 222, 228), the darkest of them; white words stand on it in a filled button and the recommended option's swipe. The system's tint, (0, 136, 255), keeps 3.4:1 to 3.6:1 on white, on the panel and under white; its increased-contrast tint, (30, 110, 244), 4.6:1 on white and under white but 4.4:1 on the glass and 3.8:1 on the fill in a list; and that tint at 85 % of each component, (26, 94, 207), 4.9:1 on the fill in a list but 4.4:1 on the fill under Reduce Transparency. So in light mode the accent is that tint at 80 % of each component, (24, 88, 195), the same hue: 4.9:1 on the fill under Reduce Transparency, 5.4:1 on the fill in a list, 5.8:1 on the solid ground, 6.2:1 to 6.6:1 on the other grounds and 6.5:1 under white. In dark mode it stays the system's blue until John says which way it gives (below, "The dark-mode accent"). The rows' swipe buttons, but for the recommended option's, stand on `Theme.swipe`, (108, 108, 112), whose white words keep 5.2:1 in both appearances, where the stream's gray kept 3.3:1, and the history's swipes, on the system's (199, 199, 204) in light mode, 1.7:1. The audit still flags the thin secondary text, which renders at (98, 98, 104) on white, 6.0:1, and the disabled Reply and Chat. |
+| Increase Contrast and Reduce Transparency | Under Increase Contrast the system's colours take their high-contrast values, and the system raises the accent's own: in light mode it darkens it to (15, 56, 125), which keeps 10.5:1 to 11.3:1 on white, on the panel's and the strip's glass and on a bordered button's fill on the panel or in a chat, and 11.2:1 under white, and on a bordered button's fill in a list, (223, 223, 225) there, to (12, 45, 100), 10.0:1; in dark mode it lightens the system's blue to (133, 202, 255). The swipes' gray stays (108, 108, 112), 5.2:1. The pinned panel, a chat's panel and the strip are edged in the separator's colour, which iOS 26.4.1's glass does not draw of itself. Under Reduce Transparency those three give up their glass for the solid secondary background, (242, 242, 247) in light mode and (28, 28, 30) in dark, edged too when Increase Contrast is on as well. In light mode the accent keeps 5.8:1 on that ground and 4.9:1 on a bordered button's fill there, (222, 222, 228), its lowest reading, where the options but the recommended one, the chips and Done for now stand. Run with Reduce Transparency on, `testTheAccentKeepsItsContrastInLightMode` fails with the accent at (26, 94, 207), which reads 4.4:1 there, and passes with (24, 88, 195). With both settings on, the accent keeps 9.4:1 on the solid ground, (235, 235, 240), and 7.2:1 on the fill, (207, 207, 213). In dark mode the system's blue keeps 5.3:1 on the solid ground and 3.6:1 on the fill, (57, 57, 61) (below, "The dark-mode accent"). |
+| Reduce Motion (the advance cross-fades) | Recorded: with Reduce Motion on, an answer's next item fades in over the last one in place; with it off, the same tap pushes it in from the trailing edge. |
+| About ten rows on an iPhone 17 at the default size (§5.2) | The rows begin 212 pt from the top, under the title, the freshness line and the run header, and 628 pt are left for them above the home indicator: a row with a one-line ask is 55 pt, one with two lines 78 pt, one with a line of marks as well 98 pt, so rows of the design's 64 pt fill it with ten (9.8). The fixture's asks run mostly to two lines and four of its rows carry marks, so seven of its rows show, an unreachable host's 74 pt row among them, and the next run's header. The run headers are 30 pt, from 38. The unreachable host's row keeps the list's own insets: in the rows' 56 pt, a tap on it in Select no longer opened it (`HistoryUITests.testNoticesBatch`). |
+| Dynamic Type, XXXL and AX1 to AX5 | From AX3 up the item screen's options stack at full width under a Context button, the bar's buttons, several lines tall there, being rounded rectangles where a capsule's ends cut their words at AX5. At every accessibility size the stream's rows and the history's stack, the tag and the age on the first line and then the title, the host, the ask and each mark at the row's whole width: in columns, AX1 cut the tag to `YES/…`, AX3 the title to `ares-p…` and AX5 to `a…`. Short of them the tag keeps its column, taking a slightly smaller size at XXL and XXXL rather than lose its end. The run headers stand on the background and the bar above the list has a hard edge, so that rows scrolled under them no longer show through their words, as they did at every size. At AX5 the navigation bar's `1 of 11` is cut to `1 of…` beside its four buttons, whose size the system caps, and a strip several lines tall dims the item's header lines under its soft edge while it shows. |
+| Every control at least 44 by 44 pt (§15) | The app's own buttons, by `AccessibilityUITests`; the composer's capsule is 44 pt about a field 24 pt tall, and takes a tap anywhere on it. The system's controls: the navigation bar's buttons sit in its 44 pt glass capsule, their own frames 38 by 36 pt; the settings' stepper has two 47 by 32 pt segments, which `controlSize` does not change on iOS 26.4.1; the history's switch is 63 by 28 pt in its row; menu items are 42 pt tall; an unreachable host's chevron is 10 by 14 pt on its 74 pt row, whose 44 pt label opens the group too. The system's hit-region audit flags none. |
+
+### The dark-mode accent
+
+In dark mode the accent stays the system's blue, (0, 145, 255), until John says which way it gives, for there no one blue keeps §15's 4.5:1 both as words and under white words. White words need a blue whose relative luminance is 0.1833 at most, and words on the panel's glass one whose luminance is 0.1965 at least, or under Reduce Transparency, on the panels' solid ground, 0.2277: the two meet only on black itself, between 0.1750 and 0.1833, where (30, 110, 244), at 0.1796, keeps 4.6:1 both ways, as review 1 of this task found. The grounds, measured on 2026-11-10 in the iOS 26.4.1 Simulator, with the system's blue measured on them and (30, 110, 244) computed:
+
+| Ground | The system's blue | (30, 110, 244) |
+| --- | --- | --- |
+| Black: the bar above the list | 6.5:1 | 4.6:1 |
+| A bordered button's fill on the panel or in a chat, (8, 8, 8) | 6.2:1 | 4.4:1 |
+| The panel's glass, (15, 15, 15) | 5.9:1 | 4.2:1 |
+| The strip's glass, (19, 19, 19) | 5.7:1 | 4.1:1 |
+| A list's cell, (28, 28, 30), computed | 5.3:1 | 3.7:1 |
+| Under Reduce Transparency, the panels' and the strip's solid ground, (28, 28, 30): Reply, Chat, Undo | 5.3:1 | 3.7:1 |
+| A bordered button's fill in a list, (57, 57, 61): Digest, Approve, Acknowledge | 3.6:1 | 2.5:1 |
+| Under Reduce Transparency, a bordered button's fill on a panel, (57, 57, 61): the options but the recommended one, the chips, Done for now | 3.6:1 | 2.5:1 |
+| White words on the blue: a filled button, the recommended option's swipe | 3.2:1 | 4.6:1 |
+
+Under Increase Contrast the system's blue becomes (133, 202, 255): 6.1:1 to 11.9:1 as words, 5.3:1 on a bordered button's fill on a panel when Reduce Transparency is on as well, and 1.8:1 under white words. The ways open:
+
+- the system's blue as it is, the middle column;
+- one darker blue, such as (30, 110, 244), the last column;
+- the system's blue for words, with dark words on it in a filled button and the recommended option's swipe: black on (0, 145, 255) is 6.5:1;
+- the system's blue for words, with a darker blue, such as (30, 110, 244), under the white words of a filled button and the recommended option's swipe.
+
+With any of them, a bordered button in a list, and under Reduce Transparency every bordered button on a panel, either takes a lighter blue for its words or becomes a borderless button on its cell or the panel's solid ground, 5.3:1 with the system's blue. Light mode waits on none of this.
+
+### Chats after a resync
+
+A `410 resync` (C2.5) replaces the cache and empties every chat's stored messages, and the syncs after it bring only the messages that change from then on. So a personal chat whose messages a resync emptied is refilled from `GET /v1/chats/{id}/messages` (C3.2) when it opens, or at once when the resync comes while it is open: newest first, a page of 200 at a time, with `before` the oldest `seq` read so far while `more`, merged with what the syncs brought meanwhile. A refill that fails shows the chat's offline or refusal line and runs again once hera is heard. A Positron chat's text never reaches the store (C1.6), so no resync empties it: it holds the latest page of up to 200 messages, in memory only, and in slice 1 is never paged further back.
+
+### What fixture mode cannot run
+
+Fixture mode's stream changes only by the device's own writes, its clock stands still, so no hold falls due, and its gateway refuses nothing it is not scripted to. These checks therefore wait for Task 40: Step 1 against the development gateway, whose fixture sessions move, and Step 3 on the iPhone. Each was recorded on 2026-11-10 as not run here.
+
+| Check | Why it cannot run here | Where it runs |
+| --- | --- | --- |
+| Holding: arrivals held while a finger is down or the list is scrolled away, and let in after (§5.7) | No item arrives in the fixture's stream. | Task 40, Step 1 |
+| The pill, `{n} new ↑` or `{n} new blocking ↑`, and its tap | As above. | Task 40, Step 1 |
+| Kept rows: a row whose item leaves while a finger is down stays 2 s, reading its `reason.text` | No item leaves the stream but by the device's own write, made with no finger down. | Task 40, Step 1 |
+| Swipe cancellation on a row whose item leaves or changes | No item leaves or changes under a swipe. | Task 40, Step 1 |
+| `Changed · Show new version` (§6.8) | No item's display digest changes while it is shown. | Task 40, Step 1 |
+| The More options sheet past four options (§6.4) | No fixture item has more than three options. | Task 40, Step 1 |
+| A 422 on Chat | The fake gateway answers a chat as asked. | Task 40, Step 1 |
+| `{n} marked read, still waiting` at the end of a pass | A question marked read becomes `marked_read` only when its hold falls due. | Task 40, Step 1 |
+| The double haptic on the stream's second strip | The Simulator plays no haptics. | Task 40, Step 3 |
+| VoiceOver and Voice Control themselves | Neither runs in the Simulator. | Task 40, Step 3 |
+
+### The key map (§11)
+
+Checked on 2026-11-10 in the iOS 26.4.1 Simulator on the iPad Pro 13-inch (M5), in fixture mode. `KeyMapUITests`, which the iPhone skips, types the keys with XCTest's `typeKey`: a digit answers a routine poll on the key, and acts on each item the pass comes to; `?` shows the key map; Y and N arm a risky yes/no's options, which the panel marks, reading `Return to confirm`, until Confirm answers by path `keyboard`; J, K and the arrows move through the pass; Space and ⇧Space page an item's text; Z undoes an answer; O and J open the first row while none is selected; the palette opens an item found by its title; the key map shows §11's table; a chat's composer keeps the letters and digits typed into it; ⌘1, ⌘2 and ⌘3 show the sidebar's entries; and ⌥⌘I shows and hides the inspector.
+
+A key reaches the screen the keys act on in three ways (`takesKeys`): the screen's catcher, which holds UIKit's first responder, takes it; or, when no responder took it, the window gives it to that catcher; or `onKeyPress` takes it as a focused text field lets it go. The menu bar's commands (`KeyCommands`) carry the letters, the digits, `?`, Space, ⇧Space and the ⌘ keys, and act on a key none of these took. UIKit's focus came now and then to a control of the iPad's toolbar once an item showed in the detail column, with no key pressed to move it, and the keys then went along that control's responders, past the catcher: before the window gave the catcher those presses and the menu bar carried the digits, `testADigitActsOnEachItemThePassComesTo` failed so, its first digit answering nothing, and J, K, the arrows and Space failed now and then in the other tests. Space, typed while the toolbar had that focus, pressed nothing there. While a text field or text view is being typed in, its keys stay its own, the menu bar's bare keys included.
+
+XCTest could not show these in the Simulator, which remain to be tried by hand with a hardware keyboard:
+
+- Return, ⌘Return, ⌘⇧Return and Escape. XCTest's Return and Escape reached no app, a text field's included, and a key typed after its Return did not arrive either; `XCUIKeyboardKey.enter` arrived as ⌃C. The tests confirm with the palette's Confirm, send with its Send, and open a row with O.
+- A key's ⇧ or ⌘ was now and then lost, so that `?` came as `/`, which opens the search, and ⌘K as K. The tests type a ⌘ key again until its screen shows, and `?` again from the stream when the search opened instead.
+- A key XCTest types into the app goes where UIKit's focus is, which stayed now and then on a control of the toolbar after a text field was tapped, and the key then did not reach the field; the chat test types into the composer itself. Whether a hardware keyboard's keys reach a field just tapped while that focus lasts is to be seen.
+
+Full Keyboard Access (§11, §15). Throwaway UI tests turned it on in the Simulator's Settings, Accessibility → Keyboards & Typing → Full Keyboard Access, and off again after. XCTest's Tab, typed 45 times on the stream and 30 times on an item's screen, moved no focus that could be seen: XCTest's `hasFocus` named no element, and neither XCTest's screenshots nor the Simulator's own, `xcrun simctl io <Simulator id> screenshot`, showed the focus ring. XCTest's keys do not drive Full Keyboard Access here, so whether it reaches every control was not seen, and the check by hand, with a hardware keyboard on the iPad or the Mac's keyboard in the Simulator, is still to be made. With it on, the key map's keys acted: after ten Tabs a digit answered the routine poll, after ten more a digit armed the protected poll the pass came to, and `?` showed the key map.
+
+## Runbook
+
+These are Task 40's steps and the checks that no automated test and no Simulator can make: they need the development gateway on hera, John's iPhone and iPad, a hardware keyboard, or John himself. **Steps 1 and 2 were run on 2026-11-11 in the Simulator; nothing else in this section has been run.** Every pairing needs John at hera's terminal. The development gateway asks no factor (C4.6): step 1 needs only the terminal's `y` at the confirmation of the comparison code. A production pairing, from step 3.2 on and in D1 to D4, asks hera's factor (localauth: an Apple Watch approval or Touch ID) at `agent-inbox pair`, before it prints its code, and again at the terminal's confirmation of the comparison code (C6.3). The device rows need his devices in his hands, with Face ID; the iPad's keyboard rows need a hardware keyboard. Each result goes in the last column with its date; a row whose result differs from what is expected stops the rows that depend on it until John has seen it.
+
+### Task 40's steps
+
+| # | Step | Needs | Expected | Result (date) |
+| --- | --- | --- | --- | --- |
+| 1 | The Simulator against the development gateway: build, install and launch on the iPhone 17 (26.4.1) Simulator, run the development gateway's `agent-inbox pair`, then `xcrun simctl openurl booted '<the printed agentinbox://pair?… link>'` | John at hera's terminal, to answer `y` at the confirmation; no factor | `Confirm on hera: NNN NNN`, the same code at the terminal; after confirming, the stream of the fixture sessions. If it says `Allow Local Network for Agent Inbox in Settings to reach hera at home.`, check macOS's Local Network privacy for the Simulator on hera | 2026-11-11, by the coordinator's session, on the iPhone 17 Pro (26.4.1) Simulator at f13d453, driven by a throwaway UI test since the system's `Open in "Agent Inbox"?` alert needs a tap: as expected. The app showed `Confirm on hera: 278 119`, the terminal the same code; after `y`, `paired`, and the stream showed `Inbox 4`: the fixture menu's poll, the steward's question `dev-1` and two gateway notices, under `Live · synced 6 s ago · Scanner silent 5 min: the stream may be incomplete` (the fixture fleet has no scanner). No Local Network line. The router copy was the R1 and R2 commit 38a1822. |
+| 2 | Answer through it: open a fixture session's menu item and tap an option; then Undo another inside its hold | the paired Simulator | `Answered {key} · {title} · Undo`, then `✓ Recorded`, and the fixture pane moved on (read it on the development gateway's tmux socket); nothing of the undone answer reaches its pane | 2026-11-11, same run: as expected. Option 1 on the fixture menu's item gave `Answered 1 · dev-menu` with Undo, then `✓ Recorded`, and the fixture pane read `RECORDED 1`. Answer A on the steward's question gave `Answered A · dev-steward`; Undo inside the hold took the app back to the question, the gateway's hold read `cancelled`, and the steward's pane was unchanged. |
+| 3.1 | Keys survive a reinstall: note This device's `sig` and `roster` fingerprints in Health, reinstall the same commit | John's iPhone, after the refresh script's first install | the fingerprints unchanged, and the app syncs without pairing again; if they changed, stop: every refresh would mean pairing again, and the design waits for John's word (§16.1) | |
+| 3.2 | Secure Enclave keys under the personal team: pair with the production gateway | John's iPhone; hera's factor at `agent-inbox pair` and at the confirmation | the pairing succeeds, and This device shows `Secure Enclave` | |
+| 3.3 | The profile's expiry | John's iPhone; hera's terminal | `This build expires in {n} days` agrees with `security cms -D -i` on the installed build's `embedded.mobileprovision` | |
+| 3.4 | Home detection | John's iPhone, at home and away | the Local Network prompt appeared at pairing; on the home Wi-Fi `Listener: LAN`, and with Wi-Fi off and the tunnel up `Listener: WireGuard` | |
+
+### Further checks on the devices
+
+| # | Check | Needs | Expected | Result (date) |
+| --- | --- | --- | --- | --- |
+| D1 | The order of acts: use Xcode's Run only to turn on Developer Mode and trust the developer, and pair the production gateway on the refresh script's Release install of an approved commit | John's iPhone | a Debug build reports `build=dev`, which production meets with `Installed build matches no approved commit` (C9.4); the Release install raises none | |
+| D2 | The prompts at pairing: answer the Local Network prompt within 10 s of the scan; the notification prompt right after pairing, which is for the badge only (§9.8), with Allow; the camera prompt | John's iPhone | the pairing goes on; a Local Network prompt left past 10 s ends it with `Allow Local Network…` though nothing was denied, and the fix is to scan again | |
+| D3 | The second device: confirm at hera's terminal first, then on the iPhone the freshness line, Health, Roster, Approve with Face ID within 10 minutes | John's iPhone and iPad; hera's factor at hera | the iPhone's roster offers Approve on the iPad only once its `awaiting` is `["device"]`; after the approval no `A device you did not approve is enrolled: …` alarm follows on the iPhone | |
+| D4 | A pairing link for another gateway while a pairing is kept | John's iPhone and a second gateway's link | `Replace this device's pairing?` with `This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.` and the link's gateway and listeners; Replace wipes the store, and a link with the same pin keeps it | |
+| D5 | A pairing link scanned while a pairing is kept | John's iPhone | the confirmation rises while the scanner's sheet goes | |
+| D6 | Lock the iPhone, and kill the app, in the middle of an answer (Review Focus 4) | John's iPhone | the outbox and the strip as they were, no crash, and the store's `-shm` file under complete protection, which only a device enforces | |
+| D7 | The network away from home, Wi-Fi off | John's iPhone, away | `Listener: WireGuard`, which also proves the tunnel's AllowedIPs do not carry hera's LAN address (else the app would think itself at home and ask for refreshes); time the first sync after each return to the front (the LAN try waits 3 s) | |
+| D8 | The cover under every system prompt: Face ID, the camera, Local Network | John's iPhone and iPad | the window is covered while each prompt shows | |
+| D9 | Positron titles on the iPad: a Positron item and a Positron chat, the chat also in a window of its own | John's iPad | App Exposé, the window switcher and the Window menu show `Positron item`, never the asker's title | |
+| D10 | The inbox beside another app in Split View and in Slide Over (§11) | John's iPad | the cover does not blank the inbox while John types in the other app | |
+| D11 | VoiceOver over the stream, the panel and the strip | John's iPhone | a row's double tap opens it; its custom actions work; each new strip line is announced once, politely, with a pager or a chat pushed over the stream too; the hold is doubled while VoiceOver runs | |
+| D12 | Voice Control | John's iPhone | each button answers to the label it shows | |
+| D13 | Full Keyboard Access, with a hardware keyboard (§11, §15) | John's iPad and a keyboard | the walk reaches every control | |
+| D14 | The keys XCTest cannot type: Return, ⌘Return, ⌘⇧Return, Escape and ⌘Z | John's iPad and a keyboard | Return confirms an armed answer and opens a row; ⌘Return sends, ⌘⇧Return sends and goes next; Escape does what §11's table says; ⌘Z undoes outside a text field and stays the text's undo inside one | |
+| D15 | A held key: hold a digit, then Y, on items that a pass brings one after another | John's iPad and a keyboard | each answers one item only: the menu bar's bare keys do not repeat | |
+| D16 | A pointer's path: choose an option, and Confirm, by a tap in the palette and by a click in the menu bar | John's iPad, a keyboard and a pointer | the time log records path `screen` for the palette's tap, and `keyboard` for the menu bar's click (UIKit tells the app nothing of what chose a menu command), for Return and for the keys | |
+| D17 | A chat's own window: ⌘K, `?`, Escape, Z | John's iPad and a keyboard | the palette, the key map, Escape and Undo act in that window | |
+| D18 | A hardware keyboard and a field just tapped while the toolbar holds UIKit's focus | John's iPad and a keyboard | the keys reach the field | |
+| D19 | The chat's pinned panels while writing, with a hardware keyboard | John's iPad and a keyboard | the panels collapse while John writes; a risky dialog's command stays whole | |
+| D20 | A shake on the item screen after an answer | John's iPhone | the answer is undone and the screen goes back to the item | |
+| D21 | A shake while typing in the composer during a hold | John's iPhone | the last write is not undone | |
+| D22 | The size-class flip of an app switch | John's iPad | the detail column keeps what it showed | |
+| D23 | Two windows of the inbox, a finger down in one while arrivals come | John's iPad | each window holds its arrivals by its own fingers | |
+| D24 | Reduce Transparency turned on and off while composing | John's iPhone | the composer keeps its focus and its text | |
+| D25 | The inspector hidden while a pane is pushed in the detail | John's iPad | the session's pane is read once, by the pushed pane | |
+| D26 | Narrow iPad windows, hover, the two-finger pan and ⇧-click and ⌘-click picks | John's iPad and a pointer | the stream, the selection and the detail behave as §11 says | |
+| D27 | The roster's acts with Face ID: Approve, Revoke (with its question), Clear the breaker | John's iPhone; a tripped breaker or a test device on the development gateway | each asks Face ID with `Approve this roster change`, and the roster and the health follow | |
+| D27a | Acknowledge an alarm | John's iPhone; a standing alarm | no Face ID is asked; the alarm leaves the freshness line and Health at once; acknowledging `The audit ends before this device's checkpoint at record {seq}.` resets the checkpoint, and the next sync verifies from the base | |
+| D28 | Cancel Face ID at a roster act | John's iPhone | nothing is sent, and no line shows | |
+| D29 | Add a face in Settings, then make a roster act | John's iPhone | `Face ID changed: re-pair to approve or revoke devices`, and the `faceid` alarm | |
+| D30 | A roster act with Face ID locked out | John's iPhone | `Not sent: this device could not sign the request.` | |
+| D31 | Phone approval of the router copy, and of a build, when `head` is a commit not in the review's list | John's iPhone; a commit outside the reviewed paths on hera | Approve asks `Approve {first 7 of head}?`, the approval goes, and the review is left with nothing to approve | |
+| D32 | A review whose diff is near 256 KiB | John's iPhone | it renders and scrolls; past the cap, `Diff truncated at 256 KiB` | |
+| D33 | The lines fixture mode cannot reach: the full swipe's trip line, `Chat with this session in the pane for now.`, the pane's 503 and 429 lines, and the Export time log share sheet | John's iPhone, the development gateway | each shows as appendix A and C11.1 say | |
+| D34 | What fixture mode cannot run (above): holding, the pill, kept rows, swipe cancellation, `Changed · Show new version`, the More options sheet, a 422 on Chat, `{n} marked read, still waiting` | the development gateway | each as §5.7, §6.4 and §6.8 say | |
+| D35 | The double haptic on the stream's second strip | John's iPhone | a double haptic | |
+| D36 | Markdown links in an agent's context and messages | John's iPhone | each link reads underlined, not by its colour alone | |
+| D37 | The iPhone in landscape on an item with a long panel | John's iPhone | the Context button shows | |
+| D38 | The dark-mode accent and the red destructive labels | John | his choice among "The dark-mode accent"'s ways; the build keeps the system's tint until then | |
+| D39 | A chat's own window: Open in New Window from a chat's ⋯, then Done for now in that window, again after many launches of the app | John's iPad | the window closes each time, and the stream's window shows; in the Simulator, told to close, it sometimes stays open; `IPadUITests.testAChatOpensInAWindowOfItsOwn` fails so in full iPad runs, its cause not found | |

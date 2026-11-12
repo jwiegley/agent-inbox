@@ -1,0 +1,619 @@
+import AgentInboxCore
+import SwiftUI
+import UIKit
+
+/// Where the stream leads (§5, §5.3, §5.4, §6.9, §7.8, §12.1, §14.3): an item's screen, a chat's, the read history, the health
+/// view, the conductors, the settings, a session's pane and a review. An item opens the item screen's pager and a chat its
+/// screen; the history is its screen, which `search` opens with its search field in use (⌕); the pane opens from an item's
+/// row, its screen and a chat, and the router's and the builds' reviews from the health view.
+enum Destination: Hashable {
+    case item(String), chat(String), history, search, health, conductors, settings
+    case pane(PaneSession), review(ReviewModel.Kind)
+
+    /// Where `item` opens: a chat's screen for a chat, a `page:` chat among them (§7.1), else the item screen, which shows an
+    /// item of a kind this build does not know as needing the pane.
+    static func of(_ item: Item) -> Destination {
+        item.kind == .chat ? .chat(item.id) : .item(item.id)
+    }
+}
+
+/// The app's window: pairing while the app's route is pairing (§13.3); else, on the iPhone, the stream (§5) at the root of a
+/// navigation stack over `Destination`, and on the iPad the three columns (§11). A link the app follows to an item opens its
+/// screen, or its chat's, over the stream, and one to the stream goes back to it (C7.1), each time one comes
+/// (`InboxApp.routeRequests`): also when the route already names it, as for a second link to an item John went back from, or
+/// the stream's while he is in an item he opened from its row. A pairing link that comes while the device keeps a pairing
+/// asks `Lines.confirmReplacePairing` over whatever is shown, and only Replace goes on with it (`InboxApp.pairingLinkToConfirm`;
+/// ruling on Task 31's links, Task 35b).
+///
+/// The iPad's columns are a `NavigationSplitView`: the sidebar (`SidebarView`); the content column, the screen of the entry
+/// picked there, the stream, the history or the conductors; and the detail column, what they open: an item's pager, a chat,
+/// a session's pane, the health view, the settings or a review, with what those open pushed over it. `path` is the iPhone's
+/// stack and the iPad's detail column alike, whose first destination is the column's screen, so that the screens there go
+/// on as they do on the iPhone. A screen of the content column takes as its path itself alone (`columnPath(_:)`), as its
+/// column always shows it; what it opens over itself goes to the sidebar's entry for it, as the history, a search and the
+/// conductors do, or to the detail column, in place of what it showed (`show(_:)`), a row opened from the stream a new pass
+/// each time. The stream's selection follows the item or chat the detail shows (`shown`), which the pager tells as it moves
+/// (§5.7), so that an answer moves the selection to the next item with the detail. The inspector, beside the detail column,
+/// shows the selected item's status line and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
+/// Manager window, the columns collapse into one stack with the stream in front (`preferredCompactColumn`), and what it
+/// opens comes in over it; Back from it is the phone's Back, which leaves the detail empty (`emptyTheDetailBehind()`).
+///
+/// While the scene is not active, as when the app switcher takes its snapshot, the scene is covered whole, so that no
+/// Positron text shows there: the screens drop the text they hold only at `.background`, after the snapshot (C1.6,
+/// §13.13; ruling on Task 32's cover, Task 35b). The cover is a window of its own (`SceneCover`), above the window and every
+/// sheet, dialog and menu presented in it, such as the sheet of every option, a steward's reply and the context from AX3
+/// up, which a cover drawn in the window would lie under (review 1 of Task 35b).
+struct RootView: View {
+    let app: InboxApp
+    /// The iPhone's stack over the stream, and the iPad's detail column: its first destination the column's screen, the rest
+    /// pushed over it.
+    @State private var path: [Destination] = []
+    /// The iPad's sidebar entry, whose screen the content column shows.
+    @State private var section: SidebarSection = .inbox
+    /// Whether the history the content column shows opens with its search field in use, as ⌕ opens it (§5.4).
+    @State private var searching = false
+    /// The item the pager in the iPad's detail column shows, as it last told.
+    @State private var pagerShows: String?
+    /// Counts the rows the stream opened in the detail column: each is the column's screen anew, the pager a new pass (§5.7).
+    @State private var opened = 0
+    @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var compactColumn: NavigationSplitViewColumn = .content
+    @State private var inspecting = false
+    /// The sheet a key opened over the window: the key map or the palette.
+    @State private var keySheet: KeySheet?
+    /// The window's commands, which the keys and the menu bar read as they act.
+    @State private var windowCommands = WindowCommands()
+    @Environment(\.scenePhase) private var scenePhase
+    /// The window's width class: compact in a narrow window, where the iPad's columns collapse into one stack.
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        Group {
+            if app.route == .pairing, let flow = app.pairingFlow {
+                PairingView(app: app, flow: flow)
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                split
+            } else {
+                stack
+            }
+        }
+        .environment(\.windowKeys, windowKeys)
+        .focusedSceneValue(\.windowKeys, windowKeys)
+        .sheet(item: $keySheet) { sheet in
+            KeySheetContent(sheet: sheet, app: app, windowCommand: { windowCommand($0, from: $1) }, open: show)
+        }
+        .onChange(of: app.routeRequests) { follow(app.route) }
+        .background(SceneCover(covered: scenePhase != .active))
+        .confirmationDialog(
+            Text(verbatim: Lines.confirmReplacePairing), isPresented: replacingPairing, titleVisibility: .visible,
+            presenting: app.pairingLinkToConfirm
+        ) { link in
+            Button(role: .destructive) {
+                Task { await app.answerPairingLink(link, replace: true) }
+            } label: {
+                Text(verbatim: Lines.replace)
+            }
+            Button(role: .cancel) {
+                Task { await app.answerPairingLink(link, replace: false) }
+            } label: {
+                Text(verbatim: Lines.cancel)
+            }
+        } message: { _ in
+            // A link whose pin is not the kept pairing's says so, with the gateway and listeners it names (F7).
+            if let warning = app.pairingLinkWarning {
+                Text(verbatim: warning)
+            }
+        }
+    }
+
+    /// The iPhone's stack: the stream at its root, and what it opens over it.
+    private var stack: some View {
+        NavigationStack(path: $path) {
+            StreamView(app: app, path: $path, shown: nil)
+                .navigationDestination(for: Destination.self) { destination in
+                    DestinationScreen(app: app, destination: destination, path: $path)
+                }
+        }
+    }
+
+    // MARK: The iPad's columns (§11)
+
+    /// The sidebar, the content column and the detail column, side by side even in portrait, with the inspector beside them.
+    private var split: some View {
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+            SidebarView(app: app, section: sidebarSection)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 320)
+        } content: {
+            // Wide enough for the stream's title and its three buttons beside it, which a narrower column puts in an overflow
+            // menu.
+            content
+                .environment(\.stripShownBeside, detailDrawsStrip)
+                .navigationSplitViewColumnWidth(min: 350, ideal: 380, max: 560)
+        } detail: {
+            NavigationStack(path: detailStack) {
+                Group {
+                    if let screen = path.first {
+                        DestinationScreen(app: app, destination: screen, path: $path) { pagerShows = $0 }
+                            .id(DetailScreenID(destination: screen, opened: opened))
+                            .toolbar { inspectorToggle }
+                            // A chat opened beside the conductors or the history goes back to them at Done for now or
+                            // Next, as the iPhone's goes back to the screen under it; only one beside the stream goes on
+                            // to the pass's next item (ruling on Task 38's conductor chat).
+                            .environment(\.chatGoesOnToThePass, section == .inbox)
+                    }
+                }
+                .navigationDestination(for: Destination.self) { destination in
+                    DestinationScreen(app: app, destination: destination, path: $path)
+                }
+            }
+            .inspector(isPresented: $inspecting) {
+                // Made only while it shows, so that its pane reads nothing, and puts no Copy in the bar, while it is hidden.
+                if inspecting {
+                    InspectorView(app: app, itemId: shown, detailPane: detailPane)
+                }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .onChange(of: path.first) { _, screen in
+            if case .item(let id)? = screen { pagerShows = id }
+            // A detail left empty in front, as Review leaves it, gives a narrow window's stack back to the stream.
+            if screen == nil, compactColumn == .detail { compactColumn = .content }
+        }
+        .onChange(of: compactColumn) { emptyTheDetailBehind() }
+        // iPadOS flips a regular window to compact and back for the app switcher's snapshot as the app leaves the front: only
+        // a change while the scene is active is a window that narrowed (ruling on Task 38's size-class flip).
+        .onChange(of: sizeClass) {
+            if scenePhase == .active { emptyTheDetailBehind() }
+        }
+    }
+
+    /// In a narrow window the columns are the phone's stack (§11), and the detail column keeps a screen only while it is in
+    /// front. Back from the detail's screen, to the stream or past it to the sidebar, moves the column in front and pops
+    /// nothing of `detailStack`, since that screen is the column's own; it empties the detail, as the phone's Back pops its
+    /// stack, and so does a window that narrows with another column in front. The stream then draws the strip and its Undo
+    /// again, and selects no row (`detailDrawsStrip`, `shown`), and the pager or chat that showed there goes, as on the phone.
+    private func emptyTheDetailBehind() {
+        guard sizeClass == .compact, compactColumn != .detail, !path.isEmpty else { return }
+        path = []
+    }
+
+    /// The content column: the screen of the sidebar's entry.
+    @ViewBuilder
+    private var content: some View {
+        switch section {
+        case .inbox:
+            StreamView(app: app, path: columnPath(nil), shown: shown)
+        case .read:
+            HistoryView(app: app, path: columnPath(searching ? .search : .history), searching: searching)
+        case .conductors:
+            ConductorsView(app: app, path: columnPath(.conductors))
+        }
+    }
+
+    /// The path a screen of the content column takes, `screen` alone, as its column always shows it; `nil` for the stream,
+    /// the root of the iPhone's stack. Each destination the screen puts over itself shows where the iPad shows it
+    /// (`show(_:)`), and the path stays the screen alone.
+    private func columnPath(_ screen: Destination?) -> Binding<[Destination]> {
+        let alone = screen.map { [$0] } ?? []
+        return Binding(
+            get: { alone },
+            set: { opened in
+                guard opened.count > alone.count, let destination = opened.last else { return }
+                show(destination)
+            })
+    }
+
+    /// Shows what a screen of the content column opened over itself: the history, its search or the conductors in that
+    /// column, as their sidebar entries show them; anything else in the detail column, in place of what it showed, as a new
+    /// screen, though it named the same, so that a row opened again begins a new pass (§5.7).
+    private func show(_ destination: Destination) {
+        switch destination {
+        case .history, .search:
+            searching = destination == .search
+            section = .read
+        case .conductors:
+            searching = false
+            section = .conductors
+        case .item, .chat, .pane, .health, .settings, .review:
+            path = [destination]
+            opened += 1
+            compactColumn = .detail
+        }
+    }
+
+    /// The detail column's stack over its screen, `path`'s first destination.
+    private var detailStack: Binding<[Destination]> {
+        Binding(
+            get: { Array(path.dropFirst()) },
+            set: { pushed in path = Array(path.prefix(1)) + pushed })
+    }
+
+    /// The sidebar's selection: a pick there shows its entry's screen, the history without its search field in use, in front
+    /// of a narrow window's stack.
+    private var sidebarSection: Binding<SidebarSection?> {
+        Binding(
+            get: { section },
+            set: { picked in
+                guard let picked else { return }
+                searching = false
+                section = picked
+                compactColumn = .content
+            })
+    }
+
+    /// The item or chat the detail column shows, whose row is the stream's selection: the item the pager shows, or the chat;
+    /// `nil` for any other screen there, and while the column is empty, as a narrow window's is behind the stream.
+    private var shown: String? {
+        switch path.first {
+        case .item?: pagerShows
+        case .chat(let id)?: id
+        default: nil
+        }
+    }
+
+    /// The pane the detail column shows on top, pushed over its item, if any, whose session the inspector then does not read
+    /// a second time (M16).
+    private var detailPane: PaneSession? {
+        guard case .pane(let session)? = path.last else { return nil }
+        return session
+    }
+
+    /// Whether the screen on top of the detail column draws the strip, an item's pager or a chat, which the content column's
+    /// screen then leaves to it (`StripView`). A narrow window's detail holds no screen behind the stream, which then draws
+    /// its own (`emptyTheDetailBehind()`).
+    private var detailDrawsStrip: Bool {
+        switch path.last {
+        case .item?, .chat?: true
+        default: false
+        }
+    }
+
+    /// The detail column's control that shows and hides the inspector.
+    @ToolbarContentBuilder
+    private var inspectorToggle: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                inspecting.toggle()
+            } label: {
+                Label { Text(verbatim: Lines.inspector) } icon: { Image(systemName: "sidebar.trailing") }
+            }
+            .accessibilityIdentifier("inspector-button")
+        }
+    }
+
+    // MARK: The keys (§11)
+
+    /// The window's own commands, which the screens' keys and the menu bar reach.
+    private var windowKeys: WindowKeys {
+        WindowKeys(windowCommands) { action, screen in windowCommand(action, from: screen) }
+    }
+
+    /// What the window does of the key map's actions, `nil` for what it does not do, and for everything while it pairs: ⌘K
+    /// opens the palette, on the commands of `screen`, the screen the keys were in, and the window's; `?` the key map, and
+    /// Escape closes either; `/` and ⌘F the history's search; ⌘1, ⌘2 and ⌘3 the stream, the read history and the
+    /// conductors, the Fleet's part in slice 1, as the sidebar's entries show them; ⌥⌘I the iPad's inspector; and Z or ⌘Z
+    /// undo John's latest write.
+    private func windowCommand(_ action: KeyAction, from screen: KeyResponder?) -> (@MainActor () -> Void)? {
+        guard app.route != .pairing else { return nil }
+        switch action {
+        case .palette: return { keySheet = .palette(screen) }
+        case .keyMap: return { keySheet = .keyMap }
+        case .escape:
+            guard keySheet != nil else { return nil }
+            return { keySheet = nil }
+        case .search: return { go(to: .search) }
+        case .showInbox: return { go(to: nil) }
+        case .showRead: return { go(to: .history) }
+        case .showFleet: return { go(to: .conductors) }
+        case .inspector:
+            guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+            return { inspecting.toggle() }
+        case .undo: return app.undoCommand()
+        default: return nil
+        }
+    }
+
+    /// Shows the stream, `nil`, the history, its search or the conductors: on the iPad in the content column, as the
+    /// sidebar's entries show them, beside what the detail shows; on the iPhone at the root of its stack, the search over
+    /// the screen shown, as ⌕ opens it.
+    private func go(to screen: Destination?) {
+        guard UIDevice.current.userInterfaceIdiom != .pad else {
+            searching = screen == .search
+            section = switch screen {
+            case .history?, .search?: .read
+            case .conductors?: .conductors
+            default: .inbox
+            }
+            compactColumn = .content
+            return
+        }
+        switch screen {
+        case .search?:
+            if path.last != .search { path.append(.search) }
+        default:
+            path = screen.map { [$0] } ?? []
+        }
+    }
+
+    // MARK: Links and pairing
+
+    /// Whether a pairing link waits for John's answer; the dialog's closing without one, as by a tap outside it, is Cancel.
+    private var replacingPairing: Binding<Bool> {
+        Binding(
+            get: { app.pairingLinkToConfirm != nil },
+            set: { shown in
+                guard !shown, let link = app.pairingLinkToConfirm else { return }
+                Task { await app.answerPairingLink(link, replace: false) }
+            })
+    }
+
+    /// Shows what `route` names: the stream alone, or the item or chat over it, which on the iPad is the stream beside it.
+    /// Pairing is the window's other branch.
+    private func follow(_ route: Route) {
+        switch route {
+        case .stream:
+            path = []
+            section = .inbox
+            compactColumn = .content
+        case .item(let id):
+            path = [app.items(ids: [id]).first.map(Destination.of) ?? .item(id)]
+            section = .inbox
+            compactColumn = .detail
+        case .chat(let id):
+            path = [.chat(id)]
+            section = .inbox
+            compactColumn = .detail
+        case .pairing:
+            break
+        }
+    }
+}
+
+/// What a key opens over the window (§11): the key map, or the palette with the commands of the screen the keys were in.
+enum KeySheet: Identifiable {
+    case keyMap
+    case palette(KeyResponder?)
+
+    var id: String {
+        switch self {
+        case .keyMap: "key-map"
+        case .palette: "palette"
+        }
+    }
+}
+
+/// The sheet a key opened over a window, the stream's or a chat's own: the key map, or the palette on the commands of the
+/// screen the keys were in, then the window's (`windowCommand`), whose items and chats open where the window shows them
+/// (`open`).
+struct KeySheetContent: View {
+    let sheet: KeySheet
+    let app: InboxApp
+    let windowCommand: @MainActor (KeyAction, KeyResponder?) -> (@MainActor () -> Void)?
+    let open: @MainActor (Destination) -> Void
+
+    var body: some View {
+        switch sheet {
+        case .keyMap:
+            KeyMapView()
+        case .palette(let screen):
+            CommandPaletteView(app: app, commands: { screen?.command($0, by: $1) ?? windowCommand($0, nil) }, open: open)
+        }
+    }
+}
+
+/// The identity of the iPad's detail column's screen: its destination, and how many rows the stream had opened there when it
+/// showed, so that another item or chat, as a link names one, and a row opened again are each a screen of their own, the
+/// pager a new pass (§5.7). A link to the item the pager opened on keeps it, which shows that item (C7.1).
+private struct DetailScreenID: Hashable {
+    let destination: Destination
+    let opened: Int
+}
+
+/// The screen of a destination, where the window shows it: on the iPhone's stack, in the iPad's detail column, and in a
+/// chat's window of its own.
+struct DestinationScreen: View {
+    let app: InboxApp
+    let destination: Destination
+    @Binding var path: [Destination]
+    /// Told each item an item's pager shows, as it comes (`ItemPagerView.showing`).
+    var showing: @MainActor (_ id: String?) -> Void = { _ in }
+
+    var body: some View {
+        switch destination {
+        case .item(let id):
+            ItemPagerView(app: app, first: id, path: $path, showing: showing)
+        case .chat(let id):
+            ChatView(app: app, chatId: id, path: $path)
+        case .history:
+            HistoryView(app: app, path: $path, searching: false)
+        case .search:
+            HistoryView(app: app, path: $path, searching: true)
+        case .health:
+            HealthView(app: app, path: $path)
+        case .conductors:
+            ConductorsView(app: app, path: $path)
+        case .settings:
+            SettingsView(app: app)
+        case .pane(let session):
+            PaneView(app: app, session: session)
+        case .review(let kind):
+            ReviewView(app: app, kind: kind)
+        }
+    }
+}
+
+/// A chat in a window of its own (§11), which a chat's ⋯ opens on the iPad, so that John can answer and watch a pane
+/// together: the chat's screen at the root of a stack of its own, which takes the pane it opens. Going on from the chat, by
+/// Done for now or Next, closes the window, whose stream is the main window's, and so does a revocation, which wipes what it
+/// shows (§13.7). While the scene is not active, the window is covered as the main one is (C1.6, §13.13).
+///
+/// The window has its own keys (ruling on Task 39's chat window): ⌘K opens the palette on the chat's commands, whose items
+/// and chats open over the chat here, `?` the key map, Escape closes either, and Z or ⌘Z undoes John's latest write. The
+/// stream's screens, search, the sidebar's entries and the inspector are the main window's, and do nothing here.
+struct ChatWindowView: View {
+    let app: InboxApp
+    let chatId: String
+    /// The window's stack, the chat first, as on the iPhone's stream; once it no longer begins with the chat, the window
+    /// closes.
+    @State private var path: [Destination]
+    /// The sheet a key opened over the window: the key map or the palette.
+    @State private var keySheet: KeySheet?
+    /// The window's commands, which the keys and the menu bar read as they act.
+    @State private var windowCommands = WindowCommands()
+    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(app: InboxApp, chatId: String) {
+        self.app = app
+        self.chatId = chatId
+        _path = State(initialValue: [.chat(chatId)])
+    }
+
+    var body: some View {
+        NavigationStack(path: pushed) {
+            ChatView(app: app, chatId: chatId, path: $path)
+                .navigationDestination(for: Destination.self) { destination in
+                    DestinationScreen(app: app, destination: destination, path: $path)
+                }
+        }
+        .onChange(of: path.first) { _, first in
+            if first != .chat(chatId) { dismissWindow() }
+        }
+        .onChange(of: app.route) { _, route in
+            if route == .pairing { dismissWindow() }
+        }
+        .environment(\.windowKeys, windowKeys)
+        .focusedSceneValue(\.windowKeys, windowKeys)
+        .sheet(item: $keySheet) { sheet in
+            KeySheetContent(sheet: sheet, app: app, windowCommand: windowCommand) { path.append($0) }
+        }
+        .background(SceneCover(covered: scenePhase != .active))
+    }
+
+    /// The window's own commands, which the chat's keys and the menu bar reach.
+    private var windowKeys: WindowKeys {
+        WindowKeys(windowCommands, windowCommand)
+    }
+
+    /// What the chat's window does of the key map's actions: ⌘K, the palette on `screen`'s commands; `?`, the key map;
+    /// Escape, the sheet a key opened; Z or ⌘Z, John's latest write undone. Nothing while it pairs.
+    private func windowCommand(_ action: KeyAction, from screen: KeyResponder?) -> (@MainActor () -> Void)? {
+        guard app.route != .pairing else { return nil }
+        switch action {
+        case .palette: return { keySheet = .palette(screen) }
+        case .keyMap: return { keySheet = .keyMap }
+        case .escape:
+            guard keySheet != nil else { return nil }
+            return { keySheet = nil }
+        case .undo: return app.undoCommand()
+        default: return nil
+        }
+    }
+
+    /// What the window's stack pushes over the chat.
+    private var pushed: Binding<[Destination]> {
+        Binding(
+            get: { Array(path.dropFirst()) },
+            set: { pushed in path = [.chat(chatId)] + pushed })
+    }
+}
+
+/// While `covered`, a window of the system's background over the whole scene of the view it is set on, identified
+/// `inactive-cover`. Its level is above an alert's, so that it lies over the scene's window and over every sheet, dialog
+/// and menu presented in that window, which a view drawn in the window, as an overlay, lies under (review 1 of Task 35b).
+/// It is shown only while `covered`, never made the key window, and let go once the view is not covered or leaves its
+/// window. Each scene of an iPad has its own `RootView`, and so its own cover.
+private struct SceneCover: UIViewRepresentable {
+    let covered: Bool
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ anchor: Anchor, context: Context) {
+        anchor.covered = covered
+    }
+
+    /// An empty view in the scene's window, which shows the cover on the window's scene while `covered`, from when it joins
+    /// the window.
+    final class Anchor: UIView {
+        var covered = false {
+            didSet { apply() }
+        }
+        private var cover: UIWindow?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            apply()
+        }
+
+        private func apply() {
+            guard covered, let scene = window?.windowScene else {
+                cover?.isHidden = true
+                cover = nil
+                return
+            }
+            guard cover == nil else { return }
+            let controller = UIViewController()
+            controller.view.backgroundColor = .systemBackground
+            controller.view.isAccessibilityElement = true
+            controller.view.accessibilityIdentifier = "inactive-cover"
+            let cover = UIWindow(windowScene: scene)
+            cover.windowLevel = .alert + 1
+            cover.rootViewController = controller
+            cover.isHidden = false
+            self.cover = cover
+        }
+    }
+}
+
+/// Where Chat on an item leads (§6.9, C3.4), from its row or its screen: a chat's own screen, a `page:` chat's among them;
+/// else the chat hera opens for the item, `POST /v1/items/{id}/chat`, which also corrects a full-swipe answer to it (§5.6);
+/// else the line to show for 2 s: hera's refusal as it stands, such as `Chat with this session in the pane for now.`, or the
+/// offline line when no listener answered. A 2xx that cannot be read, or a pairing that has ended, opens nothing and says
+/// nothing.
+enum ChatOpening {
+    case opened(Destination)
+    case refused(String)
+    case nothing
+
+    /// Chat on `item` for the screen that asked: its chat's screen goes on `path`, and hera's refusal, or the offline line,
+    /// shows on `line` for 2 s. Every screen that offers Chat opens it through here, so that they open it alike.
+    @MainActor
+    static func chat(from item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async {
+        switch await open(item, app: app) {
+        case .opened(let destination): path.wrappedValue.append(destination)
+        case .refused(let text): line.show(text, sleep: app.sleep)
+        case .nothing: break
+        }
+    }
+
+    @MainActor
+    private static func open(_ item: Item, app: InboxApp) async -> ChatOpening {
+        if item.kind == .chat { return .opened(.chat(item.id)) }
+        guard let client = app.client else { return .nothing }
+        do {
+            let opened = try await client.call(.chatFromItem(itemId: item.id))
+            app.chatOpened(itemId: item.id)
+            return .opened(.chat(opened.chatId))
+        } catch GatewayError.refused(_, let body) {
+            return .refused(body.error.reason)
+        } catch GatewayError.transport {
+            return .refused(Lines.offline(lastSynced: app.lastHeard.map { Lines.hm($0, app.timeZone) }))
+        } catch {
+            return .nothing
+        }
+    }
+}
+
+extension InboxApp {
+    /// When the device last heard hera, `nil` when it never has.
+    var lastHeard: Date? {
+        switch connection {
+        case .live(let lastHeard): lastHeard
+        case .offline(let lastSynced): lastSynced
+        }
+    }
+}

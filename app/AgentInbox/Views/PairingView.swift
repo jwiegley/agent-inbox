@@ -1,0 +1,120 @@
+import AVFoundation
+import AgentInboxCore
+import SwiftUI
+
+/// Pairing (§13.1, §13.3; C6): the line of the step the pairing is at, the comparison code kept beside the waiting line, and,
+/// while no pairing is in flight, `Run agent-inbox pair on hera, then scan its code.` over Scan, which opens the camera's
+/// scanner (M57); a pairing link the scanner reads goes to
+/// `InboxApp.open`, as one the Camera app opens does. A camera the app may not use shows `Lines.cameraDenied` in place of
+/// the scanner, asked for first when John has not yet been asked, rather than an empty sheet (ruling on Task 31's scanner,
+/// Task 35b). While the device keeps a pairing, as during a rekey, the stream's title leads back to the stream. Every line
+/// is `PairingFlow`'s or hera's, shown as it stands.
+struct PairingView: View {
+    let app: InboxApp
+    let flow: PairingFlow
+    @State private var scanning = false
+    /// Whether the camera turned out not to be the app's to use, so that the screen says how to allow it.
+    @State private var cameraDenied = false
+
+    /// The stream's link, which the way back follows.
+    private static let streamLink = URL(string: "agentinbox://stream")!
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            stepLines
+            if scanAllowed {
+                Text(verbatim: Lines.scanHint)
+                    .font(.body)
+                    .foregroundStyle(Theme.secondary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    Task { await scan() }
+                } label: {
+                    Text(verbatim: Lines.scan)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!QRScannerView.isSupported)
+                if cameraDenied {
+                    Text(verbatim: Lines.cameraDenied)
+                        .font(.body)
+                        .foregroundStyle(Theme.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            Spacer()
+            if app.pairing != nil {
+                Button {
+                    Task { await app.open(Self.streamLink) }
+                } label: {
+                    Text(verbatim: app.stream.title)
+                        .frame(minHeight: 44)
+                }
+            }
+        }
+        .padding()
+        .sheet(isPresented: $scanning) {
+            QRScannerView { link in
+                scanning = false
+                Task { await app.open(link) }
+            } unavailable: {
+                scanning = false
+                cameraDenied = true
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    /// Scan: the scanner once the camera is the app's to use, after the system has asked John when it has not yet; else the
+    /// line that says how to allow it.
+    private func scan() async {
+        let allowed: Bool
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: allowed = true
+        case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .video)
+        default: allowed = false
+        }
+        cameraDenied = !allowed
+        scanning = allowed
+    }
+
+    /// The step's lines: none before a code, a spinner while the keys go, the code to compare, the code and the line that
+    /// says what hera waits for, or the line that stopped the pairing.
+    @ViewBuilder
+    private var stepLines: some View {
+        switch flow.step {
+        case .scan, .paired:
+            EmptyView()
+        case .posting:
+            ProgressView()
+        case .confirm(let code):
+            codeLine(code)
+        case .waiting(let line):
+            if let code = flow.comparisonCode { codeLine(code) }
+            Text(verbatim: line)
+                .font(.body)
+                .foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
+        case .failed(let line):
+            Text(verbatim: line)
+                .font(.body)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    /// `Confirm on hera: 239 620`, whose digits line up with the terminal's.
+    private func codeLine(_ code: String) -> some View {
+        Text(verbatim: Lines.confirmOnHera(code))
+            .font(.title2.monospacedDigit())
+            .multilineTextAlignment(.center)
+    }
+
+    /// Whether no pairing is in flight, so that a code may be scanned.
+    private var scanAllowed: Bool {
+        switch flow.step {
+        case .scan, .paired, .failed: true
+        case .posting, .confirm, .waiting: false
+        }
+    }
+}
