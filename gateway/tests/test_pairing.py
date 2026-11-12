@@ -86,6 +86,17 @@ def test_production_refuses_what_development_accepts(tmp_path, field, value, cod
     assert begin_pairing(db2, dev, body(issue_pair_code(db2, dev, PIN, T0).code, **{field: value}),
                          "pair:" + SIG, PIN, T0 + 1)["state"] == "pending"
 
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_a_mac_pairs_in_both_environments_with_its_enclave_keys(tmp_path, env):
+    db, cfg = setup(tmp_path, env=env)
+    t = issue_pair_code(db, cfg, PIN, T0)
+    r = begin_pairing(db, cfg, body(t.code, platform="macos", model="Mac16,10", os="26.2", roster_guard="companion"),
+                      "pair:" + SIG, PIN, T0 + 1)
+    assert (r["state"], r["env"]) == ("pending", env)
+    dev = confirm_pairing(db, r["device_id"], T0 + 2)
+    assert (dev["platform"], dev["key_storage"], dev["roster_guard"], dev["state"]) == (
+        "macos", "secure-enclave", "companion", "active")
+
 def test_second_device_reuse_approval_and_revocation(tmp_path):
     db, cfg = setup(tmp_path)
     first = begin_pairing(db, cfg, body(issue_pair_code(db, cfg, PIN, T0).code), "pair:" + SIG, PIN, T0 + 1)["device_id"]
@@ -228,6 +239,7 @@ def test_each_change_is_one_roster_event_then_one_audit_record(tmp_path):
     # with the request's signature or without it. The terminal's confirmation is no roster call, and names none.
     assert records[0][2] == {"op": "pair-begin", "at": "2026-11-07T22:20:00.000Z", "seq": 1, "device_id": first,
                              "keyid": "pair:" + SIG, "rekey": None, "platform": "ios", "key_storage": "secure-enclave",
+                             "roster_guard": "biometry",  # amended for work/mac: C6.5's roster_guard
                              "sig_key_sha256": sha(point_of(1)), "roster_key_sha256": sha(point_of(2)),
                              "verdict": "accepted"}
     assert [body for _, _, body in records[1:2] + records[3:]] == [
@@ -247,6 +259,7 @@ def test_the_roster_lists_every_device_in_c65s_shape_in_the_order_they_paired(tm
     first = pair(db, cfg, (1, 2), T0)["device_id"]
     # amended for M2 and M47 of the whole-branch review (the coordinator's ruling): rekey_pending, last
     assert roster(db) == [{"device_id": first, "name": "iPhone", "platform": "ios", "key_storage": "secure-enclave",
+                           "roster_guard": "biometry",  # amended for work/mac: C6.5's roster_guard
                            "state": "pending", "awaiting": ["terminal"], "paired_at": None, "revoked_at": None,
                            "approved_by": None, "sig_key_sha256": sha(point_of(1)),
                            "roster_key_sha256": sha(point_of(2)),
@@ -258,9 +271,10 @@ def test_the_roster_lists_every_device_in_c65s_shape_in_the_order_they_paired(tm
     devices = roster(db)
     assert [d["device_id"] for d in devices] == [first, second]
     # amended for M2 and M47 of the whole-branch review (the coordinator's ruling): C6.5's rekey_pending, last
-    assert list(devices[0]) == ["device_id", "name", "platform", "key_storage", "state", "awaiting", "paired_at",
-                                "revoked_at", "approved_by", "sig_key_sha256", "roster_key_sha256", "build",
-                                "rekey_pending"]
+    # amended for work/mac: C6.5's roster_guard
+    assert list(devices[0]) == ["device_id", "name", "platform", "key_storage", "roster_guard", "state", "awaiting",
+                                "paired_at", "revoked_at", "approved_by", "sig_key_sha256", "roster_key_sha256",
+                                "build", "rekey_pending"]
     assert {k: devices[0][k] for k in ("state", "awaiting", "paired_at", "revoked_at", "approved_by")} == {
         "state": "revoked", "awaiting": [], "paired_at": "2026-11-07T22:20:20.000Z",
         "revoked_at": "2026-11-07T22:20:40.000Z", "approved_by": "terminal"}
@@ -332,15 +346,49 @@ def test_the_checks_run_in_order_and_the_first_to_fail_refuses(tmp_path):
     {"key_storage": "keychain"}, {"key_storage": None}, {"build": "dev"},
     {"build": {"commit": 7, "profile_expires_at": None}}, {"build": {"commit": "abc123", "profile_expires_at": None}},
     {"build": {"profile_expires_at": None}}, {"build": {"commit": "dev", "profile_expires_at": "2026-11-14"}},
-    {"build": {"commit": "dev", "profile_expires_at": 1794090000}}],
+    {"build": {"commit": "dev", "profile_expires_at": 1794090000}},
+    {"platform": "macOS"}, {"roster_guard": "watch"}, {"roster_guard": "Biometry"}, {"roster_guard": 1}],
     ids=["no name", "a number for a name", "an empty name", "a blank name", "a name of nothing visible",
          "an unknown platform",
          "no platform", "an unknown key storage", "no key storage", "a build that is not an object",
-         "a number for a commit", "a short commit", "no commit", "a date for an expiry", "a number for an expiry"])
+         "a number for a commit", "a short commit", "no commit", "a date for an expiry", "a number for an expiry",
+         "a platform in the wrong case", "an unknown roster guard", "a roster guard in the wrong case",
+         "a number for a roster guard"])
 def test_a_body_out_of_c62s_shape_is_malformed(tmp_path, change):
     db, cfg = setup(tmp_path)
     request = {**body(issue_pair_code(db, cfg, PIN, T0).code), **change}
     assert refusal(begin_pairing, db, cfg, request, "pair:" + SIG, PIN, T0).code == "malformed"
+
+
+def test_production_refuses_a_mac_with_software_keys(tmp_path):
+    db, cfg = setup(tmp_path)
+    request = body(issue_pair_code(db, cfg, PIN, T0).code, platform="macos", key_storage="software")
+    assert refusal(begin_pairing, db, cfg, request, "pair:" + SIG, PIN, T0).code == "software_key_refused"
+
+
+@pytest.mark.parametrize("given,kept", [(None, "biometry"), ("biometry", "biometry"), ("companion", "companion"),
+                                        ("user-presence", "user-presence"), ("absent", "biometry")])
+def test_the_roster_guard_is_kept_as_declared_and_none_reads_as_biometry(tmp_path, given, kept):
+    db, cfg = setup(tmp_path)
+    request = body(issue_pair_code(db, cfg, PIN, T0).code)
+    if given == "absent":
+        request.pop("roster_guard", None)
+    else:
+        request["roster_guard"] = given
+    device_id = begin_pairing(db, cfg, request, "pair:" + SIG, PIN, T0 + 1)["device_id"]
+    assert [d["roster_guard"] for d in roster(db) if d["device_id"] == device_id] == [kept]
+
+
+def test_a_rekey_takes_its_roster_guard_with_its_key_once_the_terminal_confirms(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = pair(db, cfg, (1, 2), T0, platform="macos", roster_guard="companion")["device_id"]
+    confirm_pairing(db, first, T0 + 5)
+    t = issue_pair_code(db, cfg, PIN, T0 + 10, rekey=first)
+    begin_pairing(db, cfg, body(t.code, roster=b64url(point_of(3)), platform="macos", rekey=first,
+                                roster_guard="user-presence"), first + ".sig", PIN, T0 + 11)
+    assert roster(db)[0]["roster_guard"] == "companion"
+    confirm_pairing(db, first, T0 + 12)
+    assert roster(db)[0]["roster_guard"] == "user-presence"
 
 
 def test_build_report_is_the_one_reading_of_c65s_build_for_pairing_and_the_sync():
@@ -445,7 +493,8 @@ def test_a_device_whose_rekey_is_pending_stays_active_but_makes_no_roster_call(s
     assert lookup_key(store, first + ".roster").point == point_of(8) and not rekey_pending(store, first)
     (record,) = store.execute("SELECT body FROM audit ORDER BY seq DESC LIMIT 1").fetchone()
     assert json.loads(record) == {"op": "pair-confirm", "at": "2026-11-07T22:20:04.000Z", "seq": 9, "device_id": first,
-                                  "by": "terminal", "state": "active", "roster_key_sha256": sha(point_of(8))}
+                                  "by": "terminal", "state": "active", "roster_key_sha256": sha(point_of(8)),
+                                  "roster_guard": "biometry"}  # amended for work/mac: C6.5's roster_guard
     assert store.execute("SELECT 1 FROM pair_codes WHERE code_sha256 = ?", (sha(code.encode()),)).fetchone() is None
     assert approve_device(store, waiting, first, T0 + 5)["approved_by"] == "device:" + first  # roster calls again
 

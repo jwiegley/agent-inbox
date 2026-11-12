@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 5. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 6. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -41,6 +41,8 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # judged at its first sync; each conductor send its own stamp, `created_at`, by which prune ages a send whose hold is
 # gone; and the audit an index on its op, which the health's and the checks' reads of one kind of record take (the
 # coordinator's rulings on Tasks 36 and 37, in 40c): the two columns and the index that version 5 adds to version 4.
+# Version 6 gives each device, and each rekey's code, its `roster_guard`, what guards its roster key (C6.2, C6.5; null,
+# for a device or a rekey stored before it, read as `biometry`): the two columns that version 6 adds to version 5.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -65,10 +67,10 @@ CREATE INDEX holds_target ON holds (target);
 CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
   key_storage TEXT NOT NULL, state TEXT NOT NULL, awaiting TEXT NOT NULL, sig_key BLOB NOT NULL,
   roster_key BLOB NOT NULL, comparison_code TEXT, created_at REAL NOT NULL, paired_at REAL,
-  revoked_at REAL, approved_by TEXT, build TEXT, judged_build TEXT);
+  revoked_at REAL, approved_by TEXT, build TEXT, judged_build TEXT, roster_guard TEXT);
 CREATE TABLE enrolled_keys (key_sha256 TEXT PRIMARY KEY, device_id TEXT NOT NULL);
 CREATE TABLE pair_codes (code_sha256 TEXT PRIMARY KEY, expires_at REAL NOT NULL, rekey TEXT, used_at REAL,
-  device_id TEXT, comparison_code TEXT, roster_key BLOB);
+  device_id TEXT, comparison_code TEXT, roster_key BLOB, roster_guard TEXT);
 CREATE TABLE seen_nonces (keyid TEXT NOT NULL, nonce TEXT NOT NULL, seen_at REAL NOT NULL,
   PRIMARY KEY (keyid, nonce));
 CREATE TABLE checks (name TEXT PRIMARY KEY, episode INTEGER NOT NULL, open INTEGER NOT NULL,
@@ -99,6 +101,9 @@ _ADDED_IN_4 = (("holds", "note", "TEXT"), ("holds", "prior_state", "TEXT"), ("co
 # their tables, and the audit's index (`_migrate_from_4`).
 _ADDED_IN_5 = (("devices", "judged_build", "TEXT"), ("conductor_sends", "created_at", "REAL"))
 _INDEXED_IN_5 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX audit_op" in statement)
+# What version 6 adds to a version 5 store: the roster guard of the devices and of the rekeys' codes, as SCHEMA
+# declares them, last in their tables (`_migrate_from_5`).
+_ADDED_IN_6 = (("devices", "roster_guard", "TEXT"), ("pair_codes", "roster_guard", "TEXT"))
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -187,9 +192,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions, and syncs its
     commits and checkpoints with F_FULLFSYNC. A new store
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
-    version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`) and a version
-    4 store to version 5 (`_migrate_from_4`), one step after another, in the transaction that reads its version; a
-    store of any other version is refused with a RuntimeError.
+    version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
+    4 store to version 5 (`_migrate_from_4`) and a version 5 store to version 6 (`_migrate_from_5`), one step after
+    another, in the transaction that reads its version; a store of any other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -230,6 +235,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_3(db)
             if meta_get(db, "schema_version") == "4":
                 _migrate_from_4(db, time.time())
+            if meta_get(db, "schema_version") == "5":
+                _migrate_from_5(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -300,6 +307,14 @@ def _migrate_from_4(db: sqlite3.Connection, now: float) -> None:
     db.execute("UPDATE conductor_sends SET created_at = COALESCE(sent_at, (SELECT created_at FROM holds "
                "WHERE holds.hold_id = conductor_sends.hold_id), ?) WHERE created_at IS NULL", (now,))
     meta_set(db, "schema_version", "5")
+
+
+def _migrate_from_5(db: sqlite3.Connection) -> None:
+    """Bring a version 5 store to version 6, inside the caller's transaction: add each column of `_ADDED_IN_6` that its
+    table lacks (`_add_columns`), then record version 6. A device or a waiting rekey of version 5 keeps its row, its
+    `roster_guard` null, which reads as `biometry`, the guard of every device that version 5 paired (C6.2)."""
+    _add_columns(db, _ADDED_IN_6)
+    meta_set(db, "schema_version", "6")
 
 
 def _kind_in_version_2(item: dict) -> str | None:

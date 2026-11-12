@@ -7,6 +7,8 @@ from agent_inbox.store import (open_store, put_item, get_item, events_after, com
                                prune, meta_get, head_seq)
 import pytest
 from agent_inbox.clock import ts
+from agent_inbox.pairing import roster
+from tests.helpers import point_of
 from agent_inbox.model import blank_item, blank_message, snapshot
 from agent_inbox.store import (append_event, due_returns, get_messages, items_by_ids, meta_set, open_items,
                                put_message, return_at, set_return_at, txn)
@@ -27,7 +29,8 @@ def test_open_store_modes_and_wal(tmp_path):
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         # Amended for the coordinator's rulings on Task 10d, on Task 29 (in 30c), on Tasks 32 to 34 (in 35c) and on
         # Tasks 36 and 37 (in 40c): the schema is version 5.
-        assert meta_get(db, "schema_version") == "5" and head_seq(db) == 0
+        # amended for work/mac: version 6 adds roster_guard
+        assert meta_get(db, "schema_version") == "6" and head_seq(db) == 0
 
 def test_put_item_revs_and_events(store):
     a = put_item(store, d1(), T0, KEY)
@@ -99,8 +102,9 @@ def test_reopening_keeps_the_rows_and_another_schema_version_is_refused(tmp_path
         for name in ("inbox.sqlite3", "inbox.sqlite3-wal", "inbox.sqlite3-shm"):  # the WAL holds item text too
             assert stat.S_IMODE((tmp_path / "s" / name).stat().st_mode) == 0o600
     with closing(open_store(path)) as db:
-        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "5"
-        meta_set(db, "schema_version", "6")  # amended (the rulings on Tasks 36 and 37, in 40c): version 5 is this one's
+        # amended for work/mac: version 6 adds roster_guard, and the version after it is refused
+        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "6"
+        meta_set(db, "schema_version", "7")
     with pytest.raises(RuntimeError):  # the store closes the connection it refuses
         open_store(path)
 
@@ -171,13 +175,15 @@ def test_a_version_1_store_opens_as_version_2_with_the_rekey_columns_and_its_row
         db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey) VALUES (?, ?, ?)", ("ab" * 32, T0, DEVICE))
     with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
         made_at_2 = (meta_get(new, "schema_version"), columns(new))
-    assert made_at_2[0] == "5"
+    # amended for work/mac: version 6 adds roster_guard
+    assert made_at_2[0] == "6"
     with closing(open_store(path)) as db:
         # the same columns, in the same order, as a store made at this version, and the rows it had
         assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
         assert [dict(row) for row in db.execute("SELECT * FROM pair_codes")] == [{
             "code_sha256": "ab" * 32, "expires_at": T0, "rekey": DEVICE, "used_at": None, "device_id": None,
-            "comparison_code": None, "roster_key": None}]
+            "comparison_code": None, "roster_key": None,
+            "roster_guard": None}]  # amended for work/mac: version 6 adds roster_guard
     with closing(open_store(path)) as db:  # opened again, at version 2 now, it is left as it is
         assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
 
@@ -419,7 +425,8 @@ def test_a_version_2_store_opens_as_version_3_with_the_holds_indexes_and_its_row
         made = (meta_get(new, "schema_version"), columns(new), indexes(new))
     # amended for the rulings on Tasks 32 to 34 (in 35c) and on Tasks 36 and 37 (in 40c): it opens at version 5, by
     # way of versions 3 and 4
-    assert made[0] == "5" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
+    # amended for work/mac: version 6 adds roster_guard
+    assert made[0] == "6" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
     for _ in range(2):  # and opened again, at version 5 now, it is left as it is
         with closing(open_store(path)) as db:
             assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
@@ -488,7 +495,8 @@ def test_a_version_2_store_gives_each_item_the_native_kind_of_version_3_and_chan
     assert not any("kind" in item["native"] for item in before) and len(events) == len(items)
     for _ in range(2):  # and opened again, at version 5 now (the rulings on Tasks 36 and 37, in 40c), left as it is
         with closing(open_store(path)) as db:
-            assert meta_get(db, "schema_version") == "5"
+            # amended for work/mac: version 6 adds roster_guard
+            assert meta_get(db, "schema_version") == "6"
             assert [get_item(db, item["id"]) for item in items] == [
                 {**item, "native": {**item["native"], "kind": kind}} for item, kind in zip(before, kinds)]
             assert events_after(db, 0, 100) == events and head_seq(db) == len(items)  # the log as it was written
@@ -509,7 +517,8 @@ CREATE INDEX holds_target ON holds (target);
 def test_a_new_store_is_version_4_and_its_holds_and_sends_carry_the_new_columns_last(store):
     # Amended for the coordinator's rulings on Tasks 36 and 37 (in 40c): the store is version 5, whose own column
     # follows version 4's in the sends.
-    assert meta_get(store, "schema_version") == "5"
+    # amended for work/mac: version 6 adds roster_guard
+    assert meta_get(store, "schema_version") == "6"
     for table, added in ADDED_IN_4.items():
         names = [row[1] for row in store.execute(f"PRAGMA table_info({table})")]
         names = names[:-1] if table == "conductor_sends" else names
@@ -528,7 +537,8 @@ def test_a_version_3_store_opens_as_version_4_with_the_new_columns_and_its_rows(
                    "NULL, NULL, 'sending', NULL)")
     with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
         made = (meta_get(new, "schema_version"), columns(new), indexes(new))
-    assert made[0] == "5"  # amended for the rulings on Tasks 36 and 37 (in 40c): by way of version 4
+    # amended for work/mac: version 6 adds roster_guard
+    assert made[0] == "6"  # amended for the rulings on Tasks 36 and 37 (in 40c): by way of version 4
     for _ in range(2):  # and opened again, at version 5 now, it is left as it is
         with closing(open_store(path)) as db:
             assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
@@ -764,8 +774,11 @@ def audit_indexes(db):
 
 
 def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_audits_op_index(store):
-    assert meta_get(store, "schema_version") == "5"
-    assert [row[1] for row in store.execute("PRAGMA table_info(devices)")][-2:] == ["build", "judged_build"]
+    # amended for work/mac: version 6 adds roster_guard
+    assert meta_get(store, "schema_version") == "6"
+    # amended for work/mac: version 6 adds roster_guard, last in the devices
+    assert [row[1] for row in store.execute("PRAGMA table_info(devices)")][-3:] == ["build", "judged_build",
+                                                                                   "roster_guard"]
     assert [row[1] for row in store.execute("PRAGMA table_info(conductor_sends)")][-1] == "created_at"
     assert audit_indexes(store) == [("audit_op", "CREATE INDEX audit_op ON audit (op)")]
     plan = " ".join(row[3] for row in store.execute("EXPLAIN QUERY PLAN " + APPROVALS, ("build-approve",)))
@@ -800,6 +813,24 @@ def test_a_version_4_store_opens_as_version_5_with_the_index_and_each_sends_own_
     with closing(open_store(path)) as db:  # opened again, at version 5 now, it is left as it is
         assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
         assert dict(db.execute("SELECT send_id, created_at FROM conductor_sends").fetchall()) == stamps
+
+
+# work/mac (C6.2, C6.5): version 6 gives each device, and each rekey waiting in its code's row, its roster_guard, last
+# in their tables; a device stored before it reads as biometry.
+def test_a_version_5_store_opens_at_version_6_and_its_devices_read_as_biometry(tmp_path):
+    path = tmp_path / "inbox.sqlite3"
+    with closing(open_store(path)) as db, db:
+        db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
+                   "created_at) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', ?, ?, ?)",
+                   (DEVICE, point_of(1), point_of(2), T0))
+        db.execute("ALTER TABLE devices DROP COLUMN roster_guard")
+        db.execute("ALTER TABLE pair_codes DROP COLUMN roster_guard")
+        meta_set(db, "schema_version", "5")
+    with closing(open_store(path)) as db:
+        assert meta_get(db, "schema_version") == "6"
+        assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(devices)")}
+        assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(pair_codes)")}
+        assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
 
 
 # Task 40c, the prune (the coordinator's rulings on Task 36): a conductor send whose hold is gone is aged by its own
