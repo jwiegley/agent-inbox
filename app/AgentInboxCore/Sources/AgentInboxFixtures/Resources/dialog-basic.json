@@ -2,9 +2,18 @@
   "events": [
     {"seq": 1001, "item": "c17-poll-r6"},
     {"seq": 1002, "item": "permission-r8"},
-    {"seq": 1003, "item": "steward-ready"}
+    {"seq": 1003, "item": "steward-ready"},
+    {"seq": 1004, "item": "prose-chat"},
+    {"seq": 1005, "item": "prose-yesno-chat"},
+    {"seq": 1006, "item": "chat-dialogs"}
   ],
-  "counts": {"unread": 3, "blocking": 3, "rest": 0, "badge": 3, "check": 0, "unreachable": {}},
+  "messages": [
+    {"seq": 1007, "message": "m-1007"},
+    {"seq": 1008, "message": "6c7d8e9f-0a1b-4c2d-9e3f-4a5b6c7d8e9f"},
+    {"seq": 1009, "message": "m-1009"},
+    {"seq": 1010, "message": "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"}
+  ],
+  "counts": {"unread": 6, "blocking": 4, "rest": 2, "badge": 4, "check": 0, "unreachable": {}},
   "health": {
     "at": "2026-11-07T22:20:05.000Z",
     "gateway": {"env": "dev", "commit": "9d1f3a5c7e0b2d4f6a8c0e1b3d5f7a9c1e3b5d7f", "started_at": "2026-11-07T15:00:00.000Z"},

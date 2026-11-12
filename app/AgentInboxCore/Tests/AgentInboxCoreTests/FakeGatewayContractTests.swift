@@ -722,15 +722,15 @@ import AgentInboxFixtures
 
     // MARK: Chats
 
-    /// F21: the chat a steward question opens is logged once, `created` true then, and is in the run the blocking rule puts it
-    /// in, `rest`, as hera's `new_chat` sets it (this pinned it in no run, and `created` false).
+    /// C3.4: the chat a steward question opens is logged once, `created` true then, and holds no message, so it is out of the
+    /// stream (`done_for_now`, no reason, John's turn) until John sends in it or the agent writes.
     @Test func aStewardQuestionOpensItsStewardsChatAndLogsItOnce() async throws {
         let (_, c, _) = setup()
         let opened = try await c.call(.chatFromItem(itemId: "stq:nix-steward:nix-4"))
         #expect(opened == ChatOpened(chatId: "chat:5e6f7a8b-1794003600", created: true))
         let chat = try await c.call(.item(id: opened.chatId)).item
-        #expect(chat.kind == .chat && chat.source == .conductor && chat.stream == .rest && chat.state == .open &&
-                chat.seq == 1013 && chat.rev == 1)
+        #expect(chat.kind == .chat && chat.source == .conductor && chat.stream == nil && chat.state == .doneForNow &&
+                chat.reason == nil && chat.seq == 1013 && chat.rev == 1)
         #expect(chat.chat == ChatInfo(sessionId: "5e6f7a8b-1794003600", route: .conductor, binding: nil, turn: .john, parked: false,
                                       liveLine: nil, quickReplies: [], lastAgentAt: nil))
         #expect(chat.asker.title == "nix-steward" && chat.asker.steward == "nix-steward" && chat.asker.conductor == "nix-steward" &&
@@ -761,8 +761,8 @@ import AgentInboxFixtures
         let unknown = await refused { try await c.call(.chatFromItem(itemId: "qna:ffffffffffff")) }
         #expect(unknown?.status == 404)
     }
-    /// F21: a conductor's chat is in the `rest` run once made, and a session the fleet does not name as a conductor's is 422
-    /// `chat_unavailable`, as hera's `POST /v1/chats` refuses it; one not of C0.5's form is 400 `malformed`.
+    /// C3.4: a conductor's chat is made out of the stream (`done_for_now`, no reason, John's turn); a session the log's items
+    /// name opens its stored chat as it stands, `created` false; one not of C0.5's form is 400 `malformed`.
     @Test func aConductorChatIsOpenedBySessionAndCreatedOnce() async throws {
         let (fake, c, _) = setup()
         let director = try await c.call(.openChat(session: "0d1e2c3f-1793990000"))
@@ -770,16 +770,16 @@ import AgentInboxFixtures
         let chat = try await c.call(.item(id: director.chatId)).item
         #expect(chat.asker.title == "director" && chat.asker.conductor == "director" && chat.asker.steward == nil &&
                 chat.asker.host == "hera")
-        #expect(chat.chat?.route == .conductor && chat.chat?.turn == .john && chat.stream == .rest &&
-                DisplayDigest.compute(for: chat) == chat.displayDigest)
+        #expect(chat.chat?.route == .conductor && chat.chat?.turn == .john && chat.stream == nil && chat.state == .doneForNow &&
+                chat.reason == nil && DisplayDigest.compute(for: chat) == chat.displayDigest)
         let again = try await c.call(.openChat(session: "0d1e2c3f-1793990000")), head = try await sync(c).head
         #expect(again == ChatOpened(chatId: director.chatId, created: false) && head == 1013)
         let nix = try await c.call(.openChat(session: "5e6f7a8b-1794003600"))
         let nixChat = try await c.call(.item(id: nix.chatId)).item
         #expect(nix.created && nixChat.asker.steward == "nix-steward" && nixChat.asker.topic == "nix-config")
         #expect(try await events(c, after: 1012).compactMap(\.item).map(\.id) == [director.chatId, nix.chatId])
-        let worker = await refused { try await c.call(.openChat(session: "48d63b54-1793914207")) }
-        #expect(worker?.status == 422 && worker?.body.error.code == "chat_unavailable")
+        let worker = try await c.call(.openChat(session: "48d63b54-1793914207"))
+        #expect(worker == ChatOpened(chatId: discussion, created: false))
         let garbled = try await raw(fake, "POST", "/v1/chats", body: #"{"session": "not a session"}"#)
         let headAfter = try await sync(c).head
         #expect(garbled.status == 400 && headAfter == 1014)

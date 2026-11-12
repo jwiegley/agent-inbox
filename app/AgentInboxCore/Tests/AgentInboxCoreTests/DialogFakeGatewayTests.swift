@@ -200,13 +200,130 @@ import AgentInboxFixtures
     @Test func undoingAHeldChatLeavesItsChatEmpty() async throws {
         let (_, c, _) = setup()
         let before = try await messages(c, "chat:0a1b2c3d-1794000000").map(\.messageId)
+        let chatBefore = try await latest(c, "chat:0a1b2c3d-1794000000")
         let held = try await c.call(.heldChat(itemId: poll, body: heldChat(nil, digest: pollDigest)))
         let chatId = try #require(held.chatId)
         #expect(try await c.call(.cancelHold(id: held.holdId)).state == .cancelled)
         let item = try await latest(c, poll)
         #expect(item?.state == .open && item?.stream == .blocking && item?.answer == nil)
         #expect(try await messages(c, chatId).map(\.messageId) == before)
+        // The poll's session has its prose chat already (C1.7), which the call and its undo leave as it stood.
         let chat = try await latest(c, chatId)
+        #expect(chat != nil && chat == chatBefore && chat?.stream == .rest)
+    }
+
+    /// A held Chat on an item of a session with no chat makes the chat out of the stream, and its undo leaves it so (C3.3).
+    @Test func aHeldChatMakesItsSessionsChatOutOfTheStream() async throws {
+        let (fake, c, _) = setup()
+        // The poll moved to a session that has no chat, with the digest that goes with it.
+        var moved = String(decoding: Fixtures.data("c17-poll-r6"), as: UTF8.self)
+            .replacingOccurrences(of: "0a1b2c3d-1794000000", with: "9f8e7d6c-1794030000")
+        let movedItem = try WireCoding.decoder.decode(Item.self, from: Data(moved.utf8))
+        let movedDigest = try #require(DisplayDigest.compute(for: movedItem))
+        moved = moved.replacingOccurrences(of: pollDigest, with: movedDigest)
+        fake.emit(#"{"seq": 1011, "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(moved)}"#)
+        let held = try await c.call(.heldChat(itemId: poll, body: heldChat(nil, digest: movedDigest)))
+        #expect(held.chatId == "chat:9f8e7d6c-1794030000")
+        #expect(try await c.call(.cancelHold(id: held.holdId)).state == .cancelled)
+        let chat = try await latest(c, "chat:9f8e7d6c-1794030000")
         #expect(chat?.state == .doneForNow && chat?.stream == nil && chat?.reason == nil && chat?.chat?.turn == .john)
+        #expect(try await messages(c, "chat:9f8e7d6c-1794030000").isEmpty)
+    }
+
+    // MARK: Chats with any session and Send again (C3.3, C3.4)
+
+    let proseChat = "chat:0a1b2c3d-1794000000"
+    let proseYesNo = "qna:4a5b6c7d8e9f"
+    let worker5 = "7e8f9a0b-1794020000"
+    /// John's message of the prose chat that the direct route did not send, `held_unsent` with Send again.
+    let unsent = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"
+
+    func resendBody(_ id: String = Ids.newUUID()) -> ResendBody {
+        ResendBody(resendId: id, holdMs: 3000)
+    }
+
+    @Test func anyListedSessionOpensAChatOutOfTheStream() async throws {
+        let (_, c, _) = setup()
+        let opened = try await c.call(.openChat(session: worker5))
+        #expect(opened == ChatOpened(chatId: "chat:\(worker5)", created: true))
+        let chat = try #require(try await latest(c, opened.chatId))
+        #expect(chat.kind == .chat && chat.source == .conductor && chat.chat?.route == .conductor && chat.chat?.binding == nil)
+        #expect(chat.state == .doneForNow && chat.stream == nil && chat.reason == nil && chat.chat?.turn == .john)
+        #expect(chat.ask == nil && chat.asker.title == "ingest-worker-5" && chat.asker.host == "hera")
+        #expect(DisplayDigest.compute(for: chat) == chat.displayDigest)
+        let head = try await sync(c).head
+        #expect(try await c.call(.openChat(session: worker5)) == ChatOpened(chatId: opened.chatId, created: false))
+        #expect(try await sync(c).head == head, "a stored chat is returned as it stands, with no new event")
+        let unlisted = await refused { try await c.call(.openChat(session: "ffffffff-1790000000")) }
+        #expect(summary(unlisted) == "422 chat_unavailable Chat with this session in the pane for now.")
+    }
+
+    @Test func aProseYesNosChatOpensItsSessionsChatUnheld() async throws {
+        let (_, c, _) = setup()
+        let head = try await sync(c).head
+        #expect(try await c.call(.chatFromItem(itemId: proseYesNo)) == ChatOpened(chatId: "chat:\(worker5)", created: true))
+        let logged = try await sync(c).events.compactMap(\.value).filter { $0.seq > head }
+        #expect(logged.map(\.type) == [.item], "the chat alone, and no hold")
+        #expect(try await latest(c, proseYesNo)?.state == .open)
+    }
+
+    @Test func aMessageWaitsOutAHeldChatOnItsSession() async throws {
+        let (_, c, _) = setup()
+        let held = heldChat("Run only the fast tests.", digest: digest(permission))
+        _ = try await c.call(.heldChat(itemId: permission, body: held))
+        let body = MessageBody(messageId: Ids.newUUID(), text: "Skip the slow ones.", asCommand: false, confirm: nil,
+                               holdMs: 3000)
+        let waiting = await refused { try await c.call(.postMessage(chatId: "chat:c3d4e5f6-1794010000", body: body)) }
+        #expect(waiting?.status == 409 && waiting?.body.error.code == "already_answered")
+        #expect(waiting?.body.winner?.by == .app && waiting?.body.winner?.choice == "3")
+    }
+
+    /// A message to a chat out of the stream brings it back into the `rest` run when it goes (C3.4).
+    @Test func aMessageBringsAChatOutOfTheStreamBack() async throws {
+        let (fake, c, clock) = setup()
+        let opened = try await c.call(.openChat(session: worker5))
+        let body = MessageBody(messageId: Ids.newUUID(), text: "Restart it now.", asCommand: false, confirm: nil, holdMs: 3000)
+        _ = try await c.call(.postMessage(chatId: opened.chatId, body: body))
+        #expect(try await latest(c, opened.chatId)?.stream == nil, "out of the stream while the message is held")
+        advance(fake, clock, 3)
+        let chat = try await latest(c, opened.chatId)
+        #expect(chat?.state == .open && chat?.stream == .rest && chat?.reason == nil)
+    }
+
+    @Test func sendAgainIsHeldAndSendsTheOriginalText() async throws {
+        let (fake, c, clock) = setup()
+        let body = resendBody()
+        let held = try await c.call(.resend(chatId: proseChat, messageId: unsent, body: body))
+        #expect(held.op == .resend && held.target == proseChat && held.messageId == body.resendId && held.receipt == nil)
+        let written = try await messages(c, proseChat)
+        let new = written.first { $0.messageId == body.resendId }, original = written.first { $0.messageId == unsent }
+        #expect(new?.from == .john && new?.text == "Keep it greppable." && new?.delivery?.state == .inHold)
+        #expect(new?.delivery?.holdId == held.holdId && new?.delivery?.resend == false)
+        #expect(original?.delivery?.state == .heldUnsent && original?.delivery?.resend == false)
+        advance(fake, clock, 3)
+        let sent = try await messages(c, proseChat).first { $0.messageId == body.resendId }
+        #expect(sent?.delivery?.state == .sent && sent?.delivery?.line == "Sent; no reply matched yet")
+        let again = await refused { try await c.call(.resend(chatId: proseChat, messageId: unsent, body: resendBody())) }
+        #expect(summary(again) == "409 resend_unavailable Nothing to send again.")
+        let replay = try await c.call(.resend(chatId: proseChat, messageId: unsent, body: body))
+        #expect(replay.replayed && replay.holdId == held.holdId)
+    }
+
+    @Test func undoingSendAgainOffersItAgain() async throws {
+        let (_, c, _) = setup()
+        let body = resendBody()
+        let held = try await c.call(.resend(chatId: proseChat, messageId: unsent, body: body))
+        #expect(try await c.call(.cancelHold(id: held.holdId)).state == .cancelled)
+        let written = try await messages(c, proseChat)
+        #expect(written.first { $0.messageId == body.resendId }?.delivery?.state == .cancelled)
+        #expect(written.first { $0.messageId == unsent }?.delivery?.resend == true)
+    }
+
+    @Test func sendAgainWaitsOutADoneForNowOnItsChat() async throws {
+        let (_, c, _) = setup()
+        _ = try await c.call(.done(chatId: proseChat, body: HoldBody(holdMs: 3000)))
+        #expect(try await latest(c, proseChat)?.state == .held)
+        let waiting = await refused { try await c.call(.resend(chatId: proseChat, messageId: unsent, body: resendBody())) }
+        #expect(waiting?.status == 409 && waiting?.body.error.code == "already_answered")
     }
 }
