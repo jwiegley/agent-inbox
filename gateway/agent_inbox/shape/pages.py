@@ -19,7 +19,7 @@ import re
 
 from agent_inbox.clock import ts
 from agent_inbox.ids import ITEM_ID, SESSION_ID, STEWARD
-from agent_inbox.model import blank_item
+from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import Session, is_positron, present
 from agent_inbox.readers.scanstate import Page, host_of, names_a_session
 from agent_inbox.sanitize import sanitize, strip_ansi
@@ -28,6 +28,7 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import FLOORS, PERMISSION_ASK, permission_command
 from agent_inbox.shape.chats import around_ask, prose_parts, quick_replies
 from agent_inbox.shape.common import asker_block, chat_block, needs_pane_escape
+from agent_inbox.shape.escapes import session_chat_escape
 from agent_inbox.shape.risk import assess
 from agent_inbox.vocab import ANSWER_IN_PANE
 
@@ -114,8 +115,37 @@ def page_form(item: dict) -> str | None:
     return next((form for form, shown in _FORMS.items() if shown == (item.get("kind"), item.get("source"))), None)
 
 
+def recorded_session(page: Page) -> str | None:
+    """The session that the scanner recorded for `page`, where that is a C0.5 id; None otherwise."""
+    return page.session_id if SESSION_ID.fullmatch(page.session_id) else None
+
+
+def form_of(page: Page, session: Session | None, kept: str | None = None) -> str:
+    """The form that `shape_page` shapes `page` in, `permission`, `menu`, `prose` or `notice`: `kept`, the form of the
+    stored item (`page_form`), while it is one of these, and for `permission` while the text is still a dialog's, so
+    that a page never moves between the runs with its session's substate (M11 of the whole-branch review); else the
+    one decided now (`_form`). The engine reads it first, since a prose question of a named session is its session's
+    chat and no `page:` item (CC-9)."""
+    dialog = _dialog(_served(page.detail))
+    if kept not in _FORMS or (kept == "permission" and dialog is None):
+        return _form(page, dialog, session, recorded_session(page))
+    return kept
+
+
+def prose_message(page: Page, chat_id: str, at: float) -> tuple[str, dict]:
+    """A prose question's page as the agent's message of its session's chat `chat_id` (§4.3 row 10, CC-9), with the
+    source key it is stored under, `prose:<the page's key>`, so that the question is one message however many passes
+    page it, and after a restart. Its text is the page's detail as the pane showed it (`format` `pane`), cleaned as
+    every page's text is (`_served`); its ask is the question as §6.3 finds it (`prose_parts`), else the whole text,
+    since the scanner found a question there; `at` is when the gateway first read the page. No discussion binds it."""
+    text = _served(page.detail)
+    message = blank_message(chat_id, None, "agent", ts(at))
+    message.update(text=text, format="pane", ask=prose_parts(text)[0] or text)
+    return f"prose:{page.key}", message
+
+
 def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str, ...], first_seen: float,
-               form: str | None = None) -> dict:
+               form: str | None = None, bound: bool = False) -> dict:
     """The `page:` item of a page that has no `question_id` and no `discussion_id`: all of it but `seq`, `rev`,
     `display_digest` and `tag`, which the store fills. `session` is the catalog's row for the page's session, None when
     the catalog lacks it; `first_seen` is the item's `since` (C1.1). `form` is the form that the stored item took when
@@ -142,8 +172,13 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     says `Answer in the pane`, and the escapes it would offer, Reply and Chat on a permission and a menu and Chat on a
     chat, are shown and disabled. A stall, an error and a stale steward STATUS (row 14) are notices whose ask is the
     text. They stay `routine`, since they ask nothing to protect, and the steward that a stale STATUS line names is
-    the asker's `steward` and `title` (`stale_steward`). A prose question with no session to name, from the catalog or
-    the scanner, cannot be a chat, which names its session: it is a notice that still needs the pane, and says so.
+    the asker's `steward` and `title` (`stale_steward`). Such a notice shaped with the catalog's row of a session offers
+    that session's chat, unheld (C1.2, `escapes.session_chat_escape`): via its discussion while `bound` says that the
+    session's chat holds an active discussion binding, else by the gateway's direct route; one with no row has no Chat.
+    A prose question with no session to name, from the catalog or the scanner, cannot be a chat, which names its
+    session: it is a notice that still needs the pane, and says so, and offers no Chat. The engine shapes a prose
+    question of a named session as no `page:` item, but as a message of its session's chat (`prose_message`, CC-9);
+    the prose form here is the one that a page stored before then took (`page_form`).
 
     The asker is the catalog's session where there is one; else the session the scanner recorded for the page, when
     that is a C0.5 id, titled by the rest of the location; else none, and no title, since a page that names no session,
@@ -158,10 +193,9 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     and 25), so that the scanner's line about a host is shown unless the host is a Positron-only one. Whatever it is
     shaped as, the item keeps the page's kind, `question`, `stall`, `steward` or `error`, in `native.kind`."""
     text, location = _served(page.detail), sanitize(page.where)
-    recorded = page.session_id if SESSION_ID.fullmatch(page.session_id) else None
+    recorded = recorded_session(page)
     dialog = _dialog(text)
-    if form not in _FORMS or (form == "permission" and dialog is None):  # a form decided now, else the one kept
-        form = _form(page, dialog, session, recorded)
+    form = form_of(page, session, form)  # a form decided now, else the one kept
     kind, source = _FORMS[form]
     item = blank_item(page.item_id, kind, source, host_of(location))
     asker = item["asker"]
@@ -205,6 +239,8 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         item["ask"] = text
         if page.kind == "question":  # a question that no session could be named for: still the pane's to answer
             item["marks"]["needs_pane"] = ANSWER_IN_PANE
+        elif session is not None:  # a stall, an error or a stale STATUS of a listed session: its chat, unheld
+            item["escapes"]["chat"] = session_chat_escape(True, bound)
         if (named := stale_steward(page)) is not None:
             asker.update(title=named, steward=named)
     return item

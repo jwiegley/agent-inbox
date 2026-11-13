@@ -18,7 +18,9 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   question (row 11, §12.4 B).
 - Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2), shaped with its
   owner's session, the one whose location the page's `where` is or lies under; a stale steward STATUS page, and an
-  error at a steward's conductor, with that steward's own conductor session.
+  error at a steward's conductor, with that steward's own conductor session. But a prose question whose session the
+  catalog or the scanner's record names is a message of that session's chat, once for each page key, and no `page:`
+  item; a `page:` item stored for it before then closes `superseded` (§4.3 row 10, CC-9).
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
 - A menu that the scanner did not read is a `menu:` item (row 19), while no open item asks its session's question.
 - The replies to the conductor route's sends, which no source holds, are read from each send's transcript and joined to
@@ -59,7 +61,7 @@ from dataclasses import dataclass
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import match_replies, session_of_conductor
+from agent_inbox.executors.conductor import empty, match_replies, session_of_conductor
 from agent_inbox.executors.discussion import settle_left
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
@@ -68,18 +70,21 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.readers.scanstate import Page, StateView
+from agent_inbox.readers.scanstate import Page, StateView, host_of
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_q_line
 from agent_inbox.receipts import record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
-from agent_inbox.shape.chats import RETENTION_S, shape_discussion_chat
-from agent_inbox.shape.pages import missed_menus, page_form, shape_missed_menu, shape_page, steward_of
+from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, shape_discussion_chat,
+                                     shape_session_chat)
+from agent_inbox.shape.pages import (form_of, missed_menus, page_form, prose_message, recorded_session,
+                                     shape_missed_menu, shape_page, steward_of)
+from agent_inbox.shape.risk import assess
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, items_by_ids, meta_get, meta_set, open_items, put_item, put_message,
                                txn)
-from agent_inbox.withdrawal import OPEN_ROWS, Withdrawal, asked_again, asked_sessions, is_open
+from agent_inbox.withdrawal import _BROUGHT_BACK, OPEN_ROWS, Withdrawal, asked_again, asked_sessions, is_open
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
@@ -670,7 +675,9 @@ class Engine(Withdrawal):
         and an error at `steward/conductor-<name>`, which name no session, with the steward's own conductor session
         (`steward_of`), so that each is Positron's only as that session is (the coordinator's ruling on Tasks 23 and
         25). A page stored already keeps the form it first took (`pages.page_form`; M11 of the whole-branch
-        review)."""
+        review). A notice of a session the catalog lists offers its chat, via its discussion while this tick's
+        discussions bind it (`_bound`). A prose question whose session the catalog or the scanner's record names is
+        no `page:` item but a message of that session's chat (`_fold_prose`, CC-9)."""
         for page in snap.state.pass_result.pages:
             try:
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
@@ -679,12 +686,46 @@ class Engine(Withdrawal):
                 steward = steward_of(page)
                 session = (snap.sessions.get(page.owner) if steward is None
                            else _steward_session(steward, snap.sessions))
+                kept = None if stored is None else page_form(stored)
+                named = session.id if session is not None else recorded_session(page)
+                if named is not None and form_of(page, session, kept) == "prose":
+                    self._fold_prose(page, named, session, stored, snap.now)
+                    continue
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
-                                  first_seen=snap.now if stored is None else parse_ts(stored["since"]),
-                                  form=None if stored is None else page_form(stored))
+                                  first_seen=snap.now if stored is None else parse_ts(stored["since"]), form=kept,
+                                  bound=session is not None and self._bound(session.id))
                 self._store(merge(stored, item), stored, snap.now)
             except Exception as error:
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())
+
+    def _fold_prose(self, page: Page, session_id: str, session: Session | None, stored: dict | None,
+                    now: float) -> None:
+        """A prose question of the session `session_id` folded into its chat, `chat:<session_id>` (§4.3 row 10, CC-9):
+        the agent's message of the page (`pages.prose_message`), stored once for each page key, so that a pass that
+        pages the question again, and a restart, add nothing, and with it the chat, John's turn, its newest agent
+        message the question, back in the stream when it was done for now or answered in the pane (§7.3), keeping the
+        page's location and kind for withdrawal's rule 3; in one transaction. The chat is the stored one, or else one
+        made now (`shape_session_chat`, `executors.conductor.empty`): by the direct route while the catalog lists the
+        session (`session`), else with no text path, the pane's. The message is at the page's first read: the `since`
+        of a `page:` item stored for it before then, `stored`, which then closes `superseded`, once, else `now`."""
+        chat_id = f"chat:{session_id}"
+        source_key, message = prose_message(page, chat_id, now if stored is None else parse_ts(stored["since"]))
+        if not _holds_message(self.ctx.db, source_key):
+            location = sanitize(page.where)
+            with txn(self.ctx.db):
+                chat = before = get_item(self.ctx.db, chat_id)
+                if chat is None:
+                    made = shape_session_chat(session_id, session,
+                                              host=host_of(location) if session is None else session.host,
+                                              route="pane" if session is None else "conductor", binding=None,
+                                              positron_hosts=self.ctx.cfg.positron_hosts)
+                    if session is None:  # the scanner's record names the session, and the location its title
+                        made["asker"]["title"] = location.partition("/")[2] or None
+                    chat = empty(made, now)
+                written = self._store(_with_prose(chat, message, location), before, now)
+                put_message(self.ctx.db, message, now, source_key, written["positron"])
+        if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
+            self._close(stored, "resolved_elsewhere", "superseded", now, None)
 
     # Chats (§7.1, §7.3, §7.5).
 
@@ -813,6 +854,33 @@ class Engine(Withdrawal):
         if stored is not None:  # a new wait, with its escapes as shaped
             merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
+
+
+def _holds_message(db: sqlite3.Connection, source_key: str) -> bool:
+    """Whether the store holds a chat message under `source_key`."""
+    return db.execute("SELECT 1 FROM messages WHERE source_key = ?", (source_key,)).fetchone() is not None
+
+
+def _with_prose(chat: dict, message: dict, location: str) -> dict:
+    """`chat` with a prose question's `message` (`pages.prose_message`), as a copy (§4.3 row 10, CC-9): John's turn;
+    the question's location and its kind, `question`, in `native`, which withdrawal's rule 3 reads; its `since`, its
+    ask, its chips and its risk the message's, as a page of prose took them (`shape_page`), while no agent message of
+    the chat is newer; and back in its run when it was done for now or answered in the pane (§7.3), no longer
+    parked."""
+    out = copy.deepcopy(chat)
+    out["native"].update(location=location, kind="question")
+    out["chat"]["turn"] = "john"
+    newest = out["chat"]["last_agent_at"]
+    if newest is None or parse_ts(message["at"]) >= parse_ts(newest):
+        ask, text = message["ask"], message["text"]
+        out.update(since=message["at"], ask=ask,
+                   risk=assess(ask=ask, options=[], command=None,
+                               context=None if prose_parts(text)[0] is None else around_ask(text)))
+        out["chat"].update(last_agent_at=message["at"], quick_replies=quick_replies(ask))
+    if out["state"] in _BROUGHT_BACK:
+        out = reopen(out)
+    out["stream"] = stream_of(out)
+    return out
 
 
 def _menu_due(stored: dict | None) -> bool:

@@ -9,7 +9,8 @@ are private methods of the engine, each named for its row of §4.8, given the sn
 
 1. `_router_left_pending`: a card whose router row has left `pending` (C8.1, C8.2).
 2. `_superseded_with_continuity`: a card asked again at its location keeps the place of the one it superseded (UX-15).
-3. `_question_gone`: a new pass that read a question's location cleanly and found no question there (§4.8).
+3. `_question_gone`: a new pass that read a question's location cleanly and found no question there (§4.8), and so a
+   prose question's chat, with no send of the gateway's to its session in flight (CC-9).
 4. `_steward_evidence`: a DECISIONS.md line that names a steward's q-id, its ledger row gone, or its topic closed.
 5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3).
 6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, and a missed menu that left (§8.3).
@@ -292,9 +293,12 @@ class Withdrawal:
     def _question_gone(self, snap: Snapshot) -> list[dict]:
         """On a new pass only: each card whose row is still `pending`, and each question page, at a location that the
         pass read cleanly (`location_clean`) and where it found no question, is gone, provided the pass began after the
-        question did (`_waiting_since`). A card that a router refusal marked `rereading` has the mark cleared by the
-        first such pass that began after the refusal and found its question still there. Locations are compared as
-        the items hold them, sanitized (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
+        question did (`_waiting_since`). A chat that holds a prose question's message, its location and kind kept in
+        `native` (CC-9), leaves the same way as `Answered in the pane`, but not while a send of the gateway's to its
+        session is `sending` or `sent` (`_send_in_flight`), since John's own answer may be what took the question
+        away. A card that a router refusal marked `rereading` has the mark cleared by the first such pass that began
+        after the refusal and found its question still there. Locations are compared as the items hold them, sanitized
+        (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
         if not snap.state_changed or snap.state is None or snap.state.pass_result is None:
             return []
         p = snap.state.pass_result
@@ -308,8 +312,12 @@ class Withdrawal:
                         or not location_clean(served, location)):
                     continue
                 if location not in served.question_locations:
-                    if p.started_at > begun:
+                    if p.started_at <= begun:
+                        continue
+                    if not item["id"].startswith("chat:"):
                         written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
+                    elif not _send_in_flight(self.ctx.db, item["chat"]["session_id"]):
+                        written.append(self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now, None))
                 elif item["marks"]["rereading"] and p.started_at > _refused_at(item):
                     cleared = copy.deepcopy(item)
                     cleared["marks"]["rereading"] = False
@@ -629,12 +637,22 @@ def _served_progress(progress: dict[str, float]) -> dict[str, float]:
 def _waiting_since(item: dict, rows: dict[str, RouterRow] | None) -> float | None:
     """When an item's question began, for rule 3: a card's while its row is still `pending`, the later of its `since`
     and its row's `created`, since a form's later step and a card asked again have rows newer than their `since`; a
-    question page's, its `since`. None for any other item, and for a card while the router's store cannot be read."""
+    question page's, its `since`; and a prose question's chat's (CC-9), its `since`, its newest agent message, the
+    question or a later one. None for any other item, and for a card while the router's store cannot be read."""
     since = parse_ts(item["since"])
     if item["id"].startswith("qna:"):
         row = None if rows is None else rows.get(item["native"]["router_id"])
         return None if row is None or row.status != "pending" else max(since, row.created)
+    if item["id"].startswith("chat:"):
+        return since if item["native"].get("kind") == "question" else None
     return since if item["id"].startswith("page:") and _page_kind(item) == "question" else None
+
+
+def _send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
+    """Whether a send of the gateway's direct route to the session `session_id` is `sending` or `sent`, its reply not
+    yet matched (CC-9)."""
+    return db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND state IN ('sending', 'sent') LIMIT 1",
+                      (session_id,)).fetchone() is not None
 
 
 def _refused_at(item: dict) -> float:

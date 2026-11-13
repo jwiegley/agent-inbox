@@ -1481,25 +1481,27 @@ def test_a_chat_message_the_store_refuses_keeps_no_other_message_of_the_chat_fro
 
 
 def test_a_question_page_keeps_the_form_it_first_registered_in(tmp_path):
-    # M11 of the whole-branch review: the page's session moves into a menu and out of it; the page stays the chat it
-    # first was, its kind, source and display digest with it.
+    # M11 of the whole-branch review: the page's session moves out of its menu and into it again; the page stays the
+    # menu it first was, its kind, source and display digest with it. Amended for phase 2A's Task 6 (CC-9): a page
+    # that first registered as prose is now its session's chat, so the form kept is a menu's.
     ctx = make_ctx(tmp_path)
     idle = {**SESSIONS, ARES: dataclasses.replace(SESSIONS[ARES], substate="idle-at-empty-prompt")}
     menu = {**SESSIONS, ARES: dataclasses.replace(SESSIONS[ARES], substate="interactive-menu")}
     raw = {**RAW, "questions": [{"where": "local/ares-pipeline", "question": "Which layout do you want?",
                                  "status": "waiting"}], "stalled_sessions": [], "steward_alerts": [], "errors": []}
     (page,) = parse_pass(raw, "America/Los_Angeles").pages
-    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=idle, stewards={}, state=view(1, **raw),
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=menu, stewards={}, state=view(1, **raw),
                                      state_changed=True))
     run(engine.tick())
     first = get_item(ctx.db, page.item_id)
-    for mtime, sessions in ((2, menu), (3, idle)):
+    for mtime, sessions in ((2, idle), (3, menu)):
         engine.sources = FakeSources(now=T0 + mtime, router_rows=[], sessions=sessions, stewards={},
                                      state=view(mtime, **raw), state_changed=True)
         run(engine.tick())
         item = get_item(ctx.db, page.item_id)
         assert (item["kind"], item["source"], item["display_digest"]) == (
-            "chat", "page", first["display_digest"]), mtime
+            "poll", "menu", first["display_digest"]), mtime
+    assert get_item(ctx.db, f"chat:{ARES}") is None
 
 
 def test_a_claude_cards_context_is_its_pane_above_the_menu_captured_once_a_fingerprint(tmp_path):
@@ -1614,3 +1616,150 @@ def test_a_missed_menu_detected_again_takes_its_shaped_escapes(tmp_path):
         run(engine.tick())
     again = get_item(ctx.db, f"menu:{ARES}")
     assert (again["state"], again["escapes"]) == ("open", menu["escapes"])
+
+# Prose questions (phase 2A, Task 6; CC-9, §4.3 row 10): a prose question whose session the catalog or the scanner's
+# record names is a message of its session's chat, never a `page:` item.
+
+from agent_inbox.shape.pages import shape_page as shape_a_page
+from agent_inbox.executors.conductor import empty
+from agent_inbox.shape.chats import shape_session_chat
+from agent_inbox.store import get_messages
+from tests.helpers import open_ids
+
+PROSE_SESSION = "de0e0002-1794100000"  # the fixture fleet's dev-prose
+PROSE_TEXT = ("The buffered append path is about 40% faster on the fixture store, and the synchronous one never loses "
+              "a record when the host stops.\n\nHow would you weigh append speed against durability here, and why?")
+PROSE_ASK = "How would you weigh append speed against durability here, and why?"
+# no question_id, no discussion_id
+PROSE_PAGE = {"where": "local/dev-prose", "question": PROSE_TEXT, "status": "waiting"}
+DEV_PROSE = parse_session({**json.loads((FIX / "catalog_list.json").read_text())[0], "id": PROSE_SESSION,
+                           "title": "dev-prose", "substate": "idle-at-empty-prompt"}, "hera", None)
+PROSE_TZ = "America/Los_Angeles"
+
+
+class ProseFleet:
+    """A context and an engine over passes that page `questions` alone, each pass a new one a minute after the last,
+    begun after the tick before it; the catalog lists `sessions`."""
+
+    def __init__(self, tmp_path, sessions=None):
+        self.ctx = make_ctx(tmp_path)
+        self.sessions = {PROSE_SESSION: DEV_PROSE} if sessions is None else sessions
+        self.minute = 20
+        self.now = T0
+        self.engine = Engine(self.ctx, self.sources([]))
+
+    def sources(self, questions):
+        raw = {**RAW, "timestamp": f"2026-11-07T14:{self.minute}:40", "completed_at": f"2026-11-07T14:{self.minute}:50",
+               "questions": questions, "stalled_sessions": [], "steward_alerts": [], "errors": [], "actions": [],
+               "session_ids": {"local/dev-prose": PROSE_SESSION, "andoria-08/glm-5.2": "98b49bcc-1792520694"}}
+        return FakeSources(now=self.now, router_rows=[], stewards={}, sessions=self.sessions,
+                           hosts={"hera": HostState(True, 0.0, self.now)},
+                           state=StateView(self.minute, parse_pass(raw, PROSE_TZ), {}, {}), state_changed=True)
+
+    def tick(self, questions):
+        self.minute += 1
+        self.now += 60
+        self.engine.sources = self.sources(questions)
+        run(self.engine.tick())
+
+    def restart(self):
+        self.engine = Engine(self.ctx, self.sources([]))
+
+
+def prose_page_of(fleet, question=PROSE_PAGE):
+    return next(p for p in fleet.sources([question]).state.pass_result.pages if p.where == question["where"])
+
+def agent_messages(ctx, chat_id):
+    return [m for m in get_messages(ctx.db, chat_id, None, 100)[0] if m["from"] == "agent"]
+
+def test_a_prose_page_of_a_listed_session_joins_its_chat(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    assert not [i for i in open_ids(fleet.ctx) if i.startswith("page:")]
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["source"], chat["chat"]["route"], chat["chat"]["turn"], chat["stream"]) == (
+        "conductor", "conductor", "john", "rest")
+    assert chat["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+    assert (chat["native"]["location"], chat["native"]["kind"]) == ("local/dev-prose", "question")
+    assert (chat["ask"], chat["since"], chat["chat"]["last_agent_at"]) == (PROSE_ASK, ts(fleet.now), ts(fleet.now))
+    (newest,) = agent_messages(fleet.ctx, chat["id"])
+    assert (newest["format"], newest["ask"], newest["text"], newest["at"]) == (
+        "pane", PROSE_ASK, PROSE_TEXT, ts(fleet.now))
+
+def test_a_stored_prose_page_closes_superseded_and_never_doubles(tmp_path):  # Review Focus 4
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    first_read = T0 - 600
+    put_item(fleet.ctx.db, merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=first_read)),
+             first_read, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([PROSE_PAGE])
+    fleet.restart()
+    fleet.tick([PROSE_PAGE])
+    old = get_item(fleet.ctx.db, page.item_id)
+    assert (old["state"], old["reason"]["code"], old["stream"]) == ("resolved_elsewhere", "superseded", None)
+    (message,) = agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")
+    assert message["at"] == ts(first_read)  # the page's first read, as the stored page kept it
+
+def test_a_session_named_only_by_the_scanner_gets_a_pane_chat(tmp_path):
+    fleet = ProseFleet(tmp_path, sessions={})
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["source"], chat["chat"]["route"], chat["stream"]) == ("conductor", "pane", "rest")
+    assert chat["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    assert (chat["marks"]["needs_pane"], chat["asker"]["session_id"], chat["asker"]["title"]) == (
+        ANSWER_IN_PANE, PROSE_SESSION, "dev-prose")
+    assert not [i for i in open_ids(fleet.ctx) if i.startswith("page:")]
+
+def test_a_prose_page_with_no_session_stays_a_notice(tmp_path):
+    fleet = ProseFleet(tmp_path, sessions={})
+    nameless = {**PROSE_PAGE, "where": "local/nobody-knows"}
+    fleet.tick([nameless])
+    (item_id,) = open_ids(fleet.ctx)
+    item = get_item(fleet.ctx.db, item_id)
+    assert (item_id[:5], item["kind"], item["marks"]["needs_pane"], item["escapes"]["chat"]) == (
+        "page:", "notice", "Answer in the pane", None)
+
+def test_a_question_page_of_a_session_in_its_menu_stays_a_page(tmp_path):
+    fleet = ProseFleet(tmp_path, sessions={PROSE_SESSION: dataclasses.replace(DEV_PROSE, substate="interactive-menu")})
+    fleet.tick([PROSE_PAGE])
+    (item_id,) = open_ids(fleet.ctx)
+    assert (item_id[:5], get_item(fleet.ctx.db, item_id)["source"]) == ("page:", "menu")
+
+@pytest.mark.parametrize("state,code", [("done_for_now", None), ("resolved_elsewhere", "answered_in_pane")])
+def test_a_done_chat_comes_back_with_the_next_prose_question(tmp_path, state, code):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    put = (close(chat, state, code, fleet.now, PROSE_TZ) if code else
+           {**chat, "state": state, "stream": None, "chat": {**chat["chat"], "parked": True, "turn": "agent"}})
+    put_item(fleet.ctx.db, put, fleet.now, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])  # the same question, paged again: nothing new
+    assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["state"] == state
+    fleet.tick([{**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}])
+    back = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (back["state"], back["stream"], back["reason"], back["chat"]["turn"], back["chat"]["parked"]) == (
+        "open", "rest", None, "john", False)
+    assert back["ask"] == "Which of the two paths should the fixture store keep?"
+    assert len(agent_messages(fleet.ctx, back["id"])) == 2
+
+def test_a_prose_question_joins_the_chat_a_session_already_has(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    made = empty(shape_session_chat(PROSE_SESSION, DEV_PROSE, host="hera", route="conductor", binding=None,
+                                    positron_hosts=()), fleet.now)
+    put_item(fleet.ctx.db, made, fleet.now, fleet.ctx.tag_key)  # opened by John, empty and out of the stream
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["state"], chat["stream"], chat["ask"]) == ("open", "rest", PROSE_ASK)
+
+def test_a_listed_sessions_notice_offers_its_chat(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    stall = {**RAW, "stalled_sessions": [{"unchanged_seconds": 1900, "where": "local/dev-prose"}], "questions": [],
+             "steward_alerts": [], "errors": [], "session_ids": {"local/dev-prose": PROSE_SESSION}}
+    fleet.minute += 1
+    fleet.engine.sources = FakeSources(now=fleet.now, router_rows=[], stewards={}, sessions=fleet.sessions,
+                                       state=StateView(fleet.minute, parse_pass(stall, PROSE_TZ), {}, {}),
+                                       state_changed=True)
+    run(fleet.engine.tick())
+    (item_id,) = open_ids(fleet.ctx)
+    assert get_item(fleet.ctx.db, item_id)["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}

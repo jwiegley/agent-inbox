@@ -7,7 +7,7 @@ from agent_inbox.clock import ts
 from agent_inbox.model import ITEM_KEYS
 from agent_inbox.readers.scanstate import host_of, parse_pass
 from agent_inbox.readers.catalog import parse_session
-from agent_inbox.shape.pages import shape_page, shape_pipe, shape_missed_menu, missed_menus, UNVERIFIED
+from agent_inbox.shape.pages import shape_page, shape_pipe, shape_missed_menu, missed_menus, prose_message, UNVERIFIED
 from agent_inbox.store import get_item, put_item
 from agent_inbox.sanitize import sanitize
 from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, REFUSALS
@@ -109,7 +109,9 @@ def test_a_stall_notice_whole():
     assert item["since"] == ts(T0)
     assert (item["context"], item["context_format"], item["options"], item["command"], item["fingerprint"]) == (
         None, None, [], None, None)
-    assert item["escapes"] == NO_ESCAPES and item["marks"] == NO_MARKS
+    # Amended for phase 2A's Task 6 (C1.2): a notice whose session the catalog lists offers that session's chat.
+    assert item["escapes"] == {**NO_ESCAPES, "chat": {"enabled": True, "via": "conductor", "reason": None}}
+    assert item["marks"] == NO_MARKS
     assert item["blocking"] == {"value": False, "how": None, "blocks": None}
     assert item["time_sensitive"] == {"value": False, "how": None}
     assert (item["deadline"], item["default"], item["form"], item["chat"], item["notice_action"]) == (
@@ -887,3 +889,40 @@ def test_a_question_pages_form_is_the_one_it_first_took():
     dialog = said("ls\n" + ASK)
     assert pages.page_form(shaped(dialog, session=IDLE)) == "permission"
     assert pages.page_form({"kind": "yesno", "source": "menu"}) is None  # no page's form
+
+
+# A notice of a session the catalog lists offers that session's chat (phase 2A, Task 6; C1.2): via its discussion
+# while its chat is bound, else by the direct route; a notice of no session has no Chat.
+
+def test_a_listed_sessions_notice_offers_chat_by_the_direct_route():
+    stall_page, host_error_page = page("stall"), page("error")
+    item = shape_page(stall_page, session=IDLE, positron_hosts=(), first_seen=T0)
+    assert item["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+    assert shape_page(host_error_page, session=None, positron_hosts=(), first_seen=T0)["escapes"]["chat"] is None
+    bound = shape_page(stall_page, session=IDLE, positron_hosts=(), first_seen=T0, bound=True)
+    assert bound["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
+    assert (item["escapes"]["reply"], item["escapes"]["more"], item["escapes"]["drop"]) == (None, None, None)
+
+def test_a_stale_stewards_notice_offers_its_conductor_sessions_chat():
+    item = shape_page(page("steward"), session=STEWARD_SESSION, positron_hosts=(), first_seen=T0)
+    assert item["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+def test_a_question_notice_offers_no_chat_whatever_session_it_is_given():
+    # a question that no session could be named for when it first registered keeps its form, and still needs the pane
+    item = shape_page(said("Which layout?", session_id=""), session=IDLE, positron_hosts=(), first_seen=T0,
+                      form="notice")
+    assert (item["kind"], item["escapes"]["chat"], item["marks"]["needs_pane"]) == ("notice", None, ANSWER_IN_PANE)
+
+
+def test_prose_message_is_the_pages_text_as_the_pane_showed_it():
+    p = said("I found two layouts.\n\nShall I also migrate the 2025 archive now? \x1b[1mIt takes forty minutes.\x1b[0m")
+    source_key, message = prose_message(p, "chat:" + p.session_id, T0)
+    assert source_key == f"prose:{p.key}"
+    assert (message["chat_id"], message["from"], message["format"], message["at"], message["binding"]) == (
+        "chat:" + p.session_id, "agent", "pane", ts(T0), None)
+    assert message["text"] == (
+        "I found two layouts.\n\nShall I also migrate the 2025 archive now? It takes forty minutes.")
+    assert message["ask"] == "Shall I also migrate the 2025 archive now?"
+    whole = "Tell me which layout to keep."  # no question sentence: the whole text is the ask
+    assert prose_message(said(whole), "chat:x", T0)[1]["ask"] == whole
+    assert prose_message(said("Stuck on " + SECRET), "chat:x", T0)[1]["text"] == "Stuck on " + MASKED
