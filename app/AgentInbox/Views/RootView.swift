@@ -35,7 +35,8 @@ enum Destination: Hashable {
 /// each time. The stream's selection follows the item or chat the detail shows (`shown`), which the pager tells as it moves
 /// (§5.7), so that an answer moves the selection to the next item with the detail. The inspector, beside the detail column,
 /// shows the selected item's status line and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
-/// Manager window, the columns collapse into one stack with the stream in front (`preferredCompactColumn`), and what it
+/// Manager window, or a Mac window narrower than the columns need (`SplitColumns`), the columns collapse into one stack with
+/// the stream in front (`preferredCompactColumn`), and what it
 /// opens comes in over it; Back from it is the phone's Back, which leaves the detail empty (`emptyTheDetailBehind()`).
 ///
 /// While the scene is not active, as when the app switcher takes its snapshot, the scene is covered whole, so that no
@@ -126,13 +127,13 @@ struct RootView: View {
     private var split: some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             SidebarView(app: app, section: sidebarSection)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 320)
+                .navigationSplitViewColumnWidth(min: SplitColumns.sidebar, ideal: 200, max: 320)
         } content: {
             // Wide enough for the stream's title and its three buttons beside it, which a narrower column puts in an overflow
             // menu.
             content
                 .environment(\.stripShownBeside, detailDrawsStrip)
-                .navigationSplitViewColumnWidth(min: 350, ideal: 380, max: 560)
+                .navigationSplitViewColumnWidth(min: SplitColumns.content, ideal: 380, max: 560)
         } detail: {
             NavigationStack(path: detailStack) {
                 Group {

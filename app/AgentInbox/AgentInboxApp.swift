@@ -26,6 +26,7 @@ struct AgentInboxApp: App {
             AppWindow(running: running) { app in
                 RootView(app: app)
                     .modifier(NarrowWhenAsked())
+                    .modifier(StackWhenNarrowOnTheMac())
             }
             // Every link goes to the stream's window, one already open, so that on a Mac no link opens another (C6.1).
             .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
@@ -340,6 +341,21 @@ private struct NarrowWhenAsked: ViewModifier {
             content.environment(\.horizontalSizeClass, .compact)
         } else {
             content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// On the Mac, a stream window narrower than the three columns need (`SplitColumns`) is drawn at a compact width, so that the
+/// columns collapse into the phone's stack with the stream in front, as an iPad's narrow window does (§11): Catalyst keeps a
+/// regular width class at every width. The iPhone and the iPad keep the system's width class.
+private struct StackWhenNarrowOnTheMac: ViewModifier {
+    func body(content: Content) -> some View {
+        #if targetEnvironment(macCatalyst)
+        GeometryReader { window in
+            content.environment(\.horizontalSizeClass, SplitColumns.fit(width: window.size.width) ? .regular : .compact)
         }
         #else
         content

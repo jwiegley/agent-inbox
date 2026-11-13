@@ -68,6 +68,15 @@ import AgentInboxFixtures
         #expect(PlatformNames.deviceName(mac: false, hostName: "hera.local", systemName: "iPhone") == "iPhone")
     }
 
+    /// A Mac window shows the three columns only as wide as they need, the sidebar's and the content column's least and a
+    /// detail column to read an item in; narrower, the phone's stack, since Catalyst keeps a regular width class at every
+    /// width (§11).
+    @Test func aMacWindowNarrowerThanTheColumnsNeedShowsTheStack() {
+        #expect(SplitColumns.sidebar == 180 && SplitColumns.content == 350 && SplitColumns.need == 850)
+        #expect(SplitColumns.fit(width: 1280) && SplitColumns.fit(width: 850))
+        #expect(!SplitColumns.fit(width: 849.5) && !SplitColumns.fit(width: 375))
+    }
+
     @Test func theOSVersionReadsAsPairingSendsIt() {
         #expect(PlatformNames.osVersion(OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0)) == "26.2")
         #expect(PlatformNames.osVersion(OperatingSystemVersion(majorVersion: 26, minorVersion: 4, patchVersion: 1)) == "26.4.1")

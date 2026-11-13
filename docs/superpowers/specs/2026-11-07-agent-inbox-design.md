@@ -939,7 +939,7 @@ Three columns and keyboard-first operation are my call (decisions.md, "Not yet a
 | Content | The stream, or a Fleet table that sorts by status, host or last activity |
 | Detail | The item screen, a chat, or a session's detail |
 
-An inspector, toggled with ⌥⌘I, shows the selected item's session: its status, its last response and its pane. While the detail column shows that session's pane pushed over the item, the inspector draws no second pane of it, so that hera reads the session once every 2 s, not twice. The selection stays highlighted in every column. At narrow widths, in Slide Over or a small Stage Manager window, the view collapses into the phone's stack with the stream in front (`preferredCompactColumn`).
+An inspector, toggled with ⌥⌘I, shows the selected item's session: its status, its last response and its pane. While the detail column shows that session's pane pushed over the item, the inspector draws no second pane of it, so that hera reads the session once every 2 s, not twice. The selection stays highlighted in every column. At narrow widths, in Slide Over or a small Stage Manager window, or a Mac window narrower than the three columns need, the view collapses into the phone's stack with the stream in front (`preferredCompactColumn`).
 
 **How it differs from the phone** (the drafter's call):
 - The stream and the item are on screen together. Answering moves the selection to the next item, and the detail follows. The pinned panel sits at the foot of the detail column.
