@@ -2,10 +2,12 @@
 import asyncio
 import atexit
 import base64
+import contextlib
 import copy
 import dataclasses
 import functools
 import hashlib
+import io
 import json
 import os
 import re
@@ -21,6 +23,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from urllib.parse import quote
 
 import pytest
@@ -36,7 +39,7 @@ from agent_inbox import copycaps
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
 from agent_inbox.config import Config, load_config
 from agent_inbox.context import Context
-from agent_inbox.devfleet import fleet
+from agent_inbox.devfleet import fake_cli, fleet
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token
@@ -694,6 +697,30 @@ def dev_state(tmp_path: Path) -> Config:
     cfg = load_config("dev", state_dir=tmp_path)
     fleet.write_fleet(cfg)
     return cfg
+
+
+def stand_in_runner(cfg: Config) -> Callable[..., Awaitable[RunResult]]:
+    """An async stand-in for `run_json` whose every call is answered by agent-deck's own stand-in, in this process
+    (Task 12b of the dashboard plan): `fake_cli.main(argv[1:])`, with AGENT_INBOX_STATE `cfg`'s state directory and
+    the call's `env` added to the environment while it runs, and `stdin` its stdin, an empty one when None. What it
+    prints is captured and read as `run_json` reads a program's, JSON or no data, under the exit code it returned, so
+    that a call it refuses is exit 2 with nothing printed; what it says on stderr is dropped. The environment and the
+    three streams are the process's own again once the call returns. Nothing is awaited in it, so calls made together
+    are answered one after another, and `timeout` bounds nothing."""
+    async def stand_in(argv: list[str], *, stdin: str | None = None, timeout: float,
+                       env: dict[str, str] | None = None) -> RunResult:
+        printed = io.StringIO()
+        fed = io.TextIOWrapper(io.BytesIO((stdin or "").encode("utf-8")), encoding="utf-8")
+        with (mock.patch.dict(os.environ, {**(env or {}), fake_cli.STATE_ENV: str(cfg.state_dir)}),
+              mock.patch.object(sys, "stdin", fed), contextlib.redirect_stdout(printed),
+              contextlib.redirect_stderr(io.StringIO())):
+            code = fake_cli.main(list(argv[1:]))
+        stdout = printed.getvalue().encode("utf-8")
+        data = None
+        with contextlib.suppress(ValueError):
+            data = json.loads(stdout)
+        return RunResult(code, data, len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+    return stand_in
 
 
 # The director's commit that the dialog's end-to-end tests run on (Task 14 of the dialog plan): R1 and R2's, or the

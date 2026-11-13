@@ -2,12 +2,15 @@
 import io
 import json
 import subprocess
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from agent_inbox.clock import parse_ts
 from agent_inbox.config import load_config
-from agent_inbox.devfleet import fake_cli, fleet
+from agent_inbox.devfleet import fake_cli, fleet, talkback
 from agent_inbox.devfleet.fixture_steward import respond
 from agent_inbox.devfleet.talkback import (LIVE, SCRIPTED, append, assistant_record, last_uuid, live_substate,
                                            read_live, scripted_reply, user_record, write_live)
@@ -121,8 +124,11 @@ def test_live_state_merges_into_list_show_and_output(tmp_path, capsys, monkeypat
         0, {"success": True, "unchanged": True, "content_version": output["content_version"]})
     # a merge keeps what it does not name, and another session reads its own row still
     write_live(tmp_path, MENU_ID, last_activity_at="2026-11-07T22:21:00Z")
-    assert read_live(tmp_path, MENU_ID) == {"substate": "idle-at-empty-prompt", "status": "waiting",
-                                            "response": "RECORDED 2", "last_activity_at": "2026-11-07T22:21:00Z"}
+    # amended for Task 12b of the dashboard plan: a response is stamped with its time, which a merge keeps too
+    live = read_live(tmp_path, MENU_ID)
+    assert parse_ts(live.pop("response_at")) > 0 and live == {
+        "substate": "idle-at-empty-prompt", "status": "waiting", "response": "RECORDED 2",
+        "last_activity_at": "2026-11-07T22:21:00Z"}
     assert answered(capsys, "session", "show", "--json", PROSE_ID) == (0, listed(tmp_path, "dev-prose"))
     live = tmp_path / LIVE / f"{MENU_ID}.json"
     assert live.stat().st_mode & 0o777 == 0o600 and [path.name for path in live.parent.iterdir()] == [live.name]
@@ -165,7 +171,8 @@ def test_a_send_types_appends_the_prompt_and_its_scripted_reply_and_sets_the_liv
         before[-1]["uuid"], row["claude_session_id"], "Append speed most.")
     assert said["parentUuid"] == user["uuid"] and said["message"]["stop_reason"] == "end_turn"
     assert said["message"]["content"] == [{"type": "text", "text": scripted_reply("dev-prose", 0)}]
-    assert read_live(tmp_path, PROSE_ID) == {"response": scripted_reply("dev-prose", 0)}
+    live = read_live(tmp_path, PROSE_ID)  # amended for Task 12b of the dashboard plan: the reply's time with it
+    assert parse_ts(live.pop("response_at")) > 0 and live == {"response": scripted_reply("dev-prose", 0)}
     assert answered(capsys, "session", "output", "--json", PROSE_ID)[1]["content"] == scripted_reply("dev-prose", 0)
     # the next send takes the next line, and the second ends with a question, for the chips
     send(capsys, monkeypatch, PROSE_ID, "And durability?")
@@ -230,3 +237,49 @@ def test_write_live_refuses_a_key_that_is_no_live_key_and_writes_nothing(tmp_pat
     with pytest.raises(ValueError, match="not a session id"):
         write_live(tmp_path, "../fleet", substate="idle-at-empty-prompt")
     assert sorted(path.name for path in (tmp_path / LIVE).iterdir()) == [f"{MENU_ID}.json"]
+
+
+# Task 12b of the dashboard plan: a response's time, and the sessions with no pane.
+
+def test_a_response_is_stamped_with_the_wall_clock_s_time_and_no_caller_gives_the_stamp(tmp_path, monkeypatch):
+    dev(tmp_path)
+    assert "response_at" in talkback.LIVE_KEYS
+    wall = SimpleNamespace(time=lambda: NOW + 0.25, strftime=time.strftime, gmtime=time.gmtime)
+    monkeypatch.setattr(talkback, "time", wall)
+    write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")  # no response, no stamp
+    assert read_live(tmp_path, MENU_ID) == {"substate": "idle-at-empty-prompt"}
+    write_live(tmp_path, MENU_ID, response="RECORDED 2")
+    said = {"substate": "idle-at-empty-prompt", "response": "RECORDED 2", "response_at": "2026-11-07T22:20:10.250Z"}
+    assert read_live(tmp_path, MENU_ID) == said  # a transcript's record time, as `user_record` stamps one
+    assert said["response_at"] == user_record("x", parent=None, session_uuid=S, now=NOW + 0.25)["timestamp"]
+    wall.time = lambda: NOW + 60
+    write_live(tmp_path, MENU_ID, status="waiting")  # a merge that names no response keeps its time
+    assert read_live(tmp_path, MENU_ID) == {**said, "status": "waiting"}
+    with pytest.raises(ValueError, match="response_at"):  # the stamp is write_live's own, with a response or without
+        write_live(tmp_path, MENU_ID, response_at="2026-11-07T00:00:00.000Z")
+    with pytest.raises(ValueError, match="response_at"):
+        write_live(tmp_path, MENU_ID, response="RECORDED 3", response_at="2026-11-07T00:00:00.000Z")
+    assert read_live(tmp_path, MENU_ID) == {**said, "status": "waiting"}  # and nothing was written
+    write_live(tmp_path, MENU_ID, response="RECORDED 2")  # the same words said again are said at the later time
+    assert read_live(tmp_path, MENU_ID)["response_at"] == "2026-11-07T22:21:10.000Z"
+
+
+def test_a_send_to_a_session_with_no_pane_is_refused_before_anything_is_read_or_typed(tmp_path, capsys, monkeypatch):
+    dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    calls = typing_recorded(monkeypatch)
+    idle = listed(tmp_path, "dev-idle")
+    assert "tmux_session" not in idle
+    class Unread:
+        @property
+        def buffer(self):
+            raise AssertionError("the message was read")
+    monkeypatch.setattr("sys.stdin", Unread())
+    argv = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt", "--"]
+    assert fake_cli.main([*argv, idle["id"]]) == 2
+    said = capsys.readouterr()
+    assert said.out == "" and "has no pane" in said.err
+    # a menu its row says is open changes nothing: with no pane there are no keys for it to refuse, and no answer
+    write_live(tmp_path, idle["id"], substate="interactive-menu")
+    assert answered(capsys, *argv, idle["id"]) == (2, None)
+    assert calls == [] and read_live(tmp_path, idle["id"]) == {"substate": "interactive-menu"}  # and nothing said

@@ -23,7 +23,9 @@ def test_fake_cli_lists_the_fixture_sessions(tmp_path, capsys, monkeypatch):
     titles = sorted(row["title"] for row in json.loads(capsys.readouterr().out))
     # amended for Task 12a of the dashboard plan: the listed fixtures beside the panes', twenty rows on hera
     assert titles == sorted([*(f.title for f in fleet.FLEET), *(s.title for s in fleet.LISTED)]) and len(titles) == 20
-    assert fake_cli.main(["remote", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out) == []
+    # amended for Task 12b of the dashboard plan: the fleet's one remote
+    assert fake_cli.main(["remote", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out) == [
+        {"name": "dev-remote"}]
 
 @pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind"])
 def test_launcher_refuses_dev_commands_on_live_data(tmp_path, sub):
@@ -585,8 +587,10 @@ def test_the_menu_pane_moves_on_the_arrows_and_answers_on_enter_and_the_composer
                    Path(listed(tmp_path, "dev-menu")["transcript_path"]).read_text().splitlines()]
         assert '"Which policy should be used for this evaluation?"="Permissive"' in (
             records[-2]["message"]["content"][0]["content"])
-        assert talkback.read_live(tmp_path, MENU_ID) == {"substate": "idle-at-empty-prompt",
-                                                         "response": "Using Permissive for the evaluation."}
+        # amended for Task 12b of the dashboard plan: a response is stamped with its time
+        live = talkback.read_live(tmp_path, MENU_ID)
+        assert parse_ts(live.pop("response_at")) > 0 and live == {
+            "substate": "idle-at-empty-prompt", "response": "Using Permissive for the evaluation."}
         out = subprocess.run([cfg.agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-", "--",
                               STEWARD_ID], input="dev-1 A", capture_output=True, text=True,
                              env={**env, "TMUX": DECOY_TMUX}, timeout=30)
@@ -1868,3 +1872,189 @@ def test_the_fixture_stewards_decision_takes_the_next_number(tmp_path):
     assert respond(other, "digest", now) == "Digest: one item, dev-pin, waits on dev-1."
     assert respond(other, "dev-1 A", now) == "applied dev-1 A at 22:20Z" and last_decision(other).startswith("D-8 ")
     assert respond(other, "dev-1 A", now) == "closed dev-1 D-8, nothing applied"
+
+
+# Task 12b of the dashboard plan: agent-deck's stand-in answers for the whole fleet (C4.6): the remote's calls, each
+# last response's time, the conductors' `enabled`, and the sessions that have no pane. None of these needs tmux.
+
+from types import SimpleNamespace
+from agent_inbox.clock import FakeClock, parse_ts
+from agent_inbox.readers.catalog import Catalog
+from tests.helpers import stand_in_runner
+
+IDLE_ID, REMOTE_ID = "de0e0010-1794100000", "de0e0020-1794100000"  # dev-idle, on hera, and dev-remote-workflow
+UNREACHABLE = {"sessions": None, "errors": [{"remote": "dev-remote",
+                                             "error": "dev-remote unreachable (development fleet)"}]}
+
+
+def rewritten(cfg, change):
+    """fleet.json written again whole with `change` made to it, as `dev-fleet set` will write it."""
+    doc = fleet_doc(cfg)
+    change(doc)
+    (cfg.state_dir / "fleet" / "fleet.json").write_text(json.dumps(doc))
+
+
+def test_the_catalog_reads_the_whole_fleet_through_the_stand_in(tmp_path):
+    cfg = dev_state(tmp_path); catalog = Catalog(cfg, FakeClock(1794090000.0), run=stand_in_runner(cfg))
+    run(catalog.refresh_local()); run(catalog.refresh_remotes()); run(catalog.refresh_conductors())
+    hosts = dict(catalog.by_host()); every = {s.title: s for rows in hosts.values() for s in rows}
+    assert list(hosts) == ["hera", "dev-remote"] and catalog.conductors_enabled()
+    assert catalog.conductors() == ["director", "dev-steward", "dev-quiet-steward", "dev-ops"]
+    assert {t: (*word_of(s, Around(), "UTC")[:2], doing_line(s)) for t, s in every.items() if not s.archived} == WORDS
+    assert [s.title for s in hosts["dev-remote"]] == ["dev-remote-workflow", "dev-remote-shell"]
+    assert all(s.remote == "dev-remote" for s in hosts["dev-remote"]) and catalog.hosts()["dev-remote"].reachable
+
+
+def test_the_stand_in_answers_the_remote_the_timestamps_and_the_conductors(tmp_path):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg); ask = lambda *argv: run(deck(["agent-deck", *argv], timeout=5))
+    assert ask("remote", "list", "--json").data == [{"name": "dev-remote"}]
+    listed = ask("remote", "sessions", "dev-remote", "--json", "--with-errors").data
+    assert [row["title"] for row in listed["sessions"]] == ["dev-remote-workflow", "dev-remote-shell"] and listed["errors"] == []
+    out = ask("remote", "dev-remote", "session", "output", "--json", "de0e0020-1794100000").data
+    assert out["content"] and parse_time(out["timestamp"]) is not None and out["content_version"]
+    assert ask("remote", "dev-remote", "session", "output", "--json", "--if-version", out["content_version"],
+               "de0e0020-1794100000").data == {"success": True, "unchanged": True, "content_version": out["content_version"]}
+    assert ask("remote", "dev-remote", "session", "output", "--pane", "--json", "de0e0020-1794100000").data["role"] == "pane"
+    assert parse_time(ask("session", "output", "--json", "de0e0010-1794100000").data["timestamp"]) is not None
+    assert ask("session", "output", "--pane", "--json", "de0e0010-1794100000").data["content"]     # no pane: its last response
+    menu = fleet.session_id(cfg, "dev-menu"); written = ask("session", "output", "--json", menu).data["timestamp"]
+    talkback.write_live(cfg.state_dir, menu, response="said since")
+    live = talkback.read_live(cfg.state_dir, menu)
+    assert set(live) == {"response", "response_at"} and parse_ts(live["response_at"]) >= parse_time(written)
+    assert ask("session", "output", "--json", menu).data["timestamp"] == live["response_at"]      # the live one over the output's
+    status = ask("conductor", "status", "--json").data
+    assert status["enabled"] is True and [c["name"] for c in status["conductors"]] == ["director", "dev-steward", "dev-quiet-steward", "dev-ops"]
+    for refused in (("remote", "other", "session", "output", "--json", "de0e0020-1794100000"), ("health", "--json"),
+                    ("remote", "other", "sessions", "--json", "--with-errors"), ("remote", "sessions", "other", "--json", "--with-errors"),
+                    ("remote", "dev-remote", "session", "send", "--json", "de0e0020-1794100000"),
+                    ("session", "send", "--json", "--no-tag", "--message-file", "-", "--", "de0e0010-1794100000")):
+        assert ask(*refused).code == 2
+    # the conductors disabled: `enabled` is fleet.json's `conductors_enabled`, and the catalog reads it
+    catalog = Catalog(cfg, FakeClock(1794090000.0), run=deck)
+    run(catalog.refresh_remotes()); run(catalog.refresh_conductors())
+    assert catalog.conductors_enabled() and catalog.hosts()["dev-remote"].reachable
+    rewritten(cfg, lambda doc: doc.update(conductors_enabled=False))
+    assert ask("conductor", "status", "--json").data["enabled"] is False
+    run(catalog.refresh_conductors())
+    assert not catalog.conductors_enabled() and len(catalog.conductors()) == 4
+    # the remote unreachable: its listing is the envelope's error, exit 0, and neither of its session output calls runs
+    rewritten(cfg, lambda doc: doc["remotes"][0].update(reachable=False))
+    down = ask("remote", "sessions", "dev-remote", "--json", "--with-errors")
+    assert (down.code, down.data) == (0, UNREACHABLE)
+    for flags in (("--json",), ("--json", "--if-version", out["content_version"]), ("--pane", "--json")):
+        gone = ask("remote", "dev-remote", "session", "output", *flags, "de0e0020-1794100000")
+        assert (gone.code, gone.data, gone.stdout_len) == (1, None, 0)
+    assert ask("remote", "list", "--json").data == [{"name": "dev-remote"}]  # named still
+    run(catalog.refresh_remotes())  # the catalog holds it unreachable, the two rows of its last listing kept
+    assert not catalog.hosts()["dev-remote"].reachable
+    assert [s.title for s in dict(catalog.by_host())["dev-remote"]] == ["dev-remote-workflow", "dev-remote-shell"]
+
+
+def test_a_call_through_a_remote_reads_that_remote_s_sessions_alone_and_a_refusal_comes_before_the_remote_is_tried(
+        tmp_path):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg)
+    ask = lambda *argv: run(deck(["agent-deck", *argv], timeout=5))
+    through = ("remote", "dev-remote", "session", "output")
+    assert ask("-p", "default", "remote", "list", "--json").data == [{"name": "dev-remote"}]  # the one profile, as ever
+    out = ask(*through, "--json", REMOTE_ID).data
+    assert set(out) == {"success", "session_id", "session_title", "role", "content", "content_version", "timestamp"}
+    assert (out["session_id"], out["session_title"], out["role"]) == (REMOTE_ID, "dev-remote-workflow", "assistant")
+    written = fleet_doc(cfg)["outputs"][REMOTE_ID]
+    assert (out["content"], out["timestamp"]) == (written["content"], written["timestamp"])
+    assert out["content_version"] == fake_cli.content_version(written["content"])
+    assert ask(*through, "--json", "--if-version", "0" * 16, REMOTE_ID).data == out  # another version: the whole answer
+    pane = ask(*through, "--pane", "--json", REMOTE_ID).data  # a remote's session has no pane: its last response
+    assert pane == {"success": True, "session_id": REMOTE_ID, "role": "pane", "content": written["content"]}
+    # a session is its own host's: hera's is not the remote's, nor the remote's hera's
+    assert ask(*through, "--json", IDLE_ID).code == 2 and ask(*through, "--pane", "--json", MENU_ID).code == 2
+    assert ask("session", "output", "--json", REMOTE_ID).code == 2
+    assert ask("session", "show", "--json", REMOTE_ID).code == 2
+    assert REMOTE_ID not in [row["id"] for row in ask("list", "--json").data]
+    # what talkback holds for a remote session's id is read as any session's is
+    talkback.write_live(cfg.state_dir, REMOTE_ID, response="said on the remote", status="waiting")
+    live = talkback.read_live(cfg.state_dir, REMOTE_ID)
+    said = ask(*through, "--json", REMOTE_ID).data
+    assert (said["content"], said["timestamp"]) == ("said on the remote", live["response_at"])
+    assert ask(*through, "--pane", "--json", REMOTE_ID).data["content"] == "said on the remote"
+    rows = ask("remote", "sessions", "dev-remote", "--json", "--with-errors").data["sessions"]
+    assert rows[0]["status"] == "waiting" != fleet_doc(cfg)["remotes"][0]["sessions"][0]["status"]
+    assert "response" not in rows[0] and rows[1] == fleet_doc(cfg)["remotes"][0]["sessions"][1]
+    # with the remote unreachable, a call agent-deck refuses is still refused, exit 2, before the remote is tried;
+    # one it would make fails, exit 1, whatever session it names, since nothing there can be asked
+    rewritten(cfg, lambda doc: doc["remotes"][0].update(reachable=False))
+    for refused in ((*through, REMOTE_ID), (*through, "--json", "--wait", REMOTE_ID), (*through, "--json"),
+                    (*through, "--pane", "--json", "--if-version", "v", REMOTE_ID),
+                    ("remote", "dev-remote", "session", "show", "--json", REMOTE_ID),
+                    ("remote", "dev-remote", "session", "send", "--json", "--no-tag", "--message-file", "-", "--",
+                     REMOTE_ID),
+                    ("remote", "dev-remote", "list", "--json"), ("remote",), ("remote", "dev-remote"),
+                    ("remote", "sessions", "dev-remote", "--json"), ("remote", "sessions", "dev-remote"),
+                    ("remote", "other", "session", "output", "--json", REMOTE_ID)):
+        assert ask(*refused).code == 2, refused
+    assert ask(*through, "--json", "ffffffff-1794100000").code == 1 and ask(*through, "--json", IDLE_ID).code == 1
+    assert ask("session", "output", "--json", IDLE_ID).code == 0  # hera's own are read as before
+
+
+def test_a_session_with_no_pane_shows_its_last_response_as_its_pane_and_tmux_is_run_for_a_pane_alone(tmp_path, capsys,
+                                                                                                    monkeypatch):
+    cfg = dev_state(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    calls = []
+    def tmux(state, *args):
+        calls.append(args)
+        return subprocess.CompletedProcess(["tmux", *args], 0, "the pane as tmux shows it\n", "")
+    monkeypatch.setattr(fake_cli, "_tmux", tmux)
+    nothing_new = "dev-idle: nothing new since the fleet was written."
+    assert answered(capsys, "session", "output", "--pane", "--json", IDLE_ID) == (
+        0, {"success": True, "session_id": IDLE_ID, "role": "pane", "content": nothing_new})
+    talkback.write_live(cfg.state_dir, IDLE_ID, response="said since")  # its live response over fleet.json's
+    assert answered(capsys, "session", "output", "--pane", "--json", IDLE_ID)[1]["content"] == "said since"
+    assert answered(capsys, "session", "output", "--pane", "--json", "--if-version", "v", IDLE_ID) == (2, "")
+    assert calls == []  # no tmux for a session with no pane
+    target = listed(tmp_path, "dev-menu")["tmux_session"]  # a session with a pane is read from it, as before
+    assert answered(capsys, "session", "output", "--pane", "--json", MENU_ID) == (
+        0, {"success": True, "session_id": MENU_ID, "role": "pane", "content": "the pane as tmux shows it\n"})
+    assert calls == [("capture-pane", "-p", "-e", "-t", target)]
+
+
+def test_the_stand_in_s_output_names_the_time_of_what_it_gives_and_an_unchanged_answer_names_none(tmp_path, capsys,
+                                                                                                 monkeypatch):
+    cfg = dev_state(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    written = fleet_doc(cfg)["outputs"][PROSE_ID]
+    code, before = answered(capsys, "session", "output", "--json", PROSE_ID)
+    assert code == 0 and (before["content"], before["timestamp"]) == (panes.PROSE, written["timestamp"])
+    assert answered(capsys, "session", "output", "--json", "--if-version", before["content_version"], PROSE_ID) == (
+        0, {"success": True, "unchanged": True, "content_version": before["content_version"]})
+    talkback.write_live(cfg.state_dir, PROSE_ID, substate="running")  # a live state with no response: fleet.json's
+    assert answered(capsys, "session", "output", "--json", PROSE_ID) == (0, before)
+    wall = SimpleNamespace(time=lambda: 1794090010.25, strftime=time.strftime, gmtime=time.gmtime)
+    monkeypatch.setattr(talkback, "time", wall)  # the wall clock at 2026-11-07T22:20:10.250Z
+    talkback.write_live(cfg.state_dir, PROSE_ID, response="said since")
+    code, after = answered(capsys, "session", "output", "--json", PROSE_ID)
+    assert (after["content"], after["timestamp"]) == ("said since", "2026-11-07T22:20:10.250Z")
+    assert parse_time(after["timestamp"]) == parse_ts(after["timestamp"]) == 1794090010.25  # as the catalog reads it
+    moved = ("content", "content_version", "timestamp")  # and nothing else of the answer moved with the response
+    assert all(after[key] != before[key] for key in moved)
+    assert {k: v for k, v in after.items() if k not in moved} == {k: v for k, v in before.items() if k not in moved}
+
+
+def test_the_stand_in_runner_answers_as_run_json_does_and_leaves_the_process_as_it_found_it(tmp_path, monkeypatch):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg)
+    monkeypatch.delenv("AGENT_INBOX_STATE", raising=False)
+    kept = (dict(os.environ), sys.stdin, sys.stdout, sys.stderr)
+    listed_rows = run(deck([cfg.agent_deck, "list", "--json"], timeout=5, env=development_env(cfg)))
+    printed = json.dumps(listed_rows.data).encode() + b"\n"  # as the stand-in prints it
+    assert (listed_rows.code, listed_rows.timed_out, len(listed_rows.data)) == (0, False, 20)
+    assert (listed_rows.stdout_len, listed_rows.stdout_sha256) == (len(printed), hashlib.sha256(printed).hexdigest())
+    refused = run(deck([cfg.agent_deck, "health", "--json"], timeout=5))
+    assert (refused.code, refused.data, refused.stdout_len, refused.timed_out) == (2, None, 0, False)
+    # its stdin is the call's, an empty one with none given: a send reads the text, or refuses an empty message
+    sent = []
+    monkeypatch.setattr(fake_cli, "_tmux", lambda state, *args: subprocess.CompletedProcess(args, 0, "", ""))
+    monkeypatch.setattr(fake_cli, "_talk_back", lambda state, row, text: sent.append((row["id"], text)))
+    send = [cfg.agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-", "--", PROSE_ID]
+    assert run(deck(send, timeout=5)).code == 2 and sent == []
+    assert run(deck(send, stdin="Append speed most.", timeout=5)).data["message"] == "Append speed most."
+    assert sent == [(PROSE_ID, "Append speed most.")]
+    assert (dict(os.environ), sys.stdin, sys.stdout, sys.stderr) == kept
