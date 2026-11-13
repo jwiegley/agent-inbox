@@ -658,25 +658,31 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     holds. What else holds John's words or a session's goes after 30 days as well, as item content does (the
     coordinator's rulings on Tasks 5, 29 and 34): an answer's or a message's row of `answers`, the condition John typed
     among what it keeps, by when it was given, unless the item or the chat it went to is still open (`open_items`), as
-    that item is kept then, the same words in its answer; a hold no longer pending, by when it was placed; a send of the
-    conductor route no longer in flight, its prompt John's text, by when it was sent, or, sent never, by when its hold
-    was placed, or, its hold gone, by its own stamp, `created_at` (the coordinator's ruling on Task 36, in 40c), a send
-    that none of these tells being kept; a Not a question report; and a refresh request, by when it was made. A pairing
-    code goes once it has expired, unless the device that it paired is still pending, as while `agent-inbox pair` still
-    looks for it, or its rekey still waits for the terminal, which `pairing.expire_pending` drops 10 minutes after its
-    POST. Audit records go after a year, the oldest first: the run of records older than a year that follows the chain's
-    base goes, and the last of them is kept as C2.4's `audit.base` in `meta.audit_base_seq` and `meta.audit_base_hash`;
-    but the records that prune keeps whatever their age (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's
-    links, while an active device needs them, each named by its seq and digest in `meta.audit_kept` beside the base. A
-    record below the base that prune did not leave there as it is now is left as it was found, for the verify to report,
-    and a run to be cut that does not link is not cut (`_prune_audit`). Nonces go 600 s after they were seen."""
+    that item is kept then, the same words in its answer, and unless it is a Send again's row (`resend`) whose chat
+    still stores the message that it names as its `resend_of`, since the row is what says that the message was sent
+    again, and the message would offer Send again once more without it (C3.4); a hold no longer pending, by when it
+    was placed; a send of the conductor route no longer in flight, its prompt John's text, by when it was sent, or,
+    sent never, by when its hold was placed, or, its hold gone, by its own stamp, `created_at` (the coordinator's
+    ruling on Task 36, in 40c), a send that none of these tells being kept; a Not a question report; and a refresh
+    request, by when it was made. A pairing code goes once it has expired, unless the device that it paired is still
+    pending, as while `agent-inbox pair` still looks for it, or its rekey still waits for the terminal, which
+    `pairing.expire_pending` drops 10 minutes after its POST. Audit records go after a year, the oldest first: the run
+    of records older than a year that follows the chain's base goes, and the last of them is kept as C2.4's
+    `audit.base` in `meta.audit_base_seq` and `meta.audit_base_hash`; but the records that prune keeps whatever their
+    age (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's links, while an active device needs them, each
+    named by its seq and digest in `meta.audit_kept` beside the base. A record below the base that prune did not leave
+    there as it is now is left as it was found, for the verify to report, and a run to be cut that does not link is
+    not cut (`_prune_audit`). Nonces go 600 s after they were seen."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
                              (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES))).rowcount
         db.execute("DELETE FROM messages WHERE chat_id NOT IN (SELECT id FROM items)")
         db.execute("DELETE FROM answers WHERE created_at < ? AND target NOT IN (SELECT id FROM items "
-                   "WHERE stream IS NOT NULL OR state IN (SELECT value FROM json_each(?)))",
+                   "WHERE stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) "
+                   "AND NOT (op = 'resend' AND EXISTS (SELECT 1 FROM messages AS m WHERE m.chat_id = answers.target "
+                   "AND m.message_id = CASE WHEN json_valid(answers.payload) THEN "
+                   "json_extract(answers.payload, '$.resend_of') END))",
                    (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES)))
         # The sends first, while the holds that tell the age of a send never sent are still there.
         db.execute("DELETE FROM conductor_sends WHERE state NOT IN ('sending', 'sent') AND COALESCE(sent_at, "

@@ -630,7 +630,9 @@ def sent_again(db: sqlite3.Connection, chat_id: str, message_id: str | None) -> 
     (`give_back`). While one stands, held, sent or ended any other way, the original offers no Send again, whoever
     writes the message: the call that would accept a second (`api.chats._resend`), and the engine, which shapes a
     discussion turn's message again from R2's row, where a turn held before its send always offers it
-    (`engine._register_chat`). Never for no message id."""
+    (`engine._register_chat`). The row outlives its month for as long as the chat stores the message that it names
+    (`store.prune`), so that a Send again stands for as long as its original can be shaped. Never for no message
+    id."""
     if message_id is None:
         return False
     return db.execute(
