@@ -31,7 +31,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.executors.router import call_age, row_winner, settle_from_row
+from agent_inbox.executors.router import answered_reason, call_age, row_winner, settle_from_row
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -250,7 +250,7 @@ class Withdrawal:
             receipt_state, state = settled
             if state == "awaiting_confirmation" and snap.now - first >= AWAITING_CONFIRMATION_S:
                 receipt_state = state = "uncertain"
-            outcome = state, state, *(_answered(item, row, named, snap.now) if state == "answered" else (0, {}))
+            outcome = _answered(item, row, named, snap.now) if state == "answered" else (state, state, 0, {})
             if holds_answer(item, named.get("device_id"), named.get("answer_id")):  # the reply names its own answer
                 receipt = line_receipt(receipt_state, None, snap.now, self.ctx.cfg.tz)
         state, code, variant, args = outcome
@@ -582,18 +582,24 @@ def _choice(row: RouterRow) -> str | None:
     return None if row.choice is None else str(row.choice)
 
 
-def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[int, dict]:
-    """The variant and the arguments of C1.5's `answered` for an answer of the app's that the router recorded: from a
+def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[str, str, int, dict]:
+    """`answered`, C1.5's code, variant and arguments for an answer of the app's that the router recorded. A Reply or
+    a held Chat closes by its path (`executors.router.answered_reason`, C8.8): the item's own answer when the reply
+    names it, else the winner's path, whose text the item does not hold. Any other answer is `answered`: from a
     notification, the option and the iPhone or the Watch; else the option and the seconds from the tap to now, the
     answer's `given_at` when the item holds that answer, the one its device gave under its id (`holds_answer`), else
     from the row's `created`."""
     answer = item["answer"] or {}
     key = _choice(row) or answer.get("choice")
+    held = holds_answer(item, winner.get("device_id"), winner.get("answer_id"))
+    code, variant, args = answered_reason(
+        item if held else {**item, "answer": {"path": winner.get("path"), "text": None}}, key)
+    if code != "answered":
+        return "answered", code, variant, args
     if winner["by"] == "ha":
-        return 1, {"key": key, "via": VIA_WORDS.get(winner["via"], winner["via"])}
-    ours = holds_answer(item, winner.get("device_id"), winner.get("answer_id")) and answer.get("given_at")
-    given = parse_ts(answer["given_at"]) if ours else row.created
-    return 0, {"key": key, "secs": max(0, round(now - given))}
+        return "answered", "answered", 1, {"key": key, "via": VIA_WORDS.get(winner["via"], winner["via"])}
+    given = parse_ts(answer["given_at"]) if held and answer.get("given_at") else row.created
+    return "answered", "answered", 0, {"key": key, "secs": max(0, round(now - given))}
 
 
 def _newer_at(row: RouterRow, rows: list[RouterRow]) -> bool:

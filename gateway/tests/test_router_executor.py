@@ -783,8 +783,11 @@ def test_a_claimed_receipt_names_an_enrolled_winners_device(tmp_path):
     assert run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))["text"] == "Already answered on iPhone: 2."
 
 def test_outcomes_maps_only_the_replies_it_settles():
+    # amended for Task 8 of the dialog plan: C8.8's rows of R6 and R8
     assert set(OUTCOMES) == {("recorded", None), ("awaiting_confirmation", None), ("unconfirmed", None),
-                             ("refused", "changed"), ("refused", "session_changed"), ("refused", "label_mismatch")}
+                             ("refused", "changed"), ("refused", "session_changed"), ("refused", "label_mismatch"),
+                             ("refused", "no_text_path"), ("refused", "draft_mismatch"),
+                             ("unconfirmed", "draft_mismatch"), ("refused", "always_allow")}
 
 
 # The coordinator's ruling on Task 40c, refined by the whole-branch review: each call of R1 writes its `calling` record
@@ -959,3 +962,301 @@ def test_an_answer_that_a_copy_without_r1_did_not_handle_is_refused_not_sent_wit
     assert (item["state"], item["stream"] is not None, len(calls)) == ("refused", True, 1)  # in its run, called once
     assert [(e["target"], e["question"]) for e in events(caplog) if e["event"] == "router.copy_lacks_r1"] == [
         (ITEM, "2b3b5c56de32")]
+
+
+# Task 8 of the dialog plan: R6's and R8's ops through the router executor (C8.8). A Reply (`text`), a held Chat on a
+# menu (`chat`) and a No, then chat on a permission dialog (`no-then-chat`) are carried as an answer is, each payload
+# made from the router row read at apply time, and only to a copy whose APP_OPS holds the op (C8.9; Task 8's ruling:
+# No, then chat is a capability of its own, apart from R8's one-time answers).
+
+from unittest.mock import ANY
+from agent_inbox.copycaps import Capabilities
+from agent_inbox.executors import router
+from agent_inbox.executors.router import OpResult, answered_reason, op_payload, send_router_op
+from agent_inbox.readers.routerstore import winner_of
+from tests.helpers import set_capabilities
+
+MID = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"  # the Reply's or the held Chat's message_id
+MENU_SNAPSHOT = router_row()["snapshot"]  # options 3 "Type something." and 4 "Chat about this"
+MARKED_ROW = RouterRow(**router_row(snapshot={**MENU_SNAPSHOT, "escapes": {"text": "3", "chat": "4"}}))
+PERMISSION_SNAPSHOT = {"body": "Bash command\n\n  pytest -q gateway/tests\n\nDo you want to proceed?",
+                       "question": "Do you want to proceed?", "selected": 1, "command_permission": True,
+                       "options": {"1": "Yes", "3": "No, and tell Claude what to do differently (esc)"},
+                       "one_time": {"yes": "1", "no": "3"}, "fingerprint": "f" * 64}
+PERMISSION_ROW = RouterRow(**router_row(snapshot=PERMISSION_SNAPSHOT))
+ALL = Capabilities(True, True, True, True, True)  # R1, R2, R6, R8's one-time answers and its No, then chat
+TEXT = "Rename the columns only."
+_PATHS = {"text": "text", "chat": "chat", "no-then-chat": "chat"}
+_CHOICES = {"text": "3", "chat": "4", "no-then-chat": "3"}
+
+def test_op_payloads_are_c8_8s():
+    assert op_payload(MARKED_ROW, "text", device_id=DEVICE, message_id=MID, body=TEXT, signature=SIG) == {
+        "principal": "app", "op": "text", "question_id": "2b3b5c56de32", "text": "3",
+        "expected_label": "Type something.", "body": TEXT, "message": f"app:{DEVICE}:text:{MID}", "signature": SIG}
+    chat = op_payload(MARKED_ROW, "chat", device_id=DEVICE, message_id=MID, body=None, signature=SIG)
+    assert (chat["text"], chat["expected_label"], chat["body"], chat["message"]) == (
+        "4", "Chat about this", None, f"app:{DEVICE}:chat:{MID}")
+    no = op_payload(PERMISSION_ROW, "no-then-chat", device_id=DEVICE, message_id=MID, body="Run only the fast tests.",
+                    signature=SIG)
+    assert (no["op"], no["text"], no["expected_label"], no["body"], no["message"]) == (
+        "no-then-chat", "3", "No, and tell Claude what to do differently (esc)", "Run only the fast tests.",
+        f"app:{DEVICE}:chat:{MID}")
+
+@pytest.mark.parametrize("row,op", [
+    (RouterRow(**router_row()), "text"),  # a menu whose snapshot marks no escape row
+    (RouterRow(**router_row(snapshot={**MENU_SNAPSHOT, "escapes": {"text": "3"}})), "chat"),
+    (RouterRow(**router_row(snapshot={**MENU_SNAPSHOT, "escapes": {"text": "9", "chat": "4"}})), "text"),  # no row 9
+    (RouterRow(**router_row(snapshot={k: v for k, v in PERMISSION_SNAPSHOT.items() if k != "one_time"})),
+     "no-then-chat"),
+])
+def test_op_payload_refuses_a_mark_the_snapshot_lacks(row, op):
+    with pytest.raises(ValueError, match="no_mark"):
+        op_payload(row, op, device_id=DEVICE, message_id=MID, body=None, signature=SIG)
+
+def write(op, body=TEXT):
+    """The write an applier hands the executor: its op, the Reply's or held Chat's ids, the row's number, its body."""
+    return {"op": op, "answer_id": MID, "device_id": DEVICE, "path": _PATHS[op], "choice": _CHOICES[op],
+            "body": None if op == "chat" else body, "signature": SIG, "hold_id": "hold-1"}
+
+def held(ctx, op, *, state="sending"):
+    """d1, `sending` with the write of `op` as its answer, as the Reply's and the held Chat's appliers leave it."""
+    item = json.loads((FIX / "item_d1.json").read_text())
+    w = write(op)
+    item.update(seq=0, rev=0, display_digest="", tag="", state=state, stream=None, answer={
+        "answer_id": MID, "by": "app", "device_id": DEVICE, "via": None, "path": w["path"], "choice": w["choice"],
+        "condition": None, "text": w["body"], "given_at": ts(T0), "hold_id": "hold-1", "due_at": None,
+        "receipt": {"state": "sending", "code": None, "text": "Sending", "at": ts(T0)}, "decision": None})
+    return put_item(ctx.db, item, T0, ctx.tag_key)
+
+def op_ctx(tmp_path, op, replies, calls, caps=ALL, row=None):
+    """A context whose copy carries `caps`, its router row the marked menu's or, for `no-then-chat`, the dialog's,
+    and whose launcher answers with `replies`; and the item holding `op`'s write."""
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, caps)
+    row = row or (PERMISSION_ROW if op == "no-then-chat" else MARKED_ROW)
+    ctx.read_row = lambda qid: row
+    ctx.run = recording(replies, calls)
+    return ctx, held(ctx, op)
+
+def test_op_payload_refuses_an_always_allow_label_before_any_call(tmp_path, monkeypatch):  # Review Focus 2
+    snapshot = {**PERMISSION_SNAPSHOT, "one_time": {"yes": "1", "no": "2"},
+                "options": {"1": "Yes", "2": "Yes, and don't ask again"}}
+    with pytest.raises(ValueError, match="always_allow"):
+        op_payload(RouterRow(**router_row(snapshot=snapshot)), "no-then-chat", device_id=DEVICE, message_id=MID,
+                   body="x", signature=SIG)
+    # the router row read at apply time holds `snapshot`; the copy carries the op, so only the label check can refuse
+    calls, events_seen = [], []
+    ctx, item = op_ctx(tmp_path, "no-then-chat", [], calls, row=RouterRow(**router_row(snapshot=snapshot)))
+    monkeypatch.setattr(router, "log_event", lambda name, **kw: events_seen.append((name, kw.get("reason"))))
+    result = run(send_router_op(ctx, item, write("no-then-chat")))
+    assert calls == [] and (result.receipt["state"], result.receipt["code"]) == ("refused", "not_sent")
+    assert ("router.bug", "always_allow") in events_seen and router_calls(ctx) == []
+    assert get_item(ctx.db, ITEM)["state"] == "refused"
+
+@pytest.mark.parametrize("op,caps", [
+    ("text", Capabilities(True, True, False, True, True)),  # no R6
+    ("chat", Capabilities(True, True, False, True, True)),
+    ("no-then-chat", Capabilities(True, True, True, True, False)),  # R8's one-time answers, not its No, then chat
+    ("no-then-chat", Capabilities(True, True, True, False, False)),
+])
+def test_an_op_the_copy_lacks_calls_nothing(tmp_path, op, caps):
+    calls = []
+    ctx, item = op_ctx(tmp_path, op, [], calls, caps=caps)
+    result = run(send_router_op(ctx, item, write(op)))
+    assert (calls, result) == ([], OpResult({"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)},
+                                            None, None))
+    assert get_item(ctx.db, ITEM)["state"] == "refused" and router_calls(ctx) == []
+
+def test_a_row_that_cannot_be_read_at_apply_time_calls_nothing(tmp_path):
+    calls = []
+    ctx, item = op_ctx(tmp_path, "text", [], calls)
+    def unread(qid):
+        raise RouterUnavailable("locked")
+    ctx.read_row = unread
+    result = run(send_router_op(ctx, item, write("text")))
+    assert (calls, result.receipt["code"], get_item(ctx.db, ITEM)["state"]) == ([], "not_sent", "refused")
+
+def test_the_payload_is_made_from_the_row_read_now_never_from_the_item(tmp_path):
+    calls = []
+    moved = RouterRow(**router_row(snapshot={**MENU_SNAPSHOT, "options": {**MENU_SNAPSHOT["options"],
+                                                                           "5": "Type something."},
+                                             "escapes": {"text": "5", "chat": "4"}}))
+    ctx, item = op_ctx(tmp_path, "text", [r1("recorded", op="text")], calls, row=moved)
+    run(send_router_op(ctx, item, write("text")))
+    (call,) = calls
+    assert (call["argv"][-1], call["timeout"]) == ("router", 90.0)
+    assert json.loads(call["stdin"]) == op_payload(moved, "text", device_id=DEVICE, message_id=MID, body=TEXT,
+                                                   signature=SIG)
+
+@pytest.mark.parametrize("stdout,receipt,state,reason", [
+    ({"status": "recorded", "reason": None, "op": "text"}, ("recorded", None), "answered",
+     ("answered_text", "Answered (text)")),
+    ({"status": "recorded", "reason": None, "op": "chat"}, ("recorded", None), "answered",
+     ("answered_chat", "Continued in the chat")),
+    ({"status": "recorded", "reason": None, "op": "no-then-chat", "body_typed": True}, ("recorded", None), "answered",
+     ("answered_chat", "Answered 3, then chat")),
+    ({"status": "refused", "reason": "no_text_path", "op": "text"}, ("refused", "changed"), "refused",
+     ("refused", ANY)),
+    ({"status": "refused", "reason": "draft_mismatch", "op": "text"}, ("refused", "draft_mismatch"), "open", None),
+    ({"status": "unconfirmed", "reason": "draft_mismatch", "op": "text"}, ("unconfirmed", None), "uncertain",
+     ("uncertain", ANY)),
+    ({"status": "refused", "reason": "always_allow", "op": "no-then-chat"}, ("refused", "not_sent"), "refused",
+     ("refused", ANY)),
+])
+def test_r6_and_r8_outcomes(tmp_path, caplog, stdout, receipt, state, reason):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    calls = []
+    ctx, item = op_ctx(tmp_path, stdout["op"], [r1(stdout["status"], **{k: v for k, v in stdout.items()
+                                                                         if k != "status"})], calls)
+    result = run(send_router_op(ctx, item, write(stdout["op"])))
+    stored = get_item(ctx.db, item["id"])
+    assert (result.receipt["state"], result.receipt["code"]) == receipt and stored["state"] == state
+    assert (None if stored["reason"] is None else (stored["reason"]["code"], stored["reason"]["text"])) == reason
+    assert stored["answer"]["receipt"] == result.receipt and result.status == stdout["status"]
+    assert len(calls) == 1  # never retried
+    assert stored["marks"]["rereading"] is (stdout["reason"] == "no_text_path")
+    bugs = [e["reason"] for e in events(caplog) if e["event"] == "router.bug"]
+    assert bugs == ([stdout["reason"]] if stdout["reason"] in ("no_text_path", "always_allow") else [])
+    if stdout["reason"] == "draft_mismatch":
+        assert stored["stream"] == "blocking"  # back in its run
+    # none of the new reasons counts toward pausing the session's answers (§13.9)
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+
+def test_the_draft_mismatch_receipt_is_c11_2s_line(tmp_path):
+    ctx, item = op_ctx(tmp_path, "text", [r1("refused", "draft_mismatch", op="text")], [])
+    result = run(send_router_op(ctx, item, write("text")))
+    assert result.receipt == {"state": "refused", "code": "draft_mismatch",
+                              "text": "Not sent: the typed text did not match; nothing entered", "at": ts(T0)}
+
+def test_three_new_refusals_never_pause_the_session(tmp_path):
+    ctx, item = op_ctx(tmp_path, "text", [r1("refused", "no_text_path", op="text"),
+                                          r1("refused", "draft_mismatch", op="text"),
+                                          r1("unconfirmed", "draft_mismatch", op="text")], [])
+    for _ in range(3):
+        run(send_router_op(ctx, item, write("text")))
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+
+@pytest.mark.parametrize("op,given,typed", [
+    ("no-then-chat", {"body_typed": True}, True),
+    ("no-then-chat", {"body_typed": False}, False),
+    ("no-then-chat", {}, None),  # a missing key
+    ("no-then-chat", {"body_typed": 1}, None),  # read only as a bool
+    ("no-then-chat", {"body_typed": "true"}, None),
+    ("text", {"body_typed": True}, None),  # read only for no-then-chat
+    ("chat", {"body_typed": False}, None),
+])
+def test_body_typed_is_returned_for_no_then_chat(tmp_path, op, given, typed):
+    ctx, item = op_ctx(tmp_path, op, [r1("recorded", op=op, **given)], [])
+    result = run(send_router_op(ctx, item, write(op)))
+    assert (result.status, result.receipt["state"], result.body_typed) == ("recorded", "recorded", typed)
+
+def test_a_send_router_answers_stdout_reads_neither_op_nor_body_typed(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([r1("recorded", op="answer", body_typed=True)], [])
+    assert run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))["state"] == "recorded"
+
+@pytest.mark.parametrize("op,echoed", [("text", "answer"), ("text", None), ("chat", "text"),
+                                       ("no-then-chat", "chat"), ("no-then-chat", None)])
+def test_a_reply_whose_op_is_not_the_one_sent_is_settled_from_the_row(tmp_path, caplog, op, echoed):
+    # C8.8: a copy that ignores `op` told nothing of the op sent; the row settles it, and it is never sent again
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    calls = []
+    extra = {} if echoed is None else {"op": echoed}
+    mine = f"app:{DEVICE}:{_PATHS[op]}:{MID}"
+    base = PERMISSION_SNAPSHOT if op == "no-then-chat" else {**MENU_SNAPSHOT, "escapes": {"text": "3", "chat": "4"}}
+    row = RouterRow(**router_row(snapshot=base, status="recorded", reply=mine, choice=int(_CHOICES[op])))
+    ctx, item = op_ctx(tmp_path, op, [r1("recorded", **extra)], calls, row=row)
+    result = run(send_router_op(ctx, item, write(op)))
+    assert (result.status, result.receipt["state"], len(calls)) == (None, "recorded", 1)
+    assert get_item(ctx.db, ITEM)["state"] == "answered"
+    assert [(e["target"], e["reason"]) for e in events(caplog) if e["event"] == "router.bug"] == [(ITEM, "op_mismatch")]
+    assert [(c["status"], c["reason"]) for c in router_calls(ctx)] == [("calling", None), ("error", "op_mismatch")]
+
+def test_an_answer_whose_reply_names_another_op_is_settled_from_the_row(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([r1("recorded", op="text")], [])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply=APP, choice=1))
+    assert run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))["state"] == "recorded"
+    assert [e["reason"] for e in events(caplog) if e["event"] == "router.bug"] == ["op_mismatch"]
+
+@pytest.mark.parametrize("result,typed", [
+    # the director's F7: a row-settled no-then-chat was typed exactly when its result says "with typed text"
+    ("Q:2b3b5c56de32: chose 3 with typed text. The dialog closed.", True),
+    ("Q:2b3b5c56de32: chose 3 with typed text sent. Waiting for the session display to refresh; I'll check "
+     "automatically. You do not need to resend it.", True),
+    ("Q:2b3b5c56de32: chose 3. The dialog closed.", None),  # whether it was typed cannot be told: held_uncertain
+    (None, None),
+])
+def test_a_no_then_chat_settled_from_the_row_carries_the_rows_body_typed(tmp_path, result, typed):
+    status = "recorded" if result is None or "closed" in result else "awaiting_confirmation"
+    row = RouterRow(**router_row(snapshot=PERMISSION_SNAPSHOT, status=status, reply=f"app:{DEVICE}:chat:{MID}",
+                                 result=result, choice=3))
+    ctx, item = op_ctx(tmp_path, "no-then-chat", [TIMED_OUT], [], row=row)
+    got = run(send_router_op(ctx, item, write("no-then-chat")))
+    assert (got.status, got.receipt["state"], got.body_typed) == (None, status, typed)
+
+def test_a_router_chat_settled_from_the_row_has_no_body_typed(tmp_path):
+    row = RouterRow(**router_row(snapshot=MARKED_ROW.snapshot, status="recorded", reply=f"app:{DEVICE}:chat:{MID}",
+                                 result="Q:2b3b5c56de32: chose 4 with typed text. The dialog closed.", choice=4))
+    ctx, item = op_ctx(tmp_path, "chat", [TIMED_OUT], [], row=row)
+    got = run(send_router_op(ctx, item, write("chat")))
+    assert (got.status, got.receipt["state"], got.body_typed) == (None, "recorded", None)
+    assert get_item(ctx.db, ITEM)["reason"]["text"] == "Continued in the chat"
+
+def test_before_runs_under_the_sessions_lock_and_before_the_call(tmp_path):
+    order = []
+    ctx, item = op_ctx(tmp_path, "chat", [], [])
+    lock = ctx.locks.lock(item["asker"]["session_id"])
+    async def before():
+        order.append(("before", lock.locked()))
+    async def launcher(argv, *, stdin=None, timeout, env=None):
+        order.append(("launcher", lock.locked()))
+        return RunResult(0, r1("recorded", op="chat"), 1, "0" * 64, False)
+    ctx.run = launcher
+    run(send_router_op(ctx, item, write("chat"), before=before))
+    assert order == [("before", True), ("launcher", True)]
+
+def test_before_never_runs_for_an_op_that_calls_nothing(tmp_path):
+    order = []
+    ctx, item = op_ctx(tmp_path, "chat", [], [], caps=Capabilities(True, True, False, False, False))
+    async def before():
+        order.append("before")
+    assert run(send_router_op(ctx, item, write("chat"), before=before)).receipt["code"] == "not_sent"
+    assert order == []
+
+def test_the_sending_receipt_of_an_op_is_c11_4s_sending(tmp_path):
+    ctx, item = op_ctx(tmp_path, "text", [r1("submitting", "in_flight", replayed=True, op="text")], [])
+    assert run(send_router_op(ctx, item, write("text"))).receipt == {"state": "sending", "code": None,
+                                                                     "text": "Sending", "at": ts(T0)}
+
+def test_send_router_answer_is_send_router_op_with_op_answer(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([r1("recorded")], calls)
+    run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert "op" not in json.loads(calls[0]["stdin"])  # C8.8: a missing op is R1's answer, as before
+
+@pytest.mark.parametrize("path,text,key,expected", [
+    ("text", TEXT, "3", ("answered_text", 0, {})),
+    ("chat", None, "4", ("answered_chat", 0, {})),
+    ("chat", "Run only the fast tests.", "3", ("answered_chat", 1, {"key": "3"})),
+    ("screen", None, "1", ("answered", 0, {"key": "1"})),
+])
+def test_answered_reason_follows_the_answers_path(path, text, key, expected):
+    item = {"answer": {"path": path, "text": text}}
+    assert answered_reason(item, key) == expected
+
+def test_a_cut_off_reply_settles_from_the_row_with_its_paths_reason(tmp_path):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, ALL)
+    item = held(ctx, "text")
+    ctx.read_row = lambda qid: RouterRow(**router_row(snapshot=MARKED_ROW.snapshot, status="recorded",
+                                                      reply=f"app:{DEVICE}:text:{MID}", choice=3))
+    assert run(settle_cut_off(ctx, item, T0 + 5)) is True
+    settled = get_item(ctx.db, ITEM)
+    assert (settled["state"], settled["reason"]["code"], settled["reason"]["text"]) == (
+        "answered", "answered_text", "Answered (text)")
+
+def test_a_rows_chat_reply_names_the_apps_held_chat():
+    assert winner_of(f"app:{DEVICE}:chat:{MID}") == {"by": "app", "device_id": DEVICE, "path": "chat",
+                                                     "answer_id": MID}

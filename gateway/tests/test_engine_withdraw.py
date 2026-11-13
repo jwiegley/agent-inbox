@@ -1382,3 +1382,44 @@ def test_a_parked_chats_reply_to_another_op_paged_is_one_message_and_brings_it_b
 ])
 def test_a_prose_chat_stays_without_a_clean_pass_begun_after_it_that_finds_no_question(tmp_path, later):
     assert prose_chat_then(tmp_path, later)["state"] == "open"
+
+
+# Task 8 of the dialog plan: rule 1 closes a Reply and a held Chat that the router recorded by their answer's path,
+# never with `answered` and the escape row's number (C8.8: a Reply or a held Chat settled from the row).
+
+MID = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
+
+def sending_write(ctx, item_id, at, path, choice, text):
+    """The stored item in `sending` with a Reply (`path` text) or a held Chat (`path` chat), its text `text`, as the
+    Reply's and the held Chat's appliers leave it."""
+    item = get_item(ctx.db, item_id)
+    answer = {"answer_id": MID, "by": "app", "device_id": "7c1e2b9a40d3", "via": None, "path": path, "choice": choice,
+              "condition": None, "text": text, "given_at": ts(at), "hold_id": None, "due_at": None,
+              "receipt": {"state": "sending", "code": None, "text": "Sending", "at": ts(at + 1)}, "decision": None}
+    return put_item(ctx.db, {**item, "state": "sending", "stream": None, "answer": answer}, at + 1, ctx.tag_key)
+
+@pytest.mark.parametrize("path,choice,text,reason", [
+    ("text", "3", "Rename the columns only.", ("answered_text", "Answered (text)")),
+    ("chat", "3", "Run only the fast tests.", ("answered_chat", "Answered 3, then chat")),  # a No, then chat
+    ("chat", "4", None, ("answered_chat", "Continued in the chat")),  # Chat on a menu
+])
+def test_rule_1_closes_a_reply_and_a_held_chat_by_their_paths(tmp_path, path, choice, text, reason):
+    ctx, engine = settle(tmp_path)
+    sending_write(ctx, "qna:2b3b5c56de32", T0 + 1, path, choice, text)
+    reply = f"app:7c1e2b9a40d3:{path}:{MID}"
+    engine.sources = snap([{**ROW, "status": "recorded", "reply": reply, "choice": int(choice)}], changed=False,
+                          now=T0 + 9)
+    heard = listening(engine)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["stream"], (item["reason"]["code"], item["reason"]["text"])) == ("answered", None, reason)
+    assert item["answer"]["receipt"]["state"] == "recorded"
+    assert heard[0][1]["by"] == "app" and heard[0][1]["path"] == path  # the reply read as the app's, by its path
+
+def test_rule_1_closes_another_devices_chat_by_its_path(tmp_path):
+    # a held Chat that the item does not hold, from another device: its path still names the reason
+    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "choice": 4,
+                                     "reply": f"app:aaaaaaaaaaaa:chat:{MID}"}], changed=False, now=T0 + 9))
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("answered", "answered_chat",
+                                                                               "Continued in the chat")
