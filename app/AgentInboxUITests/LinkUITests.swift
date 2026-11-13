@@ -8,7 +8,7 @@ final class LinkUITests: XCTestCase {
     func testAnItemsLinkOpensItAgainAfterBack() {
         let app = launched()
         let link = URL(string: "agentinbox://item/2805c8d5d9dfcc11")!
-        XCUIDevice.shared.system.open(link)
+        openLink(link, in: app)
         let item = app.navigationBars["ares-pipeline"]
         XCTAssertTrue(item.waitForExistence(timeout: 10))
         if app.showsColumns {
@@ -19,7 +19,7 @@ final class LinkUITests: XCTestCase {
         }
         XCTAssertTrue(item.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
-        XCUIDevice.shared.system.open(link)
+        openLink(link, in: app)
         XCTAssertTrue(item.waitForExistence(timeout: 10))
     }
 
@@ -28,7 +28,7 @@ final class LinkUITests: XCTestCase {
         app.row("qna:2b3b5c56de32").tap()
         let item = app.navigationBars["ares-pipeline"]
         XCTAssertTrue(item.waitForExistence(timeout: 5))
-        XCUIDevice.shared.system.open(URL(string: "agentinbox://stream")!)
+        openLink(URL(string: "agentinbox://stream")!, in: app)
         XCTAssertTrue(item.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
     }

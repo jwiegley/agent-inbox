@@ -113,7 +113,7 @@ final class SideUITests: XCTestCase {
 
     /// The row's Open pane, in its long-press menu, opens the pane over the stream (§5.6).
     func testARowsOpenPaneOpensThePane() {
-        app.row("qna:2b3b5c56de32").press(forDuration: 1.2)
+        app.row("qna:2b3b5c56de32").openMenu()
         XCTAssertTrue(app.buttons["Open pane"].waitForExistence(timeout: 5))
         app.buttons["Open pane"].tap()
         XCTAssertTrue(paneText.waitForExistence(timeout: 5) && app.buttons["Copy"].exists)

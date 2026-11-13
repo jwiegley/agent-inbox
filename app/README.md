@@ -214,6 +214,37 @@ On the Mac another app in front leaves the window `.inactive` and in sight, with
 
 The screen's lock is learnt from the distributed notification center, `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked` (`ScreenLockObserver`). The SDK declares `CFNotificationCenterGetDistributedCenter` only for macOS and Windows, not under Catalyst, so the observer looks it up at run time with `dlsym`; if it is missing, the observer logs that once and hears nothing, and the window is then covered only in the background. No other notification stands in for it: `protectedDataWillBecomeUnavailable` follows the data protection class keys, not the screen lock, and may never come on a Mac.
 
+### The UI test pass
+
+`AgentInboxUITests` runs on the Mac as it does on the iPhone and the iPad, under three helpers of `MacUITests.swift`: `openLink(_:in:)` opens a link by the app under test on the Mac (`app.open`) and by the system elsewhere (`XCUIDevice.shared.system.open`), so that a link never goes to another build Launch Services names for the scheme; `openMenu()` opens a row's menu by a right-click on the Mac and by a long press elsewhere (§11); and `waitForTheKeyboard(timeout:)` waits for the on-screen keyboard on an iPhone or an iPad and, on the Mac, which shows none, for a text or search field to hold the keyboard's focus.
+
+The pass takes hera's keyboard and pointer for about 15 minutes, so it is run only in a session scheduled with John, who has enabled UI automation on hera (macOS asks once, with an administrator's password). `MacUITests` sets John's clipboard and puts back what it held after each test, and `AccessibilityUITests` sets the Mac's own appearance, light then dark, and puts back the one it found. From the repository's root:
+
+```sh
+mkdir -p app/build/mac-ui
+xcodebuild test -project app/AgentInbox.xcodeproj -scheme AgentInbox -destination 'platform=macOS,variant=Mac Catalyst' \
+  -derivedDataPath app/build/mac-ui CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= 2>&1 | tee app/build/mac-ui/test.log
+grep -E '^mac-(contrast|size) ' app/build/mac-ui/test.log
+```
+
+Expected: `** TEST SUCCEEDED **`; every `MacUITests` test passed; `IPadUITests` and `KeyMapUITests` passed, as the Mac shows the iPad's layout; and each skip names its reason. The tests skipped on the Mac, at run time, and why:
+
+| Test | Why it skips on the Mac |
+| --- | --- |
+| `StreamUITests.testTheWindowIsCoveredWhileItsSceneIsNotActive`, `testASheetOnAPositronItemIsCoveredWhileItsSceneIsNotActive`, `testAPositronRowsMenuIsCoveredWhileItsSceneIsNotActive`; `SideUITests.testThePaneReadsAgainWhenTheAppComesBack` | The Mac has no Home button (nor Control Center over the window); `MacUITests.testAnotherAppInFrontLeavesTheInboxUncovered` holds the Mac's cover rule. |
+| `ItemUITests.testAShakeUndoesAndGoesBackToTheItem` | The Mac has no shake; `MacUITests.testZUndoesOnTheMacWithNoShake`. |
+| `ItemUITests.testAShortWindowOffersTheContextButton` | The Mac has no orientation to turn. |
+| `PairingUITests.testAPairingLinkShowsTheComparisonCode` | The Mac has no camera, so no Scan; `MacUITests` opens and pastes a pairing link there. |
+| `HistoryUITests.testMarkUnreadIsForWhatJohnMarkedReadAndGoesThroughTheFlow`, `testUndoDecisionGoesOnlyAfterTheConfirmation`, `testChatFromTheHistoryOpensTheStewardsChat`; `AccessibilityUITests.testTheSwipesWordsKeepTheirContrastInBothAppearances` | A row's swipe is touch's; on the Mac a right-click opens the row's actions (§11). `testTheAccentKeepsItsContrastInLightMode` runs, without its reading of the recommended option's swipe. |
+| `AccessibilityUITests.testLargestTextStacksThePanel` (AX5), `testFromAX3TwoOptionsStackAtFullWidth` (AX3); `KeyMapUITests.testSpaceAndShiftSpacePageTheText` (AX3), `testAPageTurnStaysWithItsItem` (AX5) | Dynamic Type's launch argument is the iPhone's and the iPad's. |
+| `AccessibilityUITests.testTheAppsButtonsAreAtLeast44PointsSquare`, `testATapOnTheComposersCapsuleFocusesItsField` | The Mac's controls follow AppKit's metrics: §15's 44 pt rule is the iPhone's and the iPad's. |
+
+Everywhere else `MacUITests`, `AccessibilityUITests.testTheMacsColoursKeepTheirContrastInBothAppearances` and `testTheMacsButtonSizesAreRecorded` skip: the Mac only.
+
+The Mac's contrast and control sizes (§15, MAC-16) are read in the pass. `testTheMacsColoursKeepTheirContrastInBothAppearances` measures, in light and then dark mode, the accent's words on its controls' grounds (those `testTheAccentKeepsItsContrastInLightMode` reads, the swipe aside), `Theme.secondary` on the bar above the list and on the pinned panel's glass, `Theme.deadline` on the panel's glass and `Theme.confirmed`, `✓ Recorded`, on the strip's glass, and prints each as a `mac-contrast` line. It holds each to 4.5:1 but the accent in dark mode, which is recorded only (above, "The dark-mode accent"), and it fails a pass whose bar above the list does not stand on that appearance's ground, so that no light reading is recorded as a dark one. `testTheMacsButtonSizesAreRecorded` prints each named button of the app's own on the stream and on the item beside it as a `mac-size` line, beside the 44 pt rule, and asserts no size.
+
+**The pass has not been run.** Its run, its date, commit, destination and macOS version, the `mac-contrast` readings against 4.5:1 and the `mac-size` sizes against 44 pt are recorded here from its log, by the coordinator's session with John (Task 12, Step 3). Until then, the check of every change is the Catalyst `build-for-testing` above ("Destinations"), and the iPhone's and the iPad's measurements stand as the Simulator's (above, "Accessibility checks").
+
 ## Runbook
 
 These are Task 40's steps and the checks that no automated test and no Simulator can make: they need the development gateway on hera, John's iPhone and iPad, a hardware keyboard, or John himself. **Steps 1 and 2 were run on 2026-11-11 in the Simulator; nothing else in this section has been run.** Every pairing needs John at hera's terminal. The development gateway asks no factor (C4.6): step 1 needs only the terminal's `y` at the confirmation of the comparison code. A production pairing, from step 3.2 on and in D1 to D4, asks hera's factor (localauth: an Apple Watch approval or Touch ID) at `agent-inbox pair`, before it prints its code, and again at the terminal's confirmation of the comparison code (C6.3). The device rows need his devices in his hands, with Face ID; the iPad's keyboard rows need a hardware keyboard. Each result goes in the last column with its date; a row whose result differs from what is expected stops the rows that depend on it until John has seen it.

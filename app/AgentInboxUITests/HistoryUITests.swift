@@ -262,7 +262,8 @@ final class HistoryUITests: XCTestCase {
     /// Mark unread is offered for an item John marked read and for nothing John answered, and goes through the flow: the strip
     /// reads as every held write does, with its Undo. The long press and the swipe offer the same. A poll whose chat escape is
     /// disabled offers no Chat (M8).
-    func testMarkUnreadIsForWhatJohnMarkedReadAndGoesThroughTheFlow() {
+    func testMarkUnreadIsForWhatJohnMarkedReadAndGoesThroughTheFlow() throws {
+        try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
         openHistoryOfEachKind()
         row("Answered A · D-3").press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 5))
@@ -280,7 +281,8 @@ final class HistoryUITests: XCTestCase {
 
     /// `D-n undo` of a steward's decision waits for John's confirmation, `Confirm: undo decision D-3.`, and goes only once he
     /// has given it.
-    func testUndoDecisionGoesOnlyAfterTheConfirmation() {
+    func testUndoDecisionGoesOnlyAfterTheConfirmation() throws {
+        try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
         openHistoryOfEachKind()
         row("Answered A · D-3").swipeLeft()
         app.buttons["Undo D-3"].tap()
@@ -298,7 +300,8 @@ final class HistoryUITests: XCTestCase {
 
     /// Chat from the history is hera's: a steward's question opens the steward's chat, and a poll whose chat escape is
     /// disabled offers none (M8; it offered one hera refused before).
-    func testChatFromTheHistoryOpensTheStewardsChat() {
+    func testChatFromTheHistoryOpensTheStewardsChat() throws {
+        try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
         openHistoryOfEachKind()
         let chat = app.buttons["Chat"]
         // M19: no wait for something not to come. The steward's row shows its Chat; the poll's row, swiped in turn, closes it
@@ -321,7 +324,7 @@ final class HistoryUITests: XCTestCase {
     /// the text.
     func testSearchAsksHeraAndHasItsFieldInUseAtOnce() {
         app.buttons["search"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForTheKeyboard(timeout: 5))
         app.typeText("zebra")
         XCTAssertTrue(app.staticTexts["Nothing found."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Answered 2 · 9 s"].exists)
@@ -331,7 +334,7 @@ final class HistoryUITests: XCTestCase {
         // Only the item's ask, which a row does not show, holds the word: hera found it. The iPad's field gives up its keyboard
         // with the text.
         app.searchFields.firstMatch.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForTheKeyboard(timeout: 5))
         app.typeText("suite")
         XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].exists)
@@ -348,7 +351,7 @@ final class HistoryUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["search"].waitForExistence(timeout: 10))
         app.buttons["search"].tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForTheKeyboard(timeout: 5))
         app.typeText("e")
         // The keyboard covers the foot of an iPhone's list, which a spinner there does not ask from.
         if app.keyboards.buttons["Search"].exists { app.keyboards.buttons["Search"].tap() }
@@ -371,7 +374,7 @@ final class HistoryUITests: XCTestCase {
         // In the iPad's content column the history opens with its search field folded into the bar, which a pull brings out.
         for _ in 0..<2 where !app.searchFields.firstMatch.exists { app.swipeDown() }
         app.searchFields.firstMatch.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForTheKeyboard(timeout: 5))
         // Only the notice John marked read has this word.
         app.typeText("ledger-sync")
         XCTAssertTrue(app.descendants(matching: .any)["search-progress"].waitForNonExistence(timeout: 10))

@@ -9,6 +9,43 @@ let onTheMac = true
 let onTheMac = false
 #endif
 
+/// Opens `url`, as a click on a link or `open '<link>'` does: on the Mac by the app under test, since the system would hand
+/// the link to whichever build Launch Services names for the scheme; on an iPhone or an iPad by the system.
+@MainActor
+func openLink(_ url: URL, in app: XCUIApplication) {
+    if onTheMac {
+        app.open(url)
+    } else {
+        XCUIDevice.shared.system.open(url)
+    }
+}
+
+extension XCUIElement {
+    /// Opens the element's menu, a row's actions: a right-click on the Mac, whose pointer opens no menu by a long press, and
+    /// a long press on an iPhone or an iPad.
+    @MainActor
+    func openMenu() {
+        if onTheMac {
+            rightClick()
+        } else {
+            press(forDuration: 1.2)
+        }
+    }
+}
+
+extension XCUIApplication {
+    /// Whether a text field takes typing within `timeout`: on an iPhone or an iPad its keyboard shows; the Mac shows none, and
+    /// a text or search field holds the keyboard's focus instead.
+    @MainActor
+    func waitForTheKeyboard(timeout: TimeInterval) -> Bool {
+        guard onTheMac else { return keyboards.firstMatch.waitForExistence(timeout: timeout) }
+        let typing = NSPredicate(
+            format: "(elementType == %d OR elementType == %d) AND hasFocus == true",
+            XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.searchField.rawValue)
+        return descendants(matching: .any).matching(typing).firstMatch.waitForExistence(timeout: timeout)
+    }
+}
+
 /// The Mac (§11): the Catalyst build of the app, scaled to match the iPad, with the iPad's three columns and inspector. The
 /// iPhone and the iPad skip these.
 @MainActor

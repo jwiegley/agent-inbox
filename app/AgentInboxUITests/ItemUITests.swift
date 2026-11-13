@@ -28,7 +28,8 @@ final class ItemUITests: XCTestCase {
     }
     /// F1: a shake is the strip's Undo, and like it takes the pager back to the item it undid (§6.6). The Simulator's own
     /// Shake is a Darwin notification UIKit listens for in the app, which the test runner, in the same Simulator, posts.
-    func testAShakeUndoesAndGoesBackToTheItem() {
+    func testAShakeUndoesAndGoesBackToTheItem() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no shake: Z undoes there (MacUITests)")
         app.row("qna:2b3b5c56de32").tap()
         let question = app.staticTexts["Write the migration for file (2) only, or both?"]
         XCTAssertTrue(question.waitForExistence(timeout: 5))
@@ -46,6 +47,7 @@ final class ItemUITests: XCTestCase {
     /// M58: an iPhone in landscape is a short window, whose pinned panel can take almost the whole height: the panel offers its
     /// Context button there too, below AX3, which opens the context in its sheet.
     func testAShortWindowOffersTheContextButton() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no orientation to turn")
         try XCTSkipIf(app.showsColumns, "an iPad's window is never this short")
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
@@ -73,7 +75,7 @@ final class ItemUITests: XCTestCase {
         app.buttons["Reply (letter, condition)"].tap()
         // The condition's field takes the keyboard as the sheet opens, and an iPad's sheet rises above it: the letter is
         // chosen once the keyboard is up, where the sheet rests.
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForTheKeyboard(timeout: 5))
         app.buttons["A"].tap(); app.textFields["condition"].tap(); app.textFields["condition"].typeText("only after 18:00")
         app.buttons["Send"].tap()
         XCTAssertTrue(app.staticTexts["Answered A · ingest-steward"].waitForExistence(timeout: 5))

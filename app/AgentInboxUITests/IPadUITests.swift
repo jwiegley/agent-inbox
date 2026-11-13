@@ -205,7 +205,7 @@ final class IPadUITests: XCTestCase {
         undos.firstMatch.tap()
         XCTAssertTrue(poll.waitForExistence(timeout: 5))
         XCTAssertTrue(answered.waitForNonExistence(timeout: 5))
-        poll.press(forDuration: 1.2)
+        poll.openMenu()
         app.buttons["Answer 1: File (2) only, recommended"].tap()
         XCTAssertTrue(answered.waitForExistence(timeout: 5), "The stream draws no strip for a row's answer")
         XCTAssertEqual(undos.count, 1)
