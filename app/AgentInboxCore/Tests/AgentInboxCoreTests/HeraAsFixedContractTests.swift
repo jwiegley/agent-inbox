@@ -10,7 +10,8 @@ import AgentInboxFixtures
 /// the direct route's delivery lines, and an item back in its run with its escapes disabled until hera's next tick. And
 /// what the slice's residual round ruled (FR1 to FR4): a Positron chat that stays Positron following its item events, the
 /// strip's line for a message's hold dropped after it was applied, and the outbox's messages of a chat that turns
-/// Positron, which go back to its composer and are never sent.
+/// Positron, which go back to its composer and are never sent. And the round's closing fix (FR6): a queued message
+/// already on its way when its chat turns, which hera's answer settles.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct HeraAsFixedContractTests {
@@ -45,10 +46,21 @@ import AgentInboxFixtures
     // MARK: Helpers
 
     func world() throws -> World {
+        let fake = gateway()
+        return try world(fake, through: fake)
+    }
+
+    func gateway() -> FakeGateway {
         let clock = self.clock
-        let fake = FakeGateway(fixture: "dialog-basic", now: { clock.now })
+        return FakeGateway(fixture: "dialog-basic", now: { clock.now })
+    }
+
+    /// What talks to `fake`, over one store, its requests going through `transport`: the fake itself, or the fake with a
+    /// request held on its way (`world(holdingTheMessageTo:)`).
+    func world(_ fake: FakeGateway, through transport: any HTTPTransport) throws -> World {
+        let clock = self.clock
         let store = try InboxStore.inMemory(), outbox = Outbox(store: store)
-        let client = GatewayClient(transport: fake, identity: TestIdentity(), journal: store, now: { clock.now })
+        let client = GatewayClient(transport: transport, identity: TestIdentity(), journal: store, now: { clock.now })
         let flow = AnswerFlow(
             client: client, outbox: outbox, holdMs: { 3000 }, connection: { .live(lastHeard: clock.now) },
             now: { clock.now }, timeZone: zone, deviceId: "7c1e2b9a40d3")
@@ -801,6 +813,175 @@ import AgentInboxFixtures
         #expect(sent.count == 1 && sent.first?["text"] as? String == "Append speed, then.\nAnd size least.\nTyped since.")
         #expect(!waiting.map(\.id).contains(sent.first?["message_id"] as? String ?? ""))
         #expect(try model.draft == "" && w.outbox.all().isEmpty && w.store.draft(chatId: proseChat) == nil)
+    }
+
+    /// The world, with the first request to the messages of the chat `chatId` held on its way until the test lets it
+    /// through to the fake (`release()`) or fails it (`release(failing:)`): the outbox's POST of a message to the chat.
+    func world(holdingTheMessageTo chatId: String) throws -> (World, Holding) {
+        let fake = gateway(), held = Holding(fake, holding: "/v1/chats/\(chatId)/messages")
+        return (try world(fake, through: held), held)
+    }
+
+    /// The store's write of the chat `chatId`'s first Positron snapshot, the flow told nothing of it yet, as between a
+    /// sync's write and `InboxApp` hearing of it.
+    func turnsInTheStoreAlone(_ w: World, _ chatId: String) throws {
+        var turned = try item(w, chatId)
+        turned.positron = true
+        turned.rev += 1
+        try w.store.upsert(items: [turned])
+    }
+
+    /// Round FR, FR6: a queued message whose POST is out when its chat turns Positron is settled by hera's answer
+    /// (C3.4). The store's write takes it out of the outbox, and nothing is handed back while the call is out; hera's
+    /// 202 holds the message, so its text is in no composer as not sent, at the 202 or at any later change, and its Undo
+    /// puts the text back once.
+    @Test func aQueuedMessageOnItsWayWhenItsChatTurnsPositronIsNotGivenBackWhenHeraTakesIt() async throws {
+        let (w, held) = try world(holdingTheMessageTo: proseChat)
+        try await sync(w)
+        let model = try await chat(w, proseChat)
+        route(w, proseChat, to: model)
+        let id = try queue(w, "Append speed, then.", to: try item(w, proseChat))
+        let flushing = Task { await w.flow.flush() }
+        try await held.arrived()
+        w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        try await sync(w)
+        #expect(try w.outbox.all().isEmpty && w.store.item(id: proseChat)?.positron == true)
+        #expect(model.draft == "" && model.line == nil && w.flow.strip == nil, "nothing is handed back while the call is out")
+        held.release()
+        await flushing.value
+        let sent = messagePosts(w, proseChat).map { body($0) }
+        #expect(sent.count == 1 && sent.first?["message_id"] as? String == id)
+        #expect(w.flow.strip?.text == "Message to ares-pipeline · Undo" && w.flow.strip?.undoable == true)
+        #expect(model.draft == "" && model.line == nil, "hera holds it: it is not `Not sent`")
+        try await sync(w)
+        #expect(model.draft == "" && model.line == nil && w.flow.strip?.text == "Message to ares-pipeline · Undo")
+        #expect(await w.flow.undo() == .undone)
+        #expect(model.draft == "Append speed, then." && model.line == nil, "the Undo puts the text back, once")
+        #expect(try w.store.draft(chatId: proseChat) == nil && w.outbox.all().isEmpty)
+    }
+
+    /// Round FR, FR6: the same when the flow hears of the turn only after hera's answer has come back, a 202 or a 2xx
+    /// the device cannot read: the store's write took the message out of the outbox while it was on its way, hera took
+    /// it, and it is dropped from what the flow gives back when it hears of the turn.
+    @Test func aQueuedMessageHeraTookIsNotGivenBackWhenTheFlowHearsOfTheTurnLater() async throws {
+        let (w, held) = try world(holdingTheMessageTo: proseChat)
+        try await sync(w)
+        try queue(w, "Append speed, then.", to: try item(w, proseChat))
+        let flushing = Task { await w.flow.flush() }
+        try await held.arrived()
+        try turnsInTheStoreAlone(w, proseChat)
+        #expect(try w.outbox.all().isEmpty)
+        held.release()
+        await flushing.value
+        #expect(messagePosts(w, proseChat).count == 1 && w.flow.strip?.text == "Message to ares-pipeline · Undo")
+        w.flow.holdsChanged([])
+        #expect(w.flow.strip?.text == "Message to ares-pipeline · Undo")
+        let model = try await chat(w, proseChat)
+        #expect(model.draft == "" && model.line == nil, "hera took it: it is not given back as not sent")
+
+        // hera's 2xx cannot be read: hera took the message all the same.
+        let (v, late) = try world(holdingTheMessageTo: proseChat)
+        try await sync(v)
+        try queue(v, "Append speed, then.", to: try item(v, proseChat))
+        let unread = Task { await v.flow.flush() }
+        try await late.arrived()
+        try turnsInTheStoreAlone(v, proseChat)
+        v.fake.script("POST", "/v1/chats/\(proseChat)/messages", status: 202, json: "{}")
+        late.release()
+        await unread.value
+        #expect(v.flow.strip?.text == "Uncertain: check the session" && v.flow.strip?.target == proseChat)
+        v.flow.holdsChanged([])
+        #expect(v.flow.strip?.text == "Uncertain: check the session")
+        let other = try await chat(v, proseChat)
+        #expect(try other.draft == "" && other.line == nil && v.outbox.all().isEmpty)
+    }
+
+    /// Round FR, FR6: when hera did not take the message, no answer or a refusal, its text goes back to the chat's
+    /// composer once the call has returned, once, with `Not sent · Send`, whether the flow heard of the turn while the
+    /// call was out or hears of it as the call returns, and though the app's purge of Positron text came meanwhile. The
+    /// strip never says the message is queued: it is no longer in the outbox.
+    @Test func aQueuedMessageOnItsWayWhenItsChatTurnsPositronComesBackOnceWhenHeraDoesNotTakeIt() async throws {
+        let notSent = Strip(
+            text: "Not sent · Send", undoable: false, tone: .neutral, target: proseChat, until: clock.now.addingTimeInterval(2))
+        /// A message queued for the chat, its POST held on its way, and the chat's turn meanwhile, which the flow hears
+        /// of by a sync when `heard`; then `ending` the call. Returns the world and the chat's open model.
+        func turnedWhileOnItsWay(
+            heard: Bool, ending: (World, Holding) async throws -> Void
+        ) async throws -> (World, ChatModel) {
+            let (w, held) = try world(holdingTheMessageTo: proseChat)
+            try await sync(w)
+            let model = try await chat(w, proseChat)
+            route(w, proseChat, to: model)
+            try queue(w, "Append speed, then.", to: try item(w, proseChat))
+            let flushing = Task { await w.flow.flush() }
+            try await held.arrived()
+            if heard {
+                w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+                try await sync(w)
+                #expect(model.draft == "" && model.line == nil && w.flow.strip == nil, "nothing while the call is out")
+            } else {
+                try turnsInTheStoreAlone(w, proseChat)
+            }
+            #expect(try w.outbox.all().isEmpty)
+            try await ending(w, held)
+            await flushing.value
+            return (w, model)
+        }
+        func lost(_ w: World, _ held: Holding) {
+            w.fake.fail(.wg, with: .lost, times: 1)
+            held.release(failing: .lost)
+        }
+        /// The text is in the composer once, with its line, and stays so at the flow's next change and flush.
+        func cameBackOnce(_ w: World, _ model: ChatModel) async throws {
+            for _ in 0..<2 {
+                #expect(model.draft == "Append speed, then." && model.line == "Not sent · Send")
+                #expect(try model.navigationTitle == "Positron item" && w.store.draft(chatId: proseChat) == nil)
+                #expect(try w.outbox.all().isEmpty && messagePosts(w, proseChat).isEmpty)
+                w.flow.holdsChanged([])
+                await w.flow.flush()
+            }
+        }
+
+        // No answer comes, and the flow heard of the turn while the call was out.
+        let (w, heard) = try await turnedWhileOnItsWay(heard: true, ending: lost)
+        #expect(w.flow.strip == notSent, "not `Queued: sends when hera answers`")
+        try await cameBackOnce(w, heard)
+
+        // No answer comes, and the flow hears of the turn as the call returns.
+        let (v, unheard) = try await turnedWhileOnItsWay(heard: false, ending: lost)
+        #expect(v.flow.strip == notSent)
+        try await cameBackOnce(v, unheard)
+
+        // The app's purge of Positron text comes while the call is out, before the flow has heard of the turn.
+        let (u, purged) = try await turnedWhileOnItsWay(heard: false) { u, held in
+            u.flow.forgetPositronDrafts()
+            lost(u, held)
+        }
+        #expect(u.flow.strip == notSent)
+        try await cameBackOnce(u, purged)
+
+        // hera refuses it, for a reason that would have kept it in the outbox: the strip says hera's line.
+        let (t, refused) = try await turnedWhileOnItsWay(heard: true) { t, held in
+            t.fake.script("POST", "/v1/chats/\(proseChat)/messages", status: 429, json: #"{"error": {"code": "rate_limited", "reason": "Too many requests: wait 5 s.", "args": {}, "retry_after_s": 5}}"#)
+            held.release()
+        }
+        #expect(t.flow.strip?.text == "Too many requests: wait 5 s." && t.flow.strip?.undoable == false)
+        #expect(refused.draft == "Append speed, then." && refused.line == "Not sent · Send")
+        #expect(try t.outbox.all().isEmpty && t.store.draft(chatId: proseChat) == nil)
+        t.flow.holdsChanged([])
+        #expect(refused.draft == "Append speed, then.")
+
+        // The chat turns back while the call is still out, and hera refuses the message itself: its text comes back
+        // once all the same, and a personal chat's stored draft follows.
+        let (s, personal) = try await turnedWhileOnItsWay(heard: true) { s, held in
+            s.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: false)
+            try await sync(s)
+            s.fake.script("POST", "/v1/chats/\(proseChat)/messages", status: 422, json: #"{"error": {"code": "empty_text", "reason": "Nothing to send.", "args": {}, "retry_after_s": null}}"#)
+            held.release()
+        }
+        #expect(s.flow.strip?.text == "Nothing to send." && personal.navigationTitle == "ares-pipeline")
+        #expect(personal.draft == "Append speed, then." && personal.line == "Not sent · Send")
+        #expect(try s.outbox.all().isEmpty && s.store.draft(chatId: proseChat) == "Append speed, then.")
     }
 
     /// Round FR, FR1: with no screen of the chat open, the flow holds the text in memory, for the chat's composer to take
