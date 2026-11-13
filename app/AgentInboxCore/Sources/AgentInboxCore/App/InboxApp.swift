@@ -462,23 +462,25 @@ public final class InboxApp {
     /// (`mayShowPositronText`), holds the stream's arrivals for `holder`, the window's touches, until that window lets them go
     /// (`StreamModel.setHolding(_:by:)`, §5.7), and, at most once every 10 s, tells hera that John is here (CC-16).
     public func touched(by holder: String = "") {
-        let at = now()
-        stream.touched(at: at)
-        lastActivityAt = at
-        if idled { idled = false }
-        stream.setHolding(true, by: holder)
-        guard inFront, let client, let body = presence.touched(at: at) else { return }
-        report(body, via: client)
+        noteActivity(holding: holder)
     }
 
-    /// A key went down, from the keyboard or a command of the menu bar: a touch for presence, the filter's idle clock and the
-    /// idle purge's, as `touched(by:)` is, that holds no arrivals, since no finger is on the list (CC-16, §5.5, §11). An
-    /// iPad's keyboard counts the same.
+    /// A key went down in the app, from the keyboard or a command of the menu bar, on any device with a hardware keyboard: a
+    /// touch for presence, the filter's idle clock and the idle purge's, as `touched(by:)` is, that holds no arrivals, since
+    /// no finger is on the list (CC-16, §5.5, §9.2, §11).
     public func keyed() {
+        noteActivity(holding: nil)
+    }
+
+    /// John did something in the app, a touch or a key press: the filter's idle clock and the idle purge's restart, an idle
+    /// purge ends, the stream's arrivals are held for `holder` when a finger is on the list, and, at most once every 10 s
+    /// while in front, hera hears that John is here (CC-16).
+    private func noteActivity(holding holder: String?) {
         let at = now()
         stream.touched(at: at)
         lastActivityAt = at
         if idled { idled = false }
+        if let holder { stream.setHolding(true, by: holder) }
         guard inFront, let client, let body = presence.touched(at: at) else { return }
         report(body, via: client)
     }
@@ -1174,8 +1176,8 @@ public final class InboxApp {
     /// the front (§13.13, C1.6). Nothing else stops: the ticks, the live stream and the presence reports go on, and hera hears
     /// nothing of it.
     public func idle() async {
-        await forgetPositronText()
         idled = true
+        await forgetPositronText()
         positronPurges += 1
     }
 

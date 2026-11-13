@@ -72,6 +72,22 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         ])
     }
 
+    /// A key press in the app is a touch on any device with a hardware keyboard, an iPad's as a Mac's, and out of the front
+    /// tells hera nothing (CC-16, §9.2).
+    @Test func anIPadsKeyIsATouchAsAMacsIs() async throws {
+        let clock = TestClock(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "ipados", now: { clock.now }))
+        a.keyed()
+        await a.foreground()
+        a.keyed()
+        #expect(!a.stream.isHolding)
+        await a.background()
+        #expect(bodies(f, to: "/v1/presence") == [
+            #"{"foreground":true,"touched_at":"2026-11-07T22:20:05.000Z"}"#,
+            #"{"foreground":false,"touched_at":null}"#,
+        ])
+    }
+
     // MARK: The cover and the front (§9.4, §11)
 
     @Test func theIPhoneKeepsItsRules() {
