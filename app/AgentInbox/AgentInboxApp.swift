@@ -196,11 +196,14 @@ private final class Running {
 
 /// What reaches `InboxApp` from outside the window: `launched()` first, then each move to and from the front that the scene's
 /// phase and, on a Mac, the screen's lock make (`FrontRule`), each link, each change of network path, each shake (Undo, §6.6;
-/// none on a Mac, §11) that no item screen in front of the shaken window takes (`ShakeTakers`), and VoiceOver turning on or off, which doubles a
-/// write's hold (§6.6). It also announces each new line of the strip to
-/// VoiceOver, once for the app, however many strips its windows and screens draw (`announceStrip()`).
+/// none on a Mac, §11) that no item screen in front of the shaken window takes (`ShakeTakers`), and VoiceOver turning on or
+/// off, which doubles a write's hold (§6.6). It also announces each new line of the strip to VoiceOver, once for the app,
+/// however many strips its windows and screens draw (`announceStrip()`). Each scene phase it hears goes to the unified log,
+/// so that a run on a Mac can read which phases Catalyst gives.
 @MainActor
 private final class Lifecycle {
+    /// Where the scene's phases are noted, beside the screen lock's observer.
+    private static let log = Logger(subsystem: "com.newartisans.agentinbox", category: "front")
     private let app: InboxApp
     private var launched = false
     /// The links that came before `launched()` ended, which follow it.
@@ -282,6 +285,7 @@ private final class Lifecycle {
 
     /// The scene's phase changed: the app came to the front from away, or left it, as `FrontRule` reads the phase.
     func phaseChanged(to phase: ScenePhase) {
+        Self.log.info("scene phase \(String(describing: phase), privacy: .public)")
         front.phase(WindowPhase(phase)).map(keep)
     }
 
