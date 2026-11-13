@@ -833,6 +833,29 @@ def test_a_remote_list_that_cannot_be_read_leaves_the_hosts_as_they_were(tmp_pat
         assert (cat.hosts(), cat.sessions()) == before
 
 
+def test_a_remote_list_that_cannot_be_read_is_logged_by_its_code_alone(tmp_path, caplog):
+    # M18 of the dashboard's whole-branch review: the contracts give a failed `remote list` no place in the snapshot
+    # or in health (C3.7's Host is of a remote that was listed), so it shows in the log alone, at each round.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    replies = replies_for()
+    replies[("remote", "list")] = RunResult(1, {"error": "config LEAK"}, 5, "0" * 64, False)
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    assert cat.hosts() == {}                                             # at a start: no remote is known, and nothing says so
+    for unreadable in (TIMED_OUT, {"not": "a list"}, RunResult(0, None, 5, "0" * 64, False)):
+        replies[("remote", "list")] = unreadable
+        run(cat.refresh_remotes())
+    replies[("remote", "list")] = [{"name": "andoria-08"}]
+    run(cat.refresh_remotes())                                           # a list that was read logs nothing
+    events = [json.loads(record.getMessage()) for record in caplog.records]
+    assert [{k: v for k, v in e.items() if k != "at"} for e in events] == [
+        {"event": "catalog.remote_list_failed", "code": 1, "timed_out": False},
+        {"event": "catalog.remote_list_failed", "code": None, "timed_out": True},
+        {"event": "catalog.remote_list_failed", "code": 0, "timed_out": False},
+        {"event": "catalog.remote_list_failed", "code": 0, "timed_out": False}]
+    assert "LEAK" not in caplog.text and list(cat.hosts()) == ["andoria-08"]
+
+
 def test_only_remote_names_that_are_safe_as_an_argument_are_called(tmp_path):
     replies = replies_for()
     replies[("remote", "list")] = [

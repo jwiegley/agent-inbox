@@ -315,10 +315,14 @@ class Catalog:
         """Read each remote's sessions, one `remote sessions <name> --json --with-errors` call a remote, since the rows
         of its envelope do not name it. The calls run together, so that a remote that is slow or dead holds up no
         other. A remote that is no longer named is forgotten. Where `remote list` itself fails nothing is learned,
-        and the remotes stay as they were."""
+        and the remotes stay as they were: none at all after a start, and else each as its last listing left it, its
+        `as_of` growing old. The contracts give that failure no place in the snapshot or in health (C3.7's Host is a
+        remote that was listed; C10.1's `sources.catalog` is hera's listing), so it is logged, by the call's exit
+        code and whether it timed out, at each round (M18 of the dashboard's whole-branch review)."""
         listed = await self._call(["remote", "list", "--json"], LIST_TIMEOUT_S)
         names = _remote_names(listed.data) if listed.code == 0 else None
         if names is None:
+            log_event("catalog.remote_list_failed", code=listed.code, timed_out=listed.timed_out)
             return
         async with asyncio.TaskGroup() as group:
             calls = [group.create_task(self._call(["remote", "sessions", name, "--json", "--with-errors"],
