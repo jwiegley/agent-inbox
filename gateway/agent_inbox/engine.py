@@ -823,11 +823,13 @@ class Engine(Withdrawal):
         chat has too (`executors.conductor.made_chat`), so that a steward's own session's chat is its steward's, with
         the tick's files of that steward for its topic; else with no text path, the pane's (`shape_session_chat`),
         which the first tick that finds the session listed gives the direct route (`_follow_chats`). The message is at
-        the page's first read: the `since` of a `page:` item stored for it before then, `stored`, which then closes
-        `superseded`, once, else the snapshot's time. A page that the chat holds already, `folded`, adds nothing; one
-        whose key the chat holds from an earlier asking, the question having left the pane since (`anew`,
-        `_asked_anew`), is a message of its own, at the snapshot's time whatever page was once stored for its key,
-        under the key's next source key (`_asking_key`), so that each asking keeps its own time.
+        the page's first read: the `since` of a `page:` item stored for it before then, `stored`, while that item is
+        still in its run, else the snapshot's time; a stored page that has left the stream, its question gone or
+        marked read, gives no time, since a clean pass noted after it would make of the asking a second one at the
+        next pass (`_asked_anew`). The stored page then closes `superseded`, once. A page that the chat holds already,
+        `folded`, adds nothing; one whose key the chat holds from an earlier asking, the question having left the pane
+        since (`anew`, `_asked_anew`), is a message of its own, at the snapshot's time whatever page was once stored
+        for its key, under the key's next source key (`_asking_key`), so that each asking keeps its own time.
 
         A page whose session only the scanner's record names waits, unfolded, while its host has never been listed in
         this process, the snapshot lacking the host or holding no listing of it, for at most HOST_WAIT_S from the
@@ -844,7 +846,8 @@ class Engine(Withdrawal):
         older one, a session's "Shall I proceed?" after each step, is a new question (N1 of Task 6's re-reviews)."""
         chat_id = f"chat:{session_id}"
         now = snap.now
-        _, message = prose_message(page, chat_id, now if stored is None or anew else parse_ts(stored["since"]))
+        waiting = stored is not None and stored["stream"] is not None and not anew  # the page's own wait goes on
+        _, message = prose_message(page, chat_id, parse_ts(stored["since"]) if waiting else now)
         db = self.ctx.db
         if not folded:
             if send_in_flight(db, session_id):
