@@ -10,6 +10,7 @@ Each test's context carries R6 and R8, the No, then chat op among them, before i
 `menu_without_r6` and `permission_without_r8` register theirs under R1 and R2 alone. A row-settled No, then chat whose
 row does not say `with typed text` is `held_uncertain`, never `held_unsent` (the coordinator's ruling on Task 8, and the
 amended C3.3 and C8.8)."""
+import dataclasses
 import json
 import sqlite3
 from unittest.mock import ANY
@@ -1342,20 +1343,29 @@ def tick(ctx, at, rows=()):
                                 sessions={s.id: s for s in ctx.catalog.sessions().values()})).tick())
 
 
+ANOTHERS = "app:aaaaaaaaaaaa:chat:1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"  # the reply of another device's held Chat
+
+
 @pytest.mark.parametrize("by", ["tick", "start"])
-@pytest.mark.parametrize("typed,result,delivery", [
-    (True, TYPED_ROW, ("sent", "Sent; no reply matched yet")),
-    (False, "Q:4e7a1c9b0d2f: chose 3. The dialog closed.", UNCERTAIN),  # the row cannot tell: never sent again
+@pytest.mark.parametrize("typed,result,reply,delivery,carried", [
+    (True, TYPED_ROW, None, ("sent", "Sent; no reply matched yet"), MID),
+    # the row cannot tell: never sent again
+    (False, "Q:4e7a1c9b0d2f: chose 3. The dialog closed.", None, UNCERTAIN, None),
+    # the row is another write's: its word on what was typed is not this write's, whatever R8 told the applier
+    (True, TYPED_ROW, ANOTHERS, UNCERTAIN, None),
 ])
-def test_a_recorded_no_then_chat_whose_chat_write_failed_is_swept(tmp_path, monkeypatch, typed, result, delivery, by):
+def test_a_recorded_no_then_chat_whose_chat_write_failed_is_swept(tmp_path, monkeypatch, typed, result, reply,
+                                                                  delivery, carried, by):
     # the router's record closes the item in one transaction and the chat's write is another: a failure between
-    # them left "Answered 3, then chat" with John's text in no message. The sweep opens the chat by the row's word
+    # them left "Answered 3, then chat" with John's text in no message. The sweep opens the chat by the row's word,
+    # and takes that word only from a row whose reply is the write's own
     ctx, d = setup(tmp_path)
     failing_once(monkeypatch)
     apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=typed))
     item = get_item(ctx.db, PERMISSION_ID)
     assert (item["state"], item["reason"]["text"]) == ("answered", "Answered 3, then chat") and messages(ctx) == []
-    ctx.rows[PERMISSION_QID] = row = recorded_row(PERMISSION_QID, d, result)
+    row = recorded_row(PERMISSION_QID, d, result)
+    ctx.rows[PERMISSION_QID] = row = row if reply is None else dataclasses.replace(row, reply=reply)
     if by == "tick":
         tick(ctx, CTX_NOW + 5, [row])
     else:
@@ -1364,7 +1374,7 @@ def test_a_recorded_no_then_chat_whose_chat_write_failed_is_swept(tmp_path, monk
     assert (john["text"], john["delivery"]["state"], john["delivery"]["line"]) == (TEXT, *delivery)
     assert [m["text"] for m in agent_messages(ctx)] == [f"{PERMISSION_ASK}\n\n{COMMAND}"]
     assert get_item(ctx.db, CHAT)["stream"] is not None and ctx.programs.agent_deck_sends() == []
-    assert [row["message_id"] for row in continuations(ctx)] == [MID if typed else None]  # the baseline was kept
+    assert [row["message_id"] for row in continuations(ctx)] == [carried]  # the baseline was kept
     tick(ctx, CTX_NOW + 10, [row])  # swept once
     assert len(agent_messages(ctx)) == 1 and len(continuations(ctx)) == 1
 
