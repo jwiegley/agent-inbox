@@ -63,8 +63,8 @@ def test_run_json_parses_times_out_and_hides_text():
 # test there (the kill on a timeout, what the log holds, a failed call, the precedence between listings, the loop).
 import collections, hashlib, logging, os, signal, time, types
 from agent_inbox.readers import catalog as catalog_module, run as run_module
-from agent_inbox.readers.catalog import (BACKGROUND_KEYS, BACKGROUND_KINDS, ELAPSED, KEEP, TASK_MOST, Background,
-                                         HostState, Session, parse_background, present)
+from agent_inbox.readers.catalog import (BACKGROUND_KEYS, BACKGROUND_KINDS, COUNT_MOST, ELAPSED, ELAPSED_MOST, KEEP,
+                                         TASK_MOST, Background, HostState, Session, parse_background, present)
 from agent_inbox.sanitize import sanitize
 
 T0 = 1794090000.0
@@ -431,7 +431,7 @@ def test_a_tasks_first_pass_stands_and_its_cut_counts_the_second_passes_mask():
 def test_the_background_names_and_the_record_are_the_ones_the_contract_names():
     assert BACKGROUND_KEYS == ("kind", "count", "task", "step", "steps", "elapsed", "source")
     assert BACKGROUND_KINDS == ("workflow", "agent", "bash", "monitor", "watcher") and TASK_MOST == 80
-    assert ELAPSED.pattern == r"[0-9]+[hms](?: ?[0-9]+[hms])*"
+    assert ELAPSED.pattern == r"[0-9]+[hms](?: ?[0-9]+[hms])*" and (ELAPSED_MOST, COUNT_MOST) == (16, 999_999_999)
     assert tuple(f.name for f in dataclasses.fields(Background)) == BACKGROUND_KEYS
     with pytest.raises(dataclasses.FrozenInstanceError):
         parse_background({"kind": "agent"}).kind = "bash"
@@ -455,6 +455,14 @@ def test_the_background_names_and_the_record_are_the_ones_the_contract_names():
     ({"kind": "agent", "elapsed": "6m12s\n"}, Background("agent", *NO_WORK)),
     ({"kind": "agent", "elapsed": "6m 12s LEAK"}, Background("agent", *NO_WORK)),
     ({"kind": "agent", "elapsed": 372}, Background("agent", *NO_WORK)),
+    # and only at a length a row's line can carry (M2, M16 and M40 of the whole-branch review): 16 characters, 9 digits
+    ({"kind": "agent", "elapsed": "999h 59m 59s 59s"}, Background("agent", None, None, None, None, "999h 59m 59s 59s", None)),
+    ({"kind": "agent", "elapsed": "9999h 59m 59s 59s"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "elapsed": "9" * 5000 + "s"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "elapsed": "1s" * 5001}, Background("agent", *NO_WORK)),
+    ({"kind": "workflow", "count": 999_999_999, "step": 999_999_999, "steps": 999_999_999},
+     Background("workflow", 999_999_999, None, 999_999_999, 999_999_999, None, None)),
+    ({"kind": "workflow", "count": 10 ** 9, "step": 10 ** 9, "steps": 10 ** 4000}, Background("workflow", *NO_WORK)),
     ({"kind": "agent", "source": ["pane"]}, Background("agent", *NO_WORK))])
 def test_a_background_sub_key_out_of_its_form_reads_as_no_value(given, kept):
     assert parse_background(given) == kept

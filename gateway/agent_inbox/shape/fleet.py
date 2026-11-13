@@ -28,10 +28,10 @@ from agent_inbox.clock import ts, utc_hhmm
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.said import Said
 from agent_inbox.readers.scanstate import StateView
-from agent_inbox.sanitize import joined_line
+from agent_inbox.sanitize import cut, joined_line
 from agent_inbox.vocab import DOING, FLEET_REASONS, line
 
-DETAIL_MOST = 200  # CC-24: the most characters of a `substate_detail` that is served
+DETAIL_MOST = 200  # CC-24: the most characters of a `substate_detail` that is served, and of any doing line
 
 # A background-work row with a detail and no `background_work` is read by the detail's first words, as agent-deck's
 # Summary begins: the kind, or a footer counter's "N shell(s)" or "N watching", as a whole word, so that
@@ -111,7 +111,10 @@ def doing_line(session: Session) -> str | None:
     background kind when that is one of IDLE_WORK (substate `watching`, or a background-work detail that names a
     shell, a monitor or a watcher), so that nothing of such a detail is shown. Else `{detail}`: the row's
     `substate_detail` sanitized, each run of white space made one space, sanitized again as the one line it now is
-    (`sanitize.joined_line`; SEC-11) and cut at DETAIL_MOST; None when the row has none, or nothing is left of it."""
+    (`sanitize.joined_line`; SEC-11) and cut at DETAIL_MOST; None when the row has none, or nothing is left of it.
+
+    No line passes DETAIL_MOST characters, whatever its parts' lengths: the line made of a row's background work is
+    cut there too, after its task was sanitized."""
     work = session.background
     if work is not None:
         if work.kind in _TASK_KINDS:
@@ -122,7 +125,7 @@ def doing_line(session: Session) -> str | None:
             line += DOING["progress"].format(step=work.step, steps=work.steps)
         if work.elapsed is not None:
             line += DOING["elapsed"].format(elapsed=work.elapsed)
-        return line
+        return cut(line, DETAIL_MOST)
     kind = background_kind(session)
     if kind in _KIND_LINE:
         return DOING[_KIND_LINE[kind]]

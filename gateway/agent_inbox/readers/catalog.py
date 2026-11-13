@@ -4,9 +4,10 @@ host could be listed, and the conductors. A row is kept to the fields of KEEP an
 logged (SEC-11). The text is kept as agent-deck gave it; whoever serves it sanitizes it first (§12.2 item 2).
 
 Of a row's `background_work` only the sub-keys of BACKGROUND_KEYS are read (`parse_background`): its kind, its count,
-its step of its steps, its elapsed time and its source, each kept only in its own form, and its
-task for a workflow or an agent alone, sanitized here, made one line and cut at TASK_MOST. The task of a shell, a monitor or a watcher, which
-is its command line or its description, is never kept: only its kind is (SEC-11; ruling 13 of phase 2B)."""
+its step of its steps, its elapsed time and its source, each kept only in its own form and within its bound, and its
+task for a workflow or an agent alone, sanitized here, made one line and cut at TASK_MOST. The task of a shell, a
+monitor or a watcher, which is its command line or its description, is never kept: only its kind is (SEC-11; ruling 13
+of phase 2B)."""
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
@@ -42,6 +43,8 @@ BACKGROUND_KEYS = ("kind", "count", "task", "step", "steps", "elapsed", "source"
 BACKGROUND_KINDS = ("workflow", "agent", "bash", "monitor", "watcher")
 TASK_MOST = 80
 ELAPSED = re.compile(r"[0-9]+[hms](?: ?[0-9]+[hms])*")
+ELAPSED_MOST = 16  # the most characters of an elapsed time that is kept: `999h 59m 59s` has 12
+COUNT_MOST = 999_999_999  # the largest count, step or steps that is kept: nine digits
 _TASK_KINDS = ("workflow", "agent")  # the kinds whose task is a name or a description John may read
 _SOURCES = ("pane", "transcript", "pane+transcript")  # where agent-deck says it read the work
 # A remote's name goes into a command line, so it must be neither a flag nor more than one word.
@@ -56,7 +59,7 @@ class Background:
     task: str | None  # a workflow's or an agent's, sanitized, one line of TASK_MOST characters at most; never a shell's
     step: int | None  # a workflow's step
     steps: int | None  # of this many
-    elapsed: str | None  # as agent-deck writes it (ELAPSED)
+    elapsed: str | None  # as agent-deck writes it (ELAPSED), of ELAPSED_MOST characters at most
     source: str | None  # `pane`, `transcript` or `pane+transcript`
 
 
@@ -110,8 +113,9 @@ def _text(value: object) -> str | None:
 
 
 def _count(value: object) -> int | None:
-    """A JSON integer that counts something: an int that is no bool and not negative, else None."""
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+    """A JSON integer that counts something: an int that is no bool, not negative and no more than COUNT_MOST, else
+    None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= COUNT_MOST else None
 
 
 def _task(value: object) -> str | None:
@@ -127,7 +131,8 @@ def parse_background(value: object) -> Background | None:
     """A row's `background_work`, kept to its named sub-keys. None for no value and for an empty one, which is how a
     row says that nothing is in flight; a value that is no object is work of an unknown kind, as R2's rule reads it
     (`background_kind`, `director/direct_threads.py` at 38a1822), and so is an object whose kind agent-deck does not
-    define. A sub-key of another form than its own reads as no value. A task is kept for a workflow and an agent
+    define. A sub-key of another form than its own, or past its bound (COUNT_MOST, ELAPSED_MOST), reads as no value.
+    A task is kept for a workflow and an agent
     alone (`_task`): a shell's, a monitor's or a watcher's is never read into anything (SEC-11)."""
     if not value:
         return None
@@ -139,7 +144,8 @@ def parse_background(value: object) -> Background | None:
     return Background(
         kind=kind, count=_count(kept["count"]), task=_task(kept["task"]) if kind in _TASK_KINDS else None,
         step=_count(kept["step"]), steps=_count(kept["steps"]),
-        elapsed=elapsed if isinstance(elapsed, str) and ELAPSED.fullmatch(elapsed) else None,
+        elapsed=(elapsed if isinstance(elapsed, str) and len(elapsed) <= ELAPSED_MOST and ELAPSED.fullmatch(elapsed)
+                 else None),
         source=source if isinstance(source, str) and source in _SOURCES else None)
 
 

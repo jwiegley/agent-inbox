@@ -4,7 +4,7 @@ import itertools
 
 import pytest
 from agent_inbox.clock import parse_ts
-from agent_inbox.readers.catalog import parse_session
+from agent_inbox.readers.catalog import Background, parse_session
 from agent_inbox.readers.said import RESPONSE_MOST, SAID_MOST, Said, kept_of, said_line
 from agent_inbox.readers.scanstate import PassResult, StateView
 from agent_inbox.sanitize import sanitize
@@ -199,6 +199,26 @@ def test_a_details_first_pass_stands_and_its_cut_counts_the_second_passes_mask()
         "audit ghp_⟨masked 44⟩C3d4 --password hunt⟨masked 17⟩2abc")
     long = "x" * 180 + " --password\nhunter2hunter2abc"               # 209 characters once joined, 211 once masked
     assert doing_line(S(substate_detail=long)) == "x" * 180 + " --password hunt⟨ma…"
+
+# M2, M16 and M40 of the whole-branch review: no doing line passes DETAIL_MOST, whatever its parts' lengths.
+@pytest.mark.parametrize("work", [
+    Background("workflow", None, "t" * 80, 3, 5, "9" * 400 + "s", None),
+    Background("workflow", None, "t" * 80, 10 ** 150, 10 ** 150, None, None),
+    Background("workflow", None, "t" * 500, 3, 5, "6m12s", None),
+    Background("agent", None, None, None, None, "1s " * 5000 + "1s", None),
+    Background("bash", None, None, None, None, "9" * 5000 + "s", None)])
+def test_no_doing_line_passes_200_characters_whatever_its_parts_lengths(work):
+    line = doing_line(dataclasses.replace(S(), background=work))
+    assert len(line) == DETAIL_MOST == 200 and line.endswith("…") and line.startswith(("workflow", "agent", "background shell"))
+
+@pytest.mark.parametrize("work,line", [
+    ({"kind": "workflow", "task": "ledger-check", "step": 3, "steps": 5, "elapsed": "9" * 400 + "s"}, "workflow: ledger-check · 3/5"),
+    ({"kind": "workflow", "task": "ledger-check", "step": 10 ** 4000, "steps": 10 ** 4000, "elapsed": "6m12s"},
+     "workflow: ledger-check · 6m12s"),
+    ({"kind": "workflow", "task": "t" * 500, "step": 999_999_999, "steps": 999_999_999, "elapsed": "999h 59m 59s 59s"},
+     "workflow: " + "t" * 79 + "… · 999999999/999999999 · 999h 59m 59s 59s")])
+def test_a_rows_step_steps_and_elapsed_out_of_their_bounds_are_left_out_of_its_doing_line(work, line):
+    assert doing_line(S(background_work=work)) == line and len(line) <= DETAIL_MOST
 
 def test_a_monitors_and_a_watchers_task_never_reach_the_doing_line_either():
     secret = "curl -H 'Authorization: Bearer LEAKLEAKLEAKLEAKLEAK' https://ci.example/poll"
