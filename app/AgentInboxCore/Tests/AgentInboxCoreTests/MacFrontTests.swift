@@ -142,6 +142,26 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(r.screenLocked(true) == nil && r.screenLocked(false) == nil)
     }
 
+    /// The rule tells whether the app is in front: not after the screen's lock, nor after the background, on a Mac; and on an
+    /// iPhone not after the background.
+    @Test func theRuleTellsWhetherTheAppIsInFront() {
+        var mac = FrontRule(desktop: true)
+        #expect(!mac.isInFront)
+        _ = mac.phase(.inactive)
+        #expect(mac.isInFront)
+        _ = mac.screenLocked(true)
+        #expect(!mac.isInFront)
+        _ = mac.screenLocked(false)
+        #expect(mac.isInFront)
+        _ = mac.phase(.background)
+        #expect(!mac.isInFront)
+        var phone = FrontRule(desktop: false)
+        _ = phone.phase(.active)
+        #expect(phone.isInFront)
+        _ = phone.phase(.background)
+        #expect(!phone.isInFront)
+    }
+
     /// A lock heard before the window's first phase, as the launch replays it, keeps the app out of the front until the
     /// unlock, which then brings it.
     @Test func aLockBeforeTheFirstPhaseDefersTheFront() {
@@ -218,6 +238,41 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(driver.screenLocked(true) == nil && a.mayShowPositronText)
         await driver.phase(.background)?.done.value
         #expect(!a.mayShowPositronText)
+    }
+
+    /// A Mac out of the front, its screen locked, the app hidden or its window minimised, leaves a change of network path to
+    /// its return, whose `foreground()` relearns the path and syncs; in front, another app's included, the change syncs. Before
+    /// the launch has ended nothing goes.
+    @Test func aMacOutOfTheFrontLeavesANetworkChangeToItsReturn() async throws {
+        let clock = TestClock(), f = fake { clock.now }
+        let a = try await launched(platform(f, now: { clock.now }))
+        let driver = FrontDriver(app: a, desktop: true)
+        #expect(driver.networkChanged() == nil)
+        _ = driver.launched()
+        #expect(driver.networkChanged() == nil)
+        await driver.phase(.inactive)?.done.value
+        try await #require(driver.networkChanged()).value
+        await driver.screenLocked(true)?.done.value
+        let sent = f.requests.count
+        #expect(driver.networkChanged() == nil && f.requests.count == sent)
+        await driver.screenLocked(false)?.done.value
+        await driver.phase(.background)?.done.value
+        let syncs = f.requests.filter { $0.path == "/v1/sync" }.count
+        #expect(driver.networkChanged() == nil && f.requests.filter { $0.path == "/v1/sync" }.count == syncs)
+    }
+
+    /// An iPhone's network change syncs and sends the outbox whether or not the app is in front, as in slice 1: out of the
+    /// front, only in the moments before iOS suspends it.
+    @Test func anIPhonesNetworkChangeSyncsOutOfTheFrontAsBefore() async throws {
+        let clock = TestClock(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "ios", now: { clock.now }))
+        let driver = FrontDriver(app: a, desktop: false)
+        _ = driver.launched()
+        await driver.phase(.active)?.done.value
+        await driver.phase(.background)?.done.value
+        let syncs = f.requests.filter { $0.path == "/v1/sync" }.count
+        await driver.networkChanged()?.value
+        #expect(f.requests.filter { $0.path == "/v1/sync" }.count == syncs + 1)
     }
 
     // MARK: The idle purge (§13.13, C1.6)

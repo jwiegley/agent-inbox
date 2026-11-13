@@ -295,11 +295,12 @@ private final class Lifecycle {
         Task { await app.open(url) }
     }
 
-    /// Each path after the first the monitor reports, the one it starts with, that is another than the last (`differs`).
+    /// Each path after the first the monitor reports, the one it starts with, that is another than the last (`differs`): the
+    /// driver tells the app, unless on a Mac the app is out of the front, whose return relearns the path (`FrontDriver`).
     private func pathChanged(to path: NWPath) {
         defer { lastPath = path }
         guard launched, let lastPath, Self.differs(lastPath, path) else { return }
-        Task { await app.networkChanged() }
+        front.networkChanged()
     }
 
     /// Whether `new` is another path than `old`: by its status, its gateways or its interfaces, or by `NWPath`'s own

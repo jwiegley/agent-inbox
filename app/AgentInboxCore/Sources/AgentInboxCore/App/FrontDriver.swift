@@ -1,7 +1,8 @@
 import Foundation
 
 /// Drives `InboxApp` to and from the front by `FrontRule` (§9.4, §11, C1.6, CC-16): each phase of the window and each lock or
-/// unlock of a desktop's screen that the rule turns into a move runs `InboxApp.foreground()` or `InboxApp.background()`.
+/// unlock of a desktop's screen that the rule turns into a move runs `InboxApp.foreground()` or `InboxApp.background()`, and
+/// a change of network path runs `InboxApp.networkChanged()` unless a desktop is out of the front.
 ///
 /// What comes before the app's launch has ended waits for it, and `launched()` then replays the screen's lock before the
 /// window's phase, so that a window shown while the screen is locked does not come to the front. The app target bridges the
@@ -15,6 +16,7 @@ public final class FrontDriver {
     }
 
     private let app: InboxApp
+    private let desktop: Bool
     private var rule: FrontRule
     private var hasLaunched = false
     /// The window's phase and the screen's lock heard before `launched()`, which follow it.
@@ -24,6 +26,7 @@ public final class FrontDriver {
     /// A driver of `app` by the desktop's rule when `desktop`, a Mac's, else by the iPhone's and the iPad's.
     public init(app: InboxApp, desktop: Bool) {
         self.app = app
+        self.desktop = desktop
         rule = FrontRule(desktop: desktop)
     }
 
@@ -58,6 +61,18 @@ public final class FrontDriver {
             return nil
         }
         return run(rule.screenLocked(locked))
+    }
+
+    /// The device's network path changed: `InboxApp.networkChanged()` under way, which syncs and sends the outbox, or `nil`
+    /// when nothing goes. On a desktop out of the front, its screen locked, the app hidden or its window minimised, nothing
+    /// goes, since the app talks to hera from the front alone there, and `foreground()` relearns the path as it comes back
+    /// (§11, §13.7). An iPhone's and an iPad's goes in or out of the front, as before: out of it, only in the moments before
+    /// iOS suspends the app. Before the launch has ended nothing goes.
+    @discardableResult
+    public func networkChanged() -> Task<Void, Never>? {
+        guard hasLaunched, !desktop || rule.isInFront else { return nil }
+        let app = app
+        return Task { await app.networkChanged() }
     }
 
     private func run(_ move: FrontMove?) -> Step? {

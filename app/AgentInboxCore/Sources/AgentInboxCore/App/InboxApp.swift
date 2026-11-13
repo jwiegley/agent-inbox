@@ -355,7 +355,9 @@ public final class InboxApp {
 
     /// The app left the front: the ticks and the time log stop, the Positron text in memory goes (C1.6), the titles in the
     /// flow's lines with it, and the screens' with `positronPurges`, the live loop, the syncs and the flush on their way stop,
-    /// as before the device locks (§13.7), and then hera hears that John left (CC-16).
+    /// as before the device locks (§13.7), and then hera hears that John left (CC-16). A network change after it still syncs
+    /// and flushes (`networkChanged()`): on an iPhone and an iPad in the moments before iOS suspends the app; a Mac's driver
+    /// sends none while the app is out of the front (`FrontDriver.networkChanged()`).
     public func background() async {
         visits += 1
         let visit = visits

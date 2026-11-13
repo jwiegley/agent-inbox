@@ -34,6 +34,11 @@ public struct FrontRule: Sendable {
         self.desktop = desktop
     }
 
+    /// Whether the app is in front, as the rule's last move said.
+    public var isInFront: Bool {
+        inFront
+    }
+
     /// The window's phase changed to `phase`: the move it makes, `nil` when it makes none.
     public mutating func phase(_ phase: WindowPhase) -> FrontMove? {
         self.phase = phase
