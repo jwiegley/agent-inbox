@@ -1,0 +1,338 @@
+"""The notification's composer (C7.1, C7.2, C11.5, C11.11): the title, the body's four parts, the ten rows of
+buttons, the fit rule and its fallback, the replacement and its lines, the summary and the clear, each body checked
+against C7.2's vector or the Home Assistant package's own `problems` template."""
+import json
+import sys
+
+import pytest
+
+from agent_inbox import ids
+from agent_inbox.devfleet import hapackage
+from agent_inbox.model import option
+from agent_inbox.notify import compose
+from agent_inbox.notify.compose import (buttons_served, carries_nonce, compose_clear, compose_item,
+                                        compose_replacement, compose_summary, encode, fits, replacement_text)
+from tests.helpers import contract_blocks, make_ctx, poll
+
+KEY = bytes(range(32))
+TZ = "America/Los_Angeles"
+RISKY = {"level": "risky", "rule": "permission-dialog", "context_word": None}
+OPEN = ("open", "Open", False, False)
+LATER = ("later", "Later", False, False)
+
+
+def D1(**over):
+    """C1.7's first example, D1's item, with `over` over it."""
+    return {**json.loads(contract_blocks("1.7")[0]), **over}
+
+
+def counter():
+    """An Issue that gives the n-th call the nonce of n's 22 digits and records each call's arguments in `calls`."""
+    def issue(*button):
+        issue.calls.append(button)
+        return f"{len(issue.calls):022d}"
+    issue.calls = []
+    return issue
+
+
+def body(item, **kw):
+    return compose_item(item, level="active", key=KEY, tz=TZ, issue=counter(), later=lambda: "L" * 22, **kw)
+
+
+def shown(b):
+    return [(x["kind"], x["title"], x["auth"], x["destructive"]) for x in b["buttons"]]
+
+
+def ask(n, recommended=None, **over):
+    return D1(options=[option(str(i), f"o{i}", recommended=i == recommended) for i in range(1, n + 1)], **over)
+
+
+def test_the_contracts_examples_are_read_where_they_stand_and_a_poll_is_d1_stored(tmp_path):
+    assert json.loads(contract_blocks("1.7")[0])["tag"] == "2805c8d5d9dfcc11"
+    assert [json.loads(block)["op"] for block in contract_blocks("7.2")] == ["notify", "clear"]
+    ctx = make_ctx(tmp_path)
+    item = poll(ctx)
+    assert (item["id"], item["stream"], item["tag"], item["rev"]) == (
+        "qna:2b3b5c56de32", "blocking", "4eb450bb3e22b520", 1)                       # H1: its tag under the test key
+    assert item["ask"] == D1()["ask"] and item["options"] == D1()["options"] and item["notified"] is None
+    other = poll(ctx, item_id="qna:aaaaaaaaaaaa", state="answered", positron=True)
+    assert (other["id"], other["stream"], other["positron"]) == ("qna:aaaaaaaaaaaa", None, True)
+
+def test_c7_2s_example_is_composed_from_d1(monkeypatch):
+    given = iter(["IQ1fYFGJ1gIYLRsnaQhxhg", "q2Lm0s8VbN4cX7zR1tY5wA", "Zp3kR8vT1yW6nB0dF4hJ2A"])
+    monkeypatch.setattr(compose, "group_of", lambda session, key: "5d792aa5e3315692")   # H1: its group is given
+    made = compose_item(D1(), level="active", key=KEY, tz=TZ, issue=lambda *button: next(given))
+    assert made == json.loads(contract_blocks("7.2")[0]) and list(made) == list(json.loads(contract_blocks("7.2")[0]))
+    assert len(made["body"]) == 157 and len(encode(made)) == 1003 and fits(made)
+    assert buttons_served(made) == ["1", "2", "3", "open"] and carries_nonce(buttons_served(made))
+    assert compose_clear("2805c8d5d9dfcc11") == json.loads(contract_blocks("7.2")[1])
+
+def test_the_group_is_the_sessions_and_health_without_one():
+    assert body(D1())["group"] == "f10774211135067e"                     # H1: D1's session under the test key
+    assert body(D1(kind="notice", options=[], asker={**D1()["asker"], "session_id": None}))["group"] == "health"
+    assert not carries_nonce(["later", "open"]) and not carries_nonce([]) and carries_nonce(["later", "read"])
+
+def test_the_title():
+    assert body(D1(kind="yesno", risk={"level": "risky", "rule": "permission-dialog", "context_word": None},
+                   asker={**D1()["asker"], "title": "ingest-worker-2", "host": "andoria-08"}))["title"] == (
+        "YES/NO ! · ingest-worker-2 · andoria-08")
+    for title in (None, "t" * 90, "a\tb", "a\nb"):                       # no title, past 100, a tab, a line break
+        assert body(D1(asker={**D1()["asker"], "title": title}))["title"] == "POLL · hera"
+    assert len(body(D1(asker={**D1()["asker"], "title": "t" * 86}))["title"]) == 100   # exactly 100 is kept
+    assert body(D1(asker={**D1()["asker"], "title": "t" * 87}))["title"] == "POLL · hera"   # and 101 is not
+    untitled = {**D1()["asker"], "title": None}
+    assert body(D1(kind="notice", options=[], risk={**RISKY, "level": "protected"}, asker=untitled))["title"] == (
+        "NOTICE ! · hera")
+    assert body(D1(kind="chat", options=[]))["title"] == "CHAT · ares-pipeline · hera"
+
+def test_the_default_lines_four_forms():
+    last = lambda **over: body(D1(**over))["body"].split("\n")[2]
+    assert last() == "No deadline. The session waits."
+    assert last(default={"text": "hold", "by_text": "17:00Z"}) == "Default by 17:00Z: hold"
+    assert last(default={"text": "hold", "by_text": None}, deadline="2026-11-08T01:00:00.000Z") == "Default by 17:00: hold"
+    assert last(default={"text": "hold", "by_text": None}) == "Default: hold"
+    assert last(deadline="2026-11-08T01:00:00.000Z") == "Deadline 17:00"
+
+def test_a_command_is_the_fourth_part_whole_with_its_warning():
+    made = body(D1(kind="yesno", command={"text": "git push --force origin main", "warning": "This rewrites history",
+                                           "clipped": False},
+                   risk={"level": "risky", "rule": "permission-dialog", "context_word": None},
+                   options=[option("1", "Yes"), option("2", "No")]))
+    assert made["body"].split("\n")[-2:] == ["git push --force origin main", "This rewrites history"]
+    plain = body(D1(command={"text": "make check", "warning": None, "clipped": False}))
+    assert plain["body"].split("\n")[-2:] == ["No deadline. The session waits.", "make check"]
+
+def test_a_chat_and_a_notice_have_the_ask_alone_and_a_part_an_item_lacks_is_left_out():
+    assert body(D1(kind="chat", options=[]))["body"] == D1()["ask"]      # no options line and no default line
+    assert body(D1(kind="notice", options=[], deadline="2026-11-08T01:00:00.000Z"))["body"] == D1()["ask"]
+    assert body(D1(ask=None))["body"] == (
+        "★1 File (2) only · 2 Both files — one migration · 3 Neither: leave café as is\nNo deadline. The session waits.")
+    assert body(D1(options=[]))["body"] == D1()["ask"] + "\nNo deadline. The session waits."
+    empty = body(D1(kind="chat", options=[], ask=None))                  # a body of no characters does not fit
+    assert (empty["body"], shown(empty)) == ("Open it in the app to read it whole.", [LATER, OPEN])
+
+@pytest.mark.parametrize("label, recommended, title", [
+    ("File (2) only", True, "1 File (2) only ★"), ("x" * 20, False, "1 " + "x" * 20), ("x" * 21, False, "1"),
+    ("x" * 21, True, "1 ★"), ("a\nb", True, "1 ★")])
+def test_an_answer_buttons_title(label, recommended, title):
+    made = body(D1(options=[option("1", label, recommended=recommended), option("2", "No")]))
+    assert next(x["title"] for x in made["buttons"] if x["kind"] == "answer" and x["id"].split(":")[2] == "1") == title
+
+def test_a_label_with_a_tab_makes_the_item_unfit():
+    made = body(D1(options=[option("1", "a\tb"), option("2", "No")]))    # the options line carries the tab into the body
+    assert shown(made) == [LATER, OPEN] and made["body"] == "Open it in the app to read it whole."
+
+def test_a_title_that_would_pass_24_characters_gives_the_key_alone():
+    # "12 " + 20 characters + " ★" is 25: the key alone; "9 " + 20 characters + " ★" is 24: kept (C7.2)
+    made = body(D1(options=[option(str(n), "y" * 20, recommended=n == 12) for n in (10, 11, 12)]))
+    assert made["buttons"][0]["title"] == "12 ★"
+    nine = body(D1(options=[option("9", "y" * 20, recommended=True), option("8", "No")]))
+    assert nine["buttons"][0]["title"] == "9 " + "y" * 20 + " ★" and len(nine["buttons"][0]["title"]) == 24
+
+ROWS = [
+    (ask(3, 2), [("answer", "2 o2 ★", False, False), ("answer", "1 o1", False, False), ("answer", "3 o3", False, False), OPEN]),
+    (ask(2, 1), [("answer", "1 o1 ★", False, False), ("answer", "2 o2", False, False), OPEN]),
+    (ask(5, 4), [("answer", "4 o4 ★", False, False), ("answer", "1 o1", False, False), ("answer", "2 o2", False, False), OPEN]),
+    (ask(3), [LATER, ("answer", "1 o1", False, False), ("answer", "2 o2", False, False), ("answer", "3 o3", False, False)]),
+    (ask(2), [LATER, ("answer", "1 o1", False, False), ("answer", "2 o2", False, False), OPEN]),
+    (ask(4), [LATER, OPEN]),
+    (ask(2, 1, kind="yesno", risk=RISKY), [LATER, ("answer", "2 o2", True, True), ("answer", "1 o1 ★", True, True), OPEN]),
+    (ask(3, risk={**RISKY, "level": "protected"}), [LATER, ("answer", "1 o1", True, True), ("answer", "2 o2", True, True),
+                                                    ("answer", "3 o3", True, True)]),
+    (ask(4, 1, risk=RISKY), [LATER, OPEN]),
+    (ask(2, marks={**D1()["marks"], "needs_pane": "Answer in the pane"}), [LATER, OPEN]),
+    (D1(options=[option("1", "o1", enabled=False), option("2", "o2", enabled=False)]), [LATER, OPEN]),
+    (D1(kind="chat", options=[]), [LATER, ("reply", "Reply", True, False), ("done", "Done for now", False, False), OPEN]),
+    (D1(kind="notice", options=[]), [("read", "Mark read", False, False), OPEN])]
+
+@pytest.mark.parametrize("item, buttons", ROWS)
+def test_the_ten_rows_of_buttons(item, buttons):
+    assert shown(body(item)) == buttons
+
+def test_the_first_row_that_fits_decides():
+    pane = {**D1()["marks"], "needs_pane": "Answer in the pane"}
+    assert shown(body(D1(kind="notice", options=[], marks=pane))) == [LATER, OPEN]   # needs the pane, before a notice
+    assert shown(body(D1(kind="chat", options=[], risk=RISKY))) == [                 # a chat, before its risk
+        LATER, ("reply", "Reply", True, False), ("done", "Done for now", False, False), OPEN]
+    assert shown(body(ask(2, risk=RISKY))) == [                                      # a risky poll of two keeps its order
+        LATER, ("answer", "1 o1", True, True), ("answer", "2 o2", True, True), OPEN]
+    one = D1(kind="yesno", risk=RISKY, options=[option("1", "Yes", enabled=False), option("2", "No")])
+    assert shown(body(one)) == [LATER, ("answer", "2 No", True, True), OPEN]         # a yesno with one option to type
+    assert shown(body(ask(2, kind="yesno"))) == [                                    # a routine yesno keeps its order
+        LATER, ("answer", "1 o1", False, False), ("answer", "2 o2", False, False), OPEN]
+    assert shown(body(ask(2, 2, kind="yesno"))) == [
+        ("answer", "2 o2 ★", False, False), ("answer", "1 o1", False, False), OPEN]
+
+def test_disabled_options_are_in_the_body_and_never_buttons_and_the_thresholds_count_the_enabled():
+    options = [option("1", "o1"), option("2", "o2", enabled=False), option("3", "o3"), option("4", "o4")]
+    made = body(D1(options=options))
+    assert "1 o1 · 2 o2 · 3 o3 · 4 o4" in made["body"]
+    assert shown(made) == [LATER, ("answer", "1 o1", False, False), ("answer", "3 o3", False, False),
+                           ("answer", "4 o4", False, False)]                      # three enabled: the row of up to 3
+    assert shown(body(D1(options=[option("1", "o1", recommended=True, enabled=False), option("2", "o2")])))[0] == LATER
+
+def test_every_button_id_carries_the_items_tag_its_choice_and_a_nonce_of_its_own():
+    issue = counter()
+    made = compose_item(D1(), level="passive", key=KEY, tz=TZ, issue=issue, later=lambda: "L" * 22)
+    ids_ = [x["id"] for x in made["buttons"] if x["kind"] == "answer"]
+    assert ids_ == [f"AINBOX:2805c8d5d9dfcc11:{n}:{n:022d}" for n in (1, 2, 3)]
+    assert issue.calls == [("1", "answer", False, False), ("2", "answer", False, False), ("3", "answer", False, False)]
+    assert made["buttons"][-1] == {"kind": "open", "id": None, "title": "Open", "auth": False, "destructive": False,
+                                   "placeholder": None, "uri": "agentinbox://item/2805c8d5d9dfcc11"}
+    assert made["level"] == "passive" and made["action_data"] == {"tag": "2805c8d5d9dfcc11"}
+    later = body(ask(4))["buttons"][0]
+    assert later == {"kind": "later", "id": "AINBOX:2805c8d5d9dfcc11:later:" + "L" * 22, "title": "Later", "auth": False,
+                     "destructive": False, "placeholder": None, "uri": None}
+
+def test_reply_mark_read_and_done_for_now_carry_their_choices_and_a_risky_answer_its_flags():
+    issue = counter()
+    chat = compose_item(D1(kind="chat", options=[]), level="active", key=KEY, tz=TZ, issue=issue,
+                        later=lambda: "L" * 22)
+    assert issue.calls == [("reply", "reply", True, False), ("done", "done", False, False)]   # in the buttons' order
+    assert [x["id"] for x in chat["buttons"]] == [
+        "AINBOX:2805c8d5d9dfcc11:later:" + "L" * 22, f"AINBOX:2805c8d5d9dfcc11:reply:{1:022d}",
+        f"AINBOX:2805c8d5d9dfcc11:done:{2:022d}", None]
+    assert buttons_served(chat) == ["later", "reply", "done", "open"] and chat["buttons"][1]["placeholder"] is None
+    issue = counter()
+    notice = compose_item(D1(kind="notice", options=[]), level="time-sensitive", key=KEY, tz=TZ, issue=issue)
+    assert issue.calls == [("read", "read", False, False)] and buttons_served(notice) == ["read", "open"]
+    assert notice["buttons"][0]["id"] == f"AINBOX:2805c8d5d9dfcc11:read:{1:022d}"
+    assert notice["level"] == "time-sensitive"
+    issue = counter()
+    risky = compose_item(ask(2, 1, kind="yesno", risk=RISKY), level="active", key=KEY, tz=TZ, issue=issue)
+    assert issue.calls == [("2", "answer", True, True), ("1", "answer", True, True)]
+    assert buttons_served(risky) == ["later", "2", "1", "open"]
+    assert ids.NONCE.fullmatch(risky["buttons"][0]["id"].split(":")[3])               # Later's own, never issued
+
+@pytest.mark.parametrize("over", [
+    {"ask": "x" * 1500},                                                          # the body passes 1,500 characters
+    {"command": {"text": "printf 'a\tb'", "warning": None, "clipped": False}},     # a tab, which the script refuses
+    {"ask": "é" * 1380},                                    # a body of 1,490 characters, a webhook body of 3,716 bytes
+    {"command": {"text": "c" * 4096, "warning": None, "clipped": False}}])
+def test_an_item_that_does_not_fit_keeps_its_title_and_takes_later_and_open(over):
+    issue = counter()
+    made = compose_item(D1(**over), level="active", key=KEY, tz=TZ, issue=issue, later=lambda: "L" * 22)
+    assert made["title"] == "POLL · ares-pipeline · hera" and made["body"] == "Open it in the app to read it whole."
+    assert shown(made) == [LATER, OPEN] and issue.calls == [] and fits(made)
+
+def test_the_fit_rule_is_the_one_measure():
+    exact = D1(ask="x" * (1500 - (157 - len(D1()["ask"]))))                        # a body of exactly 1,500
+    assert len(body(exact)["body"]) == 1500 and shown(body(exact))[-1] == OPEN and len(shown(body(exact))) == 4
+    wide = D1(ask="é" * 1380)                                                      # within the characters, past the bytes
+    assert len(wide["ask"]) + 110 == 1490 and shown(body(wide)) == [LATER, OPEN]
+    assert len(shown(body(D1(ask="e" * 1380)))) == 4                               # the same characters in 1 byte each fit
+    made = body(D1())
+    assert fits(made) and not fits({**made, "body": ""}) and not fits({**made, "body": "x" * 1501})
+    assert fits({**made, "body": "a\nb"}) and not fits({**made, "body": "a\tb"})
+    room = 3000 - len(encode({**made, "body": ""}))                               # 3,000 bytes fit, and one more does not
+    edge = {**made, "body": "é" * 1000 + "x" * (room - 2000)}
+    assert len(encode(edge)) == 3000 and len(edge["body"]) < 1500 and fits(edge)
+    assert not fits({**edge, "body": edge["body"] + "x"}) and not fits({**edge, "title": edge["title"] + "x"})
+
+def test_a_positron_item_says_only_positron_item():
+    issue = counter()
+    made = compose_item(D1(positron=True), level="active", key=KEY, tz=TZ, issue=issue, later=lambda: "L" * 22)
+    assert (made["title"], made["body"], shown(made), issue.calls) == ("", "Positron item", [LATER, OPEN], [])
+    assert "ares-pipeline" not in encode(made).decode() and "migration" not in encode(made).decode()
+
+def test_a_replacement_keeps_the_tag_and_drops_the_buttons():
+    closed = D1(state="resolved_elsewhere", stream=None,
+                reason={"code": "answered_in_pane", "text": "Answered in the pane: 2", "at": "2026-11-07T22:21:00.000Z"})
+    text = replacement_text(closed, "withdrawn", TZ)
+    assert text == "Answered in the pane: 2 · 14:21"
+    made = compose_replacement(closed, text, key=KEY)
+    assert (made["level"], made["buttons"], made["body"], made["title"], made["tag"]) == (
+        "passive", [], text, "POLL · ares-pipeline · hera", "2805c8d5d9dfcc11")
+    assert list(made) == list(json.loads(contract_blocks("7.2")[0]))
+    assert (made["group"], made["url"], made["action_data"]) == (
+        "f10774211135067e", "agentinbox://item/2805c8d5d9dfcc11", {"tag": "2805c8d5d9dfcc11"})
+    done = D1(kind="chat", reason={"code": "done_for_now", "text": "Done for now 14:21", "at": "2026-11-07T22:21:00.000Z"})
+    assert replacement_text(done, "withdrawn", TZ) == "Done for now 14:21"          # it carries its own time
+    quoted = D1(reason={"code": "default_applied", "text": "Default applied: a\tb, 17:00Z", "at": "2026-11-08T01:00:00.000Z"})
+    assert replacement_text(quoted, "withdrawn", TZ) == "Default applied 17:00Z"   # the Positron form quotes nothing
+    timed = D1(reason={"code": "default_applied", "text": "Default applied: at 09:30Z\tor so, 17:00Z",
+                       "at": "2026-11-08T01:00:00.000Z"})
+    assert replacement_text(timed, "withdrawn", TZ) == "Default applied 17:00Z"    # the time at the text's end, not the default's
+    untimed = D1(reason={"code": "default_applied", "text": "Default applied: a\tb", "at": "2026-11-08T01:00:00.000Z"})
+    assert replacement_text(untimed, "withdrawn", TZ) == "Not sent"                # no time to be had: nothing is guessed
+    assert compose_replacement(D1(positron=True), "Marked read · 14:21", key=KEY)["title"] == ""
+    assert replacement_text(D1(), "answered_in_pane", TZ, key="2") == "Not sent: already answered in the pane (2)"
+    assert replacement_text(D1(), "paused", TZ) == "Not sent: answers paused on hera"
+
+def test_a_withdrawn_line_whose_reason_carries_its_own_time_stands_alone():
+    at = "2026-11-08T01:00:30.000Z"
+    closed = lambda code, text, **over: D1(reason={"code": code, "text": text, "at": at}, **over)
+    for code, text in (("default_applied", "Default applied: hold, 17:00Z"), ("cleared", "Running again 17:00"),
+                       ("not_applied", "Default applied 17:00Z: hold; your 2 was not applied")):
+        assert replacement_text(closed(code, text), "withdrawn", TZ) == text
+    withdrawn = lambda *reason, **over: replacement_text(closed(*reason, **over), "withdrawn", TZ)
+    assert withdrawn("dropped", "Dropped: hold applies") == "Dropped: hold applies · 17:00"
+    assert withdrawn("dropped", "Dropped 17:00", positron=True) == "Dropped 17:00"   # a Positron item's carries its own
+    assert withdrawn("marked_read", "Marked read", positron=True) == "Marked read · 17:00"
+
+def test_a_line_that_cannot_go_as_it_stands_takes_its_positron_form_or_not_sent():
+    at = "2026-11-08T01:00:30.000Z"
+    closed = lambda code, text, **over: D1(reason={"code": code, "text": text, "at": at}, **over)
+    answered = {"choice": "2"}                                                    # all that the form reads of an answer
+    broken = closed("not_applied", "Default applied 17:00Z: at 09:30Z\nor so; your 2 was not applied", answer=answered)
+    assert replacement_text(broken, "withdrawn", TZ) == "Default applied 17:00Z; your 2 was not applied"
+    for answer in (None, {"choice": None}, {"choice": "2\t"}):               # no key to be had, or one that cannot go
+        assert replacement_text({**broken, "answer": answer}, "withdrawn", TZ) == "Not sent"
+    moved = closed("not_applied", "Was: Default applied 17:00Z\nhold; your 2 was not applied", answer=answered)
+    assert replacement_text(moved, "withdrawn", TZ) == "Not sent"                 # not where the template has it
+    late = closed("not_applied", "Default applied: a\nb at 09:30Z; your 2 was not applied", answer=answered)
+    assert replacement_text(late, "withdrawn", TZ) == "Not sent"                  # the time is read at the text's start
+    assert replacement_text(closed("dropped", "Dropped: a\tb applies"), "withdrawn", TZ) == "Dropped 17:00"
+    twice = closed("default_applied", "Default applied: a, 09:30Z\tb, 17:00Z")   # a default that ends as the text does
+    assert replacement_text(twice, "withdrawn", TZ) == "Default applied 17:00Z"
+    long = closed("default_applied", "Default applied: " + "d" * 1500 + ", 17:00Z")
+    assert replacement_text(long, "withdrawn", TZ) == "Default applied 17:00Z"   # past the body's 1,500 characters
+    whole = closed("default_applied", "Default applied: " + "d" * 1475 + ", 17:00Z")
+    assert len(replacement_text(whole, "withdrawn", TZ)) == 1500                  # exactly 1,500 goes as it stands
+    assert replacement_text(closed("answered_in_pane", "Answered in the pane: a\tb"), "withdrawn", TZ) == "Not sent"
+    assert replacement_text(D1(), "answered_in_pane", TZ, key="a\nb") == "Not sent"   # a code with no Positron form
+    assert replacement_text(D1(), "unconfirmed", TZ) == "Unconfirmed: check the pane"
+    assert replacement_text(D1(), "changed", TZ) == "Not sent: the question changed"
+    assert replacement_text(D1(), "not_sent", TZ) == "Not sent"
+
+def test_the_summary():
+    made = compose_summary(KEY, n=12, host="andoria-08", level="active")
+    assert made == {"v": 1, "op": "notify", "title": "Agent inbox", "body": "12 blocking items from andoria-08",
+                    "level": "active", "tag": "52594a91128aeb51", "group": "8db04248183744a8", "url": "agentinbox://stream",
+                    "action_data": {"tag": "52594a91128aeb51"},
+                    "buttons": [{"kind": "open", "id": None, "title": "Open", "auth": False, "destructive": False,
+                                 "placeholder": None, "uri": "agentinbox://stream"}]}
+    assert compose_summary(KEY, n=1, host="hera", level="passive")["body"] == "1 blocking item from hera"
+    assert compose_summary(KEY, n=2, host=None, level="passive")["body"] == "2 blocking items"
+    assert compose_summary(KEY, n=1, host=None, level="passive")["body"] == "1 blocking item"
+
+def test_every_composed_body_passes_the_packages_own_template():
+    bodies = [body(item) for item, _ in ROWS]
+    bodies += [body(D1(positron=True)), body(D1(ask="x" * 1500)), compose_summary(KEY, n=3, host=None, level="active"),
+               compose_clear("2805c8d5d9dfcc11"), compose_replacement(D1(), "Not sent", key=KEY),
+               body(D1(asker={**D1()["asker"], "title": "t" * 120})),
+               body(D1(options=[option("1", "a\nb"), option("2", "x" * 40)]))]
+    for made in bodies:
+        assert hapackage.problems(json.loads(encode(made))) == [], made["title"]
+    assert hapackage.problems({**bodies[0], "extra": 1}) == ["keys"]
+    assert "title" in hapackage.problems({**bodies[0], "title": "a\tb"})
+
+def test_the_template_names_what_it_refuses():
+    made = body(D1())
+    assert hapackage.problems(None) == ["call"] and hapackage.problems([made]) == ["call"]
+    assert hapackage.problems({"v": 1, "op": "clear", "tag": "2805c8d5d9dfcc11", "level": "active"}) == ["keys"]
+    assert hapackage.problems({**made, "body": "a\tb"}) == ["body"]
+    assert hapackage.problems({**made, "buttons": made["buttons"] + [made["buttons"][-1]]}) == ["buttons"]
+    assert hapackage.problems({**made, "buttons": [{**made["buttons"][0], "title": "x" * 25}]}) == ["button 1"]
+
+def test_the_package_is_unavailable_without_its_file_or_its_two_libraries(monkeypatch, tmp_path):
+    with monkeypatch.context() as patch:
+        patch.setattr(hapackage, "PACKAGE", tmp_path / "agent_inbox.yaml")
+        with pytest.raises(hapackage.Unavailable, match="no package file at .*agent_inbox.yaml"):
+            hapackage.problems({})
+    for name in ("jinja2", "yaml"):
+        with monkeypatch.context() as patch:
+            patch.setitem(sys.modules, name, None)                        # an import of it is an ImportError
+            with pytest.raises(hapackage.Unavailable, match=f"`{name}` cannot be imported"):
+                hapackage.problems({})
+    assert hapackage.problems(compose_clear("2805c8d5d9dfcc11")) == []    # and with all three it renders again

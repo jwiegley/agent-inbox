@@ -8,6 +8,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -38,6 +39,7 @@ from agent_inbox.devfleet import fleet
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER, data_dir
+from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
@@ -595,6 +597,31 @@ def until_sync(done: Callable[[], object], timeout: float = 10.0, interval: floa
     while not done():
         assert time.monotonic() < deadline, "timed out"
         time.sleep(interval)
+
+
+# The contracts, whose examples and vectors the tests read where they stand.
+CONTRACTS = (Path(__file__).resolve().parents[2] / "docs" / "superpowers" / "specs"
+             / "2026-11-07-agent-inbox-contracts.md")
+
+
+def contract_blocks(section: str) -> list[str]:
+    """The fenced `json` blocks of the contracts' section `### <section> `, in order, each as the text between its
+    fences: the contracts' examples are read from the contracts, never copied. The section runs to the next heading of
+    its level or above. A block need not be JSON, since an example may hold an ellipsis; a section the contracts lack
+    is an IndexError."""
+    text = CONTRACTS.read_text(encoding="utf-8")
+    body = re.split(r"^#{2,3} ", text.split(f"\n### {section} ", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
+    return re.findall(r"^```json\n(.*?)^```$", body, re.MULTILINE | re.DOTALL)
+
+
+def poll(ctx: Context, item_id: str = "qna:2b3b5c56de32", **fields: object) -> dict:
+    """C1.7's first example, D1's item, stored in `ctx`'s store under `item_id` with `fields` over it, and returned as
+    stored: a blocking, routine poll with option 1 recommended. Its `stream` is the one its state gives it
+    (`lifecycle.stream_of`), and the store fills its `seq`, `rev`, `display_digest` and `tag`, the last from the
+    context's tag key."""
+    item = {**json.loads(contract_blocks("1.7")[0]), "id": item_id, **fields}
+    item["stream"] = stream_of(item)
+    return put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
 
 
 def open_ids(ctx: Context) -> list[str]:

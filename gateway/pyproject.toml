@@ -4,6 +4,11 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = ["aiohttp", "cryptography"]
 
+# The record of the development dependencies, which are installed by name (README.md): nothing installs this package.
+# jinja2 and PyYAML render the Home Assistant package, in `dev-fleet ha` and the tests; production imports neither.
+[project.optional-dependencies]
+dev = ["pytest", "jinja2", "pyyaml"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
