@@ -149,6 +149,7 @@ class FleetCollector:
         self.mail = MailReader(ctx)  # the topics and hera's mail pause (C3.7)
         self.said = SaidReader(ctx)  # the sessions' last responses, for the two session reads (CC-53, CC-54)
         self.rev = 0  # `fleet_rev`: 0 before the first build
+        self._began = ctx.clock.now()  # when it was made: hera's `since` until hera's first listing (`_build`)
         self._fed = False  # whether a tick has fed it
         self._stewards: dict[str, StewardFiles] = {}  # the stewards' files held, and when they were read
         self._stewards_at: float | None = None
@@ -259,6 +260,12 @@ class FleetCollector:
         catalog = ctx.catalog
         hosts = {} if catalog is None else catalog.hosts()
         by_host = [] if catalog is None else catalog.by_host()
+        if catalog is not None and HERA not in hosts:
+            # C3.7's `hosts` is hera first, and the app's header reads `hosts[0]` as hera. Until hera's first listing
+            # has returned the catalog names no hera, though a remote's round may have ended: its row is served all
+            # the same, not reached since the collector was made, with no listing (M29 of the whole-branch review).
+            hosts[HERA] = HostState(False, self._began, None)
+            by_host.insert(0, (HERA, []))
         listed = {} if catalog is None else catalog.sessions()
         # The Conductors: the director and the stewards among the conductors named, each with the listing's session
         # that agent-deck names its own, picked by the one evidence rule whether or not conductors are enabled. A pick

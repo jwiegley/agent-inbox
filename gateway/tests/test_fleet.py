@@ -216,6 +216,26 @@ def test_a_remotes_row_has_no_role_whatever_it_names(tmp_path):
     assert [(h["host"], h["period_s"], h["listed"], h["mail_paused"]) for h in body["hosts"]] == [
         ("hera", 10, 3, None), ("andoria-08", 60, 1, None)]                      # no doctor read yet: hera's mark is null
 
+def test_hera_is_the_first_host_from_the_first_snapshot(tmp_path):                # M29 of the review; C3.7 `hosts`
+    # The app's header takes `hosts[0]` for hera. Before hera's first listing has returned, a remote's round may have:
+    # hera's row is served all the same, not yet reached, since the collector was made, with no listing and no session.
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    rows = json.loads((FIXTURES / "catalog_list.json").read_text())
+    replies = {("list",): rows, ("remote", "list"): [{"name": "andoria-08"}],
+               ("remote", "sessions", "andoria-08"): {"sessions": [{**rows[0], "id": ANDORIA}], "errors": []}}
+    ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(replies, []))
+    unlisted = {"host": "hera", "reachable": False, "since": "2026-11-07T22:20:10.000Z", "as_of": None, "period_s": 10,
+                "listed": 0, "archived": 0, "mail_paused": None}
+    assert body_of(ctx)["hosts"] == [unlisted]                                   # no round yet
+    ctx.clock.advance(1); run(ctx.catalog.refresh_remotes()); body = body_of(ctx)
+    assert [host["host"] for host in body["hosts"]] == ["hera", "andoria-08"] and body["hosts"][0] == unlisted
+    assert [row["id"] for row in body["sessions"]] == [ANDORIA]
+    ctx.clock.advance(1); run(ctx.catalog.refresh_local()); body = body_of(ctx)
+    assert [host["host"] for host in body["hosts"]] == ["hera", "andoria-08"]
+    assert body["hosts"][0] == {**unlisted, "reachable": True, "since": "2026-11-07T22:20:12.000Z",
+                                "as_of": "2026-11-07T22:20:12.000Z", "listed": 3}
+    ctx.catalog = None; assert body_of(ctx)["hosts"] == []                       # with no catalog there is no host to name
+
 def test_the_snapshot_holds_no_said_doing_or_response_and_a_positron_title_whole(tmp_path):   # C1.6, ruling 5
     ex = example_fleet(tmp_path); body = body_of(ex.ctx); text = json.dumps(body)
     # each as a key: the example's own reason code `background_workflow` holds the last one's letters
