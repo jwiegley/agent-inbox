@@ -13,24 +13,35 @@ public enum FleetShown: Hashable, Sendable {
     case topic(String)
 }
 
-/// The fleet as the dashboard holds it (§10; C2.4, C3.7): the snapshot of `GET /v1/fleet`, and when it is read again.
+/// The fleet as the dashboard holds it (§10; C2.4, C3.7): the snapshot of `GET /v1/fleet`, and when it is read again; and
+/// the said and doing lines of the rows on screen, which `GET /v1/sessions?ids=` serves, and when they are asked for.
 ///
 /// The snapshot is read only while a fleet view is shown: when one opens, on a return to the foreground, on reconnection,
 /// on a `fleet` frame whose revision is not the held snapshot's, and every 30 s counted from the last read, so that the
 /// ages and the grey stay true on a quiet fleet. While none is shown nothing of a frame is kept.
 ///
-/// The fleet serves every title whole, a Positron session's included, so it lives in this model, in memory, and nowhere
-/// else: it reaches no store, outbox or log, and `forget()` drops it at every purge of Positron text (C1.6, §13.13).
+/// The rows' lines are asked for only while the Fleet itself is shown and the snapshot serves the sessions: when the set
+/// of rows on screen changes, at most once every 2 s, and again 30 s after the last ask (`FleetVisible`).
+///
+/// The fleet serves every title whole, a Positron session's included, and the on-screen read every session's said line
+/// and doing text, so they live in this model, in memory, and nowhere else: they reach no store, outbox or log, and
+/// `forget()` drops them at every purge of Positron text (C1.6, §13.13).
 @MainActor @Observable
 public final class FleetModel {
     /// The snapshot as last read; `nil` before the first read and after `forget()`. A read that fails leaves it as it was.
     public private(set) var snapshot: FleetResponse?
     /// The device's clock when `snapshot` was read; `nil` when `snapshot` is.
     public private(set) var readAt: Date?
-    /// Why the last read, or the last chat that was opened, failed: hera's `error.reason` as it stands for a refusal, or the
-    /// offline line when no answer came that could be read. `nil` after one that worked.
+    /// Each session's said and doing lines as the on-screen read last served them (C3.7), by the session's id.
+    public private(set) var reads: [String: SessionRead] = [:]
+    /// The `at` of the on-screen read that served each of `reads`: a said line is grey by it (`FleetGrey.readIsGrey`).
+    public private(set) var readsAt: [String: WireTime] = [:]
+    /// Why the last read of the snapshot, or the last chat that was opened, failed: hera's `error.reason` as it stands for
+    /// a refusal, or the offline line when no answer came that could be read. `nil` after one that worked. An ask for the
+    /// rows' lines never sets it.
     public private(set) var line: String?
-    /// Counts the calls of `forget()`. A read keeps its reply only while this is what it was when the read began.
+    /// Counts the calls of `forget()`. A read, of the snapshot or of the rows on screen, keeps its reply only while this is
+    /// what it was when the read began.
     public private(set) var epoch = 0
     /// Counts the calls of `tick(now:)`, so that a view that reads it is drawn again as the clock moves.
     public private(set) var ticks = 0
@@ -54,6 +65,13 @@ public final class FleetModel {
     @ObservationIgnored private var again = false
     /// The device's clock when the last read began; `nil` before the first one and after `forget()`.
     @ObservationIgnored private var lastReadBegan: Date?
+    /// The session rows each Fleet view has on screen, in screen order, the views in the order they first told theirs. A
+    /// view that shows none is not listed.
+    @ObservationIgnored private var rowsByView: [(view: UUID, ids: [String])] = []
+    /// When the rows on screen are asked for, and which of them.
+    @ObservationIgnored private var visible = FleetVisible()
+    /// An ask for the rows on screen is on its way: none begins until it has ended.
+    @ObservationIgnored private var asking = false
 
     /// A model over `client`. `now` is the device's clock, `offlineLine` gives the connection's offline line, and `mayRead`
     /// says whether a read may begin.
@@ -69,9 +87,9 @@ public final class FleetModel {
 
     // MARK: What is held
 
-    /// Nothing of the fleet is in memory.
+    /// Nothing of the fleet is in memory: no snapshot, and no row's line.
     public var isEmpty: Bool {
-        snapshot == nil
+        snapshot == nil && reads.isEmpty && readsAt.isEmpty
     }
 
     /// The snapshot serves the sessions. An older gateway's does not, and the Fleet is then slice 1's conductors list
@@ -125,6 +143,25 @@ public final class FleetModel {
         shown[what] = count > 1 ? count - 1 : nil
     }
 
+    /// The Fleet view `view` has the rows of the sessions `ids` on screen, in screen order; `[]` when it has none, which
+    /// drops that view's rows alone. Two Fleet views can show at once (the iPad's content column and the Fleet's own
+    /// window), so each view's rows are kept under its own name. The next `tick(now:)` asks for what is due of them.
+    public func rowsShown(_ ids: [String], by view: UUID) {
+        let place = rowsByView.firstIndex { $0.view == view }
+        switch (place, ids.isEmpty) {
+        case (let place?, true): rowsByView.remove(at: place)
+        case (let place?, false): rowsByView[place].ids = ids
+        case (nil, true): break
+        case (nil, false): rowsByView.append((view, ids))
+        }
+    }
+
+    /// The sessions whose rows are on screen: the views' rows in the order the views first told theirs, each id once.
+    private var rowsOnScreen: [String] {
+        var seen: Set<String> = []
+        return rowsByView.flatMap(\.ids).filter { seen.insert($0).inserted }
+    }
+
     // MARK: When the snapshot is read
 
     /// Reads the snapshot (`GET /v1/fleet`) and returns once it has been read. There are never two reads at once: a call
@@ -163,28 +200,40 @@ public final class FleetModel {
     }
 
     /// The clock moved to `now`: while a fleet view is shown, the snapshot is read once 30 s have passed since the last read
-    /// began, whatever the frames, so that a quiet fleet neither freezes nor greys (C3.7).
+    /// began, whatever the frames, so that a quiet fleet neither freezes nor greys (C3.7); and then the rows on screen are
+    /// asked for their lines when that is due (`askForRows(now:)`).
     ///
     /// A `now` earlier than the last read's start means that the device's clock was set back; it counts as due, so that no
     /// read waits for the clock to catch up with where it was.
     public func tick(now: Date) async {
         ticks += 1
         guard showing else { return }
-        if let lastReadBegan {
-            let since = now.timeIntervalSince(lastReadBegan)
-            guard since < 0 || since >= Self.readEvery else { return }
+        if snapshotIsDue(at: now) {
+            await refresh()
         }
-        await refresh()
+        await askForRows(now: now)
     }
 
-    /// Drops everything held: the snapshot, its time and the line. The app calls it at every purge of Positron text
-    /// (C1.6, §13.13). The views that are shown stay counted, and a read that is on its way keeps nothing when it arrives.
+    /// Whether a tick at `now` reads the snapshot: none has been read since the last `forget()`, or 30 s have passed since
+    /// the last read began, or the clock was set back behind it.
+    private func snapshotIsDue(at now: Date) -> Bool {
+        guard let lastReadBegan else { return true }
+        let since = now.timeIntervalSince(lastReadBegan)
+        return since < 0 || since >= Self.readEvery
+    }
+
+    /// Drops everything held: the snapshot, its time, the rows' lines and the line, and resets the pace of the rows' asks.
+    /// The app calls it at every purge of Positron text (C1.6, §13.13). The views that are shown stay counted and their
+    /// rows stay told, and a read that is on its way, of the snapshot or of the rows, keeps nothing when it arrives.
     public func forget() {
         epoch += 1
         snapshot = nil
         readAt = nil
+        reads = [:]
+        readsAt = [:]
         line = nil
         lastReadBegan = nil
+        visible.reset()
     }
 
     // MARK: A chat
@@ -239,6 +288,49 @@ public final class FleetModel {
             line = refusal.error.reason
         case .failure:
             line = offlineLine()
+        }
+    }
+
+    // MARK: The on-screen read
+
+    /// Asks for the lines of the rows on screen (`GET /v1/sessions?ids=`, C3.7) when `FleetVisible` says an ask is due at
+    /// `now`: only while the Fleet itself is shown, the snapshot serves the sessions and `mayRead()` holds, and never while
+    /// another ask is on its way. A tick that asks for none starts no pace.
+    ///
+    /// The reply is kept only in the epoch the ask began in. What it serves replaces those sessions' lines, with its `at`.
+    /// A 429 waits its `retry_after_s` and changes nothing. A 404 `not_found` is an older gateway's answer (C3.7 "An older
+    /// gateway"): the snapshot is read again, and no line is shown for it. Any other failure leaves the lines as they
+    /// were, a 429 that names no wait included, and none of them touches `line`: the rows are asked for again at the pace.
+    private func askForRows(now: Date) async {
+        guard isShown(.fleet), servesSessions, !asking, mayRead() else { return }
+        guard let ids = visible.due(visible: rowsOnScreen, now: now) else { return }
+        asking = true
+        let began = epoch
+        let reply: Result<SessionsRead, any Error>
+        do {
+            reply = .success(try await client.call(.sessions(ids: ids)))
+        } catch {
+            reply = .failure(error)
+        }
+        asking = false
+        guard epoch == began else { return }
+        switch reply {
+        case .success(let read):
+            var lines = reads, times = readsAt
+            for session in read.sessions {
+                lines[session.id] = session
+                times[session.id] = read.at
+            }
+            reads = lines
+            readsAt = times
+        case .failure(GatewayError.refused(429, let refusal)):
+            if let wait = refusal.error.retryAfterS {
+                visible.rateLimited(for: TimeInterval(wait), at: self.now())
+            }
+        case .failure(GatewayError.refused(404, let refusal)) where refusal.error.code == "not_found":
+            await refresh()
+        case .failure:
+            break
         }
     }
 }

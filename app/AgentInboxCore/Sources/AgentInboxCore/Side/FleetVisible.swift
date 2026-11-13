@@ -1,0 +1,66 @@
+import Foundation
+
+/// When the rows on screen are asked for their said and doing lines, and which of them (C3.7, CC-53): one
+/// `GET /v1/sessions?ids=` names at most 50 sessions, the first 50 in screen order; it is made when the set of rows on
+/// screen changes, at most once every 2 s, and again 30 s after the last one while rows stay on screen; after a 429, not
+/// before its `retry_after_s`.
+///
+/// It holds no session's words, only which ids were asked for and when.
+public struct FleetVisible: Sendable {
+    /// The most ids one ask names (CC-53).
+    private static let most = 50
+    /// The least time between two asks, in seconds.
+    private static let pace: TimeInterval = 2
+    /// How long after an ask the same rows are asked for again, in seconds.
+    private static let again: TimeInterval = 30
+
+    /// When `due` last gave ids; `nil` before it first does and after `reset()`.
+    private var askedAt: Date?
+    /// The set `due` last gave; `nil` when none has been given, and when the ask that named it was refused with a 429.
+    private var asked: Set<String>?
+    /// When hera last refused an ask with 429, and for how long it asked the rows to wait.
+    private var limited: (at: Date, for: TimeInterval)?
+
+    public init() {}
+
+    /// The ids to ask for at `now`, or `nil` when no ask is due.
+    ///
+    /// `visible` is the sessions whose rows are on screen, in screen order, each once. The ids are its first 50, in its
+    /// order. They are given when none has been asked for yet; when their set is not the set last asked and 2 s have
+    /// passed since the last ask; and when 30 s have passed since it. Otherwise, with no row on screen, and within the
+    /// wait a 429 asked for (`rateLimited(for:at:)`), `due` gives `nil`.
+    ///
+    /// A device clock set back stops nothing: a `now` earlier than the last ask counts as 2 s and as 30 s passed, and a
+    /// 429's wait holds only while `now` is at or after the 429's time and less than its seconds after it.
+    ///
+    /// Giving ids starts the pace from `now`; `nil` does not.
+    public mutating func due(visible: [String], now: Date) -> [String]? {
+        guard !visible.isEmpty else { return nil }
+        if let limited {
+            let waited = now.timeIntervalSince(limited.at)
+            if waited >= 0 && waited < limited.for { return nil }
+        }
+        let ids = Array(visible.prefix(Self.most)), set = Set(ids)
+        if let askedAt {
+            let since = now.timeIntervalSince(askedAt)
+            let changed = set != asked
+            guard since < 0 || since >= Self.again || (changed && since >= Self.pace) else { return nil }
+        }
+        askedAt = now
+        asked = set
+        limited = nil
+        return ids
+    }
+
+    /// hera refused an ask at `now` with 429 and asked for `seconds` (its `retry_after_s`): no ask goes before then. The
+    /// set last asked is forgotten, since that ask was not served, so the rows are asked for again once the wait is over.
+    public mutating func rateLimited(for seconds: TimeInterval, at now: Date) {
+        limited = (now, seconds)
+        asked = nil
+    }
+
+    /// Forgets every ask and every wait: the next rows are asked for at once.
+    public mutating func reset() {
+        self = FleetVisible()
+    }
+}

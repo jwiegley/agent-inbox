@@ -21,6 +21,9 @@ enum FleetIDs {
 /// The fixtures' now, 2026-11-07T22:20:05Z: where `TestClock` starts, and `fleet-full.json`'s `at`.
 let fleetT0 = Date(timeIntervalSince1970: 1_794_090_005)
 
+/// Two Fleet views' names, by which each tells the model the rows it shows.
+let fleetViewA = UUID(), fleetViewB = UUID()
+
 /// hera's zone in the contracts' examples, in which a test reads a time: 20:14Z is `12:14`.
 let losAngeles = TimeZone(identifier: "America/Los_Angeles")!
 

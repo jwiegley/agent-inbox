@@ -152,6 +152,152 @@ import AgentInboxFixtures
     }
 }
 
+// MARK: The on-screen read (C3.7, CC-53)
+
+extension FleetModelContractTests {
+    func asks(_ fake: FakeGateway) -> [String] { fake.requests.filter { $0.path == "/v1/sessions" }.map(\.query) }
+
+    @Test func theRowsOnScreenAreAskedForAndTheirLinesKept() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet)
+        m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA); await m.tick(now: clock.now)
+        #expect(asks(fake) == ["ids=\(FleetIDs.ares),\(FleetIDs.andoria)"])
+        #expect(m.reads[FleetIDs.andoria]?.doing == "workflow: ledger-check · 3/5 · 6m12s" && m.readsAt[FleetIDs.ares] == WireTime(date: clock.now))
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == 1)
+        clock.advance(29); await m.tick(now: clock.now); #expect(asks(fake).count == 2)
+        m.rowsShown([], by: fleetViewA); clock.advance(60); await m.tick(now: clock.now); #expect(asks(fake).count == 2)
+        m.forget(); #expect(m.reads.isEmpty && m.readsAt.isEmpty && m.isEmpty)
+    }
+
+    /// Two Fleet views at once (the iPad's column and the Fleet's own window): each tells its own rows, they are asked for in
+    /// one call, and one view's leaving drops its rows alone.
+    @Test func twoViewsRowsAreAskedForTogetherAndOneViewsLeavingKeepsTheOthers() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet); await m.show(.fleet)
+        m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA)
+        m.rowsShown([FleetIDs.andoria, FleetIDs.clio], by: fleetViewB)
+        await m.tick(now: clock.now)
+        #expect(asks(fake) == ["ids=\(FleetIDs.ares),\(FleetIDs.andoria),\(FleetIDs.clio)"])
+        m.rowsShown([], by: fleetViewA); m.hide(.fleet)                     // the first view goes; the second still shows
+        clock.advance(30); await m.tick(now: clock.now)
+        #expect(asks(fake).count == 2 && asks(fake)[1] == "ids=\(FleetIDs.andoria),\(FleetIDs.clio)" && m.reads[FleetIDs.clio] != nil)
+    }
+
+    @Test func aPacedOrOlderGatewayChangesNothingShown() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet); m.rowsShown([FleetIDs.ares], by: fleetViewA)
+        fake.script("GET", "/v1/sessions", status: 429, json: #"{"error": {"code": "rate_limited", "reason": "Too many requests: wait 7 s.", "args": {"n": 7}, "retry_after_s": 7}}"#)
+        await m.tick(now: clock.now); #expect(m.reads.isEmpty && m.line == nil)
+        clock.advance(6); await m.tick(now: clock.now); #expect(asks(fake).count == 1)
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == 2 && m.reads[FleetIDs.ares] != nil)
+        let (old, o, oclock) = setup("stream-basic")
+        await o.show(.fleet); o.rowsShown(["0d1e2c3f-1793990000"], by: fleetViewA); await o.tick(now: oclock.now)
+        #expect(asks(old).isEmpty)                                        // sessions is null: no on-screen read
+        // A downgraded gateway. The clock stands 7 s after the snapshot's read and at the rows' last ask: the snapshot's
+        // own 30 s read comes first, with the rows not yet due, so that the read the 404 brings is told from it.
+        clock.advance(23); await m.tick(now: clock.now); #expect(asks(fake).count == 2)
+        fake.script("GET", "/v1/sessions", status: 404, json: #"{"error": {"code": "not_found", "reason": "Item not found.", "args": {}, "retry_after_s": null}}"#)
+        let before = reads(fake); clock.advance(7); await m.tick(now: clock.now)   // 30 s after the rows' last ask, 7 s after the snapshot's read
+        #expect(asks(fake).count == 3 && reads(fake) == before + 1 && m.line == nil)
+    }
+
+    @Test func aLineReadBeforeAPurgeIsNotKept() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: "/v1/sessions", accepting: true), m = fleetModel(held, clock)
+        await m.show(.fleet); m.rowsShown([FleetIDs.ares], by: fleetViewA)
+        let asking = Task { await m.tick(now: clock.now) }
+        try await held.arrived(); m.forget(); held.release(); await asking.value
+        #expect(m.reads.isEmpty && m.isEmpty)
+    }
+
+    // What the brief's tests leave open of the Produces block.
+
+    /// The rows are asked for only while the Fleet itself is shown and the model may read, and a tick that asks for none
+    /// starts no pace: they are asked for at the first tick after both hold.
+    @Test func noRowIsAskedForWhileTheFleetIsNotShownOrTheModelMayNotRead() async {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now }), gate = Gate()
+        gate.open = true
+        let m = fleetModel(fake, clock, mayRead: { gate.open })
+        await m.show(.session(FleetIDs.ares)); m.rowsShown([FleetIDs.ares], by: fleetViewA)
+        await m.tick(now: clock.now); #expect(asks(fake).isEmpty && m.servesSessions)   // a detail alone is no Fleet
+        await m.show(.fleet); gate.open = false
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).isEmpty)
+        gate.open = true
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake) == ["ids=\(FleetIDs.ares)"])
+    }
+
+    /// Any failure but a 429 and a 404 `not_found` leaves the lines, and the model's own line, as they were, and the rows
+    /// are asked for again at the 30 s. So does a 404 that says something else, a 429 that names no wait, and a call
+    /// that gets no answer.
+    @Test func anyOtherFailureLeavesTheLinesAsTheyWere() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet); m.rowsShown([FleetIDs.ares], by: fleetViewA); await m.tick(now: clock.now)
+        let lines = m.reads, times = m.readsAt; #expect(lines[FleetIDs.ares]?.said != nil)
+        for (status, code) in [(503, "unavailable"), (404, "session_not_listed"), (429, "rate_limited")] {
+            fake.script("GET", "/v1/sessions", status: status, json: #"{"error": {"code": "\#(code)", "reason": "Refused.", "args": {}, "retry_after_s": null}}"#)
+        }
+        m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA)
+        for ask in 2...4 {
+            let snapshots = reads(fake)
+            clock.advance(2); await m.tick(now: clock.now)          // the ask that fails, which brings no read of the snapshot
+            #expect(asks(fake).count == ask && reads(fake) == snapshots)
+            clock.advance(28); await m.tick(now: clock.now)         // the same rows, 28 s after it: only the snapshot's own 30 s
+            #expect(asks(fake).count == ask && reads(fake) == snapshots + 1 && m.reads == lines && m.readsAt == times && m.line == nil)
+        }
+        let snapshots = reads(fake)
+        fake.fail(.lan, with: .notConnected, times: 1); fake.fail(.wg, with: .notConnected, times: 1)
+        clock.advance(2); await m.tick(now: clock.now)              // the rows' ask alone, and it gets no answer
+        #expect(m.reads == lines && m.readsAt == times && m.line == nil && reads(fake) == snapshots)
+        clock.advance(30); await m.tick(now: clock.now)
+        #expect(m.reads[FleetIDs.andoria]?.doing != nil && m.readsAt[FleetIDs.ares] == WireTime(date: clock.now))
+    }
+
+    /// The views' rows are asked for in the order the views first told theirs, each id once, the first 50 of them; a view
+    /// that tells again keeps its place, and one that told none and tells again comes last.
+    @Test func theViewsRowsKeepTheirViewsOrderAndTheFirstFiftyAreAsked() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet)
+        m.rowsShown([FleetIDs.ares], by: fleetViewA); m.rowsShown([FleetIDs.clio, FleetIDs.ares], by: fleetViewB)
+        m.rowsShown([FleetIDs.andoria, FleetIDs.andoria], by: fleetViewA)
+        await m.tick(now: clock.now); #expect(asks(fake) == ["ids=\(FleetIDs.andoria),\(FleetIDs.clio),\(FleetIDs.ares)"])
+        m.rowsShown([], by: fleetViewA); m.rowsShown([FleetIDs.positron], by: fleetViewA)
+        clock.advance(2); await m.tick(now: clock.now)
+        #expect(asks(fake).last == "ids=\(FleetIDs.clio),\(FleetIDs.ares),\(FleetIDs.positron)")
+        let many = (0..<60).map { String(format: "%08x-1794000000", $0) }
+        m.rowsShown(many, by: fleetViewB); clock.advance(2); await m.tick(now: clock.now)
+        #expect(asks(fake).last == "ids=" + many.prefix(50).joined(separator: ",") && m.line == nil)
+    }
+
+    /// There are never two asks at once: a tick while one is on its way asks nothing and starts no pace, so the rows that
+    /// came meanwhile are asked for at the next tick after it.
+    @Test func noAskBeginsWhileOneIsOnItsWay() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: "/v1/sessions", accepting: true), m = fleetModel(held, clock)
+        await m.show(.fleet); m.rowsShown([FleetIDs.ares], by: fleetViewA)
+        let first = Task { await m.tick(now: clock.now) }
+        try await held.arrived()
+        m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA)
+        clock.advance(2); await m.tick(now: clock.now); #expect(asks(fake).count == 1)
+        held.release(); await first.value; #expect(m.reads[FleetIDs.ares] != nil && m.reads[FleetIDs.andoria] == nil)
+        await m.tick(now: clock.now); #expect(asks(fake).count == 2 && m.reads[FleetIDs.andoria] != nil)
+    }
+
+    /// `forget()` resets the pace and keeps the views' rows, which are still on screen: they are asked for again as soon
+    /// as the snapshot is back, without the 30 s. A 429 that comes back after it holds nothing either.
+    @Test func aPurgeResetsThePaceAndKeepsTheViewsRows() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: "/v1/sessions", accepting: true), m = fleetModel(held, clock)
+        await m.show(.fleet); m.rowsShown([FleetIDs.ares], by: fleetViewA)
+        fake.script("GET", "/v1/sessions", status: 429, json: #"{"error": {"code": "rate_limited", "reason": "Too many requests: wait 7 s.", "args": {"n": 7}, "retry_after_s": 7}}"#)
+        let asking = Task { await m.tick(now: clock.now) }
+        try await held.arrived(); m.forget(); held.release(); await asking.value
+        clock.advance(1); await m.tick(now: clock.now)                // reads the snapshot, then asks for the rows
+        #expect(asks(fake).count == 2 && m.reads[FleetIDs.ares] != nil && !m.isEmpty)
+        m.forget(); #expect(m.isEmpty)
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == 3 && m.reads[FleetIDs.ares] != nil)
+    }
+}
+
 /// Whether a model under test may read, which a test changes as it goes.
 @MainActor private final class Gate {
     var open = false
