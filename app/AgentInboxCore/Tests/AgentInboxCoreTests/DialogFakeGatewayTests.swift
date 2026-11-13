@@ -186,7 +186,9 @@ import AgentInboxFixtures
         #expect(EscapeAction.chat(for: answered) == .openChat)
     }
 
-    /// S1: Mark read closes the item's escapes, and Mark unread gives back those it had (the amended fix).
+    /// S1: Mark read closes the item's escapes, and Mark unread brings the item back with its Reply and its Chat disabled
+    /// until the engine's next tick gives back those it had (C1.2 as the gateway's fix wave amended it; slice F, line 41
+    /// of fake-vs-hera.md).
     @Test func markUnreadGivesBackTheEscapesTheItemHad() async throws {
         let (fake, c, clock) = setup()
         let before = try #require(try await latest(c, poll)).escapes
@@ -197,7 +199,9 @@ import AgentInboxFixtures
         _ = try await c.call(.read(itemId: poll, body: ReadBody(read: false, reason: nil, holdMs: 3000)))
         advance(fake, clock, 3)
         let unread = try #require(try await latest(c, poll))
-        #expect(unread.state == .open && unread.escapes == before)
+        #expect(unread.state == .open && unread.escapes.reply?.enabled == false && unread.escapes.chat?.enabled == false)
+        advance(fake, clock, 1)
+        #expect(try await latest(c, poll)?.escapes == before)
     }
 
     /// S1: an item whose session the catalog cannot name leaves a closed item's Chat present and disabled.

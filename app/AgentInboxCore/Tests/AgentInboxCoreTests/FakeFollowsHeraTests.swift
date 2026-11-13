@@ -766,4 +766,114 @@ import AgentInboxFixtures
         other.sessionReplies(pollSession, text: "Greppable it stays.")
         #expect(try await messages(d, proseChat).first { $0.messageId == second }?.delivery?.state == .replied)
     }
+
+    // MARK: Chats and items that change after they are made (lines 39 to 41, 44)
+
+    let off = Escape(enabled: false, via: nil, reason: "Needs the pane for now")
+
+    /// Line 39: a chat made with no text path, while the catalog lacked its session, takes the direct route once the
+    /// catalog lists it: its route, the asker of the catalog's row, `escapes.chat` enabled and no needs-pane mark, in an
+    /// `item` event; and it then takes John's message.
+    @Test func line39_aPaneChatTakesTheDirectRouteOnceItsSessionIsListed() async throws {
+        let (fake, c, _) = setup()
+        let session = "9f8e7d6c-1794030000", chatId = "chat:9f8e7d6c-1794030000"
+        try emit(fake, "prose-chat") {
+            $0.replacingOccurrences(of: pollSession, with: session)
+                .replacingOccurrences(of: #""route": "conductor""#, with: #""route": "pane""#)
+                .replacingOccurrences(of: #""chat": {"enabled": true, "via": "conductor", "reason": null}"#,
+                                      with: #""chat": {"enabled": false, "via": null, "reason": "Needs the pane for now"}"#)
+                .replacingOccurrences(of: #""needs_pane": null"#, with: #""needs_pane": "Answer in the pane""#)
+                .replacingOccurrences(of: #""tool": "claude""#, with: #""tool": null"#)
+        }
+        let before = try #require(try await latest(c, chatId))
+        #expect(before.chat?.route == .pane && before.escapes.chat == off && before.marks.needsPane == "Answer in the pane")
+        let unsendable = await refused { try await c.call(.postMessage(chatId: chatId, body: message("Go on."))) }
+        #expect(summary(unsendable) == "422 needs_pane Answer in the pane.")
+        fake.catalogLists(session: session, title: "ares-scratch", tool: "codex", host: "andoria-08")
+        let after = try #require(try await latest(c, chatId))
+        #expect(after.rev == before.rev + 1 && after.chat?.route == .conductor && after.chat?.binding == nil)
+        #expect(after.asker.title == "ares-scratch" && after.asker.tool == "codex" && after.asker.host == "andoria-08")
+        #expect(after.escapes.chat == Escape(enabled: true, via: .conductor, reason: nil) && after.marks.needsPane == nil)
+        #expect(after.state == before.state && DisplayDigest.compute(for: after) == after.displayDigest)
+        #expect(try await c.call(.postMessage(chatId: chatId, body: message("Go on."))).op == .message)
+    }
+
+    /// Line 39: a stored chat's `positron` follows its session's row in either direction, the chat withheld while it is
+    /// Positron's; and the chat of a steward's own session that lacked its steward's name takes it, with its topic, at the
+    /// engine's next tick.
+    @Test func line39_aChatFollowsItsSessionsPositronFlagAndItsSteward() async throws {
+        let (fake, c, clock) = setup()
+        fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        let turned = try #require(try await latest(c, proseChat))
+        #expect(turned.positron && turned.withheld && turned.asker.title == nil && turned.ask == nil)
+        #expect(turned.native.location == nil && turned.chat?.route == .conductor)
+        fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: false)
+        let back = try #require(try await latest(c, proseChat))
+        #expect(!back.positron && !back.withheld && back.asker.title == "ares-pipeline" && back.rev == turned.rev + 1)
+        #expect(back.ask == "Which constraints matter to you for the archive format: size, append speed, or ease of reading by hand?")
+        let head = try await sync(c).head
+        fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: false)
+        #expect(try await sync(c).head == head, "a row that moves nothing writes nothing")
+
+        let stewardChat = "chat:\(stewardSession)"
+        try emit(fake, "prose-chat", seq: head + 1) {
+            $0.replacingOccurrences(of: pollSession, with: stewardSession)
+                .replacingOccurrences(of: #""title": "ares-pipeline""#, with: #""title": "nix-steward""#)
+        }
+        #expect(try await latest(c, stewardChat)?.asker.steward == nil)
+        advance(fake, clock, 1)
+        let named = try #require(try await latest(c, stewardChat))
+        #expect(named.asker.steward == "nix-steward" && named.asker.conductor == "nix-steward" && named.asker.topic == "nix-config")
+    }
+
+    /// Line 40: a prose question asked again in the same words joins the chat as a message of its own, at its own time,
+    /// and brings the chat back.
+    @Test func line40_aProseQuestionAskedAgainJoinsTheChatAgain() async throws {
+        let (fake, c, clock) = setup()
+        let ask = "Shall I also migrate the 2025 archive now?", detail = "⏺ Done. \(ask)"
+        let head = try await sync(c).head
+        fake.proseQuestion(session: pollSession, detail: detail, ask: ask, quickReplies: ["Yes", "No"])
+        _ = try await c.call(.done(chatId: proseChat, body: HoldBody(holdMs: 3000)))
+        advance(fake, clock, 3)
+        #expect(try await latest(c, proseChat)?.state == .doneForNow)
+        clock.advance(60)
+        fake.proseQuestion(session: pollSession, detail: detail, ask: ask, quickReplies: ["Yes", "No"])
+        let asked = try await messages(c, proseChat, after: head).filter { $0.from == .agent }
+        #expect(asked.count == 2 && asked.allSatisfy { $0.text == detail && $0.ask == ask && $0.format == .pane })
+        #expect(asked[0].messageId != asked[1].messageId && asked[1].at == WireTime(date: clock.now) && asked[0].at < asked[1].at)
+        let chat = try #require(try await latest(c, proseChat))
+        #expect(chat.state == .open && chat.stream == .rest && chat.reason == nil && chat.chat?.turn == .john)
+        #expect(chat.ask == ask && chat.chat?.quickReplies == ["Yes", "No"] && chat.since == WireTime(date: clock.now))
+        #expect(DisplayDigest.compute(for: chat) == chat.displayDigest)
+    }
+
+    /// Line 41: an item back in its run after a close has its Reply and its Chat present and disabled, with `Needs the pane
+    /// for now`, until the engine's next tick shapes it again; a permission dialog's Reply stays null.
+    @Test func line41_anItemBackInItsRunHasItsEscapesDisabledUntilTheNextTick() async throws {
+        let (fake, c, clock) = setup()
+        for id in [poll, permission] {
+            let before = try #require(try await latest(c, id)).escapes
+            _ = try await c.call(.read(itemId: id, body: ReadBody(read: true, reason: "read", holdMs: 3000)))
+            advance(fake, clock, 3)
+            _ = try await c.call(.read(itemId: id, body: ReadBody(read: false, reason: nil, holdMs: 3000)))
+            advance(fake, clock, 3)
+            let unread = try #require(try await latest(c, id))
+            #expect(unread.state == .open && unread.stream == .blocking)
+            #expect(unread.escapes.reply == (id == poll ? off : nil) && unread.escapes.chat == off, "\(id)")
+            #expect(EscapeAction.reply(for: unread) == .none && EscapeAction.chat(for: unread) == .none)
+            advance(fake, clock, 1)
+            let shaped = try #require(try await latest(c, id))
+            #expect(shaped.escapes == before && shaped.rev == unread.rev + 1 && shaped.state == .open, "\(id)")
+            let head = try await sync(c).head
+            advance(fake, clock, 1)
+            #expect(try await sync(c).head == head, "shaped once")
+        }
+    }
+
+    /// Line 44: a stored `page:` item of a prose question serves its Chat present and disabled, with `via` null.
+    @Test func line44_aProsePagesChatIsDisabledWithNoVia() throws {
+        let page = try #require(Fixtures.streamBasicItems().first { $0.id == "page:fedcba9876543210fedcba9876543210" })
+        #expect(page.escapes.chat == off && page.escapes.reply == nil)
+        #expect(EscapeAction.chat(for: page) == .none && DisplayDigest.compute(for: page) == page.displayDigest)
+    }
 }

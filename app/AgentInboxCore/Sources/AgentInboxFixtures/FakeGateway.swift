@@ -19,7 +19,9 @@ import Foundation
 /// Time is the injected clock's, and it moves only when a test says so: a hold takes effect at the first `advance(to:)` that
 /// reaches its `due_at`. The counts and the health snapshot are the fixture's and do not follow the writes. An item a write
 /// closes, answered, marked read or otherwise out of its run, takes a closed item's escapes, as hera's `lifecycle.close`
-/// gives them (C1.2), and Mark unread gives back those it had.
+/// gives them (C1.2); Mark unread brings it back with its Reply and its Chat present and disabled, and the next `advance`,
+/// which stands for a tick of hera's engine, gives back those it had. That tick also has each stored chat follow the
+/// catalog's row of its session (CC-9), which `catalogLists` sets; `proseQuestion` pages a prose question into a chat.
 ///
 /// What each request does:
 /// - `GET /v1/sync`: the log's events after `after`, at most `limit`, with `next`, `head` and `more`; the fixture's counts and
@@ -164,6 +166,25 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
     /// `resend_needs_pane` (C3.3, C3.4).
     public func catalogDrops(session: String) {
         lock.withLock { _ = gateway.unlisted.insert(session) }
+    }
+
+    /// The catalog now lists `session` with this row, as a listing of its host brings it (C1.2, CC-9), and the stored chat
+    /// of the session follows it at once, as hera's does at its engine's next tick, in an `item` event when anything of it
+    /// moved: a chat made with the route `pane` takes the direct route, the row's asker, `escapes.chat` enabled and no
+    /// needs-pane mark; and its `positron` is the row's, in either direction, the chat withheld while it is Positron's
+    /// (C1.6).
+    public func catalogLists(
+        session: String, title: String, tool: String = "claude", host: String = "hera", positron: Bool = false
+    ) {
+        lock.withLock { gateway.catalogLists(session: session, title: title, tool: tool, host: host, positron: positron) }
+    }
+
+    /// The scanner pages a prose question of `session` (CC-9): it joins the session's chat as the agent's message, `format`
+    /// `pane`, its text the page's `detail` and its `ask` the question, at the time of this asking, and the chat is John's
+    /// turn, back in its run if it was done for now, asking `ask` with `quickReplies` as its chips. The same words asked
+    /// again join the chat again, as a message of their own. A session the catalog does not list changes nothing.
+    public func proseQuestion(session: String, detail: String, ask: String, quickReplies: [String] = []) {
+        lock.withLock { gateway.proseQuestion(session: session, detail: detail, ask: ask, quickReplies: quickReplies) }
     }
 
     /// Forgets every hold that is no longer pending, as hera prunes a hold some time after it was applied, cancelled or
@@ -444,7 +465,8 @@ private struct Gateway {
 
     var holds: [String: HoldRecord] = [:]
     var holdOrder: [String] = []
-    /// The escapes each item had before it closed, by its id, which Mark unread gives back (`closing`).
+    /// The escapes each item had before it closed, by its id, which the tick after it comes back gives it again
+    /// (`closing`, `shapeAgain`): the fake's stand-in for the shaper that hera's engine runs on the item's source.
     var escapesBeforeClose: [String: JSONValue] = [:]
     var bindings: [String: Binding] = [:]
     /// The holds hera no longer stores, by id (`pruneHolds`): kept here only for what a replay still answers (C3.1).
@@ -453,6 +475,16 @@ private struct Gateway {
     var rows: [String: RouterRow] = [:]
     /// The sessions the catalog no longer lists, whatever names them (`FakeGateway.catalogDrops(session:)`).
     var unlisted: Set<String> = []
+    /// The catalog's row of each session a test listed (`FakeGateway.catalogLists`), by session id: `{"session_id",
+    /// "title", "host", "tool"}`, as the manifest's `sessions` hold them, and whether its group and host make it
+    /// Positron's.
+    var listed: [String: (row: JSONValue, positron: Bool)] = [:]
+    /// Each chat that turned Positron as it was before, by chat id, for what its withheld form no longer holds when it
+    /// turns back.
+    var personalForms: [String: JSONValue] = [:]
+    /// The items back in their run after a close, whose escapes fail closed until the engine's next tick shapes them again
+    /// (C1.2), by id; `escapesBeforeClose` keeps what that tick gives back.
+    var awaitingShape: Set<String> = []
     /// The originals a Send again stands for, by `message_id`: one accepted whose hold was neither undone nor dropped
     /// (hera's `sent_again`; C3.4).
     var sentAgain: Set<String> = []
@@ -655,6 +687,7 @@ private struct Gateway {
     // MARK: Time
 
     mutating func advance(to date: Date) {
+        tick(at: WireTime(date: date))
         applyDue(upTo: WireTime(date: date))
         push([": keepalive \(WireTime(date: date).string)", ""])
     }
@@ -720,32 +753,68 @@ private struct Gateway {
     /// `changed`, the next version of `current`, with the escapes its state gives it (C1.2; S1). An item that leaves the
     /// states that keep their escapes takes a closed item's, as hera's `lifecycle.close` gives them
     /// (`escapes.closed_escapes`): no Reply, and its Chat, where it has one, its session's chat, unheld
-    /// (`sessionChatEscape`), so that the history's Chat never places a held Chat on a menu or a dialog that is gone. The
-    /// escapes it had are kept, and an item that comes back into those states, as Mark unread brings it back `open`, takes
-    /// them again (the ruling on S1). A chat keeps its own.
+    /// (`sessionChatEscape`), so that the history's Chat never places a held Chat on a menu or a dialog that is gone. An
+    /// item that comes back into those states, as Mark unread brings it back `open`, does not take back at once the
+    /// escapes it had: they fail closed (`reopenedEscapes`) until the engine's next tick shapes the item again
+    /// (`shapeAgain`), which gives it those it had before the close. A chat keeps its own.
     private mutating func closing(_ changed: JSONValue, from current: JSONValue) -> JSONValue {
         guard changed["chat"]?.isNull != false, let id = changed["id"]?.stringValue else { return changed }
         let kept = Self.escapesKept.contains(current["state"]?.stringValue ?? "")
         let keeps = Self.escapesKept.contains(changed["state"]?.stringValue ?? "")
         if kept, !keeps, let escapes = changed["escapes"] {
-            escapesBeforeClose[id] = current["escapes"]
+            // One closed again before the tick that would have shaped it keeps what it had before its first close.
+            if !awaitingShape.contains(id) { escapesBeforeClose[id] = current["escapes"] }
+            awaitingShape.remove(id)
             var closed = escapes.setting("reply", .null)
             if escapes["chat"]?.isNull == false {
                 closed = closed.setting("chat", sessionChatEscape(changed["asker"]?["session_id"]?.stringValue))
             }
             return changed.setting("escapes", closed)
         }
-        if !kept, keeps, let escapes = escapesBeforeClose.removeValue(forKey: id) {
-            return changed.setting("escapes", escapes)
+        if !kept, keeps {
+            // An item the log held closed from the start has no escapes the fake knows to give back: its own stay failed
+            // closed, as hera's would until its source shaped it.
+            if escapesBeforeClose[id] != nil { awaitingShape.insert(id) }
+            return changed.setting("escapes", Self.reopenedEscapes(changed))
         }
         return changed
+    }
+
+    /// An escape the form offers and no route carries: present, disabled, `via` null (C1.2).
+    private static let off = obj(["enabled": .bool(false), "via": .null, "reason": .string("Needs the pane for now")])
+
+    /// The escapes of `item` back in its run after a close gave it a closed item's (hera's `escapes.reopened_escapes`):
+    /// an item with no Chat keeps them; a router card takes its form's with no route to carry them, no Reply for a
+    /// permission dialog or a prose yes/no, else Reply and Chat present and disabled; any other item has both present
+    /// and disabled.
+    private static func reopenedEscapes(_ item: JSONValue) -> JSONValue {
+        guard let escapes = item["escapes"], escapes["chat"]?.isNull == false else { return item["escapes"] ?? .null }
+        let card = item["id"]?.stringValue?.hasPrefix("qna:") == true
+        let textByChat = ["permission", "prose-yesno"].contains(item["source"]?.stringValue ?? "")
+        return escapes.setting("reply", card && textByChat ? .null : off).setting("chat", off)
+    }
+
+    /// The engine's tick, at `time`: each item back in its run since the last one is shaped again, taking the escapes it
+    /// had before its close (C1.2), in an `item` event; and each stored chat follows the catalog's row of its session
+    /// (`followCatalog`; CC-9).
+    private mutating func tick(at time: WireTime) {
+        for id in awaitingShape.sorted() {
+            awaitingShape.remove(id)
+            guard let escapes = escapesBeforeClose.removeValue(forKey: id),
+                  Self.escapesKept.contains(snapshot(id)?["state"]?.stringValue ?? "")
+            else { continue }
+            changeItem(id, at: time) { $0.setting("escapes", escapes) }
+        }
+        for chat in snapshots where chat["chat"]?.isNull == false {
+            if let id = chat["id"]?.stringValue, id.hasPrefix("chat:") { followCatalog(id, at: time) }
+        }
     }
 
     /// The Chat of an item that is its session's chat, unheld, by C1.2's order (hera's `escapes.session_chat_escape`): via
     /// `discussion` while the session's stored chat holds a discussion binding, else via `conductor` while the fake's catalog
     /// lists the session, else present and disabled with `Needs the pane for now`.
     private func sessionChatEscape(_ session: String?) -> JSONValue {
-        let off = obj(["enabled": .bool(false), "via": .null, "reason": .string("Needs the pane for now")])
+        let off = Self.off
         guard let session else { return off }
         let chat = snapshot("chat:\(session)")?["chat"]
         if chat?["route"]?.stringValue == "discussion", chat?["binding"]?.isNull == false {
@@ -1445,6 +1514,7 @@ private struct Gateway {
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(chatId), .string(original)])
         if let replayed = try replay(resendId, tuple, op: "resend") { return replayed }
+        followCatalog(chatId, at: currentTime)
         guard let chat = self.chat(chatId) else { throw notFound }
         if ["held", "sending"].contains(chat["state"]?.stringValue ?? "") { throw alreadyAnswered(chat) }
         if let held = chat["chat"]?["session_id"]?.stringValue.flatMap(heldChat(of:)) { throw alreadyAnswered(held) }
@@ -2093,6 +2163,7 @@ private struct Gateway {
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(chatId), .string(text)])
         if let replayed = try replay(messageId, tuple, op: "message") { return replayed }
+        followCatalog(chatId, at: currentTime)
         guard let chat = self.chat(chatId) else { throw notFound }
         if ["held", "sending"].contains(chat["state"]?.stringValue ?? "") { throw alreadyAnswered(chat) }
         if let held = chat["chat"]?["session_id"]?.stringValue.flatMap(heldChat(of:)) { throw alreadyAnswered(held) }
@@ -2183,7 +2254,10 @@ private struct Gateway {
     private mutating func sessionChat(_ session: String) -> (id: String, created: Bool)? {
         guard isListed(session) else { return nil }
         let id = "chat:\(session)"
-        if snapshot(id) != nil { return (id, false) }
+        if snapshot(id) != nil {
+            followCatalog(id, at: currentTime)
+            return (id, false)
+        }
         if let conductor = Self.conductors.first(where: { $0["session_id"]?.stringValue == session }),
            let name = conductor["name"]?.stringValue {
             let steward = conductor["role"]?.stringValue == "steward"
@@ -2193,7 +2267,7 @@ private struct Gateway {
         } else if let item = snapshots.last(where: { $0["asker"]?["session_id"]?.stringValue == session }),
                   let asker = item["asker"] {
             logChat(id, asker: asker, positron: item["positron"] == .bool(true))
-        } else if let listed = sessions.first(where: { $0["session_id"]?.stringValue == session }) {
+        } else if let listed = listed[session]?.row ?? sessions.first(where: { $0["session_id"]?.stringValue == session }) {
             logChat(id, asker: obj([
                 "session_id": .string(session), "title": listed["title"] ?? .null, "tool": listed["tool"] ?? .null,
                 "host": listed["host"] ?? .null, "group": .null, "conductor": .null, "steward": .null, "topic": .null,
@@ -2212,7 +2286,7 @@ private struct Gateway {
         guard !unlisted.contains(session) else { return false }
         return snapshots.contains { $0["chat"]?.isNull != false && $0["asker"]?["session_id"]?.stringValue == session }
             || Self.conductors.contains { $0["session_id"]?.stringValue == session }
-            || sessions.contains { $0["session_id"]?.stringValue == session }
+            || sessions.contains { $0["session_id"]?.stringValue == session } || listed[session] != nil
     }
 
     /// The item of the session `session` whose held Chat is under way, `held`, `sending` or `awaiting_confirmation` with an
@@ -2333,6 +2407,86 @@ private struct Gateway {
         else { preconditionFailure("FakeGateway: the chat item has no display digest") }
         append("item", chat.setting("display_digest", .string(digest)).setting("withheld", .bool(positron)), at: at)
         return true
+    }
+
+    // MARK: Chats that follow the catalog, and prose questions (CC-9)
+
+    /// The catalog lists `session` with this row, and its stored chat follows (`FakeGateway.catalogLists`).
+    mutating func catalogLists(session: String, title: String, tool: String, host: String, positron: Bool) {
+        unlisted.remove(session)
+        listed[session] = (obj(["session_id": .string(session), "title": .string(title), "host": .string(host),
+                                "tool": .string(tool)]), positron)
+        followCatalog("chat:\(session)", at: currentTime)
+    }
+
+    /// The stored chat `chatId` made to follow the catalog's row of its session as it reads now, written, in an `item`
+    /// event, when anything of it moved (hera's `executors.conductor.follow_catalog`, `following`; CC-9). A chat whose
+    /// session the catalog does not list keeps what it has. A chat the direct route made (`source` `conductor`) with no
+    /// text path, `chat.route` `pane`, takes the direct route: the asker of the catalog's row, `escapes.chat` enabled and
+    /// no needs-pane mark, in whatever state it is; and one of a conductor's or a steward's own session whose asker does
+    /// not name it takes the fleet's name, with a steward's topic. Every chat takes its session's `positron` where a
+    /// test's row says it (`listed`): one that turns Positron is withheld (`withheld`), and one that turns back shows
+    /// again what it showed, with the row's title.
+    private mutating func followCatalog(_ chatId: String, at: WireTime) {
+        guard let chat = self.chat(chatId), let session = chat["chat"]?["session_id"]?.stringValue, isListed(session) else {
+            return
+        }
+        var out = chat
+        let conductor = Self.conductors.first { $0["session_id"]?.stringValue == session }
+        if chat["source"]?.stringValue == "conductor" {
+            let name = conductor?["name"]?.stringValue
+            let steward = conductor?["role"]?.stringValue == "steward" ? name : nil
+            let pane = chat["chat"]?["route"]?.stringValue == "pane"
+            let unnamed = name != nil && (chat["asker"]?["conductor"]?.stringValue != name
+                                          || chat["asker"]?["steward"]?.stringValue != steward)
+            if pane, let row = listed[session]?.row ?? sessions.first(where: { $0["session_id"]?.stringValue == session }) {
+                for key in ["title", "host", "tool"] { out = out.setting(["asker", key], row[key] ?? .null) }
+            }
+            if pane {
+                out = out.setting(["chat", "route"], .string("conductor")).setting(["chat", "binding"], .null)
+                    .setting(["escapes", "chat"], obj(["enabled": .bool(true), "via": .string("conductor"), "reason": .null]))
+                    .setting(["marks", "needs_pane"], .null)
+            }
+            if unnamed {
+                out = out.setting(["asker", "conductor"], str(name)).setting(["asker", "steward"], str(steward))
+                    .setting(["asker", "group"], .string("conductor"))
+                if let topic = conductor?["topic"]?.stringValue, steward != nil {
+                    out = out.setting(["asker", "topic"], .string(topic))
+                }
+            }
+        }
+        if let known = listed[session], known.positron != (chat["positron"] == .bool(true)) {
+            if known.positron {
+                personalForms[chatId] = out
+                out = Self.withheld(out)
+            } else {
+                let had = personalForms.removeValue(forKey: chatId)
+                out = out.setting("positron", .bool(false)).setting("withheld", .bool(false))
+                    .setting(["asker", "title"], known.row["title"] ?? .null)
+                    .setting("ask", had?["ask"] ?? .null).setting(["native", "location"], had?["native"]?["location"] ?? .null)
+                    .setting(["chat", "quick_replies"], had?["chat"]?["quick_replies"] ?? .array([]))
+            }
+        }
+        guard out != chat else { return }
+        let ask = (personalForms[chatId] ?? out)["ask"]?.stringValue
+        changeItem(chatId, at: at) { _ in Self.digested(out, ask: ask) }
+    }
+
+    /// `chat` as every stored or pushed form carries a Positron chat (C1.6): `withheld`, and `null` in its text set, the
+    /// asker's title, the ask, the location, the live line and the chips.
+    private static func withheld(_ chat: JSONValue) -> JSONValue {
+        chat.setting("positron", .bool(true)).setting("withheld", .bool(true)).setting(["asker", "title"], .null)
+            .setting("ask", .null).setting(["native", "location"], .null).setting(["chat", "live_line"], .null)
+            .setting(["chat", "quick_replies"], .array([]))
+    }
+
+    /// The scanner pages a prose question of `session` (`FakeGateway.proseQuestion`; hera's fold of a prose page, CC-9).
+    mutating func proseQuestion(session: String, detail: String, ask: String, quickReplies: [String]) {
+        guard let chatId = sessionChat(session)?.id, let chat = self.chat(chatId) else { return }
+        let at = currentTime
+        appendMessage(agentsMessage(chatId: chatId, text: detail, format: "pane", ask: ask, at: at),
+                      positron: chat["positron"] == .bool(true), at: at)
+        changeItem(chatId, at: at) { Self.withReply($0, at: at, ask: ask, quickReplies: quickReplies, turn: "john") }
     }
 
     // MARK: Refusals
