@@ -51,6 +51,18 @@ extension Device {
     public var awaitsADevicesApproval: Bool {
         state == .pending && awaiting == ["device"]
     }
+
+    /// The guard of the device's roster key (C4.4, C6.5): `biometry` when the gateway sends none, or a value this build does
+    /// not know, which the gateway refuses at pairing (C6.2).
+    public var rosterGuardKind: RosterGuard {
+        rosterGuard.flatMap(RosterGuard.init(rawValue:)) ?? .biometry
+    }
+
+    /// The title of the confirmation Approve asks first (C11.7): `Lines.loginPasswordOnly` for a device whose roster key the
+    /// login password alone guards, and `nil`, no confirmation, for any other.
+    public var approvalConfirmation: String? {
+        rosterGuardKind == .userPresence ? Lines.loginPasswordOnly : nil
+    }
 }
 
 /// The build a device runs, as it reports it (C6.5 `build`, C9.4): in the pairing request, in the roster, and as the

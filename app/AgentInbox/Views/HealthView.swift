@@ -349,7 +349,7 @@ struct HealthView: View {
             HStack(spacing: 8) {
                 if device.awaitsADevicesApproval {
                     Button {
-                        if device.rosterGuard == "user-presence" { approving = device } else { approve(device) }
+                        if device.approvalConfirmation != nil { approving = device } else { approve(device) }
                     } label: {
                         Text(verbatim: Lines.approve)
                             .frame(minWidth: 44, minHeight: 44)

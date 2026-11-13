@@ -73,6 +73,23 @@ import Testing
                 == "ios · active · secure-enclave")
         #expect(Lines.loginPasswordOnly == "Its roster key is guarded by the login password only.")
     }
+    /// Approve asks first, with `Lines.loginPasswordOnly`, for a device whose roster key the login password alone guards, and
+    /// for no other; a guard the gateway sends none of, or this build does not know, reads as biometry (C11.7, C6.5).
+    @Test func onlyALoginPasswordGuardAsksBeforeApproval() {
+        func device(_ rosterGuard: String?) -> Device {
+            Device(deviceId: "7c1e2b9a40d3", name: "Mac", platform: "macos", keyStorage: "secure-enclave", state: .pending,
+                   awaiting: ["device"], pairedAt: nil, revokedAt: nil, approvedBy: nil,
+                   sigKeySha256: String(repeating: "a", count: 64), rosterKeySha256: String(repeating: "b", count: 64),
+                   build: nil, rosterGuard: rosterGuard)
+        }
+        #expect(device("user-presence").rosterGuardKind == .userPresence)
+        #expect(device("user-presence").approvalConfirmation == Lines.loginPasswordOnly)
+        for other in [nil, "biometry", "companion", "user_presence"] {
+            #expect(device(other).approvalConfirmation == nil)
+        }
+        #expect(device(nil).rosterGuardKind == .biometry && device("companion").rosterGuardKind == .companion)
+        #expect(device("user_presence").rosterGuardKind == .biometry)
+    }
     @Test func aDeviceDecodesItsGuardAndAnOldGatewaysDeviceHasNone() throws {
         let decoder = WireCoding.decoder   // as the client decodes
         let with = #"{"device_id":"7c1e2b9a40d3","name":"Mac","platform":"macos","key_storage":"secure-enclave","roster_guard":"companion","state":"active","awaiting":[],"paired_at":null,"revoked_at":null,"approved_by":"terminal","sig_key_sha256":"\#(String(repeating: "a", count: 64))","roster_key_sha256":"\#(String(repeating: "b", count: 64))","build":null}"#

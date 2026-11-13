@@ -939,10 +939,10 @@ public enum Lines {
     public static func rosterDevice(
         platform: String, state: String, keyStorage: String, rosterGuard: String? = nil, isThisDevice: Bool
     ) -> String {
-        let guardName: [String] = switch rosterGuard {
-        case "companion": ["Apple Watch"]
-        case "user-presence": ["login password"]
-        default: []
+        let guardName: [String] = switch rosterGuard.flatMap(RosterGuard.init(rawValue:)) {
+        case .companion: ["Apple Watch"]
+        case .userPresence: ["login password"]
+        case .biometry, nil: []
         }
         let parts = [platform, state, keyStorage] + guardName + (isThisDevice ? ["this device"] : [])
         return parts.joined(separator: " · ")
