@@ -188,7 +188,8 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["ares-pipeline"].exists)
     }
 
-    /// The prose yes/no's Chat, by the conductor, opens its session's empty chat at once: nothing is held.
+    /// The prose yes/no's Chat, by the conductor, opens its session's empty chat at once: nothing is held. The chat is out of
+    /// the stream until John sends (C3.4), so its bottom offers Next, not Done for now.
     func testAProseYesNosChatOpensItsSessionsEmptyChat() {
         app.row("qna:4a5b6c7d8e9f").tap()
         let chat = app.buttons["Chat"]
@@ -196,8 +197,6 @@ final class DialogUITests: XCTestCase {
         chat.tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Undo"].exists)   // no strip: not held
-        // An empty chat out of the stream offers Next, not Done for now, once Task 9 lands.
-        XCTExpectFailure("Task 9")
         XCTAssertFalse(app.buttons["done-for-now"].exists)
         XCTAssertTrue(app.buttons["Next"].exists)
     }

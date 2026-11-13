@@ -156,11 +156,13 @@ public final class ChatModel {
 
     // MARK: What the screen shows
 
-    /// What sits under the composer: the needs-pane line for a chat that takes no text from the device; else Done for now
-    /// while the composer is empty, Next straight after a send, and Send once it holds text (§7.2).
+    /// What sits under the composer: the needs-pane line for a chat that takes no text from the device, which has no
+    /// composer; else, while the composer is empty, Next for a chat out of the stream (`stream` `nil`: just made, done for
+    /// now, or held), which hera would refuse Done for now on (C3.4), and for every other chat Next straight after a send and
+    /// Done for now otherwise; and Send once the composer holds text (§7.2).
     public var bottom: ChatBottom {
         if let paneLine { return .needsPane(paneLine) }
-        if draft.isEmpty { return justSent ? .next : .doneForNow }
+        if draft.isEmpty { return chat.stream == nil || justSent ? .next : .doneForNow }
         return .send
     }
 
@@ -190,8 +192,9 @@ public final class ChatModel {
     }
 
     /// Why the chat takes no text from the device, or `nil` when it takes text. A value this build does not know reads C11.1's
-    /// `Answer in the pane.`, checked first, so that nothing unknown is guessed at (C0.2). A chat whose route is `pane`, a
-    /// `page:` chat's (C3.4), one without a chat part, which names no route, and one hera marks `needs_pane` read the mark's
+    /// `Answer in the pane.`, checked first, so that nothing unknown is guessed at (C0.2). A `chat:` whose route is `pane`,
+    /// the chat of a session only the scanner names, which the catalog does not list (C1.2); an item without a chat part,
+    /// which names no route, as a `page:` item is, now a notice (C1.3, CC-9); and one hera marks `needs_pane` read the mark's
     /// line, else `Answer in the pane.`
     private var paneLine: String? {
         if chat.hasUnknownValues { return Lines.answerInThePane }
@@ -418,7 +421,10 @@ public final class ChatModel {
     }
 
     /// Leaves the chat through the flow's held write: Done for now for a `chat:` id (§7.3), and Mark read for a `page:` chat.
+    /// A chat out of the stream (`stream` `nil`), as one just made and still empty is, is left with no write at all: it
+    /// waits on nothing, and hera would refuse its Done for now (C3.4: leaving an empty chat writes nothing).
     public func leave() async {
+        guard chat.stream != nil else { return }
         _ = await flow.write(chat.isChatId ? .done(chatId: chat.id) : .read, item: chat)
     }
 

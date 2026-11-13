@@ -136,17 +136,19 @@ final class IPadUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["pane-text"].exists)
     }
 
-    /// Ruling on Task 38's conductor chat: on the iPad a conductor's chat, opened beside the conductors, goes back to them at
-    /// Done for now, its detail left empty, where it went on to the pass's first item as a chat beside the stream does.
-    func testAConductorsChatGoesBackToTheConductors() {
+    /// Ruling on Task 38's conductor chat: on the iPad a conductor's chat, opened beside the conductors, goes back to them as
+    /// it is left, its detail left empty, where it went on to the pass's first item as a chat beside the stream does. The
+    /// director's chat the conductors screen makes holds no message and is out of the stream (C3.4), so its bottom offers
+    /// Next, not Done for now.
+    func testAConductorsChatGoesBackToTheConductorsAtNext() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
         sidebar("conductors").tap()
         XCTAssertTrue(app.buttons["conductor-director"].waitForExistence(timeout: 5))
         app.buttons["conductor-director"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
-        app.buttons["done-for-now"].tap()
+        app.buttons["Next"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["item-question"].exists, "Done for now opened a pass")
+        XCTAssertFalse(app.staticTexts["item-question"].exists, "Next opened a pass")
         XCTAssertTrue(app.buttons["conductor-director"].exists)
     }
 
