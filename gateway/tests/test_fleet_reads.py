@@ -98,10 +98,12 @@ def test_an_onscreen_query_out_of_form_is_malformed_and_spends_nothing(tmp_path,
 
 def test_each_read_has_its_own_budget_and_two_devices_cost_one_call_a_session(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d1 = enrol(ctx); d2 = enrol(ctx, 3, 4); calls = []
-    ctx.addresses = AddressLimiter(burst=200)   # 64 requests from one address at a standing clock: its 60 at once are not what this test counts
+    ctx.addresses = AddressLimiter(burst=200)   # 104 requests from one address at a standing clock: its 60 at once are not what this test counts
     ctx.run = fake_runner({("session", "output"): {"content": SAID, "content_version": "v"}}, calls)
     async def go():
         async with client_for(build_app(ctx)) as c:
+            for _ in range(40):                 # the snapshot itself is not paced (C3.2; M36 of the review): more reads
+                assert (await get(ctx, c, d1, "/v1/fleet")).status == 200   # than any budget holds, and none of one spent
             for _ in range(30):
                 assert (await get(ctx, c, d1, "/v1/sessions", f"ids={ARES}")).status == 200
             r = await get(ctx, c, d1, "/v1/sessions", f"ids={ARES}")
@@ -211,6 +213,29 @@ def test_the_onscreen_read_answers_while_a_read_still_runs(tmp_path, monkeypatch
             body = await (await get(ctx, c, d, "/v1/sessions", f"ids={ANDORIA}")).json()   # due again by now: read by its version
             assert body["sessions"][0]["said"] == SAID and len(calls) == 2 and calls[1][6:8] == ["--if-version", "v"]
     run(go())
+
+def test_each_session_read_waits_the_said_reads_five_seconds_for_its_sessions_reads(tmp_path, monkeypatch):   # M32; CC-53
+    # WAIT_S is 5 s; each route hands it to the said read as it stands at the call (here shortened), and the call then
+    # waits all of it for a read that never ends. The bound is a least time, which no load breaks.
+    assert said.WAIT_S == 5.0
+    monkeypatch.setattr(said, "WAIT_S", 0.5)
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); asked = []; never = asyncio.Event()
+    ensure = said.SaidReader.ensure
+    async def spied(self, sessions, **how):
+        asked.append(how); return await ensure(self, sessions, **how)
+    monkeypatch.setattr(said.SaidReader, "ensure", spied)
+    async def hung(argv, *, stdin=None, timeout, env=None):
+        await never.wait()
+    ctx.run = hung
+    async def go():
+        loop = asyncio.get_running_loop()
+        async with client_for(build_app(ctx)) as c:
+            for path, query in (("/v1/sessions", f"ids={ARES}"), (f"/v1/sessions/{ARES}", "")):
+                began = loop.time(); response = await get(ctx, c, d, path, query)
+                assert response.status == 200 and loop.time() - began >= 0.49
+            await ctx.fleet.said.aclose()
+    run(go())
+    assert asked == [{"fresh_s": said.FLOOR_S, "wait_s": 0.5}, {"fresh_s": said.DETAIL_FRESH_S, "wait_s": 0.5}]
 
 def test_a_response_is_sanitized_when_it_is_read_and_not_again_at_each_serve(tmp_path, monkeypatch):   # M4 and M15 of the review
     cleaned = []; clean = said.sanitize
