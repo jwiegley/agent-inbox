@@ -691,6 +691,22 @@ def dialog_config(tmp_path: Path) -> tuple[Config, copycaps.Capabilities]:
     return cfg, caps
 
 
+def nothing_posted(cfg: Config) -> None:
+    """Assert that the fixture fleet's director stores hold nothing bound for Discord: no row of the router store's
+    `messages`, which the copy writes for each question it publishes there; no row of the discussion store's `posts`,
+    its queue of what it posts; and no discussion with a thread. The development gateway's launcher leaves the copy's
+    Discord configuration where it is, the live bot's, so that the fleet stays off Discord by the approved copy's own
+    rules alone, which this is the tripwire for: a copy that began to post from `dev-scan` or `dev-tick` would leave
+    one of these."""
+    director = data_dir(cfg)
+    with closing(open_ro(director / "discord-qna.sqlite3")) as db:
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, "the copy published a question"
+    with closing(open_ro(director / "direct-threads.sqlite3")) as db:
+        assert db.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0, "the copy queued a post"
+        assert db.execute("SELECT COUNT(*) FROM discussions WHERE thread IS NOT NULL").fetchone()[0] == 0, (
+            "a discussion has a thread")
+
+
 # The receipts of a write still on its way: an answer's `held` and `sending`, a chat message's `in_hold` and `sending`.
 ON_ITS_WAY = ("held", "in_hold", "sending")
 SETTLED_POLL_S = 0.05

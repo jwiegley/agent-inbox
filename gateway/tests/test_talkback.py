@@ -4,6 +4,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from agent_inbox.config import load_config
 from agent_inbox.devfleet import fake_cli, fleet
 from agent_inbox.devfleet.fixture_steward import respond
@@ -212,3 +214,14 @@ def test_write_fleet_makes_the_live_directory_and_empties_it_of_a_past_fleet_s_s
     write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
     fleet.write_fleet(load_config("dev", state_dir=tmp_path))  # a fleet written again starts at its menu
     assert list(live.iterdir()) == [] and read_live(tmp_path, MENU_ID) == {}
+
+
+def test_write_live_refuses_a_key_that_is_no_live_key_and_writes_nothing(tmp_path):
+    dev(tmp_path)
+    write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
+    with pytest.raises(ValueError, match="not a live key: form, title"):
+        write_live(tmp_path, MENU_ID, substate="interactive-menu", title="renamed", form="esc")
+    assert read_live(tmp_path, MENU_ID) == {"substate": "idle-at-empty-prompt"}  # the keys it knows unwritten too
+    with pytest.raises(ValueError, match="not a session id"):
+        write_live(tmp_path, "../fleet", substate="idle-at-empty-prompt")
+    assert sorted(path.name for path in (tmp_path / LIVE).iterdir()) == [f"{MENU_ID}.json"]

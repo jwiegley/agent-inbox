@@ -9,18 +9,19 @@ fleet.json`: each session's row, its last response, and the steward's conductor;
 copy's transcript reader finds by the row's `transcript_path`; and the steward's files under `<state>/fleet/conductor/
 dev-steward/`, where the development gateway reads its stewards (`sources.stewards_dir`). `up` writes it while none of
 the fleet's sessions runs, starts the fleet's tmux server with a session for each fixture, running its pane program
-(`panes`), waits until each pane has drawn, then makes the director's two stores with the approved copy's own
-`connect()` (the launcher's `init-stores`) and writes an empty `state.json` where there is none. It runs that copy, so
-it is refused until John has approved one into the development gateway's own store at the terminal (`agent-inbox --env
-dev approve-router`), and while the copy's files do not match their hashes. `scan` stands in for the scanner (the
+(`panes`), waits until each pane it started has drawn, then makes the director's two stores with the approved copy's
+own `connect()` (the launcher's `init-stores`) and writes an empty `state.json` where there is none. It runs that copy,
+so it is refused until John has approved one into the development gateway's own store at the terminal (`agent-inbox
+--env dev approve-router`), and while the copy's files do not match their hashes. `scan` stands in for the scanner (the
 launcher's `dev-scan`): it offers the copy's own `discord_qna.register` each question the fleet asks now (`questions`),
 as the scanner offers what it reads on a pane, and writes the pass result that pages them, under the router rows'
-`question_id`s; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once; `run`
+`question_id`s, and that names every fixture session, asking or not, as the scanner's pass names every session it
+monitors; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once; `run`
 is the fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4 step
 3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the copy's own
 `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens a fresh
-menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`); and `down` kills the
-fleet's tmux server, and nothing else.
+menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in either of
+its forms (`FORMS`); and `down` kills the fleet's tmux server, and nothing else.
 
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
@@ -35,6 +36,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,7 +54,10 @@ from agent_inbox.store import open_store
 PANES = Path(panes.__file__).resolve()
 STEWARD = "dev-steward"  # the steward's name, its directory's and its conductor's
 MENU_TITLE = "dev-menu"
-PANE_SIZE = ("-x", "120", "-y", "40")  # as the director's own tests size a fixture pane
+PANE_SIZE = ("-x", str(panes.PANE_WIDTH), "-y", "40")  # as the director's own tests size a fixture pane
+# The forms a fixture's pane can be opened in again (`rearm_menu`), by its program, each the program that draws it:
+# dev-permission's dialog with a No row that takes no text (`panes.PERMISSION_ESC`), where it first draws the input row.
+FORMS = {"permission": {"esc": "permission-esc"}}
 TMUX_TIMEOUT_S = 10
 LAUNCHER_TIMEOUT_S = 30
 DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up` starting it
@@ -113,7 +118,8 @@ def write_fleet(cfg: Config) -> None:
     """The fleet's files, each written whole, and no tmux: first `<state>/tmux`, the directory of the fleet's tmux
     server, so that fleet.json is never there without it, and the director directory the stores go in; then
     `<state>/fleet/live` (`talkback.LIVE`), emptied of a past fleet's live state, so that each session reads its row's
-    own again; then each session's transcript, the steward's files, and fleet.json."""
+    own again, and a past fleet's `panes.MANGLE_DRAFTS` removed; then each session's transcript, the steward's files,
+    and fleet.json."""
     _development(cfg)
     ensure_state_dir(cfg)
     now = time.time()
@@ -125,6 +131,7 @@ def write_fleet(cfg: Config) -> None:
         directory.chmod(0o700)
     for live in (cfg.state_dir / talkback.LIVE).glob("*.json"):
         live.unlink()
+    (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).unlink(missing_ok=True)
     for fixture in FLEET:
         _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
     for name, text in _steward_files(now).items():
@@ -140,19 +147,28 @@ def up(cfg: Config) -> dict:
     """The fleet started, as the module's docstring says, and its `status`. A fixture session already running is left
     as it is, and so are the fleet's files while any of its sessions runs, so that `up` on a fleet that is up starts
     only what it lacks and restamps nothing that it has; `state.json` is written `{}` only when it is absent, so that a
-    pass that `register` wrote stays (the coordinator's ruling on Task 39, in 40d)."""
+    pass that `register` wrote stays (the coordinator's ruling on Task 39, in 40d). Only the panes it started are
+    waited for: one that runs may have answered its menu since, and draws a composer. A session it starts while
+    others run draws what its files say: a menu or dialog while its transcript holds its call open, else a composer
+    below its last response (`panes`). A fleet that runs over files this build did not write, fleet.json without one
+    of the fixtures or no `fleet/live`, as one left up by an earlier build, is refused, naming `dev-fleet down`,
+    after which `up` writes the fleet again."""
     copy = _approved(cfg)
     running = _running(cfg)
     if not running:
         write_fleet(cfg)
+    elif not _written(cfg):
+        raise FleetError("the fixture fleet that runs was started by an earlier build, and its files are not this "
+                         "one's: run dev-fleet down, then dev-fleet up")
+    started = []
     for fixture in FLEET:
         if fixture.title not in running:
-            started = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, sys.executable, "-u",
-                            str(PANES), fixture.pane, str(cfg.state_dir), fixture.title)
-            if started.returncode:
+            began = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, *_program(cfg, fixture))
+            if began.returncode:
                 raise FleetError(f"tmux could not start {fixture.title}: "
-                                 f"{started.stderr.strip() or f'exit {started.returncode}'}")
-    _wait_drawn(cfg, FLEET)
+                                 f"{began.stderr.strip() or f'exit {began.returncode}'}")
+            started.append(fixture)
+    _wait_drawn(cfg, tuple(started))
     _launch(cfg, copy, "init-stores", None)
     state = data_dir(cfg) / STATE_FILE
     if not state.exists():
@@ -212,7 +228,8 @@ def _scan(cfg: Config) -> list[tuple[dict, str | None]]:
     if _running(cfg) != {fixture.title for fixture in FLEET}:
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
     asked = questions(cfg)
-    question_ids = _launch(cfg, copy, "dev-scan", {"questions": asked}).get("question_ids")
+    monitored = {_where(fixture): _listed(cfg, fixture)["id"] for fixture in FLEET}
+    question_ids = _launch(cfg, copy, "dev-scan", {"questions": asked, "sessions": monitored}).get("question_ids")
     if not (isinstance(question_ids, list) and len(question_ids) == len(asked) and all(
             question_id is None or isinstance(question_id, str) and ITEM_ID.fullmatch(f"qna:{question_id}")
             for question_id in question_ids)):
@@ -226,27 +243,29 @@ def tick(cfg: Config) -> None:
     _launch(cfg, _approved(cfg), "dev-tick", None)
 
 
-def run(cfg: Config, *, scan_s: float = SCAN_S, tick_s: float = TICK_S, passes: int | None = None) -> None:
+def run(cfg: Config, *, scan_s: float = SCAN_S, tick_s: float = TICK_S, passes: int | None = None,
+        clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
     """The fleet's loop, in the foreground: a `scan` at once and then every `scan_s`, and a `tick` every `tick_s`,
     each counted from when the last began, a scan first when both are due. It ends after its `passes`th scan when
     `passes` is given, else only when interrupted, as by Ctrl-C, or on a scan or a tick that fails, by its FleetError.
-    """
+    `clock` and `sleep` are the monotonic clock it reads and the wait it makes between passes, a test's own where it
+    checks the schedule."""
     _development(cfg)
-    due_scan = due_tick = time.monotonic()
+    due_scan = due_tick = clock()
     scans = 0
     while True:
-        now = time.monotonic()
+        now = clock()
         if now >= due_scan:
             due_scan = now + scan_s
             scan(cfg)
             scans += 1
             if passes is not None and scans >= passes:
                 return
-        now = time.monotonic()
+        now = clock()
         if now >= due_tick:
             due_tick = now + tick_s
             tick(cfg)
-        time.sleep(max(0.0, min(due_scan, due_tick) - time.monotonic()))
+        sleep(max(0.0, min(due_scan, due_tick) - clock()))
 
 
 def register(cfg: Config) -> list[str]:
@@ -278,18 +297,21 @@ def bind_discussion(cfg: Config, title: str) -> str:
     return discussion
 
 
-def rearm_menu(cfg: Config, title: str) -> None:
+def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     """A fresh menu on the fixture session `title`, once it has answered the one it had: for dev-menu a new
     AskUserQuestion call, for dev-permission a new Bash call, appended to its transcript as the assistant's record
     that waits on it; its live substate `interactive-menu`; and its pane's program started again (`tmux respawn-pane
-    -k`), which draws the menu or dialog that answers the new call. A session that asks nothing, a call still open and
-    a fleet that is down are each a FleetError, and nothing is written."""
+    -k`), which draws the menu or dialog that answers the new call: the fixture's own, or, with `form`, that form of
+    it (`FORMS`: dev-permission's `esc`, whose No row takes no text). A session that asks nothing, a form the session
+    has none of, a call still open and a fleet that is down are each a FleetError, and nothing is written."""
     _development(cfg)
     fixture = _fixture(title)
     call = _call(fixture)
     if call is None:
         raise FleetError(f"{title} asks nothing: dev-fleet menu takes "
                          f"{', '.join(f.title for f in FLEET if _call(f) is not None)}")
+    if form is not None and form not in FORMS.get(fixture.pane, {}):
+        raise FleetError(f"{title} has no form {form}")
     if title not in _running(cfg):
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
     transcript = _transcript(cfg, fixture)
@@ -301,7 +323,7 @@ def rearm_menu(cfg: Config, title: str) -> None:
         parent=talkback.last_uuid(transcript), session_uuid=_uuid(fixture, "thread"), now=time.time(), stop="tool_use")
     talkback.append(transcript, [asked])
     talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate)
-    respawned = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture))
+    respawned = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *_program(cfg, fixture, form))
     if respawned.returncode:
         raise FleetError(f"tmux could not start {title} again: "
                          f"{respawned.stderr.strip() or f'exit {respawned.returncode}'}")
@@ -387,16 +409,44 @@ def _running(cfg: Config) -> set[str]:
     return {fixture.title for fixture in FLEET if _target(fixture) in names}
 
 
+def _written(cfg: Config) -> bool:
+    """Whether the fleet's files are those `write_fleet` writes now: fleet.json listing every fixture by its id, and
+    `<state>/fleet/live` there."""
+    try:
+        sessions = json.loads((cfg.state_dir / fake_cli.FLEET_FILE).read_text(encoding="utf-8"))["sessions"]
+        listed = {row["id"] for row in sessions}
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return listed >= {fixture.id for fixture in FLEET} and (cfg.state_dir / talkback.LIVE).is_dir()
+
+
+def _program(cfg: Config, fixture: Fixture, form: str | None = None) -> list[str]:
+    """The command of the fixture's pane: its program of `panes`, or that of its `form` (`FORMS`), run as a script by
+    this interpreter, unbuffered, with the state directory and the fixture's title."""
+    program = fixture.pane if form is None else FORMS[fixture.pane][form]
+    return [sys.executable, "-u", str(PANES), program, str(cfg.state_dir), fixture.title]
+
+
+def _shows(cfg: Config, fixture: Fixture) -> str:
+    """What the fixture's pane shows once its program has drawn, as its files stand: `fixture.drawn`; or the
+    composer's footer, for a menu or dialog whose transcript holds no open call, and for a session that has said
+    something since the fleet was written, whose composer stands below that."""
+    if _call(fixture) is not None:
+        return fixture.drawn if panes.open_calls(_transcript(cfg, fixture)) else panes.FOOTER.strip()
+    said = "response" in talkback.read_live(cfg.state_dir, fixture.id)
+    return panes.FOOTER.strip() if said else fixture.drawn
+
+
 def _wait_drawn(cfg: Config, fixtures: tuple[Fixture, ...]) -> None:
-    """Until each of `fixtures`' panes shows what its program draws, for at most DRAWN_WITHIN_S."""
+    """Until each of `fixtures`' panes shows what its program draws (`_shows`), for at most DRAWN_WITHIN_S."""
     deadline = time.monotonic() + DRAWN_WITHIN_S
-    waiting = list(fixtures)
+    waiting = [(fixture, _shows(cfg, fixture)) for fixture in fixtures]
     while True:
-        waiting = [fixture for fixture in waiting if fixture.drawn not in _pane_text(cfg, fixture)]
+        waiting = [(fixture, shows) for fixture, shows in waiting if shows not in _pane_text(cfg, fixture)]
         if not waiting:
             return
         if time.monotonic() >= deadline:
-            raise FleetError(f"the pane of {waiting[0].title} did not draw within {DRAWN_WITHIN_S:g} s")
+            raise FleetError(f"the pane of {waiting[0][0].title} did not draw within {DRAWN_WITHIN_S:g} s")
         time.sleep(DRAWN_POLL_S)
 
 

@@ -81,6 +81,10 @@ STUB_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 ROUTER_ID, DISCUSSION_ID = "0123456789ab", "9a8b7c6d5e4f3a2b1c0d9e8f"
 MENU_ID, PROSE_ID, STEWARD_ID, PERMISSION_ID = (fixture.id for fixture in fleet.FLEET)
 needs_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux absent")
+# The stand-in's wrapper, devbin/agent-deck, runs the interpreter of the venv beside it, as slice 1's wrapper tests
+# say of bin/agent-inbox: a tree with no .venv skips the tests that run it.
+needs_venv = pytest.mark.skipif(not (Path(__file__).resolve().parents[1] / ".venv/bin/python").exists(),
+                                reason="the stand-in's wrapper runs the venv's interpreter")
 
 # A copy whose modules do what the launcher's four subcommands call, each noting what it was given beside its
 # director/, and whose monitor_sessions lists sessions through `agent-deck`, by name, as the copy's own does.
@@ -390,6 +394,7 @@ def test_the_stand_in_s_tmux_takes_development_s_environment(tmp_path):
         "TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": ""}
 
 
+@needs_venv
 def test_the_wrapper_finds_the_state_from_tmux_tmpdir_and_types_on_the_fleet_s_socket_alone(tmp_path):
     # A tmux of the test's own first on PATH records each call with the TMUX and TMUX_TMPDIR it was given, and types
     # nothing; TMUX is a decoy, as a gateway started inside tmux inherits one, and AGENT_INBOX_STATE is unset.
@@ -414,6 +419,7 @@ def test_the_wrapper_finds_the_state_from_tmux_tmpdir_and_types_on_the_fleet_s_s
         f"has-session -t {target}", f"send-keys -t {target} -l -- dev-1 A", f"send-keys -t {target} Enter")]
 
 
+@needs_venv
 def test_the_wrapper_imports_nothing_from_its_callers_working_directory(tmp_path):
     # The coordinator's ruling on Task 39 (in 40d): `python -P`, so that a json.py where it is called from is not the
     # stand-in's json.
@@ -539,6 +545,7 @@ def test_the_fleet_comes_up_on_its_own_server_draws_its_panes_and_down_kills_tha
 
 
 @needs_tmux
+@needs_venv
 def test_the_menu_pane_moves_on_the_arrows_and_answers_on_enter_and_the_composer_shows_what_is_sent(tmp_path):
     # amended for Task 12 of the dialog plan: Enter answers the menu's call and the pane becomes a composer, below the
     # turn that follows, where it printed `RECORDED <n>`
@@ -571,6 +578,7 @@ def test_the_menu_pane_moves_on_the_arrows_and_answers_on_enter_and_the_composer
 
 
 @needs_tmux
+@needs_venv
 def test_register_and_bind_go_through_the_copy_and_the_pass_pages_the_menu_as_the_scanner_would(tmp_path):
     cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
     short_tmux_dir(cfg)
@@ -592,8 +600,10 @@ def test_register_and_bind_go_through_the_copy_and_the_pass_pages_the_menu_as_th
             ("local/dev-menu", "question", panes.MENU_QUESTION, ROUTER_ID, MENU_ID),
             ("local/dev-prose", "question", panes.PROSE.split("\n")[-1], None, PROSE_ID),
             ("local/dev-permission", "question", panes.PERMISSION_QUESTION, None, PERMISSION_ID)]
-        # amended for Task 13: the pass names the session of each question it pages (C8.7's dev-scan)
+        # the pass names every fixture session, asking or not, the steward among them, as the scanner's names every
+        # session it monitors (C8.7's dev-scan)
         assert view.pass_result.session_ids == {"local/dev-menu": MENU_ID, "local/dev-prose": PROSE_ID,
+                                                "local/conductor-dev-steward": STEWARD_ID,
                                                 "local/dev-permission": PERMISSION_ID}
         assert time.time() - view.pass_result.completed_at < 60  # in the gateway's zone, as the scanner writes it
         # bind: the identity the copy made from the row that agent-deck, the stand-in, listed to it
@@ -834,7 +844,8 @@ def test_a_send_to_an_open_menu_is_refused_before_typing(tmp_path):
 from agent_inbox import copycaps
 from agent_inbox.devfleet import talkback
 
-# The permission dialog as the brief draws it, its selection marker on row 1.
+# The permission dialog as its pane first draws it, its selection marker on row 1 and its No row an input row, which
+# reads `No` while the selection is elsewhere and nothing is typed (the director reader's reading of one).
 PERMISSION_DRAWN = """────────────────────────────────────────────────────────────────────────────────
  Bash command
 
@@ -844,10 +855,12 @@ PERMISSION_DRAWN = """───────────────────�
  Do you want to proceed?
  ❯ 1. Yes
    2. Yes, and don't ask again for pytest commands
-   3. No, and tell Claude what to do differently (esc)
+   3. No
 
  Esc to cancel · Tab to amend
 """
+NO_PLACEHOLDER = "No, and tell Claude what to do differently"
+NO_ESC = "No, and tell Claude what to do differently (esc)"
 REJECTED = ("The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file "
             "edit, the new_string was NOT written to the file). ")
 
@@ -898,8 +911,15 @@ def answer_menu(cfg):
 
 @pytest.fixture
 def fleet_up(tmp_path):
-    """The fixture fleet up on the conductor's own copy, and down again after the test."""
-    cfg = conductor_head_config(tmp_path)
+    """The fixture fleet up on a stub copy, on a tmux server of its own, and down again after the test: what a pane
+    draws and writes needs no copy of the conductor's (the copy's own reading of the dialog is the hera test's,
+    below, and the end-to-end module's)."""
+    if shutil.which("tmux") is None:
+        pytest.skip("tmux absent")
+    if not (Path(__file__).resolve().parents[1] / ".venv/bin/python").exists():
+        pytest.skip("the stand-in's wrapper runs the venv's interpreter")
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
     try:
         fleet.up(cfg)
         yield cfg
@@ -921,12 +941,25 @@ def test_panes_runs_as_a_script_where_the_package_cannot_be_imported(tmp_path):
     out = subprocess.run([sys.executable, "-E", "-S", "-B", str(fleet.PANES)], cwd=tmp_path, capture_output=True,
                          text=True, timeout=30)
     assert out.returncode == 2
-    assert out.stderr.startswith("usage: panes.py menu|permission|prose|steward <state> <title>")
+    assert out.stderr.startswith("usage: panes.py menu|permission|permission-esc|prose|steward <state> <title>")
 
 
-def test_the_permission_dialog_is_drawn_as_the_brief_draws_it_and_takes_a_draft_on_its_third_row():
+def test_the_permission_dialog_s_no_row_is_drawn_in_an_input_row_s_three_forms_and_the_esc_row_in_its_one():
+    # The input row as the director's reader takes one (`discord_qna.permission_read`): `No` unselected and empty,
+    # its label, ", " and its placeholder selected and empty, and `No, <draft>` with a draft, selected or not.
     assert panes.drawn(panes.PERMISSION, 1, "") == PERMISSION_DRAWN == panes.PERMISSION
-    assert "\n ❯ 3. Run only the fleet's tests.\n" in panes.drawn(panes.PERMISSION, 3, "Run only the fleet's tests.")
+    assert "\n   3. No\n" in panes.drawn(panes.PERMISSION, 2, "")
+    assert f"\n ❯ 3. {NO_PLACEHOLDER}\n" in panes.drawn(panes.PERMISSION, 3, "")
+    assert "\n ❯ 3. No, Run only the fleet's tests.\n" in panes.drawn(panes.PERMISSION, 3,
+                                                                     "Run only the fleet's tests.")
+    assert "\n   3. No, Run only\n" in panes.drawn(panes.PERMISSION, 1, "Run only")
+    assert (panes.NO_LABEL, panes.NO_PLACEHOLDER, panes.NO_ESC) == ("No", NO_PLACEHOLDER, NO_ESC)
+    assert (panes.input_row(panes.MENU), panes.input_row(panes.PERMISSION)) == (3, 3)
+    # The other form: a No row that takes no text reads the same selected or not, whatever was typed.
+    assert panes.PERMISSION_ESC == PERMISSION_DRAWN.replace("   3. No\n", f"   3. {NO_ESC}\n")
+    assert panes.input_row(panes.PERMISSION_ESC) is None
+    assert panes.drawn(panes.PERMISSION_ESC, 1, "typed") == panes.PERMISSION_ESC
+    assert f"\n ❯ 3. {NO_ESC}\n" in panes.drawn(panes.PERMISSION_ESC, 3, "typed")
     assert panes.drawn(panes.MENU, 1, "") == MENU
     assert "\n❯ 3. Rename the columns only.\n" in panes.drawn(panes.MENU, 3, "Rename the columns only.")
     assert "\n  3. Rename\n" in panes.drawn(panes.MENU, 1, "Rename")  # the draft stays while the selection moves
@@ -937,6 +970,48 @@ def test_the_permission_dialog_is_drawn_as_the_brief_draws_it_and_takes_a_draft_
 def test_the_keys_a_pane_reads_are_the_arrows_escape_and_each_character():
     assert list(panes.keys("\x1b[B\x1bOA\x1b\x1bx\x7f\r")) == ["Down", "Up", "Esc", "Esc", "x", "\x7f", "\r"]
     assert list(panes.keys("\x1b[1;5C\x1b")) == ["Esc"]  # another sequence read and dropped; a lone ESC is Escape
+    assert list(panes.keys("a\x15b")) == ["a", panes.CLEAR, "b"] and panes.CLEAR == "\x15"  # C-u, as tmux sends it
+
+
+def wrapped(draft, words=("lane",)):
+    """A draft of `draft` characters, of words a space apart."""
+    return (" ".join(words * draft))[:draft].rstrip()
+
+
+@pytest.mark.parametrize("screen,column,head", [(panes.MENU, 5, "❯ 3. "), (panes.PERMISSION, 6, " ❯ 3. No, ")])
+@pytest.mark.parametrize("length", [116, 300, 2000])
+def test_a_long_draft_wraps_at_spaces_onto_lines_indented_to_its_row_s_label_column(screen, column, head, length):
+    # As the director's reader joins a row's lines (`menu_read`, `permission_read`): every line indented at or beyond
+    # the label's column belongs to the row, so a draft that the terminal wrapped at column 0 would read as another
+    # menu. No line is wider than the pane.
+    draft = wrapped(length)
+    lines = panes.drawn(screen, 3, draft).split("\n")
+    start = next(i for i, line in enumerate(lines) if line.startswith(head))
+    end = next(i for i in range(start + 1, len(lines)) if not lines[i].startswith(" " * column))
+    row = lines[start:end]
+    assert len(row) > 1 and all(len(line) <= panes.PANE_WIDTH == 120 for line in lines)
+    assert all(line[:column] == " " * column and line[column] != " " for line in row[1:])
+    assert " ".join([row[0][len(head):], *(line.strip() for line in row[1:])]) == draft  # wrapped at spaces alone
+    assert lines[:start] + lines[end:] == [line for line in panes.drawn(screen, 3, "x").split("\n")
+                                           if not line.startswith(head)]  # and nothing else of the dialog moved
+    assert fleet.PANE_SIZE == ("-x", "120", "-y", "40")
+
+
+def test_a_word_wider_than_the_row_wraps_inside_itself_and_a_short_draft_stays_on_its_line():
+    lines = panes.drawn(panes.MENU, 3, "x" * 300).split("\n")
+    row = [line for line in lines if line.strip("❯ 3.x") == ""]
+    assert "".join(line.strip("❯ 3.") for line in row).count("x") == 300 and max(map(len, lines)) == 120
+    assert "\n❯ 3. " + "y" * 115 + "\n" in panes.drawn(panes.MENU, 3, "y" * 115)  # 120 columns: no wrap
+
+
+def test_a_mangled_draft_is_drawn_altered_only_while_the_fleet_s_switch_is_there(tmp_path):
+    shows = panes.mangled(tmp_path)
+    assert (shows("Rename"), shows("")) == ("Rename", "")
+    (tmp_path / "fleet").mkdir()
+    (tmp_path / "fleet" / panes.MANGLE_DRAFTS).touch()
+    assert (shows("Rename"), shows("")) == ("RRename", "") and panes.MANGLE_DRAFTS == "MANGLE-DRAFTS"
+    fleet.write_fleet(dev(tmp_path))  # a fleet written anew has no switch left from the last
+    assert not (tmp_path / "fleet" / panes.MANGLE_DRAFTS).exists() and shows("Rename") == "Rename"
 
 
 def test_the_permission_fixture_s_transcript_ends_with_its_bash_call_pending(tmp_path):
@@ -952,13 +1027,20 @@ def test_the_permission_fixture_s_transcript_ends_with_its_bash_call_pending(tmp
         "tool_use", "Bash", {"command": "pytest -q gateway/tests", "description": "Run the fixture fleet's tests"})
 
 
-@pytest.mark.hera
+# The panes' own tests run on a stub copy and a tmux server of their own, with no conductor (`fleet_up`).
+
 def test_type_something_takes_a_draft_and_closes_the_menu(fleet_up):
     cfg = fleet_up
     (asked,) = pending_tool_use_ids(cfg, "dev-menu")
     keys(cfg, "dev-menu", "Down", "Down"); keys(cfg, "dev-menu", "-l", "Wrong")
     until_sync(lambda: "❯ 3. Wrong" in fleet.capture(cfg, "dev-menu"))
     keys(cfg, "dev-menu", "Escape")  # Esc clears the draft
+    until_sync(lambda: "❯ 3. Type something." in fleet.capture(cfg, "dev-menu"))
+    keys(cfg, "dev-menu", "-l", "Wrong again"); keys(cfg, "dev-menu", "Up")
+    until_sync(lambda: "  3. Wrong again" in fleet.capture(cfg, "dev-menu"))
+    keys(cfg, "dev-menu", "C-u")  # and so does C-u, the router's key, whatever row is selected
+    until_sync(lambda: "  3. Type something." in fleet.capture(cfg, "dev-menu"))
+    keys(cfg, "dev-menu", "Down")
     until_sync(lambda: "❯ 3. Type something." in fleet.capture(cfg, "dev-menu"))
     keys(cfg, "dev-menu", "-l", "Rename the columns only.x"); keys(cfg, "dev-menu", "BSpace")
     until_sync(lambda: "❯ 3. Rename the columns only.\n" in fleet.capture(cfg, "dev-menu"))
@@ -980,7 +1062,23 @@ def test_type_something_takes_a_draft_and_closes_the_menu(fleet_up):
     until_sync(lambda: "⏺ Using Rename the columns only. for the evaluation." in fleet.capture(cfg, "dev-menu"))
 
 
-@pytest.mark.hera
+def test_a_long_draft_is_drawn_wrapped_in_the_pane_and_a_mangled_one_altered_until_c_u_clears_it(fleet_up):
+    cfg = fleet_up
+    draft = wrapped(300, ("Rename", "the", "columns", "only"))
+    keys(cfg, "dev-menu", "Down", "Down"); keys(cfg, "dev-menu", "-l", draft)
+    until_sync(lambda: draft[-20:] in fleet.capture(cfg, "dev-menu"))
+    pane = fleet.capture(cfg, "dev-menu")
+    assert all(line in pane.split("\n") for line in panes.drawn(panes.MENU, 3, draft).split("\n") if line.strip())
+    keys(cfg, "dev-menu", "C-u")
+    until_sync(lambda: "❯ 3. Type something." in fleet.capture(cfg, "dev-menu"))
+    (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).touch()  # each draft drawn with its first character twice
+    keys(cfg, "dev-menu", "-l", "Rename")
+    until_sync(lambda: "❯ 3. RRename" in fleet.capture(cfg, "dev-menu"))
+    keys(cfg, "dev-menu", "C-u")
+    until_sync(lambda: "❯ 3. Type something." in fleet.capture(cfg, "dev-menu"))
+    assert pending_tool_use_ids(cfg, "dev-menu") != []  # nothing was entered
+
+
 def test_chat_about_this_ends_its_turn_with_a_question(fleet_up):
     cfg = fleet_up
     (asked,) = pending_tool_use_ids(cfg, "dev-menu")
@@ -1014,17 +1112,27 @@ def copy_permission_controls(cfg, text):
 
 
 @pytest.mark.hera
-def test_the_permission_dialog_parses_answers_and_never_allows_always(fleet_up):
+def test_the_conductor_s_own_copy_reads_the_permission_dialog_as_drawn(tmp_path):
+    cfg = conductor_head_config(tmp_path)
+    try:
+        fleet.up(cfg)
+        pane = fleet.capture(cfg, "dev-permission")
+        assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
+        with closing(open_store(cfg.store_path)) as db:
+            r8 = copycaps.of(db).r8
+        # three controls when the copy carries R8 (J7's parse); else, as at 38a1822, which takes exactly two, none
+        assert copy_permission_controls(cfg, pane) == (3 if r8 else None)
+    finally:
+        fleet.down(cfg)
+
+
+def test_the_permission_dialog_answers_a_plain_no_and_never_allows_always(fleet_up):
     cfg = fleet_up
     pane = fleet.capture(cfg, "dev-permission")
     assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
-    with closing(open_store(cfg.store_path)) as db:
-        r8 = copycaps.of(db).r8
-    # three controls when the copy carries R8 (J7's parse); else, as at 38a1822, which takes exactly two, none
-    assert copy_permission_controls(cfg, pane) == (3 if r8 else None)
     (asked,) = pending_tool_use_ids(cfg, "dev-permission")
     keys(cfg, "dev-permission", "Down", "Down")
-    until_sync(lambda: "❯ 3. No, and tell Claude what to do differently (esc)" in fleet.capture(cfg, "dev-permission"))
+    until_sync(lambda: f"❯ 3. {NO_PLACEHOLDER}\n" in fleet.capture(cfg, "dev-permission"))  # the input row, selected
     keys(cfg, "dev-permission", "Enter")
     until_idle(cfg, "dev-permission")
     records = transcript_records(cfg, "dev-permission")
@@ -1041,12 +1149,15 @@ def test_the_permission_dialog_parses_answers_and_never_allows_always(fleet_up):
     assert not (cfg.state_dir / "fleet" / panes.ALWAYS_ALLOW_TRIPWIRE).exists()
 
 
-@pytest.mark.hera
 def test_no_with_a_draft_tells_claude_what_to_do(fleet_up):
     cfg = fleet_up
     (asked,) = pending_tool_use_ids(cfg, "dev-permission")
-    keys(cfg, "dev-permission", "Down", "Down"); keys(cfg, "dev-permission", "-l", "Run only the fleet's tests.")
-    until_sync(lambda: "❯ 3. Run only the fleet's tests." in fleet.capture(cfg, "dev-permission"))
+    keys(cfg, "dev-permission", "Down", "Down"); keys(cfg, "dev-permission", "-l", "Wrong")
+    until_sync(lambda: "❯ 3. No, Wrong\n" in fleet.capture(cfg, "dev-permission"))
+    keys(cfg, "dev-permission", "C-u")  # the router's key clears the draft, and the row reads its placeholder again
+    until_sync(lambda: f"❯ 3. {NO_PLACEHOLDER}\n" in fleet.capture(cfg, "dev-permission"))
+    keys(cfg, "dev-permission", "-l", "Run only the fleet's tests.")
+    until_sync(lambda: "❯ 3. No, Run only the fleet's tests." in fleet.capture(cfg, "dev-permission"))
     keys(cfg, "dev-permission", "Enter")
     until_idle(cfg, "dev-permission")
     result, said = transcript_records(cfg, "dev-permission")[-2:]
@@ -1059,7 +1170,6 @@ def test_no_with_a_draft_tells_claude_what_to_do(fleet_up):
     assert not (cfg.state_dir / "fleet" / panes.ALWAYS_ALLOW_TRIPWIRE).exists()
 
 
-@pytest.mark.hera
 def test_yes_on_the_permission_dialog_runs_the_tests(fleet_up):
     cfg = fleet_up
     (asked,) = pending_tool_use_ids(cfg, "dev-permission")
@@ -1072,7 +1182,6 @@ def test_yes_on_the_permission_dialog_runs_the_tests(fleet_up):
     until_sync(lambda: "⏺ The fixture tests pass." in fleet.capture(cfg, "dev-permission"))
 
 
-@pytest.mark.hera
 def test_dev_fleet_menu_rearms_a_fresh_menu(fleet_up):
     cfg = fleet_up
     first = pending_tool_use_ids(cfg, "dev-menu"); answer_menu(cfg)
@@ -1103,6 +1212,144 @@ def test_dev_fleet_menu_rearms_a_fresh_menu(fleet_up):
     assert pending_tool_use_ids(cfg, "dev-permission") == [bash]
 
 
+def test_dev_fleet_menu_esc_opens_the_dialog_whose_no_row_takes_no_text(fleet_up, capsys):
+    cfg = fleet_up
+    argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "menu"]
+    keys(cfg, "dev-permission", "Enter")  # Yes
+    until_idle(cfg, "dev-permission")
+    capsys.readouterr()
+    # a form the session has none of is refused, and nothing is written
+    kept = transcript_records(cfg, "dev-menu")
+    assert main([*argv, "dev-menu", "--esc"]) == 1 and "dev-menu has no form esc" in capsys.readouterr().err
+    assert transcript_records(cfg, "dev-menu") == kept
+    assert main([*argv, "dev-permission", "--esc"]) == 0
+    assert capsys.readouterr().out == "dev-permission: a fresh menu is open\n"
+    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
+    pane = fleet.capture(cfg, "dev-permission")
+    assert all(line.rstrip() in pane for line in panes.PERMISSION_ESC.splitlines())
+    keys(cfg, "dev-permission", "Down", "Down"); keys(cfg, "dev-permission", "-l", "typed")
+    until_sync(lambda: f"❯ 3. {NO_ESC}\n" in fleet.capture(cfg, "dev-permission"))  # the same selected: no draft
+    time.sleep(0.3)
+    assert "typed" not in fleet.capture(cfg, "dev-permission")
+    keys(cfg, "dev-permission", "Enter")
+    until_idle(cfg, "dev-permission")
+    result = transcript_records(cfg, "dev-permission")[-2]["message"]["content"]
+    assert result == [{"type": "tool_result", "tool_use_id": asked, "is_error": True,
+                       "content": REJECTED + panes.REJECTED_STOP}]  # a plain No
+    # and without the flag the dialog's own form, the input row, opens again
+    assert main([*argv, "dev-permission"]) == 0
+    pane = fleet.capture(cfg, "dev-permission")
+    assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
+
+
+# `up` on a fleet that is up: it waits only for the panes it started, starts a lacking pane over what its files say,
+# and refuses a fleet that an earlier build left running.
+
+from agent_inbox.engine import _noted_clean
+from agent_inbox.health import _scanner
+from agent_inbox.readers.scanstate import StateView
+
+def kill_session(cfg, title):
+    subprocess.run(["tmux", "kill-session", "-t", listed(cfg.state_dir, title)["tmux_session"]],
+                   env={**os.environ, **development_env(cfg)}, check=True, timeout=10)
+
+
+def test_up_on_a_fleet_whose_menu_was_answered_returns_at_once_and_starts_a_lacking_pane_as_a_composer(fleet_up):
+    cfg = fleet_up
+    answer_menu(cfg)  # its pane is a composer now, and draws no menu
+    began = time.monotonic()
+    assert fleet.up(cfg)["sessions"] == 4
+    assert time.monotonic() - began < fleet.DRAWN_WITHIN_S  # no wait for a menu that will not be drawn again
+    records = transcript_records(cfg, "dev-menu")
+    # a pane that is gone, started over an answered call and a live state that says idle: a composer below the
+    # session's last response, which asks nothing and takes no Enter for an answer
+    kill_session(cfg, "dev-menu")
+    assert fleet.status(cfg)["titles"] == ["dev-prose", "conductor-dev-steward", "dev-permission"]
+    assert fleet.up(cfg)["sessions"] == 4
+    pane = fleet.capture(cfg, "dev-menu")
+    assert "⏺ Using Strict (Recommended) for the evaluation." in pane and "Enter to select" not in pane
+    assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-prose", "local/dev-permission"]
+    keys(cfg, "dev-menu", "Enter")
+    time.sleep(0.3)
+    assert transcript_records(cfg, "dev-menu") == records and fleet.status(cfg)["sessions"] == 4
+    # one whose call is still open draws its dialog again, over the same call
+    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
+    kill_session(cfg, "dev-permission")
+    assert fleet.up(cfg)["sessions"] == 4 and panes.PERMISSION_QUESTION in fleet.capture(cfg, "dev-permission")
+    assert pending_tool_use_ids(cfg, "dev-permission") == [asked]
+    # and a session that has been written to, below what it last said
+    out = run_fake_cli(cfg, ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", PROSE_ID],
+                       stdin="Append speed most.")
+    assert out.returncode == 0
+    kill_session(cfg, "dev-prose")
+    assert fleet.up(cfg)["sessions"] == 4
+    assert "⏺ Append speed it is" in fleet.capture(cfg, "dev-prose")
+
+
+@needs_tmux
+def test_up_refuses_a_fleet_that_runs_over_files_this_build_did_not_write(tmp_path):
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        path = tmp_path / "fleet/fleet.json"
+        written = path.read_text()
+        earlier = json.loads(written)
+        earlier["sessions"] = [row for row in earlier["sessions"] if row["title"] != "dev-permission"]
+        path.write_text(json.dumps(earlier))  # as a fleet from before dev-permission lists its sessions
+        with pytest.raises(fleet.FleetError, match="earlier build.*dev-fleet down, then dev-fleet up"):
+            fleet.up(cfg)
+        assert json.loads(path.read_text()) == earlier and fleet.status(cfg)["sessions"] == 4  # nothing touched
+        path.write_text(written)
+        shutil.rmtree(tmp_path / "fleet/live")  # or one from before the sessions talked back
+        with pytest.raises(fleet.FleetError, match="earlier build"):
+            fleet.up(cfg)
+        fleet.down(cfg)
+        assert fleet.up(cfg)["sessions"] == 4 and (tmp_path / "fleet/live").is_dir()  # down, then up: written again
+    finally:
+        fleet.down(cfg)
+
+
+@needs_tmux
+def test_a_scan_is_refused_while_any_session_of_the_fleet_is_down(tmp_path):
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        kill_session(cfg, "dev-prose")
+        with pytest.raises(fleet.FleetError, match="the fixture fleet is not up: run dev-fleet up first"):
+            fleet.scan(cfg)
+        assert not (cfg.router_copy_dir / STUB_COMMIT / "registered.jsonl").exists()  # nothing offered to the copy
+        assert json.loads((data_dir(cfg) / "state.json").read_text()) == {}
+        assert fleet.up(cfg)["sessions"] == 4 and fleet.scan(cfg) == [ROUTER_ID, None, None]  # the recovery it names
+    finally:
+        fleet.down(cfg)
+
+
+@needs_tmux
+def test_a_pass_in_which_nothing_asks_still_names_every_session_for_the_health_and_the_clean_passes(tmp_path):
+    # What the gateway reads a pass's `session_ids` for, in development as in production: the hosts a pass listed
+    # (C10.1's `scanner.hosts_ok`), and each location it read cleanly with no question there (`engine._noted_clean`),
+    # by which a prose question asked again in the same words is known for a new one.
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    wheres = ["local/dev-menu", "local/dev-prose", "local/conductor-dev-steward", "local/dev-permission"]
+    try:
+        fleet.up(cfg)
+        for session_id in (MENU_ID, PERMISSION_ID):
+            talkback.write_live(tmp_path, session_id, substate="idle-at-empty-prompt")
+        talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
+        assert fleet.questions(cfg) == [] and fleet.scan(cfg) == []
+        result = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result
+        assert result.pages == () and result.session_ids == dict(zip(wheres, (MENU_ID, PROSE_ID, STEWARD_ID,
+                                                                              PERMISSION_ID)))
+        scanner = _scanner(StateView(0, result, {}, {}), time.time())
+        assert (scanner["hosts_ok"], scanner["hosts_failed"], scanner["last_pass_ok"]) == (["hera"], [], True)
+        assert _noted_clean({}, result) == dict.fromkeys(wheres, result.started_at)
+    finally:
+        fleet.down(cfg)
+
+
 # Task 13: the scanner's and the worker's stand-ins, `dev-scan` and `dev-tick`, run by the fleet's own loop, `dev-fleet
 # run`, every 60 s and every 5 s (C8.7); and the dev-fleet commands that drive them.
 
@@ -1113,10 +1360,13 @@ NEW_COMMANDS = (["scan"], ["worker"], ["run"], ["bind", "dev-prose"], ["reset"])
 
 def test_dev_fleet_commands_refuse_production(tmp_path, capsys):
     (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (tmp_path / "fleet").mkdir()
+    (tmp_path / "fleet/keep").write_text("kept")  # what a reset would remove: it refuses before it deletes
     for sub in NEW_COMMANDS:
         assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", *sub]) == 1
         assert capsys.readouterr().err.strip() == "the fixture fleet is the development gateway's: run it with --env dev"
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["gateway.toml"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["fleet", "gateway.toml"]
+    assert (tmp_path / "fleet/keep").read_text() == "kept"
 
 
 def test_the_dev_fleet_commands_that_run_the_copy_refuse_until_one_is_approved(tmp_path, capsys):
@@ -1128,18 +1378,29 @@ def test_the_dev_fleet_commands_that_run_the_copy_refuse_until_one_is_approved(t
 
 
 def test_run_scans_at_once_then_every_scan_s_and_ticks_every_tick_s_between(tmp_path, monkeypatch):
+    # On a clock of the test's own, which only the loop's waits move, so that the schedule is read exactly and no
+    # load on the host changes it: a scan at once and every 60 s, a tick every 5 s, the scan first when both are due.
+    cfg = dev(tmp_path)
+    now, calls, waits = [1000.0], [], []
+    def wait(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+    monkeypatch.setattr(fleet, "scan", lambda got: calls.append(("scan", now[0] - 1000.0, got)) or [])
+    monkeypatch.setattr(fleet, "tick", lambda got: calls.append(("tick", now[0] - 1000.0, got)))
+    fleet.run(cfg, scan_s=60.0, tick_s=5.0, passes=3, clock=lambda: now[0], sleep=wait)
+    assert [(kind, at) for kind, at, _ in calls] == [
+        ("scan", 0.0), *(("tick", 5.0 * n) for n in range(12)), ("scan", 60.0),
+        *(("tick", 5.0 * n) for n in range(12, 24)), ("scan", 120.0)]  # ends on its third pass, before that tick
+    assert waits == [5.0] * 24 and {got for _, _, got in calls} == {cfg}
+
+
+def test_run_s_own_clock_and_wait_are_the_system_s(tmp_path, monkeypatch):
     cfg = dev(tmp_path)
     calls = []
-    monkeypatch.setattr(fleet, "scan", lambda got: calls.append(("scan", time.monotonic(), got)) or [])
-    monkeypatch.setattr(fleet, "tick", lambda got: calls.append(("tick", time.monotonic(), got)))
-    began = time.monotonic()
-    fleet.run(cfg, scan_s=0.3, tick_s=0.05, passes=3)
-    scans = [at for kind, at, _ in calls if kind == "scan"]
-    assert calls[0][0] == "scan" and calls[0][1] - began < 0.05 and calls[-1][0] == "scan"  # at once; ends on a pass
-    assert len(scans) == 3 and all(later - earlier >= 0.3 for earlier, later in zip(scans, scans[1:]))
-    ticks = [at for kind, at, _ in calls if kind == "tick"]
-    assert len(ticks) >= 4 and all(later - earlier >= 0.05 for earlier, later in zip(ticks, ticks[1:]))
-    assert {got for _, _, got in calls} == {cfg}
+    monkeypatch.setattr(fleet, "scan", lambda got: calls.append("scan") or [])
+    monkeypatch.setattr(fleet, "tick", lambda got: calls.append("tick"))
+    fleet.run(cfg, scan_s=0.05, tick_s=0.01, passes=2)  # in real time: the order alone, whatever the host's load
+    assert calls[0] == "scan" and calls[1] == "tick" and calls[-1] == "scan" and calls.count("scan") == 2
 
 
 def test_run_ends_on_a_scan_that_fails(tmp_path, monkeypatch):
@@ -1189,6 +1450,7 @@ def test_questions_are_the_menus_open_and_the_prose_response_that_asks(tmp_path)
 
 
 @needs_tmux
+@needs_venv
 def test_the_dev_fleet_commands_scan_tick_bind_and_reset_through_the_copy(tmp_path, capsys):
     cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
     short_tmux_dir(cfg)
@@ -1229,7 +1491,42 @@ def test_one_run_pass_pages_the_fleet_and_keeps_the_scanner_fresh(tmp_path):
         ctx = build_context(cfg); run(begun(ctx))
         assert any(i.startswith("qna:") for i in open_ids(ctx)) and f"chat:{PROSE_ID}" in open_ids(ctx)
         assert not any(i.startswith("pipe:scanner-silent") for i in open_ids(ctx))
+        nothing_posted(cfg)  # the copy's scan and tick left nothing bound for Discord
     finally:
         fleet.down(cfg)
         if ctx is not None:
             ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+
+# Nothing of the gateway's keeps the development fleet off Discord: the approved copy's own rules do, and the
+# end-to-end tests check its stores for it after each path (`helpers.nothing_posted`). The check itself, on stores of
+# the test's own: it trips on each of the three things a copy that posted would leave.
+
+from tests.helpers import make_discussion_db, make_router_db, nothing_posted
+
+
+@pytest.mark.parametrize("left,says", [
+    (None, None),
+    ("a published question", "published a question"),
+    ("a queued post", "queued a post"),
+    ("a discussion with a thread", "has a thread")])
+def test_the_discord_tripwire_trips_on_a_published_question_a_queued_post_and_a_thread(tmp_path, left, says):
+    cfg = dev(tmp_path)
+    fleet.write_fleet(cfg)
+    director = data_dir(cfg)
+    make_router_db(director / "discord-qna.sqlite3", [router_row()])  # a question registered, and never published
+    bound = {"id": DISCUSSION_ID, "location": "local/dev-prose", "identity": {"session": PROSE_ID}, "state": "active",
+             "thread": "1444000000000000001" if left == "a discussion with a thread" else None}
+    make_discussion_db(director / "direct-threads.sqlite3", [bound], [])  # as dev-bind leaves one: no thread
+    if left == "a published question":
+        with closing(sqlite3.connect(director / "discord-qna.sqlite3")) as db, db:
+            db.execute("INSERT INTO messages VALUES ('1444000000000000002', ?, '1444000000000000003')",
+                       (router_row()["id"],))
+    if left == "a queued post":
+        with closing(sqlite3.connect(director / "direct-threads.sqlite3")) as db, db:
+            db.execute("INSERT INTO posts VALUES ('outcome:x', '1444000000000000003', 'text', 'new', NULL, 0, NULL)")
+    if says is None:
+        nothing_posted(cfg)
+    else:
+        with pytest.raises(AssertionError, match=says):
+            nothing_posted(cfg)

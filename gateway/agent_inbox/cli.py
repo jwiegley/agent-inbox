@@ -770,13 +770,15 @@ def dev_fleet_register(args: argparse.Namespace, cfg: Config) -> int:
 
 
 @command("dev-fleet menu", "open a fresh menu or permission dialog on a fixture session that has answered its own",
-         (("title",), {"help": "the fixture session: dev-menu or dev-permission"}))
+         (("title",), {"help": "the fixture session: dev-menu or dev-permission"}),
+         (("--esc",), {"action": "store_true", "help": "dev-permission's dialog with a No row that takes no text, its "
+                                                       "label ending (esc), where its own is an input row"}))
 def dev_fleet_menu(args: argparse.Namespace, cfg: Config) -> int:
     """Open a fresh menu on the fixture session `title` (`devfleet.fleet.rearm_menu`): a new call in its transcript and
-    its pane started again. Print `<title>: a fresh menu is open` and return 0, or say why not on stderr and return
-    1."""
+    its pane started again, with `--esc` in the form whose No row takes no text. Print `<title>: a fresh menu is open`
+    and return 0, or say why not on stderr and return 1."""
     def rearm() -> int:
-        fleet.rearm_menu(cfg, args.title)
+        fleet.rearm_menu(cfg, args.title, form="esc" if args.esc else None)
         print(f"{args.title}: a fresh menu is open")
         return 0
     return _dev_fleet(rearm)
