@@ -168,7 +168,7 @@ Each device is paired at hera's screen, once the agent serves (`server.started` 
 
 2. On the device, on the home Wi-Fi with the tunnel down, the app scans the code and asks for the Local Network permission, which is allowed.
 
-3. The terminal shows `Confirm on the phone: NNN NNN matches? [y/N]`. When the six digits match the device's, `y`, then hera's factor again. `paired <device id>` ends it.
+3. The terminal shows `Confirm on iPhone (ios, roster key: Face ID): NNN NNN matches? [y/N]`, naming the device as it named itself, its platform and its roster key's guard (`Touch ID`, `Apple Watch` or `login password` on a Mac); a rekey that changes the guard adds the one it replaces, as `roster key: login password, was Apple Watch`. When the six digits match the device's, `y`, then hera's factor again. `paired <device id>` ends it.
 
 4. The iPad: `gateway/bin/agent-inbox pair --name iPad`, the same steps, ending with `confirmed <device id>: approve it from an enrolled device within 10 minutes of its request`. It is approved on the iPhone, with Face ID, within those 10 minutes; one not approved then is dropped, and paired again.
 

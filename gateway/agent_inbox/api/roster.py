@@ -1,6 +1,7 @@
 """The roster calls (C3.6, C6; design §13.3): pairing a device, an enrolled device's approval of a second one, the
 revocation of another device, and the breaker's reset. The last three take the signing device's roster key, a fresh
-Face ID (CC-26), which the authentication middleware has checked before any of these handlers runs.
+match of the roster key's guard (Face ID, or a Mac's Touch ID, Apple Watch approval or login password; C4.4, CC-26),
+which the authentication middleware has checked before any of these handlers runs.
 
 The audit record of each call keeps the request's signature and names its verdict (design §12.9; the coordinator's
 ruling on Task 12): the record of the change it makes, under the change's op with the verdict `accepted`, and the

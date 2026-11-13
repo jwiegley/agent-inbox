@@ -10,7 +10,7 @@ import Security
 public final class RosterModel {
     /// Why the last act did not happen: hera's `error.reason` as it stands for a refusal, `Lines.selfRevoke` for a revocation
     /// of this device, which the app refuses itself, the offline line when no answer came, and, when the `roster` key could
-    /// not sign, `Lines.faceIDChanged` after a change of the enrolled faces, else `Lines.rosterCouldNotSign` (F24). `nil`
+    /// not sign, `changedLine` after a change of its guard's enrolment, else `Lines.rosterCouldNotSign` (F24). `nil`
     /// after an act that worked, a 2xx whose body cannot be read among them, and after John cancelled Face ID's prompt, which
     /// he knows of.
     public private(set) var line: String?
@@ -19,6 +19,12 @@ public final class RosterModel {
     private let ownDeviceId: String
     private let knownDevices: InboxStore?
     private let faceIDChanged: @MainActor () -> Bool
+    /// Whether the `roster` key may not sign though it can: its guard's enrolment changed in a way no key notices, as a Mac's
+    /// companions under Apple Watch approval (`InboxApp.rosterModel()`).
+    private let refuseBeforeSigning: @MainActor () -> Bool
+    /// The line for a change of the `roster` key's guard's enrolment: `Lines.faceIDChanged`, or a Mac's Touch ID or Apple
+    /// Watch line (`Lines.rosterGuardChanged(_:mac:)`).
+    private let changedLine: String
     /// The offline line, C11.7's `Offline · last synced {time}` from the connection, which a call that no answer that could be
     /// read came back from shows (M13; `InboxApp.offlineLine`); `Offline` by default, the line for a device that never synced.
     private let offlineLine: @MainActor () -> String
@@ -26,16 +32,22 @@ public final class RosterModel {
     /// A model for the device `ownDeviceId`, the one the app runs on. `knownDevices` is the store whose known devices an
     /// approval records (`approve(_:)`, F13), `nil` to record none. `faceIDChanged` says whether Face ID's enrolment has
     /// changed since the pairing saved it, raising the `faceid` alarm when it has: the model asks it only when the `roster`
-    /// key could not sign (`InboxApp.rosterModel()` gives both; F24). `offlineLine` gives the connection's offline line.
+    /// key could not sign (`InboxApp.rosterModel()` gives both; F24), and then shows `changedLine`, the line for that guard.
+    /// `refuseBeforeSigning` says, before each act signs, whether the guard's enrolment has changed where the key itself
+    /// would still sign, and then the act shows `changedLine` and sends nothing. `offlineLine` gives the connection's offline
+    /// line.
     public init(
         client: GatewayClient, ownDeviceId: String, knownDevices: InboxStore? = nil,
         faceIDChanged: @escaping @MainActor () -> Bool = { false },
+        refuseBeforeSigning: @escaping @MainActor () -> Bool = { false }, changedLine: String = Lines.faceIDChanged,
         offlineLine: @escaping @MainActor () -> String = { Lines.offline(lastSynced: nil) }
     ) {
         self.client = client
         self.ownDeviceId = ownDeviceId
         self.knownDevices = knownDevices
         self.faceIDChanged = faceIDChanged
+        self.refuseBeforeSigning = refuseBeforeSigning
+        self.changedLine = changedLine
         self.offlineLine = offlineLine
     }
 
@@ -84,11 +96,16 @@ public final class RosterModel {
 
     /// Makes the call, which is signed with `roster`. A 2xx whose body cannot be read was taken all the same, since the reply
     /// is not read (ruling on Task 28's taken acts, Task 30b). A call whose key could not sign never reached hera: John's own
-    /// cancel of Face ID shows no line, a changed enrolment `Lines.faceIDChanged` with its alarm, and any other failure, as a
+    /// cancel of Face ID shows no line, a changed enrolment `changedLine` with its alarm, and any other failure, as a
     /// keychain that cannot be read or Face ID locked out, `Lines.rosterCouldNotSign` (ruling on F24, which replaces Task 28's
-    /// silent catch-all). A cancelled task shows nothing.
+    /// silent catch-all). A cancelled task shows nothing. A key whose guard's change it does not notice signs nothing: the act
+    /// shows `changedLine` and never goes (`refuseBeforeSigning`).
     private func send<R: Decodable & Sendable>(_ call: Endpoint<R>) async -> Sent {
         line = nil
+        if refuseBeforeSigning() {
+            line = changedLine
+            return .notSent
+        }
         do {
             _ = try await client.call(call)
             return .taken
@@ -110,7 +127,7 @@ public final class RosterModel {
             return .unknown
         } catch {
             if faceIDChanged() {
-                line = Lines.faceIDChanged
+                line = changedLine
             } else if !Self.isJohnsCancel(error) {
                 line = Lines.rosterCouldNotSign
             }

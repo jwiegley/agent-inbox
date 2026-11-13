@@ -392,7 +392,8 @@ def _key(ctx: Context, keyid: str, takes: str) -> pairing.KeyRef:
 
 def _check_key_type(ctx: Context, key: pairing.KeyRef, takes: str) -> None:
     """CC-26: a roster call takes the device's roster key, and none while a rekey of the device waits, since its old
-    roster key went with the Face ID enrolment the rekey replaces (the coordinator's ruling on Task 10): else
+    roster key went with the enrolment of its guard that the rekey replaces (Face ID's, or a Mac's Touch ID's, Apple
+    Watch approval's or login password's; C4.4; the coordinator's ruling on Task 10): else
     `roster_required`. Every other call refuses a roster key: `sig_required`."""
     if takes == "roster":
         if key.kind != "roster" or pairing.rekey_pending(ctx.db, key.device_id):

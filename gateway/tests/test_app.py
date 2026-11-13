@@ -424,7 +424,9 @@ def test_the_record_of_each_roster_call_keeps_its_signature_whole_and_names_its_
             second = (await r.json())["device_id"]
             assert (r.status, newest_record(store)) == (202, {
                 "op": "pair-begin", "at": SINCE, "seq": 3, "device_id": second, "rekey": None, "platform": "ipados",
-                "key_storage": "secure-enclave", "sig_key_sha256": sha256_hex(point_of(4)),
+                "key_storage": "secure-enclave",
+                "roster_guard": "biometry",  # amended for work/mac: C6.5's roster_guard
+                "sig_key_sha256": sha256_hex(point_of(4)),
                 "roster_key_sha256": sha256_hex(point_of(5)), "verdict": "accepted", **sig})
             confirm_pairing(ctx.db, second, NOW)  # record 4
             r, sig = await post_signed(c, f"/v1/devices/{second}/approve", b"{}", first + ".roster", 2)

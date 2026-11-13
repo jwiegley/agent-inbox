@@ -2,25 +2,26 @@ import XCTest
 
 @MainActor
 final class PairingUITests: XCTestCase {
-    func testAPairingLinkShowsTheComparisonCode() {
+    func testAPairingLinkShowsTheComparisonCode() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no camera, so no Scan: MacUITests opens a pairing link there")
         let app = XCUIApplication()
         app.launchArguments = ["-AIFixture", "unpaired", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
         // M57: before any step, the screen says what to scan and where it comes from, above Scan.
         let hint = app.staticTexts["Run agent-inbox pair on hera, then scan its code."]
         XCTAssertTrue(hint.waitForExistence(timeout: 10) && app.buttons["Scan"].exists)
         XCTAssertLessThan(hint.frame.maxY, app.buttons["Scan"].frame.minY)
-        XCUIDevice.shared.system.open(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305")!)
+        openLink(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305")!, in: app)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
     }
 
     /// While the device keeps a pairing, a pairing link asks before anything changes, and says when it is for another
     /// gateway; the dialog's closing, Cancel, leaves the stream as it was (ruling on Task 31's links, Task 35b; F7). iOS 26 draws the dialog over the screen with Replace alone:
-    /// a tap outside it is its Cancel.
+    /// a tap outside it is its Cancel. On the Mac, should the dialog carry a Cancel of its own, that Cancel closes it.
     func testAPairingLinkWhilePairedAsksFirst() {
         let app = XCUIApplication()
         app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
-        XCUIDevice.shared.system.open(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305")!)
+        openLink(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305")!, in: app)
         XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForExistence(timeout: 10))
         // The fixture's pairing has another pin than the link's: the dialog says so, with the gateway and listeners the link
         // names (F7).
@@ -29,7 +30,11 @@ final class PairingUITests: XCTestCase {
         XCTAssertTrue(warning.firstMatch.exists)
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)
         XCTAssertTrue(app.buttons["Replace"].exists)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        if onTheMac, app.buttons["Cancel"].exists {
+            app.buttons["Cancel"].tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        }
         XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.exists)

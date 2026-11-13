@@ -1,3 +1,6 @@
+// VisionKit's scanner is unavailable in Mac Catalyst, where pairing takes a link opened or pasted (C6.1): the Mac's build
+// leaves the scanner out.
+#if !targetEnvironment(macCatalyst)
 import AgentInboxCore
 import SwiftUI
 import VisionKit
@@ -68,3 +71,4 @@ struct QRScannerView: UIViewControllerRepresentable {
         }
     }
 }
+#endif

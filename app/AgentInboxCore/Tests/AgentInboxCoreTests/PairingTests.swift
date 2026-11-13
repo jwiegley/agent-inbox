@@ -48,6 +48,7 @@ import Testing
         let body = PairBody(code: "day6-mTEWr8OgGabwfPAjg", name: "Simulator", platform: "simulator", model: "iPhone17,1", os: "26.4",
                             keyStorage: "software", sigKey: Self.sigKey, rosterKey: Self.rosterKey,
                             build: BuildReport(commit: "dev", profileExpiresAt: nil), rekey: nil)
-        #expect(String(decoding: CanonicalJSON.encode(body.json), as: UTF8.self) == #"{"build":{"commit":"dev","profile_expires_at":null},"code":"day6-mTEWr8OgGabwfPAjg","key_storage":"software","model":"iPhone17,1","name":"Simulator","os":"26.4","platform":"simulator","rekey":null,"roster_key":"BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E","sig_key":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"}"#)
+        // amended for work/mac: C6.2's roster_guard
+        #expect(String(decoding: CanonicalJSON.encode(body.json), as: UTF8.self) == #"{"build":{"commit":"dev","profile_expires_at":null},"code":"day6-mTEWr8OgGabwfPAjg","key_storage":"software","model":"iPhone17,1","name":"Simulator","os":"26.4","platform":"simulator","rekey":null,"roster_guard":"biometry","roster_key":"BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E","sig_key":"BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU"}"#)
     }
 }

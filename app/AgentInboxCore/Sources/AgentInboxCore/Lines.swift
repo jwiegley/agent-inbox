@@ -33,9 +33,40 @@ public enum Lines {
     }
 
     public static let faceIDChanged = "Face ID changed: re-pair to approve or revoke devices"
+    /// `faceIDChanged` on a Mac whose `roster` key Touch ID guards (C4.4, C11.7).
+    public static let touchIDChanged = "Touch ID changed: re-pair to approve or revoke devices"
+    /// `faceIDChanged` on a Mac whose `roster` key Apple Watch approval guards (C4.4, C11.7).
+    public static let appleWatchChanged = "Apple Watch changed: re-pair to approve or revoke devices"
+
+    /// A Mac's pairing stopped because its Touch ID, enrolled, could not be used to make the `roster` key now (C4.4, C11.7).
+    public static let touchIDUnavailable = "Touch ID is unavailable: open the lid or wake the keyboard, then pair again."
+
+    /// Beside the code of a rekey whose new `roster` key is under a weaker guard than the one it replaces (C4.4, C11.7): `The
+    /// new roster key is guarded by the login password, no longer by Apple Watch approval.`
+    public static func rosterGuardWeakened(_ rosterGuard: RosterGuard, was before: RosterGuard) -> String {
+        func name(_ rosterGuard: RosterGuard) -> String {
+            switch rosterGuard {
+            case .biometry: "Touch ID"
+            case .companion: "Apple Watch approval"
+            case .userPresence: "the login password"
+            }
+        }
+        return "The new roster key is guarded by \(name(rosterGuard)), no longer by \(name(before))."
+    }
+
+    /// The line for a change of the enrolment that guards the `roster` key, for the alarm and the roster's line: Face ID's,
+    /// on a Mac Touch ID's, Apple Watch's; none for the login password, whose change invalidates no key (C4.4, C11.7).
+    public static func rosterGuardChanged(_ rosterGuard: RosterGuard, mac: Bool) -> String? {
+        switch rosterGuard {
+        case .biometry: mac ? touchIDChanged : faceIDChanged
+        case .companion: appleWatchChanged
+        case .userPresence: nil
+        }
+    }
+
     /// A roster act whose `roster` key could not sign, so that nothing went: a keychain that cannot be read, Face ID locked
     /// out, or any other failure but John's own cancel of the prompt, which shows nothing, and a changed enrolment, which shows
-    /// `faceIDChanged` (ruling on F24, an appendix A row).
+    /// its guard's line, `rosterGuardChanged(_:mac:)` (ruling on F24, an appendix A row).
     public static let rosterCouldNotSign = "Not sent: this device could not sign the request."
 
     /// The health view's line. `days` is `BuildExpiry.daysLeft`, which rounds up, so the last day of a valid build is 1 and
@@ -424,6 +455,16 @@ public enum Lines {
     /// The pairing screen's line above Scan, which says what to scan and where it comes from (M57; an appendix A
     /// row).
     public static let scanHint = "Run agent-inbox pair on hera, then scan its code."
+
+    /// A Mac's pairing screen, which has no scanner: the line above Paste (C6.1, C11.7).
+    public static let pasteHint = "Paste the pairing link from agent-inbox pair on hera."
+    /// The Mac's paste control, the system's `PasteButton`, which draws this word itself (C11.7).
+    public static let paste = "Paste"
+    /// Pasted text that is no pairing link (C6.1, C11.7).
+    public static let notAPairingLink = "Not a pairing link."
+    /// A Mac's Debug build, the development gateway's, given a production gateway's code (C4.6, C11.7). A Mac's Release build
+    /// given a development code reads `codeForTheDevelopmentGateway`.
+    public static let macDebugGivenProductionCode = "This code is for production: pair the Mac's Release build."
 
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 
@@ -910,11 +951,23 @@ public enum Lines {
     }
 
     /// A device on the roster (C6.5): `ipados · pending · secure-enclave`, its platform, state and key storage as the gateway
-    /// sent them, then `this device` for the one the app runs on.
-    public static func rosterDevice(platform: String, state: String, keyStorage: String, isThisDevice: Bool) -> String {
-        let parts = [platform, state, keyStorage] + (isThisDevice ? ["this device"] : [])
+    /// sent them, then its roster guard when it is not `biometry` (`Apple Watch` for `companion`, `login password` for
+    /// `user-presence`; C11.7), then `this device` for the one the app runs on.
+    public static func rosterDevice(
+        platform: String, state: String, keyStorage: String, rosterGuard: String? = nil, isThisDevice: Bool
+    ) -> String {
+        let guardName: [String] = switch rosterGuard.flatMap(RosterGuard.init(rawValue:)) {
+        case .companion: ["Apple Watch"]
+        case .userPresence: ["login password"]
+        case .biometry, nil: []
+        }
+        let parts = [platform, state, keyStorage] + guardName + (isThisDevice ? ["this device"] : [])
         return parts.joined(separator: " · ")
     }
+
+    /// The title of Approve's confirmation for a device whose roster key the login password alone guards (C6.5's
+    /// `user-presence`, C11.7).
+    public static let loginPasswordOnly = "Its roster key is guarded by the login password only."
 
     /// The question asked before a revocation goes, which C3.6's `confirmed` stands for: `Revoke iPad?`, the device's name as it
     /// stands (an appendix A row).

@@ -12,7 +12,8 @@ final class AccessibilityUITests: XCTestCase {
             return app
         }
     }
-    func testLargestTextStacksThePanel() {
+    func testLargestTextStacksThePanel() throws {
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is not yet tried on the Mac (README, the Mac's runbook)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         app.row("qna:2b3b5c56de32").tap()
@@ -32,7 +33,8 @@ final class AccessibilityUITests: XCTestCase {
     /// AX3 is the first size at which the item screen stacks (§6.2): there a question's two options, side by side at the
     /// default size, stack at full width, in the producer's order. The fixture's Positron item has two; its bar has them once
     /// its whole copy, its text, has come.
-    func testFromAX3TwoOptionsStackAtFullWidth() {
+    func testFromAX3TwoOptionsStackAtFullWidth() throws {
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) is not yet tried on the Mac (README, the Mac's runbook)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         app.launch()
         let positron = app.row("qna:7d0e4b1c9a2f")
@@ -64,7 +66,8 @@ final class AccessibilityUITests: XCTestCase {
     /// Every button of the app's own on the stream, an item's screen, a steward's question, a notice and a chat is at least 44 by
     /// 44 pt (§15). The navigation bar's are the system's, on its glass, and so is a disclosure group's chevron, which has no
     /// name of its own and which the label's row beside it opens as well; the composer's field has a test of its own.
-    func testTheAppsButtonsAreAtLeast44PointsSquare() {
+    func testTheAppsButtonsAreAtLeast44PointsSquare() throws {
+        try XCTSkipIf(onTheMac, "the Mac draws the iPad's controls at 77 %: §15's 44 pt rule is read in the iPad's points")
         app.launch()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
         assertButtonsAreAtLeast44PointsSquare(on: "the stream")
@@ -88,8 +91,8 @@ final class AccessibilityUITests: XCTestCase {
     }
 
     /// The composer's capsule is 44 pt tall about a field one line of text tall: a tap on the capsule above the field puts
-    /// John in the field (§15).
-    func testATapOnTheComposersCapsuleFocusesItsField() {
+    /// John in the field (§15), on the Mac as on an iPhone or an iPad.
+    func testATapOnTheComposersCapsuleFocusesItsField() throws {
         app.launch()
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
@@ -100,7 +103,7 @@ final class AccessibilityUITests: XCTestCase {
         let field = composer.frame
         XCTAssertLessThan(field.height, 44)
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.midX, dy: field.minY - 7)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForTheKeyboard(timeout: 5))
     }
 
     /// In light mode the accent's words keep 4.5:1 with what they stand on (§15), on each ground its controls stand on in the
@@ -109,22 +112,26 @@ final class AccessibilityUITests: XCTestCase {
     /// list. With Reduce Transparency on, the panels and the strip stand on a solid ground instead, and on a bordered button's
     /// fill there the accent reads lowest (README, "Increase Contrast and Reduce Transparency"). Dark mode's accent waits for
     /// John's word (README, "The dark-mode accent").
-    func testTheAccentKeepsItsContrastInLightMode() {
-        keepTheAppearance()
+    func testTheAccentKeepsItsContrastInLightMode() throws {
+        try keepTheAppearance()
         XCUIDevice.shared.appearance = .light
         var measured = accentContrasts()
         app.launch()
         let poll = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(poll.waitForExistence(timeout: 10))
-        poll.swipeRight()
-        measured.append(reading("the recommended option's swipe", app.buttons["Answer 1: File (2) only, recommended"]))
+        // A row's swipe is touch's: on the Mac a right-click opens its actions (§11).
+        if !onTheMac {
+            poll.swipeRight()
+            measured.append(reading("the recommended option's swipe", app.buttons["Answer 1: File (2) only, recommended"]))
+        }
         XCTAssertEqual(Self.under4_5(measured), [], "The accent's words under 4.5:1 in light mode")
     }
 
     /// In both appearances the white words of the rows' other swipe buttons keep 4.5:1 on their gray (§15): another option's
     /// and Mark read on the stream, and Undo D-3 and Chat on the history.
-    func testTheSwipesWordsKeepTheirContrastInBothAppearances() {
-        keepTheAppearance()
+    func testTheSwipesWordsKeepTheirContrastInBothAppearances() throws {
+        try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
+        try keepTheAppearance()
         let stream = app.launchArguments
         for appearance in [XCUIDevice.Appearance.light, .dark] {
             XCUIDevice.shared.appearance = appearance
@@ -149,6 +156,87 @@ final class AccessibilityUITests: XCTestCase {
             let mode = appearance == .light ? "light" : "dark"
             XCTAssertEqual(Self.under4_5(measured), [], "The swipes' words under 4.5:1 in \(mode) mode")
         }
+    }
+
+    /// The Mac's grounds (§15, MAC-16): in both appearances, the accent's words on its controls' grounds and the words in
+    /// `Theme.secondary`, `Theme.deadline` and `Theme.confirmed` on theirs, each printed as a `mac-contrast` line for the
+    /// README's record. Each keeps 4.5:1 but the accent in dark mode, which is recorded only, since it waits for John's word
+    /// (README, "The dark-mode accent"). The appearance is the Mac's own, which the test puts back as it was. The accent and
+    /// the theme's colours are read on two launches, and a pass whose bar above the list does not stand on the appearance's
+    /// ground, light or dark, on either launch (under Select on the first, under the freshness line on the second) fails
+    /// and records nothing: the app did not take it, as a launch in the iOS 26.4.1 Simulator was seen not to.
+    func testTheMacsColoursKeepTheirContrastInBothAppearances() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only: the iPhone's and the iPad's are measured in the Simulator (README)")
+        try keepTheAppearance()
+        for appearance in [XCUIDevice.Appearance.light, .dark] {
+            XCUIDevice.shared.appearance = appearance
+            let mode = appearance == .light ? "light" : "dark"
+            let accent = accentContrasts(), colours = themeContrasts()
+            // Each helper launches the app, and a launch may not take the appearance: the bar's ground is read on both.
+            let bars = [accent[0].contrast, colours[0].contrast]
+            let took = bars.allSatisfy { ($0.ground.luminance > 0.5) == (appearance == .light) }
+            XCTAssertTrue(took, "The app did not take the \(mode) appearance on both launches: the bar above the list reads "
+                + "\(bars[0]) under Select and \(bars[1]) under the freshness line")
+            guard took else { continue }
+            for reading in accent + colours {
+                print("mac-contrast \(mode) \(reading.name): \(reading.contrast)")
+            }
+            let held = appearance == .light ? accent + colours : colours
+            XCTAssertEqual(Self.under4_5(held), [], "Words under 4.5:1 on the Mac in \(mode) mode")
+        }
+    }
+
+    /// The Mac's control sizes beside §15's 44 pt rule, which is the iPhone's and the iPad's (MAC-16): each named button of
+    /// the app's own on the stream and on the item beside it, printed as a `mac-size` line for the README's record. No size
+    /// is asserted, since the Mac draws the iPad's controls at 77 %, and the rule is read in the iPad's points.
+    func testTheMacsButtonSizesAreRecorded() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        app.launch()
+        let poll = app.row("qna:2b3b5c56de32")
+        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        poll.tap()
+        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 5))
+        let buttons = try XCTUnwrap(namedButtons(), "No snapshot of the stream and the item")
+        XCTAssertFalse(buttons.isEmpty)
+        for button in buttons {
+            print("mac-size \(Self.size(button))")
+        }
+    }
+
+    /// The contrast of the words in `Theme.secondary`, `Theme.deadline` and `Theme.confirmed` on the grounds they stand on, in
+    /// the appearance the device is in: the freshness line on the bar above the list; the steward's question's deadline and
+    /// a poll's `No deadline. The session waits.` on the pinned panel's glass; and `✓ Recorded` on the strip's glass, after an
+    /// answer given with a hold of 0 s, which the fixture's gateway applies at once (C3.1).
+    private func themeContrasts(file: StaticString = #filePath, line: UInt = #line) -> [(name: String, contrast: Contrast)] {
+        app.launch()
+        let freshness = app.buttons["freshness"]
+        var measured = [reading("Theme.secondary, the freshness line on the bar", freshness, timeout: 10, file: file, line: line)]
+        app.row("stq:ingest-steward:ingest-2").tap()
+        let deadline = shown(app.staticTexts.matching(
+            NSPredicate(format: "identifier == 'default-line' AND label != 'No deadline. The session waits.'")))
+        measured.append(reading("Theme.deadline, the steward's deadline on the panel's glass", deadline, file: file, line: line))
+        app.backOnTheStack()
+        app.buttons["more-menu"].tap(); app.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 5), file: file, line: line)
+        for _ in 0..<3 { app.steppers.buttons["Decrement"].tap() }
+        XCTAssertTrue(app.staticTexts["Hold 0 s"].waitForExistence(timeout: 5), file: file, line: line)
+        app.backOnTheStack()
+        let poll = app.row("qna:2b3b5c56de32")
+        XCTAssertTrue(poll.waitForExistence(timeout: 5), file: file, line: line)
+        poll.tap()
+        let noDeadline = shown(app.staticTexts.matching(
+            NSPredicate(format: "identifier == 'default-line' AND label == 'No deadline. The session waits.'")))
+        measured.append(reading("Theme.secondary, a poll's default line on the panel's glass", noDeadline, file: file, line: line))
+        app.buttons["option-1"].tap()
+        let recorded = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '✓ Recorded'")).firstMatch
+        measured.append(reading("Theme.confirmed, ✓ Recorded on the strip's glass", recorded, file: file, line: line))
+        return measured
+    }
+
+    /// The first of `query`'s elements that is on screen, rather than in an item the pager draws ahead.
+    private func shown(_ query: XCUIElementQuery) -> XCUIElement {
+        _ = query.firstMatch.waitForExistence(timeout: 5)
+        return query.allElementsBoundByIndex.first(where: \.isHittable) ?? query.firstMatch
     }
 
     /// The contrast of the words on each of the controls in the accent the fixture shows on the grounds they stand on, in the
@@ -190,9 +278,12 @@ final class AccessibilityUITests: XCTestCase {
         measured.filter { $0.contrast.ratio < 4.5 }.map { "\($0.name): \($0.contrast)" }
     }
 
-    /// Puts the device's appearance back as it was when the test began, once the test ends, for the tests that set it.
-    private func keepTheAppearance() {
+    /// Puts the device's appearance back as it was when the test began, once the test ends, for the tests that set it. On the
+    /// Mac, whose appearance is the system's own, a start that reads `.unspecified` skips the test rather than leave the Mac
+    /// in dark mode; a Mac set to Auto comes back fixed at the appearance it read, which the README's pass puts back by hand.
+    private func keepTheAppearance() throws {
         let before = XCUIDevice.shared.appearance
+        try XCTSkipIf(onTheMac && before == .unspecified, "the Mac's appearance reads unspecified, so it could not be put back")
         addTeardownBlock { @MainActor in
             if before != .unspecified { XCUIDevice.shared.appearance = before }
         }
@@ -200,20 +291,30 @@ final class AccessibilityUITests: XCTestCase {
 
     /// Fails for each button on screen, outside the navigation bar and with a name, whose frame is under 44 pt either way.
     private func assertButtonsAreAtLeast44PointsSquare(on screen: String, file: StaticString = #filePath, line: UInt = #line) {
-        guard let snapshot = try? app.snapshot() else { return XCTFail("No snapshot of \(screen)", file: file, line: line) }
+        guard let buttons = namedButtons() else { return XCTFail("No snapshot of \(screen)", file: file, line: line) }
+        let small = buttons.filter { $0.frame.width < 43.5 || $0.frame.height < 43.5 }.map(Self.size)
+        XCTAssertEqual(small, [], "Buttons under 44 pt on \(screen)", file: file, line: line)
+    }
+
+    /// Each button on screen, outside the navigation bar and with a name, with its frame; nil if the app gives no snapshot.
+    private func namedButtons() -> [(label: String, frame: CGRect)]? {
+        guard let snapshot = try? app.snapshot() else { return nil }
         let window = app.windows.firstMatch.frame
-        var small: [String] = []
+        var buttons: [(label: String, frame: CGRect)] = []
         func walk(_ element: any XCUIElementSnapshot) {
             if element.elementType == .navigationBar { return }
-            let frame = element.frame
-            if element.elementType == .button, !element.label.isEmpty, window.contains(frame),
-               frame.width < 43.5 || frame.height < 43.5 {
-                small.append("\(element.label) \(Int(frame.width))×\(Int(frame.height))")
+            if element.elementType == .button, !element.label.isEmpty, window.contains(element.frame) {
+                buttons.append((label: element.label, frame: element.frame))
             }
             element.children.forEach(walk)
         }
         walk(snapshot)
-        XCTAssertEqual(small, [], "Buttons under 44 pt on \(screen)", file: file, line: line)
+        return buttons
+    }
+
+    /// A button's label and its size in points, as `Answer 1 120×44`.
+    private static func size(_ button: (label: String, frame: CGRect)) -> String {
+        "\(button.label) \(Int(button.frame.width))×\(Int(button.frame.height))"
     }
 }
 

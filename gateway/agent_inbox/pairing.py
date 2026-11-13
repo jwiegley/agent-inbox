@@ -45,8 +45,9 @@ if TYPE_CHECKING:  # health reads the roster here, so its Notices is imported fo
 
 PAIR_CODE_TTL_S = 300  # C6.1: a code is valid 5 minutes
 PENDING_TTL_S = 600  # C6.3: a pending device is dropped 10 minutes after its POST
-PLATFORMS = ("ios", "ipados", "simulator")  # C6.2
+PLATFORMS = ("ios", "ipados", "macos", "simulator")  # C6.2
 KEY_STORAGES = ("secure-enclave", "software")  # C6.5
+ROSTER_GUARDS = ("biometry", "companion", "user-presence")  # C6.2, C4.4: what guards the roster key
 COMPARISON_TEXT = "agent-inbox pair v1"  # the first line of C6.3's input
 _DEVICE_KEY = re.compile(r"([0-9a-f]{12})\.(sig|roster)")  # C0.5's key id of a device's key
 
@@ -125,8 +126,9 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
     after this POST (`expire_pending`); the coordinator's ruling on Task 10. Its `roster` event carries the device
     with `rekey_pending` true. Its 202 body says what awaits the
     terminal: the rekey, `pending` and awaiting `["terminal"]`. The code is marked used, with the device's id and
-    the comparison code."""
-    name, platform, key_storage, build = _pairing_fields(body)
+    the comparison code. The body's `roster_guard` is kept with the new device, or for a rekey with its roster key
+    in the code's row, which the terminal's confirmation gives the device with the key (C6.2, C6.5)."""
+    name, platform, key_storage, roster_guard, build = _pairing_fields(body)
     with txn(db):
         code_sha256, rekey = _usable_code(db, body.get("code"), body.get("rekey"), now)
         if cfg.env != "dev" and key_storage == "software":
@@ -148,20 +150,23 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
             device_id = ids.new_device_id()
             awaiting = ["terminal", "device"] if _an_active_device(db) else ["terminal"]
             db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, "
-                       "roster_key, comparison_code, created_at, build) "
-                       "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
+                       "roster_key, comparison_code, created_at, build, roster_guard) "
+                       "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)",
                        (device_id, name, platform, key_storage, json.dumps(awaiting), sig, roster_key, shown, now,
-                        None if build is None else json.dumps(build)))
+                        None if build is None else json.dumps(build), roster_guard))
         else:  # the device is left as it is; a rekey of it posted earlier and still waiting gives way to this one
             device_id, awaiting = rekey, ["terminal"]
             db.execute("DELETE FROM pair_codes WHERE rekey = ? AND roster_key IS NOT NULL", (device_id,))
         db.executemany("INSERT INTO enrolled_keys (key_sha256, device_id) VALUES (?, ?)",
                        [(sha256_hex(key), device_id) for key in new_keys])
-        db.execute("UPDATE pair_codes SET used_at = ?, device_id = ?, comparison_code = ?, roster_key = ? "
-                   "WHERE code_sha256 = ?", (now, device_id, shown, None if rekey is None else roster_key, code_sha256))
+        waits = rekey is not None  # a rekey's roster key and its guard wait in the code's row for the terminal
+        db.execute("UPDATE pair_codes SET used_at = ?, device_id = ?, comparison_code = ?, roster_key = ?, "
+                   "roster_guard = ? WHERE code_sha256 = ?",
+                   (now, device_id, shown, roster_key if waits else None, roster_guard if waits else None,
+                    code_sha256))
         _announce(db, device_id, now)  # for a rekey, its device's rekey_pending, now true
         append_audit(db, audit_body("pair-begin", now, request_sig=request_sig, device_id=device_id, keyid=keyid,
-                                    rekey=rekey, platform=platform, key_storage=key_storage,
+                                    rekey=rekey, platform=platform, key_storage=key_storage, roster_guard=roster_guard,
                                     sig_key_sha256=sha256_hex(sig), roster_key_sha256=sha256_hex(roster_key),
                                     verdict="accepted"), now)
     return {"device_id": device_id, "state": "pending", "awaiting": awaiting, "comparison_code": shown,
@@ -171,16 +176,19 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
 def confirm_pairing(db: sqlite3.Connection, device_id: str, now: float) -> dict:
     """The terminal's confirmation of the comparison code, which `agent-inbox pair` makes only after hera's factor
     (CC-31), and the device as it then is (C6.5). An active device whose rekey waits takes the rekey's roster key in
-    place of its own, the rekey's row is cleared, and nothing else of the device changes; the record names the key
-    (the coordinator's ruling on Task 10). A pending device that awaits nothing else is `active` from `now`, approved
+    place of its own, with the guard the rekey declared (null, from a store before version 6, read as `biometry`), the
+    rekey's row is cleared, and nothing else of the device changes; the record names the key and its guard (the
+    coordinator's ruling on Task 10). A pending device that awaits nothing else is `active` from `now`, approved
     by the terminal; one that awaits an enrolled device too stays `pending`, awaiting `["device"]` (C6.4). Any other
     device, an unknown one included, is `not_pending`."""
     with txn(db):
         row, waiting = _device_row(db, device_id), _pending_rekey(db, device_id)
         if row is not None and row["state"] == "active" and waiting is not None:
-            db.execute("UPDATE devices SET roster_key = ? WHERE device_id = ?", (waiting["roster_key"], device_id))
+            guard = waiting["roster_guard"] or "biometry"
+            db.execute("UPDATE devices SET roster_key = ?, roster_guard = ? WHERE device_id = ?",
+                       (waiting["roster_key"], guard, device_id))
             db.execute("DELETE FROM pair_codes WHERE code_sha256 = ?", (waiting["code_sha256"],))
-            named = {"roster_key_sha256": sha256_hex(waiting["roster_key"])}
+            named = {"roster_key_sha256": sha256_hex(waiting["roster_key"]), "roster_guard": guard}
         else:
             awaiting = [] if row is None else json.loads(row["awaiting"])
             if row is None or row["state"] != "pending" or "terminal" not in awaiting:
@@ -269,8 +277,9 @@ def expire_pending(db: sqlite3.Connection, now: float) -> int:
 
 def rekey_pending(db: sqlite3.Connection, device_id: str) -> bool:
     """Whether the device has posted a new roster key that the terminal has yet to confirm (C6.4). While it has, its
-    roster calls are refused `roster_required`: its old roster key died with the Face ID enrolment that the rekey
-    replaces (the coordinator's ruling on Task 10)."""
+    roster calls are refused `roster_required`: its old roster key died with the enrolment of its guard that the rekey
+    replaces, Face ID's, or a Mac's Touch ID's, Apple Watch approval's or login password's (C4.4; the coordinator's
+    ruling on Task 10)."""
     return _pending_rekey(db, device_id) is not None
 
 
@@ -289,11 +298,13 @@ def lookup_key(db: sqlite3.Connection, keyid: str) -> KeyRef | None:
 
 
 def device_json(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
-    """A row of `devices` as C6.5's Device, every key in C6.5's order, `rekey_pending` last: whether a rekey of the
-    device waits for the terminal (`rekey_pending`). The one form of the Device, which every roster event, the roster
-    and the approve and revoke responses carry."""
+    """A row of `devices` as C6.5's Device, every key in C6.5's order, `roster_guard` null (a device stored before
+    version 6) read as `biometry`, and `rekey_pending` last: whether a rekey of the device waits for the terminal
+    (`rekey_pending`). The one form of the Device, which every roster event, the roster and the approve and revoke
+    responses carry."""
     return {"device_id": row["device_id"], "name": row["name"], "platform": row["platform"],
-            "key_storage": row["key_storage"], "state": row["state"], "awaiting": json.loads(row["awaiting"]),
+            "key_storage": row["key_storage"], "roster_guard": row["roster_guard"] or "biometry",
+            "state": row["state"], "awaiting": json.loads(row["awaiting"]),
             "paired_at": None if row["paired_at"] is None else ts(row["paired_at"]),
             "revoked_at": None if row["revoked_at"] is None else ts(row["revoked_at"]),
             "approved_by": row["approved_by"], "sig_key_sha256": sha256_hex(row["sig_key"]),
@@ -316,17 +327,30 @@ def code_used_by(db: sqlite3.Connection, code: str) -> tuple[str, str] | None:
     return None if row is None else (row["device_id"], row["comparison_code"])
 
 
-def _pairing_fields(body: object) -> tuple[str, str, str, dict | None]:
-    """The name (sanitized), platform, key storage and build of C6.2's body, or `malformed`: a body that is not an
-    object, a name that is not text or keeps nothing visible once sanitized, or a platform or a key storage outside
-    its list (C0.2)."""
+def awaiting_terminal(db: sqlite3.Connection, device_id: str) -> tuple[str, str, str, str | None]:
+    """The device the terminal is to confirm (C6.3): its name, its platform, the guard of the roster key the
+    confirmation gives it, and, for a rekey, the guard of the roster key it replaces (C4.4); a guard stored as null reads
+    as `biometry`."""
+    row, waiting = _device_row(db, device_id), _pending_rekey(db, device_id)
+    if row["state"] == "active" and waiting is not None:
+        return row["name"], row["platform"], waiting["roster_guard"] or "biometry", row["roster_guard"] or "biometry"
+    return row["name"], row["platform"], row["roster_guard"] or "biometry", None
+
+
+def _pairing_fields(body: object) -> tuple[str, str, str, str, dict | None]:
+    """The name (sanitized), platform, key storage, roster guard and build of C6.2's body, or `malformed`: a body
+    that is not an object, a name that is not text or keeps nothing visible once sanitized, or a platform, a key
+    storage or a roster guard outside its list (C0.2). A roster guard missing or null reads as `biometry` (C6.2)."""
     if not isinstance(body, dict):
         raise GatewayError("malformed")
     name, platform, key_storage = body.get("name"), body.get("platform"), body.get("key_storage")
+    roster_guard = body.get("roster_guard")
+    roster_guard = "biometry" if roster_guard is None else roster_guard
     name = sanitize(name) if isinstance(name, str) else ""
-    if not name.strip() or platform not in PLATFORMS or key_storage not in KEY_STORAGES:
+    if (not name.strip() or platform not in PLATFORMS or key_storage not in KEY_STORAGES
+            or roster_guard not in ROSTER_GUARDS):
         raise GatewayError("malformed")
-    return name, platform, key_storage, build_report(body.get("build"))
+    return name, platform, key_storage, roster_guard, build_report(body.get("build"))
 
 
 def build_report(build: object) -> dict | None:
@@ -387,10 +411,10 @@ def _roster_signer(db: sqlite3.Connection, device_id: str) -> sqlite3.Row:
 
 
 def _pending_rekey(db: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:
-    """The `pair_codes` row of the device's rekey that waits for the terminal, with its new roster key, or None. A
-    device has one at most, since a later rekey takes the place of an earlier one."""
-    return db.execute("SELECT code_sha256, roster_key FROM pair_codes WHERE rekey = ? AND roster_key IS NOT NULL",
-                      (device_id,)).fetchone()
+    """The `pair_codes` row of the device's rekey that waits for the terminal, with its new roster key and that key's
+    guard, or None. A device has one at most, since a later rekey takes the place of an earlier one."""
+    return db.execute("SELECT code_sha256, roster_key, roster_guard FROM pair_codes "
+                      "WHERE rekey = ? AND roster_key IS NOT NULL", (device_id,)).fetchone()
 
 
 def _an_active_device(db: sqlite3.Connection) -> bool:

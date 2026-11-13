@@ -79,25 +79,26 @@ final class StreamUITests: XCTestCase {
     /// The menu closes by a tap outside it, near the top of the screen, which answers nothing; and the second menu offers no
     /// answer, the strip's `Answered …` aside (ruling on Task 32's menu test, Task 35b).
     func testMenusOfferWhatSwipesOffer() {
-        app.row("qna:2b3b5c56de32").press(forDuration: 1.2)
+        app.row("qna:2b3b5c56de32").openMenu()
         XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
         XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForNonExistence(timeout: 5))
-        app.row("qna:4a5b6c7d8e9f").press(forDuration: 1.2)
+        app.row("qna:4a5b6c7d8e9f").openMenu()
         XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Answer '")).firstMatch.exists)
     }
     /// Chat is in the menu of a steward's question, where hera has a chat to open for it, and opens that chat.
     func testChatOnAStewardsRowOpensTheStewardsChat() {
         XCTAssertTrue(app.row("stq:ingest-steward:ingest-2").waitForExistence(timeout: 10))
-        app.row("stq:ingest-steward:ingest-2").press(forDuration: 1.2)
+        app.row("stq:ingest-steward:ingest-2").openMenu()
         XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 5))
         app.buttons["Chat"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
     }
     /// While the scene is not active, as when Control Center comes down over it, a cover hides the window, the Positron row's
     /// text drawn under it, which the screen drops only at `.background` (C1.6; ruling on Task 32's cover, Task 35b).
-    func testTheWindowIsCoveredWhileItsSceneIsNotActive() {
+    func testTheWindowIsCoveredWhileItsSceneIsNotActive() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no Home button")
         let positron = app.row("qna:7d0e4b1c9a2f")
         let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
@@ -105,7 +106,9 @@ final class StreamUITests: XCTestCase {
         XCTAssertFalse(cover.exists)
         app.bringControlCenterDown()
         XCTAssertTrue(cover.waitForExistence(timeout: 5))
+        #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.press(.home)
+        #endif
         app.activate()
         XCTAssertTrue(cover.waitForNonExistence(timeout: 10))
     }
@@ -127,7 +130,8 @@ final class StreamUITests: XCTestCase {
     /// whose Done the cover keeps out of reach while the scene is not active (C1.6, §13.13; review 1 of Task 35b). The
     /// fixture's Positron item has two options and no steward, so of the sheets that can show Positron text only this one
     /// opens on it.
-    func testASheetOnAPositronItemIsCoveredWhileItsSceneIsNotActive() {
+    func testASheetOnAPositronItemIsCoveredWhileItsSceneIsNotActive() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no Home button")
         app.terminate()
         app.launchArguments = [
             "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z",
@@ -151,14 +155,17 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(cover.waitForExistence(timeout: 5))
         XCTAssertEqual(cover.frame, app.frame)
         XCTAssertFalse(done.isHittable, "The sheet's Done is in reach above the cover")
+        #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.press(.home)
+        #endif
         app.activate()
         XCTAssertTrue(cover.waitForNonExistence(timeout: 10))
         XCTAssertTrue(done.isHittable)
     }
     /// The cover lies over a row's menu too, which stays open while the scene is not active: here the Positron row's, whose
     /// lifted row shows its text (C1.6, §13.13; review 1 of Task 35b).
-    func testAPositronRowsMenuIsCoveredWhileItsSceneIsNotActive() {
+    func testAPositronRowsMenuIsCoveredWhileItsSceneIsNotActive() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no Home button")
         let positron = app.row("qna:7d0e4b1c9a2f")
         let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
@@ -169,7 +176,9 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 5))
         XCTAssertTrue(open.exists)
         XCTAssertFalse(open.isHittable, "The menu is in reach above the cover")
+        #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.press(.home)
+        #endif
         app.activate()
         XCTAssertTrue(app.inactiveCover.waitForNonExistence(timeout: 10))
     }

@@ -24,6 +24,10 @@ public enum MetaKey: String, Sendable {
     /// approves goes in it before the approval is sent (`InboxStore.recordKnownDevice(_:)`, F13).
     case knownDevices
     case faceIDState, lastRefreshRequestAt
+    /// A `RosterGuard`: what guards the `roster` key the pairing in force enrolled (C4.4), saved with `faceIDState`, which
+    /// holds that guard's enrolment (`Platform.enrolmentState(of:)`). A pairing saved before the guard existed has none, read
+    /// as `biometry`.
+    case rosterGuard
     /// An `Int`, 0 when none is kept: how many Face ID enrolments saved at pairing had their `faceid` alarm raised before a
     /// pairing or a rekey saved the next. It numbers the alarm (`DeviceAlarm.faceIDChanged(at:epoch:)`), so that a change of
     /// the enrolment after a rekey raises an alarm of its own (ruling carried to Task 31).
@@ -45,6 +49,11 @@ public enum MetaKey: String, Sendable {
     case resyncEpoch
     /// A `[String: Int]`: for each chat refilled since the last resync, the resync epoch it was refilled at (F12).
     case chatRefills
+    /// A `Bool`, `true` once a Mac's companions were seen to differ from those saved at pairing (`faceIDState`) while Apple
+    /// Watch approval guards the `roster` key: kept until a pairing or a rekey saves the enrolment anew, so that the
+    /// roster's refusal outlives the `faceid` alarm, which goes 30 days after its acknowledgement (§13.3, C4.4;
+    /// `InboxApp.companionChangedSincePairing`).
+    case companionChanged
 }
 
 /// What one page of a sync, or one frame of the live stream, brings: `InboxStore.apply(_:)` writes it in one transaction.
