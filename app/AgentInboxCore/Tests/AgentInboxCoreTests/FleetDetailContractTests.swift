@@ -1,0 +1,296 @@
+import Foundation
+import Testing
+import AgentInboxCore
+import AgentInboxFixtures
+
+/// A session's and a steward's detail in the fleet model (C3.7, C1.6): each is read when its view opens, every 30 s while
+/// it is shown and when a snapshot read changes the session's row; DIGEST.md only on John's word; a read that fails says
+/// why and keeps what was shown; a 429 waits; an older gateway's 404 `not_found` reads the snapshot again and says
+/// nothing; and a purge drops them all. It compiles against the public API only.
+@MainActor @Suite struct FleetDetailContractTests {
+    func setup(_ fixture: String = "fleet-basic") -> (FakeGateway, FleetModel, TestClock) {
+        let clock = TestClock(), fake = FakeGateway(fixture: fixture, now: { clock.now })
+        return (fake, fleetModel(fake, clock), clock)
+    }
+    func count(_ fake: FakeGateway, _ path: String) -> Int { fake.requests.filter { $0.path == path }.count }
+    let aresPath = "/v1/sessions/0a1b2c3d-1794000000", stewardPath = "/v1/stewards/nix-steward"
+    func refusal(_ code: String, _ reason: String, retry: Int? = nil) -> String {
+        #"{"error": {"code": "\#(code)", "reason": "\#(reason)", "args": {}, "retry_after_s": \#(retry.map(String.init) ?? "null")}}"#
+    }
+
+    @Test func aSessionsDetailIsReadWhenShownAndEveryThirtySeconds() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares))
+        #expect(count(fake, aresPath) == 1 && m.sessionDetails[FleetIDs.ares]?.lastResponse?.isMarkdown == true)
+        #expect(m.detailLines.isEmpty && !m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        clock.advance(29); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 1)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 2)
+        m.hide(.session(FleetIDs.ares)); clock.advance(60); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 2)
+    }
+
+    @Test func aRowThatChangesReadsItsDetailAgainAndItsTimesAloneDoNot() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares))
+        let json = String(decoding: Fixtures.data("fleet-full"), as: UTF8.self)
+        fake.setFleet(json.replacingOccurrences(of: #""last_activity_at": "2026-11-07T22:08:10.000Z""#, with: #""last_activity_at": "2026-11-07T22:19:59.000Z""#))
+        await m.refresh(); #expect(count(fake, aresPath) == 1)
+        // Both rows that wait on John change, ares-pipeline's among them.
+        fake.setFleet(json.replacingOccurrences(of: #""status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"}"#,
+            with: #""status": "working", "reason": {"code": "turn_running", "text": "turn running"}"#))
+        await m.frame(FleetFrame(fleetRev: 13, at: WireTime(date: clock.now)))
+        #expect(m.session(FleetIDs.ares)?.status == .working && count(fake, aresPath) == 2)
+    }
+
+    /// Review Focus 5.
+    @Test func aSessionNoLongerListedSaysSoAndKeepsWhatItShowed() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares)); let shown = m.sessionDetails[FleetIDs.ares]
+        fake.script("GET", aresPath, status: 404, json: refusal("session_not_listed", "Session not listed."))
+        clock.advance(30); await m.tick(now: clock.now)
+        #expect(m.detailLines[.session(FleetIDs.ares)] == "Session not listed." && m.sessionDetails[FleetIDs.ares] == shown)
+        clock.advance(30); await m.tick(now: clock.now); #expect(m.detailLines[.session(FleetIDs.ares)] == nil)
+    }
+
+    /// Review Focus 5: a gateway before the dashboard answers the reads 404 `not_found`, which is no line to show.
+    @Test func anOlderGatewaysNotFoundReadsTheSnapshotAgainAndSaysNothing() async {
+        let (old, m, _) = setup("stream-basic")
+        await m.show(.session(FleetIDs.ares)); await m.show(.steward("nix-steward"))
+        #expect(count(old, aresPath) == 0 && count(old, stewardPath) == 0)      // sessions is null: no detail is asked for
+        let before = count(old, "/v1/fleet")
+        await m.loadSession(FleetIDs.ares); await m.loadSteward("nix-steward")
+        #expect(m.detailLines.isEmpty && m.sessionDetails.isEmpty && count(old, "/v1/fleet") == before + 2)
+    }
+
+    @Test func aPacedDetailWaitsAndKeepsWhatItHad() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares)); let shown = m.sessionDetails[FleetIDs.ares]
+        fake.script("GET", aresPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
+        clock.advance(30); await m.tick(now: clock.now)
+        #expect(m.detailLines.isEmpty && m.sessionDetails[FleetIDs.ares] == shown && count(fake, aresPath) == 2)
+        clock.advance(39); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 2)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 3)
+    }
+
+    @Test func aStewardsDetailIsReadWhenShownAndItsDigestOnlyOnJohnsWord() async {
+        let (fake, m, clock) = setup()
+        await m.show(.steward("nix-steward"))
+        #expect(m.stewardDetails["nix-steward"]?.decisions.map(\.decision) == ["D-7", "D-6"] && m.digests.isEmpty)
+        clock.advance(30); await m.tick(now: clock.now)
+        #expect(fake.requests.filter { $0.path == stewardPath }.map(\.query) == ["", ""])
+        await m.readDigest("nix-steward")
+        #expect(m.digests["nix-steward"] == .text(StewardDigest(text: "# Digest\n\n- nix-4 is open: pin or float.\n- Two workers idle.",
+            at: WireTime(string: "2026-11-07T22:00:00.000Z")!, truncated: false)))
+        #expect(fake.requests.last?.query == "digest=1")
+        fake.script("GET", stewardPath, status: 200, json: #"{"conductor": {"name": "nix-steward", "role": "steward", "session_id": null, "title": null, "host": null, "topic": "nix-config", "text_version": 1, "text_ok": true, "answers_enabled": true, "running": false, "chat_id": null, "steward": null}, "members": [], "decisions": [], "digest": null}"#)
+        await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .absent)
+        fake.script("GET", stewardPath, status: 404, json: refusal("not_a_steward", "No such steward."))
+        await m.readDigest("nix-steward")
+        #expect(m.digests["nix-steward"] == nil && m.detailLines[.steward("nix-steward")] == "No such steward.")
+    }
+
+    @Test func aDetailBegunBeforeAPurgeKeepsNothingAndALastResponseGreysAfterThreeMinutes() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: aresPath, accepting: true), m = fleetModel(held, clock)
+        let showing = Task { await m.show(.session(FleetIDs.ares)) }
+        try await held.arrived(); m.forget(); held.release(); await showing.value
+        #expect(m.sessionDetails.isEmpty && m.isEmpty)
+        let (_, n, nclock) = setup()
+        await n.show(.session(FleetIDs.clio))                                   // its host is unreachable: as_of is the last listing's
+        #expect(n.lastResponseIsGrey(FleetIDs.clio, now: nclock.now) && n.sessionDetails[FleetIDs.clio]?.session.status == .unreachable)
+    }
+}
+
+// MARK: What the brief's tests leave open of the Produces block
+
+extension FleetDetailContractTests {
+    /// C3.7's example with both rows that wait on John at work instead, ares-pipeline's among them.
+    var atWork: String {
+        String(decoding: Fixtures.data("fleet-full"), as: UTF8.self).replacingOccurrences(
+            of: #""status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"}"#,
+            with: #""status": "working", "reason": {"code": "turn_running", "text": "turn running"}"#)
+    }
+
+    /// A read that fails says why on its own detail's line, hera's reason as it stands or the offline line, keeps what was
+    /// shown and leaves the Fleet's own line alone; the read that works takes the line away.
+    @Test func aDetailThatCannotBeReadSaysWhyOnItsOwnLine() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares)); await m.show(.steward("nix-steward"))
+        let session = m.sessionDetails[FleetIDs.ares], steward = m.stewardDetails["nix-steward"]
+        #expect(session != nil && steward?.members.map(\.name) == ["nix-1", "ares-1"] && steward?.digest == nil)
+        fake.script("GET", aresPath, status: 503, json: refusal("unavailable", "hera is restarting."))
+        fake.script("GET", stewardPath, status: 404, json: refusal("not_a_steward", "No such steward."))
+        clock.advance(30); await m.tick(now: clock.now)
+        #expect(m.detailLines == [.session(FleetIDs.ares): "hera is restarting.", .steward("nix-steward"): "No such steward."])
+        #expect(m.sessionDetails[FleetIDs.ares] == session && m.stewardDetails["nix-steward"] == steward && m.line == nil)
+        fake.fail(.lan, with: .notConnected, times: 1); fake.fail(.wg, with: .notConnected, times: 1)
+        await m.loadSession(FleetIDs.ares)
+        #expect(m.detailLines[.session(FleetIDs.ares)] == "Offline" && m.sessionDetails[FleetIDs.ares] == session && m.line == nil)
+        await m.loadSession(FleetIDs.ares); await m.loadSteward("nix-steward")
+        #expect(m.detailLines.isEmpty && m.stewardDetails["nix-steward"] == steward)
+    }
+
+    /// A 429's wait holds every load of its own detail, whoever asks for it, and no other detail's. The line says why the
+    /// last read failed, and a 429 has no line: one that stood goes. A 429 that names no wait holds nothing, and a device
+    /// clock set back ends a wait and stops no load.
+    @Test func aPacedDetailsWaitHoldsItsOwnLoadsAlone() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares)); await m.show(.steward("nix-steward")); let shown = m.sessionDetails[FleetIDs.ares]
+        fake.script("GET", aresPath, status: 404, json: refusal("session_not_listed", "Session not listed."))
+        await m.loadSession(FleetIDs.ares); #expect(m.detailLines[.session(FleetIDs.ares)] == "Session not listed.")
+        fake.script("GET", aresPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
+        await m.loadSession(FleetIDs.ares)
+        #expect(count(fake, aresPath) == 3 && m.detailLines.isEmpty && m.sessionDetails[FleetIDs.ares] == shown)
+        fake.setFleet(atWork)
+        await m.loadSession(FleetIDs.ares); await m.show(.session(FleetIDs.ares)); m.hide(.session(FleetIDs.ares))
+        #expect(count(fake, aresPath) == 3 && m.session(FleetIDs.ares)?.status == .working)   // its view's opening and its row's change wait too
+        await m.loadSteward("nix-steward"); #expect(count(fake, stewardPath) == 2)
+        clock.advance(-600); await m.tick(now: clock.now)
+        #expect(count(fake, aresPath) == 4 && count(fake, stewardPath) == 3 && m.sessionDetails[FleetIDs.ares]?.session.status == .working)
+        fake.script("GET", aresPath, status: 429, json: refusal("rate_limited", "Too many requests."))
+        await m.loadSession(FleetIDs.ares); await m.loadSession(FleetIDs.ares)
+        #expect(count(fake, aresPath) == 6 && m.detailLines.isEmpty)
+    }
+
+    /// No detail and no digest is read while the model may not read; and once it may, the first tick reads the snapshot and
+    /// then the detail that is shown, with no 30 s to wait. The Fleet and a topic have no detail to read.
+    @Test func noDetailIsReadWhileTheModelMayNot() async {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now }), may = MayRead()
+        let m = fleetModel(fake, clock, mayRead: { may.read })
+        await m.show(.session(FleetIDs.ares))
+        await m.loadSession(FleetIDs.ares); await m.loadSteward("nix-steward"); await m.readDigest("nix-steward")
+        await m.tick(now: clock.now)
+        #expect(fake.requests.isEmpty && m.isEmpty && m.digests.isEmpty)
+        may.read = true
+        await m.show(.fleet); await m.show(.topic("nix-config"))
+        #expect(fake.requests.allSatisfy { $0.path == "/v1/fleet" } && m.sessionDetails.isEmpty)
+        await m.tick(now: clock.now)
+        #expect(count(fake, aresPath) == 1 && m.sessionDetails[FleetIDs.ares] != nil && m.stewardDetails.isEmpty)
+    }
+
+    /// A purge drops the details, the digests and the lines, a 429's wait with them, and the views stay shown: the next tick
+    /// reads the snapshot and their details again without the 30 s. A digest comes back only on John's word.
+    @Test func aPurgeDropsTheDetailsTheDigestsAndTheLinesAndTheNextTickReadsAgain() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares)); await m.show(.steward("nix-steward")); await m.readDigest("nix-steward")
+        fake.script("GET", aresPath, status: 404, json: refusal("session_not_listed", "Session not listed."))
+        await m.loadSession(FleetIDs.ares)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
+        await m.loadSteward("nix-steward")
+        #expect(!m.sessionDetails.isEmpty && !m.stewardDetails.isEmpty && !m.digests.isEmpty && !m.detailLines.isEmpty)
+        m.forget()
+        #expect(m.isEmpty && m.sessionDetails.isEmpty && m.stewardDetails.isEmpty && m.digests.isEmpty && m.detailLines.isEmpty)
+        clock.advance(1); await m.tick(now: clock.now)
+        #expect(count(fake, aresPath) == 3 && m.sessionDetails[FleetIDs.ares] != nil && m.stewardDetails["nix-steward"] != nil)
+        #expect(m.digests.isEmpty && m.detailLines.isEmpty && m.isShown(.steward("nix-steward")))
+    }
+
+    /// Whatever is held of a detail, the model is not empty: a session's detail, a steward's, a digest or a line alone.
+    @Test func anythingHeldOfADetailIsNotEmpty() async {
+        let holds: [@MainActor (FleetModel) async -> Void] = [
+            { await $0.loadSession(FleetIDs.ares) }, { await $0.loadSteward("nix-steward") }, { await $0.readDigest("nix-steward") },
+            { await $0.loadSession("ffffffff-1790000000") },
+        ]
+        for hold in holds {
+            let (_, m, _) = setup()
+            await hold(m)
+            #expect(!m.isEmpty && m.snapshot == nil)
+            #expect(m.sessionDetails.count + m.stewardDetails.count + m.digests.count + m.detailLines.count == 1)
+            m.forget(); #expect(m.isEmpty)
+        }
+    }
+
+    /// There are never two loads of one detail at once: a load asked for while one is on its way begins none. A row that
+    /// changes while its detail is on its way is read once more after it, since what is on its way may be the row as it was.
+    @Test func noLoadBeginsWhileOneIsOnItsWayAndARowChangedMeanwhileIsReadOnceMore() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: aresPath, after: 1, accepting: true), m = fleetModel(held, clock)
+        await m.show(.session(FleetIDs.ares))                                   // the first load goes through
+        let loading = Task { await m.loadSession(FleetIDs.ares) }               // the second is held, hera's reply in hand
+        try await held.arrived()
+        await m.loadSession(FleetIDs.ares); clock.advance(30); await m.tick(now: clock.now)
+        #expect(count(fake, aresPath) == 2)
+        fake.setFleet(atWork)
+        await m.frame(FleetFrame(fleetRev: 13, at: WireTime(date: clock.now)))
+        #expect(m.session(FleetIDs.ares)?.status == .working && count(fake, aresPath) == 2)
+        held.release(); await loading.value
+        #expect(count(fake, aresPath) == 3 && m.sessionDetails[FleetIDs.ares]?.session.status == .working)
+        await m.refresh(); #expect(count(fake, aresPath) == 3)
+    }
+
+    /// A gateway that lists the sessions and answers a detail 404 `not_found` is asked once: the snapshot is read again
+    /// for it, and that read brings no further load of the detail, whose row still differs from what is held.
+    @Test func aNotFoundForAChangedRowReadsTheSnapshotOnceAndLoadsNoMore() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares)); let shown = m.sessionDetails[FleetIDs.ares]
+        fake.setFleet(atWork)
+        fake.script("GET", aresPath, status: 404, json: refusal("not_found", "Item not found."))
+        let before = count(fake, "/v1/fleet")
+        await m.frame(FleetFrame(fleetRev: 13, at: WireTime(date: clock.now)))
+        #expect(count(fake, "/v1/fleet") == before + 2 && count(fake, aresPath) == 2)
+        #expect(m.detailLines.isEmpty && m.sessionDetails[FleetIDs.ares] == shown)
+    }
+
+    /// An older gateway has no details (C3.7): no tick asks it for one, however long a detail's view stays shown.
+    @Test func noTickAsksAnOlderGatewayForADetail() async {
+        let (old, m, clock) = setup("stream-basic")
+        await m.show(.session(FleetIDs.ares)); await m.show(.steward("nix-steward"))
+        await m.tick(now: clock.now); clock.advance(30); await m.tick(now: clock.now)
+        #expect(count(old, aresPath) == 0 && count(old, stewardPath) == 0 && count(old, "/v1/fleet") == 3 && m.detailLines.isEmpty)
+    }
+
+    /// A view that has gone by the time the snapshot's read ends has no detail read for it.
+    @Test func aViewGoneBeforeTheSnapshotIsReadLoadsNoDetail() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: "/v1/fleet", accepting: true), m = fleetModel(held, clock)
+        let showing = Task { await m.show(.session(FleetIDs.ares)) }
+        try await held.arrived(); m.hide(.session(FleetIDs.ares)); held.release(); await showing.value
+        #expect(m.servesSessions && count(fake, aresPath) == 0 && m.sessionDetails.isEmpty)
+    }
+
+    /// A read that ends because its own task was cancelled, as the task of a view that has gone is, did not fail: it says
+    /// nothing, and the detail is read as ever the next time it is asked for.
+    @Test func aReadItsOwnTaskCancelsSaysNothing() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: aresPath, accepting: true, cancellable: true), m = fleetModel(held, clock)
+        let showing = Task { await m.show(.session(FleetIDs.ares)) }
+        try await held.arrived(); showing.cancel(); await showing.value
+        #expect(m.detailLines.isEmpty && m.sessionDetails.isEmpty && m.snapshot != nil)
+        await m.loadSession(FleetIDs.ares)
+        #expect(count(fake, aresPath) == 2 && m.sessionDetails[FleetIDs.ares] != nil && m.detailLines.isEmpty)
+    }
+
+    /// A last response greys with everything else once the snapshot was read more than 90 s ago by the device's clock, and
+    /// a session with no detail held has none to grey.
+    @Test func aLastResponseGreysWithAnOldSnapshotAndThereIsNoneToGreyWithoutADetail() async {
+        let (_, m, clock) = setup()
+        #expect(!m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        await m.show(.session(FleetIDs.ares))
+        #expect(!m.lastResponseIsGrey(FleetIDs.ares, now: clock.now + 90) && m.lastResponseIsGrey(FleetIDs.ares, now: clock.now + 91))
+        #expect(!m.lastResponseIsGrey(FleetIDs.andoria, now: clock.now + 90))
+    }
+
+    /// A digest is `.loading` while it is on its way and a second tap meanwhile asks nothing; its reply is kept as the
+    /// digest alone. A 429 leaves no entry and no line and holds the steward's own loads, though not John's next tap; a
+    /// read with no answer leaves no entry and the offline line, which the digest that is read next takes away.
+    @Test func aDigestIsLoadingMeanwhileAndAFailureLeavesNoEntry() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: stewardPath, accepting: true), m = fleetModel(held, clock)
+        let reading = Task { await m.readDigest("nix-steward") }
+        try await held.arrived(); #expect(m.digests["nix-steward"] == .loading && !m.isEmpty)
+        await m.readDigest("nix-steward"); #expect(count(fake, stewardPath) == 1)
+        held.release(); await reading.value
+        guard case .text(let digest)? = m.digests["nix-steward"] else { Issue.record("no digest held"); return }
+        #expect(!digest.truncated && m.stewardDetails.isEmpty && m.detailLines.isEmpty)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
+        await m.readDigest("nix-steward"); #expect(m.digests.isEmpty && m.detailLines.isEmpty && count(fake, stewardPath) == 2)
+        await m.loadSteward("nix-steward"); #expect(count(fake, stewardPath) == 2 && m.stewardDetails.isEmpty)
+        fake.fail(.lan, with: .notConnected, times: 1); fake.fail(.wg, with: .notConnected, times: 1)
+        await m.readDigest("nix-steward"); #expect(m.digests.isEmpty && m.detailLines == [.steward("nix-steward"): "Offline"])
+        await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .text(digest) && m.detailLines.isEmpty)
+    }
+}
+
+/// Whether a model under test may read, which a test changes as it goes.
+@MainActor private final class MayRead {
+    var read = false
+}

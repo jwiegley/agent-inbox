@@ -13,8 +13,10 @@ public enum FleetShown: Hashable, Sendable {
     case topic(String)
 }
 
-/// The fleet as the dashboard holds it (§10; C2.4, C3.7): the snapshot of `GET /v1/fleet`, and when it is read again; and
-/// the said and doing lines of the rows on screen, which `GET /v1/sessions?ids=` serves, and when they are asked for.
+/// The fleet as the dashboard holds it (§10; C2.4, C3.7): the snapshot of `GET /v1/fleet`, and when it is read again; the
+/// said and doing lines of the rows on screen, which `GET /v1/sessions?ids=` serves, and when they are asked for; and the
+/// details of the sessions and the stewards whose views are shown, with a steward's DIGEST.md once John asks for it
+/// (`FleetDetails.swift`).
 ///
 /// The snapshot is read only while a fleet view is shown: when one opens, on a return to the foreground, on reconnection,
 /// on a `fleet` frame whose revision is not the held snapshot's, and every 30 s counted from the last read, so that the
@@ -23,9 +25,10 @@ public enum FleetShown: Hashable, Sendable {
 /// The rows' lines are asked for only while the Fleet itself is shown and the snapshot serves the sessions: when the set
 /// of rows on screen changes, at most once every 2 s, and again 30 s after the last ask (`FleetVisible`).
 ///
-/// The fleet serves every title whole, a Positron session's included, and the on-screen read every session's said line
-/// and doing text, so they live in this model, in memory, and nowhere else: they reach no store, outbox or log, and
-/// `forget()` drops them at every purge of Positron text (C1.6, §13.13).
+/// The fleet serves every title whole, a Positron session's included, the on-screen read every session's said line and
+/// doing text, and the details a last response, the members, the decisions and a digest, so they live in this model, in
+/// memory, and nowhere else: they reach no store, outbox or log, and `forget()` drops them at every purge of Positron
+/// text (C1.6, §13.13).
 @MainActor @Observable
 public final class FleetModel {
     /// The snapshot as last read; `nil` before the first read and after `forget()`. A read that fails leaves it as it was.
@@ -38,10 +41,22 @@ public final class FleetModel {
     public private(set) var readsAt: [String: WireTime] = [:]
     /// Why the last read of the snapshot, or the last chat that was opened, failed: hera's `error.reason` as it stands for
     /// a refusal, or the offline line when no answer came that could be read. `nil` after one that worked. An ask for the
-    /// rows' lines never sets it.
+    /// rows' lines never sets it, nor does a detail's read, which has `detailLines`.
     public private(set) var line: String?
-    /// Counts the calls of `forget()`. A read, of the snapshot or of the rows on screen, keeps its reply only while this is
-    /// what it was when the read began.
+    /// Each session's detail as last read (`GET /v1/sessions/{session_id}`, C3.7), by the session's id. A read that fails
+    /// leaves it as it was. Only this model writes it, in `FleetDetails.swift`, as it does the three below.
+    public internal(set) var sessionDetails: [String: SessionDetail] = [:]
+    /// Each steward's detail as last read (`GET /v1/stewards/{name}`, C3.7), by the steward's name. It is read without
+    /// its digest: DIGEST.md's text is in `digests`.
+    public internal(set) var stewardDetails: [String: StewardDetail] = [:]
+    /// Each steward's DIGEST.md as John last asked for it (`readDigest(_:)`), by the steward's name; no entry until he asks.
+    public internal(set) var digests: [String: DigestState] = [:]
+    /// Why a detail's last read failed, its digest's included, by the detail's screen: hera's `error.reason` as it stands,
+    /// or the offline line when no answer came that could be read. No entry after a read that worked, after a 429, and
+    /// after an older gateway's 404 `not_found` (C3.7 "An older gateway").
+    public internal(set) var detailLines: [FleetShown: String] = [:]
+    /// Counts the calls of `forget()`. A read, of the snapshot, of the rows on screen, of a detail or of a digest, keeps
+    /// its reply only while this is what it was when the read began.
     public private(set) var epoch = 0
     /// Counts the calls of `tick(now:)`, so that a view that reads it is drawn again as the clock moves.
     public private(set) var ticks = 0
@@ -49,13 +64,14 @@ public final class FleetModel {
     /// How long after the last read's start a tick reads the snapshot again, in seconds (C2.4).
     private static let readEvery: TimeInterval = 30
 
-    private let client: GatewayClient
+    // The four below are the details' reads' too (`FleetDetails.swift`), and nothing else's.
+    let client: GatewayClient
     /// The device's clock.
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     /// The offline line, C11.7's `Offline · last synced {time}` from the connection (`InboxApp.offlineLine`).
-    private let offlineLine: @MainActor () -> String
+    let offlineLine: @MainActor () -> String
     /// Whether the app may show Positron text now (`InboxApp.mayShowPositronText`). No read begins while it says no.
-    private let mayRead: @MainActor () -> Bool
+    let mayRead: @MainActor () -> Bool
 
     /// How many views show each screen: two windows may show the same one.
     private var shown: [FleetShown: Int] = [:]
@@ -72,6 +88,11 @@ public final class FleetModel {
     @ObservationIgnored private var visible = FleetVisible()
     /// An ask for the rows on screen is on its way: none begins until it has ended.
     @ObservationIgnored private var asking = false
+    /// When each detail is read, and which reads are on their way.
+    @ObservationIgnored var detailPace = FleetDetailPace()
+    /// A snapshot has been read that the shown sessions' details have not been held against yet
+    /// (`loadDetailsOfChangedRows()`).
+    @ObservationIgnored var rowsUnchecked = false
 
     /// A model over `client`. `now` is the device's clock, `offlineLine` gives the connection's offline line, and `mayRead`
     /// says whether a read may begin.
@@ -87,9 +108,10 @@ public final class FleetModel {
 
     // MARK: What is held
 
-    /// Nothing of the fleet is in memory: no snapshot, and no row's line.
+    /// Nothing of the fleet is in memory: no snapshot, no row's line, no detail, no digest and no detail's line.
     public var isEmpty: Bool {
-        snapshot == nil && reads.isEmpty && readsAt.isEmpty
+        snapshot == nil && reads.isEmpty && readsAt.isEmpty && sessionDetails.isEmpty && stewardDetails.isEmpty
+            && digests.isEmpty && detailLines.isEmpty
     }
 
     /// The snapshot serves the sessions. An older gateway's does not, and the Fleet is then slice 1's conductors list
@@ -131,10 +153,30 @@ public final class FleetModel {
         shown[what] != nil
     }
 
-    /// A view that shows `what` has opened: it is counted, and the snapshot is read (C2.4).
+    /// The sessions and the stewards whose details are shown, the sessions first, each kind by its name.
+    var shownDetails: [FleetShown] {
+        var sessions: [String] = [], stewards: [String] = []
+        for what in shown.keys {
+            switch what {
+            case .session(let id): sessions.append(id)
+            case .steward(let name): stewards.append(name)
+            case .fleet, .topic: break
+            }
+        }
+        return sessions.sorted().map(FleetShown.session) + stewards.sorted().map(FleetShown.steward)
+    }
+
+    /// A view that shows `what` has opened: it is counted, and the snapshot is read (C2.4). A session's or a steward's view
+    /// then has its detail read (C3.7), once the snapshot's read has ended, while the snapshot serves the sessions and
+    /// the view is still shown; an older gateway's has none. Last, as after every read of the snapshot, the sessions
+    /// whose rows it changed have theirs read again.
     public func show(_ what: FleetShown) async {
         shown[what, default: 0] += 1
-        await refresh()
+        await readSnapshot()
+        if servesSessions, isShown(what) {
+            await loadDetail(of: what)
+        }
+        await loadDetailsOfChangedRows()
     }
 
     /// A view that showed `what` has gone. What is held stays; it is read again only while another view is shown.
@@ -164,10 +206,19 @@ public final class FleetModel {
 
     // MARK: When the snapshot is read
 
-    /// Reads the snapshot (`GET /v1/fleet`) and returns once it has been read. There are never two reads at once: a call
-    /// while one is on its way waits for it and for one more after it, since what the first brings may be older than what
-    /// the caller asked for. No read begins while `mayRead()` says no.
+    /// Reads the snapshot (`GET /v1/fleet`) and returns once it has been read, and once the details of the shown sessions
+    /// whose rows that read changed have been read again (`loadDetailsOfChangedRows()`). There are never two reads of the
+    /// snapshot at once: a call while one is on its way waits for it and for one more after it, since what the first
+    /// brings may be older than what the caller asked for. No read begins while `mayRead()` says no.
     public func refresh() async {
+        await readSnapshot()
+        await loadDetailsOfChangedRows()
+    }
+
+    /// The snapshot's read alone, as `refresh()` describes it, which reads no detail after it. A detail's read that an
+    /// older gateway answers 404 `not_found` reads the snapshot this way, so that the read it brings asks for no detail
+    /// again.
+    func readSnapshot() async {
         if let reading {
             again = true
             await reading.value
@@ -200,7 +251,8 @@ public final class FleetModel {
     }
 
     /// The clock moved to `now`: while a fleet view is shown, the snapshot is read once 30 s have passed since the last read
-    /// began, whatever the frames, so that a quiet fleet neither freezes nor greys (C3.7); and then the rows on screen are
+    /// began, whatever the frames, so that a quiet fleet neither freezes nor greys (C3.7); then each shown detail is read
+    /// again once 30 s have passed since its last read began (`loadDueDetails(now:)`); and then the rows on screen are
     /// asked for their lines when that is due (`askForRows(now:)`).
     ///
     /// A `now` earlier than the last read's start means that the device's clock was set back; it counts as due, so that no
@@ -211,6 +263,7 @@ public final class FleetModel {
         if snapshotIsDue(at: now) {
             await refresh()
         }
+        await loadDueDetails(now: now)
         await askForRows(now: now)
     }
 
@@ -222,18 +275,25 @@ public final class FleetModel {
         return since < 0 || since >= Self.readEvery
     }
 
-    /// Drops everything held: the snapshot, its time, the rows' lines and the line, and resets the pace of the rows' asks.
-    /// The app calls it at every purge of Positron text (C1.6, §13.13). The views that are shown stay counted and their
-    /// rows stay told, and a read that is on its way, of the snapshot or of the rows, keeps nothing when it arrives.
+    /// Drops everything held: the snapshot, its time, the rows' lines, the details, the digests, the line and the details'
+    /// lines, and resets the pace of the rows' asks and of the details' reads. The app calls it at every purge of Positron
+    /// text (C1.6, §13.13). The views that are shown stay counted and their rows stay told, and a read that is on its
+    /// way, of the snapshot, of the rows, of a detail or of a digest, keeps nothing when it arrives.
     public func forget() {
         epoch += 1
         snapshot = nil
         readAt = nil
         reads = [:]
         readsAt = [:]
+        sessionDetails = [:]
+        stewardDetails = [:]
+        digests = [:]
         line = nil
+        detailLines = [:]
         lastReadBegan = nil
         visible.reset()
+        detailPace.reset()
+        rowsUnchecked = false
     }
 
     // MARK: A chat
@@ -268,7 +328,7 @@ public final class FleetModel {
 
     /// One `GET /v1/fleet`. Its reply is kept only in the epoch the read began in: after a `forget()` it changes nothing.
     /// A refusal shows hera's reason and a call with no answer that could be read the offline line, and each leaves the
-    /// snapshot as it was.
+    /// snapshot as it was. A snapshot that is kept is one the shown sessions' details are still to be held against.
     private func read() async {
         let began = epoch
         lastReadBegan = now()
@@ -284,6 +344,7 @@ public final class FleetModel {
             snapshot = read
             readAt = now()
             line = nil
+            rowsUnchecked = true
         case .failure(GatewayError.refused(_, let refusal)):
             line = refusal.error.reason
         case .failure:

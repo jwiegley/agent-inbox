@@ -242,3 +242,41 @@ import AgentInboxFixtures
         await a.background()
     }
 }
+
+// MARK: The details and a digest (C1.6)
+
+extension FleetAppContractTests {
+    /// Review Focus 3, and C1.6's own test for what the details hold: a last response, the members, the decisions and a
+    /// digest are in memory, none of their texts is in the store or the outbox, and a digest on its way at the purge keeps
+    /// nothing. The first two requests to the steward's path go through (its detail, then a digest); the third is held.
+    @Test func theDetailsAndADigestNeverReachTheStoreAndALateDigestKeepsNothing() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clock = TestClock(), f = fake { clock.now }
+        let held = Holding(f, holding: "/v1/stewards/nix-steward", after: 2, accepting: true)
+        let a = try await launched(platform(held, directory: directory, now: { clock.now }))
+        try await inFrontAndFollowing(a, f)
+        let fleet = try #require(a.fleet)
+        await fleet.show(.session(FleetIDs.positron)); await fleet.show(.steward("nix-steward"))
+        await fleet.readDigest("nix-steward")
+        #expect(fleet.sessionDetails[FleetIDs.positron]?.lastResponse?.text.contains("Precision is up") == true)
+        #expect(fleet.stewardDetails["nix-steward"]?.members.map(\.name) == ["nix-1", "ares-1"])
+        #expect(fleet.stewardDetails["nix-steward"]?.decisions.last?.option == "hold the rollout until Monday")
+        guard case .text(let digest)? = fleet.digests["nix-steward"], digest.text.contains("Two workers idle") else {
+            Issue.record("no digest held"); return
+        }
+        await a.syncRequested()
+        let stored = try bytes(of: directory)
+        for text in Self.fleetOnly { #expect(stored.range(of: Data(text.utf8)) == nil, "\(text)") }
+        #expect(try a.outbox.all().isEmpty)
+        let late = Task { await fleet.readDigest("nix-steward") }             // a second digest, held on its way
+        try await held.arrived()
+        await a.background()
+        #expect(fleet.isEmpty)
+        held.release(); await late.value
+        #expect(fleet.isEmpty && fleet.digests.isEmpty && fleet.sessionDetails.isEmpty && fleet.stewardDetails.isEmpty)
+        let after = try bytes(of: directory)
+        for text in Self.fleetOnly { #expect(after.range(of: Data(text.utf8)) == nil, "\(text)") }
+    }
+}
