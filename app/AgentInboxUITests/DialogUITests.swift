@@ -7,6 +7,9 @@ final class DialogUITests: XCTestCase {
     // XCTest's `setUp()` is nonisolated, so the class's `@MainActor` does not reach its override, which sets `app`. XCTest
     // calls `setUp()` and each test on the main thread, which `MainActor.assumeIsolated` checks.
     nonisolated(unsafe) var app: XCUIApplication!
+    /// The poll's question, qna:2b3b5c56de32's, and the prose yes/no's, qna:4a5b6c7d8e9f's.
+    let poll = "Write the migration for file (2) only, or both?"
+    let proseYesNo = "Shall I restart ingest-worker on andoria-08 now?"
     override func setUp() {
         app = MainActor.assumeIsolated {
             let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "dialog-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
@@ -29,16 +32,17 @@ final class DialogUITests: XCTestCase {
 
     func testAMenusReplyOpensTheTextSheetAndHolds() {
         app.row("qna:2b3b5c56de32").tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
+        detailShows(poll)
         app.buttons["Reply"].tap()
         let field = app.textFields["reply-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5) && app.staticTexts["One line, at most 2,000 characters"].exists)
+        XCTAssertTrue(field.waitForExistence(timeout: 60) && app.staticTexts["One line, at most 2,000 characters"].exists)
         XCTAssertFalse(app.segmentedControls.firstMatch.exists)   // never the letter picker
         field.typeText("Rename the columns only; keep the index as it is.")
         app.buttons["reply-send"].tap()
-        XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 5) && app.buttons["Undo"].exists)
+        XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
         app.buttons["Undo"].tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
+        detailShows(poll)   // the pager came back to the poll, not only its row beside it on the iPad (M13)
+        XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 60))
         app.buttons["Reply"].tap()
         XCTAssertEqual(app.textFields["reply-field"].value as? String, "Rename the columns only; keep the index as it is.")
     }
@@ -46,14 +50,17 @@ final class DialogUITests: XCTestCase {
     /// Review Focus 1 on the screen: the field keeps a typed line break, Send refuses it, and nothing goes.
     func testALineBreakTypedInTheSheetIsRefusedAndKept() {
         app.row("qna:2b3b5c56de32").tap()
-        app.buttons["Reply"].tap()
+        detailShows(poll)   // M14: the item first, under hera's load
+        let reply = app.buttons["Reply"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 60))
+        reply.tap()
         let field = app.textFields["reply-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
         field.typeText("a")
         field.typeText(XCUIKeyboardKey.return.rawValue)   // Return in the field is a line break, not a send
         field.typeText("b")
         app.buttons["reply-send"].tap()
-        XCTAssertTrue(app.staticTexts["One line only: no line break or tab."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["One line only: no line break or tab."].waitForExistence(timeout: 60))
         XCTAssertEqual(field.value as? String, "a\nb")
         XCTAssertFalse(app.buttons["Undo"].exists)          // no strip: nothing was sent
     }
@@ -62,9 +69,9 @@ final class DialogUITests: XCTestCase {
     func testAStewardsReplyStillOpensTheLetterSheet() {
         app.row("stq:ingest-steward:ingest-2").tap()
         let reply = app.buttons["Reply (letter, condition)"]
-        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertTrue(reply.waitForExistence(timeout: 60))
         reply.tap()
-        XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.segmentedControls.firstMatch.waitForExistence(timeout: 60))
         XCTAssertTrue(app.segmentedControls.firstMatch.buttons["A"].exists)
         XCTAssertFalse(app.textFields["reply-field"].exists)
     }
@@ -73,9 +80,9 @@ final class DialogUITests: XCTestCase {
     func testAPinnedMenusReplyInTheChatOpensTheTextSheet() {
         app.row("chat:0a1b2c3d-1794000000").tap()
         let reply = app.buttons["Reply"]
-        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertTrue(reply.waitForExistence(timeout: 60))
         reply.tap()
-        XCTAssertTrue(app.textFields["reply-field"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["reply-field"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.segmentedControls.firstMatch.exists)
     }
 
@@ -88,14 +95,14 @@ final class DialogUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         replyFromTheKeyboard()
         app.buttons["reply-send"].tap()
-        XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 60))
 
         app.terminate()
         app.launch()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         replyFromTheKeyboard()
         app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.textFields["reply-field"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["reply-field"].waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Undo"].exists)
     }
 
@@ -113,41 +120,41 @@ final class DialogUITests: XCTestCase {
         chatAboutThePoll()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         app.buttons["Undo"].tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))   // the chat has gone, once it slides out
+        detailShows(poll)
     }
 
     /// The Undo of a held Chat asked on an item of the pass other than the one the pass opened on goes back to that item
     /// (review 1 of Task 8). The pass opens on the prose yes/no, and ∧ goes back past the Positron poll to the poll.
     func testUndoOfAHeldChatOnAnotherItemOfThePassReturnsToIt() {
         app.row("qna:4a5b6c7d8e9f").tap()
-        XCTAssertTrue(app.staticTexts["Shall I restart ingest-worker on andoria-08 now?"].waitForExistence(timeout: 60))
+        detailShows(proseYesNo)
         app.buttons["prev-button"].tap()
-        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))
+        detailShows("Retry the shard on gpu-7?")
         app.buttons["prev-button"].tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
+        detailShows(poll)
         app.buttons["Chat"].tap()
         XCTAssertTrue(app.staticTexts["Chat · ares-pipeline"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         app.buttons["Undo"].tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))   // the chat has gone, once it slides out
+        detailShows(poll)
     }
 
     /// The Undo of a Reply held on the pass's first item, asked on a chat opened unheld from a later item, undoes the Reply
     /// and leaves the chat as it is: no held Chat opened it (review 1 of Task 8).
     func testUndoOfAnotherWriteLeavesAChatOpenedUnheld() {
         app.row("qna:2b3b5c56de32").tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
+        detailShows(poll)
         app.buttons["Reply"].tap()
         let field = app.textFields["reply-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 60))
         field.typeText("Both.")
         app.buttons["reply-send"].tap()
         XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 60))
-        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))   // the pass went on
+        detailShows("Retry the shard on gpu-7?")   // the pass went on
         app.buttons["next-button"].tap()
-        XCTAssertTrue(app.staticTexts["Shall I restart ingest-worker on andoria-08 now?"].waitForExistence(timeout: 60))
+        detailShows(proseYesNo)
         app.buttons["Chat"].tap()
         let composer = app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
@@ -166,7 +173,7 @@ final class DialogUITests: XCTestCase {
         chat.tap()
         let field = app.textFields["reply-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 60))
-        XCTAssertTrue(app.staticTexts["pytest -q gateway/tests"].exists)
+        XCTAssertTrue(replySheet.staticTexts["pytest -q gateway/tests"].exists)   // the sheet's own, not the item's beneath (M13)
         XCTAssertEqual(field.placeholderValue, "What should the agent do instead?")
         field.typeText("Run only the fast tests.")
         app.buttons["reply-send"].tap()
@@ -207,7 +214,7 @@ final class DialogUITests: XCTestCase {
     /// is held, and the chat, empty and out of the stream until John sends, offers Next, not Done for now.
     func testChatWithTheSessionFromTheItemMenu() {
         app.row("qna:4a5b6c7d8e9f").tap()
-        XCTAssertTrue(app.staticTexts["Shall I restart ingest-worker on andoria-08 now?"].waitForExistence(timeout: 60))
+        detailShows(proseYesNo)
         app.buttons["item-menu"].tap()
         let entry = app.buttons["Chat with the session"]
         XCTAssertTrue(entry.waitForExistence(timeout: 60))
@@ -279,10 +286,25 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Undo"].exists)
     }
 
+    /// Waits up to 60 s until the question the item screen shows is `question`, read from its pinned panel's `item-question`
+    /// element (M13): on the iPad the stream beside the detail shows each row's question as its own text, so a question looked
+    /// for anywhere on screen is found whatever the detail shows. Where a chat lies over the item screen and pins a question,
+    /// the caller first waits for the chat to go.
+    private func detailShows(_ question: String, file: StaticString = #filePath, line: UInt = #line) {
+        let shown = NSPredicate(format: "label == %@", question)
+        let result = XCTWaiter.wait(for: [expectation(for: shown, evaluatedWith: app.staticTexts["item-question"])], timeout: 60)
+        XCTAssertEqual(result, .completed, question, file: file, line: line)
+    }
+
+    /// The text sheet, as one container (`ReplySheet`), whatever type XCUITest gives it.
+    private var replySheet: XCUIElement {
+        app.descendants(matching: .any)["reply-sheet"]
+    }
+
     /// Opens the poll and taps its Chat, Chat about this: the strip says it is held, with its Undo.
     private func chatAboutThePoll() {
         app.row("qna:2b3b5c56de32").tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
+        detailShows(poll)
         app.buttons["Chat"].tap()
         XCTAssertTrue(app.staticTexts["Chat · ares-pipeline"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Undo"].exists)
@@ -296,7 +318,7 @@ final class DialogUITests: XCTestCase {
             app.typeKey("k", modifierFlags: .command)
             _ = field.waitForExistence(timeout: 3)
         }
-        XCTAssertTrue(field.exists)
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
         field.typeText("Confirm")
         let confirm = app.buttons["palette-action-Confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 60))
@@ -306,10 +328,10 @@ final class DialogUITests: XCTestCase {
     /// Opens the poll, types R, and writes `Both.` in the text sheet R opens.
     private func replyFromTheKeyboard() {
         app.row("qna:2b3b5c56de32").tap()
-        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 5))
+        detailShows(poll)
         app.typeKey("r", modifierFlags: [])
         let field = app.textFields["reply-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
         field.typeText("Both.")
     }
 }
