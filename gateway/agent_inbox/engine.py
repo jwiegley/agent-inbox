@@ -63,7 +63,7 @@ from dataclasses import dataclass
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import empty, match_replies, session_of_conductor
+from agent_inbox.executors.conductor import REPLY_KEY, empty, match_replies, session_of_conductor
 from agent_inbox.executors.discussion import settle_left
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
@@ -718,10 +718,10 @@ class Engine(Withdrawal):
 
         Two cases add no message (Task 6's review). A page paged while a send of the gateway's to the session is
         `sending` or `sent` (`withdrawal.send_in_flight`) waits for a later pass: it is most likely the reply that the
-        send awaits, which the direct route stores itself. And a page that asks again what the chat's newest agent
-        message asks (`_asks_again`), such a reply of the direct route paged once it is matched, is that message: the
-        chat takes only its location, kind and key, so that rule 3 holds while it is unanswered, and stays where it
-        is."""
+        send awaits, which the direct route stores itself. And a page that asks again what the reply the direct route
+        has just matched asks, not yet paged (`_asks_again`), is that reply: the chat takes only its location, kind and
+        key, so that rule 3 holds while it is unanswered, and stays where it is. Any other page whose ask repeats an
+        older one, a session's "Shall I proceed?" after each step, is a new question (N1 of Task 6's re-review)."""
         chat_id = f"chat:{session_id}"
         source_key, message = prose_message(page, chat_id, now if stored is None else parse_ts(stored["since"]))
         db = self.ctx.db
@@ -739,7 +739,7 @@ class Engine(Withdrawal):
                     if session is None:  # the scanner's record names the session, and the location its title
                         made["asker"]["title"] = location.partition("/")[2] or None
                     chat = empty(made, now)
-                if _asks_again(newest_message(db, chat_id, "agent"), message["text"]):
+                if _asks_again(chat, newest_message(db, chat_id, "agent"), message["text"]):
                     self._store(_asking_at(chat, location, page.key), before, now)
                 else:
                     written = self._store(_with_prose(chat, message, location, page.key), before, now)
@@ -879,7 +879,7 @@ class Engine(Withdrawal):
 def _folded(db: sqlite3.Connection, page: Page, session_id: str) -> bool:
     """Whether the chat of the session `session_id` holds the prose question that `page` pages: its message, stored
     under `prose:<the page's key>` (`pages.prose_message`), or the key kept in its `native.dedupe_key`, where the page
-    asked again what the chat's newest agent message asks (`_asks_again`) and no message was stored for it."""
+    asked again what the direct route's reply just matched asks (`_asks_again`) and no message was stored for it."""
     if holds_message(db, f"prose:{page.key}"):
         return True
     chat = get_item(db, f"chat:{session_id}")
@@ -892,14 +892,19 @@ def _letters(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def _asks_again(newest: dict | None, text: str) -> bool:
-    """Whether a prose question's page, `text` as the pane showed it, asks what the chat's newest agent message
-    `newest` asks: that message has an ask, and the ask's letters and digits stand among the page's (`_letters`), since
-    the pane wraps the message and renders its markdown (Task 6's review: a reply of the direct route that ends in a
-    question, which the scanner then pages)."""
-    ask = None if newest is None else newest.get("ask")
-    letters = _letters(ask or "")
-    return bool(letters) and letters in _letters(text)
+def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str) -> bool:
+    """Whether a prose question's page, `text` as the pane showed it, is the reply of the direct route that `chat` has
+    just taken (Task 6's review: a reply that ends in a question, which the scanner then pages): the chat's newest agent
+    message, `newest` (`store.newest_message`), is a reply to a send (`REPLY_KEY`), the chat is open and no page has
+    yet taken its kind (the conductor executor's `_with_reply` clears it, `_asking_at` sets it), and the reply's ask's
+    letters and digits stand among the page's (`_letters`), since the pane wraps the message and renders its markdown.
+    An older ask, answered in the pane or still the chat's question, is never such a reply, so that a session's new
+    question that repeats it is a message of its own (N1 of Task 6's re-review)."""
+    if newest is None or chat["state"] in _BROUGHT_BACK or chat["native"].get("kind") is not None:
+        return False
+    source_key, message = newest
+    letters = _letters(message.get("ask") or "")
+    return source_key.startswith(REPLY_KEY) and bool(letters) and letters in _letters(text)
 
 
 def _asking_at(chat: dict, location: str, key: str) -> dict:

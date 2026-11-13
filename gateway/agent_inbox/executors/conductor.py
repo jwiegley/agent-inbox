@@ -170,6 +170,7 @@ _BUSY_DELIVERIES = ("target_busy", "acceptance_refused")
 # showing (`--require-input-prompt`), the session working.
 _NO_KEYS = "no keys typed"
 _NO_PROMPT = "input prompt unavailable; no keys typed"
+REPLY_KEY = "reply:send:"  # the source key's head of a reply to a send of the gateway's, `<it><send_id>`
 POLLS_AT_ONCE = 2  # the replies' polls in flight at once, each up to the launcher's 30 s (`match_replies`)
 NO_REPLY_S = 3600.0  # a send whose reply has not come this long after it ends `held` (§7.6: the worker's own hour)
 POLL_RETRY_S = 60.0  # a poll that the launcher failed is made again this long after the failure, not at every tick
@@ -1151,7 +1152,7 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
             message = blank_message(row["chat_id"], None, "agent", ts(now))
             message.update(text=text, format="markdown", ask=prose_parts(text)[0],
                            after_other_input=_after_other_input(db, row, observed))
-            reply = put_message(db, message, now, f"reply:send:{row['send_id']}", positron)
+            reply = put_message(db, message, now, f"{REPLY_KEY}{row['send_id']}", positron)
         _johns_delivery(ctx, row, "replied", None, now, positron)
         if row["op"] == "answer" and row["item_id"] is not None:  # S2's line settles an answer left uncertain
             settle_unapplied(ctx, row["item_id"], row["send_id"], text, now)

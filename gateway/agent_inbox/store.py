@@ -508,12 +508,12 @@ def holds_message(db: sqlite3.Connection, source_key: str) -> bool:
     return db.execute("SELECT 1 FROM messages WHERE source_key = ?", (source_key,)).fetchone() is not None
 
 
-def newest_message(db: sqlite3.Connection, chat_id: str, sender: str) -> dict | None:
-    """The chat's newest message from `sender` (C2.2's `from`), whole, placed as `get_messages` places it, by its `at`,
-    ties by `seq`; None when the chat has none."""
-    row = db.execute("SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = ? "
+def newest_message(db: sqlite3.Connection, chat_id: str, sender: str) -> tuple[str, dict] | None:
+    """The chat's newest message from `sender` (C2.2's `from`), placed as `get_messages` places it, by its `at`, ties by
+    `seq`: its source key, and the message whole; None when the chat has none."""
+    row = db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = ? "
                      "ORDER BY at DESC, seq DESC LIMIT 1", (chat_id, sender)).fetchone()
-    return None if row is None else json.loads(row["data"])
+    return None if row is None else (row["source_key"], json.loads(row["data"]))
 
 
 def _message_at(db: sqlite3.Connection, chat_id: str, seq: int) -> str | None:

@@ -1263,6 +1263,36 @@ def test_a_reply_that_asks_again_leaves_as_answered_in_the_pane_once_its_questio
     assert get_item(ctx.db, PROSE_CHAT)["reason"] == {"code": "answered_in_pane", "text": "Answered in the pane",
                                                       "at": ANY}
 
+
+@pytest.mark.parametrize("pane_answer", [True, False])
+def test_a_new_question_that_repeats_an_answered_ask_is_a_new_message(tmp_path, pane_answer):
+    # N1 of Task 6's re-review: a session that asks a short question again, "Shall I proceed?" after each step, asks
+    # anew. Only the reply the direct route has just matched, not yet paged, is the page that asks again; an older ask,
+    # answered in the pane (the chat closed) or still the chat's question (the chat open), is not that page.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    johns_answer_replied(ctx, engine, "The first step is done. Shall I proceed?", T0 + 30)
+    asked = {**PROSE_PAGE, "question": "The first step is done. Shall I proceed?"}
+    engine.sources = prose_snap([asked], "2026-11-07T14:21:00", T0 + 90)  # the reply, paged: still one message
+    run(engine.tick())
+    if pane_answer:
+        engine.sources = prose_snap([], "2026-11-07T14:22:00", T0 + 150)  # John answers in the pane
+        run(engine.tick())
+        assert get_item(ctx.db, PROSE_CHAT)["reason"]["code"] == "answered_in_pane"
+    new = {**PROSE_PAGE, "question": "The second step is done as well, and its tests pass.\n\nShall I proceed?"}
+    for at in ("2026-11-07T14:24:00", "2026-11-07T14:25:00"):  # paged twice: one message
+        engine.sources = prose_snap([new], at, T0 + 270 if at.endswith("24:00") else T0 + 330)
+        run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"], chat["chat"]["turn"], chat["native"]["kind"]) == (
+        "open", "rest", None, "john", "question")
+    texts = [json.loads(row["data"])["text"] for row in ctx.db.execute(
+        "SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' ORDER BY at, seq",
+        (PROSE_CHAT,))]
+    assert texts == [PROSE_PAGE["question"], "The first step is done. Shall I proceed?", new["question"]]
+    assert chat["since"] == ts(T0 + 270)
+
 @pytest.mark.parametrize("later", [
     prose_snap([PROSE_PAGE], "2026-11-07T14:21:00", T0 + 90),  # the question still there
     prose_snap([], "2026-11-07T14:19:00", T0 + 90),  # a pass begun before the question was first read
