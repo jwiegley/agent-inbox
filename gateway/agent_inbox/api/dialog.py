@@ -44,7 +44,9 @@ The held Chat's applier (`HOLD_APPLIERS["chat"]`) sets the item `sending` and ca
 baseline of its transcript (`_continuation_baseline`), whose failure stops nothing. On `recorded` the chat opens on the
 question (`chat_recorded`), and a No, then chat whose text R8 did not type goes after it by the direct route, its send
 marked the gateway's own write (`own_write`), so that its reply is never read as following other input. While such a
-Chat is under way, a message to its session's chat is refused `already_answered` (`held_chat_of`, `api.chats`).
+Chat is under way, a message to its session's chat, and a Send again of one of its messages, is refused
+`already_answered`, and one already in its own hold is sent nothing when that hold falls due (`held_chat_of`,
+`api.chats`).
 
 This module imports what it takes from `writes` at its top and nothing from `chats`; `writes` imports it only inside
 its handlers, and `server` imports it beside both, so that its appliers are registered at startup (`APPLIER_MODULES`).
@@ -417,7 +419,8 @@ def _held_chat_accepted(hold_id: str, due_at: str | None, target: str, message_i
 def held_chat_of(db: sqlite3.Connection, session_id: str) -> dict | None:
     """The item of the session `session_id` whose held Chat is under way, `held`, `sending` or `awaiting_confirmation`
     with its answer by the path `chat`, the newest if more than one; None for none. While it stands, a message to the
-    session's chat is `already_answered`, its winner that Chat (C3.3, C3.4)."""
+    session's chat and a Send again of one of its messages are `already_answered`, its winner that Chat, and one whose
+    own hold falls due is sent nothing, so that no text of John's reaches the open menu or dialog (C3.3, C3.4)."""
     states = ", ".join("?" * len(IN_FLIGHT_STATES))
     row = db.execute(f"SELECT data FROM items WHERE session_id = ? AND state IN ({states}) AND CASE WHEN "
                      "json_valid(data) THEN json_extract(data, '$.answer.path') END = 'chat' ORDER BY seq DESC LIMIT 1",

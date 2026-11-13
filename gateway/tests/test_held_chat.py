@@ -441,6 +441,100 @@ def test_a_message_to_the_chat_during_the_hold_is_already_answered(tmp_path):
     assert messages(ctx) == []
 
 
+AWAITING = {"handled": True, "status": "awaiting_confirmation", "reason": None, "op": "chat"}
+
+
+@pytest.mark.parametrize("state", ["held", "sending", "awaiting_confirmation"])
+def test_a_message_is_already_answered_in_each_state_of_the_held_chat(tmp_path, state):
+    # C3.3: while the item is `held`, `sending` or `awaiting_confirmation`; `sending` is when the router is at the menu
+    ctx, d = setup(tmp_path)
+    if state == "held":
+        assert calls(ctx, d, chat_of(ctx, MENU_ID))[0][0] == 202
+    elif state == "sending":
+        sending_held_chat(ctx, d, MENU_ID, None)
+    else:
+        apply(ctx, d, MENU_ID, router=AWAITING, state="awaiting_confirmation")
+    assert get_item(ctx.db, MENU_ID)["state"] == state
+    ((status, body),) = calls(ctx, d, (f"/v1/chats/{CHAT}/messages", msg()))
+    assert (status, body["error"]["code"]) == (409, "already_answered")
+    assert (body["winner"]["by"], body["winner"]["device_id"]) == ("app", d) and messages(ctx) == []
+
+
+def test_a_reply_in_flight_and_another_sessions_held_chat_hold_no_message_back(tmp_path):
+    # the rule is the held Chat's alone, and its own session's: a Reply types into the menu's field, never the chat
+    ctx, d = setup(tmp_path)
+    stewards_cards(ctx)
+    digest = get_item(ctx.db, MENU_ID)["display_digest"]
+    opened, reply, other, message = calls(
+        ctx, d, ("/v1/chats", {"session": WORKER}),
+        (f"/v1/items/{MENU_ID}/reply", {"message_id": MID, "text": "Strict.", "display_digest": digest,
+                                        "hold_ms": 3000}),
+        chat_of(ctx, STEWARDS_DIALOG, text="Run only the fast tests.", message_id=EARLIER_MID),
+        (f"/v1/chats/{CHAT}/messages", msg()))
+    assert [got[0] for got in (opened, reply, other, message)] == [200, 202, 202, 202]
+    assert get_item(ctx.db, MENU_ID)["answer"]["path"] == "text" and dialog.held_chat_of(ctx.db, WORKER) is None
+    assert dialog.held_chat_of(ctx.db, STEWARDS_SESSION)["id"] == STEWARDS_DIALOG
+
+
+WORKING = RunResult(1, {"success": False, "delivery": "composer_blocked", "submitted": False,
+                        "code": "DELIVERY_FAILED",
+                        "error": "message not submitted: input prompt unavailable; no keys typed"}, 0, "", False)
+RESEND = "7d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
+
+
+def resend_of(mid=OTHER_MID, resend_id=RESEND, hold_ms=3000):
+    return (f"/v1/chats/{CHAT}/messages/{mid}/resend", {"resend_id": resend_id, "hold_ms": hold_ms})
+
+
+def unsent_message(ctx, d):
+    """John's message OTHER_MID in the worker's chat, which agent-deck refused before typing: held with Send again."""
+    ctx.programs.sends.append(WORKING)
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}), (f"/v1/chats/{CHAT}/messages", msg()), tick=CTX_NOW + 4)
+    assert john_message(ctx, d, OTHER_MID)["delivery"]["resend"] is True
+
+
+def test_send_again_during_a_held_chat_is_already_answered(tmp_path):
+    # Send again types John's text into the same session, so it is held back as a message is (C3.3, C3.4)
+    ctx, d = setup(tmp_path)
+    unsent_message(ctx, d)
+    held_chat, again = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text=TEXT), resend_of())
+    assert held_chat[0] == 202
+    assert (again[0], again[1]["error"]["code"]) == (409, "already_answered")
+    assert (again[1]["winner"]["by"], again[1]["winner"]["device_id"], again[1]["winner"]["at"]) == (
+        "app", d, get_item(ctx.db, PERMISSION_ID)["answer"]["given_at"])
+    assert john_message(ctx, d, RESEND) is None and john_message(ctx, d, OTHER_MID)["delivery"]["resend"] is True
+    assert len(ctx.programs.agent_deck_sends()) == 1 and [hold["op"] for hold in holds(ctx)] == ["message", "chat"]
+
+
+def test_the_held_chat_refuses_send_again_before_the_original_is_looked_at(tmp_path):
+    # its place in C3.4's order: after the chat's own state, before `resend_unavailable`
+    ctx, d = setup(tmp_path)
+    unsent_message(ctx, d)
+    ((_, unknown),) = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text=TEXT), resend_of(mid=EARLIER_MID))[1:]
+    assert unknown["error"]["code"] == "already_answered"  # a message the chat lacks would be resend_unavailable
+
+
+@pytest.mark.parametrize("op", ["message", "resend"])
+def test_a_message_in_its_hold_when_a_held_chat_begins_is_not_sent(tmp_path, op):
+    # accepted before the held Chat, its hold falls due while the Chat is still under way: dropped, Not sent, and
+    # nothing typed into the session whose menu or dialog is open
+    ctx, d = setup(tmp_path)
+    if op == "message":
+        calls(ctx, d, ("/v1/chats", {"session": WORKER}), (f"/v1/chats/{CHAT}/messages", msg()))
+        waiting = OTHER_MID
+    else:
+        unsent_message(ctx, d)
+        assert calls(ctx, d, resend_of())[0][0] == 202
+        waiting = RESEND
+    ctx.programs.calls.clear()
+    assert calls(ctx, d, chat_of(ctx, PERMISSION_ID, text=TEXT, hold_ms=10000), tick=CTX_NOW + 8)[0][0] == 202
+    assert get_item(ctx.db, PERMISSION_ID)["state"] == "held"  # the Chat's own hold has not fallen due
+    dropped = john_message(ctx, d, waiting)["delivery"]
+    assert (dropped["state"], dropped["line"]) == ("refused", "Not sent") and ctx.programs.calls == []
+    if op == "resend":
+        assert john_message(ctx, d, OTHER_MID)["delivery"]["resend"] is True  # offered again, as after any drop
+
+
 def test_undo_leaves_the_chat_empty_and_out_of_the_stream(tmp_path):
     ctx, d = setup(tmp_path)
     async def go():
