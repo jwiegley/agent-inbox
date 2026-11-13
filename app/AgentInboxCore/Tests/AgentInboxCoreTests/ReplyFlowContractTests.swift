@@ -337,6 +337,39 @@ import AgentInboxFixtures
         #expect(f.strip?.text == "Uncertain: check the session")
     }
 
+    /// M17: a Reply John undid while its call was out, cancelled as soon as the 202 came, is not held: the sheet keeps its
+    /// text, back under a new id.
+    @Test func aReplyUndoneDuringItsCallIsNotHeld() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/reply")
+        let (f, _, _) = try make(held)
+        let replying = Task { await f.reply(item(poll), text: "Both.") }
+        try await held.arrived()
+        await f.undo()
+        held.release()
+        #expect(await replying.value == .refused(line: "Not sent · Send"))
+        let first = try #require(replyIds(fake, poll).first ?? nil)
+        #expect(f.sheetDrafts[poll]?.text == "Both." && f.sheetDrafts[poll]?.messageId != first && f.sending.isEmpty)
+    }
+
+    /// M17: a Reply sent again under its id after hera took it on a lost call and its receipt became final is hera's replay,
+    /// not a held Reply: the receipt's line, and the text back under a new id.
+    @Test func aReplayedReplyWhoseReceiptIsFinalIsNotHeld() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/reply", accepting: true)
+        let (f, _, _) = try make(held)
+        let first = Task { await f.reply(item(poll), text: "Both.") }
+        try await held.arrived()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        _ = await first.value
+        let kept = try #require(f.sheetDrafts[poll])
+        fake.nextTextOutcome(.draftMismatch)
+        clock.advance(3); fake.advance(to: clock.now)
+        #expect(await f.reply(item(poll), text: "Both.") == .refused(line: mismatch))
+        #expect(replyIds(fake, poll) == [kept.messageId, kept.messageId])
+        let back = try #require(f.sheetDrafts[poll])
+        #expect(back.text == "Both." && back.line == mismatch && back.messageId != kept.messageId && f.sending.isEmpty)
+    }
+
     // MARK: Receipts and holds
 
     @Test func aRefusedReceiptPutsTheTextBackAndAnUnconfirmedOneDoesNot() async throws {

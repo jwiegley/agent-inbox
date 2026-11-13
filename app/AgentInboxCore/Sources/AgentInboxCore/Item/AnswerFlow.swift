@@ -162,6 +162,13 @@ public final class AnswerFlow {
     /// item id: it keeps no draft, but goes again under the same id while the item and its digest are unchanged (C3.3).
     /// Memory only: an id, never text.
     private var unsentChatIds: [String: (messageId: String, digest: String)] = [:]
+    /// The items whose answer the flow must learn from a sync though no write marks them and no sheet draft is kept for
+    /// them: each Chat about this whose `message_id` it keeps unbound (S6), so that a sync showing hera took one binds it.
+    /// `InboxApp.refresh` feeds their stored snapshots to `itemsChanged`, beside `sending` and the sheet drafts' items.
+    public var itemsToWatch: Set<String> {
+        Set(unsentChatIds.keys)
+    }
+
     /// The answer ids whose text the flow has put back into a sheet in this launch, so that a text John cleared after it came
     /// back does not come back again (`sheetDraft(for:form:)`).
     private var restoredAnswerIds: Set<String> = []
@@ -351,7 +358,9 @@ public final class AnswerFlow {
     /// under the same id and hera replays one it took; and when John asked to undo it meanwhile, its Undo waits for a sync,
     /// as an answer's does (`awaitSync`). A 2xx that cannot be read settles `.uncertain` and drops the draft, as a 202 does.
     /// An Undo, a dropped hold and a receipt `refused` put the text back as an unsent draft under a new id; `unconfirmed`,
-    /// `uncertain` and `recorded` do not, since the text may have been entered.
+    /// `uncertain` and `recorded` do not, since the text may have been entered. A 202 whose hold was dropped as it came, as
+    /// by an Undo John asked for during the call, and hera's replay whose receipt is final, are not held: `.refused` with
+    /// `Not sent · Send`, the drop's reason or the receipt's text (M17).
     public func reply(_ item: Item, text: String) async -> FlowResult {
         if closed { return .refused(line: Lines.deviceRevoked) }
         if let line = replyRefusal(item, text: text) { return keepRefused(text, for: item, form: .reply, line: line) }
@@ -397,6 +406,13 @@ public final class AnswerFlow {
             boundMessageIds.insert(messageId)
             release()
             await accept(write, accepted)
+            // Not held, though hera took it (M17; S6): its hold was dropped as the 202 came, by the Undo John asked for
+            // during the call or otherwise, or the 202 is a replay whose receipt is final. Its line shows, and the screens
+            // neither close nor push as if it were placed.
+            if let line = write.notPlaced { return DialogOutcome(result: .refused(line: line)) }
+            if accepted.replayed, let receipt = accepted.receipt, Self.finalReceiptStates.contains(receipt.state) {
+                return DialogOutcome(result: .refused(line: receipt.text ?? Lines.notSentSend))
+            }
             return DialogOutcome(result: .held(holdId: accepted.holdId), accepted: accepted)
         case .refused(_, let refusal):
             end(write)
@@ -472,7 +488,7 @@ public final class AnswerFlow {
     ///
     /// Otherwise the strip reads `Chat · {title} · Undo` or `No, then chat · {title} · Undo` until the 202's `receipt.text`,
     /// and the write, of op `chat`, is held, undone, tracked and settled as a Reply's: its 202 gives `chatId`, the session's
-    /// chat; hera's refusal shows its `error.reason`, and for 422 `confirm_command` asks first (`asksCommand`), its text and
+    /// chat, unless it is not held, as a Reply's may not be (M17), when it names none; hera's refusal shows its `error.reason`, and for 422 `confirm_command` asks first (`asksCommand`), its text and
     /// `message_id` kept, so that the Yes goes again with `asCommand` under the same id; and a call that comes back with no
     /// status is refused with `Not sent · Send`, unless John asked to undo it meanwhile, when its Undo waits for a sync.
     /// `as_command` is `true` only for a No, then chat's text whose first non-blank character is `!` or `/`, as hera's
@@ -943,6 +959,7 @@ public final class AnswerFlow {
         case 409: settleApplied(write)
         case 404:
             end(write)
+            dropped(write, line: Lines.notSentSend)
             putBackDraft(write, line: nil)
         default: write.undoRequested = false
         }
@@ -953,8 +970,19 @@ public final class AnswerFlow {
     private func cancelled(_ write: TrackedWrite) {
         guard isTracked(write) else { return }
         end(write)
+        dropped(write, line: Lines.notSentSend)
         putBackDraft(write, line: nil)
         write.onCancel?()
+    }
+
+    /// `write`'s hold, which hera placed, was dropped or cancelled: it is not placed, `line` saying so when its 202 comes
+    /// back after (M17), and its `message_id`, a Reply's or a held Chat's, is bound on hera, so that it never goes again,
+    /// nor stays kept for Chat about this (S6; the triage's Task 6 minor).
+    private func dropped(_ write: TrackedWrite, line: String) {
+        if write.notPlaced == nil { write.notPlaced = line }
+        guard let messageId = write.answerId, write.op == .reply || write.op == .chat else { return }
+        boundMessageIds.insert(messageId)
+        if let itemId = write.marks.first, unsentChatIds[itemId]?.messageId == messageId { unsentChatIds[itemId] = nil }
     }
 
     // MARK: What the gateway reports (§6.5, C2.3)
@@ -1147,6 +1175,7 @@ public final class AnswerFlow {
             cancelled(write)
         case .dropped:
             end(write)
+            dropped(write, line: hold.reason?.text ?? Lines.notSentSend)
             putBackDraft(write, line: hold.reason?.text)
             if let text = hold.reason?.text, !undoStripIsLive {
                 show(outcome: text, tone: .neutral, target: hold.target)
@@ -1887,6 +1916,9 @@ private final class TrackedWrite {
     /// a receipt that puts it back, and goes for good on any other end (C3.3); `nil` once it has, and once the app has left
     /// the front for a Positron item's (C1.6), and for Chat about this, which carries no text.
     var sheet: SheetDraft?
+    /// Why hera, which took it, does not hold it: its hold was cancelled or dropped, `Not sent · Send` or the drop's reason,
+    /// so that a 202 that comes back after is not reported held (M17); `nil` while it may be.
+    var notPlaced: String?
 
     init(
         marks: [String], answerId: String?, target: String, key: String? = nil, op: HoldOp = .answer,

@@ -70,6 +70,24 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(flow.sheetDrafts[poll] == nil)
     }
 
+    /// S6, the app's part: a Chat about this whose call was lost keeps no draft and leaves `sending`, yet its item is fed
+    /// to the flow at each sync (`AnswerFlow.itemsToWatch`), so that the sync showing hera took it binds its id, and the
+    /// next tap goes under a new one.
+    @Test func aLostChatAboutThisHeraTookIsLearnedInTheApp() async throws {
+        let f = fake(), held = Holding(f, holding: "/v1/items/\(poll)/chat", accepting: true)
+        let a = try await launched(platform(held))
+        await a.networkChanged()
+        let flow = try #require(a.flow), stored = try #require(try a.store.item(id: poll))
+        let chatting = Task { await flow.heldChat(on: stored, text: nil, asCommand: false) }
+        try await held.arrived()
+        f.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        #expect(await chatting.value.result == .refused(line: "Not sent · Send"))
+        #expect(flow.itemsToWatch == [poll] && !flow.sending.contains(poll) && flow.sheetDrafts[poll] == nil)
+        await a.networkChanged()
+        #expect(flow.itemsToWatch.isEmpty)
+    }
+
     /// Review Focus 5, the app's part: leaving the front drops a Positron item's draft.
     @Test func aPositronReplyDraftGoesWhenTheAppLeavesTheFront() async throws {
         let f = fake()

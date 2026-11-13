@@ -252,6 +252,85 @@ import AgentInboxFixtures
         #expect(f.strip == nil)
     }
 
+    /// S6: the item of a Chat about this whose call was lost is fed to the flow (`itemsToWatch`, which `InboxApp.refresh`
+    /// feeds), so that a sync showing hera took it binds its id: once its hold has settled refused, the item open again with
+    /// the same digest, the very next tap goes under a new `message_id` and is placed.
+    @Test func aLostChatAboutThisHeraTookIsLearnedAndTheNextTapGoesAnew() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/chat", accepting: true)
+        let (f, _, _) = try make(held)
+        let first = Task { await f.heldChat(on: item(poll), text: nil, asCommand: false) }
+        try await held.arrived()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        _ = await first.value
+        #expect(f.itemsToWatch == [poll])
+        fake.nextTextOutcome(.draftMismatch)
+        clock.advance(3); fake.advance(to: clock.now)
+        f.itemsChanged(try await syncedItems(fake))
+        #expect(f.itemsToWatch.isEmpty)
+        let again = await f.heldChat(on: item(poll), text: nil, asCommand: false)
+        #expect(heldId(again.result) != nil && again.chatId == "chat:0a1b2c3d-1794000000")
+        let ids = chatBodies(fake, poll).compactMap { $0["message_id"] as? String }
+        #expect(ids.count == 2 && ids[0] != ids[1])
+    }
+
+    /// S6 and M17: with no sync between, the next tap replays the call hera took, whose receipt is final: that is not a
+    /// held Chat, so no chat is named to push, and its line shows; the tap after goes under a new id.
+    @Test func aReplayWhoseReceiptIsFinalIsNotHeld() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/chat", accepting: true)
+        let (f, _, _) = try make(held)
+        let mismatch = "Not sent: the typed text did not match; nothing entered"
+        let first = Task { await f.heldChat(on: item(poll), text: nil, asCommand: false) }
+        try await held.arrived()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        _ = await first.value
+        fake.nextTextOutcome(.draftMismatch)
+        clock.advance(3); fake.advance(to: clock.now)
+        let replayed = await f.heldChat(on: item(poll), text: nil, asCommand: false)
+        #expect(replayed == HeldChat(result: .refused(line: mismatch), chatId: nil, asksCommand: false))
+        #expect(f.strip?.text == mismatch && f.sending.isEmpty)
+        let third = await f.heldChat(on: item(poll), text: nil, asCommand: false)
+        #expect(heldId(third.result) != nil)
+        let ids = chatBodies(fake, poll).compactMap { $0["message_id"] as? String }
+        #expect(ids.count == 3 && ids[0] == ids[1] && ids[2] != ids[0])
+    }
+
+    /// The triage's Task 6 minor: an Undo during a lost Chat about this, honoured once a sync shows its hold, binds the id
+    /// hera took, so that the next tap goes under a new one.
+    @Test func anUndoneLostChatAboutThisBindsItsId() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/chat", accepting: true)
+        let (f, _, _) = try make(held)
+        let chatting = Task { await f.heldChat(on: item(poll), text: nil, asCommand: false) }
+        try await held.arrived()
+        await f.undo()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        _ = await chatting.value
+        f.holdsChanged(try await syncedHolds(fake))
+        try await until { fake.requests.contains { $0.method == "DELETE" } }
+        f.holdsChanged(try await syncedHolds(fake))
+        try await until { f.sending.isEmpty }
+        #expect(f.itemsToWatch.isEmpty)
+        let again = await f.heldChat(on: item(poll), text: nil, asCommand: false)
+        #expect(heldId(again.result) != nil)
+        let ids = chatBodies(fake, poll).compactMap { $0["message_id"] as? String }
+        #expect(ids.count == 2 && ids[0] != ids[1])
+    }
+
+    /// M17: a held Chat whose Undo John asked for while its call was out, cancelled as soon as the 202 came, is not held:
+    /// no chat is named to push.
+    @Test func aHeldChatUndoneDuringItsCallIsNotHeld() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/chat")
+        let (f, _, _) = try make(held)
+        let chatting = Task { await f.heldChat(on: item(poll), text: nil, asCommand: false) }
+        try await held.arrived()
+        await f.undo()
+        held.release()
+        #expect(await chatting.value == HeldChat(result: .refused(line: "Not sent · Send"), chatId: nil, asksCommand: false))
+        #expect(f.sending.isEmpty && fake.requests.contains { $0.method == "DELETE" })
+    }
+
     /// An Undo tapped while a Chat about this was out, whose 202 is then lost, takes the hold of op `chat` that a sync's holds
     /// show as its own, and undoes it.
     @Test func anUndoDuringALostHeldChatCancelsTheHoldASyncShows() async throws {
