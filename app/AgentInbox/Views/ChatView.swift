@@ -638,16 +638,26 @@ struct ChatView: View {
     /// screen, and so it does on the iPad from the conductors or the history beside it, whose detail it leaves empty
     /// (`chatGoesOnToThePass`). Opened from the stream, it goes to the item screen of the first item a pass would come to, the
     /// chat passed over (`ItemPager`), or back to the stream when none is left. A screen John has already left does nothing.
+    /// The chat goes back by `goBack()`.
     private func goOn() {
         guard path.last == .chat(chatId) else { return }
-        guard path.count == 1, goesOnToThePass else {
-            path.removeLast()
-            return
-        }
+        guard path.count == 1, goesOnToThePass else { return goBack() }
         var pager = ItemPager(first: chatId)
         pager.skip()
         // The stream's rows, as the pager walks them, never a read of the store whose failure left the walk empty (M18).
         path = pager.next(in: app.walk(of: pager)).map { [.item($0)] } ?? []
+    }
+
+    /// Goes back from the chat to the screen under it. A chat pushed over another screen, as over the item screen, is popped
+    /// by `dismiss`, as `returnAfterUndo(_:_:)` pops it, never by a write to `path` that keeps the first screen, which in the
+    /// iPad's detail column left the chat on screen (S2); a chat that is the first screen of the iPad's detail column, beside
+    /// the conductors or the history, leaves it by a write that empties it.
+    private func goBack() {
+        if path.count > 1 {
+            dismiss()
+        } else {
+            path.removeLast()
+        }
     }
 
     // MARK: The keys (§11)
@@ -693,7 +703,7 @@ struct ChatView: View {
                 }
             }
             guard path.last == .chat(chatId) else { return nil }
-            return { path.removeLast() }
+            return goBack
         default:
             return nil
         }

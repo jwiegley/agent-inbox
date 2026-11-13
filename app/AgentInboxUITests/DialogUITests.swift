@@ -208,6 +208,38 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Next"].exists)
     }
 
+    // MARK: Going back from a chat over the item screen (S2)
+
+    /// Next in the chat Chat with the session opened over the prose yes/no goes back to the item screen, which shows the yes/no
+    /// again, and the chat goes (S2). On the iPad the chat lies over the pager in the detail column, where a write to the path
+    /// that kept the pager left the chat on screen; it is popped as the strip's Undo pops it. Run on the iPhone too.
+    func testNextAfterChatWithTheSessionGoesBackToTheItem() {
+        app.row("qna:4a5b6c7d8e9f").tap()
+        detailShows(proseYesNo)
+        app.buttons["item-menu"].tap()
+        let entry = app.buttons["Chat with the session"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 60))
+        entry.tap()
+        let composer = app.textFields["composer"], next = app.buttons["Next"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 60) && next.waitForExistence(timeout: 60))
+        next.tap()
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 60), "Next left the chat on screen")
+        detailShows(proseYesNo)
+        XCTAssertTrue(app.itemScreenBar.exists)
+    }
+
+    /// Done for now in the prose chat a held Chat about this on the poll opened over the item screen goes back to the item
+    /// screen, and the chat goes (S2). Run on the iPhone too.
+    func testDoneForNowAfterAHeldChatGoesBackToTheItem() {
+        chatAboutThePoll()
+        let composer = app.textFields["composer"], done = app.buttons["done-for-now"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 60) && done.waitForExistence(timeout: 60))
+        done.tap()
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 60), "Done for now left the chat on screen")
+        XCTAssertTrue(app.itemScreenBar.waitForExistence(timeout: 60))
+        detailShows(poll)
+    }
+
     // MARK: A chat with any session (Task 12)
 
     /// The ⋯ menu's Chat with the session on the prose yes/no opens ingest-worker-5's chat (`POST /v1/chats`, C3.4): nothing
