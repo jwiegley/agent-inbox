@@ -626,6 +626,106 @@ import AgentInboxFixtures
         #expect(unsent.delivery?.line == "Not sent: a menu or a draft is open in the session" && unsent.delivery?.resend == true)
     }
 
+    /// The states the sync after `w`'s cursor brings of the hold `holdId`, in hera's order, read without moving the cursor.
+    func holdStates(_ w: World, _ holdId: String?) async throws -> [HoldState] {
+        let page = try await w.client.call(.sync(
+            after: w.cursor.after, limit: 500, auditAfter: 0, build: BuildReport(commit: "dev", profileExpiresAt: nil)))
+        return page.events.compactMap(\.value).compactMap { event in
+            if case .hold(let hold) = event.payload, hold.holdId == holdId { hold.state } else { nil }
+        }
+    }
+
+    /// Round FR, FR2 (F2(h); design §9.5: no outcome is silent): a message's hold, and a Send again's, that hera drops
+    /// after it applied it, because a held Chat began on the session meanwhile, says hera's line, the dropped hold's own
+    /// reason, on the strip for 2 s, whether or not the chat is on screen. Nothing goes back into the composer: the
+    /// message stays in the chat as hera marks it, with Send again where hera offers it. The flow hears the hold's events
+    /// in hera's order, `applied`, then `dropped` (C2.3).
+    @Test func aHoldDroppedAfterItWasAppliedSaysHerasLineOnTheStrip() async throws {
+        let w = try world()
+        try await sync(w)
+        let model = try await chat(w, proseChat)
+        model.draft = "Append speed, then."
+        await model.send()
+        let sent = try #require(try lastBody(w, "/messages")["message_id"] as? String)
+        let hold = try #require(w.flow.strip?.holdId)
+        #expect(w.flow.strip?.text == "Message to ares-pipeline · Undo" && w.flow.strip?.undoable == true)
+        // A Chat about this begins on the session's menu while the message is in its hold, and outlasts it.
+        _ = try await w.client.call(.heldChat(itemId: poll, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: try item(w, poll).displayDigest, text: nil, asCommand: false, holdMs: 9000)))
+        advance(w, 3)
+        #expect(try await holdStates(w, hold) == [.held, .applied, .dropped])
+        try await bring(w, to: model, proseChat)
+        #expect(w.flow.strip == Strip(
+            text: "Not sent", undoable: false, tone: .neutral, target: proseChat, until: clock.now.addingTimeInterval(2)))
+        let dropped = try #require(message(sent, in: model.entries))
+        #expect(dropped.delivery?.line == "Not sent" && dropped.text == "Append speed, then.")
+        #expect(model.draft == "" && model.line == nil && w.flow.sending.isEmpty, "nothing goes back into the composer")
+        #expect(try w.store.draft(chatId: proseChat) == nil)
+        // The same events again, as a sync after the stream brings them, say nothing a second time.
+        clock.advance(2)
+        w.flow.tick(now: clock.now)
+        #expect(w.flow.strip == nil)
+        w.cursor.after = 0
+        try await sync(w)
+        #expect(w.flow.strip == nil)
+
+        // Send again, with no screen of the chat open: the strip says it all the same.
+        let v = try world()
+        try await sync(v)
+        let closed = try await chat(v, proseChat)
+        await closed.resend(notSent)
+        let again = try #require(v.flow.strip?.holdId)
+        #expect(v.flow.strip?.undoable == true && closed.line == nil)
+        _ = try await v.client.call(.heldChat(itemId: poll, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: try item(v, poll).displayDigest, text: nil, asCommand: false, holdMs: 9000)))
+        advance(v, 3)
+        #expect(try await holdStates(v, again) == [.held, .applied, .dropped])
+        try await sync(v)
+        #expect(v.flow.strip?.text == "Not sent" && v.flow.strip?.undoable == false && v.flow.strip?.target == proseChat)
+        #expect(closed.draft == "" && closed.line == nil)
+        #expect(try v.store.messages(chatId: proseChat).first { $0.messageId == notSent }?.delivery?.resend == true)
+
+        // The line never takes the place of a newer write's live Undo.
+        let u = try world()
+        try await sync(u)
+        let third = try await chat(u, proseChat)
+        third.draft = "Size least."
+        await third.send()
+        advance(u, 1)
+        #expect(isHeld(await u.flow.write(.read, item: try item(u, permission))))
+        let undo = try #require(u.flow.strip)
+        #expect(undo.undoable && undo.target == permission)
+        _ = try await u.client.call(.heldChat(itemId: poll, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: try item(u, poll).displayDigest, text: nil, asCommand: false, holdMs: 9000)))
+        advance(u, 2)
+        try await sync(u)
+        #expect(u.flow.strip == undo)
+
+        // A hold the flow never tracked, dropped the same way, is not its to speak of; nor is an answer's, which its
+        // receipt settles and speaks for.
+        let t = try world()
+        try await sync(t)
+        _ = try await t.client.call(.postMessage(chatId: proseChat, body: MessageBody(
+            messageId: Ids.newUUID(), text: "Size least.", asCommand: false, confirm: nil, holdMs: 3000)))
+        _ = try await t.client.call(.heldChat(itemId: poll, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: try item(t, poll).displayDigest, text: nil, asCommand: false, holdMs: 9000)))
+        advance(t, 3)
+        try await sync(t)
+        #expect(t.flow.strip == nil)
+        guard case .held(let answered) = await t.flow.answer(try item(t, permission), key: "1", condition: nil, path: .screen)
+        else {
+            Issue.record("the answer was not held")
+            return
+        }
+        func ended(_ state: HoldState, _ reason: Reason?) -> Hold {
+            Hold(holdId: answered, deviceId: "7c1e2b9a40d3", op: .answer, target: permission, targets: nil, state: state,
+                 dueAt: WireTime(date: clock.now), reason: reason)
+        }
+        t.flow.holdsChanged([ended(.applied, nil)])
+        t.flow.holdsChanged([ended(.dropped, Reason(code: "not_sent", text: "Not sent", at: WireTime(date: clock.now)))])
+        #expect(t.flow.strip == nil && t.flow.sending == [permission])
+    }
+
     // MARK: (j) back in its run, its escapes disabled until the next tick
 
     /// F2(j): an item back in its run after Mark unread has its Reply and its Chat drawn disabled, under hera's reason,

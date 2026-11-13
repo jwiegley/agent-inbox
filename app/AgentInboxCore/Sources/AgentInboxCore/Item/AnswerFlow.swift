@@ -174,6 +174,10 @@ public final class AnswerFlow {
     /// The answers John undid, by id, kept for the pairing's life: an outbox entry under one of them never goes, however the
     /// store kept it (ruling on Task 25b's M-1, Task 30b).
     private var undone: Set<String> = []
+    /// The holds of chat messages and Send agains the flow tracked that hera applied, by id: hera may drop one of them
+    /// yet, when its applier finds that the message may not go, as while a held Chat on the session is under way (C3.3),
+    /// and the strip then says the drop's reason (`holdsChanged`; design §9.5). An id leaves when its drop is told.
+    private var appliedMessageHolds: Set<String> = []
     /// The `message_id`s of Replies and held Chats hera has bound, as a 202 or an item's answer showed: a draft under one of
     /// them goes again under a new id (C3.1).
     private var boundMessageIds: Set<String> = []
@@ -909,8 +913,9 @@ public final class AnswerFlow {
         }
     }
 
-    /// Shows the Undo strip `text` for a write another model placed, a chat message (§7.2), and undoes it as the flow's own:
-    /// `onCancel` runs once hera has dropped it.
+    /// Shows the Undo strip `text` for a write another model placed, a chat message or a Send again (§7.2), and undoes it
+    /// as the flow's own: `onCancel` runs once hera has dropped it on John's Undo. A drop of hera's own, before the hold
+    /// was applied or after, runs nothing: the strip says its reason, and the message stays in its chat (`holdsChanged`).
     /// A replay whose hold hera no longer keeps (`dueAt` `nil`, M1) is over: there is nothing to undo, and no strip shows.
     public func track(_ accepted: HoldAccepted, text: String, onCancel: @escaping @MainActor () -> Void) {
         track(accepted, text: text, takesStrip: true, onCancel: onCancel)
@@ -923,6 +928,7 @@ public final class AnswerFlow {
     ) {
         guard !closed, let dueAt = accepted.dueAt?.date else { return }
         let write = TrackedWrite(marks: [], answerId: nil, target: accepted.target, onCancel: onCancel)
+        write.isMessage = true
         write.holdId = accepted.holdId
         write.dueAt = dueAt
         ownHolds.insert(accepted.holdId)
@@ -1176,6 +1182,11 @@ public final class AnswerFlow {
     /// call is out and taken, its DELETE going at once, once its Undo waits for a sync. A sync served at least 60 s after the
     /// request of such a write whose Undo waits, `serverTime` as `itemsChanged` takes it, that has brought no such hold drops
     /// it, since no answer on an item says its fate.
+    ///
+    /// A chat message's hold, or a Send again's, that hera drops after it applied it, the flow no longer tracking the
+    /// write, shows the drop's `reason.text` for 2 s all the same, once, unless a newer write's Undo strip is live, whether
+    /// or not the chat is on screen (design §9.5: no outcome is silent). Nothing goes back into the composer: the message
+    /// stays in its chat as hera marks it, with Send again where hera offers it (C2.2).
     public func holdsChanged(_ holds: [Hold], serverTime: WireTime? = nil) {
         for hold in holds {
             if let write = writes.first(where: { $0.holdId == hold.holdId }) {
@@ -1193,6 +1204,10 @@ public final class AnswerFlow {
                     for write in writes where write.heldBeforeReply?.holdId == hold.holdId {
                         write.heldBeforeReply = nil
                     }
+                }
+                if hold.state == .dropped, appliedMessageHolds.remove(hold.holdId) != nil, let text = hold.reason?.text,
+                   !undoStripIsLive {
+                    show(outcome: text, tone: .neutral, target: hold.target)
                 }
                 if writes.contains(where: \.awaitsAcceptance) { earlyEnds[hold.holdId] = hold }
             }
@@ -1304,11 +1319,13 @@ public final class AnswerFlow {
     }
 
     /// `write`'s hold took effect: it can no longer be undone, and the items of a write other than an answer leave `sending`;
-    /// an answer's leave when its receipt settles. A write that has settled already is left as it is.
+    /// an answer's leave when its receipt settles. A chat message's hold, or a Send again's, is remembered as applied, for
+    /// the drop hera may still tell of it (`appliedMessageHolds`). A write that has settled already is left as it is.
     private func settleApplied(_ write: TrackedWrite) {
         guard isTracked(write) else { return }
         forget(write)
         if write.answerId == nil { stopSending(write) }
+        if write.isMessage, let holdId = write.holdId { appliedMessageHolds.insert(holdId) }
     }
 
     /// The answer `answerId` to `itemId` settled with `receipt`: its writes leave `sending` and can no longer be undone, the
@@ -1887,6 +1904,7 @@ public final class AnswerFlow {
         writes = []
         onTheirWay = []
         earlyEnds = [:]
+        appliedMessageHolds = []
         if !sheetDrafts.isEmpty { sheetDrafts = [:] }
         takenDrafts = [:]
         unsentChatIds = [:]
@@ -2040,6 +2058,9 @@ private final class TrackedWrite {
     /// Why hera, which took it, does not hold it: its hold was cancelled or dropped, `Not sent · Send` or the drop's reason,
     /// so that a 202 that comes back after is not reported held (M17); `nil` while it may be.
     var notPlaced: String?
+    /// Whether it is a chat message or a Send again, which another model placed (`AnswerFlow.track`): hera may drop its
+    /// hold after it applied it, and the strip says so then.
+    var isMessage = false
 
     init(
         marks: [String], answerId: String?, target: String, key: String? = nil, op: HoldOp = .answer,
