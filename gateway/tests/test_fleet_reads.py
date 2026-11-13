@@ -1,21 +1,24 @@
 # gateway/tests/test_fleet_reads.py
 # The fleet's two session reads (C3.7, CC-53, CC-54; C3.2's fourth and fifth budgets): the on-screen read,
 # `GET /v1/sessions?ids=`, and a session's detail, `GET /v1/sessions/{session_id}`, each served from the said read's
-# cache and the session's row.
+# cache and the session's row. And a steward's detail (CC-55), `GET /v1/stewards/{name}`, served from the steward's
+# files as the collector holds them, with DIGEST.md read only for `?digest=1`, on the details' budget.
 import asyncio
 import json
 import logging
+import os
 import pytest
+from agent_inbox import fleet as collector
 from agent_inbox.api import fleet as fleet_api
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.limits import AddressLimiter
-from agent_inbox.readers import said
+from agent_inbox.readers import said, stewards
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.run import RunResult
 from tests.helpers import (ARES, CTX_NOW, LEDGER, NIX, POSITRON, client_for, contract_blocks, enrol, fake_runner,
                            make_ctx, run, session_item, signed, until)
-from tests.test_reads import ANDORIA, CLIO, MALFORMED, listed_catalog, refusal, remote_catalog
+from tests.test_reads import ANDORIA, CLIO, MALFORMED, NIX_ROW, director_row, listed_catalog, refusal, remote_catalog
 
 SAID = "Pushed a59751f: the ledger check now reads both archive formats."
 LEDGER_ROW = {"id": LEDGER, "title": "ledger-semantics", "tool": "claude", "group": "my-sessions", "status": "running",
@@ -294,3 +297,185 @@ def test_no_log_line_carries_a_title_a_said_line_or_a_response(tmp_path, caplog)
     assert all(word in served for word in words) and not any(word in caplog.text for word in words)
     events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
     assert [(e["session"], e["host"], e["code"]) for e in events if e["event"] == "fleet.said_read"] == [(LEDGER, "hera", "read")]
+
+
+# A steward's detail (C3.7, CC-55).
+
+STEWARD_KEYS = {"status": None, "stale": False, "paused_since": None, "open_questions": [], "purpose": None}
+MEMBERS = [{"name": "nix-worker-1", "host": "hera", "harness": "claude"},                # the fixture's TOPIC.md
+           {"name": "nix", "host": "hera", "harness": "claude"}, {"name": "pi", "host": "hera", "harness": "pi"}]
+DECISIONS = [                                                                            # its DECISIONS.md, the last line first
+    {"decision": "D-3", "at": "2026-11-05T22:00:57.000Z", "q_id": None, "letter": None, "option": "one KDA path",
+     "by": "worker", "who": "glm-5.3-flash, asserted (reports John in its own pane)"},
+    {"decision": "D-2", "at": "2026-11-07T23:00:00.000Z", "q_id": "nix-3", "letter": "B", "option": "follow unstable",
+     "by": "john", "who": "John, in my session (pane, Discord or app, not distinguishable), 20261107T230000Z"},
+    {"decision": "D-1", "at": "2026-11-06T07:14:04.000Z", "q_id": "nix-1", "letter": "A", "option": "wait",
+     "by": "default", "who": "steward default"}]
+MASKED = "ghp_⟨masked 44⟩C3d4"  # TOKEN as the sanitizer serves it
+NOT_A_STEWARD = {"code": "not_a_steward", "reason": "No such steward.", "args": {}, "retry_after_s": None}
+
+def test_the_steward_detail_serves_its_conductor_its_members_and_its_newest_decisions(tmp_path):
+    assert (collector.DIGEST_MOST, collector.DECISIONS_MOST) == (32 * 1024, 5)   # CC-24
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = await (await get(ctx, c, d, "/v1/stewards/nix-steward")).json()
+            fleet = await (await get(ctx, c, d, "/v1/fleet")).json()
+            assert list(body) == ["conductor", "members", "decisions", "digest"] and body["conductor"] == fleet["conductors"][0]
+            assert body["members"] == MEMBERS and body["decisions"] == DECISIONS
+            assert [list(row) for row in body["decisions"]] == [["decision", "at", "q_id", "letter", "option", "by", "who"]] * 3
+            assert body["digest"] is None
+    run(go())
+
+def test_only_the_last_five_decisions_and_digest_md_only_when_asked(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); nix = ctx.cfg.conductor_dir / "nix-steward"
+    with (nix / "DECISIONS.md").open("a") as f:
+        f.write("".join(f"D-{n} 20261107T23{n:02d}00Z - - opt {n} | by: someone else | post: - | mail: -\n" for n in range(4, 9)))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            read = lambda query="": get(ctx, c, d, "/v1/stewards/nix-steward", query)
+            body = await (await read()).json()
+            assert [(x["decision"], x["by"]) for x in body["decisions"]] == [("D-8", "other"), ("D-7", "other"), ("D-6", "other"),
+                                                                             ("D-5", "other"), ("D-4", "other")]
+            assert (await (await read("digest=1")).json())["digest"] is None                 # no DIGEST.md
+            (nix / "DIGEST.md").write_text("# Digest\n\n- token " + TOKEN + "\n"); os.utime(nix / "DIGEST.md", (1794090000, 1794090000))
+            assert (await (await read()).json())["digest"] is None                           # read only when asked
+            assert (await (await read("digest=1")).json())["digest"] == {
+                "text": "# Digest\n\n- token " + MASKED + "\n", "at": "2026-11-07T22:20:00.000Z", "truncated": False}
+            (nix / "DIGEST.md").write_text("line\n" * 8000)                                  # 40,000 bytes
+            got = (await (await read("digest=1")).json())["digest"]
+            assert (got["text"], got["truncated"]) == ("line\n" * 6553, True)                # the last line end within 32 KiB
+            assert list(got) == ["text", "at", "truncated"]
+    run(go())
+
+def test_a_digest_longer_than_the_reads_bound_is_truncated_whatever_is_left_of_it(tmp_path, monkeypatch):
+    # a DIGEST.md of more bytes than one read takes, whose start, once sanitized, is within the cap: still `truncated`
+    monkeypatch.setattr(stewards, "DIGEST_READ_MOST", 12)
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    (ctx.cfg.conductor_dir / "nix-steward" / "DIGEST.md").write_text("# Digest\n\nand a great deal more\n")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = (await (await get(ctx, c, d, "/v1/stewards/nix-steward", "digest=1")).json())["digest"]
+            assert (got["text"], got["truncated"]) == ("# Digest\n\nan", True)
+    run(go())
+
+def test_a_token_in_a_members_cell_or_a_decisions_option_or_who_is_served_masked(tmp_path):   # C3.7
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); nix = ctx.cfg.conductor_dir / "nix-steward"
+    with (nix / "TOPIC.md").open("a") as f:
+        f.write(f"| {TOKEN} | hera | claude |\n")                                # a fourth row of its Members table
+    with (nix / "DECISIONS.md").open("a") as f:
+        f.write(f"D-4 20261107T230400Z - - opt {TOKEN} | by: {TOKEN}, asserted | post: - | mail: -\n")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = await (await get(ctx, c, d, "/v1/stewards/nix-steward")).json()
+            assert body["members"][3] == {"name": MASKED, "host": "hera", "harness": "claude"}
+            assert (body["decisions"][0]["decision"], body["decisions"][0]["option"], body["decisions"][0]["by"],
+                    body["decisions"][0]["who"]) == ("D-4", "opt " + MASKED, "worker", MASKED + ", asserted")
+            assert TOKEN not in json.dumps(body)
+    run(go())
+
+def test_a_token_where_a_decisions_q_id_and_letter_stand_is_served_masked_too(tmp_path):      # C3.7
+    # the reader keeps whatever word stands in a q-id's or a letter's place; `-` is still null, and a q-id as it is
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    with (ctx.cfg.conductor_dir / "nix-steward" / "DECISIONS.md").open("a") as f:
+        f.write(f"D-4 20261107T230400Z {TOKEN} {TOKEN} opt | by: steward default | post: - | mail: -\n")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = await (await get(ctx, c, d, "/v1/stewards/nix-steward")).json()
+            assert [(x["decision"], x["q_id"], x["letter"]) for x in body["decisions"]] == [
+                ("D-4", MASKED, MASKED), ("D-3", None, None), ("D-2", "nix-3", "B"), ("D-1", "nix-1", "A")]
+            assert TOKEN not in json.dumps(body)
+    run(go())
+
+@pytest.mark.parametrize("path,query,refused", [
+    ("/v1/stewards/ares-1", "", (404, "not_a_steward")), ("/v1/stewards/zzz-steward", "", (404, "not_a_steward")),
+    ("/v1/stewards/director", "", (404, "not_a_steward")), ("/v1/stewards/ops", "digest=1", (404, "not_a_steward")),
+    ("/v1/stewards/nix-steward", "digest=2", (400, "malformed")), ("/v1/stewards/nix-steward", "digest=1&x=1", (400, "malformed")),
+    ("/v1/stewards/nix-steward", "x=1", (400, "malformed")), ("/v1/stewards/nix-steward", "digest=1&digest=1", (400, "malformed")),
+    ("/v1/stewards/nix-steward", "digest", (400, "malformed")), ("/v1/stewards/nix-steward", "digest=%31", (400, "malformed")),
+    ("/v1/stewards/zzz-steward", "digest=2", (400, "malformed"))])               # the query is checked first
+def test_the_steward_details_refusals(tmp_path, path, query, refused):
+    # each (status, error.code); and thirty-one of them spend nothing: the next good read answers 200 (32 requests a
+    # case, under the address limiter's 60 at once). `conductor status` names the director and a conductor that is
+    # neither beside the steward: each is a conductor, and no steward.
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    ctx.catalog = listed_catalog(ctx, [{"name": "director"}, NIX_ROW, {"name": "ops"}], director_row())
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for _ in range(31):
+                response = await get(ctx, c, d, path, query)
+                assert (response.status, (await response.json())["error"]["code"]) == refused
+            assert (await get(ctx, c, d, "/v1/stewards/nix-steward")).status == 200
+    run(go())
+
+def test_with_no_catalog_no_steward_is_named_and_there_is_no_head_beside_the_get(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)                                      # no catalog: nothing names a steward
+    async def unnamed():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await get(ctx, c, d, "/v1/stewards/nix-steward", "digest=1")) == (404, NOT_A_STEWARD)
+    run(unnamed())
+    ctx = make_ctx(tmp_path / "fleet", with_fixture_fleet=True); d = enrol(ctx)
+    async def head():
+        async with client_for(build_app(ctx)) as c:
+            assert (await get(ctx, c, d, "/v1/stewards/nix-steward", method="HEAD")).status == 404   # no HEAD beside the GET
+    run(head())
+
+def test_a_steward_whose_files_cannot_be_read_is_served_with_nulls(tmp_path):    # Review Focus 5
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    ctx.catalog = listed_catalog(ctx, [NIX_ROW, {"name": "ares-steward"}])       # named by conductor status, with no directory
+    nix = ctx.cfg.conductor_dir / "nix-steward"
+    (nix / "STATUS").write_text("20261107T2219"); (nix / "TOPIC.md").write_text("# +nix-config\n")
+    (nix / "steward-state.json").write_text('{"text_version": 1, "paused": true}'); (nix / "DIGEST.md").write_bytes(b"\xff\xfe")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            ares = await (await get(ctx, c, d, "/v1/stewards/ares-steward", "digest=1")).json()
+            assert (ares["conductor"]["steward"], ares["members"], ares["decisions"], ares["digest"]) == (STEWARD_KEYS, [], [], None)
+            got = await (await get(ctx, c, d, "/v1/stewards/nix-steward", "digest=1")).json()
+            assert (got["conductor"]["steward"], got["members"], got["digest"]) == (STEWARD_KEYS, [], None) and len(got["decisions"]) == 3
+    run(go())
+
+def test_the_detail_budget_is_the_session_details_too(tmp_path, monkeypatch):
+    # thirty steward details, then a session detail of the same device: 429 `rate_limited`; and so is a steward's, which
+    # then reads no DIGEST.md
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d1 = enrol(ctx); d2 = enrol(ctx, 3, 4); read = []
+    ctx.run = fake_runner({OUT: {"content": SAID, "content_version": "v"}}, [])
+    kept = collector.read_digest
+    monkeypatch.setattr(collector, "read_digest", lambda steward_dir: read.append(steward_dir.name) or kept(steward_dir))
+    (ctx.cfg.conductor_dir / "nix-steward" / "DIGEST.md").write_text("# Digest\n")
+    wait = (429, {"code": "rate_limited", "reason": "Too many requests: wait 2 s.", "args": {"n": 2}, "retry_after_s": 2})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for _ in range(30):
+                assert (await get(ctx, c, d1, "/v1/stewards/nix-steward")).status == 200
+            assert await refusal(await get(ctx, c, d1, f"/v1/sessions/{ARES}")) == wait
+            assert await refusal(await get(ctx, c, d1, "/v1/stewards/nix-steward", "digest=1")) == wait and read == []
+            assert (await get(ctx, c, d1, "/v1/sessions", f"ids={ARES}")).status == 200          # the fourth budget, untouched
+            assert (await get(ctx, c, d2, "/v1/stewards/nix-steward", scalar=3)).status == 200   # the other device's own
+            ctx.clock.advance(2)
+            body = await (await get(ctx, c, d1, "/v1/stewards/nix-steward", "digest=1")).json()
+            assert body["digest"]["text"] == "# Digest\n" and read == ["nix-steward"]            # one read for the one asked
+            assert (await get(ctx, c, d1, f"/v1/sessions/{ARES}")).status == 429                 # which spent what two seconds gave
+    run(go())
+
+def test_a_positron_stewards_purpose_members_and_decisions_are_served_whole(tmp_path, caplog):   # C1.6
+    # the steward's session listed in the group "Positron": conductor.steward.purpose, members, decisions and DIGEST.md as
+    # any steward's, its session marked `positron` in the snapshot; and no log line holds any of them
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    row = {"id": NIX, "title": "conductor-nix-steward", "group": "Positron", "tool": "claude", "status": "waiting",
+           "conductor_name": "nix-steward"}
+    catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(
+        {("list",): [row], ("conductor", "status"): {"enabled": True, "conductors": [NIX_ROW]}}, []))
+    run(catalog.refresh_local()); run(catalog.refresh_conductors()); ctx.catalog = catalog
+    (ctx.cfg.conductor_dir / "nix-steward" / "DIGEST.md").write_text("# Digest\n\nThe pin holds until Friday.\n")
+    purpose = "Keep every host's Nix configuration building and pinned (John, in this pane, 20261107T213000Z)"
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            body = await (await get(ctx, c, d, "/v1/stewards/nix-steward", "digest=1")).json()
+            fleet = await (await get(ctx, c, d, "/v1/fleet")).json()
+            assert [(row["id"], row["positron"]) for row in fleet["sessions"]] == [(NIX, True)]
+            assert body["conductor"] == fleet["conductors"][0] and body["conductor"]["session_id"] == NIX
+            assert (body["conductor"]["steward"]["purpose"], body["members"], body["decisions"]) == (purpose, MEMBERS, DECISIONS)
+            assert body["digest"]["text"] == "# Digest\n\nThe pin holds until Friday.\n"
+    run(go())
+    assert not any(word in caplog.text for word in ("Keep every host", "nix-worker-1", "follow unstable", "until Friday"))

@@ -17,9 +17,15 @@ event streams (`Bus.notify`), which send its `fleet` frame (CC-52; `api.reads`).
 Every string that a session, a steward or agent-mail wrote is served through the sanitizer (§12.2 item 2; C0.4), a
 purpose then cut at PURPOSE_MOST. A session's word and reason are C3.8's (`shape.fleet.word_of`), fixed text that
 quotes nothing a session wrote; the snapshot holds no said line, no doing text and no last response of any session,
-and every title whole with `positron` marked (C1.6; ruling 5 of phase 2B). Nothing of it is logged."""
+and every title whole with `positron` marked (C1.6; ruling 5 of phase 2B). Nothing of it is logged.
+
+A steward's detail (`steward_detail`; CC-55) is that steward's Conductor as the snapshot serves it, with what the
+snapshot leaves out of the files held: TOPIC.md's members and the newest of DECISIONS.md's lines. DIGEST.md is in no
+snapshot and is read by no build: the detail reads it, bounded and off the event loop, only when it is asked for, and
+serves it cut at DIGEST_MOST."""
 import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import ts
@@ -31,8 +37,8 @@ from agent_inbox.readers.catalog import (CONDUCTOR_PERIOD_S, LOCAL_PERIOD_S, REM
                                          is_positron)
 from agent_inbox.readers.said import SaidReader
 from agent_inbox.readers.scanstate import HERA, StateView
-from agent_inbox.readers.stewards import StewardFiles, ready, stale
-from agent_inbox.sanitize import cut, sanitize
+from agent_inbox.readers.stewards import Decision, StewardFiles, read_digest, ready, stale
+from agent_inbox.sanitize import cut, cut_bytes, sanitize
 from agent_inbox.shape.fleet import Around, limit_at, location, word_of
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import open_items
@@ -45,6 +51,8 @@ if TYPE_CHECKING:  # the context holds its collector, so its module is imported 
 PERIODS = {"conductors": CONDUCTOR_PERIOD_S, "stewards": LOCAL_PERIOD_S, "channels": CHANNELS_PERIOD_S,
            "mail_doctor": DOCTOR_PERIOD_S}
 PURPOSE_MOST = 500  # CC-24: the most characters of a steward's purpose that is served
+DIGEST_MOST = 32 * 1024  # CC-24: the most bytes of UTF-8 of a steward's DIGEST.md that are served
+DECISIONS_MOST = 5  # CC-24: the most decisions that a steward's detail serves, its newest
 DIRECTOR = "director"  # the director's conductor; a steward's is named by C0.5's `<steward>` (CC-22)
 _RUNNING = ("running", "waiting", "idle")  # the statuses of a conductor's session that agent-deck calls running
 _ASKING = ("poll", "yesno", "chat")  # C3.8: the kinds of an item that asks John something
@@ -70,8 +78,31 @@ def _time(t: float | None) -> str | None:
 
 
 def _text(value: str | None) -> str | None:
-    """What agent-deck listed of a session, sanitized; None for none."""
+    """What agent-deck listed of a session, or a steward wrote in a decision's line, sanitized; None for none."""
     return None if value is None else sanitize(value)
+
+
+def _decision(decision: Decision) -> dict:
+    """C3.7's decision of one of DECISIONS.md's lines as the reader kept it: its `D-<n>`; its stamp; its q-id and its
+    letter, each None where the line gives `-`; its option's text; `by`, the kind of its `by:` field (C8.5); and
+    `who`, that field. Each word of the steward's is sanitized, the q-id and the letter too, which the reader keeps
+    as whatever word stands in their place."""
+    return {"decision": f"D-{decision.n}", "at": ts(decision.at), "q_id": _text(decision.q_id),
+            "letter": _text(decision.letter), "option": sanitize(decision.option), "by": decision.who_kind,
+            "who": sanitize(decision.who)}
+
+
+def _digest(steward_dir: Path) -> dict | None:
+    """C3.7's `digest` of the steward whose directory is `steward_dir`: its DIGEST.md, read now
+    (`readers.stewards.read_digest`), sanitized and then cut at DIGEST_MOST bytes (`sanitize.cut_bytes`); `at` the
+    file's mtime; `truncated` when that cut it, and when the file is longer than the read's own bound, however little
+    of what was read is left. None when there is no such file to read, or its bytes are no text. Called off the event
+    loop: the read may take a megabyte."""
+    read = read_digest(steward_dir)
+    if read is None:
+        return None
+    text, shortened = cut_bytes(sanitize(read.text), DIGEST_MOST)
+    return {"text": text, "at": ts(read.mtime), "truncated": shortened or not read.whole}
 
 
 def _role_of(name: str) -> str | None:
@@ -168,6 +199,27 @@ class FleetCollector:
         """The Conductor named `name` in `snapshot(now)`; None for a name that is none's."""
         body = await self.snapshot(now)
         return next((row for row in body["conductors"] if row["name"] == name), None)
+
+    async def steward_detail(self, name: str, now: float, *, digest: bool) -> dict | None:
+        """C3.7's detail of the steward named `name` (CC-55), its keys in C3.7's order; None unless `name` is C0.5's
+        `<steward>` and `conductor status` names it, so that the director and any other conductor have none.
+
+        `conductor` is its Conductor in `snapshot(now)`. `members` and `decisions` are of its files as that snapshot
+        held them: the rows of TOPIC.md's Members table, each cell sanitized, and the last DECISIONS_MOST of the lines
+        the reader keeps of DECISIONS.md, the last first (`_decision`); none of either for a steward whose files are
+        not held. `digest` is None unless it is asked for: then DIGEST.md, read in that steward's directory off the
+        event loop (`_digest`), None when it cannot be read and for a steward whose files are not held."""
+        conductor = await self.conductor_row(name, now) if STEWARD.fullmatch(name) else None
+        if conductor is None:
+            return None
+        files = self._stewards.get(name)  # the snapshot's own: nothing has run since it was built
+        members = () if files is None else files.members
+        decisions = () if files is None else files.decisions[-DECISIONS_MOST:]
+        return {"conductor": conductor,
+                "members": [{"name": sanitize(member.name), "host": sanitize(member.host),
+                             "harness": sanitize(member.harness)} for member in members],
+                "decisions": [_decision(decision) for decision in reversed(decisions)],
+                "digest": await asyncio.to_thread(_digest, files.dir) if digest and files is not None else None}
 
     def _build(self, now: float) -> dict:
         """The snapshot at `now` but its `fleet_rev`, its keys in C3.7's order."""

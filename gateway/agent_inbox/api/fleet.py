@@ -1,8 +1,9 @@
 """The fleet's calls (design §10; contracts C3.7): `GET /v1/fleet`, the snapshot of every host, session, conductor,
-steward and topic, as the context's collector builds it (`fleet.FleetCollector`); and the two session reads, which
+steward and topic, as the context's collector builds it (`fleet.FleetCollector`); the two session reads, which
 serve what the snapshot leaves out: `GET /v1/sessions?ids=`, the on-screen read (CC-53), the said line and the doing
 line of the rows on screen, and `GET /v1/sessions/{session_id}`, a session's detail (CC-54), its row with those two
-lines and its whole last response.
+lines and its whole last response; and `GET /v1/stewards/{name}`, a steward's detail (CC-55), its Conductor with its
+members, its newest decisions and, for `?digest=1` alone, its DIGEST.md.
 
 The snapshot is not paced (C3.2): the collector builds it in memory, from what the catalog, the engine's ticks and the
 mail reader last read, and runs no program for it.
@@ -16,7 +17,12 @@ its request's form, then, the detail, that its session is listed, and only then 
 on-screen read's or the details' (`limits.ReadPacer`; C3.2's fourth and fifth), so that a refusal spends nothing and
 runs nothing.
 
-None of the three writes or records anything, and none logs anything of its own: the said read logs each read by its
+The steward's detail starts no said read and runs no program: it serves the steward's files as the collector holds
+them, sanitized (`FleetCollector.steward_detail`), a Positron steward's whole, as its title is (C1.6). It checks its
+query, then that the name is a steward's, and then spends the details' budget, the session detail's own; only after
+that is DIGEST.md read, so that a refusal reads no file of the steward's.
+
+None of the four writes or records anything, and none logs anything of its own: the said read logs each read by its
 session's id, its host and a code (SEC-11)."""
 import asyncio
 
@@ -86,9 +92,33 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response({"session": row, "said": values["said"], "said_at": values["said_at"],
                               "doing": values["doing"], "last_response": response, "as_of": values["as_of"], "at": at})
 
+    async def steward(request: web.Request) -> web.Response:
+        """C3.7 (CC-55): a steward's detail, its Conductor as the snapshot serves it, its members, its newest
+        decisions and, when asked, its DIGEST.md (`FleetCollector.steward_detail`). The query is empty or exactly
+        `digest=1`, as it was sent, else `malformed`; a name that is no steward `conductor status` names is
+        `not_a_steward`, the director's and any other conductor's included; then the device's detail budget. The
+        check is the detail without its digest, which reads what the collector holds and no file; it is what is
+        served unless the digest is asked for, and then the detail is made again with DIGEST.md read, the one read
+        the budget is spent ahead of. A steward that `conductor status` stopped naming between the two is
+        `not_a_steward` then."""
+        asked = request.rel_url.raw_query_string
+        if asked not in ("", "digest=1"):
+            raise GatewayError("malformed")
+        name = request.match_info["name"]
+        body = await ctx.fleet.steward_detail(name, ctx.clock.now(), digest=False)
+        if body is None:
+            raise GatewayError("not_a_steward")
+        pacer.take_detail_read(request[DEVICE]["device_id"], ctx.clock.now())
+        if asked:
+            body = await ctx.fleet.steward_detail(name, ctx.clock.now(), digest=True)
+            if body is None:
+                raise GatewayError("not_a_steward")
+        return json_response(body)
+
     # No HEAD beside the GETs, as for every read (`api.reads`).
     return [web.get("/v1/fleet", fleet, allow_head=False), web.get("/v1/sessions", onscreen, allow_head=False),
-            web.get("/v1/sessions/{session_id}", detail, allow_head=False)]
+            web.get("/v1/sessions/{session_id}", detail, allow_head=False),
+            web.get("/v1/stewards/{name}", steward, allow_head=False)]
 
 
 def _onscreen_values(session: Session, kept: said.Said | None) -> dict:
