@@ -240,6 +240,34 @@ final class DialogUITests: XCTestCase {
         detailShows(poll)
     }
 
+    // MARK: Positron (C1.6)
+
+    /// M22, Review Focus 5 on the screen: the text typed into a Positron item's open sheet goes when the app leaves the front.
+    /// The sheet on the Positron poll closes at background, and is gone once the app is back; opened again, its field is
+    /// empty, since the flow kept the draft in memory only and dropped it.
+    func testAPositronReplySheetClosesAndForgetsAtBackground() throws {
+        try XCTSkipIf(app.showsColumns, "iPhone only")
+        app.row("qna:7d0e4b1c9a2f").tap()
+        detailShows("Retry the shard on gpu-7?")
+        let reply = app.buttons["Reply"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 60))
+        reply.tap()
+        let field = app.textFields["reply-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        field.typeText("Shard 7 only.")
+        XCTAssertEqual(field.value as? String, "Shard 7 only.")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 60) || app.wait(for: .runningBackgroundSuspended, timeout: 60))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60))
+        XCTAssertTrue(field.waitForNonExistence(timeout: 60), "the Positron sheet stayed open across the background")
+        detailShows("Retry the shard on gpu-7?")
+        XCTAssertTrue(reply.waitForExistence(timeout: 60))
+        reply.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        XCTAssertNotEqual(field.value as? String, "Shard 7 only.")
+    }
+
     // MARK: A chat with any session (Task 12)
 
     /// The ⋯ menu's Chat with the session on the prose yes/no opens ingest-worker-5's chat (`POST /v1/chats`, C3.4): nothing

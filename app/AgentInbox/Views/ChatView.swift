@@ -441,15 +441,18 @@ struct ChatView: View {
     }
 
     /// The app left the front: a Positron chat's text goes from its model, the pinned Positron questions' from memory, and a
-    /// reply sheet on a Positron question closes (C1.6, §13.13). Back in front, the model loads again (`returns`), and the
-    /// questions are fetched again (`WholeLoad`).
+    /// reply sheet on a Positron question closes, one whose question turned Positron since it opened among them
+    /// (`AnswerFlow.isPositronNow`; S4) (C1.6, §13.13). Back in front, the model loads again (`returns`), and the questions
+    /// are fetched again (`WholeLoad`).
     private func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
             inFront = false
             model?.forgetPositronText()
             copies.leftFront()
-            if replying?.item.positron == true { replying = nil }
+            if let request = replying, request.item.positron || app.flow?.isPositronNow(request.item.id) == true {
+                replying = nil
+            }
         case .active:
             guard !inFront else { return }
             inFront = true

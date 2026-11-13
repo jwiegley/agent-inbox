@@ -667,13 +667,16 @@ struct ItemPagerView: View {
     }
 
     /// The app left the front: the copies go, every Positron text kept for a version with them, and a sheet on a Positron
-    /// item closes (C1.6, §13.13). They load again when the app is back in front.
+    /// item closes, one whose item turned Positron since it opened among them (`AnswerFlow.isPositronNow`; S4) (C1.6,
+    /// §13.13). They load again when the app is back in front.
     private func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
             inFront = false
             copies.leftFront()
-            if replying?.item.positron == true { replying = nil }
+            if let request = replying, request.item.positron || app.flow?.isPositronNow(request.item.id) == true {
+                replying = nil
+            }
             if dropping?.positron == true { dropping = nil }
         case .active:
             inFront = true
