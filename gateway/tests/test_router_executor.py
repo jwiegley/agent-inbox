@@ -1058,7 +1058,7 @@ def test_op_payload_refuses_an_always_allow_label_before_any_call(tmp_path, monk
 @pytest.mark.parametrize("label", [
     "Yes, and don't ask again this session", "Yes, and don't ask again: pytest",
     "Yes, and don't\nask again for pytest commands", "Yes, and don't ask\u200b again",  # as the sanitizer leaves it
-    "Yes,\u000band don't ask again",  # as the router reads it: a control character that its normalization takes as space
+    "Yes,\u000band don't ask again",  # as the router reads it: a control character its normalization takes as space
 ])
 def test_op_payload_refuses_every_form_of_the_always_allow_label(label):
     # the router's own rule: the label, normalized as it stands or once sanitized, begins `Yes, and don't ask again`
