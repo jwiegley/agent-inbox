@@ -109,11 +109,12 @@ DEV_STUBS = {
             db.execute("CREATE TABLE IF NOT EXISTS questions (id TEXT PRIMARY KEY, location TEXT)")
             return db
         def register(where, session, text, question, db=None, notes=None):
-            (ROOT.parent / "registered.json").write_text(json.dumps([where, session, text, question]))
-            if text == "no menu":
+            with open(ROOT.parent / "registered.jsonl", "a") as f:
+                f.write(json.dumps([where, session, text, question]) + "\\n")
+            if "Enter to select" not in text:  # a menu's footer: as the copy, it registers a menu it reads
                 return None
-            with closing(connect()) as db, db:
-                db.execute("INSERT INTO questions VALUES ('0123456789ab', ?)", (where,))
+            with closing(connect()) as db, db:  # a menu registered again keeps its row, as the copy's does
+                db.execute("INSERT OR IGNORE INTO questions VALUES ('0123456789ab', ?)", (where,))
             return "0123456789ab"
         """),
     "direct_threads.py": textwrap.dedent("""\
@@ -135,6 +136,9 @@ DEV_STUBS = {
             return "9a8b7c6d5e4f3a2b1c0d9e8f"
         def identity_for(where, session):
             return {"session": session["id"], "target": session["tmux_session"], "remote": where.split("/")[0]}
+        def tick():
+            with open(ROOT.parent / "ticks", "a") as f:
+                f.write("tick\\n")
         """),
 }
 
@@ -200,15 +204,17 @@ def test_init_stores_makes_both_stores_empty_with_the_copy_s_own_connect(tmp_pat
     assert sorted(path.name for path in code.iterdir()) == sorted(DEV_STUBS)  # no bytecode in the copy
 
 
-@pytest.mark.parametrize("text,question_id", [("MENU", ROUTER_ID), ("no menu", None)])
+# amended for Task 13 of the dialog plan: the stub registers a menu that it reads on the pane, as the copy does, since a
+# scan offers it every question the fleet asks
+@pytest.mark.parametrize("text,question_id", [(MENU, ROUTER_ID), ("no menu", None)])
 def test_dev_register_calls_the_copy_s_register_as_the_scanner_does(tmp_path, text, question_id):
     code, data = code_and_data(tmp_path, DEV_STUBS)
     session = {"id": MENU_ID, "title": "dev-menu", "tool": "claude"}
     out = launcher(code, data, "dev-register", {"where": "local/dev-menu", "session": session, "text": text,
                                                 "question": panes.MENU_QUESTION})
     assert out.returncode == 0 and json.loads(out.stdout) == {"question_id": question_id}
-    assert json.loads((tmp_path / "copy/registered.json").read_text()) == [
-        "local/dev-menu", session, text, panes.MENU_QUESTION]
+    assert [json.loads(line) for line in (tmp_path / "copy/registered.jsonl").read_text().splitlines()] == [
+        ["local/dev-menu", session, text, panes.MENU_QUESTION]]
     if question_id is not None:  # the copy's own store, under --data
         with closing(sqlite3.connect(data / "discord-qna.sqlite3")) as db:
             assert db.execute("SELECT * FROM questions").fetchall() == [(ROUTER_ID, "local/dev-menu")]
@@ -262,18 +268,22 @@ def test_probe_runs_on_live_data_and_makes_no_store_that_is_not_there(tmp_path):
     assert out.returncode == 0 and json.loads(out.stdout)["question_ids"] == [] and list(live.iterdir()) == []
 
 
+# amended for Task 13 of the dialog plan: `dev-scan` and `dev-tick` join the development subcommands
+DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-scan", "dev-tick")
+
+
 def dev_runs(tmp_path, home, data):
     """Each development subcommand run on `data` under `home`, from a copy whose every module ends the launcher on its
     import, as (exit, stderr stripped, stdout)."""
     code = make_copy(tmp_path / "copy", {name: "raise SystemExit('imported')\n" for name in DEV_STUBS}) / "director"
     runs = [subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(data), sub],
                            input="{}", capture_output=True, text=True, env={**os.environ, "HOME": str(home)},
-                           timeout=30) for sub in ("init-stores", "dev-register", "dev-bind")]
+                           timeout=30) for sub in DEV_ONLY]
     return [(out.returncode, out.stderr.strip(), out.stdout) for out in runs]
 
 
 def assert_refused_before_the_copy_is_imported(tmp_path, home, data):
-    assert dev_runs(tmp_path, home, data) == [(3, "refused: live conductor data", "")] * 3
+    assert dev_runs(tmp_path, home, data) == [(3, "refused: live conductor data", "")] * len(DEV_ONLY)
 
 
 @pytest.mark.parametrize("via", ["the conductor itself", "a link", "a dotted path", "another case",
@@ -313,7 +323,7 @@ def test_a_name_that_cannot_be_read_ends_the_launcher_before_the_copy_is_importe
     # the launcher's own error, where an import would have left the copy's 'imported'; its colours stripped, which
     # Python 3.14 gives a traceback under FORCE_COLOR even into a pipe (amended for the ruling on Task 39, in 40d)
     assert [(code, strip_ansi(err).splitlines()[-1].split(":")[0], out) for code, err, out in
-            dev_runs(tmp_path, home, tmp_path / "loop1/director")] == [(1, "OSError", "")] * 3
+            dev_runs(tmp_path, home, tmp_path / "loop1/director")] == [(1, "OSError", "")] * len(DEV_ONLY)
 
 
 def test_data_outside_a_live_conductor_that_is_there_passes_to_the_copy(tmp_path):
@@ -323,7 +333,7 @@ def test_data_outside_a_live_conductor_that_is_there_passes_to_the_copy(tmp_path
     elsewhere = tmp_path / "elsewhere/director"; elsewhere.mkdir(parents=True)
     beside = home / ".local/share/agent-deck/conductor-dev/director"; beside.mkdir(parents=True)  # a sibling name
     for data in (elsewhere, beside):
-        assert dev_runs(tmp_path / data.parent.name, home, data) == [(1, "imported", "")] * 3
+        assert dev_runs(tmp_path / data.parent.name, home, data) == [(1, "imported", "")] * len(DEV_ONLY)
 
 
 # The stand-in for agent-deck.
@@ -467,6 +477,7 @@ def test_the_menu_pane_is_the_director_s_fixture_and_its_transcript_asks_its_que
 
 
 @pytest.mark.parametrize("call", [fleet.write_fleet, fleet.up, fleet.down, fleet.register, fleet.status,
+                                  fleet.questions, fleet.scan, fleet.tick, fleet.run,
                                   lambda cfg: fleet.capture(cfg, "dev-menu"),
                                   lambda cfg: fleet.session_id(cfg, "dev-menu"),
                                   lambda cfg: fleet.bind_discussion(cfg, "dev-prose"),
@@ -478,7 +489,8 @@ def test_every_fleet_call_refuses_production_s_configuration_and_writes_nothing(
     assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
 
 
-@pytest.mark.parametrize("call", [fleet.up, fleet.register, lambda cfg: fleet.bind_discussion(cfg, "dev-prose")])
+@pytest.mark.parametrize("call", [fleet.up, fleet.register, fleet.scan, fleet.tick, fleet.run,
+                                  lambda cfg: fleet.bind_discussion(cfg, "dev-prose")])
 def test_the_fleet_runs_no_copy_until_one_is_approved_and_writes_none_of_its_files(tmp_path, call):
     with pytest.raises(fleet.FleetError, match="approve-router"):
         call(dev(tmp_path))
@@ -565,15 +577,23 @@ def test_register_and_bind_go_through_the_copy_and_the_pass_pages_the_menu_as_th
     try:
         fleet.up(cfg)
         assert fleet.register(cfg) == [ROUTER_ID]
-        where, session, text, question = json.loads((cfg.router_copy_dir / STUB_COMMIT / "registered.json").read_text())
-        assert (where, session, question) == ("local/dev-menu", listed(tmp_path, "dev-menu"), panes.MENU_QUESTION)
-        assert "Enter to select" in text  # the pane as it stood
+        # amended for Task 13 of the dialog plan: register is one scan, which offers the copy every question the
+        # fleet asks, and pages each
+        offered = [json.loads(line) for line in
+                   (cfg.router_copy_dir / STUB_COMMIT / "registered.jsonl").read_text().splitlines()]
+        assert [(where, session, question) for where, session, _, question in offered] == [
+            ("local/dev-menu", listed(tmp_path, "dev-menu"), panes.MENU_QUESTION),
+            ("local/dev-prose", listed(tmp_path, "dev-prose"), panes.PROSE.split("\n")[-1]),
+            ("local/dev-permission", listed(tmp_path, "dev-permission"), panes.PERMISSION_QUESTION)]
+        assert "Enter to select" in offered[0][2]  # the pane as it stood
         view = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz)
-        (page,) = view.pass_result.pages
-        assert (page.where, page.kind, page.detail, page.question_id, page.session_id) == (
-            "local/dev-menu", "question", panes.MENU_QUESTION, ROUTER_ID, MENU_ID)
+        assert [(page.where, page.kind, page.detail, page.question_id, page.session_id)
+                for page in view.pass_result.pages] == [
+            ("local/dev-menu", "question", panes.MENU_QUESTION, ROUTER_ID, MENU_ID),
+            ("local/dev-prose", "question", panes.PROSE.split("\n")[-1], None, PROSE_ID),
+            ("local/dev-permission", "question", panes.PERMISSION_QUESTION, None, PERMISSION_ID)]
+        # amended for Task 13: the pass names the session of each question it pages (C8.7's dev-scan)
         assert view.pass_result.session_ids == {"local/dev-menu": MENU_ID, "local/dev-prose": PROSE_ID,
-                                                "local/conductor-dev-steward": STEWARD_ID,
                                                 "local/dev-permission": PERMISSION_ID}
         assert time.time() - view.pass_result.completed_at < 60  # in the gateway's zone, as the scanner writes it
         # bind: the identity the copy made from the row that agent-deck, the stand-in, listed to it
@@ -602,7 +622,7 @@ def test_up_on_a_fleet_that_is_up_keeps_the_registered_page_and_restamps_nothing
         time.sleep(1.1)  # a second on, so that a stamp written again would differ
         assert fleet.up(cfg)["sessions"] == 4
         assert {path: path.read_bytes() for path in kept} == kept
-        (page,) = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result.pages
+        page = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result.pages[0]
         assert (page.where, page.question_id) == ("local/dev-menu", ROUTER_ID)
     finally:
         fleet.down(cfg)
@@ -731,7 +751,13 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
                 await startup(ctx)
                 await ctx.engine.tick()
             run(go())
-            assert sorted(open_ids(ctx)) == sorted([f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}"])
+            # amended for Task 13 of the dialog plan: register is one scan, which pages the permission dialog too,
+            # under a router row of its own where the copy registers one (R8's parse), else as a page
+            (permission,) = set(open_ids(ctx)) - {f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}"}
+            assert sorted(open_ids(ctx)) == sorted([f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}",
+                                                    permission])
+            found = ctx.db.execute("SELECT data FROM items WHERE id = ?", (permission,)).fetchone()[0]
+            assert json.loads(found)["native"]["location"] == "local/dev-permission"
             # the card joined through the copy's own transcript read, whose validate compares the runtime that the
             # gateway's identity of a Claude row carries (the coordinator's ruling on Task 39, in 40d)
             records = [json.loads(line) for line in
@@ -1075,3 +1101,135 @@ def test_dev_fleet_menu_rearms_a_fresh_menu(fleet_up):
     assert main(["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "menu", "dev-prose"]) == 1
     assert main(["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "menu", "dev-permission"]) == 1
     assert pending_tool_use_ids(cfg, "dev-permission") == [bash]
+
+
+# Task 13: the scanner's and the worker's stand-ins, `dev-scan` and `dev-tick`, run by the fleet's own loop, `dev-fleet
+# run`, every 60 s and every 5 s (C8.7); and the dev-fleet commands that drive them.
+
+from tests.test_e2e import begun  # the catalog read, the startup and one tick, as a serving gateway begins
+
+NEW_COMMANDS = (["scan"], ["worker"], ["run"], ["bind", "dev-prose"], ["reset"])
+
+
+def test_dev_fleet_commands_refuse_production(tmp_path, capsys):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    for sub in NEW_COMMANDS:
+        assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", *sub]) == 1
+        assert capsys.readouterr().err.strip() == "the fixture fleet is the development gateway's: run it with --env dev"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["gateway.toml"]
+
+
+def test_the_dev_fleet_commands_that_run_the_copy_refuse_until_one_is_approved(tmp_path, capsys):
+    dev(tmp_path)
+    for sub in NEW_COMMANDS:
+        assert main(["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", *sub]) == 1
+        assert "approve-router" in capsys.readouterr().err
+    assert not (tmp_path / "fleet").exists()
+
+
+def test_run_scans_at_once_then_every_scan_s_and_ticks_every_tick_s_between(tmp_path, monkeypatch):
+    cfg = dev(tmp_path)
+    calls = []
+    monkeypatch.setattr(fleet, "scan", lambda got: calls.append(("scan", time.monotonic(), got)) or [])
+    monkeypatch.setattr(fleet, "tick", lambda got: calls.append(("tick", time.monotonic(), got)))
+    began = time.monotonic()
+    fleet.run(cfg, scan_s=0.3, tick_s=0.05, passes=3)
+    scans = [at for kind, at, _ in calls if kind == "scan"]
+    assert calls[0][0] == "scan" and calls[0][1] - began < 0.05 and calls[-1][0] == "scan"  # at once; ends on a pass
+    assert len(scans) == 3 and all(later - earlier >= 0.3 for earlier, later in zip(scans, scans[1:]))
+    ticks = [at for kind, at, _ in calls if kind == "tick"]
+    assert len(ticks) >= 4 and all(later - earlier >= 0.05 for earlier, later in zip(ticks, ticks[1:]))
+    assert {got for _, _, got in calls} == {cfg}
+
+
+def test_run_ends_on_a_scan_that_fails(tmp_path, monkeypatch):
+    cfg = dev(tmp_path)
+    def fails(got):
+        raise fleet.FleetError("the approved copy's dev-scan failed (exit 1)")
+    monkeypatch.setattr(fleet, "scan", fails)
+    monkeypatch.setattr(fleet, "tick", lambda got: pytest.fail("no tick before the first scan"))
+    with pytest.raises(fleet.FleetError, match="dev-scan failed"):
+        fleet.run(cfg, scan_s=0.1, tick_s=0.05)
+
+
+def test_dev_fleet_run_stops_on_ctrl_c(tmp_path, monkeypatch, capsys):
+    dev(tmp_path)
+    ran = []
+    def interrupted(cfg, **kwargs):
+        ran.append(kwargs)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(fleet, "run", interrupted)
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet", "run"]) == 0
+    assert ran == [{}] and capsys.readouterr().err == ""  # the loop's own every 60 s and every 5 s
+
+
+@needs_tmux
+def test_questions_are_the_menus_open_and_the_prose_response_that_asks(tmp_path):
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        asked = fleet.questions(cfg)
+        assert [(entry["where"], entry["session"], entry["question"], entry["kind"]) for entry in asked] == [
+            ("local/dev-menu", listed(tmp_path, "dev-menu"), panes.MENU_QUESTION, "question"),
+            ("local/dev-prose", listed(tmp_path, "dev-prose"), panes.PROSE.split("\n")[-1], "question"),
+            ("local/dev-permission", listed(tmp_path, "dev-permission"), panes.PERMISSION_QUESTION, "question")]
+        assert "Enter to select" in asked[0]["text"] and panes.PERMISSION_QUESTION in asked[2]["text"]
+        # a menu answered asks nothing, and a prose session asks only while its live response ends with a question
+        talkback.write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
+        talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
+        assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-permission"]
+        talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 1))
+        talkback.write_live(tmp_path, PERMISSION_ID, substate="idle-at-empty-prompt")
+        assert [(entry["where"], entry["question"]) for entry in fleet.questions(cfg)] == [
+            ("local/dev-prose", "The flush on stop is in. Should the buffer also flush every five seconds, or only on "
+                                "stop?")]
+    finally:
+        fleet.down(cfg)
+
+
+@needs_tmux
+def test_the_dev_fleet_commands_scan_tick_bind_and_reset_through_the_copy(tmp_path, capsys):
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    copy = cfg.router_copy_dir / STUB_COMMIT
+    argv = ["--env", "dev", "--state-dir", str(tmp_path), "dev-fleet"]
+    try:
+        assert main([*argv, "scan"]) == 1 and "dev-fleet up" in capsys.readouterr().err  # the fleet is not up
+        fleet.up(cfg)
+        capsys.readouterr()
+        assert fleet.scan(cfg) == [ROUTER_ID, None, None]
+        assert main([*argv, "scan"]) == 0 and json.loads(capsys.readouterr().out) == [ROUTER_ID, None, None]
+        assert main([*argv, "worker"]) == 0 and capsys.readouterr().out == ""
+        fleet.tick(cfg)
+        assert (copy / "ticks").read_text() == "tick\n" * 2
+        assert main([*argv, "bind", "dev-prose"]) == 0 and capsys.readouterr().out == f"{DISCUSSION_ID}\n"
+        assert main([*argv, "bind", "dev-nothing"]) == 1 and "no fixture session dev-nothing" in capsys.readouterr().err
+        # reset: the server killed, the fleet's files and stores gone, and the fleet up again, as new
+        talkback.write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
+        stamp = (tmp_path / "fleet/fleet.json").read_bytes()
+        time.sleep(1.1)  # a second on, so that the fleet written again is told from the one it replaced
+        assert main([*argv, "reset"]) == 0
+        assert json.loads(capsys.readouterr().out)["sessions"] == 4
+        assert json.loads((data_dir(cfg) / "state.json").read_text()) == {}
+        assert (tmp_path / "fleet/fleet.json").read_bytes() != stamp and talkback.read_live(tmp_path, MENU_ID) == {}
+        with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as db:
+            assert db.execute("SELECT COUNT(*) FROM discussions").fetchone() == (0,)
+        assert "Enter to select" in fleet.capture(cfg, "dev-menu")
+    finally:
+        fleet.down(cfg)
+
+
+@pytest.mark.hera
+def test_one_run_pass_pages_the_fleet_and_keeps_the_scanner_fresh(tmp_path):
+    cfg = conductor_head_config(tmp_path)
+    ctx = None
+    try:
+        fleet.up(cfg); fleet.run(cfg, scan_s=0.1, tick_s=0.05, passes=2)
+        ctx = build_context(cfg); run(begun(ctx))
+        assert any(i.startswith("qna:") for i in open_ids(ctx)) and f"chat:{PROSE_ID}" in open_ids(ctx)
+        assert not any(i.startswith("pipe:scanner-silent") for i in open_ids(ctx))
+    finally:
+        fleet.down(cfg)
+        if ctx is not None:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning

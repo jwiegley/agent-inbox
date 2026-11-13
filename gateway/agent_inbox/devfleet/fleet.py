@@ -12,9 +12,12 @@ the fleet's sessions runs, starts the fleet's tmux server with a session for eac
 (`panes`), waits until each pane has drawn, then makes the director's two stores with the approved copy's own
 `connect()` (the launcher's `init-stores`) and writes an empty `state.json` where there is none. It runs that copy, so
 it is refused until John has approved one into the development gateway's own store at the terminal (`agent-inbox --env
-dev approve-router`), and while the copy's files do not match their hashes. `register` registers the menu as the scanner
-does, through the copy's own `discord_qna.register` (the launcher's `dev-register`), and writes a pass result that pages
-it, under the router row's `question_id`; `bind_discussion` binds a session a discussion through the copy's own
+dev approve-router`), and while the copy's files do not match their hashes. `scan` stands in for the scanner (the
+launcher's `dev-scan`): it offers the copy's own `discord_qna.register` each question the fleet asks now (`questions`),
+as the scanner offers what it reads on a pane, and writes the pass result that pages them, under the router rows'
+`question_id`s; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once; `run`
+is the fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4 step
+3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the copy's own
 `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens a fresh
 menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`); and `down` kills the
 fleet's tmux server, and nothing else.
@@ -34,9 +37,7 @@ import time
 import uuid
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, ensure_state_dir, replace_file
@@ -56,6 +57,8 @@ TMUX_TIMEOUT_S = 10
 LAUNCHER_TIMEOUT_S = 30
 DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up` starting it
 DRAWN_POLL_S = 0.1
+SCAN_S = 60.0  # the fleet's loop: a scan every minute, as the scanner's pass (C8.7)
+TICK_S = 5.0  # and a tick every 5 s, as the discussion worker's
 # What tmux says when no server runs on the fleet's socket: none listens on it, or the socket is not there.
 _NO_SERVER = ("no server running on", "(No such file or directory)")
 
@@ -169,27 +172,89 @@ def down(cfg: Config) -> None:
         raise FleetError(f"tmux could not kill the fleet's server: {done.stderr.strip() or f'exit {done.returncode}'}")
 
 
-def register(cfg: Config) -> list[str]:
-    """The menu registered as the scanner registers a question it reads on a pane: the copy's own
-    `discord_qna.register`, given the session's row as the fleet lists it, the pane as it stands and the menu's
-    question; then a pass result that pages it, in `state.json`, as the scanner's pass would, under the router row's
-    `question_id` when the copy gave one. The router rows that the copy gave: none when it registered nothing, and the
-    pass then pages the question alone, as the scanner's does."""
+def questions(cfg: Config) -> list[dict]:
+    """What the fleet asks now, as the scanner would read it on the panes, each a question for `dev-scan` (`{"where",
+    "session", "text", "question", "kind"}`, `session` the row as the fleet lists it and `text` the pane as it stands):
+    dev-menu and dev-permission while their substate is `interactive-menu` (`talkback.live_substate`), asking the menu's
+    question and the dialog's; dev-prose while its response, its live one or else its first, ends with a question,
+    asking that response's last line. The steward's question is its files', and none of them."""
+    _development(cfg)
+    asked = []
+    for fixture in FLEET:
+        row = _listed(cfg, fixture)
+        if fixture.pane in ("menu", "permission"):
+            if talkback.live_substate(cfg.state_dir, fixture.id, row) != "interactive-menu":
+                continue
+            question = panes.MENU_QUESTION if fixture.pane == "menu" else panes.PERMISSION_QUESTION
+        elif fixture.pane == "prose":
+            response = talkback.read_live(cfg.state_dir, fixture.id).get("response", fixture.response)
+            if not response.endswith("?"):
+                continue
+            question = response.split("\n")[-1]
+        else:
+            continue
+        asked.append({"where": _where(fixture), "session": row, "text": capture(cfg, fixture.title),
+                      "question": question, "kind": "question"})
+    return asked
+
+
+def scan(cfg: Config) -> list[str | None]:
+    """One pass of the scanner's stand-in: each of `questions` offered to the copy's own `discord_qna.register` and the
+    pass that pages them written to `state.json` (the launcher's `dev-scan`). The router row that the copy gave for
+    each question, in `questions`' order, None for one it registered none for, whose page then stands alone, as the
+    scanner's does."""
+    return [question_id for _, question_id in _scan(cfg)]
+
+
+def _scan(cfg: Config) -> list[tuple[dict, str | None]]:
+    """`scan`'s questions, each with the router row the copy gave for it."""
     copy = _approved(cfg)
-    menu = _fixture(MENU_TITLE)
-    if menu.title not in _running(cfg):
+    if _running(cfg) != {fixture.title for fixture in FLEET}:
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
-    started = time.time()
-    got = _launch(cfg, copy, "dev-register", {"where": _where(menu), "session": _listed(cfg, menu),
-                                              "text": capture(cfg, menu.title), "question": panes.MENU_QUESTION})
-    question_id = got.get("question_id")
-    if question_id is not None and not (isinstance(question_id, str) and ITEM_ID.fullmatch(f"qna:{question_id}")):
-        raise FleetError("the approved copy's dev-register named no router row")
-    page = {"where": _where(menu), "question": panes.MENU_QUESTION, "status": "waiting"}
-    if question_id is not None:
-        page["question_id"] = question_id
-    _write_pass(cfg, page, started, time.time())
-    return [] if question_id is None else [question_id]
+    asked = questions(cfg)
+    question_ids = _launch(cfg, copy, "dev-scan", {"questions": asked}).get("question_ids")
+    if not (isinstance(question_ids, list) and len(question_ids) == len(asked) and all(
+            question_id is None or isinstance(question_id, str) and ITEM_ID.fullmatch(f"qna:{question_id}")
+            for question_id in question_ids)):
+        raise FleetError("the approved copy's dev-scan named no router row for each question")
+    return list(zip(asked, question_ids))
+
+
+def tick(cfg: Config) -> None:
+    """One pass of the discussion worker's stand-in: the copy's own `direct_threads.tick()` (the launcher's
+    `dev-tick`)."""
+    _launch(cfg, _approved(cfg), "dev-tick", None)
+
+
+def run(cfg: Config, *, scan_s: float = SCAN_S, tick_s: float = TICK_S, passes: int | None = None) -> None:
+    """The fleet's loop, in the foreground: a `scan` at once and then every `scan_s`, and a `tick` every `tick_s`,
+    each counted from when the last began, a scan first when both are due. It ends after its `passes`th scan when
+    `passes` is given, else only when interrupted, as by Ctrl-C, or on a scan or a tick that fails, by its FleetError.
+    """
+    _development(cfg)
+    due_scan = due_tick = time.monotonic()
+    scans = 0
+    while True:
+        now = time.monotonic()
+        if now >= due_scan:
+            due_scan = now + scan_s
+            scan(cfg)
+            scans += 1
+            if passes is not None and scans >= passes:
+                return
+        now = time.monotonic()
+        if now >= due_tick:
+            due_tick = now + tick_s
+            tick(cfg)
+        time.sleep(max(0.0, min(due_scan, due_tick) - time.monotonic()))
+
+
+def register(cfg: Config) -> list[str]:
+    """The menu registered as the scanner registers a question it reads on a pane: one `scan`, whose pass pages every
+    question the fleet asks. The router row that the copy gave for the menu, in a list; none when the menu asks
+    nothing or the copy registered nothing for it, and its page then stands alone, as the scanner's does."""
+    return [question_id for asked, question_id in _scan(cfg)
+            if asked["where"] == _where(_fixture(MENU_TITLE)) and question_id is not None]
 
 
 def bind_discussion(cfg: Config, title: str) -> str:
@@ -358,27 +423,6 @@ def _listed(cfg: Config, fixture: Fixture) -> dict:
     if row is None:
         raise FleetError(f"the fixture fleet lists no {fixture.title}")
     return row
-
-
-def _write_pass(cfg: Config, page: dict, started: float, completed: float) -> None:
-    """`state.json` with a pass result of `page` alone, its other keys kept: the times naive and in the gateway's zone,
-    and the ids of every fixture session, as the scanner writes them."""
-    zone = ZoneInfo(cfg.tz)
-
-    def local(at: float) -> str:
-        return datetime.fromtimestamp(at, zone).replace(tzinfo=None).isoformat(timespec="seconds")
-
-    path = data_dir(cfg) / STATE_FILE
-    try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {}
-    state = state if isinstance(state, dict) else {}
-    state["last_full_monitor_pass"] = {
-        "timestamp": local(started), "completed_at": local(completed), "questions": [page], "stalled_sessions": [],
-        "steward_alerts": [], "actions": [], "errors": [],
-        "session_ids": {_where(fixture): fixture.id for fixture in FLEET}}
-    _write(path, json.dumps(state))
 
 
 def _write(path: Path, text: str) -> None:

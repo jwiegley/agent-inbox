@@ -223,23 +223,41 @@ While it serves, the engine ticks every 5 s; agent-deck is read every 10 s for h
 
 ## The development gateway
 
-The Simulator pairs only with the development gateway (the design's §13.3 and §18). It keeps its state in `~/.local/share/agent-inbox-dev`, listens on `127.0.0.1:7444`, takes no factor, and answers through a fixture fleet of its own: tmux sessions on a tmux server under its state directory's `tmux/`, and director stores under its `fleet/`, which the approved router copy makes and reads. It never touches the live tmux server, the live director's data, or Discord: in development, `agent_deck` is always `gateway/devbin/agent-deck`, the fixture fleet's stand-in, and `factor` always `none`, whatever `gateway.toml` says. Each `--env dev` command reads that `gateway.toml` first, so step 1 comes before them all. From the repository's root:
+The Simulator pairs only with the development gateway (the design's §13.3 and §18). It keeps its state in `~/.local/share/agent-inbox-dev`, listens on `127.0.0.1:7444`, takes no factor, and answers through a fixture fleet of its own: tmux sessions on a tmux server under its state directory's `tmux/`, and director stores under its `fleet/`, which the approved router copy makes and reads. It never touches the live tmux server, the live director's data, or Discord: in development, `agent_deck` is always `gateway/devbin/agent-deck`, the fixture fleet's stand-in, and `factor` always `none`, whatever `gateway.toml` says. Each `--env dev` command reads that `gateway.toml`, so it is made first, once, with the state directory, naming hera's loopback address for both listeners:
 
-1. The state directory and its `gateway.toml`, which names hera's loopback address for both listeners:
+```sh
+mkdir -p -m 700 ~/.local/share/agent-inbox-dev
+printf 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n' > ~/.local/share/agent-inbox-dev/gateway.toml
+```
 
-   ```sh
-   mkdir -p -m 700 ~/.local/share/agent-inbox-dev
-   printf 'lan = "127.0.0.1"\nwg = "127.0.0.1"\n' > ~/.local/share/agent-inbox-dev/gateway.toml
-   ```
+Then, from the repository's root:
 
-2. A router copy, approved at the terminal: `gateway/bin/agent-inbox --env dev approve-router`. Until one is, `dev-fleet up` refuses.
+1. The fixture fleet: `gateway/bin/agent-inbox --env dev dev-fleet up`. It starts the fleet's four sessions, `dev-menu`, `dev-prose`, `conductor-dev-steward` and `dev-permission`, on the fleet's own tmux server, and makes its director stores through the approved copy's own `connect()`; `dev-fleet status` says which of them run. It runs the approved copy, so it refuses until one is approved: on a state directory that has none yet, approve the conductor's HEAD first, `gateway/bin/agent-inbox --env dev approve-router`, for the stores alone, and then come up.
 
-3. The fixture fleet: `gateway/bin/agent-inbox --env dev dev-fleet up`; then `dev-fleet status`, which says which of its sessions run; and `dev-fleet register`, which registers the fixture menu through the approved copy's own `discord_qna.register`, as the scanner would, and pages it.
+2. The director's R6 and R8, approved with the fleet up: `gateway/bin/agent-inbox --env dev approve-router <the director's R6 and R8 commit, by its full id>`. Approve by id, not the conductor's HEAD, which carries none of R1, R2, R6 or R8. Approve with the fleet up: in development the launcher runs nothing while the fleet's tmux directory is absent, so a copy approved before `dev-fleet up` shows all four capabilities false until the gateway's next start reads them again.
 
-4. The gateway, in a terminal of its own: `gateway/bin/agent-inbox --env dev serve`, until Ctrl-C.
+3. The fleet's loop, in a terminal of its own: `gateway/bin/agent-inbox --env dev dev-fleet run`, until Ctrl-C. It stands in for the director's scanner and discussion worker, which the production gateway leaves to the director and has no pass of its own for (§7.4 step 3). At once and then every 60 s it scans (the launcher's `dev-scan`): each question the fleet asks, the menu of `dev-menu` and the dialog of `dev-permission` while each is open and the response of `dev-prose` while it ends with a question, is offered to the approved copy's own `discord_qna.register`, as the scanner offers what it reads on a pane, and the pass that pages them is written to the fleet's `state.json`. Every 5 s it runs the copy's own `direct_threads.tick()` once (`dev-tick`). A pass that fails ends the loop, with its reason on stderr; `dev-fleet run` starts it again. One pass at a time, for a check: `dev-fleet scan` prints the router row the copy gave for each question, `null` for none; `dev-fleet worker` ticks once; `dev-fleet register` scans once and prints the menu's row; and `dev-fleet bind <title>` binds the fixture session an active discussion through the copy's own `direct_threads.save` and prints the discussion's id.
 
-5. The Simulator, paired while the gateway serves: `gateway/bin/agent-inbox --env dev pair --name Simulator`. It asks for no factor and prints the link on its own line, which `xcrun simctl openurl booted '<link>'` opens in the booted Simulator; then `y` at the comparison code.
+4. The gateway and the Simulator, as before. The gateway, in a terminal of its own: `gateway/bin/agent-inbox --env dev serve`, until Ctrl-C. The Simulator, paired while the gateway serves: `gateway/bin/agent-inbox --env dev pair --name Simulator`. It asks for no factor and prints the link on its own line, which `xcrun simctl openurl booted '<link>'` opens in the booted Simulator; then `y` at the comparison code.
 
-6. When done: `gateway/bin/agent-inbox --env dev dev-fleet down`, which kills the fleet's tmux server and nothing else, keeping its files and stores for the next `up`.
+5. The dialog paths, one line each: what to tap in the Simulator, and what the fixture's pane then shows. A pane is read, without typing into it, by `env -u TMUX TMUX_TMPDIR=$HOME/.local/share/agent-inbox-dev/tmux tmux capture-pane -p -t <session>`, the sessions named `agentdeck_dev-menu_de0e0001`, `agentdeck_dev-prose_de0e0002`, `agentdeck_conductor-dev-steward_de0e0003` and `agentdeck_dev-permission_de0e0004`. Where the approved copy lacks the route, the card says `Needs the pane for now` instead.
+   - `dev-menu`, an option: tap `Permissive` on its card; the pane shows `⏺ Using Permissive for the evaluation.` above an empty composer.
+   - `dev-menu`, Reply (R6's `text`): tap `Reply` and send one line; the pane's row 3 shows the line in place of `Type something.`, then `⏺ Using <the line> for the evaluation.`
+   - `dev-menu`, Chat (R6's `chat`): tap `Chat`; the pane shows `⏺ What would you like to clarify about the policy?`, and the session's chat opens; each message sent there shows on the pane as `> <the message>`, and dev-menu's scripted reply joins the chat.
+   - `dev-prose`: tap its card, which is its chat, and send a message; the pane shows `> <the message>`, and the chat takes the reply `Append speed it is: …`. Its second reply ends with a question, which the next scan pages again.
+   - Any session at its prompt, `dev-prose` or the steward: a chat opened on it from the session list goes by the direct route, its message on the pane as `> <the message>`; to `dev-menu` or `dev-permission` while its menu is open the message reads Not sent, with Send again.
+   - `dev-permission`, Yes: tap `Yes`; the pane shows `⏺ The fixture tests pass.`
+   - `dev-permission`, No: tap `No`; the dialog closes, and the pane shows `⏺ I'll run the fixture fleet's tests.` above an empty composer, Claude saying nothing more.
+   - `dev-permission`, No, then chat (R8): tap `No, then chat` and send one line; the pane shows `⏺ Understood: <the line>`. Always-allow is never offered; were its row ever chosen, the pane would write `fleet/ALWAYS-ALLOW-CHOSEN` and keep the dialog open.
+   - The steward's `dev-1`: tap `A` or `B`; the pane shows `> dev-1 A`, the steward replies `applied dev-1 A at <hh:mm>Z`, and its `DECISIONS.md` gains the line D-1.
+
+6. To answer again: `gateway/bin/agent-inbox --env dev dev-fleet menu dev-menu` opens a fresh menu on `dev-menu` once it has answered its own, and `dev-fleet menu dev-permission` a fresh dialog on `dev-permission`; the loop's next scan pages it.
+
+7. To start again as new: `gateway/bin/agent-inbox --env dev dev-fleet reset`, which kills the fleet's tmux server, removes the state directory's `fleet/`, with the fleet's files, its stores and its pass, and runs `up`. A loop that is running ends at the reset; `dev-fleet run` starts it again. When done for the day: `dev-fleet down`, which kills the fleet's tmux server and nothing else, keeping its files and stores for the next `up`.
+
+Two things stand for John to decide or confirm:
+
+- **The fixture's renderings stand in until the capture.** What the menu's "Type something." and "Chat about this" and the permission dialog's No rows draw on the pane, and what each writes to the transcript, follow Claude's documented behaviour (the coordinator's ruling 5); they are replaced once the director plan's capture of a real Claude session records them.
+- **The pane stays read-only.** The app has no terminal (the design's §2; ruling 10): with the direct route, R6 and R8, what said "Answer in the pane" is answered by other means, and only a clipped or unknown dialog keeps its Pane button. This is a decision John may reverse.
 
 `approve-router` approves the conductor's HEAD unless it is given a commit. A copy without R1 and R2 serves the fixture menu's card, but an answer to it cannot be recorded, nor a chat message saved, until a commit that carries them is approved; the steward's question is answered through the stand-in by the conductor route, and needs only an approved copy.
