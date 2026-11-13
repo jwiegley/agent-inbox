@@ -183,10 +183,11 @@ def write_record(record: dict, spool: str | os.PathLike) -> Path:
 
     The file is json.dumps(record, ensure_ascii=False) and a line feed, in UTF-8. It is written
     whole as .<id>.json.tmp in the spool, synced, and renamed into place. The spool and each
-    missing parent are made with mode 0700, whatever the umask; a directory already there is left
-    as it is. Raises ValueError when the id is no lowercase UUID v4 or a text cannot be UTF-8,
-    Refused when the file would be over MAX_BYTES, and OSError when the spool cannot be made or
-    written. The first two make nothing, and after any of them the spool holds no file of this call.
+    missing parent are made with mode 0700, whatever the umask; a directory already there, or made
+    by another declarer meanwhile, is left as it is. Raises ValueError when the id is no lowercase
+    UUID v4 or a text cannot be UTF-8, Refused when the file would be over MAX_BYTES, and OSError
+    when the spool cannot be made or written. The first two make nothing, and after any of them the
+    spool holds no file of this call.
     """
     record_id = record.get("id")
     if not (isinstance(record_id, str) and re.fullmatch(UUID4, record_id)):
@@ -202,7 +203,12 @@ def write_record(record: dict, spool: str | os.PathLike) -> Path:
             break
         missing.append(directory)
     for directory in reversed(missing):
-        os.mkdir(directory, 0o700)
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            # Another declarer made it since the look: it is there, and is left as it is. What is
+            # there and is no directory fails the next step, as an OSError.
+            continue
         os.chmod(directory, 0o700)
 
     final = spool / (record_id + ".json")

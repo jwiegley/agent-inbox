@@ -60,6 +60,51 @@ class SpoolTests(unittest.TestCase):
         self.assertEqual(mode(spool), 0o755)
         self.assertEqual(os.listdir(spool), [self.name])
 
+    def test_a_directory_another_declarer_makes_first_is_left_as_it_is(self):
+        # Between write_record's look and its mkdir another declarer makes the directory: the spool
+        # is there and writable, so the record is written, and that directory keeps the mode it has.
+        make = os.mkdir
+        for n, theirs in enumerate((("top",), ("spool",), ("top", "spool"))):
+            with self.subTest(theirs=theirs):
+                top = self.tmp / ("race-%d" % n)
+                spool = top / "spool"
+                lost = [{"top": top, "spool": spool}[name] for name in theirs]
+
+                def racing(path, mode=0o777):
+                    if Path(path) in lost:
+                        make(path)
+                        os.chmod(path, 0o755)
+                    make(path, mode)
+
+                with mock.patch.object(d.os, "mkdir", racing):
+                    path = d.write_record(self.record, spool)
+                self.assertEqual(path, spool / self.name)
+                self.assertEqual(os.listdir(spool), [self.name])
+                self.assertEqual(mode(path), 0o600)
+                self.assertEqual([mode(p) for p in (top, spool)],
+                                 [0o755 if p in lost else 0o700 for p in (top, spool)])
+
+    def test_what_stands_where_the_spool_should_and_is_no_directory(self):
+        # Neither is a directory "already there": each is still the OSError of a spool that cannot
+        # be made or written, and neither is changed.
+        make = os.mkdir
+        raced = self.tmp / "raced"
+
+        def racing(path, mode=0o777):
+            Path(path).write_text("x")   # a file takes the spool's place before the mkdir
+            make(path, mode)
+
+        with mock.patch.object(d.os, "mkdir", racing):
+            with self.assertRaises(OSError):
+                d.write_record(self.record, raced)
+        self.assertEqual(raced.read_text(), "x")
+        dangling = self.tmp / "dangling"
+        os.symlink(self.tmp / "nowhere", dangling)
+        with self.assertRaises(OSError):
+            d.write_record(self.record, dangling)
+        self.assertTrue(dangling.is_symlink())
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["dangling", "raced"])
+
     def test_the_file_is_written_whole_then_renamed(self):
         seen = []
         rename = os.replace
