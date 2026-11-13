@@ -20,4 +20,12 @@ public enum SplitColumns {
     public static func fit(width: Double) -> Bool {
         width >= need
     }
+
+    /// Whether a narrow window's stack goes back to the stream: when the detail column is in front, `detailInFront`, and
+    /// holds no screen, `detailEmpty`, which would show a Back button and nothing else. The window asks whenever either
+    /// changes: the detail's screen, as when Review leaves it empty in front, and the column in front, as when Back's pop is
+    /// put back in front after the detail was emptied behind it.
+    public static func frontGoesBackToTheStream(detailInFront: Bool, detailEmpty: Bool) -> Bool {
+        detailInFront && detailEmpty
+    }
 }

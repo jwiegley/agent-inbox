@@ -77,6 +77,17 @@ import AgentInboxFixtures
         #expect(!SplitColumns.fit(width: 849.5) && !SplitColumns.fit(width: 375))
     }
 
+    /// A narrow window's stack never rests on an empty detail column, a screen with a Back button and nothing else: with the
+    /// detail in front and no screen in it, the front goes back to the stream, whichever of the two changed last, the column
+    /// in front, as when Back's pop is put back after the detail was emptied behind it, or the detail's screen, as when
+    /// Review leaves it (§11). A detail that shows a screen stays in front, and an empty one behind the stream moves nothing.
+    @Test func anEmptyDetailInFrontGivesTheStackBackToTheStream() {
+        #expect(SplitColumns.frontGoesBackToTheStream(detailInFront: true, detailEmpty: true))
+        #expect(!SplitColumns.frontGoesBackToTheStream(detailInFront: true, detailEmpty: false))
+        #expect(!SplitColumns.frontGoesBackToTheStream(detailInFront: false, detailEmpty: true))
+        #expect(!SplitColumns.frontGoesBackToTheStream(detailInFront: false, detailEmpty: false))
+    }
+
     @Test func theOSVersionReadsAsPairingSendsIt() {
         #expect(PlatformNames.osVersion(OperatingSystemVersion(majorVersion: 26, minorVersion: 2, patchVersion: 0)) == "26.2")
         #expect(PlatformNames.osVersion(OperatingSystemVersion(majorVersion: 26, minorVersion: 4, patchVersion: 1)) == "26.4.1")

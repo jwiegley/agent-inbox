@@ -37,7 +37,8 @@ enum Destination: Hashable {
 /// shows the selected item's status line and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
 /// Manager window, or a Mac window narrower than the columns need (`SplitColumns`), the columns collapse into one stack with
 /// the stream in front (`preferredCompactColumn`), and what it
-/// opens comes in over it; Back from it is the phone's Back, which leaves the detail empty (`emptyTheDetailBehind()`).
+/// opens comes in over it; Back from it is the phone's Back, which leaves the detail empty (`emptyTheDetailBehind()`), and
+/// an empty detail never stays in front (`giveAnEmptyFrontBack()`).
 ///
 /// While the scene is not active, as when the app switcher takes its snapshot, the scene is covered whole, so that no
 /// Positron text shows there: the screens drop the text they hold only at `.background`, after the snapshot (C1.6,
@@ -162,9 +163,13 @@ struct RootView: View {
         .onChange(of: path.first) { _, screen in
             if case .item(let id)? = screen { pagerShows = id }
             // A detail left empty in front, as Review leaves it, gives a narrow window's stack back to the stream.
-            if screen == nil, compactColumn == .detail { compactColumn = .content }
+            giveAnEmptyFrontBack()
         }
-        .onChange(of: compactColumn) { emptyTheDetailBehind() }
+        .onChange(of: compactColumn) {
+            emptyTheDetailBehind()
+            // So does a detail that comes in front empty, as when Back's pop is put back after the detail was emptied.
+            giveAnEmptyFrontBack()
+        }
         // iPadOS flips a regular window to compact and back for the app switcher's snapshot as the app leaves the front: only
         // a change while the scene is active is a window that narrowed (ruling on Task 38's size-class flip).
         .onChange(of: sizeClass) {
@@ -180,6 +185,16 @@ struct RootView: View {
     private func emptyTheDetailBehind() {
         guard sizeClass == .compact, compactColumn != .detail, !path.isEmpty else { return }
         path = []
+    }
+
+    /// A narrow window's stack never rests on an empty detail column, which shows a Back button and nothing else: with the
+    /// detail in front and no screen in it, the stream comes in front (`SplitColumns.frontGoesBackToTheStream`). Asked as
+    /// the detail's screen changes and as the column in front does, since `emptyTheDetailBehind()` empties the detail while
+    /// Back's pop still runs, and the split view has been seen to settle on the detail again after it.
+    private func giveAnEmptyFrontBack() {
+        guard SplitColumns.frontGoesBackToTheStream(detailInFront: compactColumn == .detail, detailEmpty: path.isEmpty)
+        else { return }
+        compactColumn = .content
     }
 
     /// The content column: the screen of the sidebar's entry.
