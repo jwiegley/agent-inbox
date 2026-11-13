@@ -1,0 +1,273 @@
+"""The fleet collector (design §10, §12.2 item 8; contracts C3.7, C3.8, CC-51): the one snapshot that `GET /v1/fleet`
+serves, of every host, session, conductor, steward and topic, and `fleet_rev`, which counts its changes.
+
+The collector reads nothing on a timer of its own. The engine feeds it each tick's stewards' files and scanner state
+(`feed`); the catalog, the store and the mail reader are read as they stand whenever a snapshot is built (`refresh`):
+at the end of each tick, after each read of agent-mail, and at each `GET /v1/fleet` (the coordinator's ruling 23 of
+phase 2B). A build awaits nothing and writes nothing: it is made whole, in memory, from one read of the store's open
+items and one of its chats' ids.
+
+`fleet_rev` is 0 before the first build, 1 at it, and one more at each build whose content (`content_of`) differs from
+the last build's: everything but `at`, the `as_of` of a source, a host or a session, and a session's
+`last_activity_at`. So a session's activity and a listing that finds nothing new move nothing, and the passing of time
+moves it only where a value turns on it, a steward's `stale` and a limit's reset time (C3.7). Each move wakes the
+event streams (`Bus.notify`).
+
+Every string that a session, a steward or agent-mail wrote is served through the sanitizer (§12.2 item 2; C0.4), a
+purpose then cut at PURPOSE_MOST. A session's word and reason are C3.8's (`shape.fleet.word_of`), fixed text that
+quotes nothing a session wrote; the snapshot holds no said line, no doing text and no last response of any session,
+and every title whole with `positron` marked (C1.6; ruling 5 of phase 2B). Nothing of it is logged."""
+from typing import TYPE_CHECKING
+
+from agent_inbox.clock import ts
+from agent_inbox.executors.conductor import conductor_name_of, session_of_conductor
+from agent_inbox.ids import STEWARD
+from agent_inbox.readers.agentmail import CHANNELS_PERIOD_S, DOCTOR_PERIOD_S, Channel, MailReader
+from agent_inbox.readers.catalog import (CONDUCTOR_PERIOD_S, LOCAL_PERIOD_S, REMOTE_PERIOD_S, HostState, Session,
+                                         is_positron)
+from agent_inbox.readers.said import SaidReader
+from agent_inbox.readers.scanstate import HERA, StateView
+from agent_inbox.readers.stewards import StewardFiles, ready, stale
+from agent_inbox.sanitize import cut, sanitize
+from agent_inbox.shape.fleet import Around, limit_at, location, word_of
+from agent_inbox.sources import Snapshot
+from agent_inbox.store import open_items
+
+if TYPE_CHECKING:  # the context holds its collector, so its module is imported only for the annotations
+    from agent_inbox.context import Context
+
+# C3.7's `sources`: each one's refresh period, in seconds. The stewards' files are checked with each of hera's rounds.
+PERIODS = {"conductors": CONDUCTOR_PERIOD_S, "stewards": LOCAL_PERIOD_S, "channels": CHANNELS_PERIOD_S,
+           "mail_doctor": DOCTOR_PERIOD_S}
+PURPOSE_MOST = 500  # CC-24: the most characters of a steward's purpose that is served
+DIRECTOR = "director"  # the director's conductor; a steward's is named by C0.5's `<steward>` (CC-22)
+_RUNNING = ("running", "waiting", "idle")  # the statuses of a conductor's session that agent-deck calls running
+_ASKING = ("poll", "yesno", "chat")  # C3.8: the kinds of an item that asks John something
+_SESSION_TIMES = ("as_of", "last_activity_at")  # of a Session, what the revision ignores
+
+
+def content_of(snapshot: dict) -> dict:
+    """What of `snapshot` the revision counts (CC-51): the snapshot without `fleet_rev`, `at`, each source's, host's
+    and session's `as_of`, and each session's `last_activity_at`. The snapshot is left as it is."""
+    return {"sources": {name: _without(source, ("as_of",)) for name, source in snapshot["sources"].items()},
+            "hosts": [_without(host, ("as_of",)) for host in snapshot["hosts"]],
+            "sessions": [_without(row, _SESSION_TIMES) for row in snapshot["sessions"]],
+            "conductors": snapshot["conductors"], "topics": snapshot["topics"]}
+
+
+def _without(row: dict, names: tuple[str, ...]) -> dict:
+    return {key: value for key, value in row.items() if key not in names}
+
+
+def _time(t: float | None) -> str | None:
+    """`t` as C0.3's timestamp; None for a time not known."""
+    return None if t is None else ts(t)
+
+
+def _text(value: str | None) -> str | None:
+    """What agent-deck listed of a session, sanitized; None for none."""
+    return None if value is None else sanitize(value)
+
+
+def _role_of(name: str) -> str | None:
+    """The role of the conductor named `name` (CC-22): `director`, `steward` for C0.5's `<steward>`, and None for any
+    other conductor, which is no Conductor (ruling 6 of phase 2B)."""
+    if name == DIRECTOR:
+        return "director"
+    return "steward" if STEWARD.fullmatch(name) else None
+
+
+class FleetCollector:
+    """C3.7's snapshot, built from what the engine last fed and what the context's catalog, store and mail reader
+    hold; and its revision. The context's catalog, sources and runners are read when they are used, never kept, since
+    whoever made the context may give it others."""
+
+    def __init__(self, ctx: Context) -> None:
+        self._ctx = ctx
+        self.mail = MailReader(ctx)  # the topics and hera's mail pause (C3.7)
+        self.said = SaidReader(ctx)  # the sessions' last responses, for the two session reads (CC-53, CC-54)
+        self.rev = 0  # `fleet_rev`: 0 before the first build
+        self._fed = False  # whether a tick has fed it
+        self._stewards: dict[str, StewardFiles] = {}  # the stewards' files held, and when they were read
+        self._stewards_at: float | None = None
+        self._state: StateView | None = None  # the scanner's state, as the last tick read it
+        self._content: dict | None = None  # the last build's content
+
+    def feed(self, snap: Snapshot) -> None:
+        """Take a tick's snapshot: its stewards' files, as of its time, and its scanner state; then build."""
+        self._fed = True
+        self._stewards, self._stewards_at, self._state = snap.stewards, snap.now, snap.state
+        self.refresh(snap.now)
+
+    def refresh(self, now: float) -> dict:
+        """C3.7's snapshot at `now`, from what is held, the catalog, the store and the mail reader. `rev` is one more,
+        and the streams are woken, when its content differs from the last build's; the first build is revision 1."""
+        body = self._build(now)
+        content = content_of(body)
+        if content != self._content:
+            self._content = content
+            self.rev += 1
+            self._ctx.bus.notify()
+        return {"fleet_rev": self.rev, **body}
+
+    async def snapshot(self, now: float) -> dict:
+        """`refresh(now)`, for a read. Once a tick has fed the collector it serves the tick's stewards' files and
+        reads none. Before the first tick each call takes them anew, as slice 1's route did: read through the
+        engine's sources (`Sources.stewards`), off the event loop, as of `now`, while `conductor status` names a
+        steward and the context has sources; else none at all, as of no time, whatever an earlier call read."""
+        if not self._fed:
+            catalog, sources = self._ctx.catalog, self._ctx.sources
+            named = catalog is not None and any(STEWARD.fullmatch(name) for name in catalog.conductors())
+            read = await sources.stewards() if named and sources is not None else None
+            if not self._fed:  # a tick that fed it while the files were read stands
+                self._stewards, self._stewards_at = ({}, None) if read is None else (read, now)
+        return self.refresh(now)
+
+    async def session_row(self, session_id: str, now: float) -> dict | None:
+        """The Session of `session_id` in `snapshot(now)`; None for a session not listed, an archived one included."""
+        body = await self.snapshot(now)
+        return next((row for row in body["sessions"] if row["id"] == session_id), None)
+
+    async def conductor_row(self, name: str, now: float) -> dict | None:
+        """The Conductor named `name` in `snapshot(now)`; None for a name that is none's."""
+        body = await self.snapshot(now)
+        return next((row for row in body["conductors"] if row["name"] == name), None)
+
+    def _build(self, now: float) -> dict:
+        """The snapshot at `now` but its `fleet_rev`, its keys in C3.7's order."""
+        ctx = self._ctx
+        catalog = ctx.catalog
+        hosts = {} if catalog is None else catalog.hosts()
+        by_host = [] if catalog is None else catalog.by_host()
+        listed = {} if catalog is None else catalog.sessions()
+        # The Conductors: the director and the stewards among the conductors named, each with the listing's session
+        # that agent-deck names its own, picked by the one evidence rule whether or not conductors are enabled.
+        picked = {name: session_of_conductor(listed.values(), name)
+                  for name in ([] if catalog is None else catalog.conductors()) if _role_of(name) is not None}
+        enabled = catalog is not None and catalog.conductors_enabled()
+        roles = {session.id: name for name, session in picked.items() if session is not None}
+        opened = sorted(open_items(ctx.db), key=lambda item: (item["since"] or "", item["id"]))
+        asked_by: dict[str, list[dict]] = {}
+        for item in opened:
+            asked_by.setdefault(item["asker"]["session_id"], []).append(item)
+        chats = {row["id"] for row in ctx.db.execute("SELECT id FROM items WHERE id >= 'chat:' AND id < 'chat;'")}
+
+        host_rows, session_rows = [], []
+        for host, sessions in by_host:
+            state = hosts[host]
+            shown = [session for session in sessions if not session.archived]
+            host_rows.append({"host": host, "reachable": state.reachable, "since": ts(state.since),
+                              "as_of": _time(state.listed_at),
+                              "period_s": LOCAL_PERIOD_S if host == HERA else REMOTE_PERIOD_S, "listed": len(shown),
+                              "archived": len(sessions) - len(shown),
+                              "mail_paused": self.mail.paused() if host == HERA else None})
+            session_rows.extend(self._session(session, state, roles.get(session.id), asked_by.get(session.id, []),
+                                              chats, now) for session in shown)
+        return {"at": ts(now),
+                "sources": {
+                    "conductors": {"period_s": PERIODS["conductors"],
+                                   "as_of": _time(None if catalog is None else catalog.conductors_at())},
+                    "stewards": {"period_s": PERIODS["stewards"], "as_of": _time(self._stewards_at)},
+                    "channels": {"period_s": PERIODS["channels"], "as_of": _time(self.mail.channels_at()),
+                                 "truncated": self.mail.truncated()},
+                    "mail_doctor": {"period_s": PERIODS["mail_doctor"], "as_of": _time(self.mail.doctor_at())}},
+                "hosts": host_rows, "sessions": session_rows,
+                "conductors": [self._conductor(name, session if enabled else None, opened, now)
+                               for name, session in picked.items()],
+                "topics": [self._topic(channel) for channel in self.mail.channels()]}
+
+    def _session(self, session: Session, host: HostState, conductor: str | None, items: list[dict], chats: set[str],
+                 now: float) -> dict:
+        """C3.7's Session of a catalog row on `host`: `conductor` the director or the steward whose session it is, by
+        the pick; `items` its open items, oldest first; `chats` the store's chats.
+
+        Its `role` and `conductor`: the pick's; else `conductor` with the name its row gives, sanitized, for any other
+        session agent-deck names a conductor's (`conductor_name_of`, which names none for a remote's row); else none.
+        Its word and reason are `word_of`'s, given what stands around the row (C3.8): its host's reach; its asked
+        items, those in the stream that ask (`_ASKING`); whether a stall notice is among its items; its Conductor's
+        steward values when it is a steward's; and, of the scanner's state held, when its limit resets and when its
+        pane last changed, by its location."""
+        if conductor is not None:
+            role, named = _role_of(conductor), conductor
+        else:
+            other = conductor_name_of(session)
+            role, named = (None, None) if other is None else ("conductor", sanitize(other))
+        files = self._stewards.get(conductor) if role == "steward" else None
+        status = None if files is None else files.status
+        asking = [item for item in items if item["kind"] in _ASKING]
+        where = location(session, self._state)
+        around = Around(
+            reachable=host.reachable, since=host.since,
+            asked=sum(1 for item in asking if item["stream"] is not None), asking_open=bool(asking),
+            stalled=any(item["id"].startswith("page:") and item["native"].get("kind") == "stall" for item in items),
+            steward=role == "steward", waiting_john=0 if status is None else status.waiting_john,
+            paused_since=None if files is None else files.state.paused_since, stale=stale(status, now),
+            status_at=None if status is None else status.stamp, limit_at=limit_at(self._state, where, now),
+            progress_at=None if self._state is None or where is None else self._state.progress.get(where))
+        word, code, text = word_of(session, around, self._ctx.cfg.tz)
+        chat = f"chat:{session.id}"
+        return {"id": session.id, "host": session.host, "title": _text(session.title), "tool": _text(session.tool),
+                "group": _text(session.group),
+                "positron": is_positron(session, session.host, self._ctx.cfg.positron_hosts), "role": role,
+                "conductor": named, "status": word,
+                "reason": {"code": code, "text": text}, "as_of": _time(host.listed_at),
+                "last_activity_at": _time(session.last_activity_at), "open_items": [item["id"] for item in items],
+                "chat_id": chat if chat in chats else None}
+
+    def _conductor(self, name: str, session: Session | None, opened: list[dict], now: float) -> dict:
+        """CC-22's Conductor for the director or a steward that `conductor status` names, with C3.7's `steward`.
+        `session` is the listing's session that agent-deck names the conductor's
+        (`executors.conductor.session_of_conductor`, the one evidence rule by which the conductor route types into
+        it), never the one `conductor status` names, so that the fleet never points the app at a chat whose sends
+        would type elsewhere; and none at all while `conductor status` says conductors are not enabled (the residual
+        round's ruling on the conductor-status clause). Its `title` is as the conductor's chat shows it (C1.2,
+        `shape_conductor_chat`): a steward under its own name, the director by its session's title, sanitized (§12.2
+        item 2), else by its name. Its `host` is its session's, else hera's, whose sessions the conductors are; it is
+        `running` while its session is running, waiting or idle, as agent-deck itself judges a conductor's; its chat
+        is `chat:<session>`, None with no session. A steward's `topic` is its channel while its topic is open,
+        sanitized, as the steward's chat shows it (the coordinator's ruling on Task 34, in 35c), and its
+        `text_version` is steward-state.json's, beside `text_ok`, the gate on its own CLAUDE.md (the coordinator's
+        ruling on Task 16); `answers_enabled` is whether its state is `ready` (C8.5). A steward whose files were not
+        read has neither, and takes no answers; the director takes none."""
+        steward = name != DIRECTOR
+        files = self._stewards.get(name) if steward else None
+        state = None if files is None else files.state
+        return {"name": name, "role": "steward" if steward else "director",
+                "session_id": None if session is None else session.id,
+                "title": sanitize(name if steward or session is None else session.title or name),
+                "host": self._ctx.cfg.name if session is None else session.host,
+                "topic": None if files is None or files.channel is None else sanitize(files.channel),
+                "text_version": None if state is None else state.text_version,
+                "text_ok": None if state is None else state.text_ok,
+                "answers_enabled": state is not None and ready(state),
+                "running": session is not None and session.status in _RUNNING,
+                "chat_id": None if session is None else f"chat:{session.id}",
+                "steward": self._steward(name, files, opened, now) if steward else None}
+
+    def _steward(self, name: str, files: StewardFiles | None, opened: list[dict], now: float) -> dict:
+        """C3.7's `steward` of the steward `name`'s Conductor, from its files as held: STATUS's line, `doorbell` as
+        `ok` or, for any other word, `missing`; whether that line is more than two of its ticks old at `now`; S4's
+        stamp of a pause; and its purpose, sanitized and cut at PURPOSE_MOST. `open_questions` are the store's: the
+        open items whose id is one of its `stq:` ids, oldest first. A steward whose files were not read has no
+        status, is not stale and has no stamp and no purpose."""
+        status = None if files is None else files.status
+        purpose = None if files is None else files.purpose
+        prefix = f"stq:{name}:"
+        return {"status": None if status is None else {
+                    "at": ts(status.stamp), "tick": status.tick, "open": status.open, "active": status.active,
+                    "waiting_john": status.waiting_john, "last_post_at": _time(status.last_post),
+                    "doorbell": "ok" if status.doorbell == "ok" else "missing"},
+                "stale": stale(status, now),
+                "paused_since": None if files is None else _time(files.state.paused_since),
+                "open_questions": [item["id"] for item in opened if item["id"].startswith(prefix)],
+                "purpose": None if purpose is None else cut(sanitize(purpose), PURPOSE_MOST)}
+
+    def _topic(self, channel: Channel) -> dict:
+        """C3.7's Topic of one channel that agent-mail listed, what it printed sanitized. Its `steward` is the first
+        steward, by name, among those whose files are held and whose name is C0.5's `<steward>`, whose TOPIC.md
+        names the channel while its topic is open; None when none does."""
+        steward = next((name for name in sorted(self._stewards)
+                        if STEWARD.fullmatch(name) and self._stewards[name].channel == channel.name), None)
+        return {"channel": sanitize(channel.name), "purpose": sanitize(channel.purpose), "posts_7d": channel.posts_7d,
+                "last_post_at": _time(channel.last_post),
+                "subscribers": [sanitize(name) for name in channel.subscribers], "steward": steward}

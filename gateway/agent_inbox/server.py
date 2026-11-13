@@ -72,6 +72,7 @@ from agent_inbox.context import Context
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion, router, steward
 from agent_inbox.executors.discussion import delivery
+from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health
 from agent_inbox.holds import Holds
 from agent_inbox.launch import data_dir
@@ -163,11 +164,11 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     (`tls_identity`); the switches and the address limiter; the router copy's guard; the catalog; the router's row and
     the discussion store's turn read from the live director directory (`launch.data_dir`); the transcripts, read
     through the approved copy (`_approved_copy_dir`); the engine's sources, which the context takes as its own too
-    (CC-22: the fleet reads the stewards' files through them); the engine; the holds, the engine's listener; and the
-    health, with its notices (`Context.attach_health`). Nothing is run: the context's subprocesses begin with the loops
-    (`serve`). `clock` is the wall clock unless given. `tls` is the TLS identity of a caller that has made the state
-    directory and the identity itself, as `serve` does, once each a start (the coordinator's ruling on Task 38, in
-    40c): neither is made again here."""
+    (CC-22: the fleet reads the stewards' files through them); the fleet collector, which the engine feeds (C3.7);
+    the engine; the holds, the engine's listener; and the health, with its notices (`Context.attach_health`). Nothing
+    is run: the context's subprocesses begin with the loops (`serve`). `clock` is the wall clock unless given. `tls` is
+    the TLS identity of a caller that has made the state directory and the identity itself, as `serve` does, once each
+    a start (the coordinator's ruling on Task 38, in 40c): neither is made again here."""
     clock = clock or Clock()
     if tls is None:
         ensure_state_dir(cfg)
@@ -184,6 +185,7 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     ctx.read_row = functools.partial(read_row, director / STORES["router"])
     ctx.find_turn = functools.partial(find_turn, director / STORES["discussion"])
     ctx.sources = LiveSources(cfg, ctx.catalog, Transcripts(cfg, functools.partial(_approved_copy_dir, ctx)))
+    ctx.fleet = FleetCollector(ctx)
     ctx.engine = Engine(ctx, ctx.sources)
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)

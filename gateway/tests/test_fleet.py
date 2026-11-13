@@ -1,0 +1,326 @@
+# gateway/tests/test_fleet.py
+# The fleet collector (C3.7, CC-51): the snapshot of `GET /v1/fleet`, what each of its values is made of, and exactly
+# what moves `fleet_rev`.
+import json
+import logging
+from pathlib import Path
+import pytest
+import agent_inbox.fleet
+from agent_inbox.api.app import build_app
+from agent_inbox.clock import parse_ts
+from agent_inbox.engine import Engine
+from agent_inbox.fleet import PERIODS, PURPOSE_MOST, FleetCollector, content_of
+from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.run import TextResult
+from agent_inbox.readers.scanstate import StateView
+from agent_inbox.store import get_item, put_item
+from tests.fakes import FIXTURES, FakeSources
+from tests.helpers import (ARES, CHANNELS_TEXT, CTX_NOW, DIRECTOR, LEDGER, NIX, PI, POSITRON, client_for,
+                           contract_blocks, enrol, example_fleet, fake_runner, feed, make_ctx, run, session_item,
+                           signed)
+from tests.test_reads import ANDORIA, NIX_ROW, director_row, listed_catalog
+
+TOKEN = "ghp_" + "A1b2C3d4" * 5  # a GitHub token's shape, which the sanitizer masks as `ghp_⟨masked 44⟩C3d4`
+
+def get(ctx, c, d, path, query="", scalar=1):
+    return signed(c, "GET", path, query=query, keyid=d + ".sig", scalar=scalar, created=int(ctx.clock.now()))
+
+def body_of(ctx):
+    return ctx.fleet.refresh(ctx.clock.now())
+
+def relist(ex, session_id, **changes):
+    """hera listed again, the row of `session_id` changed."""
+    ex.deck[("list",)] = [{**row, **changes} if row["id"] == session_id else row for row in ex.deck[("list",)]]
+    run(ex.ctx.catalog.refresh_local())
+
+def session_of(body, session_id):
+    return next(row for row in body["sessions"] if row["id"] == session_id)
+
+def test_the_collector_serves_c3_7s_first_example(tmp_path):                    # ruling 22: the vector the app's fixture is
+    ex = example_fleet(tmp_path); ctx = ex.ctx; d = enrol(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await (await get(ctx, c, d, "/v1/fleet")).json()
+    body, example = run(go()), json.loads(contract_blocks("3.7")[2])
+    assert {**body, "fleet_rev": example["fleet_rev"]} == example and body["fleet_rev"] >= 1
+    assert list(body) == ["fleet_rev", "at", "sources", "hosts", "sessions", "conductors", "topics"]
+    assert all(list(row) == list(example["sessions"][0]) for row in body["sessions"])      # the keys in C3.7's order
+    assert list(body["conductors"][1]) == list(example["conductors"][1])
+    assert [row["id"] for row in body["sessions"]] == [ARES, POSITRON, DIRECTOR, NIX, LEDGER, PI]
+
+APP_VECTOR = Path(__file__).resolve().parents[2] / "app/AgentInboxCore/Sources/AgentInboxFixtures/Resources/fleet-full.json"
+
+def test_the_apps_vector_is_this_example_five_days_back():
+    if not APP_VECTOR.exists():
+        pytest.skip("the app's dashboard is not in this tree yet")
+    moved = contract_blocks("3.7")[2].replace("2026-11-12", "2026-11-07").replace("2026-11-11", "2026-11-06")
+    assert json.loads(APP_VECTOR.read_text(encoding="utf-8")) == json.loads(moved)
+
+def test_the_contracts_blocks_are_read_by_their_section_in_order():
+    blocks = contract_blocks("3.7")
+    assert len(blocks) == 4 and list(json.loads(blocks[0])) == ["sessions", "at"] and "{…}" in blocks[1]
+    assert list(json.loads(blocks[3])) == ["session", "said", "said_at", "doing", "last_response", "as_of", "at"]
+    assert contract_blocks("3.8") == []                                          # a section's own blocks, not the next's
+
+def test_the_periods_the_cap_and_the_directors_name_are_c3_7s():
+    assert PERIODS == {"conductors": 30, "stewards": 10, "channels": 60, "mail_doctor": 300}
+    assert (PURPOSE_MOST, agent_inbox.fleet.DIRECTOR) == (500, "director")
+
+def test_activity_elapsed_and_an_unchanged_listing_move_no_revision(tmp_path):   # Review Focus 2
+    ex = example_fleet(tmp_path); ctx = ex.ctx; first = body_of(ctx)["fleet_rev"]
+    ctx.clock.advance(5); relist(ex, ARES); relist(ex, ARES, last_activity_at="2026-11-12T22:20:09Z")
+    relist(ex, POSITRON, background_work={"kind": "workflow", "task": "t", "step": 4, "steps": 5, "elapsed": "7m"})
+    relist(ex, POSITRON, background_work={"kind": "workflow", "task": "t", "step": 5, "steps": 5, "elapsed": "8m12s"})
+    for read in (ctx.catalog.refresh_remotes, ctx.catalog.refresh_conductors, ctx.fleet.mail.refresh_channels, ctx.fleet.mail.refresh_doctor):
+        run(read())
+    feed(ctx); after = body_of(ctx)
+    assert after["fleet_rev"] == first and after["at"] == "2026-11-12T22:20:10.000Z"
+    assert after["hosts"][0]["as_of"] == "2026-11-12T22:20:10.000Z" and after["sessions"][0]["last_activity_at"] == "2026-11-12T22:20:09.000Z"
+    assert {name: source["as_of"] for name, source in after["sources"].items()} == dict.fromkeys(
+        PERIODS, "2026-11-12T22:20:10.000Z")                                     # every source read again, and none moved it
+
+def test_exactly_what_moves_fleet_rev(tmp_path):
+    ex = example_fleet(tmp_path); ctx = ex.ctx; first = body_of(ctx)["fleet_rev"]
+    def status_file(line):
+        (ctx.cfg.conductor_dir / "nix-steward" / "STATUS").write_text(line + "\n"); feed(ctx)
+    def remote_down(name):
+        ex.deck[("remote", "sessions", name)] = {"sessions": [], "errors": [{"name": name, "error": "ssh: timed out"}]}
+        run(ctx.catalog.refresh_remotes())
+    def mail(call, reply):
+        ex.mail[call] = reply; run(getattr(ctx.fleet.mail, "refresh_" + call)())
+    moves = [
+        lambda: relist(ex, ARES, title="ares-pipeline-2"),                                       # a title
+        lambda: relist(ex, POSITRON, status="waiting", substate="idle-at-empty-prompt"),         # a word and its reason
+        lambda: relist(ex, ARES, archived=True),                                                 # a session gone from the rows
+        lambda: put_item(ctx.db, {**get_item(ctx.db, "stq:nix-steward:nix-4"), "stream": None, "state": "answered"},
+                         ctx.clock.now(), ctx.tag_key),                                          # an item closed
+        lambda: status_file("20261112T222000Z tick=15 open=5 active=2 waiting-john=0 last-post=20261112T220012Z doorbell=ok"),
+        lambda: mail("channels", CHANNELS_TEXT.replace("12 post(s)", "13 post(s)")),             # a post on a topic
+        lambda: mail("doctor", TextResult(1, "finding: paused: p exists, so this host sends nothing and rings no doorbell\n", False)),
+        lambda: remote_down("andoria-08")]                                                       # a host's reach
+    for n, move in enumerate(moves, 1):
+        move()
+        assert body_of(ctx)["fleet_rev"] == first + n == body_of(ctx)["fleet_rev"]
+    body = body_of(ctx)
+    assert (body["hosts"][0]["listed"], body["hosts"][0]["archived"], body["hosts"][0]["mail_paused"]) == (3, 3, True)
+    assert (body["hosts"][1]["reachable"], session_of(body, LEDGER)["status"]) == (False, "unreachable")
+    assert session_of(body, NIX)["reason"] == {"code": "at_prompt", "text": "at its prompt"}     # nothing waits on John now
+
+def test_a_move_wakes_the_bus_and_a_build_that_moves_nothing_does_not(tmp_path):
+    ex = example_fleet(tmp_path); ctx = ex.ctx; woken = []
+    ctx.bus.notify = lambda: woken.append(ctx.fleet.rev)
+    first = body_of(ctx)["fleet_rev"]; ctx.clock.advance(5); body_of(ctx)
+    assert woken == [first]                                                      # the items and the mail, since the feed
+    relist(ex, ARES, title="ares-pipeline-2"); body_of(ctx); body_of(ctx)
+    assert woken == [first, first + 1]
+
+def test_time_alone_moves_it_only_at_a_stale_steward_and_a_limits_reset(tmp_path):
+    ex = example_fleet(tmp_path); ctx = ex.ctx
+    relist(ex, POSITRON, status="waiting", substate="usage-limit")
+    feed(ctx, StateView(0, None, {}, {}, {"local/positron-eval-harness": (parse_ts("2026-11-13T00:00:00.000Z"),)}))
+    def at(stamp):
+        ctx.clock.t = parse_ts(stamp); body = body_of(ctx)
+        return (body["fleet_rev"], next(r for r in body["sessions"] if r["id"] == POSITRON)["reason"]["text"],
+                body["conductors"][1]["steward"]["stale"])
+    first, text, stale = at("2026-11-12T22:40:59.000Z")
+    assert (text, stale) == ("usage limit, resets 16:00", False)
+    assert at("2026-11-12T22:41:00.500Z") == (first + 1, "usage limit, resets 16:00", True)       # its second tick lapsed
+    assert at("2026-11-12T23:59:59.000Z") == (first + 1, "usage limit, resets 16:00", True)
+    assert at("2026-11-13T00:00:01.000Z") == (first + 2, "usage limit", True)                     # the reset time passed
+
+def test_a_failed_channels_read_never_empties_the_topics(tmp_path):              # Review Focus 1
+    ex = example_fleet(tmp_path); ctx = ex.ctx; before = body_of(ctx)
+    ctx.clock.advance(60); ex.mail["channels"] = TextResult(0, "agent-mail 9: channels\n", False)
+    run(ctx.fleet.mail.refresh_channels()); after = body_of(ctx)
+    assert after["topics"] == before["topics"] != [] and after["sources"]["channels"] == before["sources"]["channels"]
+    assert after["fleet_rev"] == before["fleet_rev"] and ctx.fleet.mail.channels_status(ctx.clock.now()) == "unreadable"
+
+def test_a_purpose_is_cut_at_500_and_what_a_steward_or_agent_mail_wrote_is_sanitized(tmp_path):   # CC-24, C3.7
+    ex = example_fleet(tmp_path); ctx = ex.ctx; token = TOKEN
+    (ctx.cfg.conductor_dir / "nix-steward" / "TOPIC.md").write_text("# +nix-config\n\n## Purpose\n" + "p" * 600 + "\n")
+    feed(ctx); assert body_of(ctx)["conductors"][1]["steward"]["purpose"] == "p" * 499 + "…"
+    (ctx.cfg.conductor_dir / "nix-steward" / "TOPIC.md").write_text(f"# +nix-config\n\n## Purpose\nPins {token}\n")
+    feed(ctx); assert body_of(ctx)["conductors"][1]["steward"]["purpose"] == "Pins ghp_⟨masked 44⟩C3d4"
+    ex.mail["channels"] = CHANNELS_TEXT.replace("Fleet-wide notices; every host reads them", "notes " + token).replace(
+        "ares-1", token)
+    run(ctx.fleet.mail.refresh_channels()); topics = body_of(ctx)["topics"]
+    assert topics[0]["purpose"] == "notes ghp_⟨masked 44⟩C3d4" and topics[1]["subscribers"][0] == "ghp_⟨masked 44⟩C3d4"
+
+def test_what_agent_deck_lists_of_a_session_is_sanitized(tmp_path):              # C3.7; §12.2 item 2
+    ex = example_fleet(tmp_path)
+    relist(ex, ARES, title="ares\u200b " + TOKEN, tool="cl\x1b[31maude", group="my\u202e-sessions",
+           conductor_name="ops " + TOKEN)
+    row = session_of(body_of(ex.ctx), ARES)
+    assert (row["title"], row["tool"], row["group"], row["positron"]) == (
+        "ares ghp_⟨masked 44⟩C3d4", "cl[31maude", "my-sessions", False)
+    assert (row["role"], row["conductor"]) == ("conductor", "ops ghp_⟨masked 44⟩C3d4")
+
+def test_roles_and_the_conductors_that_are_neither(tmp_path):                    # ruling 6
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    ops = {"id": "aaaa0001-1794000001", "title": "conductor-ops", "group": "conductor", "tool": "claude",
+           "status": "waiting", "conductor_name": "ops"}
+    second = director_row(title="conductor-director-2", session_id="aaaa0002-1794000002")
+    ctx.catalog = listed_catalog(ctx, [{"name": "director"}, NIX_ROW, {"name": "ops"}], director_row(), second, ops)
+    body = body_of(ctx)
+    assert {row["id"]: (row["role"], row["conductor"]) for row in body["sessions"]} == {
+        ARES: (None, None), POSITRON: (None, None), NIX: ("steward", "nix-steward"),
+        "0d1e2c3f-1793990000": ("director", "director"), "aaaa0002-1794000002": ("conductor", "director"),
+        "aaaa0001-1794000001": ("conductor", "ops")}
+    assert [c["name"] for c in body["conductors"]] == ["director", "nix-steward"]          # `ops` is no Conductor
+    ctx.catalog = listed_catalog(ctx, [{"name": "director"}, NIX_ROW], director_row(), enabled=False)
+    body = body_of(ctx)
+    assert [c["session_id"] for c in body["conductors"]] == [None, None]                   # not enabled: no session
+    assert sorted(str(row["role"]) for row in body["sessions"]) == ["None", "None", "director", "steward"]
+
+def test_a_remotes_row_has_no_role_whatever_it_names(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    rows = json.loads((FIXTURES / "catalog_list.json").read_text())
+    named = {**rows[0], "id": ANDORIA, "conductor_name": "director"}             # no remote's row carries one (C3.7)
+    replies = {("list",): rows, ("remote", "list"): [{"name": "andoria-08"}],
+               ("remote", "sessions", "andoria-08"): {"sessions": [named], "errors": []},
+               ("conductor", "status"): {"conductors": [{"name": "director"}]}}
+    ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(replies, []))
+    for read in (ctx.catalog.refresh_local, ctx.catalog.refresh_remotes, ctx.catalog.refresh_conductors):
+        run(read())
+    body = body_of(ctx); remote = session_of(body, ANDORIA)
+    assert (remote["host"], remote["role"], remote["conductor"]) == ("andoria-08", None, None)
+    assert [(c["name"], c["session_id"]) for c in body["conductors"]] == [("director", None)]
+    assert [(h["host"], h["period_s"], h["listed"], h["mail_paused"]) for h in body["hosts"]] == [
+        ("hera", 10, 3, None), ("andoria-08", 60, 1, None)]                      # no doctor read yet: hera's mark is null
+
+def test_the_snapshot_holds_no_said_doing_or_response_and_a_positron_title_whole(tmp_path):   # C1.6, ruling 5
+    ex = example_fleet(tmp_path); body = body_of(ex.ctx); text = json.dumps(body)
+    # each as a key: the example's own reason code `background_workflow` holds the last one's letters
+    assert not any(key in text for key in ('"said"', '"doing"', '"last_response"', '"substate_detail"', '"background_work"'))
+    assert "substate" not in text and '"background_workflow"' in text
+    assert "ledger-check" not in text                                            # a remote's detail is no part of it
+    positron = next(row for row in body["sessions"] if row["id"] == POSITRON)
+    assert (positron["title"], positron["positron"]) == ("positron-eval-harness", True)
+    relist(ex, ARES, group=None)
+    assert next(row for row in body_of(ex.ctx)["sessions"] if row["id"] == ARES)["positron"] is True   # one it cannot place
+
+def test_open_items_are_the_open_ones_oldest_first_and_a_notice_never_asks(tmp_path):
+    ex = example_fleet(tmp_path); ctx = ex.ctx
+    session_item(ctx, "page:" + "a" * 32, "notice", "page", POSITRON, "2026-11-12T22:10:00.000Z", stream="rest",
+                 native_kind="stall")
+    session_item(ctx, "qna:bbbbbbbbbbbb", "poll", "menu", ARES, "2026-11-12T22:01:00.000Z", state="sending")
+    session_item(ctx, "qna:cccccccccccc", "poll", "menu", ARES, "2026-11-12T22:00:00.000Z", state="answered")
+    rows = {row["id"]: row for row in body_of(ctx)["sessions"]}
+    assert rows[ARES]["open_items"] == ["qna:bbbbbbbbbbbb", "qna:2b3b5c56de32"]            # oldest since first; the answered one gone
+    assert rows[ARES]["reason"] == {"code": "waiting_on_you", "text": "1 waiting on you"}  # the one in flight asks no more
+    assert (rows[POSITRON]["status"], rows[POSITRON]["reason"]["text"], rows[POSITRON]["open_items"]) == (
+        "stale", "no pane progress for 30 min", ["page:" + "a" * 32])
+    assert rows[ARES]["chat_id"] is None and rows[DIRECTOR]["chat_id"] == "chat:" + DIRECTOR
+    session_item(ctx, "qna:aaaaaaaaaaaa", "poll", "menu", ARES, "2026-11-12T22:01:00.000Z", stream="rest")
+    feed(ctx, StateView(0, None, {}, {"local/positron-eval-harness": parse_ts("2026-11-12T21:50:00.000Z")}, {}))
+    rows = {row["id"]: row for row in body_of(ctx)["sessions"]}
+    assert rows[ARES]["open_items"] == ["qna:aaaaaaaaaaaa", "qna:bbbbbbbbbbbb", "qna:2b3b5c56de32"]   # a tie goes by the id
+    assert rows[ARES]["reason"]["text"] == "2 waiting on you"
+    assert rows[POSITRON]["reason"] == {"code": "no_progress", "text": "no pane progress since 13:50"}   # state.json's
+
+def test_a_stewards_session_reads_its_conductors_steward_fields(tmp_path):      # C3.8 rows 5 and 6
+    ex = example_fleet(tmp_path); ctx = ex.ctx; nix = ctx.cfg.conductor_dir / "nix-steward"
+    put_item(ctx.db, {**get_item(ctx.db, "stq:nix-steward:nix-4"), "stream": None, "state": "answered"},
+             ctx.clock.now(), ctx.tag_key)
+    def read():
+        feed(ctx); body = body_of(ctx); row = session_of(body, NIX)
+        return row["status"], row["reason"], body["conductors"][1]["steward"]
+    (nix / "STATUS").write_text("20261112T214900Z tick=15 open=6 active=2 waiting-john=0 last-post=none doorbell=silent\n")
+    status, reason, steward = read()
+    assert (status, reason) == ("stale", {"code": "status_old", "text": "no STATUS since 21:49Z"})
+    assert steward == {"status": {"at": "2026-11-12T21:49:00.000Z", "tick": 15, "open": 6, "active": 2, "waiting_john": 0,
+                                  "last_post_at": None, "doorbell": "missing"},
+                       "stale": True, "paused_since": None, "open_questions": [], "purpose": steward["purpose"]}
+    (nix / "steward-state.json").write_text('{"text_version": 1, "paused": "20261112T220000Z"}')
+    status, reason, steward = read()
+    assert (status, reason) == ("paused", {"code": "paused", "text": "paused since 22:00Z"})   # S4, ahead of Stale
+    assert (steward["paused_since"], steward["stale"]) == ("2026-11-12T22:00:00.000Z", True)
+    (nix / "STATUS").write_text("half a line")                                   # caught mid-rewrite: no STATUS
+    (nix / "steward-state.json").write_text('{"text_version": 1}')
+    status, reason, steward = read()
+    assert (status, steward["status"], steward["stale"]) == ("idle", None, False)
+
+def test_a_topics_steward_is_the_first_by_name_whose_open_topic_it_is(tmp_path):
+    ex = example_fleet(tmp_path); ctx = ex.ctx; conductor = ctx.cfg.conductor_dir
+    for name in ("fleet-steward", "ares-steward"):
+        (conductor / name).mkdir(); (conductor / name / "TOPIC.md").write_text("# +fleet\n")
+    feed(ctx)
+    assert [topic["steward"] for topic in body_of(ctx)["topics"]] == ["ares-steward", "nix-steward"]
+    (conductor / "nix-steward" / "steward-state.json").write_text('{"text_version": 1, "closed": true}'); feed(ctx)
+    assert [topic["steward"] for topic in body_of(ctx)["topics"]] == ["ares-steward", None]   # a closed topic has none
+
+def test_a_row_is_the_snapshots_and_none_for_one_not_listed(tmp_path):
+    ex = example_fleet(tmp_path); ctx = ex.ctx; now = ctx.clock.now(); body = body_of(ctx)
+    async def go():
+        assert await ctx.fleet.session_row(ARES, now) == body["sessions"][0]
+        assert await ctx.fleet.session_row(PI, now) == body["sessions"][5]       # an unreachable host's, as last listed
+        assert await ctx.fleet.session_row("aaaaaaa1-1794000001", now) is None   # an archived one
+        assert await ctx.fleet.session_row("ffffffff-1794000000", now) is None
+        assert await ctx.fleet.conductor_row("nix-steward", now) == body["conductors"][1]
+        assert await ctx.fleet.conductor_row("ares-steward", now) is None
+    run(go())
+
+def test_before_the_first_tick_a_read_reads_the_stewards_itself_and_then_serves_the_ticks(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); scans = []; scan = ctx.sources.stewards
+    async def counted():
+        scans.append(ctx.clock.now()); return await scan()
+    ctx.sources.stewards = counted
+    body = run(ctx.fleet.snapshot(CTX_NOW))
+    assert (body["conductors"][0]["text_version"], body["sources"]["stewards"]) == (1, {"period_s": 10, "as_of": "2026-11-07T22:20:10.000Z"})
+    feed(ctx); ctx.clock.advance(4)
+    (ctx.cfg.conductor_dir / "nix-steward" / "steward-state.json").write_text('{"text_version": 2}')
+    body = run(ctx.fleet.snapshot(ctx.clock.now()))                              # the tick's read stands until the next
+    assert (body["conductors"][0]["text_version"], body["sources"]["stewards"]["as_of"]) == (1, "2026-11-07T22:20:10.000Z")
+    assert scans == [CTX_NOW, CTX_NOW]                                           # its own, then the feed's: none since
+    ctx.clock.advance(1); feed(ctx)
+    assert run(ctx.fleet.snapshot(ctx.clock.now()))["conductors"][0]["text_version"] == 2
+
+def test_before_the_first_tick_each_read_takes_the_stewards_anew(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); sources = ctx.sources
+    def read():
+        body = run(ctx.fleet.snapshot(ctx.clock.now()))
+        return body["conductors"][0]["text_version"], body["sources"]["stewards"]["as_of"]
+    assert read() == (1, "2026-11-07T22:20:10.000Z")
+    ctx.sources = None                                                           # no sources: none read, and none kept
+    assert read() == (None, None)
+    ctx.sources = sources; ctx.clock.advance(3)
+    assert read() == (1, "2026-11-07T22:20:13.000Z")
+
+def test_the_engine_feeds_the_collector_at_the_end_of_each_tick(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    engine = Engine(ctx, FakeSources(now=CTX_NOW, sessions=ctx.catalog.sessions(), hosts=ctx.catalog.hosts()))
+    assert ctx.fleet.rev == 0
+    run(engine.tick())
+    assert ctx.fleet.rev == 1 and body_of(ctx)["sources"]["stewards"]["as_of"] == "2026-11-07T22:20:10.000Z"
+
+def test_a_feed_that_fails_is_logged_by_its_class_and_the_tick_ends(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    engine = Engine(ctx, FakeSources(now=CTX_NOW, sessions=ctx.catalog.sessions(), hosts=ctx.catalog.hosts()))
+    def broken(snap):
+        raise RuntimeError("conductor-nix-steward said so")
+    ctx.fleet.feed = broken
+    run(engine.tick())
+    events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [{key: value for key, value in event.items() if key != "at"} for event in events
+            if event["event"] == "engine.fleet_failed"] == [{"event": "engine.fleet_failed", "error": "runtimeerror"}]
+    assert "said so" not in caplog.text
+    ctx.fleet = None                                                             # a context with no collector feeds none
+    run(engine.tick())
+
+def test_build_app_gives_a_context_with_no_collector_one_and_keeps_the_one_it_has(tmp_path):
+    ctx = make_ctx(tmp_path); ctx.fleet = None
+    build_app(ctx)
+    made = ctx.fleet
+    assert isinstance(made, FleetCollector) and made.rev == 0
+    build_app(ctx)
+    assert ctx.fleet is made
+
+def test_content_of_leaves_out_exactly_what_the_revision_ignores(tmp_path):
+    body = body_of(example_fleet(tmp_path).ctx); content = content_of(body)
+    assert list(content) == ["sources", "hosts", "sessions", "conductors", "topics"]
+    assert content["sources"]["channels"] == {"period_s": 60, "truncated": False}
+    assert "as_of" not in content["hosts"][0] and not {"as_of", "last_activity_at"} & set(content["sessions"][0])
+    assert content["hosts"][0]["since"] == body["hosts"][0]["since"] and body["sessions"][0]["as_of"] is not None   # the body untouched
+    assert set(body["sessions"][0]) - set(content["sessions"][0]) == {"as_of", "last_activity_at"}
+    assert (content["conductors"], content["topics"]) == (body["conductors"], body["topics"])
