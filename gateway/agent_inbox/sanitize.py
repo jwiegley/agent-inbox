@@ -160,6 +160,14 @@ _ESCAPED = re.compile(r"⟨U\+[0-9A-F]{4,6}⟩")
 # invisible characters that sanitizing removes and the long values that masking shortens.
 _RAW_LIMIT = 16000
 _SPACES = re.compile(" {2,}")  # a run of spaces, which `one_line` makes one
+# The texts that draw exactly as their field does when it is empty, by the router's op (C8.8; the copy's
+# `discord_qna.reads_as_empty`): a menu's "Type something." row shows its placeholder, and a permission dialog's No row
+# its placeholder's words after "No, ", with ` (esc)` or without. The router refuses such a body as `bad_request`,
+# since it could never verify the draft, so the calls refuse it first (`reads_as_empty`).
+_PLACEHOLDERS: dict[str, tuple[str, ...]] = {
+    "text": ("Type something.",),
+    "no-then-chat": ("and tell Claude what to do differently", "and tell Claude what to do differently (esc)"),
+}
 
 
 def _label(value: str) -> str:
@@ -351,6 +359,14 @@ def one_line(text: str, limit: int = REPLY_MOST) -> str:
     if any(char in "\u2028\u2029" or unicodedata.category(char) == "Cc" for char in text):
         raise GatewayError("one_line")
     return _SPACES.sub(" ", clean.strip())
+
+
+def reads_as_empty(op: str, line: str) -> bool:
+    """Whether `line`, a Reply's (`op` `text`) or a No, then chat's (`no-then-chat`) as `one_line` returned it, is
+    exactly its field's own placeholder (`_PLACEHOLDERS`): typed there, the draft could not be told from an empty
+    field, and the router would refuse it as `bad_request` (C8.8), so the call refuses it, `placeholder_text`
+    (C3.3)."""
+    return line in _PLACEHOLDERS[op]
 
 
 def looks_like_command(text: str) -> bool:

@@ -18,7 +18,7 @@ from agent_inbox.model import blank_item
 from agent_inbox.readers.catalog import parse_session
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable
 from agent_inbox.readers.scanstate import StateView, parse_pass
-from agent_inbox.sanitize import one_line
+from agent_inbox.sanitize import one_line, reads_as_empty
 from agent_inbox.store import events_after, get_item, put_item
 from agent_inbox.vocab import GatewayError
 from tests.fakes import FakeSources
@@ -123,6 +123,9 @@ def test_a_reply_is_held_with_its_receipt(tmp_path):
     ({"text": "x" * 2001}, 422, "text_too_long"), ({"text": "   \n"}, 422, "empty_text"),
     ({"text": "x" * 2001 + "\n"}, 422, "text_too_long"),  # one_line comes after the length
     ({"display_digest": "0" * 64, "text": "a\nb"}, 409, "item_changed"),  # the digest comes before the text
+    ({"text": "Type something."}, 422, "placeholder_text"),  # the field's own placeholder (C8.8)
+    ({"text": "  Type   something.  "}, 422, "placeholder_text"),  # as it would be typed
+    ({"text": "Type something.\n"}, 422, "one_line"),  # after the text's other checks
     ("writes_disabled_and_malformed", 400, "malformed"),  # the shape comes before the switches
 ])
 def test_reply_checks_in_order(tmp_path, change, status, code):
@@ -152,6 +155,8 @@ def test_reply_checks_in_order(tmp_path, change, status, code):
     assert (got_status, body["error"]["code"]) == (status, code)
     if code == "text_too_long":
         assert body["error"]["reason"] == "Too long: at most 2000 characters."
+    if code == "placeholder_text":
+        assert body["error"]["reason"] == "That is the field's own placeholder: word it differently."
     if code == "already_answered":
         assert body["winner"]["by"] == "app" and body["winner"]["choice"] == "3"
         return
@@ -375,6 +380,18 @@ def test_one_line_refuses_in_c3_3s_order(text, code):
     with pytest.raises(GatewayError) as refused:
         one_line(text)
     assert refused.value.code == code
+
+
+@pytest.mark.parametrize("op,line,empty", [
+    ("text", "Type something.", True), ("text", "Type something", False), ("text", "type something.", False),
+    ("text", "and tell Claude what to do differently", False),
+    ("no-then-chat", "and tell Claude what to do differently", True),
+    ("no-then-chat", "and tell Claude what to do differently (esc)", True),
+    ("no-then-chat", "and tell Claude what to do differently.", False), ("no-then-chat", "Type something.", False),
+])
+def test_reads_as_empty_is_the_routers_rule(op, line, empty):
+    # discord_qna.reads_as_empty at the approved copy: such a draft cannot be told from the field's empty drawing
+    assert reads_as_empty(op, line) is empty
 
 
 def test_one_line_returns_the_sanitized_line_trimmed_with_single_spaces():

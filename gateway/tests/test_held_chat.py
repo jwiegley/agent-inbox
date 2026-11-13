@@ -264,6 +264,8 @@ def test_no_then_chat_carries_the_text_and_its_own_strip(tmp_path):
     ("permission", {"text": "   "}, 422, "empty_text"), ("permission", {"text": "x" * 2001}, 422, "text_too_long"),
     ("permission", {"text": "/compact"}, 422, "confirm_command"),
     ("permission", {"text": "!ls"}, 422, "confirm_command"),
+    ("permission", {"text": "and tell Claude what to do differently"}, 422, "placeholder_text"),
+    ("permission", {"text": " and tell Claude what  to do differently (esc) "}, 422, "placeholder_text"),
     ("prose_yesno", {}, 409, "item_changed"),
     ("menu_without_r6", {}, 422, "chat_unavailable"), ("permission_without_r8", {"text": "x"}, 422, "chat_unavailable"),
     ("menu", {"display_digest": "0" * 64}, 409, "item_changed"),

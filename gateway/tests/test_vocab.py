@@ -16,7 +16,8 @@ def test_refusal_table_is_c11_1():
     # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it. Amended for the
     # whole-branch review's finding on gitrepo.py:79 and M36 (the coordinator's rulings): `review_altered` and
     # `review_stale`, the phone's two refusals of an approval whose review it may not approve; phase 2A's `one_line`
-    assert len(REFUSALS) == 68
+    # and `placeholder_text`
+    assert len(REFUSALS) == 69
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers paused on hera.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -93,8 +94,9 @@ def placeholders(template):
 
 def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
-    # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale; phase 2A: one_line
-    assert len(rows) == 68
+    # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale; phase 2A: one_line,
+    # and placeholder_text, a Reply's or a No, then chat's text that is its field's own placeholder
+    assert len(rows) == 69
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
@@ -445,8 +447,9 @@ def test_the_held_line_without_its_title_is_an_entry_of_its_own():
 # Phase 2A (the amended contracts): a Reply, a held Chat and a No, then chat; the direct route's delivery lines.
 
 def test_phase_2a_refusals():
-    assert len(REFUSALS) == 68 and len(contract_table("11.1")) == 68
+    assert len(REFUSALS) == 69 and len(contract_table("11.1")) == 69
     assert REFUSALS["one_line"] == (422, "One line only: no line break or tab.")
+    assert REFUSALS["placeholder_text"] == (422, "That is the field's own placeholder: word it differently.")
     assert REFUSALS["resend_needs_pane"] == (422, "Not sent: the session is no longer listed.")
     assert REFUSALS["roster_required"] == (
         403, "This needs the roster key (Face ID, Touch ID, Apple Watch or the login password).")

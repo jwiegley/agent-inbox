@@ -61,6 +61,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "text_too_long": (422, "Too long: at most {n} characters."),  # `n` the limit that refused it (sanitize.outbound)
     "empty_text": (422, "Nothing to send."),
     "one_line": (422, "One line only: no line break or tab."),
+    "placeholder_text": (422, "That is the field's own placeholder: word it differently."),
     "use_done": (422, "A chat leaves with Done for now."),
     "notices_only": (422, "Only notices can be marked read together."),
     "chat_unavailable": (422, "Chat with this session in the pane for now."),

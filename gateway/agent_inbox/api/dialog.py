@@ -8,7 +8,8 @@ digest (C3.1, CC-18), a replay answering 202 with its current receipt; the item,
 decided, `already_answered` with the winner; its `escapes.reply`, `use_answer_bar` via `steward-condition`, since a
 steward's condition travels on the answer call (CC-19), else `not_answerable` unless it is enabled via `router-text`;
 the display digest, `item_changed`, which counts toward the breaker (§13.9); the text, one line of 1 to 2,000
-characters (`sanitize.one_line`: `empty_text`, `text_too_long`, `one_line`), and for a card of a steward's own
+characters and not the field's own placeholder (`_line`: `empty_text`, `text_too_long`, `one_line`,
+`placeholder_text`), and for a card of a steward's own
 session the steward's grammar (`_check_steward`: `use_answer_bar`, `confirm_control`); the row's mark, `item_changed`
 again, so that the device reads the item again, while the card's router row cannot be read or its snapshot marks no
 "Type something." row, which counts nothing toward the breaker; and last the device's rate, a typed operation. What
@@ -73,7 +74,7 @@ from agent_inbox.model import blank_message
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt
-from agent_inbox.sanitize import looks_like_command, one_line
+from agent_inbox.sanitize import looks_like_command, one_line, reads_as_empty
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message, txn
 from agent_inbox.vocab import HELD_UNTITLED, SENDING_LINE, GatewayError, line
 
@@ -114,13 +115,23 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
     if digest != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
-    sent = one_line(text)
+    sent = _line("text", text)
     _check_steward(ctx, item, None, sent)
     choice = _marked_choice(item, marked)
     if choice is None:
         raise GatewayError("item_changed")
     ctx.switches.take_typed(device_id, False, now)
     return _accept(ctx, request, device_id, item, message_id, sent, choice, hold_ms, binding, now)
+
+
+def _line(op: str, text: str) -> str:
+    """The one line of a Reply's or a No, then chat's `text` as the router's `op` will type it (`sanitize.one_line`,
+    with its refusals), refused `placeholder_text` when it is exactly the field's own placeholder
+    (`sanitize.reads_as_empty`), which the router could not tell from an empty field (C8.8)."""
+    line = one_line(text)
+    if reads_as_empty(op, line):
+        raise GatewayError("placeholder_text")
+    return line
 
 
 def steward_of(ctx: Context, session_id: str | None, chat: dict | None = None) -> tuple[str, str | None] | None:
@@ -339,7 +350,7 @@ async def accept_held_chat(ctx: Context, request: web.Request, device_id: str, i
         raise GatewayError("item_changed")
     sent = None
     if via == "no-then-chat":
-        sent = one_line(text)
+        sent = _line("no-then-chat", text)
         if looks_like_command(sent) and not as_command:
             raise GatewayError("confirm_command")
         _check_steward(ctx, item, chat, sent)
