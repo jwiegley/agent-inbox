@@ -1189,7 +1189,11 @@ def test_dev_fleet_menu_rearms_a_fresh_menu(fleet_up):
     assert pending_tool_use_ids(cfg, "dev-menu") not in ([], first)
     assert "Enter to select" in fleet.capture(cfg, "dev-menu")
     (again,) = pending_tool_use_ids(cfg, "dev-menu")
-    call = transcript_records(cfg, "dev-menu")[-1]["message"]
+    request, record = transcript_records(cfg, "dev-menu")[-2:]
+    # the fresh menu is a turn of its own: the fixture's request again, as a prompt, and the call that answers it
+    assert (request["type"], request["message"]["content"]) == ("user", fleet.FLEET[0].request)
+    assert record["parentUuid"] == request["uuid"]
+    call = record["message"]
     assert (call["stop_reason"], call["content"][0]["name"], call["content"][0]["input"]) == (
         "tool_use", "AskUserQuestion", fleet.FLEET[0].ask)
     assert shown(cfg, "dev-menu")["substate"] == "interactive-menu"

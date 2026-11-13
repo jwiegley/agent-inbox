@@ -301,8 +301,10 @@ def bind_discussion(cfg: Config, title: str) -> str:
 
 def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     """A fresh menu on the fixture session `title`, once it has answered the one it had: for dev-menu a new
-    AskUserQuestion call, for dev-permission a new Bash call, appended to its transcript as the assistant's record
-    that waits on it; its live substate `interactive-menu`; and its pane's program started again (`tmux respawn-pane
+    AskUserQuestion call, for dev-permission a new Bash call, appended to its transcript as a turn of its own: the
+    fixture's request again, as John's prompt, then the assistant's record that waits on the call, so that whoever
+    reads the session's current turn (the router copy's continuation, for a Chat on the menu) finds where it began;
+    its live substate `interactive-menu`; and its pane's program started again (`tmux respawn-pane
     -k`), which draws the menu or dialog that answers the new call: the fixture's own, or, with `form`, that form of
     it (`FORMS`: dev-permission's `esc`, whose No row takes no text). The form is kept with the session's live state,
     null for the fixture's own, so that `up` starts a pane that is gone in the form its open call was opened in
@@ -322,10 +324,12 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     if panes.open_calls(transcript):
         raise FleetError(f"{title} has a call still open: answer it first")
     name, given = call
+    thread, now = _uuid(fixture, "thread"), time.time()
+    request = talkback.user_record(fixture.request, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
     asked = talkback.assistant_record(
         [{"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex, "name": name, "input": given}],
-        parent=talkback.last_uuid(transcript), session_uuid=_uuid(fixture, "thread"), now=time.time(), stop="tool_use")
-    talkback.append(transcript, [asked])
+        parent=request["uuid"], session_uuid=thread, now=now, stop="tool_use")
+    talkback.append(transcript, [request, asked])
     talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate, form=form)
     respawned = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *_program(cfg, fixture, form))
     if respawned.returncode:

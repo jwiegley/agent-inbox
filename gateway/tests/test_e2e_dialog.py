@@ -52,11 +52,12 @@ class Dialog:
 
 
 @contextmanager
-def dialog(tmp_path: Path, needs: str | None = None, *, form: str | None = None):
+def dialog(tmp_path: Path, needs: str | None = None, *, form: str | None = None, again: bool = False):
     """The fixture fleet up on the director's commit (`dialog_config`), skipped while its capabilities lack `needs`,
     scanned once, and the development gateway's context over it; with `form`, dev-permission's dialog answered Yes at
     its pane first and opened again in that form (`fleet.rearm_menu`), so that the one scan registers that dialog
-    alone. One pass is enough for a permission dialog's card: the stand-in's pass completes after the row it
+    alone; with `again`, dev-menu's menu answered at its pane first (its first option) and opened again, as `dev-fleet
+    menu` opens it for a second look. One pass is enough for a permission dialog's card: the stand-in's pass completes after the row it
     registered, as the scanner's does (C8.7's dev-scan; §4.3 rows 6 to 8). After a test that passed, the fleet's
     stores hold nothing bound for Discord (`nothing_posted`); the fleet is brought down after the test, pass, fail or
     skip, and the context's store closed."""
@@ -69,6 +70,10 @@ def dialog(tmp_path: Path, needs: str | None = None, *, form: str | None = None)
             pane_keys(cfg, "dev-permission", "Enter")
             until_sync(lambda: talkback.read_live(cfg.state_dir, PERMISSION_ID).get("substate") == IDLE)
             fleet.rearm_menu(cfg, "dev-permission", form=form)
+        if again:
+            pane_keys(cfg, "dev-menu", "Enter")
+            until_sync(lambda: talkback.read_live(cfg.state_dir, MENU_ID).get("substate") == IDLE)
+            fleet.rearm_menu(cfg, "dev-menu")
         rows = {asked["session"]["title"]: question_id for asked, question_id in fleet._scan(cfg)}
         ctx = build_context(cfg)
         yield Dialog(cfg, ctx, rows)
@@ -520,8 +525,11 @@ def test_a_reply_whose_draft_does_not_verify_is_cleared_and_the_card_can_still_b
 
 
 @pytest.mark.needs_r6r8
-def test_chat_on_the_menu_continues_in_the_sessions_chat(tmp_path):
-    with dialog(tmp_path, "r6") as d:
+@pytest.mark.parametrize("again", [False, True])
+def test_chat_on_the_menu_continues_in_the_sessions_chat(tmp_path, again):
+    # `again`: the menu that `dev-fleet menu` opened after the first was answered is a turn of its own, with its own
+    # request, so the copy's continuation finds where the follow-up begins
+    with dialog(tmp_path, "r6", again=again) as d:
         device = begin(d)
         menu_item = f"qna:{d.rows['dev-menu']}"
         chat_id = f"chat:{MENU_ID}"
@@ -546,7 +554,8 @@ def test_chat_on_the_menu_continues_in_the_sessions_chat(tmp_path):
         # the follow-up turn alone: what the session said after the write, and none of what its turn held before the
         # menu (`panes.MENU_PREAMBLE`), which the copy's continuation poll returns ahead of it
         assert followed["text"] == MENU_CLARIFY_REPLY and panes.MENU_PREAMBLE not in followed["text"]
-        assert tool_results(d.cfg, "dev-menu") == [panes.MENU_CLARIFY]
+        assert tool_results(d.cfg, "dev-menu")[-1] == panes.MENU_CLARIFY
+        assert len(tool_results(d.cfg, "dev-menu")) == (2 if again else 1)
 
 
 @pytest.mark.needs_r6r8
