@@ -86,7 +86,7 @@ from agent_inbox.readers.run import run_json
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.store import events_after, get_item, head_seq, history_page, put_message
 from tests.fakes import FIXTURES
-from tests.helpers import CTX_NOW, fixture_catalog, fixture_sources
+from tests.helpers import CTX_NOW, fixture_catalog, fixture_sources, session_item
 
 MALFORMED = {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": None}
 AT = "2026-11-07T22:19:00.000Z"  # when the closed items below left the stream, unless they say otherwise
@@ -497,6 +497,12 @@ def test_the_fleet_lists_the_director_and_the_stewards_each_with_every_key_and_i
         {"name": "ares-steward", "running": False, "session_id": None, "session_title": None},
         {"name": "ares-1", "running": True, "session_id": "3c4d5e6f-1794000003", "session_title": "ares-1"}],
         director_row("conductor-director\U0000200b ghp_" + "A1b2C3d4" * 5))
+    # Two stewards, each with an open question of its own (M35 of the dashboard's whole-branch review): each lists its
+    # own `stq:` items and not the other's.
+    session_item(ctx, "stq:nix-steward:nix-4", "poll", "steward", "5e6f7a8b-1794003600", "2026-11-07T22:10:40.000Z",
+                 stream="blocking")
+    session_item(ctx, "stq:ares-steward:ares-1", "poll", "steward", "0a1b2c3d-1794000000", "2026-11-07T22:09:00.000Z",
+                 stream="blocking")
     async def go():
         async with client_for(build_app(ctx)) as c:
             body = await (await get(c, d, "/v1/fleet")).json()
@@ -515,15 +521,15 @@ def test_the_fleet_lists_the_director_and_the_stewards_each_with_every_key_and_i
                  "steward": {"status": {"at": "2026-11-07T22:40:00.000Z", "tick": 15, "open": 2, "active": 1,
                                         "waiting_john": 1, "last_post_at": "2026-11-07T22:00:00.000Z",
                                         "doorbell": "ok"},
-                             "stale": False, "paused_since": None, "open_questions": [],
+                             "stale": False, "paused_since": None, "open_questions": ["stq:nix-steward:nix-4"],
                              "purpose": "Keep every host's Nix configuration building and pinned (John, in this "
                                         "pane, 20261107T213000Z)"}},
                 {"name": "ares-steward", "role": "steward", "session_id": None, "title": "ares-steward",
                  "host": "hera", "topic": None, "text_version": None, "text_ok": None, "answers_enabled": False,
                  "running": False, "chat_id": None,
                  # its files were not read
-                 "steward": {"status": None, "stale": False, "paused_since": None, "open_questions": [],
-                             "purpose": None}}]
+                 "steward": {"status": None, "stale": False, "paused_since": None,
+                             "open_questions": ["stq:ares-steward:ares-1"], "purpose": None}}]
     run(go())
 
 def test_a_stewards_answers_follow_its_gate_and_its_text_version_is_steward_state_jsons(tmp_path):
