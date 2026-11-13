@@ -46,7 +46,8 @@ public struct RowActions: Equatable, Sendable {
     /// The swipe from the leading edge: the item's answers, or only `Open`.
     public let leading: [RowAction]
     public let leadingFullSwipe: Bool
-    /// The swipe from the trailing edge: Read (Done for now on a chat), then Chat.
+    /// The swipe from the trailing edge: Read (Done for now on a chat), then Chat where it opens a chat without a hold
+    /// (`EscapeAction.openChat`, `.ownChat`).
     public let trailing: [RowAction]
     public let trailingFullSwipe: Bool
     /// The long-press menu: both swipes' actions, then Open pane, Not a question and Copy id, where they apply.
@@ -95,7 +96,10 @@ public struct RowActions: Equatable, Sendable {
         }
 
         var trailing: [RowAction] = [item.isChatId ? .doneForNow : .read]
-        if item.escapes.chat?.enabled == true { trailing.append(.chat) }
+        // Chat only where it types nothing into the session's form: a held Chat types into a menu or a dialog, so it goes from
+        // the item screen, where the form is shown whole (§6.7).
+        let chat = EscapeAction.chat(for: item)
+        if chat == .openChat || chat == .ownChat { trailing.append(.chat) }
         let closesOnFullSwipe = item.kind == .notice || (item.isChatId && item.ask == nil)
         let trailingFullSwipe = mayAct && closesOnFullSwipe
 

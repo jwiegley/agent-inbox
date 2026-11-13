@@ -488,7 +488,9 @@ import AgentInboxFixtures
     @Test func theTrailingSwipeIsReadOrDoneForNowThenChatWhereItIsEnabled() {
         #expect(actions(poll()).trailing == [.read])
         let chatEnabled = Escape(enabled: true, via: .routerChat, reason: nil)
-        #expect(actions(poll { $0.escapes.chat = chatEnabled }).trailing == [.read, .chat])
+        #expect(actions(poll { $0.escapes.chat = chatEnabled }).trailing == [.read], "a held Chat goes from the item screen")
+        let byConductor = Escape(enabled: true, via: .conductor, reason: nil)
+        #expect(actions(poll { $0.escapes.chat = byConductor }).trailing == [.read, .chat])
         #expect(actions(poll { $0.escapes.chat = Escape(enabled: false, via: nil, reason: "Needs the pane for now") }).trailing == [.read])
         #expect(actions(item("stq:ingest-steward:ingest-2")).trailing == [.read, .chat])
         #expect(actions(item(noticeId)).trailing == [.read])

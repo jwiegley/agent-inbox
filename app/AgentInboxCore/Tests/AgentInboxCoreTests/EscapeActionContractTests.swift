@@ -78,4 +78,17 @@ import AgentInboxFixtures
         let dialog = item("qna:4e7a1c9b0d2f")
         #expect(offersOptions(dialog) && reply(dialog) == nil)
     }
+
+    /// A row offers Chat only where Chat types nothing into the session's form, an unheld Chat or a chat's own: a held Chat
+    /// types into a menu or a dialog, so it goes from the item screen, where the form is shown whole (§6.7).
+    @Test func aRowOffersChatOnlyWhereItTypesNothing() {
+        let none = LocalState(sending: [], queued: [], notSent: [:], opened: [])
+        func trailing(_ id: String) -> [RowAction] {
+            RowActions.make(item: item(id), local: none, fullSwipeEnabled: true).trailing
+        }
+        #expect(trailing("qna:2b3b5c56de32") == [.read], "the poll's Chat about this is held")
+        #expect(trailing("qna:4e7a1c9b0d2f") == [.read], "the permission dialog's No, then chat is held")
+        #expect(trailing("qna:4a5b6c7d8e9f") == [.read, .chat], "the prose yes/no's Chat goes by the conductor")
+        #expect(trailing("chat:0a1b2c3d-1794000000") == [.doneForNow, .chat], "the prose chat's own")
+    }
 }

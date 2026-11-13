@@ -569,22 +569,27 @@ private struct SceneCover: UIViewRepresentable {
     }
 }
 
-/// Where Chat on an item leads (§6.9, C3.4), from its row or its screen: a chat's own screen, a `page:` chat's among them;
-/// else the chat hera opens for the item, `POST /v1/items/{id}/chat`, which also corrects a full-swipe answer to it (§5.6);
-/// else the line to show for 2 s: hera's refusal as it stands, such as `Chat with this session in the pane for now.`, or the
-/// offline line when no listener answered. A 2xx that cannot be read, or a pairing that has ended, opens nothing and says
-/// nothing.
+/// Where Chat on an item leads (§6.9, C3.3, C3.4), from its row or its screen, as `EscapeAction.chat(for:)` decides it: a
+/// chat's own screen, a `page:` chat's among them; the chat hera opens for the item, `POST /v1/items/{id}/chat` unheld, which
+/// also corrects a full-swipe answer to it (§5.6); or Chat about this, a held Chat (`AnswerFlow.heldChat(on:text:asCommand:)`),
+/// whose strip says it is held, with its Undo, and whose session's chat opens once hera holds it. A refusal shows on the
+/// screen's line for 2 s: hera's as it stands, such as `Chat with this session in the pane for now.`, the device's own, or
+/// the offline line when no listener answered. A 2xx that cannot be read, or a pairing that has ended, opens nothing and
+/// says nothing, and so do No, then chat, whose sheet only the item screen and a chat's pinned bar open, and an item
+/// without a Chat the app carries.
 enum ChatOpening {
     case opened(Destination)
     case refused(String)
     case nothing
 
-    /// Chat on `item` for the screen that asked: its chat's screen goes on `path`, and hera's refusal, or the offline line,
-    /// shows on `line` for 2 s. Every screen that offers Chat opens it through here, so that they open it alike.
+    /// Chat on `item` for the screen that asked: its chat's screen goes on `path`, unless it is the screen shown already, as
+    /// for Chat about this on a question pinned in its own session's chat, which then stays as it is; and a refusal, or the
+    /// offline line, shows on `line` for 2 s. Every screen that offers Chat opens it through here, so that they open it alike.
     @MainActor
     static func chat(from item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async {
         switch await open(item, app: app) {
-        case .opened(let destination): path.wrappedValue.append(destination)
+        case .opened(let destination):
+            if path.wrappedValue.last != destination { path.wrappedValue.append(destination) }
         case .refused(let text): line.show(text, sleep: app.sleep)
         case .nothing: break
         }
@@ -592,7 +597,17 @@ enum ChatOpening {
 
     @MainActor
     private static func open(_ item: Item, app: InboxApp) async -> ChatOpening {
-        if item.kind == .chat { return .opened(.chat(item.id)) }
+        switch EscapeAction.chat(for: item) {
+        case .ownChat: return .opened(.chat(item.id))
+        case .openChat: return await openUnheld(item, app: app)
+        case .heldChat: return await hold(item, app: app)
+        default: return .nothing
+        }
+    }
+
+    /// The chat hera opens for `item` at once, unheld (C3.4).
+    @MainActor
+    private static func openUnheld(_ item: Item, app: InboxApp) async -> ChatOpening {
         guard let client = app.client else { return .nothing }
         do {
             let opened = try await client.call(.chatFromItem(itemId: item.id))
@@ -604,6 +619,19 @@ enum ChatOpening {
             return .refused(Lines.offline(lastSynced: app.lastHeard.map { Lines.hm($0, app.timeZone) }))
         } catch {
             return .nothing
+        }
+    }
+
+    /// Chat about this on `item`, held (C3.3): the session's chat hera's 202 names, or the flow's refusal. An outcome the
+    /// device cannot tell is the strip's to say.
+    @MainActor
+    private static func hold(_ item: Item, app: InboxApp) async -> ChatOpening {
+        guard let flow = app.flow else { return .nothing }
+        let held = await flow.heldChat(on: item, text: nil, asCommand: false)
+        switch held.result {
+        case .held: return held.chatId.map { .opened(.chat($0)) } ?? .nothing
+        case .refused(let line): return .refused(line)
+        case .queued, .uncertain: return .nothing
         }
     }
 }

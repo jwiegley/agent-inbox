@@ -11,8 +11,11 @@ import SwiftUI
 /// break; only ⌘Return and Send send, and Esc cancels.
 ///
 /// The text is the flow's (`AnswerFlow.sheetDraft(for:form:)`, `keepTyping`), so that an unsent text, a refused one or one
-/// an Undo put back is there when the sheet opens again (§9.5). Send awaits the flow: once hera holds the write the sheet
-/// closes and says so (`sent`), with the chat hera names for a No, then chat; anything else keeps it open on the draft's line.
+/// an Undo put back is there when the sheet opens again (§9.5). Send awaits the flow: a Reply goes as a held Reply, and a No,
+/// then chat's text as a held Chat (`AnswerFlow.heldChat(on:text:asCommand:)`), which, when hera asks whether a text that
+/// starts with `!` or `/` goes as a command, asks John `Send as a command?` and goes again on Yes. Once hera holds the write
+/// the sheet closes and says so (`sent`), with the chat hera names for a No, then chat; anything else keeps it open on the
+/// draft's line.
 struct ReplySheet: View {
     let item: Item
     let form: SheetDraft.Form
@@ -23,6 +26,8 @@ struct ReplySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var sending = false
+    /// Whether hera asked whether the No, then chat's text goes as a command (C11.1 `confirm_command`).
+    @State private var askingCommand = false
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -71,7 +76,7 @@ struct ReplySheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        Task { await send() }
+                        Task { await send(asCommand: false) }
                     } label: {
                         Text(verbatim: Lines.send)
                     }
@@ -80,6 +85,16 @@ struct ReplySheet: View {
                     .disabled(text.isEmpty || sending)
                     .accessibilityIdentifier("reply-send")
                 }
+            }
+        }
+        .confirmationDialog(Text(verbatim: Lines.sendAsCommand), isPresented: $askingCommand, titleVisibility: .visible) {
+            Button {
+                Task { await send(asCommand: true) }
+            } label: {
+                Text(verbatim: Lines.yes)
+            }
+            Button(role: .cancel) {} label: {
+                Text(verbatim: Lines.cancel)
             }
         }
         // At full height from the start, since the keyboard rises with it.
@@ -105,8 +120,9 @@ struct ReplySheet: View {
         return draft.line
     }
 
-    /// Sends the text through the flow, and closes the sheet once hera holds it.
-    private func send() async {
+    /// Sends the text through the flow, a No, then chat's `asCommand` once John has said Yes to `Send as a command?`, and
+    /// closes the sheet once hera holds it.
+    private func send(asCommand: Bool) async {
         guard !text.isEmpty, !sending else { return }
         sending = true
         defer { sending = false }
@@ -117,7 +133,8 @@ struct ReplySheet: View {
             result = await flow.reply(item, text: text)
             chatId = nil
         case .noThenChat:
-            let held = await flow.heldChat(on: item, text: text, asCommand: false)
+            let held = await flow.heldChat(on: item, text: text, asCommand: asCommand)
+            askingCommand = held.asksCommand
             result = held.result
             chatId = held.chatId
         }

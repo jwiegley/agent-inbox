@@ -11,7 +11,9 @@ import os
 /// of the chat's session, or of its steward, each on the item screen's pinned panel, answered with path `screen`, and kept
 /// at the version John read when it changes, under `Changed · Show new version`, until he takes the new one (§6.8), and kept
 /// in place once it resolves, with Next, until the screen closes; while John writes, each collapses to its question's line
-/// and its bar, so that the messages keep their room. Then come the chips, the composer, the line about the last send, and
+/// and its bar, so that the messages keep their room. A pinned question's Chat is offered only where it is held: Chat about
+/// this, after which the chat stays as it is, or No, then chat's sheet over it (§6.9, C3.3); a held Chat's Undo on a chat it
+/// opened over the item's screen goes back to that screen. Then come the chips, the composer, the line about the last send, and
 /// Done for now, or Next straight after a send. A chat that takes no text from the device, such as a page's, has the item
 /// screen's needs-the-pane bar in their place, Pane and Not a question (`AnswerBarView`), then Mark read, or Done for now for
 /// a `chat:` id. A confirmation hera asks for shows as a dialog, `Send as a command?` or `Confirm: {effect}.` (C3.4).
@@ -42,6 +44,8 @@ struct ChatView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @Environment(\.openWindow) private var openWindow
+    /// Pops the chat off the stack it was pushed on (`returnAfterUndo(_:)`).
+    @Environment(\.dismiss) private var dismiss
     /// Whether going on from the chat, opened alone on its stack, goes to the pass's next item: from the stream, yes; on the
     /// iPad, from the conductors or the history beside it, no, it goes back to them.
     @Environment(\.chatGoesOnToThePass) private var goesOnToThePass
@@ -67,8 +71,12 @@ struct ChatView: View {
     @State private var copies = ItemCopies()
     /// The confirmation hera asked for, as the dialog shows it.
     @State private var asked: ChatPrompt?
-    /// The pinned question a Reply's sheet is open on.
+    /// The pinned question a Reply's sheet, or No, then chat's, is open on.
     @State private var replying: PinnedReply?
+    /// A line shown for 2 s on the panel of the pinned question whose Chat about this was refused (`ChatOpening`), and that
+    /// question's id.
+    @State private var notice = TransientLine()
+    @State private var noticeOn: String?
     /// Counts the answers given on the pinned bars, each a light haptic (§6.5).
     @State private var answers = 0
     /// The questions pinned above the composer, as the store held them at the stream's last update (`refreshPinned()`), never
@@ -113,7 +121,7 @@ struct ChatView: View {
             .onChange(of: openings) { scrollToReading(proxy) }
         }
         .safeAreaBar(edge: .top) {
-            StripView(app: app)
+            StripView(app: app, undone: returnAfterUndo)
                 .padding(.horizontal)
         }
         .safeAreaBar(edge: .bottom) {
@@ -251,8 +259,9 @@ struct ChatView: View {
             item: item, version: copies.version(of: item.id), now: app.now(), timeZone: app.timeZone,
             size: TypeSize(typeSize), local: app.local, connection: app.connection)
         return PinnedPanelView(
-            screen: shown.content, bar: Self.pinned(shown.bar), hasDeadline: shown.item.deadline != nil, notice: nil,
-            actions: pinnedActions(item), swiped: { _ in }, collapsed: writing, offlineLine: shown.offlineLine)
+            screen: shown.content, bar: Self.pinned(shown.bar, of: item), hasDeadline: shown.item.deadline != nil,
+            notice: noticeOn == item.id ? notice.text : nil, actions: pinnedActions(item), swiped: { _ in },
+            collapsed: writing, offlineLine: shown.offlineLine)
     }
 
     /// The chat's own panel. A chat that takes text has the chips while the composer is empty, the composer, the line about
@@ -509,6 +518,7 @@ struct ChatView: View {
         AnswerBarActions(
             answer: { option in answer(item, key: option.key, condition: nil) },
             reply: { reply(on: item) },
+            chat: { chat(on: item) },
             more: { write(.more, on: item) },
             pane: openPane(of: item),
             notAQuestion: { write(.noise, on: item) },
@@ -524,8 +534,9 @@ struct ChatView: View {
         replying = PinnedReply(item: item, action: action)
     }
 
-    /// The sheet `request` opens over the chat: the steward's letters and condition, answered as an option is, or the text
-    /// sheet, sent as a held Reply, after which the chat stays as it is.
+    /// The sheet `request` opens over the chat: the steward's letters and condition, answered as an option is; the text
+    /// sheet, sent as a held Reply; or No, then chat's, sent as a held Chat. After either text the chat stays as it is, for
+    /// the chat a pinned question's No, then chat opens is its session's, this one; another that hera names opens over it.
     @ViewBuilder
     private func replySheet(_ request: PinnedReply) -> some View {
         switch request.action {
@@ -533,13 +544,43 @@ struct ChatView: View {
             StewardReplySheet(item: request.item) { key, condition in
                 answer(request.item, key: key, condition: condition)
             }
-        case .textSheet:
+        case .textSheet, .noThenChatSheet:
             if let flow = app.flow {
-                ReplySheet(item: request.item, form: .reply, flow: flow) { _ in }
+                let form: SheetDraft.Form = request.action == .textSheet ? .reply : .noThenChat
+                ReplySheet(item: request.item, form: form, flow: flow) { opened in
+                    guard let opened, opened != chatId, path.last == .chat(chatId) else { return }
+                    path.append(.chat(opened))
+                }
             }
         default:
             EmptyView()
         }
+    }
+
+    /// Chat on a pinned question, `item`, as `EscapeAction.chat(for:)` decides it (§6.9, C3.3): Chat about this is held
+    /// through `ChatOpening`, and the chat stays as it is, its one composer with it, since the chat hera names is this one;
+    /// No, then chat opens its text sheet over the chat. The bar offers no other Chat (`pinned(_:of:)`).
+    private func chat(on item: Item) {
+        switch EscapeAction.chat(for: item) {
+        case .heldChat:
+            noticeOn = item.id
+            Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
+        case .noThenChatSheet:
+            replying = PinnedReply(item: item, action: .noThenChatSheet)
+        default:
+            return
+        }
+    }
+
+    /// Undo on the strip, or Z, asked to undo the write to `target`: a held Chat's on the item screen beneath the chat it
+    /// opened takes the screen back to that item, whose pager shows it again. Any other Undo, as one of a pinned question's
+    /// Chat about this in its own session's chat, with no item beneath, leaves the screen as it is. The chat is popped by
+    /// `dismiss`, not by a write to `path`: in the iPad's detail column, whose stack is `path` past its first screen through
+    /// a computed binding, a write that keeps the first screen left the chat on screen (iOS 26.4.1 Simulator), and the pop
+    /// writes `path` back through that binding.
+    private func returnAfterUndo(_ target: String) {
+        guard target != chatId, path.last == .chat(chatId), path.dropLast().last == .item(target) else { return }
+        dismiss()
     }
 
     /// What Pane does on the chat's bars (§6.9): on the needs-the-pane bar it opens the pane of the chat's session, and on a
@@ -616,7 +657,7 @@ struct ChatView: View {
             case .send, .next: return nil
             }
         case .undo:
-            return app.undoCommand()
+            return app.undoCommand(then: returnAfterUndo)
         case .escape:
             if writing {
                 return {
@@ -650,12 +691,14 @@ struct ChatView: View {
         let generation: Int
     }
 
-    /// A pinned question's bar: the item screen's, without the Chat that would open this same chat, and stacked from AX3 up
-    /// without the Context button the item screen keeps there, since the chat shows no context.
-    private static func pinned(_ bar: AnswerBar) -> AnswerBar {
-        guard case .options(let buttons, let all, let reply, _, let more, let style, let armed) = bar else { return bar }
+    /// A pinned question's bar, `item`'s: the item screen's, and stacked from AX3 up without the Context button the item
+    /// screen keeps there, since the chat shows no context. It keeps Chat where Chat is held, Chat about this or No, then
+    /// chat (`EscapeAction.chat(for:)`), and drops it where Chat would only open this same chat.
+    private static func pinned(_ bar: AnswerBar, of item: Item) -> AnswerBar {
+        guard case .options(let buttons, let all, let reply, let chat, let more, let style, let armed) = bar else { return bar }
+        let held = [.heldChat, .noThenChatSheet].contains(EscapeAction.chat(for: item))
         return .options(
-            buttons: buttons, moreSheet: all, reply: reply, chat: nil, more: more,
+            buttons: buttons, moreSheet: all, reply: reply, chat: held ? chat : nil, more: more,
             style: style == .fullWidth ? .stacked : style, armed: armed)
     }
 
@@ -668,7 +711,8 @@ struct ChatView: View {
     }
 }
 
-/// The pinned question a Reply's sheet is open on, and which sheet (`EscapeAction.reply(for:)`).
+/// The pinned question a Reply's sheet, or No, then chat's, is open on, and which sheet (`EscapeAction.reply(for:)`,
+/// `EscapeAction.chat(for:)`).
 private struct PinnedReply: Identifiable {
     let item: Item
     let action: EscapeAction

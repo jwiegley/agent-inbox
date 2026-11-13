@@ -99,6 +99,78 @@ final class DialogUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Undo"].exists)
     }
 
+    // MARK: Chat from a card (Task 8)
+
+    /// Chat about this on the poll is held, with its Undo on the strip, and opens the session's chat.
+    func testChatAboutThisHoldsThenOpensTheChat() {
+        chatAboutThePoll()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.navigationBars["ares-pipeline"].exists)
+    }
+
+    /// The Undo of a held Chat on the chat it opened goes back to the item, whose question shows again.
+    func testUndoOfAHeldChatReturnsToTheItem() {
+        chatAboutThePoll()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))   // the chat has gone, once it slides out
+    }
+
+    /// No, then chat on the permission dialog takes John's text under the command, holds it, and opens the session's chat.
+    /// Run on the iPad Pro 13-inch (M5) as well.
+    func testNoThenChatTakesTextThenHolds() {
+        app.row("qna:4e7a1c9b0d2f").tap()
+        let chat = app.buttons["Chat (No, then chat)"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 60))
+        chat.tap()
+        let field = app.textFields["reply-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["pytest -q gateway/tests"].exists)
+        XCTAssertEqual(field.placeholderValue, "What should the agent do instead?")
+        field.typeText("Run only the fast tests.")
+        app.buttons["reply-send"].tap()
+        XCTAssertTrue(app.staticTexts["No, then chat · ingest-worker-2"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["Undo"].exists)
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.navigationBars["ingest-worker-2"].exists)   // the chat chat:c3d4e5f6-1794010000
+    }
+
+    /// A pinned question's Chat in its own session's chat holds and stays in that chat: no second chat screen is stacked.
+    func testChatAboutThisFromTheChatsOwnPinnedBarStaysInTheChat() {
+        app.row("chat:0a1b2c3d-1794000000").tap()
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 60))
+        chat.tap()
+        XCTAssertTrue(app.staticTexts["Chat · ares-pipeline"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["Undo"].exists)
+        XCTAssertEqual(app.textFields.matching(identifier: "composer").count, 1)
+        XCTAssertTrue(app.navigationBars["ares-pipeline"].exists)
+    }
+
+    /// The prose yes/no's Chat, by the conductor, opens its session's empty chat at once: nothing is held.
+    func testAProseYesNosChatOpensItsSessionsEmptyChat() {
+        app.row("qna:4a5b6c7d8e9f").tap()
+        let chat = app.buttons["Chat"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 60))
+        chat.tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["Undo"].exists)   // no strip: not held
+        // An empty chat out of the stream offers Next, not Done for now, once Task 9 lands.
+        XCTExpectFailure("Task 9")
+        XCTAssertFalse(app.buttons["done-for-now"].exists)
+        XCTAssertTrue(app.buttons["Next"].exists)
+    }
+
+    /// Opens the poll and taps its Chat, Chat about this: the strip says it is held, with its Undo.
+    private func chatAboutThePoll() {
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(app.staticTexts["Chat · ares-pipeline"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["Undo"].exists)
+    }
+
     /// Opens the poll, types R, and writes `Both.` in the text sheet R opens.
     private func replyFromTheKeyboard() {
         app.row("qna:2b3b5c56de32").tap()

@@ -101,7 +101,7 @@ extension AnswerBar {
     ///    without its row id or fingerprint, needs the pane with `Answer in the pane.` again.
     /// 4. `uncertain` or `not_applied`: `.settled`, on the gateway's reason, else on its receipt's line. Being re-read:
     ///    `.settled`, on `Changed in the pane: re-reading`.
-    /// 5. A notice: `.notice`, with its Chat.
+    /// 5. A notice: `.notice`, with its Chat, enabled as rule 8 enables an options bar's.
     /// 6. A steward question whose options are all disabled: `.stewardNotReady`, under its first option's reason, in the
     ///    style its options would take.
     /// 7. Queued, in place of the answers the item would otherwise offer (rulings on Task 21's screen, Task 25b, and on Task
@@ -113,11 +113,12 @@ extension AnswerBar {
     ///    refusing option, the one whose label begins with the word `no` or `cancel` in any case, first, its key unchanged.
     ///    Reply is `Reply (letter, condition)` for a steward's condition, Chat is `Chat (No, then chat)` for that `via`, and a
     ///    steward question has More. Reply is enabled exactly when `EscapeAction.reply(for:)` gives it an action: a
-    ///    steward's condition or the router's free text (C1.2). Chat and More are enabled only when the gateway enables them
-    ///    and their `via` is one slice 1 carries out: the conductor or a discussion for Chat, the conductor for More. An
-    ///    enabled escape the app does not carry out, a `via` the contracts list for it or none, shows disabled with `Needs the
-    ///    pane for now`; a disabled one keeps the gateway's reason. A `via` outside the escape's own list is a value this
-    ///    build does not know, which rule 3 has sent to the pane (ruling on Task 21's `via`, Task 25b).
+    ///    steward's condition or the router's free text (C1.2). Chat is enabled exactly when `EscapeAction.chat(for:)` gives
+    ///    it one: the conductor or a discussion, Chat about this or No, then chat (C1.2, C3.3). More is enabled only when the
+    ///    gateway enables it and its `via` is the conductor. An enabled escape the app does not carry out, a `via` the
+    ///    contracts list for it or none, shows disabled with `Needs the pane for now`; a disabled one keeps the gateway's
+    ///    reason. A `via` outside the escape's own list is a value this build does not know, which rule 3 has sent to the pane
+    ///    (ruling on Task 21's `via`, Task 25b).
     static func make(item: Item, displayedDigest: String?, size: TypeSize, local: LocalState) -> AnswerBar {
         if local.sending.contains(item.id) {
             return .settled(line: local.sendingLines[item.id] ?? Lines.sending(key: appAnswerOnItsWay(of: item)?.choice))
@@ -141,7 +142,7 @@ extension AnswerBar {
             return .settled(line: Lines.changedInThePane)
         }
         if item.kind == .notice {
-            return .notice(chat: item.escapes.chat.map(chatButton))
+            return .notice(chat: item.escapes.chat.map { chatButton($0, on: item) })
         }
 
         let options = item.options ?? []
@@ -160,7 +161,7 @@ extension AnswerBar {
             buttons: buttons,
             moreSheet: options.count > 4 ? options.map(barButton) : nil,
             reply: item.escapes.reply.map { replyButton($0, on: item) },
-            chat: item.escapes.chat.map(chatButton),
+            chat: item.escapes.chat.map { chatButton($0, on: item) },
             more: more,
             style: style(of: buttons, size: size),
             armed: item.isRiskyOrProtected)
@@ -244,10 +245,11 @@ extension AnswerBar {
         return button(escape, title: title, carried: EscapeAction.reply(for: item) != .none)
     }
 
-    private static func chatButton(_ escape: Escape) -> EscapeButton {
+    /// `item`'s Chat, `escape`: enabled exactly when `EscapeAction.chat(for:)` gives it an action.
+    private static func chatButton(_ escape: Escape, on item: Item) -> EscapeButton {
         button(
             escape, title: escape.via == .noThenChat ? Lines.chatAfterNo : Lines.chatAction,
-            carried: escape.via.map([.conductor, .discussion].contains) == true)
+            carried: EscapeAction.chat(for: item) != .none)
     }
 
     private static func moreButton(_ escape: Escape) -> EscapeButton {

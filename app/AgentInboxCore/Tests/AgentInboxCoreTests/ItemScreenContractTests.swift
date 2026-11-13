@@ -439,10 +439,7 @@ import AgentInboxFixtures
             (nil, nil),
             (Escape(enabled: true, via: "conductor", reason: nil), EscapeButton(title: "Chat", enabled: true, reason: nil)),
             (Escape(enabled: true, via: "discussion", reason: nil), EscapeButton(title: "Chat", enabled: true, reason: nil)),
-            (
-                Escape(enabled: true, via: "router-chat", reason: nil),
-                EscapeButton(title: "Chat", enabled: false, reason: "Needs the pane for now")
-            ),
+            (Escape(enabled: true, via: "router-chat", reason: nil), EscapeButton(title: "Chat", enabled: true, reason: nil)),
             (
                 Escape(enabled: false, via: "conductor", reason: "Chat with this session in the pane for now."),
                 EscapeButton(title: "Chat", enabled: false, reason: "Chat with this session in the pane for now.")
@@ -627,16 +624,16 @@ import AgentInboxFixtures
         #expect(Lines.needsThePaneForNow == pane)
     }
 
-    @Test func chatIsEnabledOnlyByTheConductorOrADiscussion() {
+    @Test func chatIsEnabledWhereTheAppCarriesIt() {
         let pane = "Needs the pane for now"
         let table: [(Escape?, EscapeButton?)] = [
             (nil, nil),
             (Escape(enabled: true, via: "conductor", reason: nil), EscapeButton(title: "Chat", enabled: true, reason: nil)),
             (Escape(enabled: true, via: "discussion", reason: nil), EscapeButton(title: "Chat", enabled: true, reason: nil)),
-            (Escape(enabled: true, via: "router-chat", reason: nil), EscapeButton(title: "Chat", enabled: false, reason: pane)),
+            (Escape(enabled: true, via: "router-chat", reason: nil), EscapeButton(title: "Chat", enabled: true, reason: nil)),
             (
                 Escape(enabled: true, via: "no-then-chat", reason: nil),
-                EscapeButton(title: "Chat (No, then chat)", enabled: false, reason: pane)
+                EscapeButton(title: "Chat (No, then chat)", enabled: true, reason: nil)
             ),
             (
                 Escape(enabled: false, via: "no-then-chat", reason: pane),

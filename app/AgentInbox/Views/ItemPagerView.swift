@@ -408,8 +408,8 @@ struct ItemPagerView: View {
         replying = ReplyRequest(item: item, action: action)
     }
 
-    /// The sheet `request` opens: the steward's letters and condition, answered as an option is, or the text sheet, sent as
-    /// a held Reply.
+    /// The sheet `request` opens: the steward's letters and condition, answered as an option is; the text sheet, sent as a
+    /// held Reply; or No, then chat's text sheet, sent as a held Chat.
     @ViewBuilder
     private func replySheet(_ request: ReplyRequest) -> some View {
         switch request.action {
@@ -417,9 +417,10 @@ struct ItemPagerView: View {
             StewardReplySheet(item: request.item) { key, condition in
                 answer(key, condition: condition, on: request.item)
             }
-        case .textSheet:
+        case .textSheet, .noThenChatSheet:
             if let flow = app.flow {
-                ReplySheet(item: request.item, form: .reply, flow: flow) { chatId in
+                let form: SheetDraft.Form = request.action == .textSheet ? .reply : .noThenChat
+                ReplySheet(item: request.item, form: form, flow: flow) { chatId in
                     sent(chatId, from: request.item)
                 }
             }
@@ -428,17 +429,31 @@ struct ItemPagerView: View {
         }
     }
 
-    /// A text sheet's write on `item` is held (C3.3): with no chat to open, the pager goes on from the item, as after an
-    /// answer, and the time log closes it as answered.
+    /// A text sheet's write on `item` is held (C3.3). A Reply's, with no chat to open, goes on from the item, as after an
+    /// answer, and the time log closes it as answered; a No, then chat's opens the session's chat hera names, `chatId`, over
+    /// the pager, whose Undo comes back to the item (`ChatView`).
     private func sent(_ chatId: String?, from item: Item) {
-        guard chatId == nil, item.id == pager.current else { return }
+        if let chatId {
+            guard path.last == .item(first) else { return }
+            path.append(.chat(chatId))
+            return
+        }
+        guard item.id == pager.current else { return }
         close(item.id, .answered)
         go(to: pager.next(in: walk()), forward: true)
     }
 
-    /// Chat on `item` (§6.9, C3.4): its chat's screen, or hera's refusal for 2 s (`ChatOpening`).
+    /// Chat on `item` (§6.9, C3.3, C3.4), as `EscapeAction.chat(for:)` decides it: No, then chat's text sheet; else its chat's
+    /// screen, a held Chat about this's among them, or the refusal for 2 s (`ChatOpening`).
     private func openChat(from item: Item) {
-        Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
+        switch EscapeAction.chat(for: item) {
+        case .noThenChatSheet:
+            replying = ReplyRequest(item: item, action: .noThenChatSheet)
+        case .none:
+            return
+        default:
+            Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
+        }
     }
 
     /// Pane on `item` (§6.9): the pane of the session that asks it, over the pager, while the pager is the screen shown; `nil`,
@@ -662,7 +677,8 @@ extension View {
     }
 }
 
-/// The item a Reply's sheet is open on, and which sheet (`EscapeAction.reply(for:)`).
+/// The item a Reply's sheet, or No, then chat's, is open on, and which sheet (`EscapeAction.reply(for:)`,
+/// `EscapeAction.chat(for:)`).
 private struct ReplyRequest: Identifiable {
     let item: Item
     let action: EscapeAction
