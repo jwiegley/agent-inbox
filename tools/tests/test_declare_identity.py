@@ -30,6 +30,17 @@ class DescentTests(unittest.TestCase):
         self.assertEqual(d.process_table(TABLE), {1: 0, 4242: 1, 800: 4242, 900: 800, 777: 1})
         self.assertEqual(d.process_table("junk\n5 x\n7\n 8 2 extra\n\n  9   3\n"), {9: 3})
 
+    def test_a_digit_run_longer_than_a_process_id_is_passed_over(self):
+        with self.subTest(digits=11):   # ten digits are read, and eleven are some other line
+            self.assertEqual(d.pane_sessions("1234567890 ten\n12345678901 eleven\n9 ok\n"), {1234567890: "ten", 9: "ok"})
+            self.assertEqual(d.process_table("1234567890 1\n12345678901 1\n1 12345678901\n9 3\n"), {1234567890: 1, 9: 3})
+        with self.subTest(digits=5000):   # a forged line that int() itself refuses, from Python 3.11 on: no exception
+            forged = "9" * 5000
+            self.assertEqual(d.pane_sessions(forged + " forged\n9 ok\n"), {9: "ok"})
+            self.assertEqual(d.process_table(forged + " 1\n1 " + forged + "\n9 3\n"), {9: 3})
+            ask, _ = asks(PANES + forged + " forged\n", TABLE + forged + " 1\n")
+            self.assertEqual(d.find_session(900, ask), SESSION)
+
     def test_the_first_ancestor_that_is_a_panes_process(self):
         parents, panes = d.process_table(TABLE), d.pane_sessions(PANES)
         self.assertEqual(d.session_of(900, parents, panes), SESSION)
