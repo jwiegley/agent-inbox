@@ -15,6 +15,7 @@ from agent_inbox.devfleet.fixture_steward import respond
 from agent_inbox.devfleet.talkback import (LIVE, SCRIPTED, append, assistant_record, last_uuid, live_substate,
                                            read_live, scripted_reply, user_record, write_live)
 from agent_inbox.readers.stewards import StewardReader, parse_receipt, parse_status
+from agent_inbox.sources import VERSION
 
 S = "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 NOW = 1794090010.0  # 2026-11-07T22:20:10Z
@@ -119,7 +120,7 @@ def test_live_state_merges_into_list_show_and_output(tmp_path, capsys, monkeypat
     assert answered(capsys, "-p", "default", "session", "show", "--json", MENU_ID) == (0, row)
     code, output = answered(capsys, "session", "output", "--json", MENU_ID)
     assert output["content"] == "RECORDED 2" and output["content_version"] != before["content_version"]
-    assert output["content_version"] == fake_cli.content_version("RECORDED 2")
+    assert output["content_version"] == fake_cli.content_version("RECORDED 2", output["timestamp"])
     assert answered(capsys, "session", "output", "--json", "--if-version", output["content_version"], MENU_ID) == (
         0, {"success": True, "unchanged": True, "content_version": output["content_version"]})
     # a merge keeps what it does not name, and another session reads its own row still
@@ -262,6 +263,33 @@ def test_a_response_is_stamped_with_the_wall_clock_s_time_and_no_caller_gives_th
     assert read_live(tmp_path, MENU_ID) == {**said, "status": "waiting"}  # and nothing was written
     write_live(tmp_path, MENU_ID, response="RECORDED 2")  # the same words said again are said at the later time
     assert read_live(tmp_path, MENU_ID)["response_at"] == "2026-11-07T22:21:10.000Z"
+
+
+def test_the_same_words_said_again_are_a_new_version_and_are_not_answered_unchanged(tmp_path, capsys, monkeypatch):
+    # M9 of the dashboard's whole-branch review: agent-deck's version names the transcript's state, which every reply
+    # moves; a version of the words alone left `Noted.` said twice `unchanged`, and the gateway's said time at the first
+    dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    wall = SimpleNamespace(time=lambda: NOW, strftime=time.strftime, gmtime=time.gmtime)
+    monkeypatch.setattr(talkback, "time", wall)
+    output = lambda *flags: answered(capsys, "session", "output", "--json", *flags, MENU_ID)[1]
+    write_live(tmp_path, MENU_ID, response="Noted.")
+    first = output()
+    assert (first["content"], first["timestamp"]) == ("Noted.", "2026-11-07T22:20:10.000Z")
+    unchanged = {"success": True, "unchanged": True, "content_version": first["content_version"]}
+    assert output("--if-version", first["content_version"]) == unchanged
+    wall.time = lambda: NOW + 1.134
+    write_live(tmp_path, MENU_ID, response="Noted.")
+    again = output("--if-version", first["content_version"])
+    assert (again["content"], again["timestamp"]) == ("Noted.", "2026-11-07T22:20:11.134Z")  # the whole answer
+    assert again["content_version"] != first["content_version"] and again == output()
+    assert output("--if-version", again["content_version"]) == {**unchanged, "content_version": again["content_version"]}
+    assert again["content_version"] == fake_cli.content_version("Noted.", "2026-11-07T22:20:11.134Z")
+    # the version is one word of sixteen hexadecimal digits, a form the gateway keeps and sends back (`sources.VERSION`)
+    assert VERSION.fullmatch(again["content_version"]) and len(again["content_version"]) == 16
+    # a live state that names no response leaves the version as it is
+    write_live(tmp_path, MENU_ID, status="waiting")
+    assert output()["content_version"] == again["content_version"]
 
 
 def test_a_send_to_a_session_with_no_pane_is_refused_before_anything_is_read_or_typed(tmp_path, capsys, monkeypatch):

@@ -1971,7 +1971,7 @@ def test_a_call_through_a_remote_reads_that_remote_s_sessions_alone_and_a_refusa
     assert (out["session_id"], out["session_title"], out["role"]) == (REMOTE_ID, "dev-remote-workflow", "assistant")
     written = fleet_doc(cfg)["outputs"][REMOTE_ID]
     assert (out["content"], out["timestamp"]) == (written["content"], written["timestamp"])
-    assert out["content_version"] == fake_cli.content_version(written["content"])
+    assert out["content_version"] == fake_cli.content_version(written["content"], written["timestamp"])
     assert ask(*through, "--json", "--if-version", "0" * 16, REMOTE_ID).data == out  # another version: the whole answer
     pane = ask(*through, "--pane", "--json", REMOTE_ID).data  # a remote's session has no pane: its last response
     assert pane == {"success": True, "session_id": REMOTE_ID, "role": "pane", "content": written["content"]}
@@ -2284,6 +2284,9 @@ def test_a_set_clears_the_live_status_and_substate_of_a_remote_s_session_too_and
 
 # The fix wave after the dashboard's whole-branch review, slice C: the development fleet and the documents.
 
+from agent_inbox.readers.said import SaidReader
+from tests.helpers import make_ctx
+
 def earlier_fleet(doc, lacking):
     """fleet.json's `doc` as a build before this one wrote it: without the key `lacking`, or, for `outputs`, with each
     session's output the bare string that phase 2A wrote; `2A` is all of them at once, as hera's own development
@@ -2326,3 +2329,22 @@ def test_a_fleet_whose_files_hold_no_mail_is_not_this_builds(tmp_path):         
         assert not fleet._written(cfg), lacking
         (cfg.state_dir / "fleet" / "fleet.json").write_text(json.dumps(doc))
     assert fleet._written(cfg)
+
+
+def test_the_gateways_said_time_moves_when_a_fixture_says_the_same_words_again(tmp_path, monkeypatch):   # M9
+    # dev-positron's every reply is `Noted.` (`talkback._ANY`): the said read asks by `--if-version`, and keeps what it
+    # has on `unchanged`, so the second reply's time is served only if the stand-in's version moved with it
+    ctx = make_ctx(tmp_path, "dev"); fleet.write_fleet(ctx.cfg); deck = stand_in_runner(ctx.cfg)
+    ctx.run = deck; ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=deck); run(ctx.catalog.refresh_local())
+    session = ctx.catalog.session(POSITRON_ID); reader = SaidReader(ctx)
+    wall = SimpleNamespace(time=lambda: 1794090010.0, strftime=time.strftime, gmtime=time.gmtime)
+    monkeypatch.setattr(talkback, "time", wall)                                  # 2026-11-07T22:20:10Z
+    def read():
+        ctx.clock.advance(61); run(reader.ensure([session], fresh_s=60)); kept = reader.get(POSITRON_ID)
+        return kept.said, kept.at, kept.as_of == ctx.clock.now()
+    assert read()[0] == "The fixture evaluation passed on every lane."
+    talkback.write_live(ctx.cfg.state_dir, POSITRON_ID, response=talkback.scripted_reply("dev-positron", 0))
+    assert read() == ("Noted.", 1794090010.0, True) == read()                    # read, and then unchanged
+    wall.time = lambda: 1794090070.5
+    talkback.write_live(ctx.cfg.state_dir, POSITRON_ID, response=talkback.scripted_reply("dev-positron", 1))
+    assert read() == ("Noted.", 1794090070.5, True)                              # the same words, said a minute later

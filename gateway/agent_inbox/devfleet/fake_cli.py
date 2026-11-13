@@ -8,9 +8,9 @@ passes it:
   `last_activity_at` (`talkback`, Task 11) merged over it;
 - `session show --json <id>`: one of hera's sessions' rows, merged so;
 - `session output --json [--if-version <v>] <id>`: its last response, its live `response` over fleet.json's: `content`,
-  `content_version` and `timestamp`, when it was said, the live response's `response_at`, else the time that
-  fleet.json's `outputs` gives it; or only `{"unchanged": true}` with the version when `<v>` is the version it has;
-  `--if-version` never comes with `--pane`;
+  `timestamp`, when it was said, the live response's `response_at`, else the time that fleet.json's `outputs` gives
+  it, and `content_version`, which names the words with that time (`content_version`); or only `{"unchanged": true}`
+  with the version when `<v>` is the version it has; `--if-version` never comes with `--pane`;
 - `session output --pane --json <id>`: its pane, escape sequences and all; for a session with no pane, one whose row
   has no `tmux_session`, as every session has that the fleet only lists, its last response as the pane's text, and
   tmux is not run;
@@ -92,9 +92,11 @@ LIVE_ROW_KEYS = ("status", "substate", "last_activity_at")  # the live state mer
 FLEET_LISTS = ("sessions", "remotes", "conductors")  # fleet.json's keys that each hold a list
 
 
-def content_version(content: str) -> str:
-    """The version of a last response, as agent-deck names the transcript's state it was read from."""
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+def content_version(content: str, at: str) -> str:
+    """The version of a last response said at `at`, its `timestamp`: of the words with their time, as agent-deck's
+    names the state of the transcript it was read from, which every reply moves, so that the same words said again
+    are another version and a read by `--if-version` gets them whole, with their later time."""
+    return hashlib.sha256(f"{at}\n{content}".encode("utf-8")).hexdigest()[:16]
 
 
 def tmux_env(state: Path) -> dict[str, str]:
@@ -186,8 +188,9 @@ def _output(state: Path, fleet: dict, args: list[str], remote: dict | None = Non
     """`session output` with `args`, for a session of hera's, or of `remote`'s when the call came through one. A call
     that agent-deck would not take is refused before the remote is tried; a remote that is not reachable then fails
     it, whatever session it names. With `--pane`, a session that has a pane is read from it by tmux. Any other read
-    is of the session's last response: its live one, said at its `response_at`, else fleet.json's own with its time;
-    with `--pane`, it stands as the pane's text of a session that has none, and tmux is not run."""
+    is of the session's last response: its live one, said at its `response_at`, else fleet.json's own with its time,
+    its version made of both; with `--pane`, it stands as the pane's text of a session that has none, and tmux is not
+    run."""
     flags, session_id = _flags(args, OUTPUT_FLAGS)
     if "--json" not in flags:
         raise Refused("--json is required")
@@ -205,12 +208,12 @@ def _output(state: Path, fleet: dict, args: list[str], remote: dict | None = Non
     content = live.get("response", written["content"])
     if "--pane" in flags:
         return {"success": True, "session_id": session_id, "role": "pane", "content": content}
-    version = content_version(content)
+    said_at = live.get("response_at", written["timestamp"])
+    version = content_version(content, said_at)
     if flags.get("--if-version") == version:
         return {"success": True, "unchanged": True, "content_version": version}
     return {"success": True, "session_id": session_id, "session_title": row["title"], "role": "assistant",
-            "content": content, "content_version": version,
-            "timestamp": live.get("response_at", written["timestamp"])}
+            "content": content, "content_version": version, "timestamp": said_at}
 
 
 def _send(state: Path, fleet: dict, args: list[str]) -> dict:
