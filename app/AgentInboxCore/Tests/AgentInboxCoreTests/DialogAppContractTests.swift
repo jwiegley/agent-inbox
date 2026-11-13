@@ -128,6 +128,26 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         _ = await chatting.value
     }
 
+    /// M21, the app's half: a chat is pushed only while the app is in front, so that a call that comes back after the app
+    /// left the front opens no chat that would load Positron text after the purge; the views ask before each push.
+    @Test func aChatMayBePushedOnlyInFront() async throws {
+        let a = try await launched(platform(fake()))
+        await a.foreground()
+        #expect(a.mayPushChat)
+        await a.background()
+        #expect(!a.mayPushChat)
+        await a.foreground()
+        #expect(a.mayPushChat)
+    }
+
+    /// M23, the app's half: before anything of it is loaded, a chat's title is a fixed line, never its id: `Positron item`
+    /// for one a Positron item asked for, else `Chat`.
+    @Test func aChatsTitleBeforeItLoadsIsNeverItsId() {
+        #expect(RowPresentation.navigationTitleBeforeLoading(positron: true) == "Positron item")
+        #expect(RowPresentation.navigationTitleBeforeLoading(positron: false) == "Chat")
+        #expect(RowPresentation.navigationTitleBeforeLoading(positron: false) == Lines.kindSpoken(.chat))
+    }
+
     /// M31: a revocation closes the flow, and its sheet drafts go with it.
     @Test func aRevocationEmptiesTheSheetDrafts() async throws {
         let f = fake()

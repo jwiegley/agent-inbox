@@ -388,6 +388,38 @@ import AgentInboxFixtures
         #expect(other.sheetDrafts.isEmpty && fake.requests.isEmpty)
     }
 
+    // MARK: Undo's outcome
+
+    /// M8, the flow's half: whether an Undo took effect, waits, or was refused is a value the flow returns, so that a held
+    /// Chat's screen goes back to its item only after an Undo that took effect or waits, and stays after `Too late to undo`.
+    @Test func undoSaysWhatBecameOfIt() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        #expect(await f.undo() == .nothing)
+        _ = await f.heldChat(on: item(poll), text: nil, asCommand: false)
+        #expect(await f.undo() == .undone)
+
+        _ = await f.heldChat(on: item(permission), text: fastTests, asCommand: false)
+        clock.advance(4)
+        #expect(await f.undo() == .nothing, "past its hold, no Undo is offered")
+
+        let held = Holding(fake, holding: "/v1/items/\(poll)/chat")
+        let (g, _, _) = try make(held)
+        let chatting = Task { await g.heldChat(on: item(poll), text: nil, asCommand: false) }
+        try await held.arrived()
+        #expect(await g.undo() == .waiting)
+        held.release()
+        _ = await chatting.value
+    }
+
+    /// M8: hera's `Too late to undo: already sent.` is the Undo's outcome, as the strip says.
+    @Test func undoTooLateIsRefusedWithHerasLine() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        _ = await f.heldChat(on: item(poll), text: nil, asCommand: false)
+        fake.script("DELETE", "/v1/holds/", status: 409,
+                    json: #"{"error": {"code": "hold_applied", "reason": "Too late to undo: already sent.", "args": {}, "retry_after_s": null}}"#)
+        #expect(await f.undo() == .refused(line: "Too late to undo: already sent."))
+    }
+
     // MARK: Positron (C1.6)
 
     /// The triage's Positron held-Chat test, Review Focus 5's No, then chat half (the flow's part; the app's is

@@ -16,6 +16,17 @@ public enum FlowResult: Equatable, Sendable {
     case uncertain(line: String)
 }
 
+/// What became of John's Undo (M8): hera dropped the write (`undone`), or it will be dropped once its 202 comes back or a
+/// sync shows its hold (`waiting`); hera or the connection refused it, `line` the strip's, as `Too late to undo: already
+/// sent.` (`refused`); or there was nothing to undo (`nothing`). A screen that goes back to the item on an Undo goes on the
+/// first two, and stays on the others.
+public enum UndoOutcome: Equatable, Sendable {
+    case undone
+    case waiting
+    case refused(line: String)
+    case nothing
+}
+
 /// What became of a held Chat, Chat about this or No, then chat (C3.3): the tap's result; the session's chat that hera's 202
 /// names, which the app opens at once, `nil` for anything but a 202; and whether hera asks first whether the text goes as a
 /// command (C11.1's `confirm_command`), whose Yes sends it again with `asCommand` under the same `message_id`.
@@ -932,20 +943,22 @@ public final class AnswerFlow {
     ///
     /// An answer John undoes is remembered as undone, and its outbox entry, an answer queued or one from the outbox on its
     /// way, leaves the outbox at the tap: `flush` never sends an entry under an undone answer's id, should the store keep it
-    /// (ruling on Task 25b's M-1, Task 30b).
-    public func undo() async {
-        guard !closed else { return }
+    /// (ruling on Task 25b's M-1, Task 30b). Returns what became of it (`UndoOutcome`; M8).
+    @discardableResult
+    public func undo() async -> UndoOutcome {
+        guard !closed else { return .nothing }
         let at = now()
         // The write whose Undo the strip offers, which a flush's newer write leaves on the strip (ruling on F10's strip guard),
         // else the newest that can still be undone.
         let shown = strip?.undoable == true ? stripOwner.flatMap { isTracked($0) && $0.inWindow(at: at) ? $0 : nil } : nil
         guard let write = shown ?? writes.last(where: { $0.undoRequested || $0.inWindow(at: at) }), !write.undoRequested
-        else { return }
+        else { return .nothing }
         if let answerId = write.answerId { undone.insert(answerId) }
         if let outboxId = write.outboxId {
             guard write.requestedAt != nil else {
-                if removeFromOutbox(outboxId) { forget(write) }
-                return
+                guard removeFromOutbox(outboxId) else { return .refused(line: Lines.queued) }
+                forget(write)
+                return .undone
             }
             // A live answer whose call was lost (ruling on F8): hera may hold it. It leaves the outbox, or, should the store
             // keep it, never goes from there (`undone`), and its Undo waits for a sync, its item `sending` again.
@@ -956,32 +969,36 @@ public final class AnswerFlow {
             onTheirWay.append(write)
             refreshSending()
             _ = awaitSync(write, line: offlineLine, tone: .neutral)
-            return
+            return .waiting
         }
         write.undoRequested = true
         if let answerId = write.answerId { removeFromOutbox(answerId) }
         if stripOwner === write { clearStrip() }
         // Without its 202 the write has no hold to name yet: the 202 sends the DELETE.
-        await cancel(write)
+        return await cancel(write)
     }
 
     /// Asks hera to drop `write`'s hold, and settles the device's side by its answer. A 2xx says hera dropped it, whether or
-    /// not its body can be read.
-    private func cancel(_ write: TrackedWrite) async {
-        guard let holdId = write.holdId else { return }
+    /// not its body can be read. Returns what became of the Undo: `waiting` for a write whose 202 has not come back.
+    @discardableResult
+    private func cancel(_ write: TrackedWrite) async -> UndoOutcome {
+        guard let holdId = write.holdId else { return .waiting }
         write.undoRequested = true
         switch await call(.cancelHold(id: holdId)) {
         case .accepted, .unreadable:
             cancelled(write)
+            return .undone
         case .refused(let status, let refusal):
             undoRefused(write, status: status)
             showLate(refusal.error.reason, tone: .neutral, target: write.target, about: write)
+            return status == 404 ? .undone : .refused(line: refusal.error.reason)
         case .lost:
             // hera may not have had it: the hold stands, to be undone again while it can, or settled by its end.
             write.undoRequested = false
             showLate(offlineLine, tone: .neutral, target: write.target, about: write)
+            return .refused(line: offlineLine)
         case .dropped:
-            break
+            return .nothing
         }
     }
 

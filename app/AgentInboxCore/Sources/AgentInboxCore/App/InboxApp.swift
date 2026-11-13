@@ -222,6 +222,12 @@ public final class InboxApp {
     /// them, and never hears him in front after he has left (`report(_:via:)`; the re-review of slice A).
     @ObservationIgnored private var presenceReport: Task<Void, Never>?
     @ObservationIgnored private var inFront = false
+    /// Whether a screen may push a chat now: only while the app is in front, so that a call that comes back after the app
+    /// left the front opens no chat that would load Positron text after the purge (C1.6; M21). The views ask it before a
+    /// push that follows an awaited call.
+    public var mayPushChat: Bool {
+        inFront
+    }
     /// Counts each coming to and leaving the front, and each revocation, so that a foreground that waited can tell that the
     /// app has left the front since.
     @ObservationIgnored private var visits = 0
@@ -563,9 +569,10 @@ public final class InboxApp {
     /// Undoes John's latest write through the flow, and counts it as a correction of a full-swipe answer to the item the
     /// strip names, within 10 minutes of it: at once, or, while that swipe answer's call is still out, once its record is
     /// written. A swipe answer is known by its `answer_id`, so that a second swipe on the item, refused meanwhile, leaves the
-    /// first's correction counted (ruling on Task 30's swipes, Task 30b).
-    public func undo() async {
-        guard let flow else { return }
+    /// first's correction counted (ruling on Task 30's swipes, Task 30b). Returns what became of it (`UndoOutcome`; M8).
+    @discardableResult
+    public func undo() async -> UndoOutcome {
+        guard let flow else { return .nothing }
         if let strip = flow.strip, strip.undoable {
             if let answerId = flow.stripAnswerId, swipes.contains(answerId) {
                 undoneSwipes.insert(answerId)
@@ -573,7 +580,7 @@ public final class InboxApp {
                 corrected(strip.target)
             }
         }
-        await flow.undo()
+        return await flow.undo()
     }
 
     /// Chat opened on the item `itemId`: a correction of a full-swipe answer to it within 10 minutes.
