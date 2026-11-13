@@ -41,10 +41,10 @@ John's or null; the row of `answers`, op `chat`, with its receipt and the chat's
 
 The held Chat's applier (`HOLD_APPLIERS["chat"]`) sets the item `sending` and calls the router with op `chat` or
 `no-then-chat`; just before the call, under the session's lock, it takes the session's identity and a continuation
-baseline of its transcript (`_continuation_baseline`), whose failure stops nothing. On `recorded` the chat opens on the
-question (`chat_recorded`), and a No, then chat whose text R8 did not type goes after it by the direct route, its send
-marked the gateway's own write (`own_write`), so that its reply is never read as following other input. While such a
-Chat is under way, a message to its session's chat, and a Send again of one of its messages, is refused
+baseline of its transcript, through a copy that verifies, and keeps it with the write (`_take_baseline`), whose
+failure stops nothing. On `recorded`, whoever settles it, the chat opens on the question (`chat_recorded`), and a No,
+then chat whose text R8 did not type goes after it by the direct route, its send marked the gateway's own write
+(`own_write`), so that its reply is never read as following other input. While such a Chat is under way, a message to its session's chat, and a Send again of one of its messages, is refused
 `already_answered`, and one already in its own hold is sent nothing when that hold falls due (`held_chat_of`,
 `api.chats`).
 
@@ -57,7 +57,7 @@ import sqlite3
 
 from aiohttp import web
 
-from agent_inbox import ids, routercopy
+from agent_inbox import ids
 from agent_inbox.api.app import request_sig
 from agent_inbox.api.writes import (_DIGEST, _already_answered, _check_switches, _evidence, _hold_body, _hold_ms,
                                     _paused_line, _row_of, _sending, _taken, bind_write, binding_sha256, replay_bound)
@@ -68,7 +68,7 @@ from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (_identity, _turn_of, _with_reply, add_continuation, conductor_of,
                                              delivery_of, send_message, session_chat)
 from agent_inbox.executors.discussion import app_event, delivery, stored_message, turn_key
-from agent_inbox.executors.router import read_router_row, send_router_op
+from agent_inbox.executors.router import read_router_row, send_router_op, writable_copy
 from agent_inbox.grammar import check_steward_text
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.logrule import log_event
@@ -78,7 +78,7 @@ from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt
 from agent_inbox.sanitize import looks_like_command, one_line, reads_as_empty
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message, txn
-from agent_inbox.vocab import HELD_UNTITLED, SENDING_LINE, GatewayError, line
+from agent_inbox.vocab import DELIVERY, HELD_UNTITLED, SENDING_LINE, GatewayError, line
 
 # C1.2's vias of a held Chat (CC-46): the receipt's code of each (C11.2), and the snapshot's mark of the row it chooses
 # (C8.1), `escapes.chat` or `one_time.no`, as the router's op chooses it (`executors.router.op_payload`).
@@ -87,6 +87,8 @@ _HELD_CHAT_MARKS = {"router-chat": ("escapes", "chat"), "no-then-chat": ("one_ti
 # The source key's head of the agent's message that a recorded held Chat opens the chat on, `<it><device>:<message>`:
 # one per held Chat, so that the chat opens on its question once, whoever settles the write first.
 _ASKED = "asked:"
+_BASELINE = "baseline"  # the key, in a held Chat's row of `answers`, of the continuation baseline its applier took
+_NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check the session"
 
 
 async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
@@ -431,73 +433,96 @@ def held_chat_of(db: sqlite3.Connection, session_id: str) -> dict | None:
 async def _apply_chat(ctx: Context, hold: dict) -> NotSent | None:
     """`HOLD_APPLIERS["chat"]`: the held Chat carried to the router once its hold falls due (C3.3, C8.8). The item is
     set `sending` first (`_set_sending`); then the router is called with op `chat`, or `no-then-chat` for a Chat that
-    carries John's text, its `before`, under the session's lock, taking the continuation baseline
-    (`_continuation_baseline`). On `recorded`, from R6's or R8's stdout or from the row after a call that told nothing,
-    the chat opens on the question in one transaction (`chat_recorded`), while the item, answered, still holds this
-    write; and a No, then chat whose text R8 did not type is then sent by the direct route, outside the router's lock,
+    carries John's text, its `before`, under the session's lock, taking the continuation baseline and keeping it with
+    the write (`_take_baseline`), so that whoever settles the write `recorded` finds it, this applier, withdrawal's
+    rule 1 or the settle at a start. On `recorded`, from R6's or R8's stdout or from the row after a call that told
+    nothing, the chat opens on the question in one transaction (`chat_recorded`), while the item, answered, still
+    holds this write; and a No, then chat whose text R8 did not type is then sent by the direct route, outside the router's lock,
     as the gateway's own write (`own_write`), while John's message is still `sending` as `chat_recorded` wrote it."""
     taken = _set_sending(ctx, hold, "chat")
     if isinstance(taken, NotSent):
         return taken
     item, write = taken
     op = "chat" if write["body"] is None else "no-then-chat"
-    baseline: dict = {}
+    device_id, message_id = write["device_id"], write["answer_id"]
 
     async def before() -> None:
-        baseline["taken"] = await _continuation_baseline(ctx, item)
+        await _take_baseline(ctx, item, device_id, message_id)
 
     result = await send_router_op(ctx, item, {**write, "op": op, "path": "chat"}, before=before)
     if result.receipt["state"] != "recorded":
         return None
     typed = result.body_typed if op == "no-then-chat" else None
-    device_id, message_id = write["device_id"], write["answer_id"]
     with txn(ctx.db):
         answered = get_item(ctx.db, item["id"])
         if answered is None or answered["state"] != "answered" or not holds_answer(answered, device_id, message_id):
             return None
-        chat_recorded(ctx, answered, body_typed=typed, baseline=baseline.get("taken"), now=ctx.clock.now())
+        chat_recorded(ctx, answered, body_typed=typed, now=ctx.clock.now())
     ctx.bus.notify()
     if typed is False:
         await _send_after(ctx, answered)
     return None
 
 
-async def _continuation_baseline(ctx: Context, item: dict) -> dict | None:
-    """The session's identity (the launcher's `identity`, `executors.conductor._identity`) and a baseline of its
-    transcript in continuation mode, `{"identity", "state"}`, taken just before the router's write (C3.3), since the
-    menu's or the dialog's turn is still open and a prompt-mode baseline could never match. None, logged as
-    `chat.no_baseline`, for no approved copy, a session that the catalog does not list, an identity or a snapshot that
-    cannot be had, a snapshot that the copy holds, and any failure, which never stops the router's call."""
+async def _take_baseline(ctx: Context, item: dict, device_id: str, message_id: str) -> None:
+    """The continuation baseline of the held Chat `message_id` of `device_id` on `item`, taken just before the
+    router's write (C3.3) and kept with the write, on its row of `answers` (`keep_baseline`): the session's identity
+    (the launcher's `identity`, `executors.conductor._identity`) and a baseline of its transcript in continuation
+    mode, `{"identity", "state"}`, since the menu's or the dialog's turn is still open and a prompt-mode baseline could
+    never match. The copy is checked first, as every write through it is (`executors.router.writable_copy`), so that a
+    copy that does not verify is never run: the router's own check then refuses the write with nothing called. None is
+    kept, logged as `chat.no_baseline`, for such a copy, a session that the catalog does not list, an identity or a
+    snapshot that cannot be had, a snapshot that the copy holds, and any failure, the keeping's own among them, none
+    of which stops the router's call."""
     try:
-        info = routercopy.current(ctx.db, ctx.cfg)
+        copy_dir = writable_copy(ctx, ctx.clock.now())
         session_id = item["asker"]["session_id"]
         session = None if ctx.catalog is None or session_id is None else ctx.catalog.session(session_id)
-        identity = None if info is None or session is None else await _identity(ctx, info.dir, session)
-        taken = None if identity is None else await Transcripts(ctx.cfg, lambda: info.dir, run=ctx.run).snapshot(
+        identity = None if session is None else await _identity(ctx, copy_dir, session)
+        taken = None if identity is None else await Transcripts(ctx.cfg, lambda: copy_dir, run=ctx.run).snapshot(
             identity, session.tool, mode="continuation")
+        if taken is None or taken.get("outcome") == "held" or not isinstance(taken.get("state"), dict):
+            log_event("chat.no_baseline", target=item["id"])
+            return
+        with txn(ctx.db):
+            keep_baseline(ctx.db, device_id, message_id, {"identity": identity, "state": taken["state"]})
     except Exception as error:  # the call goes on without a baseline
         log_event("chat.no_baseline", target=item["id"], error=type(error).__name__.lower())
-        return None
-    if taken is None or taken.get("outcome") == "held" or not isinstance(taken.get("state"), dict):
-        log_event("chat.no_baseline", target=item["id"])
-        return None
-    return {"identity": identity, "state": taken["state"]}
 
 
-def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, baseline: dict | None, now: float) -> None:
+def keep_baseline(db: sqlite3.Connection, device_id: str, message_id: str, baseline: dict) -> None:
+    """The continuation `baseline` kept with the held Chat `message_id` of `device_id`, in its row of `answers`, where
+    every settle of the write finds it (`_kept_baseline`): an identity and a transcript's state, as a send's row of
+    the direct route keeps its own, and nothing of John's text."""
+    db.execute("UPDATE answers SET payload = json_set(payload, ?, json(?)) WHERE device_id = ? AND answer_id = ? AND "
+               "op = 'chat'", (f"$.{_BASELINE}", json.dumps(baseline, ensure_ascii=False), device_id, message_id))
+
+
+def _kept_baseline(db: sqlite3.Connection, device_id: str, message_id: str) -> dict | None:
+    """The continuation baseline kept with the held Chat `message_id` of `device_id` (`keep_baseline`); None for a
+    write whose applier took none, or never reached its call."""
+    row = db.execute("SELECT payload FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'chat'",
+                     (device_id, message_id)).fetchone()
+    kept = None if row is None else json.loads(row["payload"]).get(_BASELINE)
+    return kept if isinstance(kept, dict) else None
+
+
+def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: float) -> None:
     """In the caller's transaction, that of the item's close `answered` by its held Chat (C3.3): the chat of the
     item's session opens on the question, once for a held Chat, whoever settles it first (the applier, withdrawal's
-    rule 1 or the settle at a start). The item's `ask`, and for a permission dialog a blank line and its `command.text`,
-    is the chat's agent message, `format` `plain`, at `now`. With `baseline`, the continuation that carries the
-    session's reply (`executors.conductor.add_continuation`), but for a No, then chat whose text goes by the direct
-    route (`body_typed` false), which that send's own baseline carries: its message the held Chat's for a No, then chat
+    rule 1, the settle at a start or the sweep, `settle_recorded`). The item's `ask`, and for a permission dialog a
+    blank line and its `command.text`, is the chat's agent message, `format` `plain`, at `now`. With the baseline that
+    the applier kept with the write (`_kept_baseline`), the continuation that carries the session's reply
+    (`executors.conductor.add_continuation`), but for a No, then chat whose text goes by the direct route
+    (`body_typed` false), which that send's own baseline carries: its message the held Chat's for a No, then chat
     whose text R8 typed, marked the gateway's own write (`own_write`), else none. For a No, then chat, John's message,
-    by the app, his device and the call's `message_id`: `sent`, `Sent; no reply matched yet`, when R8 typed the text;
-    `sending` when it goes by the direct route; and `held_uncertain` when the row that settled it cannot tell
-    (`body_typed` None; the coordinator's ruling on Task 8), never sent by the gateway itself. Its delivery stays on the
-    message alone: the row of `answers` under that id is the held Chat's, which keeps its receipt. The chat takes the
-    question as its newest agent message, back in the stream, its turn the agent's while a continuation waits, else
-    John's. A chat no longer stored, and a held Chat already recorded, write nothing."""
+    by the app, his device and the call's `message_id`: `sent`, `Sent; no reply matched yet`, when R8 typed the text,
+    or, with no baseline kept, `held_no_reply`, `Held: no reply yet; check the session`, at once, since no poll could
+    match a reply to it; `sending` when it goes by the direct route; and `held_uncertain` when the row that settled it
+    cannot tell (`body_typed` None; the coordinator's ruling on Task 8), never sent by the gateway itself. Its
+    delivery stays on the message alone: the row of `answers` under that id is the held Chat's, which keeps its
+    receipt. The chat takes the question as its newest agent message, back in the stream, its turn the agent's while a
+    continuation waits, else John's. A chat no longer stored, and a held Chat already recorded, write nothing."""
     answer, db = item["answer"], ctx.db
     device_id, message_id, text = answer["device_id"], answer["answer_id"], answer["text"]
     session_id = item["asker"]["session_id"]
@@ -508,6 +533,7 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, baseline
         if chat is None or chat["chat"] is None or stored_message(db, asked_key) is not None:
             log_event("chat.recorded_before", target=item["id"], message=message_id, chat=chat is not None)
             return
+        baseline = _kept_baseline(db, device_id, message_id)
         asked = blank_message(chat_id, None, "agent", ts(now))
         asked.update(text=_asked_text(item), format="plain")
         asked = put_message(db, asked, now, asked_key, chat["positron"])
@@ -522,7 +548,7 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, baseline
         if text is not None:
             john = blank_message(chat_id, message_id, "john", ts(now))
             john.update(via="app", device_id=device_id, text=text,
-                        delivery=_johns_delivery(body_typed, now, ctx.cfg.tz))
+                        delivery=_johns_delivery(body_typed, baseline is not None, now, ctx.cfg.tz))
             put_message(db, john, now, turn_key(app_event(device_id, message_id)), chat["positron"])
         put_item(db, _with_reply(get_item(db, chat_id), asked, _turn_of(db, chat_id), bring_back=True), now,
                  ctx.tag_key)
@@ -535,10 +561,13 @@ def _asked_text(item: dict) -> str:
     return "\n\n".join(part for part in (item["ask"], command) if part)
 
 
-def _johns_delivery(body_typed: bool | None, now: float, tz: str) -> dict:
-    """The delivery of John's No, then chat message once the router recorded it (C3.3): `sent` when R8 typed the text,
-    as a send of the direct route reads (`delivery_of`); `sending` when it goes by the direct route; `held_uncertain`
-    when the row that settled it cannot tell."""
+def _johns_delivery(body_typed: bool | None, baselined: bool, now: float, tz: str) -> dict:
+    """The delivery of John's No, then chat message once the router recorded it (C3.3): when R8 typed the text, `sent`,
+    as a send of the direct route reads (`delivery_of`), while a continuation waits for its reply (`baselined`), else
+    `held_no_reply` at once, sent at `now`, as the direct route ends a send that no reply can be matched to (C2.2);
+    `sending` when it goes by the direct route; `held_uncertain` when the row that settled it cannot tell."""
+    if body_typed is True and not baselined:
+        return {**delivery("held_no_reply", _NO_REPLY_LINE), "sent_at": ts(now)}
     if body_typed is True:
         return delivery_of("sent", None, now, tz, remote_unproven=False)[0]
     if body_typed is False:

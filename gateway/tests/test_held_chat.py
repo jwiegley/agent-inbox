@@ -22,7 +22,7 @@ from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors.conductor import match_replies
-from agent_inbox.executors.discussion import app_event, stored_message, turn_key
+from agent_inbox.executors.discussion import app_event, stored_message, turn_key, unfinished
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.model import blank_item, option
@@ -603,9 +603,8 @@ def test_a_held_chat_opens_its_chat_once_whoever_settles_it_first(tmp_path):
     ctx, d = setup(tmp_path)
     apply(ctx, d, MENU_ID, router=recorded("chat"))
     run(until(lambda: continuations(ctx)))
-    baseline = json.loads(continuations(ctx)[0]["baseline"])
     with txn(ctx.db):
-        dialog.chat_recorded(ctx, get_item(ctx.db, MENU_ID), body_typed=None, baseline=baseline, now=CTX_NOW + 1)
+        dialog.chat_recorded(ctx, get_item(ctx.db, MENU_ID), body_typed=None, now=CTX_NOW + 1)
     assert [m["text"] for m in agent_messages(ctx)] == [ASK] and len(continuations(ctx)) == 1
 
 
@@ -656,12 +655,87 @@ def test_a_baseline_that_cannot_be_had_does_not_stop_the_call(tmp_path):
     assert continuations(ctx) == [] and get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
 
 
+NO_REPLY = ("held_no_reply", "Held: no reply yet; check the session")
+
+
 def test_a_held_snapshot_gives_no_baseline(tmp_path):
+    # with no baseline no reply can be matched to the text that R8 typed: John's message says so at once, and ends
+    # (C3.3, C2.2), where `sent` would wait for a poll that no row makes
     ctx, d = setup(tmp_path)
     ctx.programs.snapshot = {"outcome": "held", "reason": "No active request within snapshot window"}
     apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=True))
     assert continuations(ctx) == [] and get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
-    assert john_message(ctx, d)["delivery"]["state"] == "sent"
+    delivery = john_message(ctx, d)["delivery"]
+    assert (delivery["state"], delivery["line"], delivery["sent_at"], delivery["resend"]) == (
+        *NO_REPLY, ts(CTX_NOW), False)
+    assert unfinished(ctx.db, CHAT) is False and ctx.programs.agent_deck_sends() == []
+
+
+@pytest.mark.parametrize("failing", ["identity", "transcript"])
+def test_a_baseline_whose_read_raises_does_not_stop_the_call(tmp_path, failing):
+    # C3.3: a baseline that cannot be had never stops the router's call, whatever went wrong in taking it
+    ctx, d = setup(tmp_path)
+    programs = ctx.programs
+    async def raising(argv, **kw):
+        if argv[-1] == failing:
+            raise OSError("the launcher could not be started")
+        return await programs(argv, **kw)
+    ctx.run = raising
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    assert len(programs.launched("router")) == 1 and [m["text"] for m in agent_messages(ctx)] == [ASK]
+    assert continuations(ctx) == [] and get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
+
+
+def test_no_baseline_is_taken_through_a_copy_that_does_not_verify(tmp_path):
+    # the copy's check comes before anything of the copy is run (§12.1): a copy whose files changed while the hold
+    # waited launches neither `identity` nor `transcript`, and the write is refused with nothing called
+    ctx, d = setup(tmp_path)
+    assert calls(ctx, d, chat_of(ctx, MENU_ID))[0][0] == 202
+    ctx.copy.check_files = lambda now: False
+    run(ctx.holds.tick(CTX_NOW + 4))
+    assert ctx.programs.calls == []
+    item = get_item(ctx.db, MENU_ID)
+    assert (item["state"], item["answer"]["receipt"]["code"]) == ("refused", "router_drift")
+
+
+def test_a_held_chat_that_awaits_confirmation_keeps_its_baseline_for_whoever_settles_it(tmp_path):
+    # R1's ordinary outcome when the display is slow: stdout says awaiting_confirmation, and withdrawal's rule 1
+    # reads the row recorded at a later tick. The baseline that the applier took is kept with the write, so the
+    # chat's continuation, the session's reply and John's `replied` come all the same
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, state="awaiting_confirmation",
+          router={"handled": True, "status": "awaiting_confirmation", "reason": None, "op": "no-then-chat",
+                  "body_typed": True})
+    assert messages(ctx) == [] and continuations(ctx) == []
+    sources = FakeSources(now=CTX_NOW + 5, sessions={s.id: s for s in ctx.catalog.sessions().values()},
+                          hosts={"hera": HostState(True, 0.0, CTX_NOW)}, router_rows=[recorded_row(
+                              PERMISSION_QID, d, "Q:4e7a1c9b0d2f: chose 3 with typed text. The dialog closed.")])
+    run(Engine(ctx, sources).tick())
+    assert get_item(ctx.db, PERMISSION_ID)["state"] == "answered"
+    (row,) = continuations(ctx)
+    assert (row["message_id"], row["device_id"], row["state"]) == (MID, d, "sent")
+    assert json.loads(row["baseline"]) == {"identity": {"session": WORKER, "tool": "claude", "thread": "t-1"},
+                                           "state": {"cursor": 1}, "own_write": True}
+    assert john_message(ctx, d)["delivery"]["state"] == "sent" and get_item(ctx.db, CHAT)["chat"]["turn"] == "agent"
+    ctx.programs.polls.append(answered("Running the fast tests.", "native-1:r3", "native-1:r2"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    assert john_message(ctx, d)["delivery"]["state"] == "replied"
+    assert [m["text"] for m in agent_messages(ctx)] == [f"{PERMISSION_ASK}\n\n{COMMAND}", "Running the fast tests."]
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
+
+
+def test_a_menu_chat_that_awaits_confirmation_takes_the_sessions_reply_once_recorded(tmp_path):
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, MENU_ID, router=AWAITING, state="awaiting_confirmation")
+    sources = FakeSources(now=CTX_NOW + 5, sessions={s.id: s for s in ctx.catalog.sessions().values()},
+                          hosts={"hera": HostState(True, 0.0, CTX_NOW)},
+                          router_rows=[recorded_row(MENU_QID, d, "Q:2b3b5c56de32: chose 4.")])
+    run(Engine(ctx, sources).tick())
+    (row,) = continuations(ctx)
+    assert (row["message_id"], row["item_id"]) == (None, MENU_ID) and "own_write" not in json.loads(row["baseline"])
+    ctx.programs.polls.append(answered("Strict, then: say why.", "native-1:r2", "native-1:r1"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    assert [m["text"] for m in agent_messages(ctx)] == [ASK, "Strict, then: say why."]
 
 
 @pytest.mark.parametrize("router,state", [
@@ -730,13 +804,13 @@ UNCERTAIN = ("held_uncertain", "Held: input may have landed; check the session")
 
 
 @pytest.mark.parametrize("result,delivery", [
-    ("Q:4e7a1c9b0d2f: chose 3 with typed text. The dialog closed.", ("sent", "Sent; no reply matched yet")),
+    ("Q:4e7a1c9b0d2f: chose 3 with typed text. The dialog closed.", NO_REPLY),  # typed, and no baseline to match by
     ("Q:4e7a1c9b0d2f: chose 3. The dialog closed.", UNCERTAIN),  # a plain No's line, or a copy without F7's words
     (None, UNCERTAIN),
 ])
 def test_a_no_then_chat_settled_from_the_row_takes_the_rows_word(tmp_path, result, delivery):
-    # withdrawal's rule 1 settles the row recorded: typed exactly when the row says so, else held_uncertain, and never
-    # sent by the gateway itself
+    # withdrawal's rule 1 settles the row recorded, for a write whose applier took no baseline: typed exactly when the
+    # row says so, else held_uncertain, and never sent by the gateway itself
     ctx, d = setup(tmp_path)
     sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
     sources = FakeSources(now=CTX_NOW + 5, router_rows=[recorded_row(PERMISSION_QID, d, result)],
@@ -754,14 +828,24 @@ def test_a_no_then_chat_settled_from_the_row_takes_the_rows_word(tmp_path, resul
     assert len(agent_messages(ctx)) == 1
 
 
-def test_a_held_chat_cut_off_by_a_stop_is_settled_from_its_row_at_the_start(tmp_path):
+BASELINE = {"identity": {"session": WORKER, "tool": "claude", "thread": "t-1"}, "state": {"cursor": 1}}
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_held_chat_cut_off_by_a_stop_is_settled_from_its_row_at_the_start(tmp_path, kept):
+    # the stop came while the router was at the dialog: with the baseline that the applier kept with the write
+    # before its call, the start's settle makes the continuation too; with none, the message ends at once
     ctx, d = setup(tmp_path)
     sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
+    if kept:
+        dialog.keep_baseline(ctx.db, d, MID, BASELINE)
     ctx.rows[PERMISSION_QID] = recorded_row(PERMISSION_QID, d, "Q:4e7a1c9b0d2f: chose 3 with typed text. The dialog "
                                                                "closed.")
     run(startup(ctx))
     assert get_item(ctx.db, PERMISSION_ID)["state"] == "answered"
-    assert john_message(ctx, d)["delivery"]["state"] == "sent"
+    assert john_message(ctx, d)["delivery"]["state"] == ("sent" if kept else "held_no_reply")
+    assert [(row["message_id"], json.loads(row["baseline"])) for row in continuations(ctx)] == (
+        [(MID, {**BASELINE, "own_write": True})] if kept else [])
     assert [m["text"] for m in agent_messages(ctx)] == [f"{PERMISSION_ASK}\n\n{COMMAND}"]
     assert ctx.programs.agent_deck_sends() == [] and ctx.programs.launched("router") == []
 

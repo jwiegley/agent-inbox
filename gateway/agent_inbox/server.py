@@ -314,7 +314,8 @@ async def _settle_cards(ctx: Context, now: float) -> None:
 
 async def _held_chat_settled(ctx: Context, item: dict, now: float) -> None:
     """A held Chat that the start's settle closed `answered` from its router row: its session's chat opens on the
-    question (`dialog.chat_recorded`, C3.3), with no baseline, and for a No, then chat the row's word on whether R8
+    question (`dialog.chat_recorded`, C3.3), with the baseline that its applier kept with the write before its call,
+    if it took one, and for a No, then chat the row's word on whether R8
     typed John's text, the row read again off the event loop, `executors.router.body_typed_of_row` for the write's own
     row, else unknown, which holds John's message uncertain (the coordinator's ruling on Task 8). Any other card, and
     one that the settle left otherwise, writes nothing more."""
@@ -330,7 +331,7 @@ async def _held_chat_settled(ctx: Context, item: dict, now: float) -> None:
         stored = get_item(ctx.db, item["id"])
         if stored is not None and stored["state"] == "answered" and holds_answer(stored, answer["device_id"],
                                                                                  answer["answer_id"]):
-            dialog.chat_recorded(ctx, stored, body_typed=typed, baseline=None, now=now)
+            dialog.chat_recorded(ctx, stored, body_typed=typed, now=now)
 
 
 async def _settle_steward_answers(ctx: Context, now: float) -> None:

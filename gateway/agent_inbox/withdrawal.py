@@ -187,11 +187,11 @@ class Withdrawal:
     def _chat_recorded(self, item: dict, row: RouterRow, winner: dict | None, now: float
                        ) -> Callable[[dict], None] | None:
         """For a held Chat of the item's own that its row settles `recorded`, what opens its session's chat on the
-        question in the close's transaction (`api.dialog.chat_recorded`, C3.3), with no baseline, which only the
-        applier takes, and for a No, then chat the row's word on whether R8 typed John's text
+        question in the close's transaction (`api.dialog.chat_recorded`, C3.3), with the baseline that its applier
+        kept with the write, and for a No, then chat the row's word on whether R8 typed John's text
         (`executors.router.body_typed_of_row`), held uncertain when it cannot tell. None for any other answer, and
         while this process's call of the router for it is in flight (`call_age`), whose applier opens the chat itself
-        once its call returns, with the baseline it took."""
+        once its call returns, by R8's own word."""
         answer = item["answer"] or {}
         if (answer.get("path") != "chat" or winner is None
                 or not holds_answer(item, winner.get("device_id"), winner.get("answer_id"))
@@ -199,7 +199,7 @@ class Withdrawal:
             return None
         from agent_inbox.api.dialog import chat_recorded  # the web layer's, which imports this module
         typed = None if answer.get("text") is None else body_typed_of_row(row)
-        return lambda closed: chat_recorded(self.ctx, closed, body_typed=typed, baseline=None, now=now)
+        return lambda closed: chat_recorded(self.ctx, closed, body_typed=typed, now=now)
 
     def _row_outcome(self, item: dict, row: RouterRow, snap: Snapshot, timed: dict[tuple[str, str], float]
                      ) -> tuple[str, str, dict | None, int, dict, dict | None] | None:
