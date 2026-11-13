@@ -30,6 +30,7 @@
 		5BFB2D11AA6E4936002F4B1D /* ComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2057C610DC4ABA810D29DD63 /* ComposerView.swift */; };
 		5D3C3AD427B212910B863938 /* KeyCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B79F4B05FD612FB8BE71AF0 /* KeyCommands.swift */; };
 		60B6FC7FA85C25A2FF245ADA /* ShakeDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DA91A7E986976F42E221B14 /* ShakeDetector.swift */; };
+		60DC684391F2269303D61A37 /* OpenQuestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B8B616F6A124DED6181D3F6 /* OpenQuestionsView.swift */; };
 		63A491DFA198ADA188A3C4FF /* KeyMapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A527F6B57CA5085B4B236A94 /* KeyMapUITests.swift */; };
 		64EC9BEAFEA5B203DD96FEB2 /* AnswerBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA84E4BE7C943FE570B24243 /* AnswerBarView.swift */; };
 		6E7E827E37FD8DAB8A3E340D /* ItemPagerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 961340AD051D2296AE668FF3 /* ItemPagerView.swift */; };
@@ -90,6 +91,7 @@
 		1C34BBBD612C63717713F582 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		2057C610DC4ABA810D29DD63 /* ComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerView.swift; sourceTree = "<group>"; };
 		23DE11C87BD873FD81897018 /* PinnedPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedPanelView.swift; sourceTree = "<group>"; };
+		2B8B616F6A124DED6181D3F6 /* OpenQuestionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenQuestionsView.swift; sourceTree = "<group>"; };
 		32F74D207658A1A428587D8A /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
 		37B36D253170DF9DA020E555 /* NotSentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotSentSheet.swift; sourceTree = "<group>"; };
 		3DA91A7E986976F42E221B14 /* ShakeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetector.swift; sourceTree = "<group>"; };
@@ -263,6 +265,7 @@
 				E49D0AC8952A3C6959AE53BC /* MarkdownView.swift */,
 				D09A3639E5AC1D1893087680 /* NoticeView.swift */,
 				37B36D253170DF9DA020E555 /* NotSentSheet.swift */,
+				2B8B616F6A124DED6181D3F6 /* OpenQuestionsView.swift */,
 				8152BACB2B99AAB08089B1ED /* PairingView.swift */,
 				EA33FFE8350C0A0E30515E58 /* PaneView.swift */,
 				23DE11C87BD873FD81897018 /* PinnedPanelView.swift */,
@@ -424,6 +427,7 @@
 				130FA6AD656C36176923D969 /* MarkdownView.swift in Sources */,
 				20E4AE9869AD4F4EE1A6217F /* NotSentSheet.swift in Sources */,
 				7B8B696E56B6DEC8707FF216 /* NoticeView.swift in Sources */,
+				60DC684391F2269303D61A37 /* OpenQuestionsView.swift in Sources */,
 				D9A5A6917798150B3DDF541B /* PairingView.swift in Sources */,
 				A5A2BF5F3809B0A8C42818A2 /* PaneView.swift in Sources */,
 				296473BA188CBCF9666BD9BE /* PinnedPanelView.swift in Sources */,
