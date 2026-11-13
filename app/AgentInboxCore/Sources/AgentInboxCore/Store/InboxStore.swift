@@ -565,14 +565,16 @@ public final class InboxStore: AnswerJournal, Sendable {
     }
 
     /// Writes `stored` over any stored snapshot of its item, with the columns the store looks it up by. A Positron item is
-    /// written in its withheld form and loses any context and any draft saved for it; and one the store held as personal
-    /// until now, a chat that turns Positron, loses the text of the messages kept of it, each withheld from then on
-    /// (`withholdMessages`; C1.6). The new snapshot is whole, so the row is no longer `pruned`.
+    /// written in its withheld form and loses any context and any draft saved for it; and one the store did not hold as
+    /// Positron until now, a chat that turns Positron or one whose first stored snapshot this is, loses the text of the
+    /// messages kept of it, each withheld from then on (`withholdMessages`; C1.6). The new snapshot is whole, so the row is
+    /// no longer `pruned`.
     private static func write(_ stored: StoredItem, in db: Database) throws {
         let kept = stored.item
         let leftAt = kept.stream == nil ? kept.reason?.at.millis : nil
         let held = kept.positron ? try Bool.fetchOne(db, sql: "SELECT positron FROM item WHERE id = ?", arguments: [kept.id]) : nil
-        let wasPersonal = held == false
+        // Its first Positron snapshot: the store held it as personal, or held no row of it.
+        let turnsPositron = kept.positron && held != true
         try db.execute(sql: """
             INSERT INTO item (id, seq, rev, json, stream, since, leftAt, tag, host, positron)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -589,12 +591,13 @@ public final class InboxStore: AnswerJournal, Sendable {
             // An item that turns Positron loses the draft kept for it, a sheet's or a chat composer's (C1.6; S4).
             try db.execute(sql: "UPDATE localMark SET draft = NULL WHERE id = ? AND draft IS NOT NULL", arguments: [kept.id])
         }
-        if wasPersonal { try withholdMessages(of: kept.id, in: db) }
+        if turnsPositron { try withholdMessages(of: kept.id, in: db) }
     }
 
     /// Withholds every message the store keeps of the chat `chatId`, its `text` and `ask` blanked (`withheldForm`), for a
-    /// chat that turns Positron: what it said while it was personal is Positron's from then on, and stays on no stored form
-    /// (C1.6). A message that cannot be read is deleted, since it cannot be withheld.
+    /// chat that turns Positron, and for one whose messages came before any snapshot of it: what it said is Positron's
+    /// from then on, and stays on no stored form (C1.6). A message that cannot be read is deleted, since it cannot be
+    /// withheld.
     private static func withholdMessages(of chatId: String, in db: Database) throws {
         let rows = try Row.fetchAll(db, sql: "SELECT messageId, json FROM message WHERE chatId = ?", arguments: [chatId])
         for row in rows {

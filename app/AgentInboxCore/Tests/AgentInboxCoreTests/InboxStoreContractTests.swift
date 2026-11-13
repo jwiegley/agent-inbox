@@ -881,6 +881,22 @@ import AgentInboxFixtures
         #expect(try store.item(id: chat.id)?.positron == false)
     }
 
+    /// Round FR, FR5: messages the store kept of a chat it held no row of lose their text when the chat's first stored
+    /// snapshot is Positron's, as a personal chat's do when it turns: the store withholds whenever it did not hold the chat
+    /// as Positron already. A personal chat's first snapshot leaves its messages whole.
+    @Test func messagesKeptBeforeAChatsFirstPositronSnapshotLoseTheirText() throws {
+        let store = try InboxStore.inMemory()
+        let chat = try poll("chat:aaaaaaaa-1794000000"), other = try poll("chat:bbbbbbbb-1794000000")
+        try store.apply(page(messages: [message(chat.id, "m-1", at: ago(1)), message(other.id, "m-2", at: ago(1), seq: 2)]))
+        #expect(try store.messages(chatId: chat.id).map(\.text) == ["Which constraints matter?"], "kept with no item row")
+        var positron = chat
+        positron.positron = true
+        try store.apply(page(items: [positron, other]))
+        let kept = try store.messages(chatId: chat.id)
+        #expect(kept.count == 1 && kept.allSatisfy { $0.withheld && $0.text == nil && $0.ask == nil })
+        #expect(try store.messages(chatId: other.id).allSatisfy { $0.text == "Which constraints matter?" && !$0.withheld })
+    }
+
     /// F14 (for F7's pairing to another gateway): the checkpoint and the journal go together, and nothing else does.
     @Test func resettingTheAuditTakesTheCheckpointAndTheJournalOnly() throws {
         let store = try InboxStore.inMemory()
