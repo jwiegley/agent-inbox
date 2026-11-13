@@ -224,6 +224,44 @@ import AgentInboxFixtures
         #expect(try await syncedHolds(fake).filter { $0.op == .reply && $0.target == poll }.map(\.state) == [.held])
     }
 
+    /// The triage's Task 5 minor: the kept `message_id` stands for the same item, digest and text (CC-18), so a text John
+    /// edits after a lost call goes under a new one, which hera, holding the first, refuses with its line, the edited text
+    /// kept in the sheet; a sync that shows hera took the first leaves the edited one there.
+    @Test func anEditedTextAfterALostCallGoesUnderANewId() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/reply", accepting: true)
+        let (f, _, _) = try make(held)
+        let first = Task { await f.reply(item(poll), text: "Both, one migration.") }
+        try await held.arrived()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        #expect(await first.value == .refused(line: "Not sent · Send"))
+        let kept = try #require(f.sheetDrafts[poll])
+        f.keepTyping("Both, two migrations.", for: item(poll), form: .reply)
+        #expect(f.sheetDrafts[poll]?.messageId != kept.messageId)
+        guard case .refused(let line) = await f.reply(item(poll), text: "Both, two migrations.") else {
+            Issue.record("the edited text was not refused"); return
+        }
+        #expect(line.hasPrefix("Already answered") && f.sheetDrafts[poll]?.text == "Both, two migrations.")
+        let ids = replyIds(fake, poll)
+        #expect(ids.count == 2 && ids[0] == kept.messageId && ids[1] != kept.messageId)
+        f.itemsChanged(try await syncedItems(fake))
+        #expect(f.sheetDrafts[poll]?.text == "Both, two migrations.")
+    }
+
+    /// The same rule when the sheet hands the edited text to the Send without a keystroke the flow saw.
+    @Test func aDifferentTextSentAfterALostCallGoesUnderANewId() async throws {
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, _, _) = try make(t)
+        _ = await f.reply(item(poll), text: "Both, one migration.")
+        let kept = try #require(f.sheetDrafts[poll])
+        t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        _ = await f.reply(item(poll), text: "Both, one migration.")
+        #expect(f.sheetDrafts[poll]?.messageId == kept.messageId)
+        t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        _ = await f.reply(item(poll), text: "Both, two migrations.")
+        #expect(f.sheetDrafts[poll]?.messageId != kept.messageId && f.sheetDrafts[poll]?.text == "Both, two migrations.")
+    }
+
     @Test func aReplyHeraTookWhileTheCallWasLostClearsItsDraft() async throws {
         let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
         let (f, _, _) = try make(t)

@@ -343,8 +343,8 @@ public final class AnswerFlow {
     /// write on its way, with that write's line; and, offline, `Not sent · Send`. Every refusal but the first keeps the text
     /// in `sheetDrafts` with its line.
     ///
-    /// Otherwise the Reply goes under the draft's `message_id`, while its digest is the item's and hera has bound no 202 to
-    /// it, else under a new one, and the strip reads `Replied · {title} · Undo` until the 202's `receipt.text`. Its write is
+    /// Otherwise the Reply goes under the draft's `message_id`, while its digest is the item's, its text is the one sent and
+    /// hera has bound no 202 to it, else under a new one, and the strip reads `Replied · {title} · Undo` until the 202's `receipt.text`. Its write is
     /// an answer to the flow's machinery, under its `message_id`, and carries the draft, which leaves `sheetDrafts` and the
     /// store at the 202. hera's refusal keeps the draft under the same id with its `error.reason`, since a refusal binds
     /// nothing; a call that comes back with no status keeps it with `Not sent · Send` and ends, so that John sends it again
@@ -557,13 +557,15 @@ public final class AnswerFlow {
         return answer
     }
 
-    /// Keeps `text` as John types it into `item`'s sheet of `form`, under the draft's `message_id`, or a new one; an empty
+    /// Keeps `text` as John types it into `item`'s sheet of `form`, under a new `message_id`, since the kept one stands for
+    /// the text it was written with (CC-18): hera may have bound it to that text on a call whose answer was lost; an empty
     /// `text` drops the draft and the store's copy.
     public func keepTyping(_ text: String, for item: Item, form: SheetDraft.Form) {
         guard !closed else { return }
         guard !text.isEmpty else { return dropDraft(item.id) }
         if let kept = sheetDrafts[item.id], kept.form == form, kept.text == text { return }
         var draft = sheetDrafts[item.id].flatMap { $0.form == form ? $0 : nil } ?? newDraft(text, for: item, form: form)
+        if draft.text != text { draft.messageId = Ids.newUUID() }
         draft.text = text
         draft.positron = draft.positron || item.positron
         setDraft(draft, for: item.id)
@@ -611,21 +613,25 @@ public final class AnswerFlow {
     }
 
     /// The draft a text of `form` to `item` goes as, written against `digest`: under the kept draft's `message_id` while that
-    /// draft is of `form` and of the same digest and hera has bound no 202 to it, else under a new one.
+    /// draft is of `form`, of the same digest and of the same text and hera has bound no 202 to it, else under a new one, so
+    /// that a text John edited after a lost call is never sent under the id hera may have bound to the first (CC-18; the
+    /// triage's Task 5 minor).
     private func sendingDraft(_ text: String, for item: Item, form: SheetDraft.Form, digest: String) -> SheetDraft {
         let kept = sheetDrafts[item.id]
         let reused = kept.flatMap {
-            $0.form == form && $0.displayDigest == digest && !boundMessageIds.contains($0.messageId) ? $0.messageId : nil
+            $0.form == form && $0.displayDigest == digest && $0.text == text && !boundMessageIds.contains($0.messageId)
+                ? $0.messageId : nil
         }
         return SheetDraft(
             form: form, text: text, messageId: reused ?? Ids.newUUID(), displayDigest: digest, line: nil,
             positron: item.positron || kept?.positron == true)
     }
 
-    /// Keeps `text` in `item`'s sheet of `form` with `line`, the refusal's, under the kept draft's `message_id` or a new one,
-    /// and refuses with `line`.
+    /// Keeps `text` in `item`'s sheet of `form` with `line`, the refusal's, under the kept draft's `message_id` while its
+    /// text is the same, else a new one, and refuses with `line`.
     private func keepRefused(_ text: String, for item: Item, form: SheetDraft.Form, line: String) -> FlowResult {
         var draft = sheetDrafts[item.id].flatMap { $0.form == form ? $0 : nil } ?? newDraft(text, for: item, form: form)
+        if draft.text != text { draft.messageId = Ids.newUUID() }
         draft.text = text
         draft.line = line
         draft.positron = draft.positron || item.positron
