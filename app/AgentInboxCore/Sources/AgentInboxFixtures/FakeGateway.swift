@@ -52,7 +52,7 @@ import Foundation
 ///   the hold is due, the new message `sending`, then `sent` with `Sent; no reply matched yet`; an undo cancels it and
 ///   offers the original's Send again.
 /// - `POST /v1/chats` and `POST /v1/items/{id}/chat` with `{}`: the chat of any session the fake's catalog lists, which
-///   stands for hera's: the sessions the log's items name, the fleet's conductors and the manifest's `sessions` (422
+///   stands for hera's: the sessions the log's items that are no chat name, the fleet's conductors and the manifest's `sessions` (422
 ///   `chat_unavailable` for any other). The stored chat is returned as it stands; one made is logged once, out of the
 ///   stream (`done_for_now` with no reason, John's turn), and `created` is true then (C3.4). `{}` refuses an item whose
 ///   Chat is null or disabled, 422 `chat_unavailable`, and one whose Chat is held (via `router-chat` or `no-then-chat`),
@@ -1611,10 +1611,12 @@ private struct Gateway {
         return (id, true)
     }
 
-    /// Whether the fake's catalog, which stands for hera's, lists the session `session`: a session an item of the log names
-    /// as its asker's, a conductor's of the fleet, or one of the manifest's `sessions`.
+    /// Whether the fake's catalog, which stands for hera's, lists the session `session`: a session an item of the log that
+    /// is no chat names as its asker's, a conductor's of the fleet, or one of the manifest's `sessions`. A chat names its
+    /// session without listing it, so that a chat whose session nothing else names is one hera no longer lists (the ruling
+    /// on Task 3's parked `resend_needs_pane`).
     private func isListed(_ session: String) -> Bool {
-        snapshots.contains { $0["asker"]?["session_id"]?.stringValue == session }
+        snapshots.contains { $0["chat"]?.isNull != false && $0["asker"]?["session_id"]?.stringValue == session }
             || Self.conductors.contains { $0["session_id"]?.stringValue == session }
             || sessions.contains { $0["session_id"]?.stringValue == session }
     }

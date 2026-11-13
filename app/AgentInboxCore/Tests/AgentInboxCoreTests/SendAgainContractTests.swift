@@ -119,6 +119,22 @@ import AgentInboxFixtures
         #expect(c.flow.strip == nil && c.model.draft == "")
     }
 
+    /// The ruling on Task 3's parked resend_needs_pane: the fake's catalog is the askers of the log's items that are no
+    /// chat, so a chat whose session no such item names any more is refused by the fake itself, with hera's line.
+    @Test func aSessionNoOtherItemNamesIsNoLongerListed() async throws {
+        let c = try await open()
+        // The poll, the one item but the chat that names the chat's session, moves to another session.
+        let digest = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a"
+        var moved = String(decoding: Fixtures.data("c17-poll-r6"), as: UTF8.self)
+            .replacingOccurrences(of: "0a1b2c3d-1794000000", with: "9f8e7d6c-1794030000")
+        let movedItem = try WireCoding.decoder.decode(Item.self, from: Data(moved.utf8))
+        moved = moved.replacingOccurrences(of: digest, with: try #require(DisplayDigest.compute(for: movedItem)))
+        c.fake.emit(#"{"seq": 1012, "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(moved)}"#)
+        await c.model.resend(notSent)
+        #expect(c.model.line == "Not sent: the session is no longer listed.")
+        #expect(resendPosts(c.fake).count == 1 && c.flow.strip == nil)
+    }
+
     @Test func nothingToSendAgainShowsHerasLine() async throws {
         let c = try await open()
         #expect(message(queued, in: c.model.entries)?.delivery?.resend == false)
