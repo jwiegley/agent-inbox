@@ -339,6 +339,23 @@ def test_a_time_with_no_offset_or_not_text_is_none(text):
     assert parse_time(text) is None
 
 
+# M3 of the dashboard's whole-branch review: a time that C0.3 cannot carry is no time (`clock.zoned_seconds`).
+UNCARRIED = ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00", "0001-01-01T00:00:00Z", "1969-12-31T23:59:59Z",
+             "9999-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"]
+
+
+@pytest.mark.parametrize("text", UNCARRIED)
+def test_a_time_c0_3_cannot_carry_is_none_in_a_row_and_in_a_viewer(text):
+    assert parse_time(text) is None
+    row = {**ROWS[0], "last_activity_at": text, "viewers": [{"activity": text}, {"activity": "2026-11-06T19:14:47-08:00"}]}
+    session = parse_session(row, "hera", None)
+    assert (session.last_activity_at, session.viewer_activity) == (None, (1794021287.0,))
+
+
+def test_the_first_and_the_last_times_carried_are_kept():
+    assert (parse_time("1970-01-01T00:00:00Z"), parse_time("9998-12-31T23:59:59Z")) == (0.0, 253370764799.0)
+
+
 # Rows
 
 def test_a_session_keeps_the_named_fields_and_times_only():

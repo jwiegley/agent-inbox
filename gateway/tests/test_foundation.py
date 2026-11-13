@@ -6,6 +6,7 @@ import pytest
 from agent_inbox import cli, ids
 from agent_inbox.config import DEV_AGENT_DECK, DEV_AGENT_MAIL, KEYS, load_config, ensure_state_dir, load_tag_key
 from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, is_timestamp, local_hhmm, local_hhmmss, utc_hhmm
+from agent_inbox.clock import CARRIED_FROM, CARRIED_BEFORE, carried, zoned_seconds
 from agent_inbox.logrule import setup_logging, log_event, safe_value
 from agent_inbox.cli import main
 from agent_inbox.store import open_store
@@ -77,6 +78,30 @@ def test_timestamps_and_local_lines():
     assert parse_ts("2026-11-07T22:20:05.123Z") == 1794090005.123
     assert local_hhmm(1794090005.0, "America/Los_Angeles") == "14:20"
     assert utc_hhmm(1794090005.0) == "22:20"
+
+# M3 of the dashboard's whole-branch review: a reader keeps only a time that C0.3 can carry.
+
+def test_a_time_is_carried_from_1970_to_the_end_of_9998_and_every_such_time_can_be_written():
+    import datetime as dt
+    assert CARRIED_FROM == 0.0 and CARRIED_BEFORE == dt.datetime(9999, 1, 1, tzinfo=dt.UTC).timestamp() == 253370764800.0
+    for t in (0, 0.0, 0.0004, 1794090005.123, CARRIED_BEFORE - 1, CARRIED_BEFORE - 0.0006, CARRIED_BEFORE - 0.0001):
+        assert carried(t) == t and is_timestamp(ts(t)) and len(utc_hhmm(t)) == 5
+        assert all(len(local_hhmm(t, zone)) == 5 for zone in ("America/Los_Angeles", "Pacific/Kiritimati", "Etc/GMT+12"))
+    assert ts(CARRIED_BEFORE - 0.0006) == "9998-12-31T23:59:59.999Z" and ts(0.0004) == "1970-01-01T00:00:00.000Z"
+    for t in (-0.001, -1, -62135596800.0, CARRIED_BEFORE, 1.79e12, 253402300800.0, 10 ** 400, -10 ** 400,
+              float("inf"), float("-inf"), float("nan"), None, True, "1794090005", [0.0]):
+        assert carried(t) is None
+
+@pytest.mark.parametrize("text,seconds", [
+    ("2026-11-07T03:12:41Z", 1794021161.0), ("2026-11-06T19:15:08.61824-08:00", 1794021308.61824),
+    ("2026-11-06T19:15:08-08:00", 1794021308.0), ("1970-01-01T00:00:00Z", 0.0), ("1970-01-01T14:00:00+14:00", 0.0),
+    ("9998-12-31T23:59:59Z", 253370764799.0), ("9998-12-31T11:59:59-12:00", 253370764799.0),
+    ("2026-11-06T19:15:08", None), ("yesterday", None), ("", None), (None, None), (1794021308, None),
+    ("1969-12-31T23:59:59Z", None), ("0001-01-01T00:00:00Z", None), ("0001-01-01T00:00:00+14:00", None),
+    ("9999-01-01T00:00:00Z", None), ("9999-12-31T23:59:59Z", None), ("9999-12-31T23:59:59-12:00", None)])
+def test_an_iso_time_is_read_only_with_its_offset_and_only_where_it_is_carried(text, seconds):
+    assert zoned_seconds(text) == seconds
+    assert seconds is None or is_timestamp(ts(seconds))
 
 def test_log_event_keeps_ids_and_hashes_everything_else(tmp_path):
     setup_logging(tmp_path / "gateway.log")

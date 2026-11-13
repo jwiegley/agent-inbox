@@ -24,17 +24,20 @@ from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from agent_inbox.clock import carried, zoned_seconds
+
 # A steward's stamp, `date -u +%Y%m%dT%H%M%SZ`, which the director's scanner also takes with six digits of fraction.
 _STAMP = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})(?:\.([0-9]{6}))?Z")
 
 
 def _stamp_time(text: str) -> float | None:
-    """Unix seconds for a steward's stamp; None for anything else, a date or time that does not exist included."""
+    """Unix seconds for a steward's stamp; None for anything else, a date or time that does not exist included, and
+    one that C0.3 cannot carry (`clock.carried`): a stamp before 1970 or past 9998 is no stamp."""
     m = _STAMP.fullmatch(text)
     if m is None:
         return None
     try:
-        return datetime(*(int(part or 0) for part in m.groups()), tzinfo=UTC).timestamp()
+        return carried(datetime(*(int(part or 0) for part in m.groups()), tzinfo=UTC).timestamp())
     except ValueError:
         return None
 
@@ -233,17 +236,12 @@ _NO_STATE = StewardState(None, False)
 
 def _since(value: object) -> float | None:
     """Unix seconds for `topic_since` as steward-signals reads it, and for S4's `paused` (C8.5): a steward's stamp, or
-    an ISO 8601 time that names its zone; None for anything else."""
+    an ISO 8601 time that names its zone (`clock.zoned_seconds`); None for anything else, a time that C0.3 cannot
+    carry among them."""
     if not isinstance(value, str):
         return None
     when = _stamp_time(value)
-    if when is None:
-        try:
-            parsed = datetime.fromisoformat(value)
-        except ValueError:
-            return None
-        when = parsed.timestamp() if parsed.tzinfo is not None else None
-    return when
+    return zoned_seconds(value) if when is None else when
 
 
 def _state(text: str) -> StewardState:
@@ -312,12 +310,13 @@ _HHMM = re.compile(r"([0-9]{2}):([0-9]{2})Z")
 
 def _deadline(word: str, ref: float) -> float | None:
     """The time `word` names when it is a stamp a `default by` cell may hold, else None: `YYYYMMDDTHHMMSSZ` and
-    `YYYY-MM-DDTHH:MMZ` are their own times, and `HH:MMZ` is the first UTC instant with that time at or after `ref`."""
+    `YYYY-MM-DDTHH:MMZ` are their own times, when C0.3 can carry them (`clock.carried`), and `HH:MMZ` is the first UTC
+    instant with that time at or after `ref`."""
     try:
         if _FULL.fullmatch(word):
             return _stamp_time(word)
         if m := _ISO_MINUTE.fullmatch(word):
-            return datetime(*(int(part) for part in m.groups()), tzinfo=UTC).timestamp()
+            return carried(datetime(*(int(part) for part in m.groups()), tzinfo=UTC).timestamp())
         if m := _HHMM.fullmatch(word):
             start = datetime.fromtimestamp(ref, UTC)
             at = datetime.combine(start.date(), time(int(m[1]), int(m[2])), UTC)

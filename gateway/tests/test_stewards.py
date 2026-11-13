@@ -192,6 +192,35 @@ def test_status_last_post_that_is_no_stamp_and_a_stamp_with_a_fraction():
 def test_status_out_of_form_is_none(line):
     assert parse_status(line) is None
 
+# M3 of the dashboard's whole-branch review: a stamp that C0.3 cannot carry is no stamp, wherever a steward wrote it.
+UNCARRIED_STAMPS = ["99991231T235959.999999Z", "99991231T235959Z", "99990101T000000Z", "00010101T000000Z",
+                    "19691231T235959Z", "19691231T235959.999999Z"]
+UNCARRIED_ISO = ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00", "0001-01-01T00:00:00Z", "1969-12-31T23:59:59Z",
+                 "9999-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"]
+
+@pytest.mark.parametrize("stamp", UNCARRIED_STAMPS)
+def test_a_stamp_c0_3_cannot_carry_is_no_stamp(stamp):
+    assert parse_status(STATUS_LINE.replace("20261107T224000Z", stamp)) is None          # STATUS out of its form
+    assert parse_status(STATUS_LINE.replace("last-post=20261107T220000Z", "last-post=" + stamp)).last_post is None
+    assert parse_decisions(f"D-9 {stamp} nix-4 A hold | by: steward default | post: - | mail: -\n") == []
+    state = parse_state(json.dumps({"text_version": 1, "paused": stamp, "topic_since": stamp}))
+    assert (state.paused_since, state.topic_since, ready(state)) == (None, None, True)
+    assert parse_default_by("A wait by " + stamp, T0) == ("A wait by " + stamp, None, None)
+
+@pytest.mark.parametrize("text", UNCARRIED_ISO)
+def test_an_iso_time_c0_3_cannot_carry_is_no_pause_and_no_topics_start(text):
+    state = parse_state(json.dumps({"text_version": 1, "paused": text, "topic_since": text}))
+    assert (state.paused_since, state.topic_since, ready(state)) == (None, None, True)
+
+def test_the_first_and_the_last_stamps_carried_are_kept_and_a_default_by_out_of_them_is_its_words():
+    assert parse_status(STATUS_LINE.replace("20261107T224000Z", "19700101T000000Z")).stamp == 0.0
+    assert parse_status(STATUS_LINE.replace("20261107T224000Z", "99981231T235959Z")).stamp == 253370764799.0
+    state = parse_state('{"paused": "9998-12-31T23:59:59Z", "topic_since": "1970-01-01T00:00:00Z"}')
+    assert (state.paused_since, state.topic_since) == (253370764799.0, 0.0)
+    assert parse_default_by("B wait by 9999-11-06T22:40Z", T0) == ("B wait by 9999-11-06T22:40Z", None, None)
+    assert parse_default_by("B wait by 0001-11-06T22:40Z", T0) == ("B wait by 0001-11-06T22:40Z", None, None)
+    assert parse_default_by("B wait by 9998-11-06T22:40Z", T0)[1:] == ("9998-11-06T22:40Z", 253366008000.0)
+
 
 # LEDGER.md, steward/CLAUDE.md section 11.
 

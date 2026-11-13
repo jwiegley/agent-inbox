@@ -5,6 +5,10 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 _TIMESTAMP = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})\.([0-9]{3})Z")
+# The times a reader keeps (`carried`): from 1970 up to the end of 9998, a day and more inside what a datetime holds,
+# so that `ts` and the local lines can write every one of them, in any zone and once rounded.
+CARRIED_FROM = 0.0
+CARRIED_BEFORE = datetime(9999, 1, 1, tzinfo=UTC).timestamp()
 
 
 class Clock:
@@ -61,6 +65,30 @@ def is_timestamp(value: object) -> bool:
     except ValueError:
         return False
     return True
+
+
+def carried(t: object) -> float | None:
+    """`t`, Unix seconds, when C0.3 can carry it: a number from CARRIED_FROM up to CARRIED_BEFORE; else None, as for
+    a NaN, an infinity, a time before 1970 or past 9998, and anything that is no number. A reader of what agent-deck,
+    the scanner, a steward or agent-mail wrote keeps a time only through this, so that no value it hands on fails
+    `ts`, `utc_hhmm` or `local_hhmm` (M3 of the dashboard's whole-branch review)."""
+    if isinstance(t, bool) or not isinstance(t, (int, float)):
+        return None
+    return t if CARRIED_FROM <= t < CARRIED_BEFORE else None
+
+
+def zoned_seconds(text: object) -> float | None:
+    """Unix seconds for an ISO 8601 time that names its offset, as agent-deck, the scanner's limit jobs and a
+    steward's state write one: UTC with a `Z` (`2026-11-07T03:12:41Z`), or a local offset with fractions or without
+    (`2026-11-06T19:15:08.61824-08:00`). None for what is no such time; for one that names no offset, which would be
+    a guess at the zone; and for one that C0.3 cannot carry (`carried`). The one reader of that form."""
+    if not isinstance(text, str):
+        return None
+    try:
+        when = datetime.fromisoformat(text)
+        return carried(when.timestamp()) if when.tzinfo is not None else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def local_hhmm(t: float, tz: str) -> str:

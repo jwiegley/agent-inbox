@@ -366,6 +366,21 @@ def test_progress_keeps_when_each_pane_last_changed():
     assert progress == {"local/a": 1794088100.0, "local/b": 1794088200.5}
     assert all(type(seconds) is float for seconds in progress.values())
 
+@pytest.mark.parametrize("epoch", [float("nan"), float("inf"), float("-inf"), 1.79e12, -1, -0.5, 253370764800,
+                                   10 ** 15])
+def test_a_progress_time_c0_3_cannot_carry_is_left_out(epoch):               # M3 of the dashboard's whole-branch review
+    text = json.dumps({"progress_watch": {"local/a": {"last_change_epoch": epoch}, "local/b": {"last_change_epoch": 0},
+                                          "local/c": {"last_change_epoch": 253370764799}}})   # NaN and Infinity as JSON has them
+    assert parse_view(json.loads(text), 1, TZ).progress == {"local/b": 0.0, "local/c": 253370764799.0}
+
+@pytest.mark.parametrize("text", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00", "0001-01-01T00:00:00Z",
+                                  "1969-12-31T23:59:59Z", "9999-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"])
+def test_a_limit_jobs_time_c0_3_cannot_carry_is_left_out(text):
+    raw = {"session_limit_continue_jobs": {"a|1": {"where": "local/a", "scheduled_for": text},
+                                           "a|2": {"where": "local/a", "scheduled_for": "9998-12-31T23:59:59Z"},
+                                           "b|1": {"where": "local/b", "scheduled_for": text}}}
+    assert parse_view(raw, 1, TZ).limit_jobs == {"local/a": (253370764799.0,)}
+
 def test_limit_jobs_are_read_by_where_and_a_job_out_of_form_is_left_out():
     raw = {"session_limit_continue_jobs": {
         "local/pi-translate|2026-11-12T16:00-08:00": {"where": "local/pi-translate", "title": "pi-translate",

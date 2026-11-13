@@ -12,9 +12,8 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
 
-from agent_inbox.clock import Clock
+from agent_inbox.clock import Clock, zoned_seconds
 from agent_inbox.config import Config
 from agent_inbox.ids import SESSION_ID
 from agent_inbox.launch import development_env
@@ -97,15 +96,10 @@ class HostState:
 def parse_time(text: str | None) -> float | None:
     """Unix seconds for a time as `last_activity_at` and a viewer's `activity` give it, in any of the three forms of
     u2 F13: UTC with a `Z` (`2026-11-07T03:12:41Z`), a local offset with fractions (`2026-11-06T19:15:08.61824-08:00`)
-    and a local offset without (`2026-11-06T19:15:08-08:00`). None for what is no time, and for a time that names no
-    offset, which would be a guess at the zone."""
-    if not isinstance(text, str):
-        return None
-    try:
-        when = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    return when.timestamp() if when.tzinfo is not None else None
+    and a local offset without (`2026-11-06T19:15:08-08:00`). None for what is no time; for a time that names no
+    offset, which would be a guess at the zone; and for one that C0.3 cannot carry (`clock.zoned_seconds`, the one
+    reader of that form)."""
+    return zoned_seconds(text)
 
 
 def _text(value: object) -> str | None:

@@ -23,6 +23,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from agent_inbox.clock import carried, zoned_seconds
+
 HERA = "hera"
 _HERA_SEGMENTS = ("local", "local_scan", "steward")  # the first segment of a `where` that is hera's own
 _STALL_DETAIL = "No meaningful pane progress for the policy threshold."  # `deliver_attention`'s detail for a stall
@@ -252,37 +254,26 @@ def _section(raw: dict, name: str) -> dict:
 
 
 def _seconds(value: object) -> float | None:
-    """A JSON number as a float; None for anything else: a bool, text, or an integer too large for a float."""
+    """A JSON number as a float, when it is a time that C0.3 can carry (`clock.carried`); None for anything else: a
+    bool, text, an integer too large for a float, a NaN or an infinity, which Python's JSON reads, or an epoch out of
+    all reason, as one in milliseconds is."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
-        return float(value)
+        return carried(float(value))
     except OverflowError:
         return None
-
-
-def _zoned(text: object) -> float | None:
-    """Unix seconds for an ISO 8601 time that names its offset, as `catalog.parse_time` reads one (the catalog imports
-    this module, so the rule is kept here as well); None for what is no such time, one that names no offset among
-    them."""
-    if not isinstance(text, str):
-        return None
-    try:
-        when = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    return when.timestamp() if when.tzinfo is not None else None
 
 
 def _limit_jobs(jobs: dict) -> dict[str, tuple[float, ...]]:
     """Each `where` of the scanner's limit jobs (keyed `<where>|<slot>`) with its jobs' `scheduled_for` times,
     ascending. Of a job only those two fields are read; one whose `where` is no text, or whose time is no time that
-    names its offset, is left out."""
+    names its offset and that C0.3 can carry (`clock.zoned_seconds`, as the catalog reads a time), is left out."""
     times: dict[str, list[float]] = {}
     for job in jobs.values():
         if not isinstance(job, dict):
             continue
-        where, at = job.get("where"), _zoned(job.get("scheduled_for"))
+        where, at = job.get("where"), zoned_seconds(job.get("scheduled_for"))
         if isinstance(where, str) and at is not None:
             times.setdefault(where, []).append(at)
     return {where: tuple(sorted(found)) for where, found in times.items()}
@@ -291,7 +282,8 @@ def _limit_jobs(jobs: dict) -> dict[str, tuple[float, ...]]:
 def parse_view(raw: object, mtime_ns: int, tz: str) -> StateView:
     """The view of a parsed state.json: its pass (None where the file holds none yet), its receipts, its progress and
     its limit jobs. A pass that is present and cannot be read, or a section that is no object, is a ValueError; a
-    receipt, a progress entry or a limit job that cannot be read is left out, and the others are kept."""
+    receipt, a progress entry or a limit job that cannot be read is left out, and the others are kept: a progress
+    entry's `last_change_epoch` and a limit job's `scheduled_for` are kept only as times that C0.3 can carry."""
     if not isinstance(raw, dict):
         raise ValueError("state.json is a JSON object")
     zone = ZoneInfo(tz)
