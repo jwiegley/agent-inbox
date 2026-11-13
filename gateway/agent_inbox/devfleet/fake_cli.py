@@ -37,8 +37,9 @@ passes it:
 Anything else is refused with exit 2 before anything is typed, as agent-deck refuses it: a flag it does not know
 (`--wait` above all); a remote the fleet lacks, and any other call through `remote <name>`, a send among them, each
 whether or not the remote is `reachable`; and a session that the host asked does not list, which a remote that is not
-`reachable` is never asked. A send whose typing failed part way exits 1, and so does a send to an open menu, with its
-JSON answer.
+`reachable` is never asked. Every call is refused so, with one line that names `dev-fleet down` and `dev-fleet up`,
+while fleet.json is one that an earlier build wrote (`_fleet`). A send whose typing failed part way exits 1, and so
+does a send to an open menu, with its JSON answer.
 
 Its tmux runs with `TMUX_TMPDIR=<state>/tmux` and `TMUX` empty, `launch.development_env`'s two, since tmux dials the
 socket that `TMUX` names before it looks in `TMUX_TMPDIR` (the coordinator's ruling on Task 17). And it answers nothing
@@ -88,6 +89,7 @@ class Unsent(Exception):
 MENU_OPEN = {"success": False, "delivery": "menu_open", "error": "interactive menu open; no keys typed"}
 UNREACHABLE = "{name} unreachable (development fleet)"  # the error of a remote that fleet.json says is not reachable
 LIVE_ROW_KEYS = ("status", "substate", "last_activity_at")  # the live state merged over a session's row
+FLEET_LISTS = ("sessions", "remotes", "conductors")  # fleet.json's keys that each hold a list
 
 
 def content_version(content: str) -> str:
@@ -121,10 +123,20 @@ def _state() -> Path:
 
 
 def _fleet(state: Path) -> dict:
+    """fleet.json, as this build's `fleet.write_fleet` writes it. Refused for a file that is not there or is no JSON,
+    and for one an earlier build wrote, which no call here could answer from without a fault: one that is no object,
+    that lacks `remotes`, `conductors_enabled` or `mail`, or whose `sessions`, `remotes` or `conductors` is no list,
+    or whose `outputs` holds anything but an object for each session, as the bare strings of the first fleet."""
+    where = state / FLEET_FILE
     try:
-        return json.loads((state / FLEET_FILE).read_text(encoding="utf-8"))
+        fleet = json.loads(where.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise Refused(f"no fixture fleet at {state / FLEET_FILE}") from None
+        raise Refused(f"no fixture fleet at {where}") from None
+    if not (isinstance(fleet, dict) and all(isinstance(fleet.get(key), list) for key in FLEET_LISTS)
+            and "conductors_enabled" in fleet and "mail" in fleet and isinstance(fleet.get("outputs"), dict)
+            and all(isinstance(output, dict) for output in fleet["outputs"].values())):
+        raise Refused(f"{where} is not a fleet this build wrote: run dev-fleet down, then dev-fleet up")
+    return fleet
 
 
 def _live_row(state: Path, row: dict) -> dict:

@@ -1378,6 +1378,12 @@ def test_up_refuses_a_fleet_that_runs_over_files_this_build_did_not_write(tmp_pa
         with pytest.raises(fleet.FleetError, match="earlier build.*dev-fleet down, then dev-fleet up"):
             fleet.up(cfg)
         assert json.loads(path.read_text()) == before_remotes
+        # M8 of the dashboard's whole-branch review: or one from before the fleet had its topics, with no `mail`
+        before_mail = {key: value for key, value in json.loads(written).items() if key != "mail"}
+        path.write_text(json.dumps(before_mail))
+        with pytest.raises(fleet.FleetError, match="earlier build.*dev-fleet down, then dev-fleet up"):
+            fleet.up(cfg)
+        assert json.loads(path.read_text()) == before_mail
         path.write_text(written)
         shutil.rmtree(tmp_path / "fleet/live")  # or one from before the sessions talked back
         with pytest.raises(fleet.FleetError, match="earlier build"):
@@ -2274,3 +2280,49 @@ def test_a_set_clears_the_live_status_and_substate_of_a_remote_s_session_too_and
     assert talkback.read_live(cfg.state_dir, IDLE_ID) == {"status": "waiting", "substate": "idle-at-empty-prompt"}
     rows = run(deck(["agent-deck", "remote", "sessions", "dev-remote", "--json", "--with-errors"], timeout=5)).data["sessions"]
     assert (rows[0]["status"], rows[0]["substate"], rows[0]["substate_detail"]) == ("running", "background-work", "1 shell")
+
+
+# The fix wave after the dashboard's whole-branch review, slice C: the development fleet and the documents.
+
+def earlier_fleet(doc, lacking):
+    """fleet.json's `doc` as a build before this one wrote it: without the key `lacking`, or, for `outputs`, with each
+    session's output the bare string that phase 2A wrote; `2A` is all of them at once, as hera's own development
+    state held it."""
+    if lacking == "2A":
+        return earlier_fleet({key: doc[key] for key in ("sessions", "outputs", "conductors")}, "outputs")
+    if lacking == "outputs":
+        return {**doc, "outputs": {session: output["content"] for session, output in doc["outputs"].items()}}
+    return {key: value for key, value in doc.items() if key != lacking}
+
+
+@pytest.mark.parametrize("lacking", ["remotes", "conductors_enabled", "mail", "outputs", "2A"])
+@pytest.mark.parametrize("argv", [["list", "--json"], ["remote", "list", "--json"], ["conductor", "status", "--json"],
+                                  ["session", "output", "--json", IDLE_ID]])
+def test_the_stand_in_refuses_an_earlier_builds_fleet_in_one_line_and_no_traceback(tmp_path, capsys, monkeypatch,
+                                                                                   lacking, argv):  # M8 of the review
+    cfg = dev_state(tmp_path); path = cfg.state_dir / "fleet" / "fleet.json"
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    path.write_text(json.dumps(earlier_fleet(fleet_doc(cfg), lacking)))
+    code, (out, err) = fake_cli.main(argv), capsys.readouterr()      # a KeyError or a TypeError here is the traceback
+    assert (code, out) == (2, "") and err == (f"agent-deck (development fleet): {path} is not a fleet this build "
+                                              "wrote: run dev-fleet down, then dev-fleet up\n")
+
+
+@pytest.mark.parametrize("doc", ["[]", "{}", '{"sessions": {}}', "null"])
+def test_the_stand_in_refuses_a_fleet_json_that_is_no_fleets_object(tmp_path, capsys, monkeypatch, doc):
+    cfg = dev_state(tmp_path); monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    (cfg.state_dir / "fleet" / "fleet.json").write_text(doc)
+    assert fake_cli.main(["list", "--json"]) == 2
+    said = capsys.readouterr()
+    assert said.out == "" and said.err.count("\n") == 1 and "run dev-fleet down, then dev-fleet up" in said.err
+
+
+def test_a_fleet_whose_files_hold_no_mail_is_not_this_builds(tmp_path):         # M8: `up` refuses beside such a fleet
+    cfg = dev_state(tmp_path)
+    assert fleet._written(cfg)
+    for lacking in ("mail", "remotes"):
+        doc = fleet_doc(cfg)
+        rewritten(cfg, lambda doc: doc.pop(lacking))
+        assert not fleet._written(cfg), lacking
+        (cfg.state_dir / "fleet" / "fleet.json").write_text(json.dumps(doc))
+    assert fleet._written(cfg)

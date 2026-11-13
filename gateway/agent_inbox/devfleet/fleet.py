@@ -280,8 +280,8 @@ def up(cfg: Config) -> dict:
     transcript holds its call open, in the form that the call was opened in (`_open_form`), since the router reads
     another form as another dialog than the one its row and John's card show, else a composer below its last response
     (`panes`). A fleet that runs over files this build did not write, fleet.json without one of the fixtures or
-    without its `remotes`, or no `fleet/live`, as one left up by an earlier build, is refused, naming `dev-fleet
-    down`, after which `up` writes the fleet again."""
+    without its `remotes` or its `mail`, or no `fleet/live`, as one left up by an earlier build, is refused, naming
+    `dev-fleet down`, after which `up` writes the fleet again."""
     copy = _approved(cfg)
     running = _running(cfg)
     wrote = not running
@@ -699,13 +699,14 @@ def _running(cfg: Config) -> set[str]:
 
 def _written(cfg: Config) -> bool:
     """Whether the fleet's files are those `write_fleet` writes now: fleet.json listing every pane fixture by its id
-    and holding `remotes`, which no build before the fleet had a remote wrote, and `<state>/fleet/live` there."""
+    and holding `remotes` and `mail`, which no build before the fleet had a remote and its topics wrote, and
+    `<state>/fleet/live` there."""
     try:
         doc = json.loads((cfg.state_dir / fake_cli.FLEET_FILE).read_text(encoding="utf-8"))
         listed = {row["id"] for row in doc["sessions"]}
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    return ("remotes" in doc and listed >= {fixture.id for fixture in FLEET}
+    return ("remotes" in doc and "mail" in doc and listed >= {fixture.id for fixture in FLEET}
             and (cfg.state_dir / talkback.LIVE).is_dir())
 
 
