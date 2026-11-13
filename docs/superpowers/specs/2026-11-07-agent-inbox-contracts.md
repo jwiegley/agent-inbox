@@ -10,7 +10,7 @@
 
 **Who implements what.**
 
-| Contract | Gateway | App | R1, R2, R6, R8 | S2, S3 | Refresh script | HA YAML |
+| Contract | Gateway | App | R1, R2, R6, R8 | S1 to S5 | Refresh script | HA YAML |
 |---|---|---|---|---|---|---|
 | 0 Conventions, 1 the item, 2 sync | serves | consumes | | | | |
 | 3 Calls, 4 signatures | verifies | signs | | | | |
@@ -20,6 +20,8 @@
 | 8 Director and stewards | calls, reads | | implement | implement | | |
 | 9 Refresh | writes, reads | asks | | | implements | |
 | 10 Health, 11 vocabulary | serves | shows | | | | shows (two texts) |
+
+`tools/inbox-declare`, a script of this repository, implements C8.12's command line, its record and its spool; the gateway reads them.
 
 ## 0. Conventions
 
@@ -63,7 +65,7 @@ item id        qna:[0-9a-f]{12}                      a router card; a multi-ques
                chat:<session>                        one chat per agent-deck session
                stq:<steward>:<q-id>                  a steward question
                page:[0-9a-f]{32}                     a scanner page: first 32 hex of its dedupe key
-               ask:<uuid>                            a declared question (slice 3)
+               ask:<uuid>                            a declared prose poll: its declaration's id (C8.12)
                menu:<session>                        a menu the scanner missed (§4.3 row 19)
                pipe:[a-z][a-z0-9-]{0,47}:[1-9][0-9]{0,8}   a gateway notice: check and episode
 <session>      [0-9a-f]{1,32}-[0-9]{1,12}            agent-deck's id, e.g. 48d63b54-1793914207
@@ -78,7 +80,7 @@ tag, group     [0-9a-f]{16}  (group may also be the literal "health")
 nonce          [A-Za-z0-9_-]{22}                     128 random bits, base64url without padding
 decision       D-[1-9][0-9]{0,5}
 commit         [0-9a-f]{40}
-option key     [1-9][0-9]? for a router card's numbers; [A-Z] for a steward's letters
+option key     [1-9][0-9]? for a router card's numbers; [A-Z] for a steward's letters and a declared poll's
 ```
 
 - A lowercase UUID is required: Swift's `UUID().uuidString` is uppercase, and the app must lowercase it. The gateway refuses an uppercase one with 400, so that one answer never has two spellings.
@@ -110,7 +112,7 @@ Every refusal has this body; C11 gives each code its status and its one fixed li
 | `rev` | int | no | from 1, +1 on every change to the item, its context included | 4.2 |
 | `kind` | string | no | `poll`, `yesno`, `chat`, `notice` | 4.1 |
 | `source` | string | no | C1.3 | 4.2, 4.3 |
-| `shape` | string | no | `derived`, `declared` | 4.2 |
+| `shape` | string | no | `derived`; `declared` for an `ask:` item, and for a card or a chat while a declaration decorates it (C8.12) | 4.2 |
 | `positron` | bool | no | the session is in agent-deck's Positron group or on a Positron-only host, or the gateway cannot tell | 13.13 |
 | `withheld` | bool | no | `true` in every form from which the text set of C1.6 was removed | 13.13 |
 | `asker` | Asker | no | C1.2 | 4.2 |
@@ -163,9 +165,9 @@ Every refusal has this body; C11 gives each code its status and its one fixed li
 
 | Field | Type | Null | Rule |
 |---|---|---|---|
-| `key` | string | no | the router's number, or the steward's letter |
+| `key` | string | no | the router's number, a steward's letter, or a declared poll's letter |
 | `label` | string | yes | as shown: a Claude label from the transcript with its "(Recommended)" suffix stripped; `null` when withheld |
-| `description` | string | yes | the whole description; the panel shows its first line, the scrolling Options block all of it |
+| `description` | string | yes | the whole description; the panel shows its first line, the scrolling Options block all of it. A steward's option takes its consequence from the question's record (C8.11), and a declared poll's option the consequence it declared (C8.12) |
 | `recommended` | bool | no | marked ★, never moved |
 | `enabled` | bool | no | `false` for an option the router cannot type, such as one its `CUSTOM_CHOICE` pattern matches (`discord_qna.py:21-22`), and for every option of a steward question whose steward has not read S2 and S3 |
 | `disabled_reason` | string | yes | the line shown, from C11 |
@@ -185,20 +187,20 @@ Which escapes an item carries, and when each is enabled (CC-45, CC-48):
 - **`reply` via `steward-condition`**: a steward question, disabled until its steward has read S2 and S3. Its condition travels on the answer call (CC-19).
 - **`reply` via `discussion`**: no item carries it. A prose question is its session's chat (C1.3), and the chat's composer takes John's text.
 - **`chat` via `router-chat`**: a card that qualifies for `router-text` and whose snapshot marks a "Chat about this" row, or a Pi goal draft whose snapshot marks its "Continue chatting" row (`escapes.chat`), while the copy carries R6. It is a held write (C3.3).
-- **`chat` via `no-then-chat`**: a `qna:` card of a permission dialog whose snapshot marks its one-time Yes and No (C8.1's `one_time`), while the copy carries R8. It is a held write that carries John's text (C3.3).
+- **`chat` via `no-then-chat`**: a `qna:` card of a permission dialog whose snapshot marks its one-time Yes and No (C8.1's `one_time`), while the copy carries both of R8's markers, its one-time answers and its No, then chat (C8.9). It is a held write that carries John's text (C3.3).
 - **`chat` via `discussion`**: an item whose session's chat holds an active discussion binding, and that chat itself.
-- **`chat` via `conductor`**: a steward question (its steward's chat); a prose yes/no card; a notice whose session the catalog lists; and a `chat:` item whose route is `conductor`. It types nothing.
+- **`chat` via `conductor`**: a steward question (its steward's chat); a prose yes/no card; an `ask:` item (C8.12); a notice whose session the catalog lists; and a `chat:` item whose route is `conductor`. It types nothing.
 - **`more` and `drop` via `conductor`**: a steward question, `drop` disabled until its steward has read S2 and S3.
 
 Where an item qualifies for more than one `chat` via, the first of these is served: `router-chat` or `no-then-chat` (the item's own menu or dialog), then `discussion` (an active binding of its session's chat), then `conductor` (the direct route). A chat that any call makes, `POST /v1/chats` (C3.4) or Chat on an item (C3.3), takes the Chat table's `route` rule below, `discussion`, else `conductor`, else `pane`, whichever call made it.
 
 `reply` via `router-text`, and `chat` via `router-chat` or `no-then-chat`, are served only while the item is `open`, or `refused` or `uncertain` in its run, and its router row is `pending`; an item `held`, `sending` or `awaiting_confirmation` keeps the escapes it had. Once the item leaves these, answered or closed, its `reply` is `null`, and its `chat` is the session's chat, unheld, via `discussion` or `conductor` by the order above while the catalog lists the session, else present and disabled with `Needs the pane for now`. So the history's Chat (§6.6) never places a held Chat on a menu or a dialog that is gone.
 
-An escape that the form offers and no route carries is present and disabled, with `via` `null` and the reason `Needs the pane for now`: a menu's while the copy lacks R6 or the card's join fails, a permission dialog's `chat` while the copy lacks R8 or the snapshot marks no one-time options, a Pi or Codex questionnaire's, a review step's, and those of a `page:` or `menu:` item of a menu or a permission dialog, which no router row carries. A permission dialog's `reply` and a prose yes/no card's are `null`, since their text goes by Chat. A `chat:` item has `chat` only.
+An escape that the form offers and no route carries is present and disabled, with `via` `null` and the reason `Needs the pane for now`: a menu's while the copy lacks R6 or the card's join fails, a permission dialog's `chat` while the copy lacks either of R8's markers or the snapshot marks no one-time options, a Pi or Codex questionnaire's, a review step's, and those of a `page:` or `menu:` item of a menu or a permission dialog, which no router row carries. A permission dialog's `reply`, a prose yes/no card's and an `ask:` item's are `null`, since their text goes by Chat. A `chat:` item has `chat` only.
 
-**Blocking**: `value` (bool); `how`: `modal`, `steward-items`, `steward-record`, `declared` or `null`; `blocks`: the number of items it blocks, or `null` (§4.5).
+**Blocking**: `value` (bool); `how`: `modal`, `steward-items`, `steward-record`, `declared` or `null`; `blocks`: the number of items it blocks, or `null` (§4.5). `steward-record` is a steward question whose record names the items it blocks (C8.11), and `declared` an `ask:` item or a chat that a declaration says blocks (C8.12); a card's stays `modal`.
 
-**TimeSensitive**: `value` (bool); `how`: `declared`, `steward-record`, `health` or `null`. Until R7 and S1, only `health` occurs (§4.5).
+**TimeSensitive**: `value` (bool); `how`: `declared`, `steward-record`, `health` or `null`: `declared` by a declaration (C8.12), `steward-record` by a steward's record (C8.11), `health` for the gateway's own notices (§4.5). Until a steward has read S1 and a session runs `inbox-declare`, only `health` occurs.
 
 **Default**: `text`, the default's own words as written (`hold`); `by_text`, the deadline cell as the asker wrote it (`17:00Z`), shown in place of a formatted `deadline` (§4.6). The whole object is `null` when withheld (C1.6).
 
@@ -219,7 +221,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `request_id` | string | yes | the discussion's native request |
 | `dedupe_key` | string | yes | the scanner's whole key, 64 hex, for a page |
 | `location` | string | yes | the scanner's `where`, `local/ares-pipeline`; `null` when withheld, since it holds the title |
-| `kind` | string | yes | a page's kind as the scanner paged it: `question`, `stall`, `steward` or `error`; `null` for every other item |
+| `kind` | string | yes | a page's kind as the scanner paged it: `question`, `stall`, `steward`, `held` (a key the scanner withheld, C8.10) or `error`; `question` too on a chat or an `ask:` item that a prose question's page joined (CC-9, C8.12); `null` for every other item |
 
 **Form** (§6.11): `step` (1-based), `steps` (the questions plus the review), `review` (bool). `ask`, `options` and `native.router_id` describe the current step; only it can be answered.
 
@@ -272,7 +274,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `conductor` | `chat` by the direct route: with a conductor or steward, with any other session John opened (§7.8), and a prose question's | `chat:` | 10; none for the rest (§7.8) |
 | `page` | `notice`; a prose question whose session neither the catalog nor the scanner names is a notice that needs the pane | `page:` | 14, and 10 for such a question |
 | `pipeline` | `notice`, time-sensitive except `router-changed` | `pipe:` | 15 |
-| `declared` | as declared (slice 3) | `ask:` | 18 |
+| `declared` | `poll` with letters: a declared prose question with options (C8.12). A declaration beside a native menu makes no item, and one with no options is its session's chat | `ask:` | 18 |
 
 **CC-9.** `conductor` extends §4.2's list of sources, for the chats that the gateway's direct route carries (§7.4 step 6, C8.6): with stewards and conductors, with any other session John opens (§7.8), and a prose question's. A chat is one item per session, so a `chat:` item keeps the source it was made with: `discussion` when a discussion binding made it, else `conductor`; its `chat.route` says where John's next message goes (C1.2). A prose question that the scanner pages for a session that the catalog or the scanner's record names becomes a message of that session's chat, `chat:<session>`: the agent's message, its text the page's detail as the pane showed it (`format` `pane`), its `ask` the question as §6.3 finds it, at the time the gateway first read the page; the chat is John's turn, back in the stream if it was done for now (§7.3). No `page:` item is made for it, and a `page:` item already stored for such a question closes `superseded` when its question joins the chat. Withdrawal's rule 3 applies to such a chat by the location and the time kept with that message: a chat that holds a prose question's message leaves the stream as `resolved_elsewhere`, reason `answered_in_pane` (`Answered in the pane`), when a new pass reads its question's location cleanly and finds no question there and no send of the gateway's to the session is `sending` or `sent`. It comes back with the session's next agent message or its next prose question (§7.3). Like any chat, it leaves with Done for now, not Mark read (C3.3's `use_done`), and joins no batch.
 
@@ -317,7 +319,7 @@ An escape that the form offers and no route carries is present and disabled, wit
 | `marked_read` | `Marked read` |
 | `noise` | `Noise` |
 | `done_for_now` | `Done for now {time}` |
-| `cleared` | `Progress resumed {time}`, `Running again {time}`, `STATUS fresh again {time}` |
+| `cleared` | `Progress resumed {time}`, `Running again {time}`, `STATUS fresh again {time}`, `Hold ended {time}` |
 | `not_sent_restart` | `Not sent: gateway restarted` |
 | `uncertain` | `Uncertain: check the session` |
 | `refused` | `Changed or answered in the pane; nothing sent` |
@@ -481,6 +483,30 @@ A prose question's chat on the direct route (§4.3 row 10, CC-9): the session's 
   "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false}
 }
 ```
+
+### 1.8 Withdrawal: the rules and their order (§4.8; CC-67)
+
+An item leaves on positive evidence only, never because a read failed, and always with one of C1.5's reasons (§4.8). The gateway's tick applies eight rules, in this order, to what the tick's one read of its sources shows. A store that could not be read, a host whose listing was not got, a pass that is not new or that read a location with errors, and a steward whose files were not read each say nothing, and a rule that would read them does nothing.
+
+| Rule | Evidence | What becomes of the item |
+|---|---|---|
+| 1 | a card's router row has left `pending` (C8.1, C8.2) | by the row's status and its `reply`: `answered`, `answered_on_discord`, `policy`, or `resolved_elsewhere` |
+| 2 | a card asked again at its location, with the same ask and options, within 10 minutes of the one before it leaving | the new card keeps the place of the one it superseded (UX-15) |
+| 3 | a new pass read the item's location cleanly and found no question there | `resolved_elsewhere`: `question_gone` for a card and for a question's page, `answered_in_pane` for a chat that holds a prose question's message (CC-9) |
+| 4 | a DECISIONS.md line names a steward's q-id, its ledger row is gone, or its topic is closed (C8.5) | as the line says: answered, defaulted, dropped, or closed with no decision |
+| 5 | a chat's session shows a human request that the gateway did not send, or an agent's new message; a declared question's session has moved on, ended or asked again (C8.12) | `resolved_elsewhere`, or back in the stream (§7.3) |
+| 6 | a notice's condition cleared: a stall, an error, a stale steward STATUS, a hold (C8.10); a missed menu left | `cleared`, with C1.5's text for its kind; a missed menu, `resolved_elsewhere` |
+| 7 | the transcript's reader no longer shows the item's `tool_use_id` pending (below) | `resolved_elsewhere`, `answered_in_pane` |
+| 8 | Mark read's 4 hours have passed on an item still open at its source | back in the stream, once (§4.7) |
+
+**Rule 7, the transcript watch** (§4.8's seventh row; CC-67). It applies to a `qna:` item whose `native.tool_use_id` is not `null`, a Claude menu, a form or its review whose join named the call (§4.9), while the item is `open`, `held`, or `refused` in its run, and its current step's router row reads `pending` or `publishing`. An item `sending` or `awaiting_confirmation` is its executor's and rule 1's. A Pi or Codex card has no `tool_use_id` and leaves by rules 1 to 3 alone.
+
+- **The read** is the launcher's `transcript` with the request `{"op": "question"}` and the row's `identity` (C8.7), the read that joined the card. It is made for an item at the first listing of its session's host that shows the session's substate other than `interactive-menu`, after a listing that showed it there or after the item's registration: the catalog is the trigger, hera's listing every 10 s and a remote's every 60 s. Otherwise it is made once in 60 s, counted from the item's last such read, its join's included. At most four such reads start in one tick, the item longest unread first. A session whose host's last listing failed is not read.
+- **What proves it.** A read whose `outcome` is `pending` or `completed`, and whose `pending_questions` is a list of calls in the reader's form, none of which carries the item's `tool_use_id`. The reader has then resolved the conversation that the row's identity names, read its transcript to its end, and found the call answered, or no longer among the calls of the session's latest request. After such a read the gateway reads the item's router row again and withdraws the item only while that row still reads `pending` or `publishing`. A row that has left them is rule 1's at the next tick, with the winner that its `reply` names, so that an answer from Discord or from a device is never credited to the pane.
+- **What proves nothing.** A read whose `outcome` is `held`, whatever its reason: a conversation that changed or restarted, a session that stopped, a transcript that moved while it was read or that the reader could not follow. A launcher that failed, timed out or printed anything but a JSON object. A read not made, while no copy is approved. And a `pending_questions` out of the reader's form. Each leaves the item as it is, and the read is made again 60 s on.
+- **How the item leaves.** `resolved_elsewhere`, with the reason `answered_in_pane` in its first text, `Answered in the pane`, its `at` the time of the read. No option is named: the reader gives the calls still pending and nothing of an answered call's result, so the gateway cannot tell an option chosen from text typed in the menu's own row or from the menu dismissed. Naming the option, C1.5's second text, waits for a change to the reader, which is the director's.
+- **Its winner** (C3.1) is `{"by": "pane", "device_id": null, "via": null, "choice": null, "at": <the read's time>}`. A later answer to the item is 409 `already_answered`, `Already answered in the pane.` (C11.0). A hold on it is dropped, its receipt `dropped` with the code `resolved` and the line `Not sent: already answered in the pane` (C11.2). A notification that stands for it is replaced by `Answered in the pane · {time}` and cleared (C7.9, C11.5).
+- **The row after it.** The router's row stays `pending` until the scanner's own pass settles it. Registration never reopens an item that rule 7 closed, and when its row later leaves `pending`, the item keeps its reason, its time and its winner.
 
 ## 2. Events and sync (§12.6)
 
@@ -742,6 +768,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
 - `given_at` feeds the strip ("Sending A, given 14:02 offline") and the audit.
 - The 202 body is C3.1's, with `receipt` (C1.2) added; `receipt.state` is the `state` of §12.5's `{answer_id, state, hold_id}`.
 - Refusals: §12.7 checks 1 to 8, as `item_changed`, `labels_differ`, `steward_not_ready`, `needs_pane`, `not_answerable`, `invalid_choice`, `choice_needs_pane`, `host_unreachable`, `already_answered`, `idempotency_mismatch`, `writes_disabled`, `breaker_tripped`, `router_drift`, `target_paused` and `device_rate`. Check 9, the owner's, runs after the hold, and its outcome arrives as the receipt (C11.2), never as an HTTP error.
+- An `ask:` item's `choice` is one of its letters and its `condition` `null`. Its checks are these, the switches those of the `conductor` path, and after the hold its answer goes by the direct route, the option's label typed at the session's prompt (C8.12).
 
 **CC-19.** A steward's answer with a condition travels on the answer call, as `choice` and `condition`, because it is an answer and takes the answer path's checks; it resolves the overlap in §12.5 between the answer call's `condition?` and the reply call's `choice`. The reply call therefore takes no `choice`.
 
@@ -1215,7 +1242,14 @@ The gateway, in this order: caps and per-address rate; header grammar (C4.1); `c
   - It then applies the automation's rule to the response (C7.3): where the automation would notify, it records its line, `Not sent: hera did not answer` or `Not sent: hera refused the answer`, as the notification that stands under the tag. It prints the status, the response's body and that line, and exits 0 for a 202, for `later` and for `open`, and 1 otherwise.
   - `dev-fleet tap --report <kind> [--detail <text>]` taps nothing: it posts C7.4's report to `/v1/ha/report` as the package would, with the header secret, `<kind>` one of the three, the detail empty without `--detail`, and the tag `null`. It is how the fleet shows `ha-limit`, by a detail that names the rate limit, and `ha-down` by a report. It is recorded as `{"at", "report": {"kind", "detail"}, "status", "response"}`, and exits 0 for a 200 and 1 otherwise.
 - A tap needs no running `dev-fleet ha`, since it reads the record and posts to the gateway; stopping `dev-fleet ha` is how the fleet shows Home Assistant unreachable (C7.9).
-- **What the running fleet cannot show.** No notification of phase 2C carries Reply or Done for now: a chat notifies only once it is blocking (C7.8), nothing sets that on a chat before R7 (phase 2D), and no card carries Reply (C7.2). Until then the chat's row of C7.2's table is composed, and the `reply` and `done` paths of the intake run end to end, through the fake's own validation, record and tap, in the gateway's tests alone, from a stored `chat` item whose `blocking.value` the test sets; `dev-fleet tap` takes `reply` and `done` for the day a notification carries them. `ha_source` is shown by a `gateway.toml` whose `ha_host` is another address than the fake's, and `nonce_expired` only in the gateway's tests, under their clock.
+- **What the running fleet cannot show.** No notification of phase 2C carries Reply or Done for now: a chat notifies only once it is blocking or time-sensitive (C7.8), which only a declaration makes it (C8.12), and no card carries Reply (C7.2). Until the gateway reads declarations, the chat's row of C7.2's table is composed, and the `reply` and `done` paths of the intake run end to end, through the fake's own validation, record and tap, in the gateway's tests alone, from a stored `chat` item whose `blocking.value` the test sets; `dev-fleet tap` takes `reply` and `done` for the day a notification carries them, which `dev-fleet declare` brings (below). `ha_source` is shown by a `gateway.toml` whose `ha_host` is another address than the fake's, and `nonce_expired` only in the gateway's tests, under their clock.
+
+**The development fleet's holds, records and declarations** (§18; C8.10, C8.11, C8.12). The fixture fleet shows a withheld key, a steward's record and a declared question without the live fleet, a live steward or a session that runs the tool:
+- **A hold.** `dev-scan` takes the page kind `held` (C8.7), so that a fixture session's notice of a withheld key is registered, stands through the passes that carry its hold, and clears with `Hold ended {time}` at the first pass that carries it no more.
+- **A record.** `dev-steward`'s files hold `questions/dev-1.json`, a record of C8.11 for its question dev-1, with a consequence for each option, option A recommended, the item `dev-pin` in `blocks` and `time_sensitive` `false`; its steward-state.json holds `text_version` 2 and `topic_since`, the stamp of the fleet's making, and the record's `opened` is that stamp, so that the record is its topic's (C8.11); its CLAUDE.md holds the line `Text version: 2`. The fixture steward rewrites the record closed when dev-1 is answered or dropped, in the write that appends its DECISIONS.md line. `dev-quiet-steward` writes none.
+- **`agent-inbox --env dev dev-fleet declare <title> <inbox-declare's arguments>`** declares for the fixture session `<title>`: it writes a record of C8.12 into the development gateway's spool, `<state>/declarations/`, made by the tool's own functions from those arguments, `build_record` and `write_record`, which it loads from `tools/inbox-declare` by that file's path in the checkout (C8.12), its `tmux_session` the fixture's and its `at` the time now. Then it appends to that session's transcript and to its `outputs` a response that ends with the ask, stamped a moment later, as the stand-in's `session send` appends a reply. With `--menu` it writes the record alone, for a `dev-fleet menu` that follows. It prints the record's id, and it is refused by the production gateway's configuration as the other dev-fleet commands are.
+- The stand-in's `session send` takes a declared poll's label as it takes any message, and appends its scripted reply.
+- **The stand-in's `content_version`.** agent-deck's stand-in makes `content_version` from the size and the modification time of the session's transcript file, as agent-deck does, and no longer from the response's text, so that it moves with any record appended. The gateway's tests cover a version that moved under an unchanged response, and a session whose read carries none (C8.12).
 
 ## 5. The display digest (§4.9, §13.5; CC-27)
 
@@ -1246,6 +1280,7 @@ The digest is the SHA-256, as 64 lowercase hex, of the canonical JSON (C5.2) of 
 | `binding` | `chat.binding` for a chat, else `null` |
 
 - A steward question is bound by its id, which holds the q-id.
+- A declared poll is bound by its id, which holds its declaration's; its `command`, `router` and `binding` are `null`. A declaration that decorates a card or a chat (C8.12), and a steward's record (C8.11) that adds a description or a star, change nothing that the digest covers.
 - Recommendation marks and option descriptions are left out, as §4.9 lists only keys and labels.
 - The gateway computes it from the item as it stands, after the sanitizer; the app computes it from what it rendered.
 - A notification's nonce records the digest at the time of the send (C7.5).
@@ -1515,6 +1550,7 @@ Then it calls `rest_command.agent_inbox_answer`. The call goes to `https://<hera
 - **What an accepted answer does**, by the nonce's kind, with `<via>` `iphone` or `watch` and `<answer_id>` the gateway's own UUID, which the 202 returns:
   - `answer` on a `qna:` card calls R1 (C8.2) with the op `answer`, `text` the option's key, `expected_label` the option's label as the item serves it, `message` `app:ha:<via>:<answer_id>` and the notification's `signature`. A permission dialog's one-time Yes and No go the same way (C8.8's `answer`).
   - `answer` on a steward question types `<q-id> <letter>` (C8.6), with no condition.
+  - `answer` on an `ask:` item types the option's label by the direct route, under C8.12's checks.
   - `reply` is John's message in the item's chat, `from` `john`, `via` `ha`, its `message_id` the `<answer_id>`: on the route `discussion` by R2's submit with `event_id` `app:ha:<via>:<answer_id>` (C8.4), else by the direct route (C8.6).
   - `read` is Mark read with the reason `read`, and `done` is Done for now. Neither types anything.
   - The item's `answer` (C1.2) is `by` `ha`, `device_id` `null`, the `via`, and `path` `watch` for the Watch and `notification` otherwise. Its receipt begins `accepted` and then moves as the receipt of an app's answer does once its hold has applied; C11.5 says which outcomes send a line.
@@ -1614,9 +1650,9 @@ An answer from a notification is John's, given through Home Assistant with no ke
 | else `blocking.value` `true`, a `poll`, a `yesno` or a `chat` | `active` for the first of its group's window, `passive` for the rest |
 | any other | never sent |
 
-The `ha-down` notice is never sent to Home Assistant, which cannot carry word of its own failure; the other three `ha-` notices are, as any health notice. An item imported at the gateway's first start never notifies (§12.11). An item notifies once: one that comes back into the stream, after Mark read's 4 hours, an Undo or a refusal, gets nothing more, and the one recorded return is the steward's re-page below.
+The `ha-down` notice is never sent to Home Assistant, which cannot carry word of its own failure; the other three `ha-` notices are, as any health notice. An item imported at the gateway's first start never notifies (§12.11). An item notifies once, and a chat once for each declaration that makes it notify (C8.12): one that comes back into the stream, after Mark read's 4 hours, an Undo or a refusal, gets nothing more, and the one recorded return is the steward's re-page below.
 
-**In phase 2C** nothing sets `blocking.value` on a `chat`, nor `time_sensitive.value` on any item but the gateway's own notices: R7 and S1 bring both (phase 2D; C1.2). So the items that notify are the blocking polls and yes/nos, a steward's questions among them, and the time-sensitive notices. A `chat`'s rows, here and in C7.2, are built and tested all the same (C4.6).
+**What sets the two fields** (C1.2). `blocking.value` is `true` on a native modal's card, on a steward question that an Items row or its record says blocks (C8.11), and on an `ask:` item or a chat that a declaration says blocks (C8.12). `time_sensitive.value` is `true` on the gateway's own notices, on a steward question whose record states it, and on a declared item within C8.12's cap. So a `chat` notifies only while a declaration has made it blocking or time-sensitive, and until a session runs `inbox-declare` and a steward has read S1, the items that notify are the blocking polls and yes/nos, a steward's questions among them, and the time-sensitive notices. A `chat`'s rows, here and in C7.2, are built and tested all the same (C4.6).
 
 **At a start, and when the notifier turns on** (CC-64). The moment from which an item's 20 s run, and that it is held back for presence, are kept in the store, beside the queue and outside the item as it is served, so a restart loses neither: an item whose time passed while the gateway was stopped falls due at the start. A pending debounce or presence hold is no row of the queue (C7.9) and counts nothing toward `ha-unsent`. The notifier turns on at the moment it is on (C7.6, C7.7) where it was off before, and the store keeps that moment: at a start that finds the configuration whole and the iPhone active where the last run ended with the notifier off, or where the store has never had it on; and, while the gateway runs, when the device that `ha_iphone` names becomes active. The items then in the unread stream whose `notified` is `null` never notify, the open health notices among them, as the first start's items do not (§12.11): only an item that the store first holds in the stream, as one that notifies, after that moment falls due. So turning the notifier on, weeks after the gateway's first start, posts nothing for what was already waiting.
 
@@ -1824,7 +1860,7 @@ On a non-zero exit or a timeout, the gateway looks the event up read-only. A row
 
 **S3.**
 - The relay label becomes `pane, Discord or app, not distinguishable`, in the DECISION post's `by:` line (`steward/CLAUDE.md:332`) and in DECISIONS.md's `<who>` (`:393`).
-- `steward/CLAUDE.md` gains a version line, directly under its title (`:1`), alone on its line: `Text version: 1`. The first text with S2 and S3 is version 1; each later change to the steward's text under rollout decision 69 adds one.
+- `steward/CLAUDE.md` gains a version line, directly under its title (`:1`), alone on its line: `Text version: 1`. The first text with S2 and S3 is version 1; each later change to the steward's text under rollout decision 69 adds one. The text that brings S1 and S4 is one change, and version 2 (C8.11).
 - Section 13's first step (`:477`) gains: after re-reading this file, merge `text_version`, the number on that line as a JSON integer, into `steward-state.json`, the way every other key is merged (`:406`).
 
 **S2.** An answer to a closed question gets exactly one line as the turn's final text, and nothing is relayed:
@@ -1841,12 +1877,15 @@ It sits beside the existing receipt, `applied <q-id> <letter> at <HH:MM>Z` (`:33
 - The steward's matched reply (§7.5), against `^applied ([a-z0-9-]+-[0-9]+) ([A-Z]|drop) at ([0-2][0-9]:[0-5][0-9])Z$` and `^closed ([a-z0-9-]+-[0-9]+) (D-[0-9]+), nothing applied$`.
 - DECISIONS.md lines `D-<n> <UTC> <q-id> <letter> <option text> | by: <who> | post: <id> | mail: <id>` (`:390`). John's are both `by: John, in my session (pane or Discord, not distinguishable)`, the old label, and `by: John, in my session (pane, Discord or app, not distinguishable)`. `by: steward default` is a default, and `by: <worker>, asserted` a worker's.
 - For the fleet (C3.7): STATUS's one line, `<UTC> tick=<min> open=<n> active=<n> waiting-john=<n> last-post=<UTC> doorbell=<ok|missing>`, as the scanner reads it, its keys in any order; TOPIC.md's heading, which names the channel, its `## Purpose` text and its `## Members` table; DIGEST.md, only on request (C3.7); and steward-state.json's `paused` (S4, below). A file that is missing or cannot be read reads as empty; a STATUS out of its form reads as none.
+- The question records under `questions/` (S1, C8.11), each read again when its stamp moves.
 
 **S4.** `pause` writes `paused` into steward-state.json, merged as every other key: the UTC stamp `date -u +%Y%m%dT%H%M%SZ` of the pause; `resume` removes the key. The gateway reads `paused` as a steward's stamp or as an ISO 8601 time that names its zone, shows the steward Paused while the key holds one (C3.8), and shows nothing when the key is absent or holds anything else. The change is agent-mail's, to its steward text, and lands only on John's word; until it does, no steward writes `paused`, and a paused steward reads Idle or Stale.
 
+In the steward's text S4 is three changes, which land with S1 as version 2: the `pause`, `resume` row of section 9's controls says what each writes; `paused` joins section 11's list of steward-state.json's keys; and section 3's reset for a new topic removes `paused` with the closed topic's other keys, so that a new topic never begins Paused. A steward that comes back to a fresh context reads the key with the rest of steward-state.json (section 13), and stays paused while it is there.
+
 ### 8.6 What the gateway types into a session: the direct route (§6.4, §7.4)
 
-The gateway's direct route, which C1.2 and C2.2 name `conductor` after the conductors and stewards it first served, carries the chat of every session of the catalog, hera's and the remotes', that the director has not bound to a discussion (§7.4 step 6; CC-45). It types John's messages, a No, then chat's text where the router did not type it (C3.3), and Send again's text (C3.4), and to a steward the lines of its grammar.
+The gateway's direct route, which C1.2 and C2.2 name `conductor` after the conductors and stewards it first served, carries the chat of every session of the catalog, hera's and the remotes', that the director has not bound to a discussion (§7.4 step 6; CC-45). It types John's messages, a No, then chat's text where the router did not type it (C3.3), Send again's text (C3.4) and the label of a declared poll's chosen option (C8.12), and to a steward the lines of its grammar.
 
 To a steward, one message at a time (the send below), in the grammar of `steward/CLAUDE.md:296-319`:
 
@@ -1895,11 +1934,11 @@ Each subcommand takes at most one JSON object on stdin and writes one on stdout:
 | `identity` | everywhere | stdin `{"where", "session"}`, `session` naming the session by its row's `id`: `direct_threads.identity_for(where, row)`, `row` the session's whole row as agent-deck lists it now, hera's or the remote's; a session the listing lacks, or a listing that fails, ends it with no stdout |
 | `schema` | everywhere | the tables and columns of both stores as the copy's own `connect()` makes them, in scratch stores |
 | `probe` | everywhere, read-only | the data constants as pointed, and the router store's question ids |
-| `capabilities` | everywhere, read-only | which of R1, R2, R6 and R8 the copy carries, by its markers (C8.9): `{"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>}`; it reads no store |
+| `capabilities` | everywhere, read-only | which of R1, R2, R6 and R8 the copy carries, by its five markers (C8.9): `{"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>, "no_then_chat": <bool>}`; it reads no store |
 | `init-stores` | development only | both stores made, empty, by the copy's own `connect()` |
 | `dev-register` | development only | stdin `{"where", "session", "text", "question"}`: the copy's `discord_qna.register`, called as the scanner calls it; `{"question_id"}`, `null` when it registered none |
 | `dev-bind` | development only | stdin `{"where", "identity", "context", "request"}`: the copy's `direct_threads.save`, the discussion then marked `active` with no thread; `{"discussion_id"}` |
-| `dev-scan` | development only | the scanner's stand-in, one pass: stdin `{"questions": [{"where", "session", "text", "question", "kind"}]}`, `kind` C1.2's page kind; each question whose `kind` is `question` is offered to the copy's `discord_qna.register` as the scanner offers it; then `monitor_sessions.STATE` is read, its `last_full_monitor_pass` key replaced with the pass and every other key kept, and the whole file written by a temporary file and a rename. The pass is written as the scanner writes one and as `readers.scanstate` reads it (§8.2): its `timestamp` and `completed_at`, `local` among its hosts and no host failed, `session_ids` mapping each `where` to its `session`, and one entry per question in its section: a `question` in `questions` as `{"where", "question"}`, with `question_id` for a registered one; a `stall` in `stalled_sessions` as `{"where"}`; a `steward` in `steward_alerts` as `{"where", "kind": "steward", "detail"}`, its detail the given `question`; an `error` in `errors` as `{"where", "error"}`, its error the given `question`. It prints `{"question_ids": [<id or null>, …], "at": <timestamp>}` |
+| `dev-scan` | development only | the scanner's stand-in, one pass: stdin `{"questions": [{"where", "session", "text", "question", "kind"}]}`, `kind` C1.2's page kind; each question whose `kind` is `question` is offered to the copy's `discord_qna.register` as the scanner offers it; then `monitor_sessions.STATE` is read, its `last_full_monitor_pass` key replaced with the pass and every other key kept, and the whole file written by a temporary file and a rename. The pass is written as the scanner writes one and as `readers.scanstate` reads it (§8.2): its `timestamp` and `completed_at`, `local` among its hosts and no host failed, `session_ids` mapping each `where` to its `session`, and one entry per question in its section: a `question` in `questions` as `{"where", "question"}`, with `question_id` for a registered one; a `stall` in `stalled_sessions` as `{"where"}`; a `steward` in `steward_alerts` as `{"where", "kind": "steward", "detail"}`, its detail the given `question`; a `held` in `held_keys` as `{"where", "key": "Continue", "detail", "since"}` and in `recovery_holds` under `<where>\|Continue` as `{"reason", "since"}`, its reason the given `question`, its detail that reason followed by `; answer or recover it in the session.`, and its `since` the one that the pass before it holds for that slot with that reason, else this pass's `timestamp` (C8.10); an `error` in `errors` as `{"where", "error"}`, its error the given `question`. It prints `{"question_ids": [<id or null>, …], "at": <timestamp>}` |
 | `dev-tick` | development only | the discussion worker's stand-in: the copy's `direct_threads.tick()` once; `{}` |
 
 - The development subcommands are refused, exit 3 with nothing on stdout and nothing of the copy imported, for a `--data` inside the live conductor, `~/.local/share/agent-deck/conductor` by whatever name. They run only under the development gateway's launch environment, whose `PATH` reaches agent-deck's development stand-in first and whose tmux variables name the fixture fleet's own server, so that no key reaches a live session; a loop of the development fleet's own runs `dev-scan` and `dev-tick`, every 60 s and every 5 s, and the production gateway has no scan or tick of its own (§7.4 step 3).
@@ -1952,17 +1991,315 @@ R1's step 2 checks both: an `op` other than the four, or a non-null `body` with 
 
 **A Reply or a held Chat settled from the row.** Wherever the gateway settles a Reply or a held Chat from the router's row rather than from R6's or R8's stdout (withdrawal's rule 1, the settle at a start, a call that told nothing), the item closes with the reason of the answer's `path`: `text` gives `answered_text`, and `chat` gives `answered_chat`, its second text, `Answered {key}, then chat`, for a `no-then-chat`, `{key}` the No's option key; never `answered` with the escape row's number. A `no-then-chat` so settled `recorded` has no `body_typed`, and John's message is written `held_unsent`, with Send again (C3.3).
 
-**The marker.** The copy's `discord_qna` defines `APP_OPS`, a tuple of the op names its `answer_app` takes: `("answer", "text", "chat")` with R6, and `"no-then-chat"` added with R8. A copy with no `APP_OPS` takes `answer` alone. The gateway sends an op only to a copy whose `APP_OPS` holds it (C8.9).
+**The markers.** The copy's `discord_qna` defines `APP_OPS`, a tuple of the op names its `answer_app` takes: `("answer", "text", "chat")` with R6, and `"no-then-chat"` added by a commit of R8's own, once the director's capture of the dialog confirms where its No row takes text. A copy with no `APP_OPS` takes `answer` alone. R8's one-time answers, a permission dialog's Yes and No by the op `answer`, have a marker of their own, `APP_ONE_TIME`, which is `True` in a copy that carries them, with or without `no-then-chat`. The gateway sends an op only to a copy whose `APP_OPS` holds it (C8.9).
 
 ### 8.9 What the approved copy carries (§12.1; CC-48)
 
-The gateway learns which of R1, R2, R6 and R8 the approved copy carries from markers in the copy, by the launcher's `capabilities` (C8.7), never from its commit's message or its date:
+The gateway learns which of R1, R2, R6 and R8 the approved copy carries from five markers in the copy, R8's two parts each by its own, by the launcher's `capabilities` (C8.7), never from its commit's message or its date:
 - `r1`: `discord_qna` defines `app_main`;
 - `r2`: `direct_threads` defines `submit_main`;
 - `r6`: `discord_qna.APP_OPS` holds `text` and `chat`;
-- `r8`: `discord_qna.APP_OPS` holds `no-then-chat`.
+- `r8`: `discord_qna.APP_ONE_TIME` is `True`: R8's one-time answers, a permission dialog's Yes and No by the op `answer`;
+- `no_then_chat`: `discord_qna.APP_OPS` holds `no-then-chat`: R8's No, then chat.
 
-It reads them when a copy is approved and at each start, keeps them with the approved commit, and shows them in the health snapshot (C10.1). A copy whose capabilities cannot be read carries none, so that the gateway fails closed. The escapes of C1.2 follow them: a card whose route the copy lacks keeps `Needs the pane for now`, and its permission dialog keeps `marks.needs_pane`. With `r1` false, every `qna:` card's options are disabled with `Needs the pane for now`, and the card is marked `needs_pane`. With `r2` false, a chat whose route is `discussion` takes no text (422 `needs_pane`). The call-time checks stay as they are behind these: C8.2's `copy_lacks_r1` and C8.7's exit 4 for R2.
+The launcher prints exactly these five keys, each a boolean, and anything else reads as none. `r8` and `no_then_chat` are read each without the other, since the director's landing candidate carries the first alone. An `APP_OPS` that is no tuple, list or set of names, a text among them, marks neither `r6` nor `no_then_chat`.
+
+It reads them when a copy is approved and at each start, keeps them with the approved commit, and shows them in the health snapshot (C10.1). A copy whose capabilities cannot be read carries none, so that the gateway fails closed, and so does a record kept with other keys than these five; a read that failed is made again, no more often than once in 60 s, until one succeeds for the approved commit. The escapes of C1.2 follow them: a card whose route the copy lacks keeps `Needs the pane for now`, and its permission dialog keeps `marks.needs_pane`. With `r1` false, every `qna:` card's options are disabled with `Needs the pane for now`, and the card is marked `needs_pane`. With `r2` false, a chat whose route is `discussion` takes no text (422 `needs_pane`). With `r8` true and `no_then_chat` false, a permission dialog's one-time Yes and No are answered in the app and its `chat` stays disabled. The call-time checks stay as they are behind these: C8.2's `copy_lacks_r1` and C8.7's exit 4 for R2.
+
+### 8.10 The scanner's pass result: its pages and its held keys (§8.2; CC-68)
+
+The gateway reads `director/state.json` when its stamp moves, read-only (§12.2 item 1), and makes its pages from the pass result, `last_full_monitor_pass`, as the scanner's `deliver_attention` builds its items from it, in its order: the `questions`, the `stalled_sessions`, the `steward_alerts`, the `held_keys`, then the `errors`, less the one error the scanner drops, a `session status is error` that a `Continue` of the same pass recovered. Each page is keyed as the scanner keys it: the SHA-256, in hex, of `json.dumps([identity, item], sort_keys=True)`, with Python's default separators and ASCII escapes, `identity` the pass's `session_ids` entry for the item's `where`, else the empty string. A question that carries an `observation_id` is keyed by its `where`, `kind` and `observation_id` alone. So a page that Discord took and the app's item are one, under one key (§4.9).
+
+**A held key** is a key that the scanner was about to type into a session by itself and withheld: a Continue under John's directive, a Continue scheduled for a limit's reset, or its recovery from an error it knows, kept back because the session's composer or a live menu holds input, or for another reason that it names.
+- The scanner records each hold in the pass result's `recovery_holds`, an object keyed `<where>|<key>`, the `where` ending at the first bar, whose values are `{"reason", "since"}`, with `"settling": true` while a pane read just after a key may not yet have redrawn. `since` is the hold's start as the scanner wrote it, a local time with no zone. A hold keeps its `since` from pass to pass, through the passes that did not read the pane too, until it ends or its reason changes.
+- A hold that pages is also an entry of the pass's `held_keys`, `{"where", "key", "detail", "since"}`, in each pass that finds it: not a hold that is still settling, and not one of a session under John's no-page directive. Its `detail` is the hold's `reason` followed by `; answer or recover it in the session.`
+
+**What the gateway reads.**
+- `held_keys` is read as the scanner reads it, a missing key as none. A `held_keys` that is no list of objects, or an entry whose `where`, `detail` or `since` is not text, makes the pass unreadable, as any section out of its form does, and the last good view stands.
+- The page of an entry is the page of the item `{"where", "kind": "held", "detail", "since"}`, the entry's `key` left out, which is what `deliver_attention` hashes. `since` is hashed as the text it is, and is never parsed for the key.
+- `recovery_holds` is read with a missing key as none. A pass whose `recovery_holds` is no object, or holds an entry that is no object with text `reason` and `since`, clears no held page, since a hold that cannot be read is no evidence that it ended (C1.8); the rest of that pass is read as usual.
+
+**The item.** A held page is a `page:` item and a notice, as a stall's or an error's is: its id `page:` and the first 32 hex of its key, `native.kind` `held`, `native.dedupe_key` the key, `native.location` the `where`, its `ask` the `detail` as served (C0.4), its asker the session whose location the `where` is or lies under, and its `since` the time the gateway first read the page.
+- It blocks nothing, is never time-sensitive and never notifies, and it makes no session Needs you or Stale (C3.8): the question or the dialog that holds the composer, where the session has one, is an item of its own.
+- Its Chat is its session's, as any notice's (C1.2), and it leaves the stream by Mark read as any notice does.
+- Each hold is one page. Its start is in its key, so the same hold through ten passes is one item, and a later hold of the same key is another.
+- A held page that Discord confirmed is a receipt of kind `held` in `attention_delivery`, and the daily reconciliation matches it to the app's item by its key, as any page's (C10.1).
+
+**What clears it** is rule 6 (C1.8): a new pass that read the page's location cleanly, none of whose `recovery_holds` entries is the page's hold. An entry `<where>|<key>` with `{"reason", "since"}` is the hold of the page whose key is that of `{"where": <where>, "kind": "held", "detail": <reason> + "; answer or recover it in the session.", "since": <since>}` under the pass's identity for that `where`. So the page stands while its hold does: through the passes that carry the hold without reading the pane, through those that find it and do not page it, and whether or not `held_keys` lists it. The notice then leaves as `cleared`, with C1.5's `Hold ended {time}`. A pass that did not read the location cleanly clears nothing, and neither does one whose host could not be listed, nor one whose `recovery_holds` is out of its form (above).
+
+### 8.11 S1: the steward's question record (§4.4, §12.3; CC-69, CC-70)
+
+A steward that has read S1 keeps one record for each question it carries to John: `questions/<q-id>.json` in its own directory, `~/.local/share/agent-deck/conductor/<steward>/`. The record holds, in the steward's own words, what its detail above the line holds: never a peer's subject or body. The pane line, its template and its cap, the 4-hour re-page, the detail above the line, the grammar and the relays stay as they are (§3.2, decision 89): the line is still the page, and the record adds to it.
+
+**When the steward writes it.** In the turn that opens the question, in the closing Bash call that writes STATUS: the record is written whole to `questions/.<q-id>.json.tmp` and renamed into place, so that a reader never meets half of one. It is rewritten the same way, in that turn's closing call, in the turn in which its line changes to the 4-hour form, so that `line` is always the pane's line as printed; in a turn that changes anything else the record states; and in the turn that closes the question, with `state` `closed` and `closed` filled. A record is never removed singly.
+
+**Across topics** (the coordinator's ruling). Q-ids begin again at 1 for each topic, so section 3's reset for a new topic, which sets `next_q` to 1, also removes every file under `questions/`. The gateway reads a record only while steward-state.json gives `topic_since` and the record's `opened` is at or after it, as it reads DECISIONS.md's lines (C8.5): a record opened before the topic began is another topic's and is passed over.
+
+**The record** is one JSON object of exactly these seventeen keys, in UTF-8, at most 16 KiB. A stamp is a steward's, `YYYYMMDDTHHMMSSZ`, and names a real time. "One line" is text with no line break, no tab and no other control character.
+
+| Key | Type | Bounds |
+|---|---|---|
+| `v` | integer | `1` |
+| `q` | string | the q-id (C0.5), and the file's name less `.json` |
+| `steward` | string | the steward's session title: `conductor-` and its directory's name |
+| `channel` | string | the topic's channel without its `+` (C0.5) |
+| `opened` | string | the stamp of the turn that opened the question |
+| `line` | string | the question line exactly as the pane shows it now, one line of at most 120 characters, which reads as question `q`'s line by section 9's template, `Q <q-id>: <text>: A <x>, B <y>?` or its `still open 4h` form |
+| `ask` | string | the line's `<text>`, one line of 1 to 300 characters, equal to the line's own once each run of white space is one space |
+| `options` | array | 2 to 4 objects, each exactly `{"letter", "text", "consequence"}`: `letter` runs `A`, `B`, `C`, `D` from `A` in order, as the line's letters do; `text` is the line's words for that letter, compared as `ask` is; `consequence` is what choosing it brings about, one line of 1 to 300 characters, or `null` |
+| `recommended` | string or null | the letter the steward recommends, one of `options`' letters |
+| `default` | object or null | what the steward does alone: exactly `{"letter", "kind", "at"}`: `kind` is `hold`, `wait` or `skip`; `letter` is the option the default amounts to, one of `options`' letters, or `null`; `at` is the deadline's stamp, or `null` |
+| `blocks` | array | the slugs of the Items rows that wait on the answer: 0 to 20 strings, each 1 to 64 characters with no white space and no bar |
+| `protected` | boolean | the question's answer authorizes a protected action (steward/WORKER.md's list) |
+| `time_sensitive` | boolean | `true` only when the steward states that the question is time-sensitive (§4.5) |
+| `asked_by` | string or null | the worker whose question it carries, by its agent-mail name: 1 to 64 characters with no white space and no bar; or `null` when the steward itself asks |
+| `refs` | array | 0 to 10 ids of the posts and mails the question rests on, each 1 to 128 characters with no white space |
+| `state` | string | `open` or `closed` |
+| `closed` | object or null | `null` while `state` is `open`; else exactly `{"at", "how", "letter", "decision"}`: `at` a stamp; `how` `john`, `default` or `drop`; `letter` the option applied, one of `options`' letters, or `null` for a drop and for a default that amounts to no option; `decision` the `D-<n>` of its DECISIONS.md line |
+
+```json
+{"v": 1, "q": "nix-4", "steward": "conductor-nix-steward", "channel": "nix-config",
+ "opened": "20261112T221100Z",
+ "line": "Q nix-4: pin nixpkgs to 24.11: A pin, B follow unstable?",
+ "ask": "pin nixpkgs to 24.11",
+ "options": [{"letter": "A", "text": "pin", "consequence": "hosts rebuild once and stay on 24.11"},
+             {"letter": "B", "text": "follow unstable", "consequence": "a rebuild each week on every host"}],
+ "recommended": "A",
+ "default": {"letter": null, "kind": "hold", "at": "20261113T170000Z"},
+ "blocks": ["hera-rollout", "clio-rollout"], "protected": false, "time_sensitive": false,
+ "asked_by": "nix-1", "refs": ["20261112T220412Z-nix-1-4f2a"],
+ "state": "open", "closed": null}
+```
+
+**How the gateway reads it** (the coordinator's ruling: strictly, and failing back).
+- It reads at most 64 files of `questions/` whose names are a q-id and `.json`, each when its stamp moves, with the steward's other files (C8.5), and passes over every other name, the temporary ones among them. A file that is no regular file, or larger than 16 KiB, is malformed.
+- It validates field by field: the seventeen keys and no other, each of its type and within its bounds, `q` the file's own, `steward` its directory's, the `line` a line of question `q`, `ask` and each option's `letter` and `text` the line's own, `recommended` and a default's `letter` among the letters, `closed` `null` exactly while `state` is `open`.
+- **A record that is missing, malformed, another topic's or `closed` fills nothing.** The question's item is then the one made without it, from its ledger row, its line and the steward's last response, as before S1. One bad field sets the whole record aside, and no part of a malformed record is used.
+- It logs `steward.record_malformed` with the steward, the q-id that the file's name gives and the name of the first field that failed, once for each stamp of the file. Nothing a record says is logged: no value of any field, and no name of a key that the record chose.
+- **The field named is always one of a fixed list, never a name read from the file:** `file` (no regular file, too large, not UTF-8); `json` (not one JSON object); `keys` (a key missing, or a key outside the seventeen, whose name is not logged); or the first of the seventeen keys, in the table's order, whose value fails. A failure inside `options`, `default` or `closed` is logged as that key, and a check of one key against another, or against the file's name, its directory or the line, as the key checked.
+
+**What the record fills, and what stays the ledger's.** A record never makes an item and never closes one. A steward question exists by its Questions row with rung `john`, or by its paged line, and leaves by DECISIONS.md, its row and its topic (C1.8's rule 4). On the item of an open question, a valid record of the current topic fills these, and nothing else:
+
+| Item field | From the record | The ledger's, the line's or the detail's part |
+|---|---|---|
+| each option's `description` | its `consequence` | none: without a record it is `null` |
+| each option's `recommended` | `true` for the letter that `recommended` names, and for no option when it is `null` | with a valid record, the steward's detail is not read for a recommendation |
+| `blocking` | `{"value": true, "how": "steward-record", "blocks": <the number of slugs>}` when `blocks` names any | else the Items rows that name the q-id, `steward-items`, as before |
+| `time_sensitive` | `{"value": true, "how": "steward-record"}` when `time_sensitive` is `true` | none |
+| `risk` | `protected` `true` raises a routine floor to `protected`, rule `steward-protected` | the row's `protected` cell sets the floor; the record never lowers it, and a cell that cannot be parsed stays `steward-protection-unparsed` (§4.6) |
+| `deadline`, `default` | only where the row's `default by` cell gives neither words nor a stamp: `deadline` from `default.at`, and `default` `{"text": <kind>, "by_text": <at as HH:MMZ>}`, `by_text` `null` without an `at` | the row's `default by` cell first, as written, since the steward acts by its ledger |
+| `ask`, the options' keys and labels, `marks.still_open` | from `line`, where neither the scanner's current page nor the steward's last response holds the question's line, and before the line that the stored item already shows | the current page's line, else the last response's; after the record's, the line that the stored item shows |
+
+- `v`, `q`, `steward`, `channel`, `opened`, `asked_by`, `refs`, `state`, `closed` and a default's `letter` fill no field of the item. `opened` places the record in its topic, and `line` joins it to its page.
+- The item's `since`, its context, its asker, its gate on S2 and S3 (C8.5) and its lifecycle are as they were.
+- The display digest covers the ask and the options' keys and labels (C5.1), so a record changes it only where the record's `line` gives an item options that it had none of.
+
+**The text version.** S1 and S4 (C8.5) are one change to `steward/CLAUDE.md` and its version 2. A steward has read S1 when its steward-state.json holds a `text_version` of 2 or more and its own CLAUDE.md a `Text version:` line of 2 or more, by C8.5's mechanism. Answers still need version 1 alone. The gateway reads whatever valid record it finds, since a steward that has not read S1 writes none.
+
+**S5.** The helper's self-test pins S1 and S4 in the steward's text, in its `docs` section, with mutants, as it pins the version line: the seventeen keys by name, the sentence that the record is written to a temporary file and renamed in the closing call that writes STATUS, the removal of `questions/` at a new topic, what `pause` and `resume` write, and `Text version: 2`. It pins the text, not what a steward writes: the gateway's validation is the check on that.
+
+**The decision-89 signal** (§16.3; G-21). The line stays the page (decision 89), so the records let the gateway count where that failed, as evidence for John and nothing more. For each steward that has read S1, and each line that the gateway has read in a valid record of the steward's current topic, a question's first line and its 4-hour line each counting as a line:
+- **A page of the line** is a page of kind `question` from the steward's own conductor session, `local/conductor-<steward>`, whose detail, its escape sequences removed and its ends trimmed, is the record's `line`.
+- **Which lines count.** A line is stored and counted only when the gateway first read it in a record whose `state` is `open`, whose file's stamp was no more than 120 s old at that read, and whose steward had then read S1 (above). A line first met in a closed record, or in an older file, gets no row and is never counted: the gateway was not watching when it was printed, as at its first run with S1 and after any stop, since closed records stay in `questions/` for the whole topic and a line may be on the pane for one turn only.
+- **The line is missed** when no pass has paged it 600 s after the gateway first read it in a record, and a pass that began after that first read has read the steward's location cleanly. Until both hold it is undecided.
+- **The line is paged twice** when its pages have been read under two or more dedupe keys.
+- The store keeps one row for each line that counts, in the table `steward_lines`: the steward, the q-id, the SHA-256 of the line, when the gateway first read it, the dedupe keys of its pages, at most 8, and whether it was judged missed. It keeps no text.
+- **It is reported by `agent-inbox report`** (§16.1) and nowhere else, as a section `steward_lines` over the lines first read in the report's days: `{"stewards": <n>, "lines": <n>, "missed": <n>, "paged_twice": <n>, "undecided": <n>}`, and at the terminal the line `Steward lines: {lines} from {stewards} stewards · missed {missed} · paged twice {paged_twice} · undecided {undecided}`. `stewards` is the number of distinct stewards among the rows counted. The report reads the store alone, which keeps no steward's `text_version`: a row of `steward_lines` is written only for a steward that had read S1 when its line was first read, and that is what "has read S1" means in the report. Counts only, as the rest of the report.
+- It raises no notice, changes no item, and is in no health snapshot, no event and no log line of its own.
+
+### 8.12 Declared questions: `inbox-declare`, its spool, and what the gateway accepts (§4.4, §12.4 E; CC-71 to CC-73)
+
+A session that is about to ask John something declares the question's shape first, by running `inbox-declare`, and then asks. The command lives in this repository, as `tools/inbox-declare`: one Python script that uses the standard library alone, and that runs from a checkout until nix-config packages it onto the hosts. It writes one record into a spool on the host it runs on, and reaches no network and no gateway. The gateway reads hera's spool. A remote host's spool is read by nobody yet: collecting it is the scanner's, over ssh in its pass, and is not built (§16.6), so a remote session's declaration waits unread and changes nothing.
+
+**The command line.**
+
+```
+inbox-declare --ask TEXT [--option 'LETTER|LABEL[|CONSEQUENCE]']... [--recommended LETTER]
+              [--blocking] [--deadline N(m|h)] [--default LETTER]
+              [--protected] [--risky] [--time-sensitive]
+```
+
+| Flag | Meaning | In the record |
+|---|---|---|
+| `--ask TEXT` | required: the question, word for word as the session is about to write it | `ask` |
+| `--option 'LETTER\|LABEL[\|CONSEQUENCE]'` | an option: given not at all, or 2 to 4 times with the letters from `A` in order. It is split at its first two bars: the label John sees, and what choosing it brings about | `options` |
+| `--recommended LETTER` | the option the asker recommends | `recommended` |
+| `--blocking` | other work waits on the answer | `blocking` |
+| `--deadline N(m\|h)` | when the asker acts alone, from now: `N` minutes or hours, from 1 minute to 7 days | `deadline`, as the time it names |
+| `--default LETTER` | the option it then takes; given only with `--deadline` | `default` |
+| `--protected`, `--risky` | the answer authorizes a protected action, or a risky one. They can raise the item's risk and never lower it | `protected`, `risky` |
+| `--time-sensitive` | the asker states that the question is time-sensitive (§4.5) | `time_sensitive` |
+
+- It checks its arguments by the record's own bounds (below) before it writes anything.
+- **Exit 0**: the record is written, and its one line on stdout is the record's id. **Exit 2**: an argument is missing, repeated where it may not be, or out of its bounds; one line on stderr names it. **Exit 3**: the caller descends from no tmux pane, or tmux could not be asked; stderr reads `inbox-declare: not in a tmux pane; nothing declared`. **Exit 4**: the spool could not be written; stderr reads `inbox-declare: cannot write the spool; nothing declared`. On exits 2, 3 and 4 nothing is written, and the session asks its question all the same.
+- `--help` prints the flags and exits 0: it asks tmux nothing and writes nothing.
+- It prints the ask nowhere, and writes nothing but its record.
+- The script runs under the `python3` of its host's PATH, Python 3.9 or later. It keeps its work in two functions, `build_record(argv, tmux_session, now)`, which returns the record or raises for what exit 2 reports, and `write_record(record, spool)`, and runs them only as a program, so that loading the file runs nothing. `dev-fleet declare` (C4.6) loads the file by its path in the checkout, the name having a hyphen and no `.py`, and calls them.
+
+**Whose declaration it is** (SEC-4). The tool takes the caller's identity from its process ancestry and from nothing the caller sets. It asks the tmux server it runs under for every pane's process, `tmux list-panes -a -F '#{pane_pid} #{session_name}'`, walks its own ancestry from its parent upward, and takes the first ancestor that is a pane's process; that pane's session name is the record's `tmux_session`. The `tmux` it runs finds its server as any tmux client in that pane does; the tool itself reads no name, no title and no variable for the session, and it has no flag that names one. With no such ancestor it exits 3.
+
+The gateway then binds the record to the one session of hera's own listing whose `tmux_session` is the record's, by agent-deck's catalog (C3.7). The file's name, its owner and its place prove nothing: any process of John's account on hera can write a record, as it can type into any pane (§13.12). What holds a declaration to its session is the acceptance rule below, the ask word for word in what that session then says.
+
+**The spool.** `~/.local/state/agent-inbox/declarations/` in the caller's home, the user's state directory, made by the tool with mode 0700 when it is missing. The development fleet runs the tool with `AGENT_INBOX_DECLARE_DIR` set to an absolute directory, which then is the spool: the variable moves the file and names no one. The production gateway reads `~/.local/state/agent-inbox/declarations/` and the development gateway `<its state directory>/declarations/` (C4.6); neither path is a key of `gateway.toml`.
+- A record is the file `<id>.json`, mode 0600, written whole as `.<id>.json.tmp` in the spool and renamed into place.
+- The gateway lists the spool at each engine tick, reads at most 64 files a tick in name order, and passes over every name that is not a lowercase UUID v4 and `.json`, the temporary ones among them. A spool that is missing is an empty one. One that cannot be listed is logged once, `declare.spool_unreadable`, and listed again at the next tick.
+- A record that the gateway has judged, accepted or dropped, is removed from the spool by the gateway, and its id is kept in the store, so that a file that could not be removed, or that is written again under the same id, is passed over.
+
+**The record** is one JSON object of exactly these thirteen keys, in UTF-8, at most 8 KiB. "One line" is text with no line break, no tab and no other control character.
+
+| Key | Type | Bounds |
+|---|---|---|
+| `v` | integer | `1` |
+| `id` | string | a lowercase UUID v4 that the tool makes (C0.5), and the file's name less `.json` |
+| `at` | string | C0.3's timestamp: the tool's clock when it wrote the record |
+| `tmux_session` | string | the pane's tmux session name: 1 to 128 characters, none of them a control |
+| `ask` | string | one line of 1 to 500 characters, not white space alone |
+| `options` | array | empty, or 2 to 4 objects, each exactly `{"letter", "label", "consequence"}`: `letter` runs `A`, `B`, `C`, `D` from `A` in order; `label` is one line of 1 to 80 characters with no bar, whose first character that is not white space is neither `!` nor `/`, and no two labels are equal once each run of white space is one space; `consequence` is one line of 1 to 200 characters, or `null` |
+| `recommended` | string or null | one of `options`' letters |
+| `blocking` | boolean | |
+| `deadline` | string or null | C0.3's timestamp, after `at` and at most 7 days after it |
+| `default` | string or null | one of `options`' letters; `null` unless `deadline` is given |
+| `protected`, `risky`, `time_sensitive` | boolean | |
+
+The record that the design's example writes, `inbox-declare --ask "Push the ingest fix to origin/main now?" --option "A|Push now|CI starts" --option "B|Hold|nothing changes" --recommended A --blocking --deadline 2h --default B --protected`, run at 22:20:05Z:
+
+```json
+{"v": 1, "id": "3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", "at": "2026-11-12T22:20:05.412Z",
+ "tmux_session": "agentdeck_ares-pipeline_0a1b2c3d",
+ "ask": "Push the ingest fix to origin/main now?",
+ "options": [{"letter": "A", "label": "Push now", "consequence": "CI starts"},
+             {"letter": "B", "label": "Hold", "consequence": "nothing changes"}],
+ "recommended": "A", "blocking": true, "deadline": "2026-11-13T00:20:05.412Z", "default": "B",
+ "protected": true, "risky": false, "time_sensitive": false}
+```
+
+**What the gateway does with a record** (the coordinator's ruling: validated as strictly as a steward's record). Each record ends in exactly one verdict, accepted or dropped, and a dropped one changes nothing.
+1. **Validation**, field by field: the thirteen keys and no other, each of its type and within its bounds, `id` the file's own, a regular file of at most 8 KiB. The ask and every label must also pass the sanitizer unchanged (C0.4), since a label is typed as it is shown. Anything else is dropped, `malformed`, with the name of the first field that failed. The field named is always one of a fixed list, never a name read from the file: `file` (no regular file, too large, not UTF-8); `json` (not one JSON object); `keys` (a key missing, or a key outside the thirteen, whose name is not logged); or the first of the thirteen keys, in the table's order, whose value fails, the sanitizer's check among them. A failure inside `options` is logged as `options`, and a check of one key against another, or against the file's name, as the key checked.
+2. **Its time.** A record whose `at` is more than 60 s ahead of the gateway's clock, or more than 600 s behind it, is dropped, `expired`, whenever the gateway reads it.
+3. **Binding.** While hera's last listing failed, the record waits. Otherwise the listing must hold exactly one session whose `tmux_session` is the record's, not `stopped` and not `archived`: none, or more than one, is dropped, `unbound`. A session that the listing names a conductor's (`conductor_name`), the director's and a steward's among them, takes no declaration, and its record is dropped, `conductor`: a steward asks by its line (C8.11), and a label typed into a steward's pane could read as its grammar (C8.6).
+4. **Waiting.** A bound record waits for its session to ask, until those 600 s from its `at` have passed. At most four records of one session wait at once. Records are judged in the order of their `at`, ties by id, whatever the order of their files' names, which are random: when a fifth would wait, the one of the five with the latest `at` is dropped, `too_many`. A record that waits is still its file in the spool, so a restart loses none and counts its 600 s from the same `at`.
+5. **The session's next ask decides it**, whichever of these comes first:
+   - **A menu.** The first `qna:` card of source `menu` that the gateway registers for the session from a router row whose `created` is at or after the record's `at`. When the card's `ask` holds the declared ask word for word, the card is no multi-question form, and every declared option answers to one of the card's options (below), the declaration decorates that card. Otherwise it is dropped, `not_asked`.
+   - **A completed response.** The session's last response, as `agent-deck session output --json` gives it, once its `timestamp` is at or after the record's `at`, confirmed by one `question` read of the session through the launcher (`transcript`, with the identity that the launcher's `identity` gives, C8.7) whose `outcome` is `completed` and whose `body` holds that response, each run of white space made one space in both: agent-deck gives the last text block of a Claude message, and the reader the message whole, all its text blocks. The `timestamp` is read as C3.7's `said_at` is (`catalog.parse_time`): one that is missing or empty, or that names no zone, is no timestamp. When the `body` holds the declared ask word for word, the declaration is accepted: with options as an `ask:` item, with none on the session's chat. Otherwise it is dropped, `not_asked`. A response with no timestamp, a `question` read that is `pending` or `held`, a launcher that failed, and a `body` that does not hold the response that `session output` gave each prove nothing: the record waits and is read again, the response at each tick by its `--if-version`, the `question` read at most once in 10 s for a session.
+   - **More than one record.** When one response or one card would accept more than one waiting record of a session, as when the same ask was declared twice, the one with the latest `at`, ties the greater id, is accepted, and the others are dropped, `not_asked`.
+
+**Word for word.** Both texts pass the sanitizer (C0.4), and each is then read as the director's own binding of a prose question reads it (`direct_threads.prose_text`): an inline link `[text](address)` becomes its text; every `**`, `__` and backtick is removed; every run of white space, line breaks among it, becomes one space; and the ends are trimmed. The ask appears word for word when what is left of it is not empty and stands, character for character, within what is left of the other text. Nothing else is folded: not case, not punctuation, not a single `*` or `_`. The gateway cannot load the director's function where it shapes, so it keeps its own, which as code is `re.sub(r"\[([^\]\n]+)\]\([^\s)]+\)", r"\1", text)`, then every `**`, `__` and backtick removed, then `" ".join(text.split())`: a link's text holds no `]` and no line break, and its address ends at white space or `)`. The gateway's tests hold its function to a table of vectors, each with the result that the director's `prose_text` gives for it.
+
+**Beside a native menu: the card is decorated** (the coordinator's ruling). A declaration that a menu's card answers makes no second item. It adds what it declares to the `qna:` card, whose id, source, ask, options, escapes, router row and display digest stay the card's own:
+- **How an option answers to the card's.** A declared option answers to the card's option when the two labels are equal after C8.2's normalization: each run of white space one space, the ends trimmed, one trailing `(Recommended)` removed, and the ends trimmed again. C8.2's prefix clause, which is for a label that the pane wrapped, is not used. Every declared option must answer to one, and no two to the same.
+- `shape` is `declared`.
+- `time_sensitive` is `{"value": true, "how": "declared"}` when declared, within the cap below.
+- `deadline` is the record's, and `default` is `{"text": <the label of the card's option that the declared default answers to>, "by_text": null}`.
+- The card's option that the declared `recommended` answers to is marked `recommended`, when the card marks none of its own; a menu's own `(Recommended)` label stands.
+- `risk` is raised, never lowered: `protected` sets a floor of `protected`, rule `declared-protected`, else `risky` a floor of `risky`, rule `declared-risky`; a higher level that the card's own rules give stands with its own rule. Where the declared floor and the card's own rules give the same level, the declared rule is named, as a floor's is (C1.2).
+- `blocking` stays `{"value": true, "how": "modal", "blocks": null}`: a menu blocks by itself.
+- The accepted record is kept in the store with the item and applied at each shaping, while the item's current router row is the one it matched. A record that waits when its card is registered decorates it in that same tick, before the card's notification falls due (C7.8).
+
+**Prose with options: the `ask:` item.** The item is all of this, the store filling `seq`, `rev`, `display_digest` and `tag`:
+
+| Field | Value |
+|---|---|
+| `id`, `kind`, `source`, `shape` | `ask:<the record's id>`, `poll`, `declared`, `declared` |
+| `asker`, `positron` | the bound session's, as any item of that session |
+| `since` | the response's `timestamp` |
+| `ask` | the declared ask |
+| `context`, `context_format` | the response whole, the `question` read's `body`, as `markdown` |
+| `options` | one for each declared option: `key` its letter, `label` its label, `description` its consequence, `recommended` for the declared letter, `enabled` `true` |
+| `escapes` | `reply`, `more` and `drop` `null`; `chat` the session's chat, unheld, via `discussion` or `conductor` by C1.2's order |
+| `blocking` | `{"value": <blocking>, "how": "declared" or null, "blocks": null}` |
+| `time_sensitive` | `{"value": true, "how": "declared"}` when declared, within the cap; else `{"value": false, "how": null}` |
+| `deadline`, `default` | the record's `deadline`; `{"text": <the default option's label>, "by_text": null}`, or `null` |
+| `risk` | C1.2's rules over the ask and the options' labels and descriptions, on the declared floor, as for a card |
+| `command`, `fingerprint`, `form`, `chat` | `null` |
+| `native` | every field `null` and `discussion_ids` `[]`, until a page joins the item (below) |
+
+Its display digest is C5.1's document as it stands, with `command`, `router` and `binding` `null`. The app shows it as any poll with letters: its row and its notification read `POLL`, its header's status line is a prose card's, `Waiting at a prompt for {age}` with the tool and the group, and its default line follows C7.2's four forms, `Default by {time}: {label}` for a default, `Deadline {time}` for a deadline alone. The gateway applies no default and does nothing when the deadline passes: the session acts, and the item leaves by the evidence below.
+
+A declared poll of two options, as `GET /v1/items/ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14` returns the record above. Only the fields that differ in shape from C1.7's first example are shown.
+
+```json
+{
+  "id": "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", "kind": "poll", "source": "declared", "shape": "declared",
+  "since": "2026-11-12T22:20:09.000Z",
+  "ask": "Push the ingest fix to origin/main now?",
+  "context": "The fix passes the ingest suite, and main has not moved since I rebased.\n\nPush the ingest fix to origin/main now?",
+  "context_format": "markdown",
+  "options": [
+    {"key": "A", "label": "Push now", "description": "CI starts", "recommended": true, "enabled": true, "disabled_reason": null},
+    {"key": "B", "label": "Hold", "description": "nothing changes", "recommended": false, "enabled": true, "disabled_reason": null}
+  ],
+  "escapes": {"reply": null, "chat": {"enabled": true, "via": "conductor", "reason": null}, "more": null, "drop": null},
+  "blocking": {"value": true, "how": "declared", "blocks": null},
+  "time_sensitive": {"value": false, "how": null},
+  "deadline": "2026-11-13T00:20:05.412Z", "default": {"text": "Hold", "by_text": null},
+  "risk": {"level": "protected", "rule": "declared-protected", "context_word": null},
+  "command": null, "fingerprint": null,
+  "native": {"router_id": null, "router_status": null, "question_index": null, "tool_use_id": null, "steward": null, "q_id": null,
+             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": null, "kind": null},
+  "form": null, "chat": null
+}
+```
+
+**Prose with no options: the session's chat becomes the declared question.** A declaration with no options says that the asker needs John's own words, so it makes no item of its own. Its session's chat, `chat:<session>`, made as `POST /v1/chats` makes one when the store holds none (C3.4), takes the response as the agent's next message: `text` the response whole, the `question` read's `body`, `format` `markdown`, `ask` the declared ask, `at` the response's `timestamp`. The chat is John's turn and in the stream. Where the scanner's page of that question came first and is already the chat's newest agent message (CC-9; "One wait, one row" below says how that page is known), no message is added. The chat item then carries what was declared:
+- `shape` `declared`; `blocking` `{"value": <blocking>, "how": "declared" or null, "blocks": null}`; `time_sensitive` as an `ask:` item's; `deadline` the record's; `risk` on the declared floor.
+- **This is the one way a chat becomes blocking** (§4.5, §7.3): a session's chat is in the blocking run and counts in the badge only while a declaration with `--blocking` stands on it. A menu or an `ask:` item of its session blocks through its own row, and leaves the chat as it was.
+- **When a declared chat notifies** (C7.8). It notifies, with Reply and Done for now (C7.2), while a declaration stands on it that says `--blocking`, at C7.8's `active` or `passive`, or that says `--time-sensitive` within the cap below, at `time-sensitive`. A declaration that says neither notifies nothing.
+- **Each declaration that makes a chat notify is an arrival of its own for C7.8**, since a chat is one item for good and an item otherwise notifies once. At that declaration's acceptance the chat counts as first held in the stream as one that notifies, whatever notification it had before: its notification falls due after the 20 s debounce, and for a blocking one the hold for presence, is posted under the chat's tag with new nonces, and takes its place as any arrival of its level does.
+- **What was declared stands while the declared question does.** It ends, and the chat is `derived` again with nothing blocking, nothing time-sensitive and no deadline, when John's next message in the chat is sent, when the agent's next message joins it, when the chat leaves the stream, and when the session's last response is no longer the one that asked (below).
+
+**Pinned in the chat as a menu is** (§7.1, §7.3). While its session's chat is on screen, an open `ask:` item is pinned above the composer as an answer bar, the same item as its row, and an answer given there is `path` `screen` (C3.3). The chat itself stays where it was, out of the blocking run, so that one wait makes one row, one count and one notification. John may answer in his own words instead: when a message of his to that session is sent, by either route, each open `ask:` item of the session closes `answered`, with the reason `answered_text`.
+
+**One wait, one row.** While a session has an open `ask:` item, or its chat carries a declaration, the scanner's own sight of the same question makes nothing more. **A page that came first is that question's** when, at the declaration's acceptance, the chat's newest agent message is a prose question's page (CC-9: its `format` `pane`, kept with its page's location and key) that the gateway first read at or after the `timestamp` of the response that asked. It is known by that time and by being the newest, never by its text, which is the pane's and may be wrapped. Any other newest message is not that question's page: the response is then added to a declared chat as its next message, and an `ask:` item's acceptance leaves the chat as it is.
+- A prose question's page at the session's location (CC-9) adds no message to the chat and makes no `page:` item. Under an `ask:` item, the item takes the page's key, its location and the kind `question` in `native`, as a steward question keeps its page's, and the daily reconciliation matches the page to it. Under a declared chat, the page is the declared message's own, as the page of a question that a matched reply already brought is its reply's, and it gives the chat its location and key for rule 3 (CC-9).
+- A `qna:` card of source `prose-yesno` that the router registers for the session, from a row created at or after the declared question's `since`, is stored closed, `resolved_elsewhere` with the reason `superseded`, straight into the history; one already open when the declaration is accepted closes the same way.
+- A chat whose newest agent message is that question's page (above) when an `ask:` item is accepted leaves the stream as `resolved_elsewhere`, `superseded`. It comes back with the session's next agent message (§7.3).
+
+**How a declared question leaves** when John does not answer it in the app. Rule 3 does not apply to an `ask:` item, which leaves by these (C1.8's rule 5):
+- **The session moved on.** hera's `session output` for the session is read at each tick with `--if-version`. `content_version` names the size and the time of the transcript's file, not the response: it moves with any record appended, a hook's or a system record that the harness writes after a turn among them, and agent-deck gives none for a Pi session or for a read that did not come from the transcript. So `unchanged` says only that the response stands, and any other answer proves nothing by itself.
+  - The gateway then makes one `question` read, as step 5's, at most once in 10 s for a session; where the `session output` read carries no `content_version`, only when its `timestamp` or its content differs from those kept (below).
+  - **The response stands** when that read is `completed` with the kept `request_id` and `message_id`. The `session output` read that prompted it is then the one kept, so that the next tick's reads `unchanged` again.
+  - **The session has moved on** when that read is `pending` or `completed` with another `request_id`, or `completed` with another `message_id`.
+  - A `held` read, a failed launcher, a failed `session output` and any other read prove nothing, and the item stays.
+  - Once the session has moved on, an `ask:` item leaves as `resolved_elsewhere`, `resolved_in_session` (`Resolved in the session`); a declared chat leaves the stream as `resolved_elsewhere`, `answered_in_pane` (`Answered in the pane`), and comes back with the session's next agent message. Neither leaves so while a send of the gateway's to the session is `sending` or `sent`.
+- **The session ended.** hera's current listing no longer holds the session, or holds it `stopped`: `resolved_elsewhere`, `session_ended`.
+- **The session asked again.** A later declaration of the same session is accepted, as an `ask:` item or on its chat: each open `ask:` item of the session leaves as `resolved_elsewhere`, `superseded`.
+- Mark read, and its return after 4 hours, are as for any poll (C3.3). For that return (C1.8's rule 8), an `ask:` item is still open at its source while the response that asked is the session's last, no read having shown the session moved on, and hera's listing holds the session, not `stopped`.
+- **The winner of an `ask:` item that closed without its own answer** (C3.1). Closed by a message of John's (above): `by` `app` with that message's device, or `by` `ha` with its `via` for a reply from a notification, no choice, `at` the send. A later answer then reads `Already answered on {device name}.`, or `Already answered from a notification.`, and a hold that the close drops reads `Not sent: already answered on {device name}` (C11.0, C11.2). Closed by the session moving on, ending or asking again, no winner is known: `by` `unknown`, no choice, `at` the time of the item's reason. A later answer then reads the line that the vocabulary gives a winner not known, `Already answered in the pane.` (C11.2), and a hold that the close drops is dropped with no winner and reads `Not sent` alone.
+
+**The answer** (the coordinator's ruling: the direct route). `POST /v1/items/{item_id}/answer` (C3.3) with `choice` a letter. Its checks are the answer call's, in the answer call's own order (C3.1, C3.3). For an `ask:` item they read: the switches, the kill switch, the breaker and the copy's pause of the `conductor` path, then the session's pause and hera's reach; idempotency; 409 `already_answered` for an item held, claimed or decided; the digest; the choice, an enabled option's letter, with `condition` `null`; `swipe` and the outbox refused for a risky or protected item; and last the device's rate. It is held as any answer. After the hold, under the session's lock, one send at a time:
+1. The session is read again in hera's catalog, as before any send of the direct route (C8.6): listed, not stopped, not in error.
+2. `session output` is read again with `--if-version`. On `unchanged` the response stands. Otherwise one `question` read is made, whatever the 10 s pace, and the answer goes on only when the response stands by it, `completed` with the kept `request_id` and `message_id` ("The session moved on", above). A read that shows the session moved on is the response changed, `changed`. Any other read, a `held` or a failed one among them, sends nothing, `not_sent`.
+3. The session's identity and a transcript baseline are taken (C8.6), and the option's label is sent as the direct route sends any text: `agent-deck session send --json --no-tag --message-file - --no-wait --require-input-prompt -- <session id>`, the label on stdin, exactly as the item serves it and nothing with it.
+
+| The send | Receipt (`state`, `code`) | Item |
+|---|---|---|
+| sent: `success: true`, `tagged: false`, `submitted: true` | `recorded` | `answered`, reason `answered` |
+| queued: `delivery: queued`, a working Claude session's composer took it for the end of a turn that is not the question's | `uncertain` | `uncertain`, never retried |
+| nothing typed, on C8.6's positive evidence; the session failed step 1; or step 2's reads proved nothing | `refused`, `not_sent` (`Not sent`) | back `open` in its run, reason `null` |
+| the response changed at step 2 | `refused`, `changed` (`That question changed or was answered locally. No input sent.`) | `refused`, its question gone: out of the stream, reason `refused` (C1.4, C1.5) |
+| any other outcome, which may have typed | `uncertain` (`Uncertain: check the session`) | `uncertain`, never retried |
+
+- The label is never sent again, by the gateway or by the app. The receipt's `held` and `sending` lines are an answer's, `Answered {key} · {title} · Undo` and `Sending {key}` (C11.2).
+- The baseline is kept as a row of the direct route, op `answer`, with the label as its prompt, and polled as the route's rows are (C2.2). The session's reply joins the session's chat as the agent's next message when the store holds that chat; no chat is made for it, and the label is no message of John's.
+- From a notification, an `answer` nonce on an `ask:` item goes the same way, not held (C7.3), its buttons the letters.
+- The audit records the answer as any answer of the app's, and the typed operation spends the device's rate as any answer does (§13.9).
+- No refusal of an `ask:` item's answer counts toward a session's pause (`target_paused`), `changed` included: that count is of R1's refusals (C8.2), and the direct route adds none, as a chat message's refusal adds none.
+
+**The cap on time-sensitive declarations** (the coordinator's ruling). At most one open item of a session is time-sensitive by declaration. While an open item of the session, an `ask:` item, a decorated card or its chat, has `time_sensitive.how` `declared`, a further declaration that states it is taken with `time_sensitive` `{"value": false, "how": null}`, everything else of it as declared. So no process can break through John's Focus more than once for one session at a time (§9.6, §13.12).
+- **When it is judged.** At the moment a declaration is accepted, against the session's items as the store then holds them, before that acceptance, or that tick's withdrawal, closes any of them.
+- **Which items count as open.** An item in the unread stream, and one `held`, `sending` or `awaiting_confirmation`. One marked read does not count, nor one that has left the stream any other way.
+- So a declaration that supersedes the session's time-sensitive item, or that is accepted in the tick that finds that item's session moved on, is itself taken without it, and does not ring in that item's place.
+
+**What the gateway keeps and logs.**
+- The store's table `declarations` holds one row for each record judged: its `id`, the session, `at`, the verdict (`item`, `card`, `chat` or `dropped`), the reason of a drop, the item it made or decorated, when it was judged, and, for an accepted one, the record itself, which the shaper applies, with what knows the response that asked again: its `timestamp`; the `request_id` and `message_id` that the confirming `question` read gave; and, of the last `session output` read that found it standing, the accepting one at first, its `content_version`, or where it carried none the SHA-256 of its content. A dropped record's row holds no text. A row is pruned 30 days after its verdict, an accepted one's once its item has closed.
+- It logs `declare.accepted` with the id, the session's agent-deck id, the verdict and the names of the fields that the record states (`options`, `recommended`, `blocking`, `deadline`, `default`, `protected`, `risky`, `time_sensitive`); `declare.dropped` with the id, the reason, one of `malformed`, `expired`, `unbound`, `conductor`, `too_many` and `not_asked`, and for `malformed` the name of the field, one of step 1's fixed list and never a name that the record chose; and `declare.capped` with the id and the session's id. It logs nothing else of a record: no ask, no label, no consequence and no tmux session name, in any log or in the audit.
+- A waiting record is a file in hera's spool, mode 0600, for at most its 600 s, a Positron session's included; the item it becomes follows C1.6.
+
+**The fleet's instruction text** (F1a, F1b; §4.4). These two paragraphs are the text, word for word. `docs/fleet-question-instructions.md` in this repository holds them and nothing else that binds, for John to hand to nix-config.
+
+> **The shape of a question.** Use your harness's question tool whenever the question has options. Keep the ask to 25 words or fewer, give at most four options of six words or fewer with the recommended one marked, and put the background above the question. Keep that background to a short paragraph of about 60 words; put anything longer in a file you name.
+
+> **Declaring a question.** When you ask John in prose, or your question blocks other work, is time-sensitive, has a deadline after which you will act alone, or authorizes a protected action, run `inbox-declare` just before you ask: give it the ask word for word as you are about to write it, then end your reply with that question. `inbox-declare --help` lists its flags. If the command is missing or fails, ask all the same.
 
 ## 9. Refresh and builds (§14.3, §14.4; CC-41, CC-42)
 
@@ -2043,7 +2380,7 @@ It rides in every sync and in `health` stream frames:
               "channels": "ok", "mail_doctor": "ok", "session_output": "ok"},
   "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
   "router_copy": {"commit": "<40 hex>", "approved_at": "<timestamp>", "commits_since": 3, "files_changed": 2, "drift": false,
-                  "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true}},
+                  "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true}},
   "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
   "executors": {"router": 0, "discussion": 0, "conductor": 0},
   "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "<40 hex>", "profile_expires_at": "<timestamp>", "approved": true,
@@ -2061,7 +2398,7 @@ It rides in every sync and in `health` stream frames:
 | `sources.mail_doctor` | hera's mail pause (C3.7): `unreadable` before the first good read of `agent-mail doctor` and while its last run exited other than 0 or 1, timed out or printed neither of its `paused:` forms; `stale` while its last good read is more than 15 minutes old; else `ok` |
 | `sources.session_output` | the said lines and last responses (C3.7): `unreadable` while the last three `session output` calls to sessions on hera, made for two sessions or more, all failed (an exit other than 0, or JSON out of form); `ok` once any hera call succeeds, and before any call. A remote session's failed read is not shown in health; its row's said line keeps its cached value and `as_of` |
 | `writes.paused[]` | `{path: "router" \| "discussion" \| "conductor", cause: "router_drift", since}`; `conductor` is the direct route's path (C8.6) |
-| `router_copy.capabilities` | C8.9's four markers of the approved copy, each `false` while they cannot be read |
+| `router_copy.capabilities` | C8.9's five markers of the approved copy, `r1`, `r2`, `r6`, `r8` and `no_then_chat`, each `false` while they cannot be read; a device reads a snapshot without `no_then_chat` as `false` |
 | `notifier.state` | `off`, `ok`, `down`: `off` while `gateway.toml` holds no configuration for the notifier or the iPhone it names is not an active one (C7.6, C7.7); `down` while an `ha-down` episode is open (C7.9); else `ok` |
 | `notifier.since` | while `down`, the time of the failure that opened the episode (C7.9); else `null` |
 | `notifier.sent_today`, `notifier.limit` | the notify bodies that Home Assistant accepted since midnight UTC (C7.8), kept across a restart; and 500, the relay's limit for a device in a day |
@@ -2303,7 +2640,7 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - the roster row's guard, after the key storage when it is not `biometry` (C6.5's `roster_guard`): `{platform} · {state} · {key storage} · Apple Watch` for `companion`, and `{platform} · {state} · {key storage} · login password` for `user-presence`; and the Approve confirmation for a device whose `roster_guard` is `user-presence` adds `Its roster key is guarded by the login password only.`;
 - `What should the agent do instead?`, the No, then chat sheet's prompt;
 - `One line, at most 2,000 characters`, the Reply sheet's and the No, then chat sheet's hint;
-- `Capabilities`, the health view's label for `router_copy.capabilities` (C10.1), its values shown as the names of those that are true, `R1 R2 R6 R8`;
+- `Capabilities`, the health view's label for `router_copy.capabilities` (C10.1), its values shown as the names of those that are true, `R1 R2 R6 R8`; R8 reads `R8` when `no_then_chat` is true with it, and `R8 (answers only)` when the copy carries the one-time answers without No, then chat (C8.9);
 - `The audit was pruned past this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4's base rule, added 2026-11-08);
 - `The audit ends before this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4, for a page whose `audit.head` is below the checkpoint; acknowledging it resets the checkpoint);
 - `This build expires in {n} days` (`This build expires in 1 day` when one);
@@ -2551,7 +2888,7 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-7.** The error body (`code`, `reason`, `args`, `retry_after_s`) and the meaning of each status code.
 - **CC-8.** The item's JSON names and sub-objects, with `stream` as the authoritative run membership, `positron` and `withheld`, `notice_action`, `option.enabled` and `escapes.via`; the nonces' hashes stay on hera.
 - **CC-9.** The source `conductor`, for the chats of the direct route: with stewards, conductors and any other session, and a prose question's, which joins its session's `chat:` item; a `page:` item is a notice.
-- **CC-10.** The states, receipt states and reason codes on the wire, with their texts.
+- **CC-10.** The states, receipt states and reason codes on the wire, with their texts, `cleared`'s four among them.
 - **CC-11.** The withheld text set for Positron items, and the four calls that alone return it; the fleet's two session reads, which alone return a session's said line, doing text and last response; the fleet, its frames and the details kept in memory only and dropped with every Positron text.
 - **CC-12.** "Changed · Show new version" fires on a change of `display_digest`, not of `rev`.
 - **CC-13.** The event envelope `{seq, at, type, data}` with the types `item`, `message`, `hold` and `roster`; health, counts and fleet travel only as stream frames.
@@ -2589,7 +2926,7 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-45.** The direct route: every session the catalog lists, hera's and the remotes', takes John's text through agent-deck's `session send` with `--require-input-prompt`, named `conductor` on the wire (`chat.route`, `escapes.chat.via`, the source); `POST /v1/chats` opens any such session's chat, out of the stream until John sends in it or the agent writes; a working Claude session takes the message into its composer's queue (`delivery: queued`), which counts as sent, `Queued; the session is working`; a send that agent-deck refuses before typing leaves the message Not sent, its line by agent-deck's `delivery` and `error`, with Send again; the discussion route stays for the chats the director has bound.
 - **CC-46.** Chat on an item is held, op `chat`, only where it types into a menu or a dialog (`router-chat`, `no-then-chat`), bound to the display digest, its 202 carrying `chat_id`; elsewhere it is unheld and returns 200. A body whose form does not fit the item's current via is 409 `item_changed`. A held Chat's reply is read from a continuation baseline; a No, then chat's text becomes John's message only once the router records; and neither a Reply nor a held Chat waits in the outbox.
 - **CC-47.** R6 and R8 on R1's app path: the ops `text`, `chat` and `no-then-chat` with `body`; the snapshot's `escapes` and `one_time` marks; the reasons `no_text_path`, `draft_mismatch` and `always_allow`, with the receipt and the item state each gives; `body_typed`; a draft that does not verify cleared and never entered, its row back to `pending` with no `submissions` row; no part of `body` in the row's `result`, the task log, stdout's `response` or Discord; an `op` echoed on stdout; and the marker `APP_OPS`.
-- **CC-48.** The gateway learns R1, R2, R6 and R8 from the approved copy's markers by the launcher's `capabilities`, fails closed, and shows them in health.
+- **CC-48.** The gateway learns R1, R2, R6 and R8 from the approved copy's five markers by the launcher's `capabilities`, R8's one-time answers (`APP_ONE_TIME`) and its No, then chat (`APP_OPS`) each by its own, fails closed, and shows them in health.
 - **CC-49.** The Mac: platform `macos`, the pairing body's and the roster's `roster_guard`, a link opened or pasted for pairing, the Mac's build report from `embedded.provisionprofile`, and presence from clicks and key presses.
 - **CC-50.** A Reply's and a No, then chat's text is one line of at most 2,000 characters, and a line break or a tab in it is refused `one_line`.
 - **CC-51.** The fleet's snapshot: `sources` with each refresh period, `hosts` with `listed`, `archived` and hera's `mail_paused`, `sessions` with their word, reason, role, open items and chat, each steward's own fields under its Conductor's `steward`, and `topics` from `agent-mail channels`, read from the right; `fleet_rev` moves on any change but the times of reads and activity.
@@ -2608,3 +2945,10 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-64.** The policy's numbers: the 20 s debounce, 60 s of presence, the 180 s window with five places, each taken when a notification falls due, the modes from 300 and from 450 with one summary in 3,600 s, and the count that begins again at midnight UTC; the debounce and the presence hold kept across a restart; nothing posted for what was already in the stream when the notifier turns on; which items an outage concerns; a changed item's fresh notification, passive and counted, for a card whose buttons carry nonces; what goes out in every mode.
 - **CC-65.** The queue that holds no nonce, its retries, `ha-down`'s two conditions with 120 s and 600 s, `ha-unsent`, withdrawal by a replacement and a clear at a close, which C7.9 defines against C1.4's states, and an outcome's line with none; and the development fleet's fake Home Assistant, which validates by the package's own template, with `jinja2` and PyYAML as development dependencies, records each call, and taps and reports as the package would; a chat's Reply and Done for now run through it in the gateway's tests alone until R7.
 - **CC-66.** The freshness line's two segments for a limited notifier, `Notifications limited to summaries: {n} of {limit} today` and `Notifications limited to health notices: {n} of {limit} today`.
+- **CC-67.** Withdrawal's eight rules in their order, and the seventh, the transcript watch: a `question` read, triggered by the catalog and made at least once in 60 s, at most four in a tick; an item whose `tool_use_id` a read that was not held no longer shows pending, its row still `pending`, leaves as `Answered in the pane` with no option named, its winner the pane with no choice; a held or failed read proves nothing.
+- **CC-68.** The pass result's pages in `deliver_attention`'s order and under its keys; a held key as a `page:` notice whose `native.kind` is `held`, made from `held_keys`, standing while `recovery_holds` carries its hold and cleared with `Hold ended {time}` on a clean pass that carries it no more.
+- **CC-69.** S1's record, `questions/<q-id>.json`: seventeen keys with their types and bounds, written to a temporary file and renamed in the closing call that writes STATUS, rewritten when its line changes and when the question closes; `questions/` cleared at a new topic, and a record opened before `topic_since` passed over; validated field by field, a missing or malformed record leaving the item as it is made without one; what it fills (descriptions, the recommendation, `blocks`, `time_sensitive`, protection raised, a default where the row gives none, the line where none was captured) and what stays the ledger's; S1 and S4 as text version 2, pinned by the helper's self-test (S5).
+- **CC-70.** The decision-89 signal: a line counted only when first read in an open record whose file was no more than 120 s old, of a steward that had read S1; missed when no pass has paged it 600 s after the gateway first read it and a clean pass has since read the steward's location, paged twice when its pages have two keys; kept in `steward_lines` without text and reported by `agent-inbox report` alone, from the store alone.
+- **CC-71.** `inbox-declare`, a script of this repository: its flags, its exits 0, 2, 3 and 4, the id it prints, the caller found by its descent from a tmux pane's process, the spool `~/.local/state/agent-inbox/declarations/` with one file of mode 0600 for each record, renamed into place, and the record's thirteen keys with their bounds; hera's spool alone is read.
+- **CC-72.** What the gateway accepts: a record validated field by field and bound to the one session of hera's listing with its `tmux_session`, a conductor's refused; at most 600 s of waiting and four waiting records a session; the session's next ask deciding it, a menu's card or a completed response confirmed by a `question` read; word for word as the director's `prose_text` reads both texts; a menu's card decorated and no second item made; prose with options as an `ask:` poll, and prose without as the session's chat, the one way a chat becomes blocking; one wait kept to one row; each declaration that makes a chat notify an arrival of its own; at most one item of a session time-sensitive by declaration, judged at acceptance before that tick closes any; the response that asked known again by the reader's `request_id` and `message_id`, never by `content_version`, which names the transcript's file; ids and the names of contracted fields alone in the log.
+- **CC-73.** A declared poll's answer by the direct route: the option's label typed at the session's prompt once the response that asked is still the session's last, `recorded` when submitted, `uncertain` when queued or unknown, `Not sent` when nothing was typed, and never sent again; the item pinned in its session's chat as a menu is, and closed as `Answered (text)` by a message of John's, its winner then that message's device, and no winner known when the session moved on, ended or asked again; and the fleet's two instruction paragraphs, F1a and F1b.
