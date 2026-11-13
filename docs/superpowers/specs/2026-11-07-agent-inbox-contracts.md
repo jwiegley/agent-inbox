@@ -2141,7 +2141,7 @@ inbox-declare --ask TEXT [--option 'LETTER|LABEL[|CONSEQUENCE]']... [--recommend
 | `--time-sensitive` | the asker states that the question is time-sensitive (§4.5) | `time_sensitive` |
 
 - It checks its arguments by the record's own bounds (below) before it writes anything.
-- **Exit 0**: the record is written, and its one line on stdout is the record's id. **Exit 2**: an argument is missing, repeated where it may not be, or out of its bounds; one line on stderr names it. **Exit 3**: the caller descends from no tmux pane, or tmux could not be asked; stderr reads `inbox-declare: not in a tmux pane; nothing declared`. **Exit 4**: the spool could not be written; stderr reads `inbox-declare: cannot write the spool; nothing declared`. On exits 2, 3 and 4 nothing is written, and the session asks its question all the same.
+- **Exit 0**: the record is written, and its one line on stdout is the record's id. **Exit 2**: an argument is missing, repeated where it may not be, or out of its bounds; one line on stderr names it. **Exit 3**: the caller descends from no tmux pane, or tmux or the process table could not be asked, or the session's name is out of the record's bounds; stderr reads `inbox-declare: not in a tmux pane; nothing declared`. **Exit 4**: the spool could not be written, or the account has no home or one that is not an absolute path, with `AGENT_INBOX_DECLARE_DIR` set or not; stderr reads `inbox-declare: cannot write the spool; nothing declared`. On exits 2, 3 and 4 no record is written and no temporary file is left (exit 4 may leave the directories it had made), and the session asks its question all the same. **Exit 1** is a failure the tool did not foresee: one line on stderr that holds nothing of its arguments; a record may stand after it, when only the write of the id failed.
 - `--help` prints the flags and exits 0: it asks tmux nothing and writes nothing.
 - It prints the ask nowhere, and writes nothing but its record.
 - The script runs under the `python3` of its host's PATH, Python 3.9 or later. It keeps its work in two functions, `build_record(argv, tmux_session, now)`, which returns the record or raises for what exit 2 reports, and `write_record(record, spool)`, and runs them only as a program, so that loading the file runs nothing. `dev-fleet declare` (C4.6) loads the file by its path in the checkout, the name having a hyphen and no `.py`, and calls them.
@@ -2155,7 +2155,7 @@ The gateway then binds the record to the one session of hera's own listing whose
 - The gateway lists the spool at each engine tick, reads at most 64 files a tick in name order, and passes over every name that is not a lowercase UUID v4 and `.json`, the temporary ones among them. A spool that is missing is an empty one. One that cannot be listed is logged once, `declare.spool_unreadable`, and listed again at the next tick.
 - A record that the gateway has judged, accepted or dropped, is removed from the spool by the gateway, and its id is kept in the store, so that a file that could not be removed, or that is written again under the same id, is passed over.
 
-**The record** is one JSON object of exactly these thirteen keys, in UTF-8, at most 8 KiB. "One line" is text with no line break, no tab and no other control character.
+**The record** is one JSON object of exactly these thirteen keys, in UTF-8, followed by one line feed, the file at most 8 KiB. "One line" is text with no line break, no tab and no other control character.
 
 | Key | Type | Bounds |
 |---|---|---|
