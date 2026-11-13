@@ -31,8 +31,11 @@ import AgentInboxFixtures
     }
     @Test func conductorsAndReviews() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
-        let c = ConductorsModel(client: client(fake)); await c.load()
-        #expect(c.conductors.map(\.name).contains("director"))
+        let f = FleetModel(
+            client: client(fake), now: { Date(timeIntervalSince1970: 1_794_090_005) }, offlineLine: { Lines.offline(lastSynced: nil) },
+            mayRead: { true })
+        await f.show(.fleet)
+        #expect(f.snapshot?.conductors.map(\.name).contains("director") == true)
         let r = ReviewModel(kind: .router, client: client(fake)); await r.load()
         #expect(!r.commits.isEmpty)
         // Ruling on Task 28's `r.commits[0]` (Task 30b): `try #require` fails this test alone when nothing is offered, where

@@ -261,6 +261,21 @@ final class KeyMapUITests: XCTestCase {
         detailShows("no backlog, 2 workers idle: seed a backlog or wait?")
     }
 
+    /// §11's ⌘K, "any session": the palette finds a session of the fleet by its title and opens its detail beside the stream.
+    func testThePaletteFindsASessionOfTheFleet() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        palette(finding: "ledger")
+        XCTAssertTrue(app.buttons["palette-session-7f6e5d4c-1794002400"].waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["palette-session-0a1b2c3d-1794000000"].exists)
+        app.buttons["palette-session-7f6e5d4c-1794002400"].tap()
+        XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
+        XCTAssertEqual(app.staticTexts["session-title"].label, "ledger-semantics")
+    }
+
     /// The key map shows §11's table, and its Done closes it; here the palette's Key map opens it, as `?` does in the brief's
     /// test, since a `?` whose ⇧ XCTest leaves off is `/`, which opens the history's search.
     func testTheKeyMapShowsTheTable() {

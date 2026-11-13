@@ -287,8 +287,6 @@ public enum HostLine {
 public enum FleetHeader {
     /// The fleet's three readers in the order their failure lines take, by their names in the health snapshot's `sources`.
     private static let readers = ["channels", "mail_doctor", "session_output"]
-    /// A source's state in the health snapshot from which its failure line shows (C10.1).
-    private static let unreadable = "unreadable"
 
     /// The segments that apply, in C10.2's order.
     ///
@@ -298,7 +296,8 @@ public enum FleetHeader {
     /// freshness line has it; `{host} {n}` for the first host, hera, and the sessions it lists; `remotes {n}`, the other
     /// hosts' summed, while there is one; `{host} unreachable {age}` for each host whose listing fails, since its `since`;
     /// `mail paused on {host}`; and the failure line of each of the fleet's readers that the health snapshot calls
-    /// `unreadable`. `clock` is `nil` when no snapshot's read is there to count from, which leaves the ages out.
+    /// `unreadable` (`HealthLines.fleetSourceFailure`). `clock` is `nil` when no snapshot's read is there to count from,
+    /// which leaves the ages out.
     public static func segments(
         connection: ConnectionState, refusal: String?, snapshot: FleetResponse?, health: Health?, clock: FleetClock?,
         timeZone: TimeZone, now: Date
@@ -327,7 +326,7 @@ public enum FleetHeader {
         for host in hosts where host.mailPaused == true {
             segments.append(Lines.mailPaused(on: host.host))
         }
-        segments += readers.filter { health?.sources?[$0] == unreadable }.compactMap(Lines.fleetSourceFailed)
+        segments += readers.compactMap { HealthLines.fleetSourceFailure($0, state: health?.sources?[$0]) }
         return segments
     }
 }

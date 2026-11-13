@@ -83,7 +83,7 @@ import AgentInboxFixtures
         let (fake, m, _) = setup("stream-basic")
         await m.show(.fleet)
         #expect(!m.servesSessions && m.snapshot?.conductors.map(\.name) == ["director", "nix-steward"] && m.conductor("nix-steward")?.topic == "nix-config")
-        // Ported from SideModelsContractTests' conductors, which Task 11b removes with ConductorsModel.
+        // Ported from SideModelsContractTests' conductors, which went with the conductors' own model (Task 11b).
         #expect(await m.openChat(session: "0d1e2c3f-1793990000") == "chat:0d1e2c3f-1793990000" && m.line == nil)
         #expect(await m.openChat(session: nil) == nil && m.line == Lines.chatUnavailable)
         #expect(await m.openChat(session: "ffffffff-1790000000") == nil && m.line == "Chat with this session in the pane for now.")

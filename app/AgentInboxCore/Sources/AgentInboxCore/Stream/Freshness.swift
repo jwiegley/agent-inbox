@@ -106,4 +106,15 @@ public enum HealthLines {
     public static func reconciliation(_ r: Reconciliation?) -> String? {
         r.map { Lines.reconciliation(discordPages: $0.discordPages, appItems: $0.appItems, missedMenus: $0.missedMenus) }
     }
+
+    /// A source's state in the snapshot's `sources` from which its failure line shows (C10.1).
+    private static let unreadable = "unreadable"
+
+    /// The failure line of `source`, by its name in the snapshot's `sources`, while it reads `state` (C10.1, C10.2), for
+    /// the Fleet's header and the health view: `Lines.fleetSourceFailed(_:)`'s line for one of the fleet's three readers
+    /// that reads `unreadable`. `nil` for any other state, for a source the snapshot does not name, whose `state` is
+    /// `nil`, and for every other source, which has no line here.
+    public static func fleetSourceFailure(_ source: String, state: String?) -> String? {
+        state == unreadable ? Lines.fleetSourceFailed(source) : nil
+    }
 }

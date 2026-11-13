@@ -1045,7 +1045,7 @@ public enum Lines {
 
     /// The sheet `?` opens, which shows the key map's table (`KeyMap.rows`).
     public static let keyMap = "Key map"
-    /// The sheet ⌘K opens, which finds any action, conductor or item, and its sections.
+    /// The sheet ⌘K opens, which finds any action, conductor, session or item, and its sections.
     public static let commandPalette = "Command palette"
     public static let actions = "Actions"
     public static let items = "Items"

@@ -196,4 +196,20 @@ final class FleetUITests: XCTestCase {
             if part != "needsYou" { XCTAssertFalse(element("fleet-header").isHittable, part) }
         }
     }
+
+    /// C10.2: the health view shows a fleet source's failure line beside its source. The Fleet is not opened, so the
+    /// lines found are the health view's, not the Fleet's header's.
+    func testTheHealthViewNamesAFleetSourcesFailure() {
+        app.launchArguments = ["-AIFixture", "fleet-words", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 60))
+        app.buttons["freshness"].tap()
+        XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))
+        for line in ["Topics unreadable: agent-mail channels failed", "Mail pause unknown: agent-mail doctor failed",
+                     "Last responses unreadable: agent-deck session output failed"] {
+            let found = app.staticTexts[line]
+            for _ in 0..<6 where !found.exists { app.swipeTheDetail(up: true) }
+            XCTAssertTrue(found.exists, line)
+        }
+    }
 }

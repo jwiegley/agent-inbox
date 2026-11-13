@@ -7,18 +7,18 @@ import Observation
 import Synchronization
 import Testing
 
-/// What `SideModelsTests` leaves open about the side models (§6.9, §7.8, §12.1, §14.3; C3.2 to C3.6, C11.1; ruling F1, M12, PP-18):
+/// What `SideModelsTests` leaves open about the side models (§6.9, §12.1, §14.3; C3.2 to C3.6, C11.1; M12, PP-18):
 /// the attach command for every host and for a value the shells would read as syntax (on macOS, read by real shells); the pane's
 /// pace, its 429s, its refusals and its failures, its text kept as sent, and `forgetText()` with a read on its way, a run that
-/// is taken over and a task that is cancelled; the conductors' list and the chat that opens even when the fleet names one; the
-/// router's and the builds' reviews and their approvals; the roster's three acts, the key each signs with, and Face ID stopping one.
+/// is taken over and a task that is cancelled; the router's and the builds' reviews and their approvals; the roster's three
+/// acts, the key each signs with, and Face ID stopping one. The conductors' list and their chats are the fleet model's
+/// (`FleetModelContractTests`).
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20). An
 /// `await` stands only at the left of an expectation: the right of `&&` is an autoclosure that cannot suspend.
 @MainActor @Suite struct SideModelsContractTests {
     nonisolated static let now = Date(timeIntervalSince1970: 1_794_090_005)
     nonisolated static let session = "c3d4e5f6-1794010000"
-    nonisolated static let director = "0d1e2c3f-1793990000"
     nonisolated static let panePath = "/v1/sessions/\(session)/pane"
     nonisolated static let newest = "2f9b1d6e4a8c0357e1b9d4f6a2c8e0b5d7f3a1c9"
     nonisolated static let older = "5c7dd70579944159c140abf02bf4e6a3dbaa33d7"
@@ -97,21 +97,6 @@ import Testing
     /// Holds the pane model a test calls `forgetText()` on from inside its sleep, which is built before the model exists.
     @MainActor final class Holder {
         var model: PaneModel?
-    }
-
-    func conductor(_ name: String, role: String, session: String?, chat: String? = nil, topic: String? = nil) -> Conductor {
-        Conductor(
-            name: name, role: role, sessionId: session, title: name, host: "hera", topic: topic, textVersion: nil,
-            answersEnabled: false, running: true, chatId: chat)
-    }
-
-    /// `GET /v1/fleet`'s answer for `conductors`, every key of C3.2 present.
-    func fleet(_ conductors: [Conductor]) -> String {
-        func orNull(_ text: String?) -> String { text.map(jsonString) ?? "null" }
-        func json(_ c: Conductor) -> String {
-            #"{"name": \#(jsonString(c.name)), "role": \#(jsonString(c.role)), "session_id": \#(orNull(c.sessionId)), "title": \#(orNull(c.title)), "host": \#(orNull(c.host)), "topic": \#(orNull(c.topic)), "text_version": null, "answers_enabled": false, "running": true, "chat_id": \#(orNull(c.chatId))}"#
-        }
-        return #"{"fleet_rev": 4, "at": "2026-11-07T22:20:00.000Z", "conductors": [\#(conductors.map(json).joined(separator: ", "))]}"#
     }
 
     func device(_ id: String, state: DeviceState = .pending) -> Device {
@@ -196,13 +181,13 @@ import Testing
         let t = ScriptedTransport()
         // Each is `Sendable`: this holds by compiling, without `@testable` (M52).
         let _: [any Sendable] = [
-            paneModel(t).model, ConductorsModel(client: client(t)), ReviewModel(kind: .builds, client: client(t)),
+            paneModel(t).model, ReviewModel(kind: .builds, client: client(t)),
             RosterModel(client: client(t), ownDeviceId: "7c1e2b9a40d3"), ReviewModel.Kind.router, ReviewModel.Kind.builds,
         ]
     }
 
     /// A view draws again when what it read from a model changes (`@Observable`): each model tells an observer of the property
-    /// its view shows, the pane's text, the conductors, the review's commits and the roster's line.
+    /// its view shows, the pane's text, the review's commits and the roster's line.
     @Test func theModelsAreObservable() async {
         final class Changed: Sendable {
             private let flag = Mutex(false)
@@ -217,19 +202,17 @@ import Testing
         }
         let t = ScriptedTransport()
         t.on("GET", Self.panePath, status: 200, json: pane("A"))
-        t.on("GET", "/v1/fleet", status: 200, json: fleet([conductor("director", role: "director", session: Self.director)]))
         t.on("GET", "/v1/router", status: 200, json: routerReply())
-        let (thePane, _) = paneModel(t), theConductors = ConductorsModel(client: client(t))
+        let (thePane, _) = paneModel(t)
         let theReview = ReviewModel(kind: .router, client: client(t)), theRoster = RosterModel(client: client(t), ownDeviceId: "7c1e2b9a40d3")
         #expect(await observed({ _ = thePane.text }, whenThis: { await thePane.run() }))
-        #expect(await observed({ _ = theConductors.conductors }, whenThis: { await theConductors.load() }))
         #expect(await observed({ _ = theReview.commits }, whenThis: { await theReview.load() }))
         #expect(await observed({ _ = theRoster.line }, whenThis: { _ = await theRoster.revoke(device("7c1e2b9a40d3", state: .active)) }))
     }
 
-    /// M13: the pane, the review, the roster and the conductors show the connection's offline line for a call that no answer
-    /// that could be read came back from, `Offline · last synced {time}`, as the flow and the chats do; `Offline`, the line
-    /// for a device that never synced, only by default.
+    /// M13: the pane, the review and the roster show the connection's offline line for a call that no answer that could be
+    /// read came back from, `Offline · last synced {time}`, as the flow and the chats do; `Offline`, the line for a device
+    /// that never synced, only by default.
     @Test func eachSideModelShowsTheConnectionsOfflineLine() async throws {
         let line = "Offline · last synced 14:20"
         let t = ScriptedTransport()
@@ -241,13 +224,9 @@ import Testing
         await pane.run()
         let review = ReviewModel(kind: .router, client: client(t), offlineLine: { line })
         await review.load()
-        let conductors = ConductorsModel(client: client(t), offlineLine: { line })
-        await conductors.load()
         let roster = RosterModel(client: client(t), ownDeviceId: "7c1e2b9a40d3", offlineLine: { line })
         _ = await roster.approve(device("111111111111"))
-        #expect(pane.line == line && review.line == line && conductors.line == line && roster.line == line)
-        _ = await conductors.openChat(conductor("director", role: "director", session: Self.director))
-        #expect(conductors.line == line)
+        #expect(pane.line == line && review.line == line && roster.line == line)
     }
 
     // MARK: The attach command (§6.9)
@@ -609,111 +588,6 @@ import Testing
         await m.run()
         #expect(m.text == "$ make test\nok  42 tests" && m.capturedAt == WireTime(string: "2026-11-07T22:20:05.000Z") && m.line == nil)
         #expect(fake.requests.map(\.path) == ["/v1/sessions/48d63b54-1793914207/pane"])
-    }
-
-    // MARK: The conductors (§7.8, CC-22, C3.4)
-
-    /// The fleet's conductors come in its order, each whole: each with a session names its chat, `chat:<session>`, as hera's
-    /// `_conductor` does (M25).
-    @Test func theFleetsConductorsAreListedWhole() async {
-        let fake = FakeGateway(now: { Self.now })
-        let m = ConductorsModel(client: client(fake))
-        #expect(m.conductors.isEmpty && m.line == nil)
-        await m.load()
-        #expect(m.line == nil)
-        #expect(m.conductors == [
-            Conductor(name: "director", role: "director", sessionId: Self.director, title: "director", host: "hera", topic: nil,
-                      textVersion: nil, answersEnabled: false, running: true, chatId: "chat:\(Self.director)"),
-            Conductor(name: "nix-steward", role: "steward", sessionId: "5e6f7a8b-1794003600", title: "nix-steward", host: "hera",
-                      topic: "nix-config", textVersion: nil, answersEnabled: false, running: true,
-                      chatId: "chat:5e6f7a8b-1794003600"),
-        ])
-        #expect(fake.requests.map(\.path) == ["/v1/fleet"] && fake.requests.map(\.method) == ["GET"])
-    }
-
-    /// A load replaces the list rather than adding to it; one that fails leaves the list and shows its reason, or the offline
-    /// line; the next one that works takes the line away.
-    @Test func aFailedLoadLeavesTheListAndShowsWhy() async {
-        let t = ScriptedTransport()
-        let one = conductor("director", role: "director", session: Self.director)
-        let two = conductor("nix-steward", role: "steward", session: "5e6f7a8b-1794003600", topic: "nix")
-        t.on("GET", "/v1/fleet", status: 200, json: fleet([one, two]))
-        t.on("GET", "/v1/fleet", status: 500, json: refusal("internal", "Gateway error: nothing sent."))
-        t.on("GET", "/v1/fleet", status: 200, json: fleet([one]))
-        let m = ConductorsModel(client: client(t))
-        await m.load()
-        #expect(m.conductors.map(\.name) == ["director", "nix-steward"] && m.line == nil)
-        await m.load()
-        #expect(m.conductors.map(\.name) == ["director", "nix-steward"] && m.line == "Gateway error: nothing sent.")
-        t.fail(.lan, with: .notConnected)
-        t.fail(.wg, with: .notConnected)
-        await m.load()
-        #expect(m.conductors.map(\.name) == ["director", "nix-steward"] && m.line == Self.offline)
-        await m.load()
-        #expect(m.conductors.map(\.name) == ["director"] && m.line == nil)
-    }
-
-    /// Opening a chat always asks hera (ruling F1): the fleet's `chat_id`, set or not, never skips the call. The call is
-    /// `POST /v1/chats` with the session alone, signed with `sig` and not held (C3.4): no `hold_ms`. The id that comes back is
-    /// the one hera answers with, as it stands, whether the chat was created or already there.
-    @Test func openingAChatAlwaysAsksHera() async {
-        let chat = "chat:\(Self.director)"
-        let t = ScriptedTransport()
-        t.on("POST", "/v1/chats", status: 200, json: #"{"chat_id": "\#(chat)", "created": false}"#)
-        t.on("POST", "/v1/chats", status: 200, json: #"{"chat_id": "chat:ffffffff-1790000000", "created": true}"#)
-        let m = ConductorsModel(client: client(t))
-        let known = conductor("director", role: "director", session: Self.director, chat: chat)
-        let unknown = conductor("director", role: "director", session: Self.director, chat: nil)
-        #expect(await m.openChat(known) == chat)
-        #expect(await m.openChat(unknown) == "chat:ffffffff-1790000000")
-        #expect(t.sent.count == 2)
-        #expect(t.sent.map(\.request.method) == ["POST", "POST"] && t.sent.map(\.request.path) == ["/v1/chats", "/v1/chats"])
-        #expect(t.sent.map { body($0.request) } == Array(repeating: #"{"session":"\#(Self.director)"}"#, count: 2))
-        #expect(t.sent.allSatisfy { keyId($0.request) == "7c1e2b9a40d3.sig" })
-        #expect(m.line == nil)
-    }
-
-    /// The fake gateway opens the director's and a steward's chat, and the same chat again: the id is `chat:` and the session.
-    @Test func theFakeGatewayOpensTheDirectorsAndAStewardsChat() async throws {
-        let fake = FakeGateway(now: { Self.now })
-        let m = ConductorsModel(client: client(fake))
-        await m.load()
-        let director = try #require(m.conductors.first { $0.name == "director" })
-        let steward = try #require(m.conductors.first { $0.name == "nix-steward" })
-        #expect(await m.openChat(director) == "chat:\(Self.director)")
-        #expect(await m.openChat(director) == "chat:\(Self.director)")
-        #expect(await m.openChat(steward) == "chat:5e6f7a8b-1794003600")
-        let opens = fake.requests.filter { $0.method == "POST" && $0.path == "/v1/chats" }
-        #expect(opens.count == 3 && m.line == nil)
-    }
-
-    /// A chat that cannot be opened gives `nil` and the reason hera gave, as it stands, or the offline line; a chat that opens
-    /// takes the line away.
-    @Test func aChatThatCannotBeOpenedShowsWhy() async {
-        let t = ScriptedTransport()
-        let chat = "chat:\(Self.director)"
-        t.on("POST", "/v1/chats", status: 422, json: refusal("chat_unavailable", "Chat with this session in the pane for now."))
-        t.on("POST", "/v1/chats", status: 200, json: #"{"chat_id": "\#(chat)", "created": false}"#)
-        let m = ConductorsModel(client: client(t))
-        let director = conductor("director", role: "director", session: Self.director)
-        #expect(await m.openChat(director) == nil)
-        #expect(m.line == "Chat with this session in the pane for now.")
-        t.fail(.lan, with: .notConnected)
-        t.fail(.wg, with: .notConnected)
-        #expect(await m.openChat(director) == nil)
-        #expect(m.line == Self.offline)
-        #expect(await m.openChat(director) == chat)
-        #expect(m.line == nil)
-    }
-
-    /// A conductor the fleet lists with no session has no chat to open: nothing is sent, and C11.1's `chat_unavailable` line
-    /// says so.
-    @Test func aConductorWithNoSessionHasNoChatToOpen() async {
-        let t = ScriptedTransport()
-        let m = ConductorsModel(client: client(t))
-        #expect(await m.openChat(conductor("ghost-steward", role: "steward", session: nil, chat: "chat:0a1b2c3d-1794000000")) == nil)
-        #expect(m.line == "Chat with this session in the pane for now." && m.line == Lines.chatUnavailable)
-        #expect(t.sent.isEmpty)
     }
 
     // MARK: The reviews (§12.1, §14.3, C3.2, C3.5)

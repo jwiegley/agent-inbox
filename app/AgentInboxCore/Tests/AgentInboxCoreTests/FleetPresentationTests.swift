@@ -101,6 +101,21 @@ import AgentInboxFixtures
                                      clock: clock(), timeZone: losAngeles, now: fleetT0).first == "This device was revoked.")
     }
 
+    /// C10.1, C10.2: a source of the health snapshot has a failure line only while it is one of the fleet's three readers
+    /// and reads `unreadable`. The header's last segments are these lines, and the health view shows each under its source.
+    @Test func aFleetSourceHasItsFailureLineOnlyWhileItIsUnreadable() {
+        #expect(HealthLines.fleetSourceFailure("channels", state: "unreadable") == "Topics unreadable: agent-mail channels failed")
+        #expect(HealthLines.fleetSourceFailure("mail_doctor", state: "unreadable") == "Mail pause unknown: agent-mail doctor failed")
+        #expect(HealthLines.fleetSourceFailure("session_output", state: "unreadable")
+            == "Last responses unreadable: agent-deck session output failed")
+        for state in ["ok", "locked", "stale", "Unreadable", ""] {
+            #expect(HealthLines.fleetSourceFailure("channels", state: state) == nil, "\(state)")
+        }
+        #expect(HealthLines.fleetSourceFailure("channels", state: nil) == nil)
+        // Any other source has no line here, whatever it reads.
+        #expect(HealthLines.fleetSourceFailure("catalog", state: "unreadable") == nil)
+    }
+
     @Test func aConductorsRowIsItsSessionsWordAndItsOwnLine() {
         func make(_ c: Conductor, _ s: FleetSession?, older: Bool = false, scan: WireTime? = WireTime(string: "2026-11-07T22:19:25.000Z")) -> ConductorRow {
             ConductorRow.make(conductor: c, session: s, sources: fleet.sources, scannerLastPassAt: scan, clock: clock(), older: older, timeZone: losAngeles)
