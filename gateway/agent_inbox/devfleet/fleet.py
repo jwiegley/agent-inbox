@@ -1,27 +1,33 @@
-"""The development gateway's fixture fleet (Task 39; contracts C4.6; design §18): four fixture sessions on a tmux
-server of their own, under `<state>/tmux`, and a director directory of their own, `<state>/fleet/director`
-(`launch.data_dir`), whose stores the approved router copy makes, so that the development gateway reads and answers
-what the live scanner and router would make of the sessions, and nothing of hera's live fleet is read, typed into or
-written.
+"""The development gateway's fixture fleet (Task 39; Task 12a of the dashboard plan; contracts C4.6; design §18):
+five fixture sessions on a tmux server of their own, under `<state>/tmux`; the sessions that the fleet lists and runs
+no pane for, on hera and on its one remote, `dev-remote`, so that every status word of C3.8 has a row to read; and a
+director directory of their own, `<state>/fleet/director` (`launch.data_dir`), whose stores the approved router copy
+makes, so that the development gateway reads and answers what the live scanner and router would make of the sessions,
+and nothing of hera's live fleet is read, typed into or written.
 
 `write_fleet` writes what agent-deck's stand-in (`devbin/agent-deck`, `fake_cli`) answers from, `<state>/fleet/
-fleet.json`: each session's row, its last response, and the steward's conductor; each session's transcript, which the
-copy's transcript reader finds by the row's `transcript_path`; and the steward's files under `<state>/fleet/conductor/
-dev-steward/`, where the development gateway reads its stewards (`sources.stewards_dir`). `up` writes it while none of
-the fleet's sessions runs, starts the fleet's tmux server with a session for each fixture, running its pane program
-(`panes`), waits until each pane it started has drawn, then makes the director's two stores with the approved copy's
-own `connect()` (the launcher's `init-stores`) and writes an empty `state.json` where there is none. It runs that copy,
-so it is refused until John has approved one into the development gateway's own store at the terminal (`agent-inbox
---env dev approve-router`), and while the copy's files do not match their hashes. `scan` stands in for the scanner (the
-launcher's `dev-scan`): it offers the copy's own `discord_qna.register` each question the fleet asks now (`questions`),
-as the scanner offers what it reads on a pane, and writes the pass result that pages them, under the router rows'
-`question_id`s, and that names every fixture session, asking or not, as the scanner's pass names every session it
-monitors; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once; `run`
-is the fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4 step
-3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the copy's own
-`direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens a fresh
-menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in either of
-its forms (`FORMS`); and `down` kills the fleet's tmux server, and nothing else.
+fleet.json` (C4.6): hera's rows, the pane fixtures' (FLEET) and then the listed ones' (LISTED); the remote with its own
+(REMOTE_LISTED); every session's last response with its time; and the conductors, the director's, the two stewards'
+and dev-ops's. It writes each pane fixture's transcript, which the copy's transcript reader finds by the row's
+`transcript_path`, a listed session having none; and the two stewards' files under `<state>/fleet/conductor/`, where
+the development gateway reads its stewards (`sources.stewards_dir`): dev-steward's, with its question, its digest and
+two decisions, and dev-quiet-steward's, whose STATUS is hours old and whose state says it is paused. `up` writes it
+while none of the fleet's sessions runs, starts the fleet's tmux server with a session for each pane fixture, running
+its pane program (`panes`), waits until each pane it started has drawn, then makes the director's two stores with the
+approved copy's own `connect()` (the launcher's `init-stores`), writes an empty `state.json` where there is none, and,
+whenever it wrote the fleet, seeds that state with dev-limited's limit job and dev-stalled's progress entry
+(`seed_state`). It runs that copy, so it is refused until John has approved one into the development gateway's own
+store at the terminal (`agent-inbox --env dev approve-router`), and while the copy's files do not match their hashes.
+`scan` stands in for the scanner (the launcher's `dev-scan`): it offers the copy's own `discord_qna.register` each
+question the fleet asks now (`questions`), as the scanner offers what it reads on a pane, and writes the pass result
+that pages them, under the router rows' `question_id`s, with the stall of dev-stalled after them (`stalls`), and that
+names every session of hera's that is not archived, asking or not, a listed one too, as the scanner's pass names every
+session it monitors; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once;
+`run` is the fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4
+step 3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the
+copy's own `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens
+a fresh menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in
+either of its forms (`FORMS`); and `down` kills the fleet's tmux server, and nothing else.
 
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
@@ -39,7 +45,9 @@ import uuid
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, ensure_state_dir, replace_file
@@ -53,7 +61,16 @@ from agent_inbox.store import open_store
 
 PANES = Path(panes.__file__).resolve()
 STEWARD = "dev-steward"  # the steward's name, its directory's and its conductor's
+QUIET = "dev-quiet-steward"  # the second steward's: its STATUS hours old, its state paused, and no question
+DIRECTOR = "director"  # the director's conductor
+OPS = "dev-ops"  # a conductor that is neither the director's nor a steward's
+CONDUCTORS = (DIRECTOR, STEWARD, QUIET, OPS)  # in the order `conductor status --json` names them
+REMOTE = "dev-remote"  # the fleet's one remote host
 MENU_TITLE = "dev-menu"
+LIMITED = "dev-limited"  # the session at its usage limit, whose reset time `seed_state` writes
+STALLED = "dev-stalled"  # the session whose stall the scanner's stand-in pages (`stalls`)
+LIMIT_RESETS_IN_S = 2 * 3600  # dev-limited's limit resets this long after the fleet is seeded
+STALLED_FOR_S = 2400  # and dev-stalled's pane last changed this long before
 PANE_SIZE = ("-x", str(panes.PANE_WIDTH), "-y", "40")  # as the director's own tests size a fixture pane
 # The forms a fixture's pane can be opened in again (`rearm_menu`), by its program, each the program that draws it:
 # dev-permission's dialog with a No row that takes no text (`panes.PERMISSION_ESC`), where it first draws the input row.
@@ -78,7 +95,7 @@ class Fixture:
     id: str  # agent-deck's, C0.5's form
     pane: str  # the program its pane runs (`panes.PROGRAMS`)
     substate: str  # agent-deck's
-    group: str  # agent-deck's: none of them Positron's (§13.13)
+    group: str  # agent-deck's: `Positron` for dev-positron alone (§13.13)
     conductor: str | None  # the conductor's name, for a steward's own session
     request: str  # what was asked, the human request its transcript holds
     response: str  # its last response, as `session output` gives it and its transcript ends with
@@ -111,6 +128,57 @@ FLEET = (
             "Heartbeat: read your files and say what waits on John.", panes.STEWARD, None),
     Fixture("dev-permission", "de0e0004-1794100000", "permission", "interactive-menu", "dev-fleet", None,
             "Run the fixture fleet's tests.", panes.PERMISSION_PREAMBLE, None),
+    Fixture("dev-positron", "de0e0005-1794100000", "prose", "idle-at-empty-prompt", "Positron", None,
+            "Run the fixture evaluation on every lane.", panes.POSITRON, None),
+)
+
+
+@dataclass(frozen=True)
+class Listed:
+    """A session the fleet lists and runs no pane for: its row and its last response are all there is of it."""
+    title: str
+    id: str  # agent-deck's, C0.5's form
+    status: str  # agent-deck's
+    substate: str | None  # agent-deck's; None for a row that names none
+    tool: str = "claude"
+    group: str = "dev-fleet"
+    detail: str | None = None  # its `substate_detail`
+    background: dict | None = None  # its `background_work`, as agent-deck lists one
+    archived: bool = False
+    exit_code: int | None = None
+    conductor: str | None = None  # the conductor's name, for a conductor's own session
+    response: str = ""  # its last response; with none, a line that says nothing is new (`_response`)
+
+
+_LEDGER_CHECK = "workflow ledger-check 3/5 · 6m12s"  # a workflow's `substate_detail`, as agent-deck's summary begins
+_DOORBELL = "bash agent-mail watch dev-doorbell --doorbell --parent 4242"  # a doorbell's shell: its detail and its task
+
+# Hera's listed sessions, one for each row of C3.8 that the panes do not reach, by what its row says (C4.6).
+LISTED = (
+    Listed("dev-idle", "de0e0010-1794100000", "waiting", panes.IDLE),
+    Listed("dev-running", "de0e0011-1794100000", "running", "running"),
+    Listed("dev-workflow", "de0e0012-1794100000", "running", "background-work", detail=_LEDGER_CHECK,
+           background={"kind": "workflow", "task": "ledger-check", "step": 3, "steps": 5, "elapsed": "6m12s",
+                       "source": "pane"}),
+    Listed("dev-doorbell", "de0e0013-1794100000", "waiting", "background-work", detail=_DOORBELL,
+           background={"kind": "bash", "task": _DOORBELL, "source": "transcript"}),
+    Listed(LIMITED, "de0e0014-1794100000", "waiting", "usage-limit"),
+    Listed("dev-auth", "de0e0015-1794100000", "error", "auth-401"),
+    Listed("dev-exited", "de0e0016-1794100000", "error", "process-exited", exit_code=137),
+    Listed("dev-stopped", "de0e0017-1794100000", "stopped", None),
+    Listed("dev-queued", "de0e0018-1794100000", "queued", None),
+    Listed("dev-archived", "de0e0019-1794100000", "waiting", None, archived=True),
+    Listed("dev-hooklag", "de0e001a-1794100000", "running", "hook-lag"),
+    Listed(STALLED, "de0e001b-1794100000", "running", "running"),
+    Listed(f"conductor-dev-{DIRECTOR}", "de0e001c-1794100000", "waiting", panes.IDLE, tool="codex", group="conductor",
+           conductor=DIRECTOR),
+    Listed(f"conductor-{OPS}", "de0e001d-1794100000", "waiting", panes.IDLE, group="conductor", conductor=OPS),
+    Listed(f"conductor-{QUIET}", "de0e001e-1794100000", "waiting", panes.IDLE, group="conductor", conductor=QUIET),
+)
+# The remote's: a remote's row carries no `background_work`, so each is read by its `substate_detail` alone.
+REMOTE_LISTED = (
+    Listed("dev-remote-workflow", "de0e0020-1794100000", "running", "background-work", detail=_LEDGER_CHECK),
+    Listed("dev-remote-shell", "de0e0021-1794100000", "waiting", "background-work", detail="1 shell"),
 )
 
 
@@ -118,15 +186,17 @@ def write_fleet(cfg: Config) -> None:
     """The fleet's files, each written whole, and no tmux: first `<state>/tmux`, the directory of the fleet's tmux
     server, so that fleet.json is never there without it, and the director directory the stores go in; then
     `<state>/fleet/live` (`talkback.LIVE`), emptied of a past fleet's live state, so that each session reads its row's
-    own again, and a past fleet's `panes.MANGLE_DRAFTS` removed; then each session's transcript, the steward's files,
-    and fleet.json."""
+    own again, and a past fleet's `panes.MANGLE_DRAFTS` removed; then each pane fixture's transcript, the two
+    stewards' files, and fleet.json (C4.6). Of a listed session nothing is written but its row and its output: no
+    transcript and no live state."""
     _development(cfg)
     ensure_state_dir(cfg)
     now = time.time()
     # each made in turn, parents first, so that every one is mode 0700: `mkdir(parents=True)` gives a parent it makes
     # the default mode
+    stewards = {STEWARD: _steward_files(now), QUIET: _quiet_steward_files(now)}
     for directory in (cfg.tmux_tmpdir, cfg.state_dir / "fleet", data_dir(cfg), _transcripts(cfg), stewards_dir(cfg),
-                      _steward_dir(cfg), cfg.state_dir / talkback.LIVE):
+                      *(stewards_dir(cfg) / name for name in stewards), cfg.state_dir / talkback.LIVE):
         directory.mkdir(mode=0o700, exist_ok=True)
         directory.chmod(0o700)
     for live in (cfg.state_dir / talkback.LIVE).glob("*.json"):
@@ -134,29 +204,68 @@ def write_fleet(cfg: Config) -> None:
     (cfg.state_dir / "fleet" / panes.MANGLE_DRAFTS).unlink(missing_ok=True)
     for fixture in FLEET:
         _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
-    for name, text in _steward_files(now).items():
-        _write(_steward_dir(cfg) / name, text)
+    for steward, files in stewards.items():
+        for name, text in files.items():
+            _write(stewards_dir(cfg) / steward / name, text)
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    conductors = {session.conductor: session for session in (*FLEET, *LISTED) if session.conductor is not None}
     _write(cfg.state_dir / fake_cli.FLEET_FILE, json.dumps({
-        "sessions": [_row(cfg, fixture, at) for fixture in FLEET],
-        "outputs": {fixture.id: fixture.response for fixture in FLEET},
-        "conductors": [_conductor(fixture, at) for fixture in FLEET if fixture.conductor is not None]}, indent=1))
+        "sessions": [*(_row(cfg, fixture, at) for fixture in FLEET), *(_listed_row(listed, at) for listed in LISTED)],
+        "remotes": [{"name": REMOTE, "reachable": True,
+                     "sessions": [_listed_row(listed, at) for listed in REMOTE_LISTED]}],
+        "outputs": {session.id: {"content": _response(session), "timestamp": at}
+                    for session in (*FLEET, *LISTED, *REMOTE_LISTED)},
+        "conductors": [_conductor(conductors[name], at) for name in CONDUCTORS],
+        "conductors_enabled": True}, indent=1))
+
+
+def seed_state(cfg: Config, now: float) -> None:
+    """What the fleet's own sessions would have left in the scanner's state, merged into the fleet's `state.json`
+    (`launch.data_dir`), every other key of it kept: in `session_limit_continue_jobs`, the one job of dev-limited, as
+    the scanner keys and writes one, `<where>|<its slot to the minute, in the gateway's zone>` with `where`, `title`,
+    `remote` null and `scheduled_for`, LIMIT_RESETS_IN_S after `now` to the second, ISO 8601 with its offset, any
+    earlier job of dev-limited's gone, so that its limit has one reset time; and in `progress_watch`, dev-stalled's
+    entry, its pane last changed STALLED_FOR_S before `now`. What else the two sections hold is kept. A state that
+    is no JSON object is a FleetError, and is left as it is."""
+    _development(cfg)
+    path = data_dir(cfg) / STATE_FILE
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        state = {}
+    except ValueError:
+        state = None
+    if not isinstance(state, dict):
+        raise FleetError(f"{path} is not the scanner's state, a JSON object: run dev-fleet reset")
+    jobs, watch = (state.get(name) if isinstance(state.get(name), dict) else {}
+                   for name in ("session_limit_continue_jobs", "progress_watch"))
+    limited, stalled = f"local/{LIMITED}", f"local/{STALLED}"
+    resets = datetime.fromtimestamp(now + LIMIT_RESETS_IN_S, ZoneInfo(cfg.tz)).replace(microsecond=0)
+    kept = {key: job for key, job in jobs.items() if not (isinstance(job, dict) and job.get("where") == limited)}
+    state["session_limit_continue_jobs"] = {
+        **kept, f"{limited}|{resets.replace(tzinfo=None).isoformat(timespec='minutes')}": {
+            "where": limited, "title": LIMITED, "remote": None, "scheduled_for": resets.isoformat()}}
+    state["progress_watch"] = {**watch, stalled: {"last_change_epoch": now - STALLED_FOR_S}}
+    _write(path, json.dumps(state, indent=2, sort_keys=True) + "\n")
 
 
 def up(cfg: Config) -> dict:
     """The fleet started, as the module's docstring says, and its `status`. A fixture session already running is left
     as it is, and so are the fleet's files while any of its sessions runs, so that `up` on a fleet that is up starts
     only what it lacks and restamps nothing that it has; `state.json` is written `{}` only when it is absent, so that a
-    pass that `register` wrote stays (the coordinator's ruling on Task 39, in 40d). Only the panes it started are
-    waited for: one that runs may have answered its menu since, and draws a composer. A session it starts while
-    others run draws what its files say: a menu or dialog while its transcript holds its call open, in the form that
-    the call was opened in (`_open_form`), since the router reads another form as another dialog than the one its row
-    and John's card show, else a composer below its last response (`panes`). A fleet that runs over files this build
-    did not write, fleet.json without one of the fixtures or no `fleet/live`, as one left up by an earlier build, is
-    refused, naming `dev-fleet down`, after which `up` writes the fleet again."""
+    pass that `register` wrote stays (the coordinator's ruling on Task 39, in 40d), and it is seeded (`seed_state`)
+    only when the fleet was written, its other keys kept. A pane is started for each of FLEET's fixtures and for no
+    listed session. Only the panes it started are waited for: one that runs may have answered its menu since, and
+    draws a composer. A session it starts while others run draws what its files say: a menu or dialog while its
+    transcript holds its call open, in the form that the call was opened in (`_open_form`), since the router reads
+    another form as another dialog than the one its row and John's card show, else a composer below its last response
+    (`panes`). A fleet that runs over files this build did not write, fleet.json without one of the fixtures or
+    without its `remotes`, or no `fleet/live`, as one left up by an earlier build, is refused, naming `dev-fleet
+    down`, after which `up` writes the fleet again."""
     copy = _approved(cfg)
     running = _running(cfg)
-    if not running:
+    wrote = not running
+    if wrote:
         write_fleet(cfg)
     elif not _written(cfg):
         raise FleetError("the fixture fleet that runs was started by an earlier build, and its files are not this "
@@ -175,6 +284,8 @@ def up(cfg: Config) -> dict:
     state = data_dir(cfg) / STATE_FILE
     if not state.exists():
         _write(state, "{}\n")
+    if wrote:
+        seed_state(cfg, time.time())
     return status(cfg)
 
 
@@ -195,11 +306,12 @@ def questions(cfg: Config) -> list[dict]:
     "session", "text", "question", "kind"}`, `session` the row as the fleet lists it and `text` the pane as it stands):
     dev-menu and dev-permission while their substate is `interactive-menu` (`talkback.live_substate`), asking the menu's
     question and the dialog's; dev-prose while its response, its live one or else its first, ends with a question,
-    asking that response's last line. The steward's question is its files', and none of them."""
+    asking that response's last line. The steward's question is its files', and none of them. The list ends with what
+    the scanner would page that asks nothing, the stall of dev-stalled (`stalls`)."""
     _development(cfg)
     asked = []
     for fixture in FLEET:
-        row = _listed(cfg, fixture)
+        row = _listed(cfg, fixture.title)
         if fixture.pane in ("menu", "permission"):
             if talkback.live_substate(cfg.state_dir, fixture.id, row) != "interactive-menu":
                 continue
@@ -213,24 +325,36 @@ def questions(cfg: Config) -> list[dict]:
             continue
         asked.append({"where": _where(fixture), "session": row, "text": capture(cfg, fixture.title),
                       "question": question, "kind": "question"})
-    return asked
+    return asked + stalls(cfg)
+
+
+def stalls(cfg: Config) -> list[dict]:
+    """The stall that the scanner would page now, in the form of `questions`, its `kind` `stall` and its `text` and
+    `question` empty, a stall having neither: dev-stalled's, while its row is listed `running` and not archived; else
+    none. It reads fleet.json alone, and no pane."""
+    row = _listed(cfg, STALLED)
+    if row.get("status") != "running" or row.get("archived") is True:
+        return []
+    return [{"where": f"local/{STALLED}", "session": row, "text": "", "question": "", "kind": "stall"}]
 
 
 def scan(cfg: Config) -> list[str | None]:
     """One pass of the scanner's stand-in: each of `questions` offered to the copy's own `discord_qna.register` and the
     pass that pages them written to `state.json` (the launcher's `dev-scan`). The router row that the copy gave for
     each question, in `questions`' order, None for one it registered none for, whose page then stands alone, as the
-    scanner's does."""
+    scanner's does, and for a stall, which is offered to no `register`."""
     return [question_id for _, question_id in _scan(cfg)]
 
 
 def _scan(cfg: Config) -> list[tuple[dict, str | None]]:
-    """`scan`'s questions, each with the router row the copy gave for it."""
+    """`scan`'s questions, each with the router row the copy gave for it. The pass names every session that
+    fleet.json lists on hera unarchived, a listed-only one too, each location with its id."""
     copy = _approved(cfg)
     if _running(cfg) != {fixture.title for fixture in FLEET}:
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
     asked = questions(cfg)
-    monitored = {_where(fixture): _listed(cfg, fixture)["id"] for fixture in FLEET}
+    monitored = {f"local/{row['title']}": row["id"] for row in _fleet_doc(cfg)["sessions"]
+                 if row.get("archived") is not True}
     question_ids = _launch(cfg, copy, "dev-scan", {"questions": asked, "sessions": monitored}).get("question_ids")
     if not (isinstance(question_ids, list) and len(question_ids) == len(asked) and all(
             question_id is None or isinstance(question_id, str) and ITEM_ID.fullmatch(f"qna:{question_id}")
@@ -339,8 +463,8 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
 
 
 def session_id(cfg: Config, title: str) -> str:
-    """The agent-deck id of the fixture session `title`, as the fleet's listing gives it."""
-    return _listed(cfg, _fixture(title))["id"]
+    """The agent-deck id of the session `title`, any of hera's or the remote's, as the fleet's listing gives it."""
+    return _listed(cfg, title)["id"]
 
 
 def capture(cfg: Config, title: str) -> str:
@@ -418,14 +542,15 @@ def _running(cfg: Config) -> set[str]:
 
 
 def _written(cfg: Config) -> bool:
-    """Whether the fleet's files are those `write_fleet` writes now: fleet.json listing every fixture by its id, and
-    `<state>/fleet/live` there."""
+    """Whether the fleet's files are those `write_fleet` writes now: fleet.json listing every pane fixture by its id
+    and holding `remotes`, which no build before the fleet had a remote wrote, and `<state>/fleet/live` there."""
     try:
-        sessions = json.loads((cfg.state_dir / fake_cli.FLEET_FILE).read_text(encoding="utf-8"))["sessions"]
-        listed = {row["id"] for row in sessions}
+        doc = json.loads((cfg.state_dir / fake_cli.FLEET_FILE).read_text(encoding="utf-8"))
+        listed = {row["id"] for row in doc["sessions"]}
     except (OSError, ValueError, KeyError, TypeError):
         return False
-    return listed >= {fixture.id for fixture in FLEET} and (cfg.state_dir / talkback.LIVE).is_dir()
+    return ("remotes" in doc and listed >= {fixture.id for fixture in FLEET}
+            and (cfg.state_dir / talkback.LIVE).is_dir())
 
 
 def _program(cfg: Config, fixture: Fixture, form: str | None = None) -> list[str]:
@@ -478,16 +603,26 @@ def _fixture(title: str) -> Fixture:
     return fixture
 
 
-def _listed(cfg: Config, fixture: Fixture) -> dict:
-    """The fixture's row as the fleet's listing gives it, from fleet.json."""
+def _fleet_doc(cfg: Config) -> dict:
+    """fleet.json, which holds hera's rows as `sessions`; a FleetError while the fleet is not written."""
     _development(cfg)
     try:
-        sessions = json.loads((cfg.state_dir / fake_cli.FLEET_FILE).read_text(encoding="utf-8"))["sessions"]
-    except (OSError, ValueError, KeyError):
-        raise FleetError("the fixture fleet is not written: run dev-fleet up first") from None
-    row = next((row for row in sessions if row.get("title") == fixture.title), None)
+        doc = json.loads((cfg.state_dir / fake_cli.FLEET_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = None
+    if not (isinstance(doc, dict) and "sessions" in doc):
+        raise FleetError("the fixture fleet is not written: run dev-fleet up first")
+    return doc
+
+
+def _listed(cfg: Config, title: str) -> dict:
+    """The row of the session `title` as the fleet's listing gives it, from fleet.json: one of hera's, or else one of
+    a remote's."""
+    doc = _fleet_doc(cfg)
+    rows = [*doc["sessions"], *(row for remote in doc.get("remotes", ()) for row in remote["sessions"])]
+    row = next((row for row in rows if row.get("title") == title), None)
     if row is None:
-        raise FleetError(f"the fixture fleet lists no {fixture.title}")
+        raise FleetError(f"the fixture fleet lists no {title}")
     return row
 
 
@@ -512,10 +647,6 @@ def _transcript(cfg: Config, fixture: Fixture) -> Path:
     return _transcripts(cfg) / f"{_uuid(fixture, 'thread')}.jsonl"
 
 
-def _steward_dir(cfg: Config) -> Path:
-    return stewards_dir(cfg) / STEWARD
-
-
 def _uuid(fixture: Fixture, part: str) -> str:
     """A fixed id of the fixture's, in a version 4 UUID's form: its conversation's (`thread`), or one of its
     transcript's records'."""
@@ -536,10 +667,31 @@ def _row(cfg: Config, fixture: Fixture, at: str) -> dict:
     return row
 
 
-def _conductor(fixture: Fixture, at: str) -> dict:
-    """A steward's conductor as `agent-deck conductor status --json` gives it."""
-    return {"name": fixture.conductor, "agent": "claude", "description": "Steward of the fixture fleet's topic",
-            "heartbeat": False, "running": True, "session_id": fixture.id, "session_title": fixture.title,
+def _listed_row(listed: Listed, at: str) -> dict:
+    """A listed session's row: of the keys agent-deck lists and the catalog keeps (`catalog.KEEP`), those the fixture
+    has a value for, and none of a pane's, no `tmux_session`, `transcript_path` or `claude_session_id`."""
+    row = {"id": listed.id, "title": listed.title, "group": listed.group, "tool": listed.tool, "status": listed.status,
+           "last_activity_at": at}
+    said = {"substate": listed.substate, "substate_detail": listed.detail, "background_work": listed.background,
+            "exit_code": listed.exit_code, "conductor_name": listed.conductor}
+    row.update({key: value for key, value in said.items() if value is not None})
+    if listed.archived:
+        row["archived"] = True
+    return row
+
+
+def _response(session: Fixture | Listed) -> str:
+    """The session's last response, as fleet.json's `outputs` holds it: a pane fixture's or a listed session's own,
+    or, for a listed session that has none, a line that says so."""
+    return session.response or f"{session.title}: nothing new since the fleet was written."
+
+
+def _conductor(session: Fixture | Listed, at: str) -> dict:
+    """The conductor whose session `session` is, as `agent-deck conductor status --json` gives one: its name and its
+    own session's id and title. The rest is the same for each, the director's too, the catalog reading a conductor's
+    name and nothing else of it (`catalog._conductors_of`)."""
+    return {"name": session.conductor, "agent": "claude", "description": "Steward of the fixture fleet's topic",
+            "heartbeat": False, "running": True, "session_id": session.id, "session_title": session.title,
             "last_activity_at": at, "profile": "default", "dir_exists": True, "session_registered": True}
 
 
@@ -573,12 +725,28 @@ def _records(fixture: Fixture, now: float) -> list[dict]:
                      "stop_reason": "tool_use" if call is not None else "end_turn"}}]
 
 
+def _stamp(at: float) -> str:
+    """A steward's stamp of `at`, `date -u +%Y%m%dT%H%M%SZ`."""
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(at))
+
+
+# LEDGER.md's three tables, each its heading, its header and the separator row under it (steward/CLAUDE.md section
+# 11); a steward's rows follow each.
+_ITEMS = ("## Items\n| slug | owner | what | writes | holds | state | first-seen | updated | waiting on | refs |\n"
+          "|---|---|---|---|---|---|---|---|---|---|\n")
+_QUESTIONS = ("## Questions\n| q | from | protected | since | rung | default by | summary | refs |\n"
+              "|---|---|---|---|---|---|---|---|\n")
+_WORKERS = ("## Workers\n| name | host | harness | joined | last heard | class | items | nudges today |\n"
+            "|---|---|---|---|---|---|---|---|\n")
+
+
 def _steward_files(now: float) -> dict[str, str]:
     """The steward's files, in steward/CLAUDE.md's forms: its text, which carries its version line; its topic; a STATUS
     of now; steward-state.json at text_version 1; a ledger whose one question, the one its last response ends with,
-    is John's to answer, with the Workers table after the Questions table that the gateway's reader requires; and no
-    decision yet."""
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    is John's to answer, with the Workers table after the Questions table that the gateway's reader requires; two
+    decisions, a worker's of two hours before and the steward's own default of an hour before, neither of them dev-1's;
+    and its digest, a heading and three lines of Markdown."""
+    stamp = _stamp(now)
     hhmm = time.strftime("%H:%MZ", time.gmtime(now))
     purpose = "Keep the fixture fleet's pins agreed"
     return {
@@ -591,16 +759,40 @@ def _steward_files(now: float) -> dict[str, str]:
         "LEDGER.md": (
             f"# +dev-fleet ledger (conductor-{STEWARD} on hera)\nPurpose: {purpose}\n"
             f'Goal: "{purpose}" (John, in this pane, {stamp})\n\n'
-            "## Items\n| slug | owner | what | writes | holds | state | first-seen | updated | waiting on | refs |\n"
-            "|---|---|---|---|---|---|---|---|---|---|\n"
+            f"{_ITEMS}"
             f"| dev-pin | dev-worker | pin the fixture fleet's nixpkgs | hera:fixture/flake.lock | - | waiting-john | "
             f"{hhmm} | {hhmm} | John, dev-1 | - |\n"
-            "## Questions\n| q | from | protected | since | rung | default by | summary | refs |\n"
-            "|---|---|---|---|---|---|---|---|\n"
+            f"{_QUESTIONS}"
             f"| dev-1 | dev-worker | no | {hhmm} | john | - | pin the fixture fleet's nixpkgs | - |\n"
-            "## Workers\n| name | host | harness | joined | last heard | class | items | nudges today |\n"
-            "|---|---|---|---|---|---|---|---|\n"
+            f"{_WORKERS}"
             f"| dev-worker | hera | claude | {hhmm} | {hhmm} | waiting on John | dev-pin | 0 |\n"
             f"## Watch\n- {stamp}: dev-pin waits on John's answer to dev-1\n"),
+        "DECISIONS.md": (
+            f"D-1 {_stamp(now - 7200)} - - adopt the fixture fleet's lock file | by: dev-worker, asserted | post: - | "
+            "mail: -\n"
+            f"D-2 {_stamp(now - 3600)} - - keep the pins weekly | by: steward default | post: - | mail: -\n"),
+        "DIGEST.md": ("# +dev-fleet digest\n\n"
+                      "- **dev-pin** waits on John's answer to dev-1: pin 24.11, or follow unstable.\n"
+                      "- D-1: dev-worker adopted the fixture fleet's lock file.\n"
+                      "- D-2: the pins are kept weekly, by the steward's default.\n"),
+    }
+
+
+def _quiet_steward_files(now: float) -> dict[str, str]:
+    """The quiet steward's files, in the same forms: a topic nobody posts on, with one member; a STATUS of three hours
+    before, more than two of its ticks old, so that it reads stale, its doorbell missing; steward-state.json at
+    text_version 1 that has held `paused` for an hour (C8.5's S4); a ledger whose three tables have no row; and no
+    decision."""
+    stamp = _stamp(now - 3 * 3600)
+    purpose = "A topic nobody posts on"
+    return {
+        "CLAUDE.md": "# The development fleet's quiet steward\n\nText version: 1\n",
+        "TOPIC.md": (f"# +dev-quiet\nSteward: conductor-{QUIET} on hera. Question prefix: quiet. Discord prefix: "
+                     f"{QUIET}:\n\n## Purpose\n{purpose} (John, in this pane, {stamp})\n\n## Purpose history\n\n"
+                     "## Members\n| name | host | harness |\n|---|---|---|\n| dev-idle | hera | claude |\n"),
+        "STATUS": f"{stamp} tick=15 open=0 active=0 waiting-john=0 last-post={stamp} doorbell=missing\n",
+        "steward-state.json": json.dumps({"next_q": 1, "text_version": 1, "paused": _stamp(now - 3600)}) + "\n",
+        "LEDGER.md": (f"# +dev-quiet ledger (conductor-{QUIET} on hera)\nPurpose: {purpose}\n"
+                      f'Goal: "{purpose}" (John, in this pane, {stamp})\n\n{_ITEMS}{_QUESTIONS}{_WORKERS}'),
         "DECISIONS.md": "",
     }

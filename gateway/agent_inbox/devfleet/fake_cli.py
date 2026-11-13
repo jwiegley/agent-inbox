@@ -157,7 +157,7 @@ def _output(state: Path, fleet: dict, args: list[str]) -> dict:
         if done.returncode:
             raise Failed(f"the pane of {session_id} could not be captured")
         return {"success": True, "session_id": session_id, "role": "pane", "content": done.stdout}
-    content = talkback.read_live(state, session_id).get("response", fleet["outputs"][session_id])
+    content = talkback.read_live(state, session_id).get("response", fleet["outputs"][session_id]["content"])
     version = content_version(content)
     if flags.get("--if-version") == version:
         return {"success": True, "unchanged": True, "content_version": version}

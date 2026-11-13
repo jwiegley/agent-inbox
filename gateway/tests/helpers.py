@@ -686,6 +686,16 @@ def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
     return cfg
 
 
+def dev_state(tmp_path: Path) -> Config:
+    """A development configuration over `tmp_path`, `lan` and `wg` both `127.0.0.1`, with the fixture fleet's files
+    written (`fleet.write_fleet`), for the tests that read the fleet as its stand-ins answer from it (Task 12a of the
+    dashboard plan): no tmux server, no approved copy and no store."""
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    fleet.write_fleet(cfg)
+    return cfg
+
+
 # The director's commit that the dialog's end-to-end tests run on (Task 14 of the dialog plan): R1 and R2's, or the
 # director plan's R6 and R8 commit, by its full id.
 DIALOG_COMMIT_ENV = "AGENT_INBOX_DIALOG_COMMIT"

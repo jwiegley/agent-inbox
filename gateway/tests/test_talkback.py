@@ -15,8 +15,10 @@ from agent_inbox.readers.stewards import StewardReader, parse_receipt, parse_sta
 
 S = "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 NOW = 1794090010.0  # 2026-11-07T22:20:10Z
-MENU_ID, PROSE_ID, STEWARD_ID, _ = (fixture.id for fixture in fleet.FLEET)  # amended for Task 12: dev-permission
-DECISION = ("D-1 20261107T222010Z dev-1 A pin 24.11 | by: John, in my session (pane, Discord or app, not "
+# amended for Task 12: dev-permission; and for Task 12a of the dashboard plan: dev-positron, and dev-1's decision the
+# third, after the two that the fleet seeds
+MENU_ID, PROSE_ID, STEWARD_ID, _, _ = (fixture.id for fixture in fleet.FLEET)
+DECISION = ("D-3 20261107T222010Z dev-1 A pin 24.11 | by: John, in my session (pane, Discord or app, not "
             "distinguishable) | post: - | mail: -\n")
 
 
@@ -85,14 +87,15 @@ def test_a_user_and_an_assistant_record_chain_and_end_the_turn(tmp_path):
 
 def test_the_fixture_steward_applies_once_and_writes_its_decision(tmp_path):
     d = steward_files(tmp_path)  # fleet._steward_files written
+    seeded = (d / "DECISIONS.md").read_text()
     assert respond(d, "dev-1 A", NOW) == "applied dev-1 A at 22:20Z"
-    assert (d / "DECISIONS.md").read_text() == DECISION
+    assert (d / "DECISIONS.md").read_text() == seeded + DECISION  # its last line
     assert "| dev-1 |" not in (d / "LEDGER.md").read_text() and "waiting-john=0" in (d / "STATUS").read_text()
-    assert respond(d, "dev-1 B", NOW) == "closed dev-1 D-1, nothing applied"
-    assert (d / "DECISIONS.md").read_text() == DECISION  # nothing applied
+    assert respond(d, "dev-1 B", NOW) == "closed dev-1 D-3, nothing applied"
+    assert (d / "DECISIONS.md").read_text() == seeded + DECISION  # nothing applied
     steward = StewardReader(tmp_path).scan()["dev-steward"]  # the gateway's own reader agrees
-    assert steward.decisions[0].q_id == "dev-1" and steward.decisions[0].who_kind == "john"
-    assert (steward.decisions[0].letter, steward.decisions[0].option) == ("A", "pin 24.11")
+    assert steward.decisions[-1].q_id == "dev-1" and steward.decisions[-1].who_kind == "john"
+    assert (steward.decisions[-1].letter, steward.decisions[-1].option) == ("A", "pin 24.11")
     assert steward.ledger.questions == ()
     assert [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "active")]
     assert (steward.status.waiting_john, steward.status.tick, steward.status.stamp) == (0, 15, NOW)
@@ -179,7 +182,8 @@ def test_a_send_to_the_steward_is_answered_in_its_grammar_and_applied(tmp_path, 
     said = records(listed(tmp_path, "conductor-dev-steward")["transcript_path"])[-1]["message"]["content"][0]["text"]
     assert parse_receipt(said)[:3] == ("applied", "dev-1", "B")
     steward = StewardReader(tmp_path / "fleet/conductor").scan()["dev-steward"]
-    assert [(d.n, d.q_id, d.letter, d.option) for d in steward.decisions] == [(1, "dev-1", "B", "follow unstable")]
+    last = steward.decisions[-1]  # amended for Task 12a of the dashboard plan: after the two seeded ones
+    assert (last.n, last.q_id, last.letter, last.option) == (3, "dev-1", "B", "follow unstable")
     assert read_live(tmp_path, STEWARD_ID)["response"] == said
     assert cfg.state_dir / "fleet/conductor" == tmp_path / "fleet/conductor"
 
@@ -195,7 +199,7 @@ def test_the_fixture_steward_s_other_answers(tmp_path):
     assert respond(d, "dev-1 c", NOW) == "Noted: dev-1 c."  # no option C
     assert {name: (d / name).read_text() for name in kept} == kept  # none of them writes
     assert respond(d, "Dev-1 a, if the lock builds", NOW) == "applied dev-1 A at 22:20Z"  # a condition, any case
-    assert respond(d, "digest", NOW) == "Digest: one item, dev-pin, is settled by D-1."
+    assert respond(d, "digest", NOW) == "Digest: one item, dev-pin, is settled by D-3."
     assert parse_status((d / "STATUS").read_text()).waiting_john == 0
 
 
@@ -203,7 +207,8 @@ def test_the_fixture_steward_drops_its_question(tmp_path):
     d = steward_files(tmp_path)
     assert respond(d, "dev-1 drop", NOW) == "dropped dev-1: dev-pin follows its default."
     steward = StewardReader(tmp_path).scan()["dev-steward"]
-    assert steward.ledger.questions == () and steward.decisions == ()
+    # amended for Task 12a of the dashboard plan: the two seeded decisions stand, and a drop adds none
+    assert steward.ledger.questions == () and [decision.n for decision in steward.decisions] == [1, 2]
     assert [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "waiting-john")]
 
 
