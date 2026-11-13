@@ -370,6 +370,54 @@ import AgentInboxFixtures
         #expect(back.text == "Both." && back.line == mismatch && back.messageId != kept.messageId && f.sending.isEmpty)
     }
 
+    /// R1: hera's replay of a Reply whose final receipt does not put the text back, `recorded` or `unconfirmed`, is neither
+    /// held nor refused. The text may be in the pane (C3.3), so the flow keeps no draft and answers `.uncertain`, on which
+    /// the sheet closes without saying the Reply was placed, and the strip reads the receipt's line.
+    @Test func aReplayedReplyWhoseReceiptKeepsTheTextClosesTheSheet() async throws {
+        for (outcome, line) in [(TextOutcome.recorded, "✓ Recorded"), (.unconfirmed, "⚠ Unconfirmed: check the pane")] {
+            let fake = fake(), held = Holding(fake, holding: "/v1/items/\(poll)/reply", accepting: true)
+            let store = try InboxStore.inMemory(), (f, _, _) = try make(held, store: store)
+            let first = Task { await f.reply(item(poll), text: "Both.") }
+            try await held.arrived()
+            fake.fail(.wg, with: .lost, times: 1)
+            held.release(failing: .lost)
+            _ = await first.value
+            let kept = try #require(f.sheetDrafts[poll])
+            fake.nextTextOutcome(outcome)
+            clock.advance(3); fake.advance(to: clock.now)
+            #expect(await f.reply(item(poll), text: "Both.") == .uncertain(line: line), "\(outcome)")
+            #expect(replyIds(fake, poll) == [kept.messageId, kept.messageId])
+            #expect(try f.sheetDrafts[poll] == nil && store.draft(chatId: poll) == nil && f.sending.isEmpty, "\(outcome)")
+            #expect(f.strip?.text == line && f.strip?.undoable == false, "\(outcome)")
+        }
+    }
+
+    /// R1: the same for a receipt `uncertain`, whether hera still keeps the replayed hold or no longer does (`due_at` null);
+    /// and a receipt that carries no line leaves the device's own, `Uncertain: check the session`, on the strip, so that the
+    /// sheet never closes on nothing.
+    @Test func aReplayedReplyWhoseReceiptIsUncertainClosesTheSheet() async throws {
+        let line = "⚠ Uncertain: check the pane"
+        let cases = [
+            (due: #""2026-11-07T22:20:08.123Z""#, state: "uncertain", text: "\"\(line)\"", shown: line),
+            (due: "null", state: "uncertain", text: "\"\(line)\"", shown: line),
+            (due: "null", state: "recorded", text: "null", shown: "Uncertain: check the session"),
+        ]
+        for c in cases {
+            let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+            let store = try InboxStore.inMemory(), (f, _, _) = try make(t, store: store)
+            #expect(await f.reply(item(poll), text: "Both.") == .refused(line: "Not sent · Send"))
+            let kept = try #require(f.sheetDrafts[poll])
+            t.on("POST", "/v1/items/\(poll)/reply", status: 202, json: """
+                {"hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "due_at": \(c.due), "op": "reply", "target": "\(poll)",
+                 "answer_id": null, "message_id": "\(kept.messageId)", "replayed": true,
+                 "receipt": {"state": "\(c.state)", "code": null, "text": \(c.text), "at": null}}
+                """)
+            #expect(await f.reply(item(poll), text: "Both.") == .uncertain(line: c.shown), "\(c)")
+            #expect(try f.sheetDrafts[poll] == nil && store.draft(chatId: poll) == nil && f.sending.isEmpty, "\(c)")
+            #expect(f.strip?.text == c.shown && f.strip?.undoable == false, "\(c)")
+        }
+    }
+
     // MARK: Receipts and holds
 
     @Test func aRefusedReceiptPutsTheTextBackAndAnUnconfirmedOneDoesNot() async throws {

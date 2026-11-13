@@ -17,7 +17,8 @@ import SwiftUI
 /// there clears the line under the field, which would repeat the question (M12). Once hera holds the write the sheet closes
 /// and says so (`sent`), with the chat hera names for a No, then chat; after an outcome the device cannot tell
 /// (`uncertain`) it closes and says nothing, since the text may have been typed, and the strip and the item say Uncertain
-/// (M16); anything else keeps it open on the draft's line, which VoiceOver hears as it appears (M12). While the send is out
+/// (M16), as it does on hera's replay of a write whose receipt is final and keeps the text, the receipt's line on the
+/// strip (R1); anything else keeps it open on the draft's line, which VoiceOver hears as it appears (M12). While the send is out
 /// the field takes no typing, so that the text on screen is the one on its way (S3, M19); Cancel still closes the sheet,
 /// and the strip then says what became of the send.
 struct ReplySheet: View {

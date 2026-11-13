@@ -12,7 +12,10 @@ public enum FlowResult: Equatable, Sendable {
     case refused(line: String)
     /// The device cannot tell what hera holds: hera's 2xx could not be read, or John asked to undo the answer before a 202
     /// that never came. There is no Undo to offer, a sync settles it, and `line`, on the strip for 2 s, says so: C11.2's
-    /// uncertain line, or the offline line (rulings on Task 23's lost Undo and unreadable 2xx, Task 25b).
+    /// uncertain line, or the offline line (rulings on Task 23's lost Undo and unreadable 2xx, Task 25b). Also hera's
+    /// replay of a Reply or a held Chat whose receipt is final and does not put the text back, as `recorded`,
+    /// `unconfirmed` or `uncertain`: nothing is held to undo, the text may be in the pane, and `line` is the receipt's
+    /// (R1).
     case uncertain(line: String)
 }
 
@@ -376,7 +379,9 @@ public final class AnswerFlow {
     /// An Undo, a dropped hold and a receipt `refused` put the text back as an unsent draft under a new id; `unconfirmed`,
     /// `uncertain` and `recorded` do not, since the text may have been entered. A 202 whose hold was dropped as it came, as
     /// by an Undo John asked for during the call, and hera's replay whose receipt is final, are not held: `.refused` with
-    /// `Not sent · Send`, the drop's reason or the receipt's text (M17).
+    /// `Not sent · Send`, the drop's reason or the receipt's text where the text is back in the sheet (M17); and for a
+    /// replay whose final receipt does not put it back, `.uncertain` with the receipt's text, on which the sheet closes
+    /// without saying the Reply was placed (R1).
     public func reply(_ item: Item, text: String) async -> FlowResult {
         if closed { return .refused(line: Lines.deviceRevoked) }
         if let line = replyRefusal(item, text: text) { return keepRefused(text, for: item, form: .reply, line: line) }
@@ -409,7 +414,8 @@ public final class AnswerFlow {
     /// cannot be read drops the text and the kept id and settles `.uncertain`, after which the sheet closes, since the text
     /// may have been typed (M16); a call that comes back with no status keeps the text and the id with `Not sent · Send` and
     /// ends, or, when John asked to undo it meanwhile, waits for a sync. A refusal's line and `Not sent · Send` show on the
-    /// strip for 2 s for a write that carries a sheet (`showUnsent`; S3).
+    /// strip for 2 s for a write that carries a sheet (`showUnsent`; S3). A 202 that is hera's replay of a write whose
+    /// receipt is final is not held: `.refused` where the receipt put the text back, else `.uncertain` (M17, R1).
     private func send(_ write: TrackedWrite, _ endpoint: Endpoint<HoldAccepted>, draft: SheetDraft?) async -> DialogOutcome {
         let itemId = write.target, messageId = write.answerId ?? ""
         /// The text and the unsent id go: hera took the write.
@@ -427,7 +433,17 @@ public final class AnswerFlow {
             // neither close nor push as if it were placed.
             if let line = write.notPlaced { return DialogOutcome(result: .refused(line: line)) }
             if accepted.replayed, let receipt = accepted.receipt, Self.finalReceiptStates.contains(receipt.state) {
-                return DialogOutcome(result: .refused(line: receipt.text ?? Lines.notSentSend))
+                // A receipt that put the text back refuses with its line, and the sheet stays open on the draft. Any other
+                // final receipt may have left the text in the pane (C3.3): no draft is kept, and the sheet closes on
+                // `.uncertain` without saying the write was placed, the receipt's line on the strip (`settle`; R1).
+                if Self.textBackStates.contains(receipt.state) {
+                    return DialogOutcome(result: .refused(line: receipt.text ?? Lines.notSentSend))
+                }
+                guard let line = receipt.text else {
+                    return DialogOutcome(
+                        result: showUncertain(Lines.uncertain, tone: .warning, target: write.target, about: write))
+                }
+                return DialogOutcome(result: .uncertain(line: line))
             }
             return DialogOutcome(result: .held(holdId: accepted.holdId), accepted: accepted)
         case .refused(_, let refusal):
@@ -504,7 +520,7 @@ public final class AnswerFlow {
     ///
     /// Otherwise the strip reads `Chat · {title} · Undo` or `No, then chat · {title} · Undo` until the 202's `receipt.text`,
     /// and the write, of op `chat`, is held, undone, tracked and settled as a Reply's: its 202 gives `chatId`, the session's
-    /// chat, unless it is not held, as a Reply's may not be (M17), when it names none; hera's refusal shows its `error.reason`, and for 422 `confirm_command` asks first (`asksCommand`), its text and
+    /// chat, unless it is not held, as a Reply's may not be (M17, R1), when it names none; hera's refusal shows its `error.reason`, and for 422 `confirm_command` asks first (`asksCommand`), its text and
     /// `message_id` kept, so that the Yes goes again with `asCommand` under the same id; and a call that comes back with no
     /// status is refused with `Not sent · Send`, unless John asked to undo it meanwhile, when its Undo waits for a sync.
     /// `as_command` is `true` only for a No, then chat's text whose first non-blank character is `!` or `/`, as hera's

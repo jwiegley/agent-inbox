@@ -311,6 +311,25 @@ import AgentInboxFixtures
         #expect(ids.count == 3 && ids[0] == ids[1] && ids[2] != ids[0])
     }
 
+    /// R1: a No, then chat sent again under its id once hera took it on a lost call and recorded it is hera's replay, whose
+    /// receipt does not put the text back: neither held nor refused, so that the sheet closes on `.uncertain` with no chat
+    /// named to push and no draft kept, and the strip reads the receipt's line.
+    @Test func aReplayedNoThenChatHeraRecordedClosesTheSheet() async throws {
+        let fake = fake(), held = Holding(fake, holding: "/v1/items/\(permission)/chat", accepting: true)
+        let (f, _, store) = try make(held)
+        let first = Task { await f.heldChat(on: item(permission), text: fastTests, asCommand: false) }
+        try await held.arrived()
+        fake.fail(.wg, with: .lost, times: 1)
+        held.release(failing: .lost)
+        _ = await first.value
+        #expect(f.sheetDrafts[permission]?.text == fastTests)
+        clock.advance(3); fake.advance(to: clock.now)
+        let replayed = await f.heldChat(on: item(permission), text: fastTests, asCommand: false)
+        #expect(replayed == HeldChat(result: .uncertain(line: "✓ Recorded"), chatId: nil, asksCommand: false))
+        #expect(try f.sheetDrafts[permission] == nil && store.draft(chatId: permission) == nil && f.sending.isEmpty)
+        #expect(f.strip?.text == "✓ Recorded" && f.strip?.undoable == false)
+    }
+
     /// The triage's Task 6 minor: an Undo during a lost Chat about this, honoured once a sync shows its hold, binds the id
     /// hera took, so that the next tap goes under a new one.
     @Test func anUndoneLostChatAboutThisBindsItsId() async throws {
