@@ -1,7 +1,14 @@
 # gateway/tests/test_fleet_shape.py
+import dataclasses
+import itertools
+
 import pytest
+from agent_inbox.clock import parse_ts
 from agent_inbox.readers.catalog import parse_session
-from agent_inbox.shape.fleet import DETAIL_MOST, background_kind, busy, doing_line, halted
+from agent_inbox.readers.scanstate import PassResult, StateView
+from agent_inbox.shape.fleet import (DETAIL_MOST, Around, background_kind, busy, doing_line, halted, limit_at,
+                                     location, word_of)
+from agent_inbox.vocab import FLEET_REASONS
 
 ARES = "0a1b2c3d-1794000000"
 DOORBELL = "agent-mail watch conductor-nix-steward --doorbell --parent 4242"
@@ -176,3 +183,119 @@ def test_a_monitors_and_a_watchers_task_never_reach_the_doing_line_either():
     for row in ({"substate": "watching", "substate_detail": "1 watching · " + secret},
                 {"substate": "background-work", "substate_detail": "1 watching · " + secret}):
         assert doing_line(S(**row)) == "watcher armed"
+
+TZ = "America/Los_Angeles"
+T = parse_ts
+STEWARD = {"status": "waiting", "conductor_name": "nix-steward"}
+MENU = {"status": "waiting", "substate": "interactive-menu"}
+SINCE = T("2026-11-12T20:14:00.000Z")       # 12:14 on hera
+RESET = T("2026-11-13T00:00:00.000Z")       # 16:00 on hera
+
+WORDS = [  # row, around, what it reads: in C3.8's order, a comment where a row is reached by its precedence
+    (dict(status="running", substate="running"), Around(reachable=False, since=SINCE, asked=2, asking_open=True),
+     ("unreachable", "host_unreachable", "hera unreachable since 12:14")),
+    (MENU, Around(asked=1, asking_open=True), ("needs_you", "waiting_on_you", "1 waiting on you")),
+    (dict(status="error", substate="auth-401"), Around(asked=3, asking_open=True),
+     ("needs_you", "waiting_on_you", "3 waiting on you")),                         # Needs you precedes Error
+    (STEWARD, Around(steward=True, asked=1, asking_open=True, waiting_john=2), ("needs_you", "waiting_on_you", "2 waiting on you")),
+    (STEWARD, Around(steward=True, waiting_john=1), ("needs_you", "waiting_on_you", "1 waiting on you")),
+    ({**STEWARD, "status": "stopped"}, Around(steward=True, waiting_john=3), ("stopped", "stopped", "stopped")),  # ruling 18
+    ({**STEWARD, "status": "stopped"}, Around(steward=True, waiting_john=3, asked=1, asking_open=True),
+     ("needs_you", "waiting_on_you", "1 waiting on you")),                         # its asked items still do
+    (MENU, Around(), ("needs_you", "menu_open", "menu open, not yet in the inbox")),
+    (MENU, Around(stalled=True, progress_at=None), ("needs_you", "menu_open", "menu open, not yet in the inbox")),  # a notice hides no menu
+    (MENU, Around(asking_open=True), ("idle", "at_prompt", "at its prompt")),      # answered and in flight
+    (dict(status="error", substate="auth-401"), Around(), ("error", "auth_failed", "authentication failed")),
+    (dict(status="running", substate="auth-401"), Around(), ("error", "auth_failed", "authentication failed")),
+    (dict(status="waiting", substate="account-blocked"), Around(), ("error", "account_blocked", "account blocked")),
+    (dict(status="error", substate="model-unavailable"), Around(), ("error", "model_unavailable", "model unavailable")),
+    (dict(status="error", substate="process-exited", exit_code=137), Around(), ("error", "process_exited", "process exited with code 137")),
+    (dict(status="error", substate="process-exited", exit_code=0), Around(), ("error", "process_exited", "process exited with code 0")),
+    (dict(status="error", substate="process-exited"), Around(), ("error", "process_exited", "process exited")),
+    (dict(status="error", substate="unknown-exit"), Around(), ("error", "exited_unknown", "exited for an unknown reason")),
+    (dict(status="error"), Around(), ("error", "error", "agent-deck reports an error")),
+    (dict(status="error", substate="hook-lag"), Around(), ("error", "error", "agent-deck reports an error")),
+    (dict(), Around(), ("error", "status_unknown", "agent-deck status not known")),
+    (dict(status="paused"), Around(), ("error", "status_unknown", "agent-deck status not known")),
+    (dict(status="stopped", substate="auth-401"), Around(), ("stopped", "stopped", "stopped")),       # halted: no Error
+    (dict(status="waiting", substate="usage-limit"), Around(limit_at=RESET), ("limited", "usage_limit", "usage limit, resets 16:00")),
+    (dict(status="error", substate="usage-limit"), Around(), ("limited", "usage_limit", "usage limit")),
+    (dict(status="waiting", substate="model-limit"), Around(limit_at=RESET), ("limited", "model_limit", "model limit, resets 16:00")),
+    (dict(status="error", substate="model-limit"), Around(), ("limited", "model_limit", "model limit")),
+    (dict(status="queued", substate="usage-limit"), Around(limit_at=RESET), ("stopped", "queued", "queued; starts when its group has room")),
+    (STEWARD, Around(steward=True, paused_since=T("2026-11-12T21:05:00.000Z"), stale=True, status_at=T("2026-11-12T19:30:00.000Z")),
+     ("paused", "paused", "paused since 21:05Z")),                                  # Paused precedes Stale (ruling 22)
+    (STEWARD, Around(steward=True, stale=True, status_at=T("2026-11-12T19:30:00.000Z")), ("stale", "status_old", "no STATUS since 19:30Z")),
+    (dict(status="running", substate="running"), Around(stalled=True, progress_at=T("2026-11-12T21:48:00.000Z")),
+     ("stale", "no_progress", "no pane progress since 13:48")),
+    (dict(status="running", substate="running"), Around(stalled=True), ("stale", "no_progress", "no pane progress for 30 min")),
+    (dict(status="starting"), Around(), ("working", "starting", "starting")),
+    (dict(status="running", substate="running"), Around(), ("working", "turn_running", "turn running")),
+    (dict(status="waiting", substate="running"), Around(), ("working", "turn_running", "turn running")),
+    (dict(status="running", substate="hook-lag"), Around(), ("working", "turn_running", "turn running")),
+    (dict(status="running", substate="running", background_work={"kind": "workflow"}), Around(), ("working", "turn_running", "turn running")),
+    (dict(status="running", substate="background-work", background_work={"kind": "workflow", "task": "x"}), Around(),
+     ("working", "background_workflow", "background workflow running")),
+    (dict(status="waiting", substate="idle-at-empty-prompt", background_work={"kind": "agent", "task": "Explore"}), Around(),
+     ("working", "background_agent", "background agent running")),
+    (dict(status="running", substate="background-work", background_work="yes"), Around(), ("working", "background_work", "background work running")),
+    (dict(status="waiting", substate="background-work", substate_detail="tailscale-audit 2/5"), Around(),
+     ("working", "background_work", "background work running")),
+    (dict(status="running", substate="background-work", background_work={"kind": "bash", "task": "1 shell"}), Around(),
+     ("idle", "at_prompt_shell", "at its prompt; a background shell runs")),
+    (dict(status="idle", substate="background-work", background_work={"kind": "monitor"}), Around(), ("idle", "at_prompt_monitor", "at its prompt; a monitor runs")),
+    (dict(status="waiting", substate="background-work", background_work={"kind": "watcher"}), Around(), ("idle", "at_prompt_watcher", "at its prompt; a watcher is armed")),
+    (dict(status="waiting", substate="watching"), Around(), ("idle", "at_prompt_watcher", "at its prompt; a watcher is armed")),
+    (dict(status="waiting"), Around(), ("idle", "at_prompt", "at its prompt")),
+    (dict(status="idle", substate="idle-at-empty-prompt"), Around(), ("idle", "at_prompt", "at its prompt")),
+    (dict(status="waiting", substate="background-work"), Around(), ("idle", "at_prompt", "at its prompt")),
+    (dict(status="queued"), Around(), ("stopped", "queued", "queued; starts when its group has room")),
+    (dict(status="stopped"), Around(), ("stopped", "stopped", "stopped"))]
+
+@pytest.mark.parametrize("row,around,reads", WORDS)
+def test_every_row_of_c3_8(row, around, reads):
+    assert word_of(S(**row), around, TZ) == reads
+
+def test_a_remotes_row_is_read_by_its_detail_alone():
+    remote = lambda **row: word_of(S("clio", status="running", substate="background-work", **row), Around(), TZ)[:2]
+    assert remote(substate_detail="workflow ledger-check 3/5 · 6m12s") == ("working", "background_workflow")
+    assert remote(substate_detail="1 shell") == ("idle", "at_prompt_shell")
+    assert remote(substate_detail="tail -f build.log") == ("idle", "at_prompt_shell")
+    assert word_of(S("clio", status="waiting"), Around(reachable=False, since=SINCE), TZ)[2] == "clio unreachable since 12:14"
+
+def test_a_stewards_values_count_for_a_stewards_session_alone_and_its_stale_needs_a_stamp():
+    for around in (Around(waiting_john=2), Around(paused_since=1.0), Around(stale=True, status_at=1.0),
+                   Around(steward=True, stale=True)):
+        assert word_of(S(status="waiting"), around, TZ) == ("idle", "at_prompt", "at its prompt")
+
+def test_every_reason_code_is_reached_by_some_row():
+    assert {reads[1] for _, _, reads in WORDS} == set(FLEET_REASONS)
+
+def test_the_rule_is_total_and_deterministic():
+    statuses = (None, "running", "waiting", "idle", "starting", "queued", "stopped", "error", "zzz")
+    substates = (None, "running", "idle-at-empty-prompt", "interactive-menu", "background-work", "watching",
+                 "model-unavailable", "auth-401", "usage-limit", "model-limit", "account-blocked", "unknown-exit",
+                 "process-exited", "hook-lag", "zzz")
+    works = (None, "yes", *({"kind": kind} for kind in ("workflow", "agent", "bash", "monitor", "watcher", "zzz")))
+    details = (None, "1 shell", "workflow x 1/2", "Collect the details", "2 watching")
+    stewards = (Around(), Around(steward=True, waiting_john=1), Around(steward=True, paused_since=1.0),
+                Around(steward=True, stale=True, status_at=1.0))
+    arounds = [dataclasses.replace(steward, asked=asked, asking_open=bool(asked) or opened, stalled=stalled)
+               for steward in stewards for asked in (0, 1) for opened in (False, True) for stalled in (False, True)]
+    arounds.append(Around(reachable=False, since=1.0))
+    for status, substate, work, detail in itertools.product(statuses, substates, works, details):
+        session = S(status=status, substate=substate, background_work=work, substate_detail=detail)
+        for around in arounds:
+            got = word_of(session, around, TZ)
+            assert FLEET_REASONS[got[1]][0] == got[0] and got[2] and "{" not in got[2]
+            assert got == word_of(session, around, TZ)
+
+def test_a_sessions_location_and_its_limits_reset():
+    state = StateView(0, PassResult(0.0, 0.0, (), frozenset(), frozenset(), frozenset(), {"local/renamed": ARES}), {}, {},
+                      {"local/renamed": (10.0, 20.0, 30.0)})
+    assert location(S(), state) == "local/renamed" and location(S(), None) == "local/ares-pipeline"
+    assert location(S("clio"), None) == "clio/ares-pipeline" and location(S(title=None), None) is None
+    assert [limit_at(state, "local/renamed", now) for now in (5.0, 20.0, 20.5, 31.0)] == [10.0, 20.0, 30.0, None]
+    assert limit_at(state, None, 5.0) is None and limit_at(None, "local/renamed", 5.0) is None
+    assert location(S(), StateView(0, None, {}, {})) == "local/ares-pipeline" and location(S(title=""), None) is None
+    assert limit_at(state, "local/ares-pipeline", 5.0) is None
