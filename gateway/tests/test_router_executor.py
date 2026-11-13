@@ -1449,3 +1449,10 @@ def test_a_policy_answer_that_expired_is_not_imported_into_the_history(tmp_path)
     run(engine_over(ctx, rows, T0 + 5).tick())
     assert get_item(ctx.db, "qna:0000000000e1") is None
     assert get_item(ctx.db, "qna:0000000000e2")["reason"]["code"] == "policy"
+
+def test_rule_1_reads_nothing_from_a_status_outside_c8_1s(tmp_path):
+    # a status that C8.1 does not name says nothing: the answer stays as it is, never settled by guess
+    ctx = make_ctx(tmp_path); answered(ctx)
+    for at in (T0 + 5, T0 + 9000):
+        run(engine_over(ctx, [router_row(status="lapsed", reply=APP)], at).tick())
+    assert (get_item(ctx.db, ITEM)["state"], answers_row(ctx)) == ("sending", SENDING)

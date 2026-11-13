@@ -332,6 +332,10 @@ def test_a_failed_identity_launch_is_not_made_either(tmp_path):
     (SENT, "sent", None),
     ({**SENT, "tagged": True}, "uncertain", None),
     ({"success": True}, "uncertain", None),  # no word that the line went untagged
+    # C8.6: `sent` only with `tagged: false`; a reply that leaves the key out says nothing of it, submitted or queued
+    ({key: value for key, value in SENT.items() if key != "tagged"}, "uncertain", None),
+    ({"success": True, "delivery": "queued", "submitted": False}, "uncertain", None),
+    ({**SENT, "tagged": None}, "uncertain", None),
     ({**SENT, "success": False}, "uncertain", None),
     ([SENT], "uncertain", None),  # not C8's object
     (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), True), "uncertain", None),  # the timeout
