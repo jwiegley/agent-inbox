@@ -69,7 +69,7 @@ final class SideUITests: XCTestCase {
         XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · clio unreachable 1h")
     }
     func testConductorsAndSettings() {
-        app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
+        app.openFleet()
         app.buttons["conductor-director"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         if app.showsColumns {
@@ -161,7 +161,7 @@ final class SideUITests: XCTestCase {
 
     /// A steward's Digest is a held write with no item: the strip says so, with its Undo (C3.4, §6.6). The director has none.
     func testAStewardsDigestIsHeldWithItsUndo() {
-        app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
+        app.openFleet()
         XCTAssertTrue(app.staticTexts["nix-steward"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons.matching(identifier: "Digest").count, 1)
         app.buttons["Digest"].tap()

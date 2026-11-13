@@ -16,6 +16,27 @@ extension XCUIApplication {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
+    /// Opens the Fleet from the stream (§10.1): by the stream's Fleet button on an iPhone; and on an iPad, whose sidebar is
+    /// the way, by its entry Needs you, which shows the Fleet at its top.
+    @MainActor
+    func openFleet() {
+        let way = showsColumns ? staticTexts.matching(identifier: "sidebar-needsYou").firstMatch : buttons["fleet"]
+        XCTAssertTrue(way.waitForExistence(timeout: 60))
+        way.tap()
+    }
+
+    /// Opens the read history from the stream (§5.4): on an iPhone by History, the first entry of the stream's ⋯ menu,
+    /// since the iPhone's bar holds the Fleet's button in the history's place; on an iPad by the stream's ⏲.
+    @MainActor
+    func openHistory() {
+        let way = showsColumns ? buttons["history"] : buttons["more-menu"]
+        XCTAssertTrue(way.waitForExistence(timeout: 60))
+        way.tap()
+        guard !showsColumns else { return }
+        XCTAssertTrue(buttons["History"].waitForExistence(timeout: 60))
+        buttons["History"].tap()
+    }
+
     /// Back from the screen shown on an iPhone's stack, with its navigation bar's Back, the button iOS 26 identifies
     /// `BackButton`, never by its place in the bar (M50); on an iPad, nothing, since the stream stays beside the screen it
     /// opened, and the screen beside it, in the detail column.

@@ -2,7 +2,8 @@ import AgentInboxCore
 import SwiftUI
 import UIKit
 
-/// The stream (§5): the title, with ⌕ (the history with its search field), ⏲ (the history) and ⋯ beside it; under it the
+/// The stream (§5): the title, with three buttons beside it, on the iPad and the Mac ⌕ (the history with its search field),
+/// ⏲ (the history) and ⋯, and on the iPhone the Fleet (§10.1), ⌕ and ⋯, whose menu there begins with History; under it the
 /// freshness line, which opens the health view, with Select at its end, and the filter bar while a filter is on; then the two
 /// runs under sticky headers, each headed by `Not sent ({n}) · Review` while answers wait for review and ending with its
 /// unreachable hosts' rows; the pill over the arrivals held back; and `Stream clear · synced {HH:mm:ss}` once nothing is left.
@@ -351,7 +352,7 @@ struct StreamView: View {
 
     /// The freshness line, which follows the clock a second at a time, and Select beside it; the filter bar, whose tap clears
     /// the filter; a line shown for 2 s; and the strip about John's latest write, with its Undo (§6.5, §6.6). Select is not in
-    /// the toolbar, where a fourth button beside the title pushes History and the menu into the toolbar's overflow.
+    /// the toolbar, where a fourth button beside the title pushes the last two into the toolbar's overflow.
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -413,6 +414,12 @@ struct StreamView: View {
         }
     }
 
+    /// Whether the stream is an iPhone's, alone on its screen, as `RootView` tells the iPhone's stack from the iPad's
+    /// columns, which a Mac shows too.
+    private var onAnIPhone: Bool {
+        UIDevice.current.userInterfaceIdiom != .pad
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
@@ -425,17 +432,30 @@ struct StreamView: View {
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .topBarTrailing) {
+            // Three buttons fit beside the title, and a fourth puts the last two in the toolbar's overflow. The iPhone's
+            // first is the Fleet, one tap from the Inbox (§10.1), and its History is the menu's first entry; on the iPad
+            // and the Mac the sidebar is the way to the Fleet, and History keeps its button.
+            if onAnIPhone {
+                Button { path.append(.fleet) } label: {
+                    Label { Text(verbatim: Lines.fleet) } icon: { Image(systemName: "square.grid.2x2") }
+                }
+                .accessibilityIdentifier("fleet")
+            }
             Button { path.append(.search) } label: {
                 Label { Text(verbatim: Lines.search) } icon: { Image(systemName: "magnifyingglass") }
             }
             .accessibilityIdentifier("search")
-            Button { path.append(.history) } label: {
-                Label { Text(verbatim: Lines.history) } icon: { Image(systemName: "clock") }
+            if !onAnIPhone {
+                Button { path.append(.history) } label: {
+                    Label { Text(verbatim: Lines.history) } icon: { Image(systemName: "clock") }
+                }
+                .accessibilityIdentifier("history")
             }
-            .accessibilityIdentifier("history")
             Menu {
+                if onAnIPhone {
+                    Button { path.append(.history) } label: { Text(verbatim: Lines.history) }
+                }
                 Button { sheet = .filter } label: { Text(verbatim: Lines.filter) }
-                Button { path.append(.conductors) } label: { Text(verbatim: Lines.conductors) }
                 Button { path.append(.health) } label: { Text(verbatim: Lines.health) }
                 Button { path.append(.settings) } label: { Text(verbatim: Lines.settings) }
             } label: {

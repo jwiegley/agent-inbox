@@ -689,7 +689,7 @@ struct KeyCommands: Commands {
         case .search: Lines.search
         case .showInbox: Lines.inboxTitle(unread: nil, unreachable: [:])
         case .showRead: Lines.read
-        case .showFleet: Lines.conductors
+        case .showFleet: Lines.fleet
         case .inspector: Lines.inspector
         case .escape: Lines.back
         case .keyMap: Lines.keyMap

@@ -147,8 +147,7 @@ final class AccessibilityUITests: XCTestCase {
             measured.append(reading("Mark read's swipe", app.buttons["Mark read"]))
             app.launchArguments = ["-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
             app.launch()
-            XCTAssertTrue(app.buttons["history"].waitForExistence(timeout: 60))
-            app.buttons["history"].tap()
+            app.openHistory()
             XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
             app.staticTexts["Answered A · D-3"].swipeLeft()
             measured.append(reading("the history's Undo D-3", app.buttons["Undo D-3"]))
@@ -258,7 +257,7 @@ final class AccessibilityUITests: XCTestCase {
         chat.tap()
         measured.append(reading("Done for now, bordered", app.buttons["done-for-now"], file: file, line: line))
         app.backOnTheStack()
-        app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
+        app.openFleet()
         measured.append(reading("Digest, bordered in a list", app.buttons["Digest"], file: file, line: line))
         app.buttons["Digest"].tap()
         measured.append(reading("Undo, on the strip's glass", app.buttons["Undo"], file: file, line: line))

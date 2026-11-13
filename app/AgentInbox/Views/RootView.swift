@@ -2,15 +2,16 @@ import AgentInboxCore
 import SwiftUI
 import UIKit
 
-/// Where the stream leads (§5, §5.3, §5.4, §6.9, §7.8, §10.5, §10.6, §12.1, §14.3): an item's screen, a chat's, the read
-/// history, the health view, the conductors, the settings, a session's pane, a review, a session's detail and a steward's.
-/// An item opens the item screen's pager and a chat its screen; the history is its screen, which `search` opens with its
-/// search field in use (⌕); the pane opens from an item's row, its screen, a chat and a session's detail, the router's and
-/// the builds' reviews from the health view, and a session's detail, named by the session's id, or a steward's, named by
-/// the steward's name, from the header of an item it asks (§10.7), over that item's screen.
+/// Where the stream leads (§5, §5.3, §5.4, §6.9, §7.8, §10.1, §10.5, §10.6, §12.1, §14.3): an item's screen, a chat's, the
+/// read history, the health view, the Fleet, the settings, a session's pane, a review, a session's detail, a steward's and
+/// a topic's screen. An item opens the item screen's pager and a chat its screen; the history is its screen, which
+/// `search` opens with its search field in use (⌕); the pane opens from an item's row, its screen, a chat and a session's
+/// detail, the router's and the builds' reviews from the health view, and a session's detail, named by the session's id,
+/// or a steward's, named by the steward's name, from the header of an item it asks (§10.7), over that item's screen, and
+/// from its row in the Fleet, as a topic's screen, named by its channel without the `+`, opens from its row there.
 enum Destination: Hashable {
-    case item(String), chat(String), history, search, health, conductors, settings
-    case pane(PaneSession), review(ReviewModel.Kind), session(String), steward(String)
+    case item(String), chat(String), history, search, health, fleet, settings
+    case pane(PaneSession), review(ReviewModel.Kind), session(String), steward(String), topic(String)
 
     /// Where `item` opens: a chat's screen for a chat, a `page:` chat among them (§7.1), else the item screen, which shows an
     /// item of a kind this build does not know as needing the pane.
@@ -28,14 +29,15 @@ enum Destination: Hashable {
 /// ruling on Task 31's links, Task 35b).
 ///
 /// The iPad's columns are a `NavigationSplitView`: the sidebar (`SidebarView`); the content column, the screen of the entry
-/// picked there, the stream, the history or the conductors; and the detail column, what they open: an item's pager, a chat, a
-/// session's pane or its detail, the health view, the settings or a review, with what those open pushed over it. `path` is the
+/// picked there, the stream, the history or the Fleet; and the detail column, what they open: an item's pager, a chat, a
+/// session's pane or its detail, a steward's detail, a topic, the health view, the settings or a review, with what those
+/// open pushed over it. `path` is the
 /// iPhone's stack and the iPad's detail column alike, whose first destination is the column's screen, so that the screens there
 /// go on as they do on the iPhone. The column's stack is bound to the destination pushed over that screen alone, and each
 /// screen pushed there presents the next of `path` itself (`PushedScreen`), since the stack reads `path` only while the
 /// column's own screen is the one on top. A screen of the content column takes as its path itself alone
 /// (`columnPath(_:)`), as its column always shows it; what it opens over itself goes to the sidebar's entry for it, as the
-/// history, a search and the conductors do, or to the detail column, in place of what it showed (`show(_:)`), a row opened
+/// history, a search and the Fleet do, or to the detail column, in place of what it showed (`show(_:)`), a row opened
 /// from the stream a new pass each time. The stream's selection follows the item or chat the detail shows (`shown`), which
 /// the pager tells as it moves
 /// (§5.7), so that an answer moves the selection to the next item with the detail. The inspector, beside the detail column,
@@ -147,7 +149,7 @@ struct RootView: View {
                         DestinationScreen(app: app, destination: screen, path: $path) { pagerShows = $0 }
                             .id(DetailScreenID(destination: screen, opened: opened))
                             .toolbar { inspectorToggle }
-                            // A chat opened beside the conductors or the history goes back to them at Done for now or
+                            // A chat opened beside the Fleet or the history goes back to them at Done for now or
                             // Next, as the iPhone's goes back to the screen under it; only one beside the stream goes on
                             // to the pass's next item (ruling on Task 38's conductor chat).
                             .environment(\.chatGoesOnToThePass, section == .inbox)
@@ -210,8 +212,8 @@ struct RootView: View {
             StreamView(app: app, path: columnPath(nil), shown: shown)
         case .read:
             HistoryView(app: app, path: columnPath(searching ? .search : .history), searching: searching)
-        case .conductors:
-            ConductorsView(app: app, path: columnPath(.conductors))
+        case .fleet(let part):
+            FleetView(app: app, path: columnPath(.fleet), part: part, shown: path.first)
         }
     }
 
@@ -228,18 +230,19 @@ struct RootView: View {
             })
     }
 
-    /// Shows what a screen of the content column opened over itself: the history, its search or the conductors in that
-    /// column, as their sidebar entries show them; anything else in the detail column, in place of what it showed, as a new
-    /// screen, though it named the same, so that a row opened again begins a new pass (§5.7).
+    /// Shows what a screen of the content column opened over itself: the history, its search or the Fleet in that
+    /// column, as their sidebar entries show them, the Fleet at its top; anything else, a session's or a steward's detail
+    /// and a topic among it, in the detail column, in place of what it showed, as a new screen, though it named the same,
+    /// so that a row opened again begins a new pass (§5.7).
     private func show(_ destination: Destination) {
         switch destination {
         case .history, .search:
             searching = destination == .search
             section = .read
-        case .conductors:
+        case .fleet:
             searching = false
-            section = .conductors
-        case .item, .chat, .pane, .health, .settings, .review, .session, .steward:
+            section = .fleet(.needsYou)
+        case .item, .chat, .pane, .health, .settings, .review, .session, .steward, .topic:
             path = [destination]
             opened += 1
             compactColumn = .detail
@@ -308,9 +311,8 @@ struct RootView: View {
 
     /// What the window does of the key map's actions, `nil` for what it does not do, and for everything while it pairs: ⌘K
     /// opens the palette, on the commands of `screen`, the screen the keys were in, and the window's; `?` the key map, and
-    /// Escape closes either; `/` and ⌘F the history's search; ⌘1, ⌘2 and ⌘3 the stream, the read history and the
-    /// conductors, the Fleet's part in slice 1, as the sidebar's entries show them; ⌥⌘I the iPad's inspector; and Z or ⌘Z
-    /// undo John's latest write.
+    /// Escape closes either; `/` and ⌘F the history's search; ⌘1, ⌘2 and ⌘3 the stream, the read history and the Fleet,
+    /// as the sidebar's entries show them; ⌥⌘I the iPad's inspector; and Z or ⌘Z undo John's latest write.
     private func windowCommand(_ action: KeyAction, from screen: KeyResponder?) -> (@MainActor () -> Void)? {
         guard app.route != .pairing else { return nil }
         switch action {
@@ -322,7 +324,7 @@ struct RootView: View {
         case .search: return { go(to: .search) }
         case .showInbox: return { go(to: nil) }
         case .showRead: return { go(to: .history) }
-        case .showFleet: return { go(to: .conductors) }
+        case .showFleet: return { go(to: .fleet) }
         case .inspector:
             guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
             return { inspecting.toggle() }
@@ -331,15 +333,15 @@ struct RootView: View {
         }
     }
 
-    /// Shows the stream, `nil`, the history, its search or the conductors: on the iPad in the content column, as the
-    /// sidebar's entries show them, beside what the detail shows; on the iPhone at the root of its stack, the search over
-    /// the screen shown, as ⌕ opens it.
+    /// Shows the stream, `nil`, the history, its search or the Fleet: on the iPad in the content column, as the
+    /// sidebar's entries show them, the Fleet at its top, beside what the detail shows; on the iPhone at the root of its
+    /// stack, the Fleet alone over the stream, and the search over the screen shown, as ⌕ opens it.
     private func go(to screen: Destination?) {
         guard UIDevice.current.userInterfaceIdiom != .pad else {
             searching = screen == .search
             section = switch screen {
             case .history?, .search?: .read
-            case .conductors?: .conductors
+            case .fleet?: .fleet(.needsYou)
             default: .inbox
             }
             compactColumn = .content
@@ -495,8 +497,8 @@ struct DestinationScreen: View {
             HistoryView(app: app, path: $path, searching: true)
         case .health:
             HealthView(app: app, path: $path)
-        case .conductors:
-            ConductorsView(app: app, path: $path)
+        case .fleet:
+            FleetView(app: app, path: $path)
         case .settings:
             SettingsView(app: app)
         case .pane(let session):
@@ -507,6 +509,8 @@ struct DestinationScreen: View {
             SessionDetailView(app: app, sessionId: id, path: $path)
         case .steward(let name):
             StewardDetailView(app: app, name: name, path: $path)
+        case .topic(let channel):
+            TopicView(app: app, channel: channel, path: $path)
         }
     }
 }
