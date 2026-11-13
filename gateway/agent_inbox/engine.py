@@ -19,7 +19,8 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
 - Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2), shaped with its
   owner's session, the one whose location the page's `where` is or lies under; a stale steward STATUS page, and an
   error at a steward's conductor, with that steward's own conductor session. But a prose question whose session the
-  catalog or the scanner's record names is a message of that session's chat, once for each page key, and no `page:`
+  catalog or the scanner's record names is a message of that session's chat, once for each asking of its page key,
+  the same key paged again being a new asking only once its question has left the pane (`_asked_anew`), and no `page:`
   item, whatever its session's substate later says; a `page:` item stored for it before then closes `superseded`
   (§4.3 row 10, CC-9). One paged while a send to the session awaits its reply waits for a later pass, and one that
   asks what the chat's newest agent message asks is that message (Task 6's review).
@@ -747,7 +748,9 @@ class Engine(Withdrawal):
         discussions bind it (`_bound`). A prose question whose session the catalog or the scanner's record names is
         no `page:` item but a message of that session's chat (`_fold_prose`, CC-9); and a page whose key its chat
         holds already (`_folded`) stays the chat's whatever form its session's substate would now give it, so that a
-        folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review). The pass's pages
+        folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review), and adds nothing
+        to it while its question has stayed on screen; once the question has left the pane and the same key is paged
+        again, it is a new asking, folded as one (`_asked_anew`, CC-9). The pass's pages
         are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them. A prose
         question left unfolded for want of its host's first listing (`_fold_prose`) has the pass read again at the
         next tick (`_pages_wait`)."""
@@ -764,9 +767,11 @@ class Engine(Withdrawal):
                            else _steward_session(steward, snap.sessions))
                 kept = None if stored is None else page_form(stored)
                 named = session.id if session is not None else recorded_session(page)
-                folded = named is not None and _folded(self.ctx.db, page, named)
-                if folded or (named is not None and form_of(page, session, kept) == "prose"):
-                    self._fold_prose(page, named, session, stored, snap, folded=folded, clean=clean)
+                held = named is not None and _folded(self.ctx.db, page, named)
+                folded = held and not _asked_anew(self.ctx.db, page, named, p, clean)
+                if held or (named is not None and form_of(page, session, kept) == "prose"):
+                    self._fold_prose(page, named, session, stored, snap, folded=folded, anew=held and not folded,
+                                     clean=clean)
                     continue
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                                   first_seen=snap.now if stored is None else parse_ts(stored["since"]), form=kept,
@@ -781,7 +786,7 @@ class Engine(Withdrawal):
             log_event("shape.failed", item=CLEAN_PASSES, error=type(error).__name__.lower())
 
     def _fold_prose(self, page: Page, session_id: str, session: Session | None, stored: dict | None,
-                    snap: Snapshot, *, folded: bool, clean: dict[str, float]) -> None:
+                    snap: Snapshot, *, folded: bool, anew: bool = False, clean: dict[str, float]) -> None:
         """A prose question of the session `session_id` folded into its chat, `chat:<session_id>` (§4.3 row 10, CC-9):
         the agent's message of the page (`pages.prose_message`), stored once for each page key, so that a pass that
         pages the question again, and a restart, add nothing, and with it the chat, John's turn, its newest agent
@@ -793,7 +798,10 @@ class Engine(Withdrawal):
         the tick's files of that steward for its topic; else with no text path, the pane's (`shape_session_chat`),
         which the first tick that finds the session listed gives the direct route (`_follow_chats`). The message is at
         the page's first read: the `since` of a `page:` item stored for it before then, `stored`, which then closes
-        `superseded`, once, else the snapshot's time. A page that the chat holds already, `folded`, adds nothing.
+        `superseded`, once, else the snapshot's time. A page that the chat holds already, `folded`, adds nothing; one
+        whose key the chat holds from an earlier asking, the question having left the pane since (`anew`,
+        `_asked_anew`), is a message of its own, at the snapshot's time whatever page was once stored for its key,
+        under the key's next source key (`_asking_key`), so that each asking keeps its own time.
 
         A page whose session only the scanner's record names waits, unfolded, while its host has never been listed in
         this process, the snapshot lacking the host or holding no listing of it, for at most HOST_WAIT_S from the
@@ -810,7 +818,7 @@ class Engine(Withdrawal):
         older one, a session's "Shall I proceed?" after each step, is a new question (N1 of Task 6's re-reviews)."""
         chat_id = f"chat:{session_id}"
         now = snap.now
-        source_key, message = prose_message(page, chat_id, now if stored is None else parse_ts(stored["since"]))
+        _, message = prose_message(page, chat_id, now if stored is None or anew else parse_ts(stored["since"]))
         db = self.ctx.db
         if not folded:
             if send_in_flight(db, session_id):
@@ -836,7 +844,7 @@ class Engine(Withdrawal):
                     self._store(_asking_at(chat, location, page.key), before, now)
                 else:
                     written = self._store(_with_prose(chat, message, location, page.key), before, now)
-                    put_message(db, message, now, source_key, written["positron"])
+                    put_message(db, message, now, _asking_key(db, page.key), written["positron"])
         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
             self._close(stored, "resolved_elsewhere", "superseded", now, None)
 
@@ -995,6 +1003,47 @@ def _folded(db: sqlite3.Connection, page: Page, session_id: str) -> bool:
         return True
     chat = get_item(db, f"chat:{session_id}")
     return chat is not None and chat["native"].get("dedupe_key") == page.key
+
+
+def _askings(db: sqlite3.Connection, key: str) -> list[float]:
+    """When each asking of the prose question whose page key is `key` was stored, oldest first: its message under
+    `prose:<key>`, and one under `prose:<key>:<n>` for each time the same key was asked anew (`_asking_key`)."""
+    rows = db.execute("SELECT at FROM messages WHERE source_key = ? OR (source_key >= ? AND source_key < ?) "
+                      "ORDER BY at", (f"prose:{key}", f"prose:{key}:", f"prose:{key};"))
+    return [parse_ts(row["at"]) for row in rows]
+
+
+def _asking_key(db: sqlite3.Connection, key: str) -> str:
+    """The source key of the next asking of the page key `key`: `prose:<key>` for the first (`pages.prose_message`),
+    then `prose:<key>:<n>`, `n` the askings stored before it."""
+    asked = len(_askings(db, key))
+    return f"prose:{key}" if asked == 0 else f"prose:{key}:{asked}"
+
+
+def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResult, clean: dict[str, float]) -> bool:
+    """Whether `page`, whose key the chat of the session `session_id` holds already (`_folded`), is a new asking of
+    its question (CC-9): the page's key is its session and its text, so a session that asks the same words again,
+    "Shall I proceed?" after each step, pages the same key. It is a new asking once the question has left the pane
+    and come back, which either of these shows:
+    - the chat closed `Answered in the pane`, which says that its question left, and the pass `p` that pages the key
+      began after that close, so that a pass read again, or one begun before the close, reopens nothing;
+    - a pass begun after the key's newest asking read the page's location cleanly and found no question there (`clean`,
+      the clean passes before `p`, `_clean_passes`).
+    The newest asking is the newest message stored for the key (`_askings`), else, for a key that the chat holds
+    only in `native.dedupe_key`, the reply of the direct route that the page first matched (`_asks_again`), the
+    chat's newest agent message. A chat put down with Done for now whose question never left stays put: each new
+    asking is stored at its own time, after which neither holds until the question leaves again."""
+    chat = get_item(db, f"chat:{session_id}")
+    if chat is None or chat["chat"] is None:
+        return False
+    reason = chat["reason"] or {}
+    if (chat["state"], reason.get("code")) == ("resolved_elsewhere", "answered_in_pane"):
+        if p.started_at > parse_ts(reason["at"]):
+            return True
+    askings = _askings(db, page.key)
+    newest = askings[-1] if askings else chat["chat"]["last_agent_at"] and parse_ts(chat["chat"]["last_agent_at"])
+    clean_at = clean.get(sanitize(page.where))
+    return clean_at is not None and newest is not None and clean_at > newest
 
 
 def _letters(text: str) -> str:

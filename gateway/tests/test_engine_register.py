@@ -1,7 +1,7 @@
 # gateway/tests/test_engine_register.py
 import json
 from pathlib import Path
-from agent_inbox.clock import ts
+from agent_inbox.clock import parse_ts, ts
 from agent_inbox.engine import Engine, merge
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import parse_pass, StateView
@@ -1764,22 +1764,130 @@ def test_a_question_page_of_a_session_in_its_menu_stays_a_page(tmp_path):
     (item_id,) = open_ids(fleet.ctx)
     assert (item_id[:5], get_item(fleet.ctx.db, item_id)["source"]) == ("page:", "menu")
 
-@pytest.mark.parametrize("state,code", [("done_for_now", None), ("resolved_elsewhere", "answered_in_pane")])
-def test_a_done_chat_comes_back_with_the_next_prose_question(tmp_path, state, code):
+def test_a_done_chat_comes_back_with_the_next_prose_question(tmp_path):
     fleet = ProseFleet(tmp_path)
     fleet.tick([PROSE_PAGE])
-    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
-    put = (close(chat, state, code, fleet.now, PROSE_TZ) if code else
-           {**chat, "state": state, "stream": None, "chat": {**chat["chat"], "parked": True, "turn": "agent"}})
-    put_item(fleet.ctx.db, put, fleet.now, fleet.ctx.tag_key)
-    fleet.tick([PROSE_PAGE])  # the same question, paged again: nothing new
-    assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["state"] == state
+    put_down(fleet)
+    fleet.tick([PROSE_PAGE])  # the same question, still on screen, paged again: nothing new
+    assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["state"] == "done_for_now"
     fleet.tick([{**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}])
     back = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
     assert (back["state"], back["stream"], back["reason"], back["chat"]["turn"], back["chat"]["parked"]) == (
         "open", "rest", None, "john", False)
     assert back["ask"] == "Which of the two paths should the fixture store keep?"
     assert len(agent_messages(fleet.ctx, back["id"])) == 2
+
+
+# The same prose question asked again (CC-9). A page's key is its session and its text, so a session that ends each
+# step with "Shall I proceed?" pages one key again and again. The chat holds a key's message once while the question
+# stays on screen; once the question has left the pane and come back, the same key is a new asking, a message of its
+# own at its own time, and the chat comes back with it.
+
+def put_down(fleet):
+    """The prose session's chat as Done for now leaves it: out of the stream, parked on nothing."""
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    put_item(fleet.ctx.db, {**chat, "state": "done_for_now", "stream": None,
+                            "chat": {**chat["chat"], "parked": True, "turn": "agent"}}, fleet.now, fleet.ctx.tag_key)
+
+
+def prose_chat(fleet):
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    return chat["state"], chat["stream"], len(agent_messages(fleet.ctx, chat["id"]))
+
+
+def test_the_same_question_asked_again_after_it_was_answered_in_the_pane_comes_back(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])  # a clean pass: answered at the desk
+    closed = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (closed["state"], closed["reason"]["code"]) == ("resolved_elsewhere", "answered_in_pane")
+    fleet.tick([PROSE_PAGE])  # and asked again, word for word
+    back = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (back["state"], back["stream"], back["reason"], back["ask"], back["since"]) == (
+        "open", "rest", None, PROSE_ASK, ts(fleet.now))
+    newest, first = agent_messages(fleet.ctx, back["id"])
+    assert (newest["text"], newest["at"], first["text"]) == (PROSE_TEXT, ts(fleet.now), PROSE_TEXT)
+    assert parse_ts(first["at"]) < parse_ts(newest["at"])
+    fleet.tick([PROSE_PAGE])  # paged again while it waits: the one asking
+    fleet.tick([PROSE_PAGE], new_pass=False)  # and the pass read again
+    fleet.restart()
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("open", "rest", 2)
+
+
+def test_a_question_asked_again_after_a_close_by_hand_comes_back_only_by_a_pass_begun_after_the_close(tmp_path):
+    # the chat's own evidence: it closed `Answered in the pane`, so its question had left, and a pass begun after
+    # that close that pages the key pages a new asking, whether or not any clean pass was noted for the location
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    put_item(fleet.ctx.db, close(chat, "resolved_elsewhere", "answered_in_pane", fleet.now + 120, PROSE_TZ),
+             fleet.now + 120, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])  # this pass began before the close: the question it pages is the one answered
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 1)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([PROSE_PAGE])  # begun after it
+    assert prose_chat(fleet) == ("open", "rest", 2)
+
+
+def test_a_chat_put_down_with_its_question_still_on_screen_stays_down(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    put_down(fleet)
+    for _ in range(3):
+        fleet.tick([PROSE_PAGE])
+    fleet.tick([PROSE_PAGE], new_pass=False)
+    fleet.restart()
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("done_for_now", None, 1)
+
+
+def test_a_chat_put_down_comes_back_when_its_question_left_and_is_asked_again(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    put_down(fleet)
+    fleet.tick([])  # the question left the pane: a chat out of the stream is not closed for it, but the pass is noted
+    assert prose_chat(fleet) == ("done_for_now", None, 1)
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("open", "rest", 2)
+    put_down(fleet)  # and put down again while it shows: it stays down
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("done_for_now", None, 2)
+    fleet.tick([])
+    fleet.tick([PROSE_PAGE])  # a third asking
+    assert prose_chat(fleet) == ("open", "rest", 3)
+    keys = [row["source_key"] for row in fleet.ctx.db.execute("SELECT source_key FROM messages ORDER BY seq")]
+    key = prose_page_of(fleet).key
+    assert keys == [f"prose:{key}", f"prose:{key}:1", f"prose:{key}:2"]
+
+
+def test_a_new_asking_is_at_its_own_time_whatever_page_was_once_stored_for_its_key(tmp_path):
+    # a `page:` item stored before the fold gives the first asking its time, and no later one
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    put_item(fleet.ctx.db, merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=T0 - 600)),
+             T0 - 600, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])
+    fleet.tick([PROSE_PAGE])
+    newest, first = agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")
+    assert (first["at"], newest["at"]) == (ts(T0 - 600), ts(fleet.now))
+    put_down(fleet)
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("done_for_now", None, 2)
+
+
+def test_a_question_asked_again_between_two_others_comes_back(tmp_path):
+    other = {**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])
+    fleet.tick([other])
+    fleet.tick([])
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["state"], chat["ask"], len(agent_messages(fleet.ctx, chat["id"]))) == ("open", PROSE_ASK, 3)
 
 def test_a_prose_question_joins_the_chat_a_session_already_has(tmp_path):
     fleet = ProseFleet(tmp_path)
