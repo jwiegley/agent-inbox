@@ -127,6 +127,44 @@ import AgentInboxFixtures
         #expect(body["rekey"] as? String == "7c1e2b9a40d3" && body["roster_guard"] as? String == "user-presence")
         #expect(try f.app.store.meta(.rosterGuard, as: RosterGuard.self) == .userPresence)
     }
+    /// A `roster` key under Apple Watch approval has no form that a change of the Mac's companions invalidates, so once the
+    /// companions differ from those saved at pairing, now or at any time since, acknowledged or not, the roster's acts refuse
+    /// before they sign: nothing reaches hera, and the roster shows the Watch's line, until a re-pairing.
+    @Test func aChangedWatchStopsTheRosterBeforeItSigns() async throws {
+        final class Companions: @unchecked Sendable { var state = Data([8]) }
+        let companions = Companions()
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let a = try await app(fake, companionState: { companions.state }) {
+            try $0.store.setMeta(.rosterGuard, RosterGuard.companion)
+            try $0.store.setMeta(.faceIDState, Data([7]))
+        }
+        let other = Device(
+            deviceId: "0a1b2c3d4e5f", name: "iPad", platform: "ipados", keyStorage: "secure-enclave", state: .pending,
+            awaiting: ["device"], pairedAt: nil, revokedAt: nil, approvedBy: nil, sigKeySha256: String(repeating: "a", count: 64),
+            rosterKeySha256: String(repeating: "b", count: 64), build: nil)
+        func refusesAll() async throws {
+            let roster = try #require(a.rosterModel())
+            #expect(await !roster.approve(other) && roster.line == Lines.appleWatchChanged)
+            #expect(await !roster.revoke(other) && roster.line == Lines.appleWatchChanged)
+            #expect(await !roster.resetBreaker() && roster.line == Lines.appleWatchChanged)
+            #expect(!fake.requests.contains { $0.path.hasPrefix("/v1/devices/") || $0.path == "/v1/breaker/reset" })
+            #expect(try a.store.meta(.knownDevices, as: [String].self)?.contains(other.deviceId) != true)
+        }
+        try await refusesAll()
+        // Acknowledged, and the companions back as they were saved: the change since the pairing still stops it.
+        a.acknowledge(try #require(a.alarms.first))
+        companions.state = Data([7])
+        try await refusesAll()
+    }
+    @Test func aMacsRosterUnderTouchIDStillSigns() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let a = try await app(fake, companionState: { Data([8]) }) {
+            try $0.store.setMeta(.rosterGuard, RosterGuard.biometry)
+        }
+        let roster = try #require(a.rosterModel())
+        _ = await roster.resetBreaker()
+        #expect(fake.requests.contains { $0.path == "/v1/breaker/reset" })
+    }
     @Test func aPairingWithAnotherGatewayKeepsItsGuardThroughTheWipe() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
         let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: GuardedSoftware(rosterGuard: .companion),

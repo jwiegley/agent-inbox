@@ -691,12 +691,16 @@ public final class InboxApp {
 
     /// The roster's acts for the pairing in force (C3.6), `nil` without one: signed through its client as this device, an
     /// approval recorded first in the store's known devices (F13), and a `roster` key that could not sign read against the
-    /// enrolment of its guard, whose change raises the `faceid` alarm and shows the guard's own line (F24, C4.4).
+    /// enrolment of its guard, whose change raises the `faceid` alarm and shows the guard's own line (F24, C4.4). A key under
+    /// Apple Watch approval, which a change of the Mac's companions does not invalidate, signs nothing once they differ from
+    /// those saved at pairing (`companionChangedSincePairing`).
     public func rosterModel() -> RosterModel? {
         guard let client, let pairing else { return nil }
         return RosterModel(
             client: client, ownDeviceId: pairing.deviceId, knownDevices: store,
-            faceIDChanged: { [weak self] in self?.noteFaceIDChange() ?? false }, changedLine: rosterGuardChangedLine,
+            faceIDChanged: { [weak self] in self?.noteFaceIDChange() ?? false },
+            refuseBeforeSigning: { [weak self] in self?.companionChangedSincePairing ?? true },
+            changedLine: rosterGuardChangedLine,
             offlineLine: { [weak self] in self?.offlineLine ?? Lines.offline(lastSynced: nil) })
     }
 
@@ -1324,6 +1328,15 @@ public final class InboxApp {
     var faceIDChangedSincePairing: Bool {
         let id = DeviceAlarm.faceIDId(epoch: faceIDEpoch)
         return ((try? store.alarms()) ?? []).contains { $0.id == id }
+    }
+
+    /// Whether the `roster` key is under Apple Watch approval and the Mac's companions differ from those saved at pairing:
+    /// now, raising the `faceid` alarm, or at any time since the pairing or rekey that saved them, acknowledged or not
+    /// (`faceIDChangedSincePairing`). No form of the companion guard is invalidated by such a change, as Touch ID's and Face
+    /// ID's are, so the roster's acts refuse it themselves until a re-pairing moves the epoch on (§13.3, C4.4).
+    var companionChangedSincePairing: Bool {
+        guard savedRosterGuard == .companion else { return false }
+        return noteFaceIDChange() || faceIDChangedSincePairing
     }
 
     /// A pairing or a rekey has saved Face ID's enrolment anew, at `.paired` (§13.3; Task 31): when the `faceid` alarm was

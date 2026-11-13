@@ -138,8 +138,8 @@ enum AppPlatform {
     private static let biometryState: @Sendable () -> Data? = { LAContext().domainState.biometry.stateHash }
 
     #if targetEnvironment(macCatalyst)
-    /// A Mac's paired companions now (C4.4), whose change invalidates a `roster` key Apple Watch approval guards: `nil`
-    /// without one.
+    /// A Mac's paired companions now (C4.4), whose change from those saved at pairing stops the roster's acts under Apple
+    /// Watch approval, since it invalidates no key: `nil` without one.
     private static let companionState: @Sendable () -> Data? = { LAContext().domainState.companion.stateHash }
     #else
     /// An iPhone or an iPad has no companion guard.
