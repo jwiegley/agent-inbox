@@ -7,7 +7,7 @@ The script builds the commit John approved, with the pinned Xcode, and installs 
 | `agent_inbox_refresh.py` | the script: Python standard library only, and nothing runs on import |
 | `com.newartisans.agent-inbox.refresh.plist` | the LaunchAgent: runs the script nightly at 03:30 local time, and whenever `refresh/request.json` changes |
 | `inbox-declare` | the command a session runs to declare a question's shape: Python standard library only, and nothing runs on load |
-| `tests/` | the unit tests: the script's rules, its runs against fake `xcodebuild`, `xcrun` and `security`, and the plist |
+| `tests/` | the unit tests: the script's rules, its runs against fake `xcodebuild`, `xcrun` and `security`, and the plist; `inbox-declare`'s record, spool and descent, and its runs against fake `tmux` and `ps`; and the fleet's question instructions, held to the contracts' text |
 
 The script and the gateway talk through files under `~/.local/share/agent-inbox/` (mode 0700). Each result and `installs.json` are mode 0600, written to a temporary name and renamed into place. The lock, `refresh/run.lock`, is mode 0600 and opened in place. `refresh/work/` is scratch space: each pass extracts the approved commit's tree there and builds in it, and removes it when the pass ends.
 
@@ -218,7 +218,7 @@ It checks its arguments by the record's own bounds before it writes anything. `-
 
 On exits 2, 3 and 4 nothing is written, and the session asks its question all the same. The tool prints the ask nowhere, and writes nothing but its record. Exit 1 is the tool's own choice, in place of a traceback that could carry an argument's text: it is not in the contracts, and is John's to confirm. A record may stand after exit 1: when stdout cannot take the id, as a pipe that nobody reads cannot, the record is already written, and the session, which has no id, asks its question all the same.
 
-**Whose declaration it is** (SEC-4). The identity is the caller's descent from a tmux pane's process: the tool asks tmux for every pane's process, walks its own ancestry from its parent upward, and takes the first ancestor that is a pane's process; that pane's session name is the record's `tmux_session`. No flag and no variable names a session. Three things here are the tool's own choices, where the contracts leave one:
+**Whose declaration it is** (SEC-4). The identity is the caller's descent from a tmux pane's process: the tool asks tmux for every pane's process, walks its own ancestry from its parent upward, and takes the first ancestor that is a pane's process; that pane's session name is the record's `tmux_session`. No flag and no variable names a session. Three things here are the tool's own choices, where the contracts leave the choice open:
 
 - It asks `tmux list-panes -a` and then `ps -A` (in full, `tmux list-panes -a -F '#{pane_pid} #{session_name}'` and `ps -A -o pid= -o ppid=`), each found on `PATH` and given 10 s. Outside a pane it exits 3, and so it does when either could not be asked: a tmux that could not be asked ends it before `ps` runs, and a `ps` that could not be asked is not read as an empty table.
 - In a pane that two sessions share, which is a pane's process that tmux lists under two session names, as a grouped session makes it, it exits 3: the process is nobody's, and the tool reads no name to choose by.
@@ -251,4 +251,4 @@ loader.exec_module(module)
 cd /Users/johnw/src/sys/agent-inbox && /etc/profiles/per-user/johnw/bin/python3 -I -m unittest discover -s tools/tests -v
 ```
 
-The tests put fake `xcodebuild`, `xcrun` and `security` first on `PATH`. None of them touches Xcode, a device or the keychain. The declare tool's tests put fake tmux and ps on a PATH of their own, with no real tool beside them (one test adds a link to the interpreter, for the tool's first line), give every run a HOME and a spool under a temporary directory, and start no tmux server.
+The tests put fake `xcodebuild`, `xcrun` and `security` first on `PATH`. None of them touches Xcode, a device or the keychain. The declare tool's tests put fake tmux and ps on a PATH of their own, with no real tool beside them (one test adds a link to the interpreter, for the tool's first line), give every run a HOME and a spool under a temporary directory, and start no tmux server. Each test of the program and of `main` has a temporary directory as its working directory, so that none can write into the checkout.
