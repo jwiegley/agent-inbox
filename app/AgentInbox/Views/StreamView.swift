@@ -126,13 +126,7 @@ struct StreamView: View {
         .onChange(of: shown, initial: true) { old, new in selectRowShown(new, inPlaceOf: old) }
         // A pick, and Select, end with the screen.
         .onChange(of: path) { endPicking() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { forgetPositronText() }
-        }
-        .onChange(of: app.positronPurges) { forgetPositronText() }
-        .onChange(of: ScreenLock.shared.locked) { _, locked in
-            if locked { forgetPositronText() }
-        }
+        .forgetsPositronText(app, forgetPositronText)
         .task(id: app.showsPositronText(at: scenePhase)) { await followPositronText() }
         // The keys act on the stream while it is in front and, on the iPad, the detail beside it shows no item or chat.
         .takesKeys(

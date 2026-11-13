@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		021AB4B038A4EB2C81DC548E /* ScreenLockObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01DCE9AC8B2B527307F0A46 /* ScreenLockObserver.swift */; };
+		06BD0D28A79709D74B16BFE0 /* PositronText.swift in Sources */ = {isa = PBXBuildFile; fileRef = C673DA831AF9FD436B59770F /* PositronText.swift */; };
 		0BBD461FA685F767C5DBEBCB /* ChatUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BACF33129E7FE9EE2C75BFF /* ChatUITests.swift */; };
 		0BE9A1CC59CAB4C48D447F34 /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F74D207658A1A428587D8A /* InspectorView.swift */; };
 		0F5CE0D314ADA572D1A046C6 /* FilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7183E8CFF3AE535F7E39FAD /* FilterSheet.swift */; };
@@ -123,6 +124,7 @@
 		C01DCE9AC8B2B527307F0A46 /* ScreenLockObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLockObserver.swift; sourceTree = "<group>"; };
 		C36D1357E554C09F09BCF482 /* ChatMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageView.swift; sourceTree = "<group>"; };
 		C57CDA31AC96407DAD555A25 /* ConductorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConductorsView.swift; sourceTree = "<group>"; };
+		C673DA831AF9FD436B59770F /* PositronText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PositronText.swift; sourceTree = "<group>"; };
 		C93F4F398C01F4BF852C63E1 /* LinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkUITests.swift; sourceTree = "<group>"; };
 		CA84E4BE7C943FE570B24243 /* AnswerBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerBarView.swift; sourceTree = "<group>"; };
 		CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchUITests.swift; sourceTree = "<group>"; };
@@ -203,6 +205,7 @@
 				FCA068FE91DEB28D87731A40 /* BadgeSetter.swift */,
 				EA860F95AE5744C5EF828B76 /* LocalNetworkProbe.swift */,
 				96AC8FCB41739F822045ECDA /* MacMenus.swift */,
+				C673DA831AF9FD436B59770F /* PositronText.swift */,
 				E3BF3D6E89A54500211FA174 /* QRScannerView.swift */,
 				C01DCE9AC8B2B527307F0A46 /* ScreenLockObserver.swift */,
 				3DA91A7E986976F42E221B14 /* ShakeDetector.swift */,
@@ -418,6 +421,7 @@
 				D9A5A6917798150B3DDF541B /* PairingView.swift in Sources */,
 				A5A2BF5F3809B0A8C42818A2 /* PaneView.swift in Sources */,
 				296473BA188CBCF9666BD9BE /* PinnedPanelView.swift in Sources */,
+				06BD0D28A79709D74B16BFE0 /* PositronText.swift in Sources */,
 				94574AEEB366456B1B786B52 /* QRScannerView.swift in Sources */,
 				E82D3E5DCB68123DEFA264F2 /* ReviewView.swift in Sources */,
 				DD7DE1B090AC4EA49FA3441E /* RootView.swift in Sources */,

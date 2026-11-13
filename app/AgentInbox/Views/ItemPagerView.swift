@@ -111,10 +111,7 @@ struct ItemPagerView: View {
             .onChange(of: due, initial: true) { _, move in take(move) }
             .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
-            .onChange(of: app.positronPurges) { forgetPositronText() }
-            .onChange(of: ScreenLock.shared.locked) { _, locked in
-                if locked { forgetPositronText() }
-            }
+            .forgetsPositronText(app, forgetPositronText)
             // A Mac's window back from the background while another app is in front shows its text again.
             .onChange(of: app.showsPositronText(at: scenePhase)) { _, shows in
                 if shows { inFront = true }

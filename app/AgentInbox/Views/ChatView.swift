@@ -167,21 +167,14 @@ struct ChatView: View {
         // A model InboxApp kept while a hold was pending comes back holding the prompt it asked (ruling on Task 34's dialog,
         // Task 35b).
         .onChange(of: model?.prompt, initial: true) { _, prompt in asked = prompt }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { forgetPositronText() }
-        }
         // Back in front, or past an idle purge or a screen lock, the chat loads again.
         .onChange(of: app.showsPositronText(at: scenePhase)) { _, shows in
             if shows { cameBack() }
         }
         // A purge that comes while the window shows Positron text, as when the app was back in front before it ended, loads
         // the chat again at once.
-        .onChange(of: app.positronPurges) {
-            forgetPositronText()
+        .forgetsPositronText(app, forgetPositronText) {
             if app.showsPositronText(at: scenePhase) { cameBack() }
-        }
-        .onChange(of: ScreenLock.shared.locked) { _, locked in
-            if locked { forgetPositronText() }
         }
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: writing, armed: false),

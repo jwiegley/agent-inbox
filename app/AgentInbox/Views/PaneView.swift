@@ -55,13 +55,7 @@ struct PaneView: View {
             }
         }
         .task(id: Following(shows: app.showsPositronText(at: scenePhase), purges: app.positronPurges)) { await follow() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model?.forgetText() }
-        }
-        .onChange(of: app.positronPurges) { model?.forgetText() }
-        .onChange(of: ScreenLock.shared.locked) { _, locked in
-            if locked { model?.forgetText() }
-        }
+        .forgetsPositronText(app) { model?.forgetText() }
     }
 
     /// `as of {HH:mm:ss}` of the text shown, and why the last read failed.

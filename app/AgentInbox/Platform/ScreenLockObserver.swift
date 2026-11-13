@@ -1,54 +1,6 @@
 import AgentInboxCore
 import Foundation
-import SwiftUI
 import os
-
-/// Whether the Mac's screen is locked, as the system last said (`ScreenLockObserver`), which the cover and the screens that
-/// hold Positron text read with the scene's phase (`FrontRule`; §9.4, §13.13, C1.6). It stays `false` on an iPhone and an
-/// iPad, whose lock sends the app to the background, and on a Mac until a lock is heard.
-@MainActor @Observable
-final class ScreenLock {
-    static let shared = ScreenLock()
-
-    fileprivate(set) var locked = false
-
-    private init() {}
-}
-
-extension WindowPhase {
-    /// The front's reading of a scene's phase.
-    init(_ phase: ScenePhase) {
-        switch phase {
-        case .active: self = .active
-        case .background: self = .background
-        default: self = .inactive
-        }
-    }
-}
-
-@MainActor
-extension FrontRule {
-    /// Whether the app runs on a desktop, a Mac under Catalyst, whose rule of the front is its own (§11).
-    #if targetEnvironment(macCatalyst)
-    static let isDesktop = true
-    #else
-    static let isDesktop = false
-    #endif
-
-    /// Whether the cover lies over a window whose scene is in `phase` now, with the screen's lock as `ScreenLock` says.
-    static func covered(phase: ScenePhase) -> Bool {
-        covered(phase: WindowPhase(phase), locked: ScreenLock.shared.locked, desktop: isDesktop)
-    }
-}
-
-extension InboxApp {
-    /// Whether a screen whose scene is in `phase` shows and fetches Positron text now: while the app may
-    /// (`mayShowPositronText`) and the front's rule lets the window show it (`FrontRule.showsPositronText`).
-    func showsPositronText(at phase: ScenePhase) -> Bool {
-        mayShowPositronText && FrontRule.showsPositronText(
-            phase: WindowPhase(phase), locked: ScreenLock.shared.locked, desktop: FrontRule.isDesktop)
-    }
-}
 
 #if targetEnvironment(macCatalyst)
 /// Hears the Mac's screen lock and unlock, `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked`, on the distributed
