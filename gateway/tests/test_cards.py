@@ -8,7 +8,7 @@ from agent_inbox.readers.catalog import parse_session
 from agent_inbox.copycaps import NONE, Capabilities
 from agent_inbox.shape.cards import classify, labels_match, join_claude, shape_card
 from agent_inbox.shape import cards, escapes, risk
-from agent_inbox.shape.escapes import PERSISTENT_CHOICE
+from agent_inbox.shape.escapes import is_always_allow
 from tests.helpers import MENU, router_row
 
 FIX = Path(__file__).parent / "fixtures"
@@ -680,7 +680,7 @@ def test_always_allow_never_served_whatever_one_time_says(monkeypatch):  # Revie
                                       "3": "No, and tell Claude what to do differently (esc)"},
             "one_time": {"yes": "2", "no": "3"}}
     item = shape_card(row(snapshot=snap), join=None, session=SESSION, positron_hosts=(), caps=R8)
-    assert all(not PERSISTENT_CHOICE.match(o["label"]) for o in item["options"])
+    assert all(not is_always_allow(o["label"]) for o in item["options"])
     assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
     assert ("router.bug", "always_allow") in caplog_events
     # A two-row dialog relabelled, and the copy without R8: the row is dropped all the same.
@@ -688,8 +688,104 @@ def test_always_allow_never_served_whatever_one_time_says(monkeypatch):  # Revie
                           (R1R2, {"1": "Yes", "2": "Yes, and don't ask again for git push commands"})):
         relabelled = {**PERMISSION, "options": options, "one_time": {"yes": "1", "no": "2"}}
         item = shape_card(row(snapshot=relabelled), join=None, session=SESSION, positron_hosts=(), caps=caps)
-        assert all(not PERSISTENT_CHOICE.match(o["label"]) for o in item["options"])
+        assert all(not is_always_allow(o["label"]) for o in item["options"])
         assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+
+
+# The permission card's Chat under a copy that carries No, then chat (C1.2, C8.9): the capability alone opens
+# nothing. Each of the three other conditions closes it by itself: the row pending, no always-allow row among the
+# options, and good one-time marks.
+
+NO = "No, and tell Claude what to do differently (esc)"
+ALWAYS = "Yes, and don't ask again for pytest commands"
+
+
+def permission_card(snapshot=None, caps=R8_CHAT, **row_fields):
+    return shape_card(row(snapshot=PERMISSION if snapshot is None else snapshot, **row_fields), join=None,
+                      session=SESSION, positron_hosts=(), caps=caps)
+
+
+def test_an_always_allow_row_beside_good_marks_closes_the_chat_and_is_never_an_option(monkeypatch):
+    # the marks name the one-time Yes and the No, so only the gateway's own check of the labels stands in the way
+    monkeypatch.setattr(escapes, "log_event", lambda name, **kw: None)
+    snap = {**PERMISSION, "options": {"1": "Yes", "2": ALWAYS, "3": NO}, "one_time": {"yes": "1", "no": "3"}}
+    item = permission_card(snap)
+    assert [o["key"] for o in item["options"]] == ["1", "3"]
+    assert [o["label"] for o in item["options"]] == ["Yes", NO]
+    assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+
+
+def test_a_row_that_is_not_pending_closes_the_chat_of_a_copy_with_no_then_chat():
+    assert permission_card()["escapes"]["chat"] == {"enabled": True, "via": "no-then-chat", "reason": None}
+    for status in ("publishing", "submitting"):
+        item = permission_card(status=status)
+        assert item["escapes"]["chat"] == OFF and item["marks"]["needs_pane"] is None
+
+
+@pytest.mark.parametrize("marks", [None, {"yes": "1", "no": "2"}, {"yes": "1", "no": "1"}, {"yes": "1"}, "1,3"])
+def test_missing_or_bad_one_time_marks_close_the_chat_of_a_copy_with_no_then_chat(marks):
+    snap = {k: v for k, v in PERMISSION.items() if k != "one_time"}
+    item = permission_card(snap if marks is None else {**snap, "one_time": marks})
+    assert item["escapes"]["chat"] == OFF and item["marks"]["needs_pane"] == "Answer in the pane"
+
+
+# The always-allow check is the router's own rule (C1.2, C8.8): the label, sanitized and normalized as C8.2
+# normalizes a label, begins `Yes, and don't ask again`. It is the backstop for the day the router's marks are wrong,
+# which is when a label is least likely to be clean.
+
+@pytest.mark.parametrize("label", [
+    "Yes, and don't ask again", ALWAYS, "Yes, and don't ask again this session", "Yes, and don't ask again: pytest",
+    "Yes, and don't\nask again for pytest commands", "  Yes,  and don't   ask again  ",
+    "Yes, and don't ask again for pytest commands (Recommended)",
+    "Yes, and don't ask\u200b again for pytest commands",  # a code point that the sanitizer removes
+])
+def test_every_form_of_the_always_allow_label_is_dropped_whatever_the_marks_say(monkeypatch, label):
+    bugs = []
+    monkeypatch.setattr(escapes, "log_event", lambda name, **kw: bugs.append((name, kw.get("reason"))))
+    assert is_always_allow(label) and escapes.always_allow_keys({"options": {"2": label}}) == ["2"]
+    for marks in ({"yes": "1", "no": "3"}, {"yes": "2", "no": "3"}):  # good marks, and marks that name the row itself
+        item = permission_card({**PERMISSION, "options": {"1": "Yes", "2": label, "3": NO}, "one_time": marks})
+        assert [o["key"] for o in item["options"]] == ["1", "3"]
+        assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
+    assert bugs == [("router.bug", "always_allow")] * 2
+
+
+@pytest.mark.parametrize("label", ["Yes", "Yes, and ask again", "No, and don't ask again", NO,
+                                   "Say Yes, and don't ask again"])
+def test_a_label_that_does_not_begin_as_the_always_allow_row_is_served(label):
+    assert not is_always_allow(label)
+
+
+# With `r1` false every `qna:` card's options are disabled and no route is served, whatever else the copy carries
+# (C8.9): a copy with R6's and R8's markers and no `app_main`.
+
+NO_R1 = Capabilities(False, True, True, True, True)
+
+
+def test_a_marked_menu_of_a_copy_without_r1_serves_no_route():
+    item = shape_card(row(snapshot=MARKED), join=JOINED, session=SESSION, positron_hosts=(), caps=NO_R1)
+    assert item["escapes"]["reply"] == OFF and item["escapes"]["chat"] == OFF
+    assert all(o["enabled"] is False and o["disabled_reason"] == "Needs the pane for now" for o in item["options"])
+
+
+def test_a_one_time_dialog_of_a_copy_without_r1_is_not_served_by_r8():
+    # its options as the dialog shows them, in the dialog's order and disabled, never the one-time pair in R8's
+    snap = {**PERMISSION, "options": {"1": NO, "2": "Yes"}, "one_time": {"yes": "2", "no": "1"}}
+    item = permission_card(snap, caps=NO_R1)
+    assert [(o["key"], o["enabled"], o["disabled_reason"]) for o in item["options"]] == [
+        ("1", False, "Needs the pane for now"), ("2", False, "Needs the pane for now")]
+    assert item["marks"]["needs_pane"] == "Needs the pane for now" and item["escapes"]["chat"] == OFF
+    assert [o["key"] for o in permission_card(snap)["options"]] == ["2", "1"]  # with R1, the one-time Yes first
+
+
+def test_a_goal_drafts_chat_needs_r6():
+    snap = {"body": "", "question": "Confirm Goal Draft", "selected": 1, "fingerprint": "d" * 64, "tool": "pi",
+            "confirmation": True, "options": {"1": "Confirm", "2": "Cancel", "3": "Continue chatting — keep refining"},
+            "escapes": {"chat": "3"}}
+    for caps, chat in ((R6, {"enabled": True, "via": "router-chat", "reason": None}), (R1R2, OFF), (NO_R1, OFF),
+                       (Capabilities(True, True, False, True, True), OFF)):
+        item = shape_card(row(snapshot=snap), join=None, session=SESSION, positron_hosts=(), caps=caps)
+        assert item["escapes"]["chat"] == chat and item["escapes"]["reply"] == OFF
 
 
 def test_a_permission_card_without_r8_or_marks_needs_the_pane():

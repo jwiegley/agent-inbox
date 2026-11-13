@@ -1053,6 +1053,17 @@ def test_op_payload_refuses_an_always_allow_label_before_any_call(tmp_path, monk
     assert ("router.bug", "always_allow") in events_seen and router_calls(ctx) == []
     assert get_item(ctx.db, ITEM)["state"] == "refused"
 
+@pytest.mark.parametrize("label", [
+    "Yes, and don't ask again this session", "Yes, and don't ask again: pytest",
+    "Yes, and don't\nask again for pytest commands", "Yes, and don't ask\u200b again",  # as the sanitizer leaves it
+])
+def test_op_payload_refuses_every_form_of_the_always_allow_label(label):
+    # the router's own rule: the label, sanitized and normalized, begins `Yes, and don't ask again` (C8.8)
+    snapshot = {**PERMISSION_SNAPSHOT, "one_time": {"yes": "1", "no": "2"}, "options": {"1": "Yes", "2": label}}
+    with pytest.raises(ValueError, match="always_allow"):
+        op_payload(RouterRow(**router_row(snapshot=snapshot)), "no-then-chat", device_id=DEVICE, message_id=MID,
+                   body="x", signature=SIG)
+
 @pytest.mark.parametrize("op,caps", [
     ("text", Capabilities(True, True, False, True, True)),  # no R6
     ("chat", Capabilities(True, True, False, True, True)),

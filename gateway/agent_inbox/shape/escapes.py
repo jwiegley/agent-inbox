@@ -8,11 +8,10 @@ goal draft's "Continue chatting" row, and `one_time`, R8's keys of a permission 
 R8's one-time answers serve, and its No, then chat, a capability of its own, the Chat. Each
 route is served only while the card's router row is `pending`. Where a form offers an escape that no route carries,
 the escape is present and disabled (`OFF`). A permission dialog's always-allow row is never served, whatever its
-`one_time` says (`PERSISTENT_CHOICE`). An item that leaves its run, answered or closed, keeps no Reply, and its Chat is
+`one_time` says (`is_always_allow`). An item that leaves its run, answered or closed, keeps no Reply, and its Chat is
 its session's chat, unheld (`closed_escapes`); back in its run, its escapes fail closed until its shaper gives it its own
 again (`reopened_escapes`).
 """
-import re
 import sqlite3
 
 from agent_inbox.copycaps import NONE, Capabilities
@@ -23,9 +22,10 @@ from agent_inbox.shape.common import needs_pane_escape
 from agent_inbox.shape.risk import ESCAPES, norm_label
 from agent_inbox.store import get_item
 
-# J7's always-allow pattern, copied: the row of a permission dialog that would grant a standing permission. The gateway
-# drops any option of a `permission` card whose sanitized label it matches, whatever `one_time` says (C1.2).
-PERSISTENT_CHOICE = re.compile(r"^Yes, and don't ask again(?: for .+)?$")
+# How the row of a permission dialog that would grant a standing permission begins, as every label of J7's
+# PERSISTENT_CHOICE does and as the router's own `is_always_allow` reads one (C8.8). The gateway drops any option of a
+# `permission` card whose label begins so, whatever `one_time` says (C1.2).
+ALWAYS_ALLOW = "Yes, and don't ask again"
 
 _TEXT, _CHAT, _CONTINUE = ESCAPES  # "Type something.", "Chat about this", "Continue chatting"
 _PARSED_ONLY = ("pi", "codex")  # the tools whose cards rest on the router's own parse: no Claude menu among them
@@ -44,9 +44,19 @@ def _escapes(reply: dict | None, chat: dict | None) -> dict:
     return {"reply": reply, "chat": chat, "more": None, "drop": None}
 
 
+def is_always_allow(label: str) -> bool:
+    """Whether `label` is a permission dialog's always-allow row, by the router's own rule (C1.2, C8.8): sanitized,
+    as a card's label is served, and normalized as C8.2 normalizes a label, it begins `Yes, and don't ask again`. The
+    check is the backstop for a snapshot whose marks are wrong, so it catches whatever the router's guard catches: a
+    label with other words after those, one wrapped over two lines, and one that differs only by a code point that
+    the sanitizer removes."""
+    return norm_label(sanitize(label)).startswith(ALWAYS_ALLOW)
+
+
 def always_allow_keys(snapshot: dict) -> list[str]:
-    """The keys of the snapshot's options whose label, sanitized, matches PERSISTENT_CHOICE, in the options' order."""
-    return [key for key, label in snapshot["options"].items() if PERSISTENT_CHOICE.match(sanitize(label))]
+    """The keys of the snapshot's options whose label is an always-allow row's (`is_always_allow`), in the options'
+    order."""
+    return [key for key, label in snapshot["options"].items() if is_always_allow(label)]
 
 
 def _one_time(snapshot: dict) -> tuple[str, str] | None:

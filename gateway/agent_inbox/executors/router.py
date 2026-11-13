@@ -5,7 +5,7 @@ R6's and R8's three ops on the same path, `text` (a Reply typed into a menu's "T
 the direct route), which the launcher's `router` subcommand runs from the approved router copy (C8.7), under the
 session's lock, so that one session takes one write at a time. An op goes only to a copy whose `APP_OPS` holds it
 (C8.9), its payload made from the router row read at that moment, never from the item, and never with a label that
-would grant a standing permission (`escapes.PERSISTENT_CHOICE`); a reply whose `op` is not the one sent told nothing,
+would grant a standing permission (`escapes.is_always_allow`); a reply whose `op` is not the one sent told nothing,
 and is settled from the row.
 
 Before each call the write must be allowed through the copy (`writable_copy`, the one check of the three routes, which
@@ -73,7 +73,6 @@ from agent_inbox.pairing import roster
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_row, winner_of
 from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
-from agent_inbox.sanitize import sanitize
 from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, SENDING_LINE, GatewayError, already_answered_line
@@ -213,8 +212,9 @@ def op_payload(row: RouterRow, op: str, *, device_id: str, message_id: str, body
     `one_time.no`), as `text`, and that row's label exactly as the snapshot's `options` hold it as `expected_label`;
     John's `body`; and the reply that names the write, `app:<device>:text:<message_id>` for `text`, else
     `app:<device>:chat:<message_id>`. A mark that the snapshot lacks, or that names no option, is
-    `ValueError("no_mark")`; a label that would grant a standing permission (`escapes.PERSISTENT_CHOICE`, matched on
-    the label sanitized as a card's is) is `ValueError("always_allow")`, so that no key is pressed for it."""
+    `ValueError("no_mark")`; a label that would grant a standing permission (`escapes.is_always_allow`, the router's
+    own rule, on the label sanitized as a card's is and normalized) is `ValueError("always_allow")`, so that no key
+    is pressed for it."""
     group, which = _OP_MARK[op]
     marks = row.snapshot.get(group)
     key = marks.get(which) if isinstance(marks, dict) else None
@@ -222,7 +222,7 @@ def op_payload(row: RouterRow, op: str, *, device_id: str, message_id: str, body
     label = options.get(key) if isinstance(key, str) and isinstance(options, dict) else None
     if not isinstance(label, str):
         raise ValueError("no_mark")
-    if escapes.PERSISTENT_CHOICE.match(sanitize(label)):
+    if escapes.is_always_allow(label):
         raise ValueError("always_allow")
     return {"principal": "app", "op": op, "question_id": row.id, "text": key, "expected_label": label, "body": body,
             "message": reply_of(device_id, _OP_PATH[op], message_id), "signature": signature}
