@@ -258,9 +258,10 @@ def join_queued(ctx: Context, sender: Sender, now: float) -> None:
     accepted: an item's first notification. A row of an item whose card is on the phone, a re-page or a changed
     item's fresh notification, stays queued as a replacement does, and goes when Home Assistant is back. Such an
     item cannot join the summary: its `notified` is its card's, by which the card is withdrawn when the item closes.
-    And an attempt at its row has already voided the nonces of the card that stands (C7.5), so that only the row's
-    own post gives that card buttons that work again. The bus is told when an item joined, since its `notified`
-    changed."""
+    And where the item changed, or the row has had an attempt, the nonces of the card that stands are void already
+    (C7.5; `refresh_changed`, the notifier's compose), so that only the row's own post gives that card buttons that
+    work again; a re-page's row that has had no attempt leaves the card's buttons working meanwhile. The bus is told
+    when an item joined, since its `notified` changed."""
     db = ctx.db
     joined = False
     for row in sender.queued("item"):
@@ -345,23 +346,34 @@ def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
     window. It is composed from the item as it stands when it is posted, and the row then holds that digest, so one
     change is one fresh card. A card with Later and Open alone carries no nonce and does not change with its item.
 
-    A tag that has an `item` row queued already is left as it is: that row's body will be the item as it then
-    stands, with new nonces, under whatever level it has, so that nothing is written at each step while a fresh
-    notification waits its turn."""
+    The voiding does not wait on the queue. A tag that has an `item` row queued already, a re-page's or an earlier
+    change's, takes no second row: that row keeps its place and its level, and its body will be the item as it then
+    stands, with new nonces. But that row may wait behind a post that Home Assistant does not accept for as long as
+    an outage lasts, so the nonces issued under the digest the item had are voided at this step all the same,
+    whether the row has had an attempt or none: the standing card's, and those of a body that was posted and not
+    accepted, which may be on the phone. The unused nonces of an item are those of the last body composed under its
+    tag, since each compose voids the earlier ones, and so are of one digest: where that is the item's own, a body
+    composed since the change, they are left. Nothing is written while there is nothing to void and nothing to
+    queue, which is every step while a fresh notification waits its turn."""
     db = ctx.db
-    rows = db.execute("SELECT notifications.tag, notifications.buttons, items.id FROM notifications "
-                      "JOIN items ON items.id = notifications.item_id "
+    rows = db.execute("SELECT notifications.tag, notifications.buttons, items.id, "
+                      "EXISTS (SELECT 1 FROM ha_nonces WHERE ha_nonces.item_id = items.id "
+                      "AND ha_nonces.state = 'unused' AND ha_nonces.display_digest != items.display_digest) AS live, "
+                      "EXISTS (SELECT 1 FROM ha_queue WHERE ha_queue.tag = notifications.tag "
+                      "AND ha_queue.what = 'item') AS queued "
+                      "FROM notifications JOIN items ON items.id = notifications.item_id "
                       "WHERE notifications.result = 'sent' AND items.stream IS NOT NULL "
                       "AND items.display_digest != notifications.display_digest "
-                      "AND notifications.tag NOT IN (SELECT tag FROM ha_queue WHERE what = 'item') "
                       "ORDER BY items.seq").fetchall()
-    changed = [row for row in rows if carries_nonce(json.loads(row["buttons"]))]
+    changed = [row for row in rows if (row["live"] or not row["queued"]) and carries_nonce(json.loads(row["buttons"]))]
     if not changed:
         return
     with txn(db):
         for row in changed:
-            nonces.void_item(db, row["id"])
-            sender.enqueue(row["tag"], "item", now, level="passive")
+            if row["live"]:
+                nonces.void_item(db, row["id"])
+            if not row["queued"]:
+                sender.enqueue(row["tag"], "item", now, level="passive")
 
 
 def summary(ctx: Context, now: float) -> dict | None:

@@ -978,6 +978,55 @@ def test_an_outage_leaves_the_queued_row_of_a_card_that_stands_and_it_goes_at_th
                                                                                                     "unused": 3}
 
 
+def shown_stale(ctx, item):
+    """How many unused nonces of `item` were issued under another `display_digest` than the item now has: the
+    buttons of a body that shows other words than the item's, and that still work."""
+    digest = get_item(ctx.db, item["id"])["display_digest"]
+    return ctx.db.execute("SELECT COUNT(*) FROM ha_nonces WHERE item_id = ? AND state = 'unused' "
+                          "AND display_digest != ?", (item["id"], digest)).fetchone()[0]
+
+
+def test_a_change_voids_the_nonces_of_an_item_whose_row_is_queued_already_tried_or_not(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    first, second = burst(2); due()                                         # two cards stand on the phone
+    step(14400)
+    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    mark_still_open(ctx, first["id"], second["id"]); step()                 # two re-pages: the head's is refused
+    rows = [("item", first["tag"], "active"), ("item", second["tag"], "passive")]
+    assert queue(ctx) == rows
+    assert nonce_states(ctx, first["tag"]) == {"void": 3, "unused": 3}      # the refused body's: it may have arrived
+    assert nonce_states(ctx, second["tag"]) == {"unused": 3}                # no attempt yet: the standing card's work
+    changed = [reword(ctx, item["id"], "Both, or neither?") for item in (first, second)]
+    assert [shown_stale(ctx, item) for item in (first, second)] == [3, 3]
+    step(1)                                                                 # no row's turn: the change alone voids
+    assert nonce_states(ctx, first["tag"]) == {"void": 6} and nonce_states(ctx, second["tag"]) == {"void": 3}
+    assert queue(ctx) == rows                                               # each row keeps its place and its level
+    before = writes(ctx)
+    step(1)
+    assert writes(ctx) == before                                            # voided once: a row that waits writes none
+    step(3)                                                                 # the head's turn again, and refused again
+    assert nonce_states(ctx, first["tag"]) == {"void": 6, "unused": 3}
+    before = writes(ctx)
+    step(1)                                                                 # its body showed the item as it stands:
+    assert writes(ctx) == before and shown_stale(ctx, first) == 0           # those nonces are left for the next attempt
+    for dt in (9, 20, 40, 45, 60, 60):                                      # unaccepted posts still: the outage opens
+        step(dt)
+        assert [shown_stale(ctx, item) for item in (first, second)] == [0, 0]
+    assert ctx.notifier.sender.outage() and queue(ctx) == rows
+    assert nonce_states(ctx, first["tag"])["unused"] == 3                   # the head's latest body, of the item's own
+    assert nonce_states(ctx, second["tag"]) == {"void": 3}                  # and no attempt has reached the second
+    ctx.notifier.sender.post = accept
+    step(60)
+    assert cards(posts)[2:] == [(first["tag"], "active"), (second["tag"], "passive")] and queue(ctx) == []
+    assert all(post["body"].startswith("Both, or neither?") for post in posts[-2:])
+    assert [notification(ctx.db, item["tag"])["display_digest"] for item in (first, second)] == [
+        item["display_digest"] for item in changed]
+    assert nonce_states(ctx, second["tag"]) == {"void": 3, "unused": 3}
+    step(); step(30)
+    assert len(posts) == 4 and queue(ctx) == []                             # one body for the re-page and the change
+
+
 def test_an_outage_joins_only_the_items_still_in_the_stream_and_is_a_word_on_the_bus(tmp_path, monkeypatch):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
