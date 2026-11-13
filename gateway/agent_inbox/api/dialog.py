@@ -8,9 +8,11 @@ digest (C3.1, CC-18), a replay answering 202 with its current receipt; the item,
 decided, `already_answered` with the winner; its `escapes.reply`, `use_answer_bar` via `steward-condition`, since a
 steward's condition travels on the answer call (CC-19), else `not_answerable` unless it is enabled via `router-text`;
 the display digest, `item_changed`, which counts toward the breaker (§13.9); the text, one line of 1 to 2,000
-characters (`sanitize.one_line`: `empty_text`, `text_too_long`, `one_line`); and last the device's rate, a typed
-operation. What the checks read of the router, the card's row, is read off the event loop before them, and nothing is
-awaited from the first check that reads the store to the write, as for an answer.
+characters (`sanitize.one_line`: `empty_text`, `text_too_long`, `one_line`); the row's mark, `item_changed` again, so
+that the device reads the item again, while the card's router row cannot be read or its snapshot marks no "Type
+something." row, which counts nothing toward the breaker; and last the device's rate, a typed operation. What the
+checks read of the router, the card's row, is read off the event loop before them, and nothing is awaited from the
+first check that reads the store to the write, as for an answer.
 
 Accepted, in one transaction: the hold, op `reply`; the item `held`, its answer the Reply's, by its path `text`, its
 choice the "Type something." row's number as the router row's snapshot marks it now (C8.1's `escapes.text`), its text
@@ -28,8 +30,9 @@ Chat on a menu's "Chat about this" row, via `router-chat` (R6), and No, then cha
 `accept_held_chat`). Their checks are the Reply's from the body's shape on, but for the escape, `chat_unavailable` for
 an `escapes.chat` null or disabled, or whose session's chat cannot be opened, and `item_changed` for one now via
 `conductor` or `discussion`; the via's own body (`text` null and `as_command` false for `router-chat`, `text` given for
-`no-then-chat`, else `malformed`); and, for No, then chat, the Reply's text checks and then `confirm_command`, since the
-text may reach a Claude composer by the direct route. Accepted, in one transaction: the hold, op `chat`; the session's
+`no-then-chat`, else `malformed`); for No, then chat, the Reply's text checks and then `confirm_command`, since the
+text may reach a Claude composer by the direct route; and the row's mark, `escapes.chat` or `one_time.no`, as the
+Reply's. Accepted, in one transaction: the hold, op `chat`; the session's
 chat, made empty when the store holds none (`executors.conductor.session_chat`), out of the stream; the item `held`, its
 answer by its path `chat`, its choice the row the snapshot marks now (`escapes.chat` or `one_time.no`) and its text
 John's or null; the row of `answers`, op `chat`, with its receipt and the chat's id; and the `chat` record.
@@ -110,8 +113,11 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
     sent = one_line(text)
+    choice = _marked_choice(item, marked)
+    if choice is None:
+        raise GatewayError("item_changed")
     ctx.switches.take_typed(device_id, False, now)
-    return _accept(ctx, request, device_id, item, message_id, sent, _marked_choice(item, marked), hold_ms, binding, now)
+    return _accept(ctx, request, device_id, item, message_id, sent, choice, hold_ms, binding, now)
 
 
 def _reply_given(body: dict) -> tuple[str, str, str, int]:
@@ -138,8 +144,8 @@ def _marked_choice(item: dict, row: RouterRow | None, group: str = "escapes", wh
     """The number of the row that the snapshot of the item's current router row marks as `which` of its `group` (C8.1),
     as text: "Type something." (`escapes.text`) for a Reply's `choice`, and for a held Chat's "Chat about this"
     (`escapes.chat`) or a permission dialog's No (`one_time.no`); None where the row is not the item's current one, was
-    not read or marks none. The router's own payload is made from the row it reads when the hold falls due
-    (`op_payload`)."""
+    not read or marks none, for which the call is refused `item_changed` before its hold, so that no accepted write's
+    `choice` is null. The router's own payload is made from the row it reads when the hold falls due (`op_payload`)."""
     row = _row_of(item, row)
     marks = None if row is None else row.snapshot.get(group)
     key = marks.get(which) if isinstance(marks, dict) else None
@@ -157,7 +163,7 @@ def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str
 
 
 def _accept(ctx: Context, request: web.Request, device_id: str, item: dict, message_id: str, text: str,
-            choice: str | None, hold_ms: int, binding: str, now: float) -> dict:
+            choice: str, hold_ms: int, binding: str, now: float) -> dict:
     """The Reply accepted, in one transaction (§12.9): its hold, op `reply`, due `hold_ms` from now; the item `held`
     with the Reply as its answer and its `held` receipt (`held_receipt`); the Reply's row of `answers`, bound to its
     tuple, with the receipt, the request's signature and what its applier reads beside the item; and the `reply`
@@ -193,7 +199,7 @@ def held_receipt(item: dict, code: str, now: float, tz: str) -> dict:
     return line_receipt("held", code, now, tz, title=title)
 
 
-def _held(item: dict, device_id: str, message_id: str, path: str, text: str | None, choice: str | None, hold: dict,
+def _held(item: dict, device_id: str, message_id: str, path: str, text: str | None, choice: str, hold: dict,
           receipt: dict, now: float) -> dict:
     """`item` held with the Reply or the held Chat (C1.2, C1.4), as a copy: out of the stream while the undo strip
     shows, with no reason, and its answer the write's, by the app, its path `text` or `chat`, given at the gateway's
@@ -265,8 +271,9 @@ async def accept_held_chat(ctx: Context, request: web.Request, device_id: str, i
     `escapes.chat` null or disabled `chat_unavailable`, one whose via is now `conductor` or `discussion` `item_changed`,
     and one whose session's chat cannot be opened `chat_unavailable`; the via's body, `malformed`; the digest,
     `item_changed`, which counts toward the breaker; for No, then chat the text, as a Reply's (`sanitize.one_line`),
-    and then `confirm_command` for one that starts with `!` or `/` without `as_command`; and last the device's
-    rate."""
+    and then `confirm_command` for one that starts with `!` or `/` without `as_command`; the row's mark, `item_changed`
+    while the card's router row cannot be read or its snapshot marks no row for the via, uncounted; and last the
+    device's rate."""
     message_id, digest, text, as_command, hold_ms = _held_chat_given(body)
     row, files = await _evidence(ctx, item_id)
     marked = await _marked_row(ctx, item_id, row)
@@ -304,8 +311,10 @@ async def accept_held_chat(ctx: Context, request: web.Request, device_id: str, i
         sent = one_line(text)
         if looks_like_command(sent) and not as_command:
             raise GatewayError("confirm_command")
-    ctx.switches.take_typed(device_id, False, now)
     choice, sig = _marked_choice(item, marked, *_HELD_CHAT_MARKS[via]), request_sig(request)
+    if choice is None:
+        raise GatewayError("item_changed")
+    ctx.switches.take_typed(device_id, False, now)
     with txn(ctx.db):
         hold = ctx.holds.place(device_id, "chat", item["id"], hold_ms, now, answer_id=message_id, request_sig=sig)
         if get_item(ctx.db, chat["id"]) is None:

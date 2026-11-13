@@ -223,12 +223,15 @@ def answered_reason(item: dict, key: str | None) -> tuple[str, int, dict]:
     arguments): a Reply (`text`) is `Answered (text)`; a held Chat (`chat`) is `Continued in the chat`, and a No, then
     chat, the held Chat that carries John's text, `Answered {key}, then chat`, `key` the No's option key; any other
     path is `answered` with `key`, to which the caller adds the seconds, or, for a notification, takes its own
-    variant. Never `answered` with an escape row's number for a Reply or a held Chat."""
+    variant. Never `answered` with an escape row's number for a Reply or a held Chat. A No, then chat whose key no
+    one knows, neither the payload nor the row naming one, reads `Continued in the chat` too: a line without a key,
+    never an exception at a settle."""
     answer = item["answer"] or {}
     if answer.get("path") == "text":
         return "answered_text", 0, {}
     if answer.get("path") == "chat":
-        return ("answered_chat", 0, {}) if answer.get("text") is None else ("answered_chat", 1, {"key": key})
+        keyed = answer.get("text") is not None and key is not None
+        return ("answered_chat", 1, {"key": key}) if keyed else ("answered_chat", 0, {})
     return "answered", 0, {"key": key}
 
 
@@ -305,7 +308,8 @@ async def send_router_op(ctx: Context, item: dict, write: dict, *,
     awaited and then the call made, once the op is known to go: an answer's payload is made from the item; any other
     op's only for a copy whose `APP_OPS` holds it (`copycaps.of`, C8.9) and from the router row read now
     (`op_payload`), and one that the copy lacks, or whose payload cannot be made, calls nothing and is refused
-    `not_sent`.
+    `not_sent`. Such an op's `choice` is from then on the payload's own, the number of the row that it chose, so that
+    the reason of a No, then chat names the key that was pressed, never one read earlier or none (`_moved`).
 
     The receipt goes on the write's row of `answers` and on the item's answer while the item holds this one, and the
     item takes the state that OUTCOMES gives while it is still `sending`, with C8.2's and C8.8's marks: `needs_pane`
@@ -321,6 +325,8 @@ async def send_router_op(ctx: Context, item: dict, write: dict, *,
         if payload is None:
             outcome = _NOT_SENT
         else:
+            if write["op"] != "answer":  # R6's and R8's: the row's number is the payload's, read from the row now
+                write = {**write, "choice": payload["text"]}
             if before is not None:
                 await before()
             outcome = await _carry(ctx, item, write, payload)
@@ -648,7 +654,8 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str, rea
     answer's path's (`answered_reason`, C8.8), the answer the item's own while it holds this one, else the write's
     path and body: a Reply's `Answered (text)`, a held Chat's `Continued in the chat` or `Answered {key}, then chat`,
     and an answer's `Answered {key} · {secs} s`, counted from the tap (`given_at`) while the item holds this answer,
-    else from the item's `since`; `reach` is `lifecycle.close`'s, for the escapes of an item answered. A draft that did
+    else from the item's `since`; `reach` is `lifecycle.close`'s, for the escapes of an item answered; an answer that
+    the item holds with no `choice` takes the write's, the row's number. A draft that did
     not verify puts the item back `open` in its run, with no reason, its row `pending` again (C8.8). A `label_mismatch`
     makes the item need the pane, its labels differing (C8.2); a `session_changed` or a `no_text_path` marks it
     re-reading until the engine's next clean pass (UX-15)."""
@@ -661,6 +668,8 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str, rea
             given = parse_ts(item["answer"]["given_at"] if tapped else item["since"])
             args = {**args, "secs": max(0, round(now - given))}
         out = close(item, "answered", code, now, tz, variant=variant, reach=reach, **args)
+        if held and out["answer"].get("choice") is None:
+            out["answer"]["choice"] = answer["choice"]
     elif outcome.state == "open":
         out = reopen(item)
     else:  # awaiting_confirmation, uncertain and refused are C1.5's codes as well as C1.4's states
@@ -745,14 +754,18 @@ def _heard(call: Call) -> _Reply:
 def _cut_off_answer(item: dict, row: RouterRow | None) -> tuple[dict, str | None]:
     """The answer of the app's whose call the stop cut off for the card `item`, as `_write` and `_moved` take one, and
     the reply with which R1 claims the row for it (`reply_of`, C8.2's `message`): the item's own, as its applier left
-    it. A card that holds none, which no applier leaves, since only an answer of the app's takes a card `sending`
+    it, one stored with no `choice` taking the option that the row keyed under that reply, as rule 1 reads it. A card
+    that holds none, which no applier leaves, since only an answer of the app's takes a card `sending`
     (C1.4), has no answer to settle: its device and its id are None, so that no receipt is written, its choice is the
     option that the row keyed, and its reply is the row's own reply of the app's, if it has one, so that the item
     follows the row as rule 1 reads an answer of the app's."""
     own = item["answer"]
-    if own is not None:
-        return own, reply_of(own["device_id"], own["path"], own["answer_id"])
-    named = None if row is None else winner_of(row.reply)
     choice = None if row is None or row.choice is None else str(row.choice)
+    if own is not None:
+        mine = reply_of(own["device_id"], own["path"], own["answer_id"])
+        if own.get("choice") is None and row is not None and row.reply == mine:
+            own = {**own, "choice": choice}
+        return own, mine
+    named = None if row is None else winner_of(row.reply)
     return ({"device_id": None, "answer_id": None, "choice": choice},
             row.reply if named is not None and named["by"] in _APP else None)

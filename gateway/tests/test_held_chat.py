@@ -27,7 +27,7 @@ from agent_inbox.launch import LAUNCHER
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import HostState
-from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable
 from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import new_receipt
 from agent_inbox.server import startup
@@ -301,6 +301,37 @@ def test_the_device_rate_comes_last_and_a_refused_chat_spends_no_token(tmp_path)
     assert (refused[1]["error"]["code"], rated[0], rated[1]["error"]["code"]) == ("one_line", 429, "device_rate")
 
 
+def unread(qid):
+    raise RouterUnavailable("locked")
+
+
+@pytest.mark.parametrize("read_row", [unread, lambda qid: None,
+                                      lambda qid: RouterRow(**router_row(id=qid, snapshot={"options": {}}))])
+@pytest.mark.parametrize("item_id,text", [(MENU_ID, None), (PERMISSION_ID, TEXT)])
+def test_a_held_chat_whose_rows_mark_cannot_be_read_is_refused_before_the_hold(tmp_path, item_id, text, read_row):
+    # the answer's `choice` is the row's number as the snapshot marks it at acceptance (C3.3): a row that cannot be
+    # read, that the store lacks, or whose snapshot marks no such row gives none, and the call is refused 409
+    # `item_changed`, so that the device reads the item again; it counts nothing toward the breaker
+    ctx, d = setup(tmp_path)
+    ctx.read_row = read_row
+    got = calls(ctx, d, *[chat_of(ctx, item_id, text=text, message_id=mid) for mid in (MID, OTHER_MID, EARLIER_MID)])
+    assert [(status, body["error"]["code"]) for status, body in got] == [(409, "item_changed")] * 3
+    assert ctx.switches.breaker()["tripped"] is False
+    assert holds(ctx) == [] and get_item(ctx.db, CHAT) is None and get_item(ctx.db, item_id)["state"] == "open"
+    assert [record["code"] for record in records(ctx, "chat")] == ["item_changed"] * 3
+
+
+def test_the_rows_mark_is_checked_after_the_body_and_the_text_and_before_the_rate(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.read_row = unread
+    for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
+        ctx.switches.take_typed(d, False, CTX_NOW)
+    body, text, command, mark = calls(ctx, d, chat_of(ctx, MENU_ID, text="x"), chat_of(ctx, PERMISSION_ID, text="a\nb"),
+                                      chat_of(ctx, PERMISSION_ID, text="/compact"), chat_of(ctx, PERMISSION_ID, text=TEXT))
+    assert [got[1]["error"]["code"] for got in (body, text, command, mark)] == [
+        "malformed", "one_line", "confirm_command", "item_changed"]
+
+
 def test_a_replay_after_the_item_closed_still_replays(tmp_path):
     ctx, d = setup(tmp_path)
     sent = apply(ctx, d, MENU_ID, router=recorded("chat"))
@@ -554,6 +585,42 @@ def test_a_held_chat_cut_off_by_a_stop_is_settled_from_its_row_at_the_start(tmp_
     assert john_message(ctx, d)["delivery"]["state"] == "sent"
     assert [m["text"] for m in agent_messages(ctx)] == [f"{PERMISSION_ASK}\n\n{COMMAND}"]
     assert ctx.programs.agent_deck_sends() == [] and ctx.programs.launched("router") == []
+
+
+def without_choice(ctx, item_id):
+    """The item's answer with no `choice`, as a write accepted before the call refused an unread row left it."""
+    with txn(ctx.db):
+        item = get_item(ctx.db, item_id)
+        item["answer"]["choice"] = None
+        put_item(ctx.db, item, CTX_NOW, ctx.tag_key)
+
+
+def test_a_recorded_no_then_chat_with_no_stored_choice_closes_by_the_rows_number(tmp_path):
+    # the key of `Answered {key}, then chat` is the row's number in the payload the router was sent, made from the
+    # row read when the hold fell due, never the stored choice (C8.8)
+    ctx, d = setup(tmp_path)
+    ctx.programs.router.append(recorded("no-then-chat", body_typed=True))
+    ((status, _),) = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text=TEXT))
+    assert status == 202
+    without_choice(ctx, PERMISSION_ID)
+    run(ctx.holds.tick(CTX_NOW + 4))
+    item = get_item(ctx.db, PERMISSION_ID)
+    assert (item["state"], item["reason"]["text"]) == ("answered", "Answered 3, then chat")
+    assert item["answer"]["choice"] == "3"  # and the item's answer takes it
+    assert john_message(ctx, d)["delivery"]["state"] == "sent" and len(agent_messages(ctx)) == 1
+
+
+def test_a_no_then_chat_with_no_stored_choice_is_settled_at_the_start_by_the_rows_choice(tmp_path, caplog):
+    caplog.set_level("INFO", logger="agent_inbox")
+    ctx, d = setup(tmp_path)
+    sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
+    without_choice(ctx, PERMISSION_ID)
+    ctx.rows[PERMISSION_QID] = recorded_row(PERMISSION_QID, d, "Q:4e7a1c9b0d2f: chose 3 with typed text. The dialog "
+                                                               "closed.")
+    run(startup(ctx))
+    item = get_item(ctx.db, PERMISSION_ID)
+    assert (item["state"], item["reason"]["text"]) == ("answered", "Answered 3, then chat")
+    assert "startup.settle_failed" not in caplog.text
 
 
 def test_restart_settles_an_orphaned_no_then_chat_message_held_unsent(tmp_path, monkeypatch, caplog):  # Review Focus 5

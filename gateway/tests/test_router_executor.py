@@ -1122,6 +1122,29 @@ def test_r6_and_r8_outcomes(tmp_path, caplog, stdout, receipt, state, reason):
     # none of the new reasons counts toward pausing the session's answers (§13.9)
     assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
 
+@pytest.mark.parametrize("op,reason", [("text", "Answered (text)"), ("chat", "Continued in the chat"),
+                                       ("no-then-chat", "Answered 3, then chat")])
+def test_a_recorded_op_takes_its_key_from_the_payload_never_from_the_writes_choice(tmp_path, op, reason):
+    # the write's own choice is the row's number as it was read at acceptance: none, or stale, the reason's key and
+    # the item's answer take the number of the row that the payload chose (C8.8)
+    ctx, item = op_ctx(tmp_path, op, [r1("recorded", op=op)], [])
+    for stale in (None, "9"):
+        with_choice = put_item(ctx.db, {**item, "state": "sending", "reason": None,
+                                        "answer": {**item["answer"], "choice": stale}}, T0, ctx.tag_key)
+        ctx.run = recording([r1("recorded", op=op)], [])
+        run(send_router_op(ctx, with_choice, {**write(op), "choice": stale}))
+        stored = get_item(ctx.db, item["id"])
+        assert (stored["state"], stored["reason"]["text"]) == ("answered", reason)
+        assert stored["answer"]["choice"] == (stale or _CHOICES[op])  # an answer stored with none takes the row's
+
+
+def test_a_no_then_chat_with_no_key_known_reads_continued_in_the_chat():
+    # a keyless line, never an exception: the reason of a held Chat that carries text while no row's number is known
+    item = {"answer": {"path": "chat", "text": "Run the fast tests."}}
+    assert router.answered_reason(item, None) == ("answered_chat", 0, {})
+    assert router.answered_reason(item, "3") == ("answered_chat", 1, {"key": "3"})
+
+
 def test_the_draft_mismatch_receipt_is_c11_2s_line(tmp_path):
     ctx, item = op_ctx(tmp_path, "text", [r1("refused", "draft_mismatch", op="text")], [])
     result = run(send_router_op(ctx, item, write("text")))

@@ -16,7 +16,7 @@ from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.model import blank_item
 from agent_inbox.readers.catalog import parse_session
-from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.sanitize import one_line
 from agent_inbox.store import events_after, get_item, put_item
@@ -169,6 +169,38 @@ def test_an_item_changed_counts_toward_the_breaker(tmp_path):
                     for mid in (MID, OTHER_MID, "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e")]
     assert run(go()) == [409, 409, 409]
     assert ctx.switches.breaker()["tripped"] is True
+
+
+def unread(qid):
+    raise RouterUnavailable("locked")
+
+
+@pytest.mark.parametrize("read_row", [unread, lambda qid: None, lambda qid: RouterRow(**router_row())])
+def test_a_reply_whose_rows_mark_cannot_be_read_is_refused_before_the_hold(tmp_path, read_row):
+    # the Reply's `choice` is the "Type something." row's number as the row's snapshot marks it at acceptance (C3.3):
+    # with no row read, or no mark in it, the call is 409 `item_changed`, which counts nothing toward the breaker
+    ctx, d = menu_ctx(tmp_path)
+    ctx.read_row = read_row
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return [await answered(await reply(c, d, body_for(ctx, message_id=mid)))
+                    for mid in (MID, OTHER_MID, "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e")]
+    assert [(status, body["error"]["code"]) for status, body in run(go())] == [(409, "item_changed")] * 3
+    assert ctx.switches.breaker()["tripped"] is False
+    assert holds(ctx) == [] and get_item(ctx.db, MENU_ID)["state"] == "open"
+
+
+def test_the_rows_mark_is_checked_after_the_text_and_before_the_rate(tmp_path):
+    ctx, d = menu_ctx(tmp_path)
+    ctx.read_row = unread
+    for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
+        ctx.switches.take_typed(d, False, CTX_NOW)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            text = await answered(await reply(c, d, body_for(ctx, text="a\nb")))
+            mark = await answered(await reply(c, d, body_for(ctx)))
+            return text[1]["error"]["code"], mark[0], mark[1]["error"]["code"]
+    assert run(go()) == ("one_line", 409, "item_changed")
 
 
 @pytest.mark.parametrize("text", ["a\nb", "a\rb", "a\tb", "a\u2028b", "a\u2029b", "a\x0bb", "a\x1bb", "a\x85b",
