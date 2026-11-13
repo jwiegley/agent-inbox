@@ -376,33 +376,35 @@ def test_a_write_the_copy_or_the_switches_refuse_calls_nothing(tmp_path, stand, 
 def test_the_publishing_wait_is_c8_2s():
     assert (router_module.PUBLISHING_POLL_S, router_module.PUBLISHING_WAIT_S, R1_TIMEOUT_S) == (5.0, 60.0, 90.0)
 
-def short_wait(monkeypatch):
-    # The wait is real time: half a second, against polls a hundredth apart, so that a second read lands within it
-    # however long a loaded host takes to start the first read's thread (a 50 ms wait lost its second read so).
+def short_wait(monkeypatch, ctx, read):
+    """`read` as the context's reader of the router's row, each read moving the context's clock on by half of C8.2's
+    wait. The wait is counted on that clock, which stands still in a test, so it is spent at the second read however
+    long a loaded host takes to start a read's thread; only the poll between the reads is real time, 10 ms."""
     monkeypatch.setattr(router_module, "PUBLISHING_POLL_S", 0.01)
-    monkeypatch.setattr(router_module, "PUBLISHING_WAIT_S", 0.5)
+    def moving(qid):
+        ctx.clock.advance(router_module.PUBLISHING_WAIT_S / 2)
+        return read(qid)
+    ctx.read_row = moving
 
 def test_a_wait_spent_on_a_card_still_publishing_is_not_sent_and_called_once(tmp_path, monkeypatch):
-    short_wait(monkeypatch)
     ctx = make_ctx(tmp_path); answered(ctx); calls = []; reads = []
     ctx.run = recording([r1("refused", "publishing")], calls)
-    ctx.read_row = lambda qid: reads.append(qid) or RouterRow(**router_row(status="publishing"))
+    short_wait(monkeypatch, ctx, lambda qid: reads.append(qid) or RouterRow(**router_row(status="publishing")))
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     assert (got["code"], got["text"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", "Not sent", 1,
                                                                                        "refused")
-    assert len(reads) > 1 and set(reads) == {"2b3b5c56de32"}
+    assert reads == ["2b3b5c56de32"] * 2  # read at once, and again until the 60 s are spent
 
 def test_a_row_that_cannot_be_read_through_the_wait_is_not_sent(tmp_path, monkeypatch):
-    short_wait(monkeypatch)
     ctx = make_ctx(tmp_path); answered(ctx); calls = []; reads = []
     ctx.run = recording([r1("refused", "publishing")], calls)
     def locked(qid):
         reads.append(qid)
         raise RouterUnavailable("locked")
-    ctx.read_row = locked
+    short_wait(monkeypatch, ctx, locked)
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 1, "refused")
-    assert len(reads) > 1  # a read that fails is no answer: the wait goes on
+    assert len(reads) == 2  # a read that fails is no answer: the wait goes on to its end
 
 def test_a_card_answered_elsewhere_during_the_wait_is_not_sent_and_follows_its_row(tmp_path):
     ctx = make_ctx(tmp_path); answered(ctx); calls = []

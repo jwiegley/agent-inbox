@@ -1257,9 +1257,8 @@ def kill_session(cfg, title):
 def test_up_on_a_fleet_whose_menu_was_answered_returns_at_once_and_starts_a_lacking_pane_as_a_composer(fleet_up):
     cfg = fleet_up
     answer_menu(cfg)  # its pane is a composer now, and draws no menu
-    began = time.monotonic()
+    # `up` returns: a wait for a menu that will not be drawn again raises once DRAWN_WITHIN_S has passed
     assert fleet.up(cfg)["sessions"] == 4
-    assert time.monotonic() - began < fleet.DRAWN_WITHIN_S  # no wait for a menu that will not be drawn again
     records = transcript_records(cfg, "dev-menu")
     # a pane that is gone, started over an answered call and a live state that says idle: a composer below the
     # session's last response, which asks nothing and takes no Enter for an answer

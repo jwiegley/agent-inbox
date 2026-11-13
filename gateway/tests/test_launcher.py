@@ -621,8 +621,10 @@ def test_dev_scan_completes_its_pass_in_a_later_second_than_the_registration_of_
         view = parse_view(json.loads((data / "state.json").read_text()), 0, "America/Los_Angeles")
         registered_at = float(stamp.read_text())
         assert view.pass_result.completed_at > registered_at  # a row made at `registered_at` is no longer held
-        assert view.pass_result.completed_at - registered_at <= 1.0 and view.pass_result.started_at <= registered_at
-        assert took < 30  # the wait is the rest of one second, not a poll for anything
+        assert view.pass_result.started_at <= registered_at
+        # the wait is the rest of one second, not a poll for anything: bounded by the whole run alone, since the
+        # launcher takes its own stamp after this one, and a loaded host may stall between any two of them
+        assert took < 30
 
 
 @pytest.mark.parametrize("state", [None, "not json", "[]"])

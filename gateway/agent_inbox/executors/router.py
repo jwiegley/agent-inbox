@@ -609,15 +609,14 @@ def _taken(ctx: Context, code: str, winner: dict | None, *, counted: bool = Fals
 
 async def _await_pending(ctx: Context, qid: str) -> RouterRow | None:
     """The row of `qid` once it reads anything but `publishing`, read at once and then every PUBLISHING_POLL_S for at
-    most PUBLISHING_WAIT_S on the event loop's clock (C8.2); the last row read when the wait is spent, None when that
-    read failed."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + PUBLISHING_WAIT_S
+    most PUBLISHING_WAIT_S on the context's monotonic clock, which no step of the wall clock moves (C8.2); the last
+    row read when the wait is spent, None when that read failed."""
+    deadline = ctx.clock.monotonic() + PUBLISHING_WAIT_S
     while True:
         row = await read_router_row(ctx, qid)
         if row is not None and row.status != "publishing":
             return row
-        left = deadline - loop.time()
+        left = deadline - ctx.clock.monotonic()
         if left <= 0:
             return row
         await asyncio.sleep(min(PUBLISHING_POLL_S, left))
