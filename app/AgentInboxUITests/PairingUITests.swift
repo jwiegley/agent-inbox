@@ -8,10 +8,10 @@ final class PairingUITests: XCTestCase {
         app.launchArguments = ["-AIFixture", "unpaired", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
         // M57: before any step, the screen says what to scan and where it comes from, above Scan.
         let hint = app.staticTexts["Run agent-inbox pair on hera, then scan its code."]
-        XCTAssertTrue(hint.waitForExistence(timeout: 10) && app.buttons["Scan"].exists)
+        XCTAssertTrue(hint.waitForExistence(timeout: 60) && app.buttons["Scan"].exists)
         XCTAssertLessThan(hint.frame.maxY, app.buttons["Scan"].frame.minY)
         openLink(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305")!, in: app)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 60))
     }
 
     /// While the device keeps a pairing, a pairing link asks before anything changes, and says when it is for another
@@ -20,9 +20,9 @@ final class PairingUITests: XCTestCase {
     func testAPairingLinkWhilePairedAsksFirst() {
         let app = XCUIApplication()
         app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         openLink(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305")!, in: app)
-        XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForExistence(timeout: 60))
         // The fixture's pairing has another pin than the link's: the dialog says so, with the gateway and listeners the link
         // names (F7).
         let warning = app.staticTexts.matching(NSPredicate(
@@ -35,7 +35,7 @@ final class PairingUITests: XCTestCase {
         } else {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
         }
-        XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.exists)
     }

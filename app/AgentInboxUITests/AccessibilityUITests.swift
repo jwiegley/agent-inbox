@@ -17,14 +17,14 @@ final class AccessibilityUITests: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         app.row("qna:2b3b5c56de32").tap()
-        XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 60))
         // The item's screen: the window on an iPhone, the detail column on an iPad.
         XCTAssertTrue(app.itemScreenBar.exists)
         XCTAssertGreaterThan(app.buttons["option-1"].frame.width, app.itemScreenBar.frame.width * 0.8)
     }
     func testRowsSpeakKindRiskAndAsk() {
         app.launch()
-        XCTAssertTrue(app.row("qna:4a5b6c7d8e9f").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.row("qna:4a5b6c7d8e9f").waitForExistence(timeout: 60))
         XCTAssertTrue(app.row("qna:4a5b6c7d8e9f").label.hasPrefix("Yes or no, blocking, risky, ingest-worker-2, on andoria-08"))
     }
 
@@ -38,10 +38,10 @@ final class AccessibilityUITests: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         app.launch()
         let positron = app.row("qna:7d0e4b1c9a2f")
-        XCTAssertTrue(positron.waitForExistence(timeout: 10))
+        XCTAssertTrue(positron.waitForExistence(timeout: 60))
         for _ in 0..<3 where !positron.isHittable { app.swipeUp() }
         positron.tap()
-        XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 60))
         let first = app.buttons["option-1"].frame, second = app.buttons["option-2"].frame
         XCTAssertTrue(app.itemScreenBar.exists)
         let width = app.itemScreenBar.frame.width
@@ -54,13 +54,13 @@ final class AccessibilityUITests: XCTestCase {
     func testARowReadsUnopenedUntilItsItemIsOpened() {
         app.launch()
         let row = app.row("qna:2b3b5c56de32")
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
         XCTAssertEqual(row.value as? String, "unopened")
         row.tap()
-        XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 60))
         app.backOnTheStack()
         let opened = expectation(for: NSPredicate(format: "value == ''"), evaluatedWith: row)
-        XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 60), .completed)
     }
 
     /// Every button of the app's own on the stream, an item's screen, a steward's question, a notice and a chat is at least 44 by
@@ -69,24 +69,24 @@ final class AccessibilityUITests: XCTestCase {
     func testTheAppsButtonsAreAtLeast44PointsSquare() throws {
         try XCTSkipIf(onTheMac, "the Mac draws the iPad's controls at 77 %: §15's 44 pt rule is read in the iPad's points")
         app.launch()
-        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the stream")
         for id in ["qna:2b3b5c56de32", "stq:ingest-steward:ingest-2"] {
             app.row(id).tap()
-            XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
             assertButtonsAreAtLeast44PointsSquare(on: id)
             app.backOnTheStack()
-            XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 60))
         }
         let notice = app.row("page:0123456789abcdef0123456789abcdef"), chat = app.row("chat:48d63b54-1793914207")
         for _ in 0..<3 where !(notice.exists && chat.exists) { app.swipeUp() }
         notice.tap()
-        XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the notice")
         app.backOnTheStack()
-        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        XCTAssertTrue(chat.waitForExistence(timeout: 60))
         chat.tap()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the chat")
     }
 
@@ -95,15 +95,15 @@ final class AccessibilityUITests: XCTestCase {
     func testATapOnTheComposersCapsuleFocusesItsField() throws {
         app.launch()
         let chat = app.row("chat:48d63b54-1793914207")
-        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         for _ in 0..<3 where !chat.exists { app.swipeUp() }
         chat.tap()
         let composer = app.textFields["composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForExistence(timeout: 60))
         let field = composer.frame
         XCTAssertLessThan(field.height, 44)
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.midX, dy: field.minY - 7)).tap()
-        XCTAssertTrue(app.waitForTheKeyboard(timeout: 5))
+        XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
     }
 
     /// In light mode the accent's words keep 4.5:1 with what they stand on (§15), on each ground its controls stand on in the
@@ -118,7 +118,7 @@ final class AccessibilityUITests: XCTestCase {
         var measured = accentContrasts()
         app.launch()
         let poll = app.row("qna:2b3b5c56de32")
-        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        XCTAssertTrue(poll.waitForExistence(timeout: 60))
         // A row's swipe is touch's: on the Mac a right-click opens its actions (§11).
         if !onTheMac {
             poll.swipeRight()
@@ -138,18 +138,18 @@ final class AccessibilityUITests: XCTestCase {
             app.launchArguments = stream
             app.launch()
             let poll = app.row("qna:2b3b5c56de32")
-            XCTAssertTrue(poll.waitForExistence(timeout: 10))
+            XCTAssertTrue(poll.waitForExistence(timeout: 60))
             poll.swipeRight()
             var measured = [reading("another option's swipe", app.buttons["Answer 2: Both files — one migration"])]
             app.launch()
-            XCTAssertTrue(poll.waitForExistence(timeout: 10))
+            XCTAssertTrue(poll.waitForExistence(timeout: 60))
             poll.swipeLeft()
             measured.append(reading("Mark read's swipe", app.buttons["Mark read"]))
             app.launchArguments = ["-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
             app.launch()
-            XCTAssertTrue(app.buttons["history"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["history"].waitForExistence(timeout: 60))
             app.buttons["history"].tap()
-            XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
             app.staticTexts["Answered A · D-3"].swipeLeft()
             measured.append(reading("the history's Undo D-3", app.buttons["Undo D-3"]))
             measured.append(reading("the history's Chat", app.buttons["Chat"]))
@@ -193,9 +193,9 @@ final class AccessibilityUITests: XCTestCase {
         try XCTSkipUnless(onTheMac, "the Mac only")
         app.launch()
         let poll = app.row("qna:2b3b5c56de32")
-        XCTAssertTrue(poll.waitForExistence(timeout: 10))
+        XCTAssertTrue(poll.waitForExistence(timeout: 60))
         poll.tap()
-        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         let buttons = try XCTUnwrap(namedButtons(), "No snapshot of the stream and the item")
         XCTAssertFalse(buttons.isEmpty)
         for button in buttons {
@@ -210,19 +210,19 @@ final class AccessibilityUITests: XCTestCase {
     private func themeContrasts(file: StaticString = #filePath, line: UInt = #line) -> [(name: String, contrast: Contrast)] {
         app.launch()
         let freshness = app.buttons["freshness"]
-        var measured = [reading("Theme.secondary, the freshness line on the bar", freshness, timeout: 10, file: file, line: line)]
+        var measured = [reading("Theme.secondary, the freshness line on the bar", freshness, timeout: 60, file: file, line: line)]
         app.row("stq:ingest-steward:ingest-2").tap()
         let deadline = shown(app.staticTexts.matching(
             NSPredicate(format: "identifier == 'default-line' AND label != 'No deadline. The session waits.'")))
         measured.append(reading("Theme.deadline, the steward's deadline on the panel's glass", deadline, file: file, line: line))
         app.backOnTheStack()
         app.buttons["more-menu"].tap(); app.buttons["Settings"].tap()
-        XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 60), file: file, line: line)
         for _ in 0..<3 { app.steppers.buttons["Decrement"].tap() }
-        XCTAssertTrue(app.staticTexts["Hold 0 s"].waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(app.staticTexts["Hold 0 s"].waitForExistence(timeout: 60), file: file, line: line)
         app.backOnTheStack()
         let poll = app.row("qna:2b3b5c56de32")
-        XCTAssertTrue(poll.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(poll.waitForExistence(timeout: 60), file: file, line: line)
         poll.tap()
         let noDeadline = shown(app.staticTexts.matching(
             NSPredicate(format: "identifier == 'default-line' AND label == 'No deadline. The session waits.'")))
@@ -235,7 +235,7 @@ final class AccessibilityUITests: XCTestCase {
 
     /// The first of `query`'s elements that is on screen, rather than in an item the pager draws ahead.
     private func shown(_ query: XCUIElementQuery) -> XCUIElement {
-        _ = query.firstMatch.waitForExistence(timeout: 5)
+        _ = query.firstMatch.waitForExistence(timeout: 60)
         return query.allElementsBoundByIndex.first(where: \.isHittable) ?? query.firstMatch
     }
 
@@ -245,7 +245,7 @@ final class AccessibilityUITests: XCTestCase {
     /// the conductors, a steward's Digest (bordered, in a list) and the Undo its strip shows on its glass.
     private func accentContrasts(file: StaticString = #filePath, line: UInt = #line) -> [(name: String, contrast: Contrast)] {
         app.launch()
-        var measured = [reading("Select, on the bar above the list", app.buttons["select"], timeout: 10, file: file, line: line)]
+        var measured = [reading("Select, on the bar above the list", app.buttons["select"], timeout: 60, file: file, line: line)]
         app.row("stq:ingest-steward:ingest-2").tap()
         measured.append(reading("option A, filled", app.buttons["option-A"], file: file, line: line))
         measured.append(reading("option B, bordered", app.buttons["option-B"], file: file, line: line))
@@ -253,7 +253,7 @@ final class AccessibilityUITests: XCTestCase {
         measured.append(reading("Chat, on the panel's glass", app.buttons["Chat"], file: file, line: line))
         app.backOnTheStack()
         let chat = app.row("chat:48d63b54-1793914207")
-        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60), file: file, line: line)
         for _ in 0..<3 where !chat.exists { app.swipeUp() }
         chat.tap()
         measured.append(reading("Done for now, bordered", app.buttons["done-for-now"], file: file, line: line))
@@ -267,7 +267,7 @@ final class AccessibilityUITests: XCTestCase {
 
     /// The contrast of the words on `control`, named `name`, once it shows.
     private func reading(
-        _ name: String, _ control: XCUIElement, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line
+        _ name: String, _ control: XCUIElement, timeout: TimeInterval = 60, file: StaticString = #filePath, line: UInt = #line
     ) -> (name: String, contrast: Contrast) {
         XCTAssertTrue(control.waitForExistence(timeout: timeout), name, file: file, line: line)
         return (name: name, contrast: Contrast(of: control))

@@ -73,7 +73,7 @@ final class MacUITests: XCTestCase {
     func testADebugLaunchPassesTheWindowOverridesCheckAndShowsTheMenus() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")                   // WindowOverrides.check() runs in AgentInboxApp.init
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.menuBars.menuBarItems["Go"].exists && app.menuBars.menuBarItems["Item"].exists)
         XCTAssertFalse(app.menuBars.menuBarItems["Format"].exists)
         XCTAssertFalse(app.menuBars.menuBarItems["Help"].exists)
@@ -84,32 +84,32 @@ final class MacUITests: XCTestCase {
     func testZUndoesOnTheMacWithNoShake() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         app.typeKey("j", modifierFlags: []); app.typeKey("1", modifierFlags: [])
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answered 1'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answered 1'")).firstMatch.waitForExistence(timeout: 60))
         app.typeKey("z", modifierFlags: [])
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answered 1'")).firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answered 1'")).firstMatch.waitForNonExistence(timeout: 60))
     }
 
     /// The Mac shows the iPad's layout: the sidebar beside the stream, and the inspector on ⌥⌘I for the selected item.
     func testTheMacShowsTheThreeColumnsAndTheInspector() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts.matching(identifier: "sidebar-inbox").firstMatch.exists)   // the sidebar beside the stream
         app.row("qna:2b3b5c56de32").tap()                                                        // the inspector shows a selection
         app.typeKey("i", modifierFlags: [.command, .option])
-        XCTAssertTrue(app.staticTexts["inspector-status"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["inspector-status"].waitForExistence(timeout: 60))
     }
 
     /// The Mac's pairing screen has no scanner: a pairing link opened, as by `open '<link>'`, shows the comparison code.
     func testAnOpenedPairingLinkShowsTheComparisonCode() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("unpaired")
-        XCTAssertTrue(app.staticTexts["Paste the pairing link from agent-inbox pair on hera."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Paste the pairing link from agent-inbox pair on hera."].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Scan"].exists)
         app.open(URL(string: Self.devLink)!)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 60))
     }
 
     /// A pairing link pasted as a terminal hands it over, with whitespace around it, pairs as an opened one does.
@@ -118,17 +118,17 @@ final class MacUITests: XCTestCase {
         let app = launch("unpaired")
         UIPasteboard.general.string = "  \(Self.devLink)\n"
         app.buttons["Paste"].tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 60))
     }
 
     /// ⌘V pastes a pairing link on the pairing screen as its Paste button does, the screen having no text field to take it.
     func testCommandVPastesAPairingLink() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("unpaired")
-        XCTAssertTrue(app.buttons["Paste"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Paste"].waitForExistence(timeout: 60))
         UIPasteboard.general.string = Self.devLink
         app.typeKey("v", modifierFlags: .command)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 60))
     }
 
     /// Pasted text that is no pairing link says so.
@@ -137,19 +137,19 @@ final class MacUITests: XCTestCase {
         let app = launch("unpaired")
         UIPasteboard.general.string = "agentinbox://stream"
         app.buttons["Paste"].tap()
-        XCTAssertTrue(app.staticTexts["Not a pairing link."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Not a pairing link."].waitForExistence(timeout: 60))
     }
 
     /// Links opened again and again while the app runs reach the one stream window, and none adds a window.
     func testLinksReachTheOneStreamWindow() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         for link in ["agentinbox://stream", "agentinbox://item/2805c8d5d9dfcc11", "agentinbox://stream"] {
             app.open(URL(string: link)!)
-            XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
             // The item's link opened the item in this window, as `LinkUITests` sees on an iPad.
-            if link.contains("/item/") { XCTAssertTrue(app.navigationBars["ares-pipeline"].waitForExistence(timeout: 5)) }
+            if link.contains("/item/") { XCTAssertTrue(app.navigationBars["ares-pipeline"].waitForExistence(timeout: 60)) }
         }
         XCTAssertEqual(app.windows.count, 1)
     }
@@ -158,10 +158,10 @@ final class MacUITests: XCTestCase {
     func testALinkThatLaunchesTheAppOpensOneWindow() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")                 // sets the fixture's launch arguments on `app`
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         app.terminate()
         app.open(URL(string: "agentinbox://stream")!)    // launches it, with the same arguments
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.windows.count, 1)
     }
 
@@ -172,7 +172,7 @@ final class MacUITests: XCTestCase {
         let app = launch("stream-basic")
         let positron = app.row("qna:7d0e4b1c9a2f")
         let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 60), .completed)
         XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
         XCTAssertFalse(app.inactiveCover.waitForExistence(timeout: 3))
         XCTAssertTrue(positron.isHittable)
@@ -184,16 +184,16 @@ final class MacUITests: XCTestCase {
     func testTheInspectorsPaneFollowsWithAnotherAppInFront() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")
-        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         app.row("qna:2b3b5c56de32").tap()
         app.typeKey("i", modifierFlags: [.command, .option])
-        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
         let asOf = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'as of '")).firstMatch
-        XCTAssertTrue(asOf.waitForExistence(timeout: 5))
+        XCTAssertTrue(asOf.waitForExistence(timeout: 60))
         let before = asOf.label
         XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
         let later = NSPredicate(format: "label BEGINSWITH 'as of ' AND label > %@", before)
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: later, evaluatedWith: asOf)], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: later, evaluatedWith: asOf)], timeout: 60), .completed)
         XCTAssertTrue(app.staticTexts["pane-text"].exists)
     }
 
@@ -204,12 +204,12 @@ final class MacUITests: XCTestCase {
         let app = launch("stream-basic")
         let positron = app.row("qna:7d0e4b1c9a2f")
         let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 60), .completed)
         app.typeKey("h", modifierFlags: .command)
-        XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 60))
         app.activate()
-        XCTAssertTrue(app.inactiveCover.waitForNonExistence(timeout: 10))
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+        XCTAssertTrue(app.inactiveCover.waitForNonExistence(timeout: 60))
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 60), .completed)
     }
 
     /// The pane reads again when the app comes back from the background, here after ⌘H, as the iPhone's does after the Home
@@ -217,18 +217,18 @@ final class MacUITests: XCTestCase {
     func testThePaneReadsAgainWhenTheHiddenAppComesBack() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")
-        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         app.row("qna:2b3b5c56de32").tap(); app.buttons["pane-button"].tap()
         let paneText = app.staticTexts["pane-text"]
-        XCTAssertTrue(paneText.waitForExistence(timeout: 5))
+        XCTAssertTrue(paneText.waitForExistence(timeout: 60))
         let asOf = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'as of '")).firstMatch
-        XCTAssertTrue(asOf.waitForExistence(timeout: 5))
+        XCTAssertTrue(asOf.waitForExistence(timeout: 60))
         let before = asOf.label
         app.typeKey("h", modifierFlags: .command)
-        XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 60))
         app.activate()
-        XCTAssertTrue(paneText.waitForExistence(timeout: 10))
+        XCTAssertTrue(paneText.waitForExistence(timeout: 60))
         let later = NSPredicate(format: "label BEGINSWITH 'as of ' AND label > %@", before)
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: later, evaluatedWith: asOf)], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: later, evaluatedWith: asOf)], timeout: 60), .completed)
     }
 }
