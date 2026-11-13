@@ -135,6 +135,75 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(r.screenLocked(false) == .cameToFront)
     }
 
+    // MARK: The driver of the front (§9.4, §11, C1.6, CC-16)
+
+    /// A lock while the Mac is in front purges its Positron text and tells hera John left; a phase while the screen stays
+    /// locked moves nothing and sends nothing; the unlock comes back to the front.
+    @Test func aScreenLockPurgesTheTextAndReportsAbsence() async throws {
+        let clock = TestClock(), f = fake { clock.now }
+        let a = try await launched(platform(f, now: { clock.now }))
+        let driver = FrontDriver(app: a, desktop: true)
+        #expect(driver.launched().isEmpty)
+        await driver.phase(.active)?.done.value
+        a.keyed()
+        await a.positron.store([Fixtures.streamBasicItems()[1].withText(from: "positron-text")], epoch: a.positron.epoch)
+        let purges = a.positronPurges
+        let lock = try #require(driver.screenLocked(true))
+        await lock.done.value
+        #expect(lock.move == .leftFront)
+        #expect(await a.positron.count == 0 && a.positronPurges == purges + 1 && !a.mayShowPositronText)
+        #expect(bodies(f, to: "/v1/presence").last == #"{"foreground":false,"touched_at":null}"#)
+        let sent = f.requests.count
+        #expect(driver.phase(.inactive) == nil && driver.phase(.active) == nil)
+        #expect(f.requests.count == sent)
+        let unlock = try #require(driver.screenLocked(false))
+        await unlock.done.value
+        #expect(unlock.move == .cameToFront && a.mayShowPositronText)
+        await driver.phase(.background)?.done.value
+    }
+
+    /// What comes before the launch ends waits for it, the lock replayed before the phase: a window shown behind a locked
+    /// screen stays out of the front until the unlock.
+    @Test func theLaunchReplaysTheLockBeforeThePhase() async throws {
+        let clock = TestClock(), f = fake { clock.now }
+        let a = try await launched(platform(f, now: { clock.now }))
+        let driver = FrontDriver(app: a, desktop: true)
+        #expect(driver.phase(.active) == nil && driver.screenLocked(true) == nil)
+        #expect(driver.launched().isEmpty && !a.mayShowPositronText)
+        let unlock = try #require(driver.screenLocked(false))
+        await unlock.done.value
+        #expect(unlock.move == .cameToFront && a.mayShowPositronText)
+        await driver.phase(.background)?.done.value
+        // Without a lock, the phase heard before the launch comes to the front once it ends.
+        let b = try await launched(platform(fake { clock.now }, now: { clock.now }))
+        let other = FrontDriver(app: b, desktop: true)
+        _ = other.phase(.inactive)
+        let steps = other.launched()
+        #expect(steps.map(\.move) == [.cameToFront])
+        for step in steps { await step.done.value }
+        #expect(b.mayShowPositronText)
+        await other.phase(.background)?.done.value
+    }
+
+    /// The iPhone's moves through the driver are slice 1's: `.active` from away comes to the front, `.inactive` moves
+    /// nothing, each `.background` leaves it, and the screen's lock moves nothing.
+    @Test func theIPhonesDriverMovesAsBefore() async throws {
+        let clock = TestClock(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "ios", now: { clock.now }))
+        let driver = FrontDriver(app: a, desktop: false)
+        _ = driver.launched()
+        var moves: [FrontMove?] = []
+        for phase in [WindowPhase.inactive, .active, .inactive, .background, .active] {
+            let step = driver.phase(phase)
+            await step?.done.value
+            moves.append(step?.move)
+        }
+        #expect(moves == [nil, .cameToFront, nil, .leftFront, .cameToFront] && a.mayShowPositronText)
+        #expect(driver.screenLocked(true) == nil && a.mayShowPositronText)
+        await driver.phase(.background)?.done.value
+        #expect(!a.mayShowPositronText)
+    }
+
     // MARK: The idle purge (§13.13, C1.6)
 
     @Test func idlePurgeComesAtTenMinutesAndNotBefore() async throws {

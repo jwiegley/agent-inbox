@@ -188,14 +188,13 @@ private final class Running {
 private final class Lifecycle {
     private let app: InboxApp
     private var launched = false
-    /// The scene's phase, the screen's lock and the links that came before `launched()` ended, which follow it.
-    private var phaseBeforeLaunch: ScenePhase?
-    private var lockBeforeLaunch: Bool?
+    /// The links that came before `launched()` ended, which follow it.
     private var linksBeforeLaunch: [URL] = []
-    /// When the app comes to the front and leaves it (§9.4, §11): on an iPhone and an iPad, a return to `.active` from
-    /// `.inactive` alone, as after Notification Center, moves nothing; on a Mac, another app in front moves nothing, and the
-    /// screen's lock leaves the front.
-    private var front = FrontRule(desktop: FrontRule.isDesktop)
+    /// Moves the app to and from the front by the scene's phase and the screen's lock (`FrontRule`, §9.4, §11): on an iPhone
+    /// and an iPad, a return to `.active` from `.inactive` alone, as after Notification Center, moves nothing; on a Mac,
+    /// another app in front moves nothing, and the screen's lock leaves the front. It keeps what comes before the launch,
+    /// and replays the lock before the phase.
+    private let front: FrontDriver
     #if targetEnvironment(macCatalyst)
     private var screenLock: ScreenLockObserver?
     #endif
@@ -211,12 +210,11 @@ private final class Lifecycle {
 
     init(app: InboxApp) {
         self.app = app
+        front = FrontDriver(app: app, desktop: FrontRule.isDesktop)
         Task {
             await app.launched()
             launched = true
-            // The lock first, so that a window shown while the screen is locked does not come to the front.
-            if let lockBeforeLaunch { screenLocked(lockBeforeLaunch) }
-            if let phaseBeforeLaunch { phaseChanged(to: phaseBeforeLaunch) }
+            front.launched().forEach(keep)
             linksBeforeLaunch.forEach(open)
             linksBeforeLaunch = []
         }
@@ -269,38 +267,24 @@ private final class Lifecycle {
 
     /// The scene's phase changed: the app came to the front from away, or left it, as `FrontRule` reads the phase.
     func phaseChanged(to phase: ScenePhase) {
-        guard launched else {
-            phaseBeforeLaunch = phase
-            return
-        }
-        move(front.phase(WindowPhase(phase)))
+        front.phase(WindowPhase(phase)).map(keep)
     }
 
     /// The Mac's screen locked, `locked`, or unlocked: the lock leaves the front, and the unlock comes back to it unless the
     /// window is in the background (`FrontRule`).
     func screenLocked(_ locked: Bool) {
-        guard launched else {
-            lockBeforeLaunch = locked
-            return
-        }
-        move(front.screenLocked(locked))
+        front.screenLocked(locked).map(keep)
     }
 
-    private func move(_ move: FrontMove?) {
-        switch move {
-        case .cameToFront:
-            Task { await app.foreground() }
-        case .leftFront:
-            // iOS may suspend the app soon after it leaves the front: the purge of Positron text and the stop of what talks to
-            // hera run under a background task, so that they end first (C1.6, §13.7; ruling on Task 26's replies after the
-            // purge, Task 30b).
-            let task = BackgroundTask(named: "Leaving the front")
-            Task {
-                await app.background()
-                task.end()
-            }
-        case nil:
-            break
+    /// iOS may suspend the app soon after it leaves the front: the purge of Positron text and the stop of what talks to hera
+    /// run under a background task, so that they end first (C1.6, §13.7; ruling on Task 26's replies after the purge, Task
+    /// 30b).
+    private func keep(_ step: FrontDriver.Step) {
+        guard step.move == .leftFront else { return }
+        let task = BackgroundTask(named: "Leaving the front")
+        Task {
+            await step.done.value
+            task.end()
         }
     }
 
