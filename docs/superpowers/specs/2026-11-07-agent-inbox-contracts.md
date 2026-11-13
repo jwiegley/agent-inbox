@@ -39,7 +39,7 @@
 - Keys are lowercase ASCII snake_case.
 - **Every key a schema names is emitted**, with `null` for no value. Readers treat a missing key as `null` and ignore keys they do not know. A change that would break an existing reader moves the API to `/v2`; additions do not.
 - Non-ASCII characters are written literally. `\u` escapes appear only for control characters and, on an event stream's `data:` lines (C2.4), for U+0085, U+2028 and U+2029, which a reader that splits text into lines by Unicode's rules would take as line ends; each escape decodes to the character it stands for.
-- Enumerated values are lowercase ASCII and are listed in each table. A value outside its list is a 400 on the gateway and a decoding failure in the app, which then shows the item as "needs the pane" rather than guessing.
+- Enumerated values are lowercase ASCII and are listed in each table. A value outside its list is a 400 on the gateway and a decoding failure in the app, which then shows the item as "needs the pane" rather than guessing; the fleet's values follow C3.7's own rule.
 
 ### 0.3 Times and numbers (CC-4)
 
@@ -68,6 +68,7 @@ item id        qna:[0-9a-f]{12}                      a router card; a multi-ques
                pipe:[a-z][a-z0-9-]{0,47}:[1-9][0-9]{0,8}   a gateway notice: check and episode
 <session>      [0-9a-f]{1,32}-[0-9]{1,12}            agent-deck's id, e.g. 48d63b54-1793914207
 <steward>      [a-z0-9][a-z0-9-]{0,40}-steward       the conductor's name, e.g. nix-steward
+<channel>      [a-z0-9](?:[a-z0-9.]|-(?!-))*         agent-mail's channel without its +, at most 64 characters, never ending in -
 <q-id>         [a-z0-9][a-z0-9-]{0,40}-[1-9][0-9]{0,5}   e.g. nix-4; never reused (steward/CLAUDE.md:272)
 <uuid>         [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 device id      [0-9a-f]{12}                          random, assigned by the gateway at pairing
@@ -334,11 +335,11 @@ The text set:
 
 What remains is ids, hashes and the fields that are not words: the item's id, kind, source, host, group, tool, age, state, stream, `risk.level`, `deadline`, the marks, the fingerprint, the digest and the tag. `reason.text` for such an item never quotes the asker. Its notification says only `Positron item`, with Later and Open (C7.2).
 
-Only four calls return the text set, with `withheld: false`: `GET /v1/items/{id}`, `GET /v1/items?ids=`, `GET /v1/chats/{id}/messages` and `GET /v1/sessions/{id}/pane`. The app holds what they return in memory only, drops it when it leaves the foreground (on a Mac, where the app stays in the foreground while another app is in front: when it goes to the background, when the screen locks, and after 10 minutes with no click or key press in it), and computes a Positron item's digest from that fetched copy, so it answers one only after fetching it. Offline, the row reads `POLL · Positron item · hera · 12m`, takes no swipe, and takes no answer. Wherever the system can show a screen's title (the item screen, the chat, a chat's own window, and so the iPad's App Exposé, window switcher and Window menu), a Positron item or chat is titled `Positron item`, its asker shown only in the content.
+Only six calls return a Positron session's words beyond its title. Four return the text set, with `withheld: false`: `GET /v1/items/{id}`, `GET /v1/items?ids=`, `GET /v1/chats/{id}/messages` and `GET /v1/sessions/{id}/pane`. Two are the fleet's session reads (C3.7), which serve every session's said line and doing text, and the detail its whole last response, a Positron session's whole as any other's: `GET /v1/sessions?ids=` and `GET /v1/sessions/{session_id}`. The app holds what the six return in memory only, drops it when it leaves the foreground (on a Mac, where the app stays in the foreground while another app is in front: when it goes to the background, when the screen locks, and after 10 minutes with no click or key press in it), and computes a Positron item's digest from that fetched copy, so it answers one only after fetching it. Offline, the row reads `POLL · Positron item · hera · 12m`, takes no swipe, and takes no answer. Wherever the system can show a screen's title (the item screen, the chat, a chat's own window, and so the iPad's App Exposé, window switcher and Window menu), a Positron item or chat is titled `Positron item`, its asker shown only in the content.
 
 An event takes its form from its item as the store holds it when the event is served, not when it was written. An item that turns Positron keeps its earlier events in the log, and they are served withheld from then on, in sync and the stream alike; so is the event of an item the store no longer holds, since the gateway cannot then tell.
 
-The fleet (`GET /v1/fleet`, CC-22) is none of these forms: it serves each conductor's `title` whole, a Positron conductor's included, since the app keeps the fleet in memory only and never stores it.
+The fleet (`GET /v1/fleet`, CC-22, its `fleet` frames, and the steward detail `GET /v1/stewards/{name}`, C3.7) is none of these forms: it serves every session's and every conductor's `title` whole, a Positron session's and a Positron conductor's included, each session with its `positron` mark, and it serves no said line, doing text or last response of any session, since the app keeps the fleet in memory only and never stores it. A Positron conductor's `purpose`, and its steward detail's `members`, `decisions` and `digest`, are its words too; they are served whole, as its title is, and held under the same memory-only rule. A `fleet` frame carries only a revision and a time. The app keeps the fleet, its frames, the on-screen read's said lines and doing texts, and the session and steward details in memory only, never in its store, its outbox or a log, and drops all of them, whatever their sessions' groups, whenever it purges a Positron item's text: when it leaves the foreground, at a revocation, and on a Mac when it goes to the background, when the screen locks, and after 10 minutes with no click or key press in it. A fleet, on-screen or detail read begun before a purge keeps nothing when it returns after it (the purge's epoch, as for Positron items). "A log" is the app's operational and timing logs and its crash reports: none holds a title, said line, doing line, last response, member, decision or digest text. A test reads the store and the outbox after a fleet load and after a purge and finds none of those texts, nor a title that only the fleet served, and finds the fleet model empty after a purge followed by a late reply. A session detail's navigation title for a Positron session is `Positron item`, as an item's is, its title shown only in the content.
 
 ### 1.7 Examples
 
@@ -496,7 +497,7 @@ A prose question's chat on the direct route (§4.3 row 10, CC-9): the session's 
 | `roster` | a Device (C6.5) | pairing, approval, revocation, and a rekey begun, confirmed or dropped, which turn its `rekey_pending` |
 
 - `seq` is an integer from 1 that only increases. Compaction (C2.5) leaves gaps.
-- Dashboard data, health and counts are never in the log. They travel as stream frames (C2.4) and in the sync response.
+- Dashboard data, health and counts are never in the log. Health and counts travel as stream frames (C2.4) and in the sync response; the dashboard's revision travels as a `fleet` frame, and its snapshot only by `GET /v1/fleet` (C3.7).
 
 ### 2.2 Chat messages (§7)
 
@@ -586,6 +587,9 @@ data: {"seq":1043,"at":"2026-11-07T22:10:02.000Z","type":"item","data":{"id":"qn
 event: counts
 data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"clio":11}}
 
+event: fleet
+data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
+
 : keepalive 2026-11-07T22:10:17.000Z
 
 ```
@@ -593,7 +597,8 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 - The `item` frame's `data` is abbreviated above; a real one carries the whole event.
 - It first replays the events after `after`, then goes live.
 - Log events carry `id:` (their seq) and `event:` (their type), and `data:` holds the whole event as compact JSON on one line, with C0.2's escapes for the characters a reader could take as line ends.
-- `health`, `counts` and, from slice 4, `fleet` frames carry no `id:`.
+- `health`, `counts` and `fleet` frames carry no `id:`.
+- **The `fleet` frame** (CC-52) carries `{"fleet_rev", "at"}` and nothing else: the fleet's revision (C3.7) and the gateway's clock. The gateway sends one to every open stream when `fleet_rev` moves, at most one every 10 s to a stream, the newest revision when it moved more than once in that time; a stream that opens gets none until the next move. While the app shows a fleet view (the Fleet, a session's or a steward's detail, a topic), it reads `GET /v1/fleet` again on a frame whose `fleet_rev` differs from the snapshot's it holds, a lower one included, since a restart begins the count again; it also reads it when such a view opens, on a return to the foreground and on reconnection. While a fleet view is shown it also reads `GET /v1/fleet` every 30 s, counted from its last read of it, whatever the frames, so that ages and greying stay true on a quiet fleet (C3.7). Otherwise it keeps nothing of the frame. The app never writes a frame to its store.
 - A comment line every 15 s.
 - The cursor travels in the query, so it is signed; `Last-Event-ID` is ignored.
 - A dropped stream reconnects after 1, 2, 4, 8, 16, then every 30 s, and syncs before it reopens. The delay resets after a stream that lived 60 s.
@@ -687,7 +692,10 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 | `POST /v1/builds/approve` | sig | no | 200 |
 | `POST /v1/refresh` | sig | no | 202 |
 | `GET /v1/fleet` (CC-22) | sig | | 200 |
+| `GET /v1/sessions?ids=` (CC-53) | sig | | 200 |
+| `GET /v1/sessions/{session_id}` (CC-54) | sig | | 200 |
 | `GET /v1/sessions/{session_id}/pane` | sig | | 200 |
+| `GET /v1/stewards/{name}` (CC-55) | sig | | 200 |
 | `POST /v1/ha/answer` | HA secret | no | 202, C7.3 |
 | `POST /v1/ha/report` | HA secret | no | 200, C7.4 |
 
@@ -699,8 +707,9 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 - **`GET /v1/history?since=<timestamp>&q=<text>&limit=<n>&cursor=<opaque>`** returns `{"items": [Item], "next_cursor": <string or null>, "head": <seq>}`: the items out of the stream that carry a `reason`, newest `reason.at` first and ties by id, the greater first, `limit` 1 to 200 (default 100). `since` and `q` are optional: with no `since` the page reaches back to the oldest item kept. `q` searches on hera, Positron text included, and the results are withheld snapshots like any other. `next_cursor` is `null` on the last page, and a `cursor` not in the form this call gives is 400 `malformed`.
 - **`GET /v1/chats/{chat_id}/messages?before=<seq>&limit=<n>`** (CC-21) returns `{"messages": [ChatMessage], "more": <bool>}`, newest first, `limit` 1 to 200 (default 100), with the text set. A message's place is its `at`, ties by `seq`, since a change to a message gives it a new seq and keeps its `at`; `before` is the seq of one of the chat's messages as the device read it, and the page holds the newest of those placed before that message. It is the only source of a Positron chat's messages, and the app's way to refill a chat after a resync.
 - **`GET /v1/sessions/{session_id}/pane`** returns `{"session_id", "text", "captured_at", "lines"}`. The pane is masked, read-only, and refreshed by the app every 2 s while shown (§6.9). Errors: 404 `not_found` for a session the catalog does not list; 503 `host_unreachable` when its host's last listing failed or the capture fails; 429 `rate_limited` beyond the pace below, and, with `retry_after_s` 1, while the device's previous capture is still in flight.
-- **`GET /v1/fleet`** (CC-22). In slice 1 it returns `{"fleet_rev", "at", "conductors": [Conductor]}`, which is how the app finds the director and the stewards to chat with (§7.8). `fleet_rev` counts from 1 at the gateway's start and grows by one whenever the conductors served change; it is kept in memory, so a restart begins it again. A Conductor is `{"name", "role" ("director" or "steward"), "session_id", "title", "host", "topic", "text_version", "text_ok", "answers_enabled", "running", "chat_id"}`. A steward's `text_version` is its `steward-state.json`'s, `text_ok` says whether its own `CLAUDE.md` carries its version line (C8.5), and `answers_enabled` is C8.5's readiness; `text_version` and `text_ok` are `null` for the director and for a steward whose files were not read. The conductors are those that `agent-deck conductor status` names, which says too whether they are enabled; each one's session is the session of hera's listing that agent-deck names that conductor's, the one into which the gateway types its sends, and its `title` (the director's), `host` and `running` are that session's; a conductor with no such session, and every conductor while they are not enabled, has `session_id` and `chat_id` `null`. Slice 4 adds `hosts`, `sessions` and `topics`, and `fleet` stream frames, in its own contract.
-- **Paced reads** (§13.9), per device, the budgets kept in memory: the three item reads (`?state=open`, `?ids=` and `/{item_id}`) at 30 a minute, a minute's worth at once; the history's pages at 10 a minute likewise, on a budget of their own, since a search reads every item out of the stream; and the pane at 30 a minute likewise, on a third budget, never two within a second. A read beyond its budget is 429 `rate_limited`, its `{n}` and `retry_after_s` the whole seconds until it would be taken, and spends nothing. Sync, the stream, a chat's messages and the fleet are not paced.
+- **`GET /v1/fleet`** (CC-22) returns the dashboard's snapshot, `{"fleet_rev", "at", "sources", "hosts", "sessions", "conductors", "topics"}` (C3.7). Its `conductors`, `[Conductor]`, are how the app finds the director and the stewards to chat with (§7.8). `fleet_rev` counts from 1 at the gateway's start and grows by one whenever the snapshot's content changes (C3.7); it is kept in memory, so a restart begins it again. A Conductor is `{"name", "role" ("director" or "steward"), "session_id", "title", "host", "topic", "text_version", "text_ok", "answers_enabled", "running", "chat_id"}`. A steward's `text_version` is its `steward-state.json`'s, `text_ok` says whether its own `CLAUDE.md` carries its version line (C8.5), and `answers_enabled` is C8.5's readiness; `text_version` and `text_ok` are `null` for the director and for a steward whose files were not read. The conductors are those that `agent-deck conductor status` names, which says too whether they are enabled; each one's session is the session of hera's listing that agent-deck names that conductor's, the one into which the gateway types its sends, and its `title` (the director's), `host` and `running` are that session's; a conductor with no such session, and every conductor while they are not enabled, has `session_id` and `chat_id` `null`. Each Conductor adds `steward`, a steward's own fields, `null` for the director (C3.7). A conductor that is neither the director nor a steward is no Conductor: it is served among the sessions, its `role` `conductor` (C3.7).
+- **`GET /v1/sessions?ids=<id>,<id>`**, the on-screen read, returns the said line and the doing text of the rows on screen; **`GET /v1/sessions/{session_id}`**, a session's detail, adds its whole last response; **`GET /v1/stewards/{name}`**, a steward's detail, adds its members, its newest decisions and, on request, its DIGEST.md (C3.7).
+- **Paced reads** (§13.9), per device, the budgets kept in memory: the three item reads (`?state=open`, `?ids=` and `/{item_id}`) at 30 a minute, a minute's worth at once; the history's pages at 10 a minute likewise, on a budget of their own, since a search reads every item out of the stream; the pane at 30 a minute likewise, on a third budget, never two within a second; the on-screen read (`GET /v1/sessions?ids=`) at 30 a minute likewise, on a fourth; and the two details (`GET /v1/sessions/{session_id}` and `GET /v1/stewards/{name}`) at 30 a minute likewise, on a fifth, so that an inspector that follows the selection (§11) never spends the item reads. A read beyond its budget is 429 `rate_limited`, its `{n}` and `retry_after_s` the whole seconds until it would be taken, and spends nothing. Sync, the stream, a chat's messages and the fleet are not paced.
 - **`GET /v1/router`** returns:
 
   ```json
@@ -824,6 +833,278 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 - **`POST /v1/breaker/reset`** takes `{}` and returns `{"breaker": {"tripped": false, "since": null, "cause": null}}`. 409 `breaker_not_tripped`. The kill switch is never cleared from a device (§13.10).
 - **`POST /v1/presence`**: C2.4.
 
+### 3.7 The fleet (§10; CC-51 to CC-55)
+
+The gateway's fleet collector (§12.2 item 8) builds one snapshot from what it reads on hera, and nothing else: agent-deck's catalog (hera's `list --json` every 10 s, each remote's `remote sessions <name> --json --with-errors` every 60 s, `conductor status --json` every 30 s), each row kept to its named fields; the stewards' files, checked with each of hera's rounds and read again when a file's stamp moves (C8.5); the scanner's `state.json` (C8.7) when its mtime moves; the store's items; `agent-mail channels` every 60 s; and `agent-mail doctor` on hera every 5 minutes. It never runs `agent-mail pending`, `steward-signals signals` or `probe`, each of which writes (§10.5), and it does not read agent-deck's `health --json`. It builds the snapshot again after each read of any of these, and after each change to an item. Every string it serves that a session, a steward or agent-mail wrote is the sanitizer's output (C0.4); the status words' reasons (C3.8) and the doing lines (C11.9) are the gateway's own.
+
+**`GET /v1/fleet`** returns:
+
+| Key | Value |
+|---|---|
+| `fleet_rev` | int, below |
+| `at` | timestamp: the gateway's clock |
+| `sources` | `{"conductors", "stewards", "channels", "mail_doctor"}`, each `{"period_s", "as_of"}`: its refresh period, 30, 10, 60 and 300, and the time of its last good read, `null` before one; `channels` adds `truncated`, `true` when agent-mail cut its text at 8 KB, so that topics past the cut are missing |
+| `hosts` | `[Host]`: hera first, then each remote in `remote list`'s order |
+| `sessions` | `[Session]`: by host in `hosts`' order, then in the listing's order |
+| `conductors` | `[Conductor]`: CC-22's (C3.2), in `conductor status`'s order, each with `steward` |
+| `topics` | `[Topic]`: in `agent-mail channels`' order |
+
+**Which source each value is as of** (§10.4):
+
+| Value | Its source's `period_s` and `as_of` |
+|---|---|
+| a Session, its `status`, `reason` and `last_activity_at`, and its doing line | its host's |
+| a Conductor's `session_id`, `title`, `host` and `running` | `sources.conductors` |
+| a Conductor's `steward` | `sources.stewards` |
+| a Topic, and the Topics section | `sources.channels` |
+| a Host's `mail_paused` | `sources.mail_doctor` |
+| a said line and `last_response` | 60 s, against the read's own `as_of` |
+
+`open_items`, `chat_id` and `open_questions` come from the store and are never grey.
+
+**Ages and grey.** The app judges a value's age against the snapshot's own `at`, not its clock: a value is grey, and reads `as of {time}` (C11.10), when `at` is more than three of its source's `period_s` after that source's `as_of`, or that `as_of` is `null`; a said line or a last response, when the `at` of the read that served it is more than 180 s after its `as_of`, the on-screen read's `at` or the session detail's. A row's age (`last_activity_at`, §10.4) is the snapshot's `at` less `last_activity_at`, plus the time the device's clock has run since it read that snapshot. A snapshot read more than 90 s ago by the device's clock while a fleet view is shown greys every value, and the Fleet's header adds `as of {time}`, `{time}` from the snapshot's `at`, after its first segment (C10.2). The app reads the snapshot every 30 s while a fleet view is shown (C2.4), so a quiet fleet neither freezes nor greys.
+
+**An older gateway.** A gateway before this contract serves `{fleet_rev, at, conductors}` alone; by C0.2 its `sources`, `hosts`, `sessions` and `topics` read `null`, which differs from `[]`. While `sessions` is `null` the app shows the Fleet as slice 1's conductors list (Stewards and conductors only, with `Lines.conductor`'s line and no word), shows no header counts, no Topics and no host sections, makes no on-screen read and opens no session or steward detail, and still opens chats by `POST /v1/chats` and the pane by its own call. A Conductor without `steward` is shown with no steward fields. A 404 `not_found` (not `session_not_listed` or `not_a_steward`) from `GET /v1/sessions/{session_id}`, `GET /v1/sessions?ids=` or `GET /v1/stewards/{name}` means the same, and the app reads the snapshot again rather than showing the refusal's line. The app's tests show the Fleet against a snapshot of that form.
+
+A **Host**:
+
+| Field | Type | Null | Rule |
+|---|---|---|---|
+| `host` | string | no | `hera`, or the remote's name as `remote list` gives it |
+| `reachable` | bool | no | its last listing was got; a remote that `remote list` no longer names leaves `hosts` |
+| `since` | timestamp | no | when `reachable` last changed, or when the host was first tried |
+| `as_of` | timestamp | yes | when its last good listing was got; `null` if never |
+| `period_s` | int | no | its listing's period: 10 for hera, 60 for a remote |
+| `listed` | int | no | its sessions in `sessions` |
+| `archived` | int | no | its sessions that agent-deck lists `archived`, which `sessions` leaves out and the host's line counts (§10.1) |
+| `mail_paused` | bool | yes | hera's only: `true` when `agent-mail doctor`'s last good read reported its pause, `false` when it printed `paused: no`; `null` before a good read, and on every other host, whose doctor the gateway does not run |
+
+A **Session**:
+
+| Field | Type | Null | Rule |
+|---|---|---|---|
+| `id` | string | no | C0.5's session id |
+| `host` | string | no | its host's `host` |
+| `title` | string | yes | agent-deck's title, whole, a Positron session's included (C1.6) |
+| `tool` | string | yes | agent-deck's `tool` as listed |
+| `group` | string | yes | agent-deck's group |
+| `positron` | bool | no | C1.1's rule: the Positron group or a group under it, a Positron-only host, or a session the gateway cannot place |
+| `role` | string | yes | for a session of hera's listing whose row names a `conductor_name`: `director` or `steward` only for the one session that `executors.conductor.session_of_conductor` picks for a name that `conductor status` names and that is `director` or C0.5's `<steward>`, whether or not conductors are enabled; `conductor` for every other such session, a second session under the director's or a steward's name included; `null` for every other session, and for every remote session, whose row carries no `conductor_name` |
+| `conductor` | string | yes | that `conductor_name` |
+| `status` | string | no | its word, C3.8 |
+| `reason` | object | no | `{"code", "text"}`, with no `at` (not C1.5's Reason): the word's reason, C3.8 |
+| `as_of` | timestamp | yes | its host's `as_of`: every value of the row is as of that listing |
+| `last_activity_at` | timestamp | yes | agent-deck's `last_activity_at`, read in any of its three forms (§10.3), as C0.3's |
+| `open_items` | [string] | no | the ids of the items whose `asker.session_id` is this session and that are open: in the unread stream, or `held`, `sending` or `awaiting_confirmation`; oldest `since` first |
+| `chat_id` | string | yes | `chat:<session>` when the store holds that chat, else `null`; `POST /v1/chats` opens one (C3.4) |
+
+- A Session carries no said line, no doing text and no last response, for any session: the on-screen read and the session detail serve them (below). So no value of the snapshot moves with a session's every turn, and the snapshot holds no Positron session's words but its title (C1.6).
+- Archived sessions are left out and counted in their host's `archived`. A host whose listing fails keeps its last good listing: its sessions stay as that listing left them, each `unreachable` (C3.8), its row's `as_of` that listing's (§10.4).
+- A remote's row carries no `background_work` and no `conductor_name` (agent-deck's `internal/session/ssh.go`), so a remote session's `role` and `conductor` are `null`, and its Working or Idle rests on its `substate_detail` (C3.8).
+- A conductor that is neither the director nor a steward is no Conductor: it is a Session with `role` `conductor`, and a chat with it goes by the direct route as any session's does (C3.4, C8.6). The director's and the stewards' sessions are Sessions too, with their `role`; the app shows a Session under Stewards and conductors, and not again under its host, only when a Conductor's `session_id` names it; a Session with `role` `director` or `steward` that no Conductor's `session_id` names (while conductors are not enabled, for one) shows under its host with its role mark. A Conductor with `session_id` `null` shows its name, `+{topic}` for a steward, and `not running`, with no word.
+- **The app's sections** (§10.1). **Needs you** lists every Session whose `status` is `needs_you`, a steward's and the director's included, oldest `last_activity_at` first, and `{n}` in `Needs you {n}` counts those sessions. A session listed there is not listed again under its host; a steward's or the director's session listed there keeps its Conductor's row in Stewards and conductors too. **Stewards and conductors** lists the Conductors in their order. **Topics** lists the topics. **Sessions · {host}** lists, in `hosts`' order, each host's other sessions (those neither in Needs you nor named by a Conductor's `session_id`), in the snapshot's order, those with `status` `stopped` in its collapsed `Stopped {n} ›`.
+- **Values this build does not know.** The app decodes the snapshot row by row: a Session, Host, Conductor or Topic it cannot read is left out and the rest shows. A `status` outside C3.8's nine shows no word, only its `reason.text` as it stands, sorts after `idle` and before `stopped`, and counts in no section but its host's. An unknown `role` reads as `null`; an unknown `doorbell` shows nothing; an unknown `by` reads `other`; a `last_response.format` other than `markdown` is shown as plain text. `reason.code` is never shown, so an unknown code changes nothing.
+
+A Conductor's **`steward`** is `null` for the director, and for a steward:
+
+| Field | Type | Null | Rule |
+|---|---|---|---|
+| `status` | object | yes | STATUS's line (C8.5): `{"at", "tick", "open", "active", "waiting_john", "last_post_at", "doorbell"}`, `at` its stamp, `tick` its cadence in minutes, `last_post_at` `null` when the line gives no stamp, `doorbell` `ok` when STATUS writes `ok`, `missing` for any other value; `null` when STATUS is missing or out of its form |
+| `stale` | bool | no | `status.at` is more than two ticks before the snapshot's `at` (§10.2); `false` while `status` is `null` |
+| `paused_since` | timestamp | yes | steward-state.json's `paused` (S4, C8.5); `null` while the key is absent |
+| `open_questions` | [string] | no | the ids of its `stq:` items that are open, as a Session's `open_items` are |
+| `purpose` | string | yes | the text under TOPIC.md's `## Purpose`, up to the next heading, its blank lines at either end removed, cut at 500 characters with `…`; `null` when TOPIC.md has none |
+
+A **Topic**, one for each channel line of `agent-mail channels`:
+
+| Field | Type | Null | Rule |
+|---|---|---|---|
+| `channel` | string | no | C0.5's `<channel>` |
+| `purpose` | string | no | as agent-mail prints it |
+| `posts_7d` | int | no | its posts in the last 7 days |
+| `last_post_at` | timestamp | yes | its newest post's stamp; `null` for `none` |
+| `subscribers` | [string] | no | the names `subscribers listed:` gives, in its order; `[]` for `none`. agent-mail lists them from the peers' member records, so they are approximate |
+| `steward` | string | yes | the steward whose TOPIC.md heading names this channel while its topic is open, else `null` |
+
+**What the gateway runs of agent-mail** (§10.5). The CLI's path is the configuration's `agent_mail`. It runs exactly two command lines, with no name and nothing more, and refuses to build any other: `<agent_mail> channels` and `<agent_mail> doctor`, each with a 15 s timeout.
+- **`channels`**, every 60 s. Its text is agent-mail's `channels_text` with no name: a first line `agent-mail: <n> channel(s)`; one line per channel, `+<channel>[ (<marks>)][ (pinned)]: <purpose>; <n> post(s) in 7 days; last post <stamp or none>; subscribers listed: <names, comma and space between, or none>`; the `known sessions` line; and, where the text passed 8 KB, the marker `[... the rest is cut at 8 KB]`, which sets `truncated`, in place of the lines it cut; then, after the cut marker where there is one, the line `bound name none; host <host>; watch backend <backend>; mailbox on NFS: <yes (<kind>), no (<kind>) or not checked>`, which agent-mail always prints last. Lines after the first that do not begin with `+` are passed over. Each channel line is read from its right end, so that a purpose holding `; ` survives: the subscribers after the last `; subscribers listed: `, the stamp after the last `; last post ` before it, the count before ` post(s) in 7 days`, and the purpose between the first `: ` after the channel and its marks and that count. A stamp is agent-mail's `YYYYMMDDTHHMMSSZ`, with or without six digits of fraction. A run that exits other than 0 or times out, or text whose first line is out of that form, or any line that begins with `+` and is out of it, or a count of channel lines other than the first line's when no cut marker is present, is a failed read: the topics stay as the last good read left them, and C10.1's `sources.channels` says so. It never serves no topics in place of a failed read.
+- **`doctor`**, on hera every 5 minutes. It exits 1 whenever it reports a finding, so exits 0 and 1 are both read. A line `paused: no` sets hera's `mail_paused` `false`; a line that begins `finding: paused: ` sets it `true`. A run that exits otherwise or times out, or prints neither, is a failed read: the mark stays as the last good read left it, and `sources.mail_doctor` says so.
+
+**`fleet_rev`** (CC-51) counts from 1 at the gateway's start, in memory, and grows by one whenever the snapshot's content changes: any value except `fleet_rev`, `at`, the `as_of` of a source, a host or a session, and a session's `last_activity_at`. So a session's activity, a background job's elapsed time and a listing that finds nothing new move nothing; a word, a reason, a title, an item opened or closed, a STATUS rewritten, a post on a topic and a host's reach do. The passing of time moves it only where a value turns on it: a steward's `stale` turning true at the first build after its second tick lapses, and a limit's reset time passing. The app ages times itself (§10.4). The `fleet` frame (C2.4) follows each move.
+
+**`GET /v1/sessions?ids=<id>,<id>`**, the on-screen read (CC-53), at most 50 ids, returns:
+
+```json
+{"sessions": [{"id": "7f6e5d4c-1794002400", "said": "Pushed a59751f: the ledger check now reads both archive formats.",
+               "said_at": "2026-11-12T21:39:12.000Z", "doing": "workflow: ledger-check · 3/5 · 6m12s",
+               "as_of": "2026-11-12T22:19:40.000Z"}],
+ "at": "2026-11-12T22:20:05.000Z"}
+```
+
+- `said` is the first line holding more than white space of the session's last response, read by `agent-deck session output --json [--if-version <v>] <id>`, or for a remote's session `agent-deck remote <name> session output --json [--if-version <v>] <id>`, with its escape sequences removed, sanitized, and cut at 200 characters with `…`; `null` when the session has no last response. `said_at` is that response's `timestamp` read by `catalog.parse_time` and served as C0.3's; `null` when it is missing, empty or names no zone. `as_of` is when the read that `said` comes from was made, `null` when none has been.
+- `doing` is the session's doing line (C11.9), from its row as of its host's listing; `null` when it does nothing that line names. A row shows `doing: {doing}` while `doing` is not `null`, else `said {time} "{said}"` while `said` is not `null`, `{time}` from `said_at`, and `said "{said}"` when `said_at` is `null`; else no line.
+- The request is the only signal of which rows are on screen (§10.7): the gateway reads a session's last response for this call alone, and nothing is recorded of who asked. The app asks for the sessions whose rows it shows when that set changes, at most once every 2 s, and again 30 s after its last ask while rows stay on screen; with more than 50 rows on screen it asks for the first 50 in screen order. The response lists the sessions in the request's order, each once.
+- **Its pace.** For this call, each session's `session output` runs at most once in 60 s, for all devices together; between, the session is served from the gateway's cache. Each call after the first sends `--if-version` with the `content_version` last read, and an `unchanged` answer keeps the cached line with the new `as_of`. At most 4 calls to remote hosts and 8 to hera run at once, in all; a session whose read would pass either cap is served from the cache this time. The call waits at most 5 s for the reads it started, then answers with what the cache holds; a read still running finishes into the cache. A session whose host is unreachable is not read, and is served from the cache. A read that fails leaves the cache as it was, and a failed read of a hera session sets `sources.session_output` (C10.1).
+- An id that is no listed session, an archived one included, is left out. No `ids`, more than 50, or an id out of C0.5's form is 400 `malformed`. Beyond the device's budget (C3.2) it is 429 `rate_limited`.
+- It serves a Positron session's said line and doing text whole: it is one of C1.6's six calls.
+
+**`GET /v1/sessions/{session_id}`**, a session's detail (CC-54), returns `{"session", "said", "said_at", "doing", "last_response", "as_of", "at"}`, as the examples below show whole, `at` the gateway's clock.
+
+- `session` is the Session as the snapshot serves it, word, reason, `open_items` and `chat_id` included. `said`, `said_at`, `doing` and `as_of` are the on-screen read's.
+- `last_response` is the session's last response whole: `text` with its escape sequences removed and sanitized, cut at the last line end within 64 KiB of UTF-8, or, with no line end within it, at the last whole character within it, `truncated` then `true`; `format` `markdown`; `at` its `timestamp`, read as `said_at` is, `null` when agent-deck gives no `timestamp` or one that is empty or names no zone. It is `null` when the session has none.
+- The gateway reads `session output --json --if-version` for it when its cached read is older than 10 s, under the on-screen read's caps and its 5 s wait; a session whose host is unreachable is not read, and the detail serves the cache and the last listing, its word `unreachable`. The app reads the detail again every 30 s while it is shown, and on a `fleet` frame whose snapshot changes the session's row.
+- Chat and Pane need nothing more: a Chat calls `POST /v1/chats` with `{"session": <id>}` (C3.4), which answers `created: false` for a chat that exists, so that hera holds the chat the app opens; `chat_id` is information; the Pane reads `GET /v1/sessions/{session_id}/pane`, and its attach command is built from `session.host` and `session.id` (§6.9).
+- A session the catalog does not list, an archived one included, is 404 `session_not_listed`; an id out of C0.5's form, 400 `malformed`. It spends the device's detail budget (C3.2).
+- It serves a Positron session's text whole: it is one of C1.6's six calls.
+
+**`GET /v1/stewards/{name}`**, a steward's detail (CC-55), and `GET /v1/stewards/{name}?digest=1`, return:
+
+```json
+{"conductor": {…},
+ "members": [{"name": "nix-1", "host": "hera", "harness": "claude"}],
+ "decisions": [{"decision": "D-7", "at": "2026-11-12T21:40:00.000Z", "q_id": "nix-4", "letter": "A", "option": "pin",
+                "by": "john", "who": "John, in my session (pane, Discord or app, not distinguishable)"}],
+ "digest": null}
+```
+
+- `conductor` is the steward's Conductor as the snapshot serves it, its `steward` fields included.
+- `members` are the rows of TOPIC.md's `## Members` table, `| name | host | harness |`, each cell as written; `[]` when the table is missing.
+- `decisions` are the last five of the lines the reader keeps (those stamped at or after steward-state.json's `topic_since`), in the file's order, the last first, as C8.5 reads them: `decision` its `D-n`, `at` its stamp, `q_id` and `letter` `null` for `-`, `option` its option text, `by` `john`, `default`, `worker` or `other` by the `by:` field's form (C8.5), and `who` that field as written.
+- `digest` is `null` unless the query is `digest=1`; then it is `{"text", "at", "truncated"}`: DIGEST.md's text, cut at the last line end within 32 KiB of UTF-8, or, with no line end within it, at the last whole character within it, `truncated` then `true`, and `at` its mtime; `null` when the file is missing or cannot be read. It is read only then.
+- A name that is no steward `conductor status` names is 404 `not_a_steward`, as for the digest call (C3.4); any other query is 400 `malformed`. It spends the device's detail budget (C3.2).
+
+**Examples.** A snapshot at 14:20 in hera's zone: on hera, a session that waits on John, a Positron session at work, the director's and a steward's sessions; on andoria-08, a session whose background workflow its `substate_detail` names; clio unreachable since 12:14, its session as of its last listing; the director and one steward; a stewarded topic and one with no steward. A real snapshot lists every session of every host; `listed` counts those shown here.
+
+```json
+{
+  "fleet_rev": 12, "at": "2026-11-12T22:20:05.000Z",
+  "sources": {"conductors": {"period_s": 30, "as_of": "2026-11-12T22:19:50.000Z"},
+              "stewards": {"period_s": 10, "as_of": "2026-11-12T22:20:01.000Z"},
+              "channels": {"period_s": 60, "as_of": "2026-11-12T22:19:31.000Z", "truncated": false},
+              "mail_doctor": {"period_s": 300, "as_of": "2026-11-12T22:17:00.000Z"}},
+  "hosts": [
+    {"host": "hera", "reachable": true, "since": "2026-11-12T16:00:01.000Z", "as_of": "2026-11-12T22:20:01.000Z",
+     "period_s": 10, "listed": 4, "archived": 2, "mail_paused": false},
+    {"host": "andoria-08", "reachable": true, "since": "2026-11-12T16:00:03.000Z", "as_of": "2026-11-12T22:19:12.000Z",
+     "period_s": 60, "listed": 1, "archived": 0, "mail_paused": null},
+    {"host": "clio", "reachable": false, "since": "2026-11-12T20:14:00.000Z", "as_of": "2026-11-12T20:13:02.000Z",
+     "period_s": 60, "listed": 1, "archived": 0, "mail_paused": null}
+  ],
+  "sessions": [
+    {"id": "0a1b2c3d-1794000000", "host": "hera", "title": "ares-pipeline", "tool": "claude", "group": "my-sessions",
+     "positron": false, "role": null, "conductor": null,
+     "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
+     "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:08:10.000Z",
+     "open_items": ["qna:2b3b5c56de32"], "chat_id": null},
+    {"id": "9b8a7c6d-1794005000", "host": "hera", "title": "positron-eval-harness", "tool": "claude", "group": "Positron",
+     "positron": true, "role": null, "conductor": null,
+     "status": "working", "reason": {"code": "turn_running", "text": "turn running"},
+     "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:19:58.000Z",
+     "open_items": [], "chat_id": null},
+    {"id": "3c4d5e6f-1794001200", "host": "hera", "title": "conductor-director", "tool": "codex", "group": "conductor",
+     "positron": false, "role": "director", "conductor": "director",
+     "status": "idle", "reason": {"code": "at_prompt", "text": "at its prompt"},
+     "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:19:24.000Z",
+     "open_items": [], "chat_id": "chat:3c4d5e6f-1794001200"},
+    {"id": "5e6f7a8b-1794003600", "host": "hera", "title": "conductor-nix-steward", "tool": "claude", "group": "conductor",
+     "positron": false, "role": "steward", "conductor": "nix-steward",
+     "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
+     "as_of": "2026-11-12T22:20:01.000Z", "last_activity_at": "2026-11-12T22:11:02.000Z",
+     "open_items": ["stq:nix-steward:nix-4"], "chat_id": "chat:5e6f7a8b-1794003600"},
+    {"id": "7f6e5d4c-1794002400", "host": "andoria-08", "title": "ledger-semantics", "tool": "claude", "group": "my-sessions",
+     "positron": false, "role": null, "conductor": null,
+     "status": "working", "reason": {"code": "background_workflow", "text": "background workflow running"},
+     "as_of": "2026-11-12T22:19:12.000Z", "last_activity_at": "2026-11-12T22:19:01.000Z",
+     "open_items": [], "chat_id": null},
+    {"id": "1a2b3c4d-1794000600", "host": "clio", "title": "pi-translate", "tool": "pi", "group": "my-sessions",
+     "positron": false, "role": null, "conductor": null,
+     "status": "unreachable", "reason": {"code": "host_unreachable", "text": "clio unreachable since 12:14"},
+     "as_of": "2026-11-12T20:13:02.000Z", "last_activity_at": "2026-11-12T20:05:40.000Z",
+     "open_items": [], "chat_id": null}
+  ],
+  "conductors": [
+    {"name": "director", "role": "director", "session_id": "3c4d5e6f-1794001200", "title": "conductor-director",
+     "host": "hera", "topic": null, "text_version": null, "text_ok": null, "answers_enabled": false, "running": true,
+     "chat_id": "chat:3c4d5e6f-1794001200", "steward": null},
+    {"name": "nix-steward", "role": "steward", "session_id": "5e6f7a8b-1794003600", "title": "nix-steward",
+     "host": "hera", "topic": "nix-config", "text_version": 1, "text_ok": true, "answers_enabled": true, "running": true,
+     "chat_id": "chat:5e6f7a8b-1794003600",
+     "steward": {"status": {"at": "2026-11-12T22:11:00.000Z", "tick": 15, "open": 6, "active": 2, "waiting_john": 1,
+                            "last_post_at": "2026-11-12T22:00:12.000Z", "doorbell": "ok"},
+                 "stale": false, "paused_since": null, "open_questions": ["stq:nix-steward:nix-4"],
+                 "purpose": "Keep nix-config's pins and host rollouts agreed across the fleet (John, in this pane, 20261102T180000Z)"}}
+  ],
+  "topics": [
+    {"channel": "fleet", "purpose": "Fleet-wide notices; every host reads them", "posts_7d": 3,
+     "last_post_at": "2026-11-11T17:02:44.000Z", "subscribers": [], "steward": null},
+    {"channel": "nix-config", "purpose": "nix-config changes, pins and host rollouts", "posts_7d": 12,
+     "last_post_at": "2026-11-12T18:48:03.000Z", "subscribers": ["ares-1", "nix-1", "nix-steward"], "steward": "nix-steward"}
+  ]
+}
+```
+
+The detail of the session that waits on John, as `GET /v1/sessions/0a1b2c3d-1794000000` returns it a moment later; its open item is C1.7's first example.
+
+```json
+{
+  "session": {"id": "0a1b2c3d-1794000000", "host": "hera", "title": "ares-pipeline", "tool": "claude", "group": "my-sessions",
+              "positron": false, "role": null, "conductor": null,
+              "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"},
+              "as_of": "2026-11-12T22:20:11.000Z", "last_activity_at": "2026-11-12T22:08:10.000Z",
+              "open_items": ["qna:2b3b5c56de32"], "chat_id": null},
+  "said": "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index.",
+  "said_at": "2026-11-12T22:08:09.000Z",
+  "doing": null,
+  "last_response": {"text": "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index.\n\n| File | Change | Lock |\n|---|---|---|\n| (1) | renames columns | short |\n| (2) | rewrites the index | about 4 min |\n\nWrite the migration for file (2) only, or both?",
+                    "format": "markdown", "at": "2026-11-12T22:08:09.000Z", "truncated": false},
+  "as_of": "2026-11-12T22:20:12.000Z",
+  "at": "2026-11-12T22:20:12.000Z"
+}
+```
+
+### 3.8 The status word (§10.2; CC-56)
+
+The gateway derives each session's word and its reason; the app maps `status` to its word and shows `reason.text` as it stands (C11.0). The first row of the table whose condition holds decides, in the table's order, which is the words' precedence: `unreachable`, `needs_you`, `error`, `limited`, `paused`, `stale`, `working`, `idle`, `stopped`. Unreachable comes first because every other value of its row is then as of the host's last listing. The terms the conditions use:
+- **Asked items**: the session's items in the unread stream whose kind is `poll`, `yesno` or `chat`. A notice never makes a session Needs you: a stall notice makes it Stale.
+- **A steward's session** is the Session whose `role` is `steward` (C3.7); **its Conductor** is the Conductor whose `name` is the Session's `conductor`.
+- **Halted**: status `stopped`, or `queued` (agent-deck's launch held for its group's `max_concurrent` cap, `internal/session/instance.go`).
+- **The background kind**, R2's `background_kind` (`director/direct_threads.py` at 38a1822, C8.4's readiness rule), one rule for the dashboard and for a chat's readiness: the row's `background_work.kind` when it carries one, and `unknown` for a kind other than `workflow`, `agent`, `bash`, `monitor` and `watcher`; else `watching` for substate `watching`; else, for substate `background-work`, the kind its `substate_detail` begins with, as a whole word (`workflow`, `agent`, `bash`, `monitor`, `watcher`; `<n> shell` or `<n> shells` reads `bash`, and `<n> watching` reads `watching`), else `shell` when the detail holds one of the whole words `sleep`, `watch`, `sh -c`, `bash -c`, `tail` or `shell`, else `tool`; and none when there is no such detail. A remote's row, which has no `background_work`, is read by its `substate_detail` alone.
+- **Busy**: substate `running`; or a background kind of `workflow`, `agent`, `unknown` or `tool`; or no background kind and status `running`. A halted session is never busy. **Idle work** is a background kind of `bash`, `shell`, `monitor`, `watcher` or `watching`: a doorbell, a tick or a test run in the background leaves the session at its prompt, and its reason says what runs.
+- **The session's location** is the `where` that the last pass's `session_ids` maps to the session's id, else `local/<title>` on hera or `<remote>/<title>`.
+
+| Order | `status` | Word | When | `reason.code` | `reason.text` |
+|---|---|---|---|---|---|
+| 1 | `unreachable` | Unreachable | its host's last listing failed (`reachable` false); `{time}` is the host's `since` | `host_unreachable` | `{host} unreachable since {time}` |
+| 2 | `needs_you` | Needs you | it has asked items, or it is a steward's session, not halted, whose STATUS has `waiting-john` above 0; `{n}` is the number of its asked items, for a steward's session that is not halted the greater of that and `waiting-john` | `waiting_on_you` | `{n} waiting on you` |
+| 2 | `needs_you` | Needs you | substate `interactive-menu`, with none of its `open_items` of kind `poll`, `yesno` or `chat` (so that a menu answered and in flight, `held`, `sending` or `awaiting_confirmation`, falls through to the rows below) | `menu_open` | `menu open, not yet in the inbox` |
+| 3 | `error` | Error | not halted, substate `auth-401` | `auth_failed` | `authentication failed` |
+| 3 | `error` | Error | not halted, substate `account-blocked` | `account_blocked` | `account blocked` |
+| 3 | `error` | Error | not halted, substate `model-unavailable` | `model_unavailable` | `model unavailable` |
+| 3 | `error` | Error | not halted, substate `process-exited`; `{n}` its `exit_code`, the second line when the row gives none | `process_exited` | `process exited with code {n}`; `process exited` |
+| 3 | `error` | Error | not halted, substate `unknown-exit` | `exited_unknown` | `exited for an unknown reason` |
+| 3 | `error` | Error | status `error`, its substate none of these rows' nor `usage-limit` or `model-limit` | `error` | `agent-deck reports an error` |
+| 3 | `error` | Error | a status that is missing, or other than `running`, `waiting`, `idle`, `starting`, `queued`, `stopped` and `error` | `status_unknown` | `agent-deck status not known` |
+| 4 | `limited` | Limited | not halted, substate `usage-limit`; `{time}` the earliest `scheduled_for` at or after the snapshot's `at` among the `session_limit_continue_jobs` entries of state.json whose `where` is the session's location (keyed `<where>\|<slot>`; the scanner keeps past entries, which are ignored), read as an ISO 8601 time with its offset (`catalog.parse_time`); the second line when there is none | `usage_limit` | `usage limit, resets {time}`; `usage limit` |
+| 4 | `limited` | Limited | not halted, substate `model-limit`; `{time}` as for `usage_limit` | `model_limit` | `model limit, resets {time}`; `model limit` |
+| 5 | `paused` | Paused | not halted, a steward's session whose Conductor's `steward.paused_since` is not `null` (S4); `{HH:MM}` from that stamp | `paused` | `paused since {HH:MM}Z` |
+| 6 | `stale` | Stale | not halted, a steward's session whose Conductor's `steward.stale` is `true` (C3.7); `{HH:MM}` from STATUS's stamp | `status_old` | `no STATUS since {HH:MM}Z` |
+| 6 | `stale` | Stale | not halted, a `page:` item whose `native.kind` is `stall` in the session's `open_items`; `{time}` the `last_change_epoch` of state.json's `progress_watch` for its location, the second line when there is none | `no_progress` | `no pane progress since {time}`; `no pane progress for 30 min` |
+| 7 | `working` | Working | status `starting` | `starting` | `starting` |
+| 7 | `working` | Working | busy by substate `running`, or busy with no background kind (status `running`, as at hook-lag's first sample) | `turn_running` | `turn running` |
+| 7 | `working` | Working | busy, background kind `workflow` | `background_workflow` | `background workflow running` |
+| 7 | `working` | Working | busy, background kind `agent` | `background_agent` | `background agent running` |
+| 7 | `working` | Working | busy, background kind `unknown` or `tool` | `background_work` | `background work running` |
+| 8 | `idle` | Idle | status `waiting`, `idle` or `running`, not busy, background kind `bash` or `shell` | `at_prompt_shell` | `at its prompt; a background shell runs` |
+| 8 | `idle` | Idle | status `waiting`, `idle` or `running`, not busy, background kind `monitor` | `at_prompt_monitor` | `at its prompt; a monitor runs` |
+| 8 | `idle` | Idle | status `waiting`, `idle` or `running`, not busy, background kind `watcher` or `watching` | `at_prompt_watcher` | `at its prompt; a watcher is armed` |
+| 8 | `idle` | Idle | status `waiting` or `idle`, with no background kind | `at_prompt` | `at its prompt` |
+| 9 | `stopped` | Stopped | status `queued` | `queued` | `queued; starts when its group has room` |
+| 9 | `stopped` | Stopped | status `stopped` | `stopped` | `stopped` |
+
+- Every `reason.text` is fixed text with C11.0's placeholders, and quotes no session's words, a Positron session's included: `{host}` a host, `{n}` a number, `{time}` hera's local `HH:MM`, and `{HH:MM}` a steward's UTC time.
+- Paused needs S4 in the steward's own text (C8.5). Until it lands no steward writes `paused`, and a paused steward reads Idle or Stale.
+- A session's word moves only with its row, its items, its steward's files, state.json and a limit's reset time passing, so `reason.text` changes only with them, and `fleet_rev` follows.
+
 ## 4. Request signatures (§13.4, §12.7 checks 1 and 2; CC-25)
 
 ### 4.1 Headers
@@ -908,6 +1189,13 @@ The gateway, in this order: caps and per-address rate; header grammar (C4.1); `c
 - The app built for the Simulator refuses a QR code with `env=prod`, and a device build refuses `env=dev`. On a Mac, which runs both, the Debug build is the development gateway's and refuses `env=prod`, and the Release build is production's and refuses `env=dev`.
 - A Mac's two builds share a bundle id, so each names its keys and its store by its environment: the keychain service `agentinbox.keys` and the store directory `AgentInbox` for the Release build, `agentinbox.keys.dev` and `AgentInbox-dev` for the Debug build, the store directory in Application Support inside the app's sandbox container. A Debug pairing never replaces a Release build's keys or store. An iPhone or iPad build keeps the one service and directory of its one environment.
 - Without attestation, production cannot tell a software key from a Secure Enclave key; these refusals stop honest mistakes, and the factor and the comparison code stop the rest (§13.3).
+
+**The development fleet and the dashboard** (§10, §18). The fixture fleet reaches every row of C3.8 that its stand-ins can show, so that the gateway's tests and the app's runs against the development gateway see every word without the live fleet:
+- **`fleet.json`** (`<state>/fleet/fleet.json`), from which agent-deck's stand-in answers, holds `sessions`, hera's rows, each with the fields agent-deck lists and the catalog keeps: `status`, `substate`, `substate_detail`, `background_work` (`{"kind", "count", "task", "step", "steps", "elapsed", "source"}`, left out when nothing is in flight), `archived`, `exit_code`, `group`, `conductor_name` and `last_activity_at`; `remotes`, `[{"name": "dev-remote", "reachable": <bool>, "sessions": [<row>]}]`, whose rows carry neither `background_work` nor `conductor_name`, as a remote's do; `outputs`, `{<session id>: {"content", "timestamp"}}`; `conductors`, the director's and each steward's as `conductor status --json` gives them, beside `conductors_enabled`; and `mail`, `{"channels": [{"name", "purpose", "posts_7d", "last_post", "subscribers"}], "paused": <bool>}`.
+- **Its sessions** include, beside the menu, prose, permission-dialog and steward sessions: one `running` with substate `running`; one `running` with a `workflow` background job; one `waiting` whose only background work is a `bash` doorbell; one with substate `usage-limit` whose `session_limit_continue_jobs` entry the fleet writes into its own `state.json`; one `error` with `auth-401`; one with `process-exited` and an `exit_code`; one `stopped`; one `queued`; one `archived`; one `running` with `hook-lag`; one with a stall page in its pass and a `progress_watch` entry; one in the `Positron` group, `dev-positron`; the director's, a Codex session whose `conductor_name` is `director`; a conductor that is neither, `dev-ops`; a second steward, `dev-quiet-steward`, whose STATUS is older than two ticks and whose steward-state.json holds `paused`; DIGEST.md and DECISIONS.md lines for `dev-steward`; and on `dev-remote`, one session whose `substate_detail` names a workflow and one whose names a shell.
+- **agent-deck's stand-in** answers, beside its calls of today: `remote list --json` with `[{"name": "dev-remote"}]`; `remote sessions dev-remote --json --with-errors` with the envelope of its rows, or, while the remote is not `reachable`, `{"sessions": null, "errors": [{"remote": "dev-remote", "error": "dev-remote unreachable (development fleet)"}]}`; `remote dev-remote session output --json [--if-version <v>] <id>` and `remote dev-remote session output --pane --json <id>`, refused with exit 1 while the remote is not `reachable`; `session output --json` with `timestamp` beside `content` and `content_version`, from `outputs`; and `conductor status --json` with `enabled` from `conductors_enabled`. Anything else is still refused with exit 2.
+- **agent-mail's stand-in**, `devbin/agent-mail`, answers `channels` with no name, in agent-mail's own text (C3.7) made from `mail.channels`, ending with the `known sessions` line and the `bound name none; host <host>; …` line as agent-mail's does, and `doctor` with no name, which prints `paused: no` and exits 0, or `finding: paused: <path> exists, so this host sends nothing and rings no doorbell` and exits 1 while `mail.paused`. Anything else, `pending`, `signals` and `probe` among them, is refused with exit 2, nothing written. The development configuration points `agent_mail` at it, as it points `agent_deck` at agent-deck's.
+- **`agent-inbox --env dev dev-fleet set`** changes the fleet while the app watches: `dev-fleet set <title> [status=<s>] [substate=<s>] [detail=<text>] [background=<kind>[:<task>] | background=none] [archived=<bool>]` for a session of hera's or `dev-remote`'s; `dev-fleet set --remote dev-remote reachable=<bool>`; and `dev-fleet set --mail paused=<bool>`. It rewrites `fleet.json` whole, by a temporary file and a rename; the catalog's next round reads the change, and the `fleet` frame follows (C2.4). It is refused, exit 1 with its reason on stderr, by the production gateway's configuration, as `dev-fleet up` and the other dev-fleet commands are (`cli._dev_fleet`).
 
 ## 5. The display digest (§4.9, §13.5; CC-27)
 
@@ -1354,7 +1642,7 @@ On a non-zero exit or a timeout, the gateway looks the event up read-only. A row
   - Its wait notes and its held-error post (`:346`) post nothing, because the row now carries `wait` and `hold`.
   - In a discussion without a thread, nothing is posted for any turn.
 - **The 30-minute expiry** (`:362-363`) skips app turns, and the hour (`:405-406`) counts from `sent_at` for every turn.
-- **Readiness** is judged by substate, not `status == 'running'` (`:367`). A session whose only background work is a shell watcher counts as idle (`steward-signals:383-403`).
+- **Readiness** is C3.8's Busy rule, R2's `source_busy` (`director/direct_threads.py` at 38a1822): a busy session is working; one whose only background work is a shell, a monitor or a watcher is idle.
 
 ### 8.5 The steward text: S2, S3 and `text_version` (§12.3; CC-40)
 
@@ -1376,6 +1664,9 @@ It sits beside the existing receipt, `applied <q-id> <letter> at <HH:MM>Z` (`:33
 - A steward is ready for answers when `text_version` is an integer of 1 or more (a string of digits is accepted too), `closed` is absent, and its own `CLAUDE.md` in `~/.local/share/agent-deck/conductor/<steward>/`, read through its link, carries a `Text version:` line of 1 or more (`text_ok`, C3.2; a file that cannot be read leaves `steward-state.json` to decide). Otherwise its options carry the gate's reason (C1.7).
 - The steward's matched reply (§7.5), against `^applied ([a-z0-9-]+-[0-9]+) ([A-Z]|drop) at ([0-2][0-9]:[0-5][0-9])Z$` and `^closed ([a-z0-9-]+-[0-9]+) (D-[0-9]+), nothing applied$`.
 - DECISIONS.md lines `D-<n> <UTC> <q-id> <letter> <option text> | by: <who> | post: <id> | mail: <id>` (`:390`). John's are both `by: John, in my session (pane or Discord, not distinguishable)`, the old label, and `by: John, in my session (pane, Discord or app, not distinguishable)`. `by: steward default` is a default, and `by: <worker>, asserted` a worker's.
+- For the fleet (C3.7): STATUS's one line, `<UTC> tick=<min> open=<n> active=<n> waiting-john=<n> last-post=<UTC> doorbell=<ok|missing>`, as the scanner reads it, its keys in any order; TOPIC.md's heading, which names the channel, its `## Purpose` text and its `## Members` table; DIGEST.md, only on request (C3.7); and steward-state.json's `paused` (S4, below). A file that is missing or cannot be read reads as empty; a STATUS out of its form reads as none.
+
+**S4.** `pause` writes `paused` into steward-state.json, merged as every other key: the UTC stamp `date -u +%Y%m%dT%H%M%SZ` of the pause; `resume` removes the key. The gateway reads `paused` as a steward's stamp or as an ISO 8601 time that names its zone, shows the steward Paused while the key holds one (C3.8), and shows nothing when the key is absent or holds anything else. The change is agent-mail's, to its steward text, and lands only on John's word; until it does, no steward writes `paused`, and a paused steward reads Idle or Stale.
 
 ### 8.6 What the gateway types into a session: the direct route (§6.4, §7.4)
 
@@ -1572,7 +1863,8 @@ It rides in every sync and in `health` stream frames:
   "gateway": {"env": "prod", "commit": "<40 hex>", "started_at": "<timestamp>"},
   "scanner": {"last_pass_at": "<timestamp>", "last_pass_ok": false, "silent_s": 60, "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"]},
   "hosts": [{"host": "clio", "reachable": false, "since": "<timestamp>", "open_items": 11, "blocking_items": 9}],
-  "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok"},
+  "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok",
+              "channels": "ok", "mail_doctor": "ok", "session_output": "ok"},
   "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
   "router_copy": {"commit": "<40 hex>", "approved_at": "<timestamp>", "commits_since": 3, "files_changed": 2, "drift": false,
                   "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true}},
@@ -1589,6 +1881,9 @@ It rides in every sync and in `health` stream frames:
 | `scanner.silent_s` | the seconds since the last pass completed, in whole minutes (a multiple of 60, rounded down), so that the stream's `health` frame (C2.4) follows it once a minute, not every second; `null` before any pass |
 | `scanner.hosts_ok`, `scanner.hosts_failed` | the hosts the last pass listed and those it could not, each by name; `[]` before any pass. `last_pass_ok` is `true` when `hosts_failed` is empty, `null` before any pass |
 | `sources.*` | `ok`, `unreadable`, `locked`, `stale` |
+| `sources.channels` | the fleet's topics (C3.7): `unreadable` before the first good read of `agent-mail channels` and while its last run failed, timed out or printed text out of its form; `stale` while its last good read is more than 180 s old; else `ok` |
+| `sources.mail_doctor` | hera's mail pause (C3.7): `unreadable` before the first good read of `agent-mail doctor` and while its last run exited other than 0 or 1, timed out or printed neither of its `paused:` forms; `stale` while its last good read is more than 15 minutes old; else `ok` |
+| `sources.session_output` | the said lines and last responses (C3.7): `unreadable` while the last three `session output` calls to sessions on hera, made for two sessions or more, all failed (an exit other than 0, or JSON out of form); `ok` once any hera call succeeds, and before any call. A remote session's failed read is not shown in health; its row's said line keeps its cached value and `as_of` |
 | `writes.paused[]` | `{path: "router" \| "discussion" \| "conductor", cause: "router_drift", since}`; `conductor` is the direct route's path (C8.6) |
 | `router_copy.capabilities` | C8.9's four markers of the approved copy, each `false` while they cannot be read |
 | `notifier.state` | `off` (slice 1), `ok`, `down` |
@@ -1613,13 +1908,16 @@ Segments in this order, joined by ` · `. The app shows those that apply.
 
 A tap on the line opens the health view, which shows the whole snapshot.
 
+**The Fleet's header line** (§10.1, §10.4) is the app's, from the fleet snapshot (C3.7) and the health snapshot, its segments in this order joined by ` · `, those that apply: the freshness line's first segment; `as of {time}` while the snapshot is older than C3.7 allows; `Scanner silent {n} min: the stream may be incomplete`, as the freshness line has it; `{host} {n}` for hera, `{n}` its `listed`; `remotes {n}`, the remotes' `listed` summed; `{host} unreachable {age}` for each host whose `reachable` is false, `{age}` since its `since`; `mail paused on {host}` while hera's `mail_paused` is true; and, for each of the fleet's sources whose state is `unreadable`, its failure line: `channels`, `Topics unreadable: agent-mail channels failed`; `mail_doctor`, `Mail pause unknown: agent-mail doctor failed`; `session_output`, `Last responses unreadable: agent-deck session output failed`. The health view shows the same three lines beside their sources. Each line is C11.10's.
+
 ## 11. Vocabulary: the lines the app shows (§12.7; CC-44)
 
 ### 11.0 Rules
 
-- Every line is fixed text with `{placeholders}`. The gateway composes the ones it sends (`error.reason`, `receipt.text`, `reason.text`, `delivery.line`), and the app shows them as they stand.
-- The app composes only its own device-local lines (C11.7), from the same table.
+- Every line is fixed text with `{placeholders}`. The gateway composes the ones it sends (`error.reason`, `receipt.text`, `reason.text`, `delivery.line`, and a fleet session's `reason.text` and `doing`, C3.8 and C11.9), and the app shows them as they stand.
+- The app composes only its own device-local lines (C11.7 and C11.10), from the same table.
 - `{time}` is `HH:MM` and `{time_s}` is `HH:MM:SS`, 24-hour, in hera's local zone. A steward's times keep its own `HH:MMZ`.
+- `{age}` is an age as C11.10 spells it; and in C11.10 each other placeholder is the fleet value of the same name, as it stands.
 - `{key}` is an option key, `{default}` a default's words (never for a Positron item), `{host}` a host, `{title}` a session's title as shown, `{n}` a number: in `text_too_long`, the limit that refused the text, 4000 for a message, 2000 for a Reply or a No, then chat's text, and 300 for a condition.
 - A winner's line (C11.1's `already_answered`) names a device by the roster's name for it, `{device name}`, and as `another device` when the roster holds none; it leaves out `: {key}` or ` ({key})` when the winner's choice is not known.
 - C11.2's `held` line for an item whose title is not shown, a Positron item's (C1.6) or one whose asker has none, leaves out its title: `Answered {key} · Undo`; a Reply's reads `Replied · Undo`, a Chat's `Chat · Undo`, and a No, then chat's `No, then chat · Undo`.
@@ -1648,6 +1946,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `not_found` | 404 | `Item not found.` |
 | `hold_not_found` | 404 | `Nothing to undo.` |
 | `not_a_steward` | 404 | `No such steward.` |
+| `session_not_listed` | 404 | `Session not listed.` |
 | `unknown_decision` | 404 | `No such decision.` |
 | `already_answered` | 409 | `Already answered in the pane ({key}).`; `Already answered on Discord: {key}.`; `Already answered on {device name}: {key}.`; `Already answered from a notification: {key}.`; `Approved by your standing policy.`; `Default applied {HH:MM}Z: {default}.` |
 | `item_changed` | 409 | `Item changed: look again.` |
@@ -1829,6 +2128,53 @@ The item's `ask`, by check:
 | `ha-refused` | `Notification answer refused: {secret or host}` |
 | `ha-unsent` | `Gateway restarted with {n} unsent notifications` |
 
+### 11.9 The doing line (§10.3; CC-56)
+
+A session's `doing` (C3.7) is the gateway's, made from its row as its host last listed it; the status words and their reasons are C3.8's. From the row's `background_work` when it carries one: its kind's line, a workflow's followed by its progress when it gives `steps` and either's followed by its elapsed time when it gives one. Else `watcher armed` for substate `watching`. Else, for substate `background-work` with a `substate_detail`, the line of the kind C3.8 reads from it when that kind is `bash`, `shell`, `monitor`, `watcher` or `watching`, else `{detail}`; for any other substate with a `substate_detail`, `{detail}`. Else `null`. `{task}` is `background_work.task` sanitized and cut at 80 characters, `{detail}` the `substate_detail` sanitized and cut at 200, each cut ending in `…`; `{step}` and `{steps}` are integers; `{elapsed}` is agent-deck's text, as `18m32s`, when it matches `[0-9]+[hms](?: ?[0-9]+[hms])*`, else the elapsed segment is left out. For a shell, a monitor or a watcher only its kind is shown, never its task or its command line (SEC-11).
+
+| Case | Line |
+|---|---|
+| `workflow`, with a task | `workflow: {task}` |
+| `workflow`, without one | `workflow` |
+| `agent`, with a task | `agent: {task}` |
+| `agent`, without one | `agent` |
+| `bash`, `shell` | `background shell` |
+| `monitor` | `monitor` |
+| `watcher`, `watching` | `watcher armed` |
+| any other kind | `background work` |
+| a workflow's progress, appended | ` · {step}/{steps}` |
+| the elapsed time, appended | ` · {elapsed}` |
+| a `substate_detail` that names no shell, monitor or watcher | `{detail}` |
+
+### 11.10 The dashboard's device lines (§10, §11)
+
+These are the app's own, composed from the fleet's values (C3.7) and the health snapshot. The nine words are C3.8's Word column, and `reason.text` and `doing` are the gateway's (C3.8, C11.9).
+
+| Where | Line |
+|---|---|
+| the Fleet's title, the sidebar's group and ⌘3's command | `Fleet` |
+| the Fleet's header line (C10.2) | `{host} {n}`; `remotes {n}`; `{host} unreachable {age}`; `mail paused on {host}` |
+| a fleet source that is `unreadable` (C10.2) | `Topics unreadable: agent-mail channels failed`; `Mail pause unknown: agent-mail doctor failed`; `Last responses unreadable: agent-deck session output failed` |
+| the sections, in their order (§10.1) | `Needs you {n}`; `Stewards and conductors`; `Topics`; `Sessions · {host}` |
+| a host's section: its archived sessions, and its reach while unreachable | `{n} archived`; `unreachable since {time}` |
+| the collapsed group of stopped sessions | `Stopped {n} ›` |
+| the iPad sidebar's Fleet entries (§11) | `Needs you`; `Stewards and conductors`; `Topics`; `Hosts` |
+| the Fleet table's sort orders (§11) | `Status`; `Host`; `Last activity` |
+| an age (§10.4): in a row's age column `now` below a minute, else `{n}m`, `{n}h`, `{n}d`; inside `… {age} ago`, `{n} s` below a minute, else `{n}m`, `{n}h`, `{n}d` | `now`; `{n} s`; `{n}m`; `{n}h`; `{n}d` |
+| a grey value, and the Fleet's header while its snapshot is old (C3.7's ages and grey; `{time}` from its source's `as_of`, or the snapshot's `at`) | `as of {time}` |
+| a session row's last line (§10.3; C3.7's on-screen read says which) | `doing: {doing}`; `said {time} "{said}"`; `said "{said}"` |
+| a session's role mark (C3.7) | `director`; `steward`; `conductor` |
+| a steward's row (§10.5); `not running` for a Conductor with `session_id` `null` | `+{topic}`; `tick {tick} · open {open} · active {active} · last post {age} ago`; `last post none`; `doorbell missing`; `no STATUS`; `not running` |
+| the director's row: `running` from its Conductor's `running`, `{age}` since the health snapshot's `scanner.last_pass_at` | `running · last scan {age} ago`; `not running` |
+| a topic's row (§10.5) | `+{channel}`; `{n} posts in 7 days`; `1 post in 7 days`; `last {HH:MM}Z`; `last post none`; `{n} members`; `1 member` |
+| the topics, when agent-mail cut its text | `Topics cut at 8 KB` |
+| a topic's screen | `Purpose`; `Subscribers listed`; `Steward {name}`; `No steward` |
+| a session's detail (§10.6); `Last response` when its `at` is `null` | `Last response {time}`; `Last response`; `No last response`; `Last response cut at 64 KB`; `Doing`; `Open items`; `Pane`; `Chat` |
+| a steward's detail (§10.5, §10.6) | `Status`; `Purpose`; `Members`; `Open questions`; `Decisions`; `Digest`; `Read DIGEST.md`; `No DIGEST.md`; `DIGEST.md cut at 32 KB` |
+| a member's row | `{name} · {host} · {harness}` |
+| a decision's line, by its `by` (`john`, `default`, `worker`, `other`); a decision with no q-id leaves out its ` · {q_id} {letter}` | `{decision} {HH:MM}Z · {q_id} {letter} · by John`; `{decision} {HH:MM}Z · {q_id} {letter} · by steward default`; `{decision} {HH:MM}Z · {q_id} {letter} · by a worker`; `{decision} {HH:MM}Z · {q_id} {letter} · by {who}` |
+| a Positron session's detail, its title (C1.6) | `Positron item` |
+
 ## 12. Test vectors
 
 Swift and Python must both reproduce every value here. Each was computed in Python and reproduced by an independent Swift implementation with CryptoKit on 2026-11-07. The keys are test keys, with the private scalars 1, 2 and 3, and must never be used for anything else.
@@ -1966,7 +2312,7 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-8.** The item's JSON names and sub-objects, with `stream` as the authoritative run membership, `positron` and `withheld`, `notice_action`, `option.enabled` and `escapes.via`; the nonces' hashes stay on hera.
 - **CC-9.** The source `conductor`, for the chats of the direct route: with stewards, conductors and any other session, and a prose question's, which joins its session's `chat:` item; a `page:` item is a notice.
 - **CC-10.** The states, receipt states and reason codes on the wire, with their texts.
-- **CC-11.** The withheld text set for Positron items, and the four calls that alone return it.
+- **CC-11.** The withheld text set for Positron items, and the four calls that alone return it; the fleet's two session reads, which alone return a session's said line, doing text and last response; the fleet, its frames and the details kept in memory only and dropped with every Positron text.
 - **CC-12.** "Changed · Show new version" fires on a change of `display_digest`, not of `rev`.
 - **CC-13.** The event envelope `{seq, at, type, data}` with the types `item`, `message`, `hold` and `roster`; health, counts and fleet travel only as stream frames.
 - **CC-14.** Sync's query parameters (`audit_after`, `build`, `profile_expires`); its response; audit summaries carrying answer ids; resuming from the open-items `head` after a 410.
@@ -1977,9 +2323,9 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-19.** A steward's condition travels on the answer call; reply and drop carry `display_digest`; drop, undo and revoke need `confirmed: true`.
 - **CC-20.** Send again carries a new `resend_id`, which becomes the new message's id, and goes by the direct route to the session's current conversation.
 - **CC-21.** `GET /v1/chats/{chat_id}/messages`, for Positron chats and refilling after a resync.
-- **CC-22.** In slice 1, `GET /v1/fleet` returns the conductors only, under a `fleet_rev` kept in memory, with each steward's `text_version` and `text_ok`.
+- **CC-22.** `GET /v1/fleet` returns the director and the stewards as `conductors`, under a `fleet_rev` kept in memory, with each steward's `text_version` and `text_ok`, beside the hosts, the sessions and the topics of C3.7; any other conductor is a session with its role marked.
 - **CC-23.** A refresh is refused when it arrives through the WireGuard listener, more than once in 6 hours per device, or while one runs.
-- **CC-24.** Limits: 4,000 characters of text; 2,000 on one line, with no tab, for a Reply and a No, then chat's text, until a capture of a menu's real field sets another; conditions of 300 characters on one line; 200 ids in a batch read; 50 ids in `?ids=`; 500 events per sync; 200 history items per page.
+- **CC-24.** Limits: 4,000 characters of text; 2,000 on one line, with no tab, for a Reply and a No, then chat's text, until a capture of a menu's real field sets another; conditions of 300 characters on one line; 200 ids in a batch read; 50 ids in `?ids=`, the items' and the sessions'; 500 events per sync; 200 history items per page; a said line cut at 200 characters, a task at 80 and a `substate_detail` at 200; a last response cut at 64 KiB and DIGEST.md at 32 KiB; a steward's purpose at 500 characters.
 - **CC-25.** The signature profile: the label `inbox`, `@query` covered, the fixed order of components and parameters, the strict header patterns, raw `r ‖ s`, a nonce cache filled only after verification.
 - **CC-26.** Each call accepts exactly one key type; pairing signs with `pair:<sig key>`, and a rekey with `<device>.sig`.
 - **CC-27.** The display digest's document (`v: 1`, fixed keys, `null` where absent) and the canonical form, RFC 8785 restricted to integers, with no normalization.
@@ -1998,7 +2344,7 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-40.** The steward's version line `Text version: <n>`, the integer `text_version`, a gate at 1 or more, S2's line `closed <q-id> D-<n>, nothing applied`, and both relay labels accepted in DECISIONS.md.
 - **CC-41.** Refresh by files: `approved.json`, `request.json`, `devices.json` and `results/`, with the vocabulary of causes.
 - **CC-42.** The `AIBuildCommit` key in `Info.plist`, and `build=dev` for development builds.
-- **CC-43.** The health snapshot's fields, the counts, and how the freshness line is built from them.
+- **CC-43.** The health snapshot's fields, the fleet's three sources among them, the counts, and how the freshness line and the Fleet's header line are built from them.
 - **CC-44.** The vocabulary as fixed strings, composed by the gateway in hera's local time zone.
 - **CC-45.** The direct route: every session the catalog lists, hera's and the remotes', takes John's text through agent-deck's `session send` with `--require-input-prompt`, named `conductor` on the wire (`chat.route`, `escapes.chat.via`, the source); `POST /v1/chats` opens any such session's chat, out of the stream until John sends in it or the agent writes; a working Claude session takes the message into its composer's queue (`delivery: queued`), which counts as sent, `Queued; the session is working`; a send that agent-deck refuses before typing leaves the message Not sent, its line by agent-deck's `delivery` and `error`, with Send again; the discussion route stays for the chats the director has bound.
 - **CC-46.** Chat on an item is held, op `chat`, only where it types into a menu or a dialog (`router-chat`, `no-then-chat`), bound to the display digest, its 202 carrying `chat_id`; elsewhere it is unheld and returns 200. A body whose form does not fit the item's current via is 409 `item_changed`. A held Chat's reply is read from a continuation baseline; a No, then chat's text becomes John's message only once the router records; and neither a Reply nor a held Chat waits in the outbox.
@@ -2006,3 +2352,9 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-48.** The gateway learns R1, R2, R6 and R8 from the approved copy's markers by the launcher's `capabilities`, fails closed, and shows them in health.
 - **CC-49.** The Mac: platform `macos`, the pairing body's and the roster's `roster_guard`, a link opened or pasted for pairing, the Mac's build report from `embedded.provisionprofile`, and presence from clicks and key presses.
 - **CC-50.** A Reply's and a No, then chat's text is one line of at most 2,000 characters, and a line break or a tab in it is refused `one_line`.
+- **CC-51.** The fleet's snapshot: `sources` with each refresh period, `hosts` with `listed`, `archived` and hera's `mail_paused`, `sessions` with their word, reason, role, open items and chat, each steward's own fields under its Conductor's `steward`, and `topics` from `agent-mail channels`, read from the right; `fleet_rev` moves on any change but the times of reads and activity.
+- **CC-52.** The `fleet` frame is `{fleet_rev, at}` alone, at most one in 10 s; a device that shows a fleet view reads the snapshot again on any revision other than its own, and every 30 s while it shows one; it judges grey against the snapshot's `at`.
+- **CC-53.** `GET /v1/sessions?ids=`, the on-screen read, is the only signal of which rows are on screen: a session's last response is read for it at most once a minute, at most 4 remote reads and 8 on hera at once, and the call waits at most 5 s.
+- **CC-54.** `GET /v1/sessions/{session_id}`: the session's row, its said line, its doing line and its whole last response as Markdown, read again when the cached read is 10 s old; 404 `session_not_listed`.
+- **CC-55.** `GET /v1/stewards/{name}`: the steward's Conductor under `conductor`, its members, its five newest decisions and, with `digest=1`, DIGEST.md; the steward's `paused` read from S4's stamp, nothing shown while it is absent.
+- **CC-56.** The status word: nine values in a fixed precedence, each with its reason codes and fixed lines; R2's readiness rule for Working and Idle, a remote's by its `substate_detail`; the doing line, which shows only the kind of a shell, a monitor or a watcher.
