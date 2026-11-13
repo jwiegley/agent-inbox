@@ -306,6 +306,37 @@ import AgentInboxFixtures
         #expect(back.text == "Both, one migration." && back.line == nil && back.messageId != callId)
     }
 
+    /// S3: a lost Reply's outcome shows on the strip, so that a sheet closed during the call does not end it silently.
+    @Test func aLostReplyShowsItsLineOnTheStrip() async throws {
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, _, _) = try make(t)
+        #expect(await f.reply(item(poll), text: "Both, one migration.") == .refused(line: "Not sent · Send"))
+        #expect(f.strip?.text == "Not sent · Send" && f.strip?.undoable == false && f.strip?.target == poll)
+        clock.advance(2); f.tick(now: clock.now)
+        #expect(f.strip == nil)
+    }
+
+    /// S3: hera's refusal of a Reply shows its line on the strip, as an answer's does.
+    @Test func aRefusedReplyShowsHerasLineOnTheStrip() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        fake.script("POST", "/v1/items/\(poll)/reply", status: 409,
+                    json: #"{"error": {"code": "item_changed", "reason": "Item changed: look again.", "args": {}, "retry_after_s": null}}"#)
+        #expect(await f.reply(item(poll), text: "Both.") == .refused(line: "Item changed: look again."))
+        #expect(f.strip?.text == "Item changed: look again." && f.sheetDrafts[poll]?.text == "Both.")
+    }
+
+    /// M16, the flow's half: hera's 2xx that cannot be read settles `.uncertain`, and the flow keeps no text, since it may
+    /// have been typed; the sheet closes on it (slice B).
+    @Test func anUnreadableReplyIsUncertainAndKeepsNoText() async throws {
+        let t = ScriptedTransport(), store = try InboxStore.inMemory()
+        t.on("POST", "/v1/items/\(poll)/reply", status: 202, json: "{}")
+        let (f, _, _) = try make(t, store: store)
+        f.keepTyping("Both.", for: item(poll), form: .reply)
+        #expect(await f.reply(item(poll), text: "Both.") == .uncertain(line: "Uncertain: check the session"))
+        #expect(try f.sheetDrafts[poll] == nil && store.draft(chatId: poll) == nil && f.sending == [poll])
+        #expect(f.strip?.text == "Uncertain: check the session")
+    }
+
     // MARK: Receipts and holds
 
     @Test func aRefusedReceiptPutsTheTextBackAndAnUnconfirmedOneDoesNot() async throws {

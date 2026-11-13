@@ -381,8 +381,10 @@ public final class AnswerFlow {
     /// back, as both are settled (`reply(_:text:)`, `heldChat(on:text:asCommand:)`): hera's 202 binds the id, drops `draft`,
     /// the text the write carries, `nil` for Chat about this, and the unsent id kept for the item (`unsentChatIds`), and
     /// starts the hold; hera's refusal ends the write and keeps the text under the same id with its `error.reason`; a 2xx that
-    /// cannot be read drops the text and the kept id and settles `.uncertain`; a call that comes back with no status keeps the
-    /// text and the id with `Not sent · Send` and ends, or, when John asked to undo it meanwhile, waits for a sync.
+    /// cannot be read drops the text and the kept id and settles `.uncertain`, after which the sheet closes, since the text
+    /// may have been typed (M16); a call that comes back with no status keeps the text and the id with `Not sent · Send` and
+    /// ends, or, when John asked to undo it meanwhile, waits for a sync. A refusal's line and `Not sent · Send` show on the
+    /// strip for 2 s for a write that carries a sheet (`showUnsent`; S3).
     private func send(_ write: TrackedWrite, _ endpoint: Endpoint<HoldAccepted>, draft: SheetDraft?) async -> DialogOutcome {
         let itemId = write.target, messageId = write.answerId ?? ""
         /// The text and the unsent id go: hera took the write.
@@ -399,6 +401,7 @@ public final class AnswerFlow {
         case .refused(_, let refusal):
             end(write)
             keepUnsent(write, line: refusal.error.reason)
+            showUnsent(write, line: refusal.error.reason)
             return DialogOutcome(result: .refused(line: refusal.error.reason), code: refusal.error.code)
         case .unreadable:
             release()
@@ -410,10 +413,20 @@ public final class AnswerFlow {
             }
             end(write)
             keepUnsent(write, line: Lines.notSentSend)
+            showUnsent(write, line: Lines.notSentSend)
             return DialogOutcome(result: .refused(line: Lines.notSentSend))
         case .dropped:
             return DialogOutcome(result: .refused(line: Lines.deviceRevoked))
         }
+    }
+
+    /// Shows `line`, why `write` was not sent, on the strip for 2 s, where it carries a sheet's text and no newer write's Undo
+    /// strip is live (S3): the strip that read `Replied · {title} · Undo` never just goes, as it would once John closed the
+    /// sheet during the call (design §9.5: nothing about a write is silent). Chat about this, which carries none, leaves the
+    /// line to the screen that asked (`ChatOpening`), so that it shows once.
+    private func showUnsent(_ write: TrackedWrite, line: String) {
+        guard write.sheet != nil, !undoStripIsLive(besides: write) else { return }
+        show(outcome: line, tone: .neutral, target: write.target)
     }
 
     /// The line the device refuses a Reply of `text` to `item` with before anything is sent, `nil` when it may go:

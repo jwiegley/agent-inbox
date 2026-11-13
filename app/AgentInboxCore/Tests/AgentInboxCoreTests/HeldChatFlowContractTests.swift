@@ -236,6 +236,22 @@ import AgentInboxFixtures
         #expect(f.sheetDrafts[poll] == nil && f.sending.isEmpty)
     }
 
+    /// S3: a refused No, then chat shows hera's line on the strip; Chat about this, which carries no sheet, leaves the line
+    /// to the screen that asked (`ChatOpening`), so that it is not shown twice.
+    @Test func aRefusedNoThenChatShowsItsLineOnTheStrip() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        let line = "Item changed: look again."
+        for target in [permission, poll] {
+            fake.script("POST", "/v1/items/\(target)/chat", status: 409,
+                        json: #"{"error": {"code": "item_changed", "reason": "Item changed: look again.", "args": {}, "retry_after_s": null}}"#)
+        }
+        #expect(await f.heldChat(on: item(permission), text: fastTests, asCommand: false).result == .refused(line: line))
+        #expect(f.strip?.text == line)
+        clock.advance(2); f.tick(now: clock.now)
+        #expect(await f.heldChat(on: item(poll), text: nil, asCommand: false).result == .refused(line: line))
+        #expect(f.strip == nil)
+    }
+
     /// An Undo tapped while a Chat about this was out, whose 202 is then lost, takes the hold of op `chat` that a sync's holds
     /// show as its own, and undoes it.
     @Test func anUndoDuringALostHeldChatCancelsTheHoldASyncShows() async throws {
