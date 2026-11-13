@@ -134,6 +134,28 @@ def test_time_alone_moves_it_only_at_a_stale_steward_and_a_limits_reset(tmp_path
     assert at("2026-11-12T23:59:59.000Z") == (first + 1, "usage limit, resets 16:00", True)
     assert at("2026-11-13T00:00:01.000Z") == (first + 2, "usage limit", True)                     # the reset time passed
 
+def test_a_time_boundary_that_falls_inside_a_tick_moves_the_revision_once(tmp_path):   # M6 and M26 of the review
+    # The steward's STATUS, stamped 22:11:00Z with a tick of 15 minutes, is stale after 22:41:00Z. A tick begins a tenth
+    # of a second before that and ends seven tenths later; a read lands between. Every build is at the clock's time, the
+    # tick's too, whose own time is its stewards' `as_of` alone: so the word turns once, and never back.
+    ex = example_fleet(tmp_path); ctx = ex.ctx
+    def read():
+        body = body_of(ctx)
+        return body["fleet_rev"], body["conductors"][1]["steward"]["stale"], session_of(body, NIX)["reason"]["code"]
+    put_item(ctx.db, {**get_item(ctx.db, "stq:nix-steward:nix-4"), "stream": None, "state": "answered"},
+             ctx.clock.now(), ctx.tag_key)
+    (ctx.cfg.conductor_dir / "nix-steward" / "STATUS").write_text(
+        "20261112T221100Z tick=15 open=6 active=2 waiting-john=0 last-post=20261112T220012Z doorbell=ok\n")
+    ctx.clock.t = began = parse_ts("2026-11-12T22:40:59.900Z"); feed(ctx)
+    first, stale, code = read(); assert (stale, code) == (False, "at_prompt")
+    tick = Snapshot(began, [], "ok", ([], []), None, False, run(ctx.sources.stewards()), ctx.catalog.sessions(), ctx.catalog.hosts())
+    ctx.clock.t = parse_ts("2026-11-12T22:41:00.500Z"); assert read() == (first + 1, True, "status_old")   # the read
+    ctx.clock.t = parse_ts("2026-11-12T22:41:00.600Z"); ctx.fleet.feed(tick)                               # the tick's end
+    assert ctx.fleet.rev == first + 1 and read() == (first + 1, True, "status_old")
+    assert body_of(ctx)["sources"]["stewards"]["as_of"] == "2026-11-12T22:40:59.900Z"                      # as of its start
+    ctx.clock.t = parse_ts("2026-11-12T22:41:04.900Z"); feed(ctx)                                          # the next tick
+    assert ctx.fleet.rev == first + 1 and read() == (first + 1, True, "status_old")
+
 def test_a_failed_channels_read_never_empties_the_topics(tmp_path):              # Review Focus 1
     ex = example_fleet(tmp_path); ctx = ex.ctx; before = body_of(ctx)
     ctx.clock.advance(60); ex.mail["channels"] = TextResult(0, "agent-mail 9: channels\n", False)

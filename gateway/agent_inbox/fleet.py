@@ -147,10 +147,14 @@ class FleetCollector:
         self._content: dict | None = None  # the last build's content
 
     def feed(self, snap: Snapshot) -> None:
-        """Take a tick's snapshot: its stewards' files, as of its time, and its scanner state; then build."""
+        """Take a tick's snapshot: its stewards' files, as of its time, and its scanner state; then build, at the
+        clock's time as every build is. The tick's own time, when it began, is its stewards' `as_of` and nothing else:
+        a build at it would be behind any read that landed during the tick, and a value that turns on the time, a
+        steward's `stale` or a limit's reset, would turn, turn back at the tick's end and turn again at the next, the
+        revision moving three times for the one change (M6 and M26 of the dashboard's whole-branch review)."""
         self._fed = True
         self._stewards, self._stewards_at, self._state = snap.stewards, snap.now, snap.state
-        self.refresh(snap.now)
+        self.refresh(self._ctx.clock.now())
 
     def refresh(self, now: float) -> dict:
         """C3.7's snapshot at `now`, from what is held, the catalog, the store and the mail reader. `rev` is one more,
