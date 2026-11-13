@@ -160,8 +160,8 @@ import AgentInboxFixtures
             deviceId: "0a1b2c3d4e5f", name: "iPad", platform: "ipados", keyStorage: "secure-enclave", state: .pending,
             awaiting: ["device"], pairedAt: nil, revokedAt: nil, approvedBy: nil, sigKeySha256: String(repeating: "a", count: 64),
             rosterKeySha256: String(repeating: "b", count: 64), build: nil)
+        let roster = try #require(a.rosterModel())
         func refusesAll() async throws {
-            let roster = try #require(a.rosterModel())
             #expect(await !roster.approve(other) && roster.line == Lines.appleWatchChanged)
             #expect(await !roster.revoke(other) && roster.line == Lines.appleWatchChanged)
             #expect(await !roster.resetBreaker() && roster.line == Lines.appleWatchChanged)
