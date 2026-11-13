@@ -226,6 +226,8 @@ On exits 2, 3 and 4 nothing is written, and the session asks its question all th
 
 **The spool** is `~/.local/state/agent-inbox/declarations/` in the caller's home, made with mode 0700 when it is missing. A record is the file `<id>.json`, mode 0600, written whole under the temporary name `.<id>.json.tmp` in the spool and renamed into place. `AGENT_INBOX_DECLARE_DIR`, set to an absolute directory, is then the spool; it is the development fleet's and the tests' alone, and it moves the file and names no one.
 
+The home must be an absolute path. An account with no home to be found, or with a `HOME` that is relative, gets exit 4, with the variable set or without it: under such a home the spool would lie in the caller's working directory. An empty `HOME` is the working directory to Python 3.9, which is exit 4 as well, and `/` to later versions.
+
 The gateway reads hera's spool only. A remote host's is read by nobody yet, so a remote session's record waits unread and changes nothing (design §16.6).
 
 The tool checks the record's bounds and not the gateway's sanitizer (C0.4), so a declaration that it takes, with exit 0, may still be dropped there as malformed, and the session is not told.

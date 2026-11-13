@@ -178,9 +178,12 @@ def _record(fields: dict, tmux_session: str, now: datetime | float) -> dict:
 def spool_dir(env: Mapping[str, str], home: Path) -> Path:
     """Where the records go (C8.12): env's AGENT_INBOX_DECLARE_DIR, or the spool under home.
 
-    The variable counts when it is set and not empty; it must then be an absolute path, and one
-    that is not raises OSError. No other variable is read.
+    The home must be an absolute path, with the variable or without it: under any other the spool
+    would lie in the caller's working directory. The variable counts when it is set and not empty,
+    and must then be an absolute path too. What is not one raises OSError. No other variable is read.
     """
+    if not home.is_absolute():
+        raise OSError("the home is not an absolute path")
     given = env.get(SPOOL_ENV)
     if not given:
         return home / ".local" / "state" / "agent-inbox" / "declarations"
@@ -366,7 +369,8 @@ def main(argv=None, *, env=None, home=None, ppid=None, ask=ask_tool, now=None, s
 
     0: the record is written, and stdout is its id; --help prints HELP, asks nothing and writes
     nothing. 2: an argument is refused, and stderr names it. 3: the caller descends from no tmux
-    pane. 4: the spool could not be written. 1: a failure nobody foresaw, as one line and never a
+    pane. 4: the spool could not be written, which is also what an account with no home, or with
+    one that is no absolute path, gets. 1: a failure nobody foresaw, as one line and never a
     traceback, which could carry an argument's text. Each None is the process's own: its arguments,
     its environment, its home, its parent, its clock and its two streams. The arguments are checked
     before tmux is asked, and the home is read only when the record is ready to be written.
@@ -386,9 +390,12 @@ def main(argv=None, *, env=None, home=None, ppid=None, ask=ask_tool, now=None, s
             record = _record(fields, tmux_session, datetime.now(timezone.utc) if now is None else now)
             try:
                 if home is None:
-                    home = Path.home()   # RuntimeError when the account has no home to be found
+                    try:
+                        home = Path.home()
+                    except (KeyError, RuntimeError) as none_found:   # KeyError is Python 3.9's
+                        raise OSError("the account has no home to be found") from none_found
                 write_record(record, spool_dir(os.environ if env is None else env, home))
-            except (OSError, RuntimeError):
+            except OSError:
                 stderr.write("inbox-declare: cannot write the spool; nothing declared\n")
                 return 4
         except Refused as refused:

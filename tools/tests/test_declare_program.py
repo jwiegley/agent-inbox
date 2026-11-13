@@ -39,10 +39,10 @@ class Base(unittest.TestCase):
 
 
 class MainTests(Base):
-    def main(self, argv, ask=None, env=None):
+    def main(self, argv, ask=None, env=None, home=None):
         out, err = io.StringIO(), io.StringIO()
         code = d.main(argv, env={"AGENT_INBOX_DECLARE_DIR": str(self.spool)} if env is None else env,
-                      home=self.tmp / "home", ppid=900, ask=ask or self.ask, now=NOW, stdout=out, stderr=err)
+                      home=home or self.tmp / "home", ppid=900, ask=ask or self.ask, now=NOW, stdout=out, stderr=err)
         return code, out.getvalue(), err.getvalue()
 
     def test_exit_0_prints_the_id_and_nothing_else(self):
@@ -80,12 +80,28 @@ class MainTests(Base):
         self.assertEqual((sorted(os.listdir(self.tmp)), os.listdir(self.spool)), (["a-file", "spool"], []))
 
     def test_no_home_is_exit_4(self):   # the one call of main without a home: write_record is replaced, so nothing can be written
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(d.Path, "home", side_effect=RuntimeError("no home")), \
-                mock.patch.object(d, "write_record") as write:
-            code = d.main(ARGV, env={}, home=None, ppid=900, ask=self.ask, now=NOW, stdout=out, stderr=err)
-        self.assertEqual((code, out.getvalue(), err.getvalue()), (4, "", NO_SPOOL))
-        write.assert_not_called()
+        for none_found in (RuntimeError("no home"), KeyError("getpwuid(): uid not found: 501")):   # the second is Python 3.9's
+            with self.subTest(raised=type(none_found).__name__):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(d.Path, "home", side_effect=none_found), \
+                        mock.patch.object(d, "write_record") as write:
+                    code = d.main(ARGV, env={}, home=None, ppid=900, ask=self.ask, now=NOW, stdout=out, stderr=err)
+                self.assertEqual((code, out.getvalue(), err.getvalue()), (4, "", NO_SPOOL))
+                write.assert_not_called()
+
+    def test_a_home_that_is_no_absolute_path_is_exit_4(self):
+        for home in (Path("relative-home"), Path(".")):   # Path(".") is what Python 3.9 makes of an empty HOME
+            for env in ({}, {"AGENT_INBOX_DECLARE_DIR": str(self.spool)}):
+                with self.subTest(home=str(home), env=sorted(env)):
+                    self.assertEqual(self.main(ARGV, env=env, home=home), (4, "", NO_SPOOL))
+        self.assertEqual(os.listdir(self.tmp), [])   # the working directory, where such a home would lead
+
+    def test_only_the_homes_read_makes_exit_4_of_what_is_no_oserror(self):
+        for unforeseen in (RuntimeError("x"), KeyError("x")):
+            with self.subTest(raised=type(unforeseen).__name__):
+                with mock.patch.object(d, "write_record", side_effect=unforeseen):
+                    self.assertEqual(self.main(ARGV), (1, "", "inbox-declare: failed unexpectedly\n"))
+        self.assertEqual(os.listdir(self.tmp), [])
 
     def test_the_default_spool_is_under_home(self):
         code, out, _ = self.main(ARGV, env={})
@@ -170,6 +186,17 @@ class ProgramTests(Base):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(os.listdir(self.tmp / "home" / DEFAULT), [done.stdout.strip() + ".json"])
 
+    def assert_a_relative_home_is_exit_4(self, python, homes):
+        for home in homes:
+            for spool in ("", str(self.spool)):
+                with self.subTest(home=home, spool=bool(spool)):
+                    done, _ = self.run_tool(ARGV, env={"HOME": home, "AGENT_INBOX_DECLARE_DIR": spool}, python=python)
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (4, "", NO_SPOOL))
+        self.assertEqual(os.listdir(self.tmp), ["bin"])   # the working directory of each run: nothing under it but the fakes
+
+    def test_a_relative_home_through_the_program(self):
+        self.assert_a_relative_home_is_exit_4(sys.executable, ["relative-home"])
+
     def assert_wide_ask_is_kept(self, python):
         done, _ = self.run_tool(["--ask", declare_fakes.WIDE_ASK], python=python)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
@@ -208,20 +235,30 @@ class ProgramTests(Base):
         self.assertNotIn("argparse", imported)
         self.assertEqual(sorted({c for c in source if not (c == "\n" or " " <= c <= "~")}), [])
 
-    def test_under_python_3_9_where_this_host_has_one(self):
+    def python_3_9(self):
+        """This host's Python 3.9, or the test is skipped."""
         old = "/usr/bin/python3"   # on a Mac with Xcode this is Xcode's own, 3.9.6 on hera; without Xcode it is a stub
         if not (Path("/Applications/Xcode.app").exists() and Path(old).exists()):
             self.skipTest("no Xcode python on this host")
-        bare = {"PATH": str(self.tmp / "bin"), "HOME": str(self.tmp / "home")}   # run without -I, Xcode's Python caches bytecode under HOME
+        bare = {"PATH": str(self.tmp / "bin"), "HOME": str(self.tmp / "probe-home")}   # run without -I, Xcode's Python caches bytecode under HOME
         version = subprocess.run([old, "-I", "-B", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], env=bare,
                                  stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()
+        shutil.rmtree(self.tmp / "probe-home", ignore_errors=True)
         if version != "3.9":
             self.skipTest("this host's /usr/bin/python3 is %s" % version)
+        return old
+
+    def test_under_python_3_9_where_this_host_has_one(self):
+        old = self.python_3_9()
         done, _ = self.run_tool(ARGV, python=old)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertEqual(os.listdir(self.spool), [done.stdout.strip() + ".json"])
         self.assert_wide_ask_is_kept(old)   # Review Focus 1
         self.assertEqual(self.run_tool(["--ask", "two\nlines"], python=old)[0].returncode, 2)
+
+    def test_a_relative_or_empty_home_under_python_3_9(self):   # 3.9 reads an empty HOME as the working directory
+        old = self.python_3_9()
+        self.assert_a_relative_home_is_exit_4(old, ["relative-home", ""])
 
 
 if __name__ == "__main__":

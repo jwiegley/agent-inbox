@@ -34,6 +34,11 @@ class SpoolTests(unittest.TestCase):
         self.assertEqual(d.spool_dir({"AGENT_INBOX_DECLARE_DIR": "/var/tmp/spool"}, home), Path("/var/tmp/spool"))
         with self.assertRaises(OSError):
             d.spool_dir({"AGENT_INBOX_DECLARE_DIR": "relative/spool"}, home)
+        for no_place in (Path("relative/home"), Path("")):   # a home that is no absolute path, with the variable or without
+            for env in ({}, {"AGENT_INBOX_DECLARE_DIR": ""}, {"AGENT_INBOX_DECLARE_DIR": "/var/tmp/spool"}):
+                with self.subTest(home=str(no_place), env=env):
+                    with self.assertRaises(OSError):
+                        d.spool_dir(env, no_place)
 
     def test_a_record_is_one_file_0600_in_a_spool_made_0700(self):   # Review Focus 5
         for umask in (0o000, 0o277):
