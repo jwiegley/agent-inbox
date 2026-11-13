@@ -266,13 +266,16 @@ def test_a_refused_message_binds_no_id_so_the_app_may_confirm_the_command(tmp_pa
 @pytest.mark.parametrize("text,tool,kw,code", [
     ("!ls", "claude", {}, "confirm_command"),
     ("  /compact", "claude", {}, "confirm_command"),  # as the composer reads it: its first non-blank character
-    ("/compact", None, {}, "confirm_command"),  # a session whose tool is unknown may be Claude's: it fails closed
-    ("/compact", "codex", {}, None),
-    ("!ls", "pi", {}, None),
+    ("/compact", None, {}, "confirm_command"),  # a session whose tool is unknown
+    ("/compact", "codex", {}, "confirm_command"),  # Codex's and Pi's composers take a leading `/` or `!` too
+    ("!ls", "pi", {}, "confirm_command"),
+    ("  !ls", "gemini", {}, "confirm_command"),  # and a tool the gateway does not know by name fails closed
     ("!ls", "claude", {"as_command": True}, None),
+    ("/compact", "codex", {"as_command": True}, None),
     ("Run /compact later.", "claude", {}, None),
+    ("Run /compact later.", "pi", {}, None),
 ])
-def test_a_command_to_a_claude_session_needs_as_command(tmp_path, text, tool, kw, code):
+def test_a_command_to_any_session_needs_as_command(tmp_path, text, tool, kw, code):
     ctx, d = setup(tmp_path, tool=tool)
     async def go():
         async with client_for(build_app(ctx)) as c:

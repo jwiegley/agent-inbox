@@ -22,8 +22,9 @@ body again; the chat: not found, held or being sent, `already_answered`, the hol
 coordinator's ruling on Task 29), and one with no text path, `needs_pane`: a `pane` route, and a discussion route that
 binds no discussion or whose copy lacks R2 (C8.9); on the direct route, a session whose host's last listing failed,
 `host_unreachable` (C3.4); the text, as it would be typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
-one that starts with `!` or `/` for a Claude session without `as_command`, `confirm_command` (§7.4), a session whose
-tool is unknown counting as Claude's, so that it fails closed; for a steward's chat, the steward's grammar
+one whose first non-blank character is `!` or `/` without `as_command`, `confirm_command` (§7.4), for every session
+that the routes reach, Claude's, Codex's, Pi's or a tool not known by name, since each composer takes such a line as
+a command; for a steward's chat, the steward's grammar
 (`grammar.check_steward_text`, C8.6, SEC-1): a line in its answer grammar, `use_answer_bar`, and a control that
 `confirm` does not name, `confirm_control` with its effect; and last the device's rate, so that a refused request spends
 no token. Accepted, in one transaction: its hold, op `message`, on the chat; John's message, stored at once under the
@@ -117,7 +118,6 @@ from agent_inbox.sanitize import looks_like_command, outbound, sanitize
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import GatewayError
 
-_COMMAND_TOOLS = ("claude", None)  # composers that take `!` and `/` as commands: Claude's, and an unknown tool's
 # The executor of each route that carries John's text (C1.2's `chat.route`): R2's queue, and agent-deck's send.
 _ROUTES = {"discussion": submit_turn, "conductor": send_message}
 _PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write path that each route takes (C10.1)
@@ -295,10 +295,12 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
     chat whose route is `pane`, or `discussion` with no discussion bound or while the approved copy lacks R2 (C8.9); on
     the direct route, `host_unreachable` while the catalog's last listing of the chat's host failed (C3.4), after the
     chat's checks and before the text's; the text through the sanitizer of outbound text (`empty_text`,
-    `text_too_long`); a command for a composer that takes one without `as_command`,
-    `confirm_command`, asked of the text as the composer would receive it; and for a steward's chat by the conductor
-    route, the steward's grammar on every line of the text (C8.6): `use_answer_bar`, or `confirm_control` for a control
-    that `confirm` does not name, its effect naming the steward and its topic (C11.6)."""
+    `text_too_long`); a command without `as_command`, `confirm_command`, asked of the text as the composer would
+    receive it, its first non-blank character `!` or `/`, whatever the session's tool, since Claude's, Codex's and
+    Pi's composers each take such a line as a command, and a tool not known by name fails closed; and for a
+    steward's chat by the conductor route, the steward's grammar on every line of the text (C8.6): `use_answer_bar`,
+    or `confirm_control` for a control that `confirm` does not name, its effect naming the steward and its topic
+    (C11.6)."""
     if chat is None:
         raise GatewayError("not_found")
     if chat["state"] in _IN_FLIGHT:
@@ -313,7 +315,7 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
     if route == "conductor":
         _check_host(ctx, chat)
     text = outbound(given["text"])
-    if looks_like_command(text) and not given["as_command"] and chat["asker"]["tool"] in _COMMAND_TOOLS:
+    if looks_like_command(text) and not given["as_command"]:
         raise GatewayError("confirm_command")
     steward = chat["asker"]["steward"]
     if route == "conductor" and steward is not None:

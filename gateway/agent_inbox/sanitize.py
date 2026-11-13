@@ -370,6 +370,7 @@ def reads_as_empty(op: str, line: str) -> bool:
 
 
 def looks_like_command(text: str) -> bool:
-    """True when the first non-blank character of `text` is `!` or `/`: a Claude composer takes the line as a shell
-    command or a slash command (§7.4). Ask it of what `outbound` returned, which is what the composer would receive."""
+    """True when the first non-blank character of `text` is `!` or `/`: a composer, Claude's, Codex's or Pi's, takes
+    the line as a shell command or a slash command (§7.4). Ask it of what `outbound` returned, which is what the
+    composer would receive."""
     return text.lstrip().startswith(("!", "/"))
