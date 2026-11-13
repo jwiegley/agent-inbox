@@ -3,6 +3,7 @@ import AVFoundation
 #endif
 import AgentInboxCore
 import SwiftUI
+import UIKit
 
 /// Pairing (§13.1, §13.3; C6): the line of the step the pairing is at, the comparison code kept beside the waiting line, and,
 /// while no pairing is in flight, `Run agent-inbox pair on hera, then scan its code.` over Scan, which opens the camera's
@@ -12,7 +13,8 @@ import SwiftUI
 /// Task 35b). While the device keeps a pairing, as during a rekey, the stream's title leads back to the stream. Every line
 /// is `PairingFlow`'s or hera's, shown as it stands. The Mac's build, which has no camera's scanner, shows
 /// `Paste the pairing link from agent-inbox pair on hera.` over the system's Paste in place of Scan; pasted text goes to
-/// `PairingFlow.pasted(_:)`, and a link opened on the Mac reaches `InboxApp.open` as on the iPhone (C6.1).
+/// `PairingFlow.pasted(_:)`, as does Edit > Paste or ⌘V (`PasteTarget`), and a link opened on the Mac reaches `InboxApp.open`
+/// as on the iPhone (C6.1).
 struct PairingView: View {
     let app: InboxApp
     let flow: PairingFlow
@@ -59,6 +61,8 @@ struct PairingView: View {
                     Task { @MainActor in await flow.pasted(strings.first ?? "") }
                 }
                 .controlSize(.large)
+                // Edit > Paste and ⌘V paste too, as the button does.
+                .background(PasteTarget { text in Task { await flow.pasted(text) } })
                 #endif
             }
             Spacer()
@@ -159,3 +163,44 @@ struct PairingView: View {
         }
     }
 }
+
+#if targetEnvironment(macCatalyst)
+/// Takes Edit > Paste and ⌘V on the Mac's pairing screen, which has no text field to take them: a responder that becomes the
+/// first one as it joins the window and hands the pasteboard's text, or a link copied as a URL alone, to `pasted`. The paste
+/// is John's own act, so its read of the pasteboard raises no prompt.
+private struct PasteTarget: UIViewRepresentable {
+    let pasted: @MainActor (String) -> Void
+
+    func makeUIView(context: Context) -> TargetView {
+        let view = TargetView()
+        view.pasted = pasted
+        return view
+    }
+
+    func updateUIView(_ view: TargetView, context: Context) {
+        view.pasted = pasted
+    }
+
+    final class TargetView: UIView {
+        var pasted: (@MainActor (String) -> Void)?
+
+        override var canBecomeFirstResponder: Bool {
+            true
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { becomeFirstResponder() }
+        }
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            action == #selector(paste(_:)) || super.canPerformAction(action, withSender: sender)
+        }
+
+        override func paste(_ sender: Any?) {
+            let board = UIPasteboard.general
+            pasted?(board.string ?? board.url?.absoluteString ?? "")
+        }
+    }
+}
+#endif

@@ -128,6 +128,16 @@ final class MacUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
     }
 
+    /// ⌘V pastes a pairing link on the pairing screen as its Paste button does, the screen having no text field to take it.
+    func testCommandVPastesAPairingLink() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("unpaired")
+        XCTAssertTrue(app.buttons["Paste"].waitForExistence(timeout: 10))
+        UIPasteboard.general.string = Self.devLink
+        app.typeKey("v", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Confirm on hera: '")).firstMatch.waitForExistence(timeout: 10))
+    }
+
     /// Pasted text that is no pairing link says so.
     func testPastedTextThatIsNoLinkSaysSo() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
