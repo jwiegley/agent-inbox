@@ -4,8 +4,8 @@ host could be listed, and the conductors. A row is kept to the fields of KEEP an
 logged (SEC-11). The text is kept as agent-deck gave it; whoever serves it sanitizes it first (§12.2 item 2).
 
 Of a row's `background_work` only the sub-keys of BACKGROUND_KEYS are read (`parse_background`): its kind, its count,
-its step of its steps, its elapsed time and its source, each kept only in its own form, and its task for a workflow or
-an agent alone, sanitized here, made one line and cut at TASK_MOST. The task of a shell, a monitor or a watcher, which
+its step of its steps, its elapsed time and its source, each kept only in its own form, and its
+task for a workflow or an agent alone, sanitized here, made one line and cut at TASK_MOST. The task of a shell, a monitor or a watcher, which
 is its command line or its description, is never kept: only its kind is (SEC-11; ruling 13 of phase 2B)."""
 import asyncio
 import re
@@ -20,7 +20,7 @@ from agent_inbox.launch import development_env
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.readers.scanstate import HERA
-from agent_inbox.sanitize import cut, sanitize
+from agent_inbox.sanitize import joined_line
 
 LOCAL_PERIOD_S = 10  # `agent-deck list --json`
 REMOTE_PERIOD_S = 60  # `agent-deck remote sessions <remote> --json --with-errors`, for each remote
@@ -115,11 +115,12 @@ def _count(value: object) -> int | None:
 
 
 def _task(value: object) -> str | None:
-    """A workflow's or an agent's task as it is served: sanitized, each run of white space made one space, its ends
-    trimmed, cut at TASK_MOST; None for what is no text and for a text of which nothing is left."""
+    """A workflow's or an agent's task as it is served (`sanitize.joined_line`): sanitized, each run of white space
+    made one space, its ends trimmed, sanitized again as the one line it now is, and cut at TASK_MOST; None for what
+    is no text and for a text of which nothing is left."""
     if not isinstance(value, str):
         return None
-    return cut(" ".join(sanitize(value).split()), TASK_MOST) or None
+    return joined_line(value, TASK_MOST) or None
 
 
 def parse_background(value: object) -> Background | None:

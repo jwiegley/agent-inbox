@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from agent_inbox.sanitize import sanitize, mask_credentials, strip_ansi, outbound, looks_like_command
 from agent_inbox.sanitize import sanitize_visibly
-from agent_inbox.sanitize import cut, cut_bytes
+from agent_inbox.sanitize import cut, cut_bytes, joined_line
 from agent_inbox.vocab import GatewayError, error_body
 
 FORBIDDEN = [0x00, 0x08, 0x0B, 0x0C, 0x0D, 0x1F, 0x7F, 0x85, 0x9F, 0x061C, 0x200B, 0x200D, 0x200F,
@@ -1230,3 +1230,26 @@ def test_cut_bytes_reads_a_text_the_sanitizer_has_not_seen():
     # a lone surrogate, which UTF-8 cannot encode, counts as the three bytes of U+FFFD, which `sanitize` makes of it
     assert cut_bytes("a\ud800b", 5) == ("a\ud800b", False)
     assert cut_bytes("a\ud800b", 4) == ("a\ud800", True) and cut_bytes("a\ud800b", 3) == ("a", True)
+
+# A task's and a detail's one line (CC-24; SEC-11): the rulings on Task 2 and on F3 of the dashboard's whole-branch review.
+
+@pytest.mark.parametrize("text,line", [
+    ("", ""), (" \n\t ", ""), ("\x00\u200b", ""), ("  agent  Collect\nthe details ", "agent Collect the details"),
+    ("\tfirst\r\nsecond \u2028 third  ", "first second third"), ("x" * 80, "x" * 80), ("x" * 81, "x" * 79 + "…"),
+    ("deploy --password hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("deploy --password\nhunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),            # the key word and its value
+    ("deploy --password\r\n\t hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),      # on two lines
+    ("deploy --password\u00a0hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("deploy --password\u2028hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("run token\n= abcdefgh12345678XYZ", "run token = abcd⟨masked 19⟩8XYZ"),
+    ("export API_KEY\n=abcdefgh12345678XYZ", "export API_KEY =abcd⟨masked 19⟩8XYZ"),
+    ("x" * 60 + " --password\nhunter2hunter2abc", "x" * 60 + " --password hunt⟨ma…")])                # masked, and then cut
+def test_a_joined_line_is_sanitized_joined_sanitized_again_and_then_cut(text, line):
+    assert joined_line(text, 80) == line and sanitize(line) == line and len(line) <= 80
+
+def test_a_joined_lines_first_pass_stands():
+    # A key that spans lines is masked as it stands, before its lines are joined: joined first, it is one line that
+    # the block's pattern does not read.
+    key = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "b3BlbnNzaC1rZXktdjEAAAAA\n" * 3 + "-----END OPENSSH PRIVATE KEY-----"
+    line = joined_line("key:\n" + key, 200)
+    assert "b3BlbnNzaC1rZXktdjEAAAAA" not in line and line == " ".join(sanitize("key:\n" + key).split())

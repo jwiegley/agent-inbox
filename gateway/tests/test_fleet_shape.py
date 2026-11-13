@@ -7,6 +7,7 @@ from agent_inbox.clock import parse_ts
 from agent_inbox.readers.catalog import parse_session
 from agent_inbox.readers.said import RESPONSE_MOST, SAID_MOST, Said, kept_of, said_line
 from agent_inbox.readers.scanstate import PassResult, StateView
+from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.fleet import (DETAIL_MOST, Around, background_kind, busy, doing_line, halted, limit_at, location,
                                      response_block, word_of)
 from agent_inbox.vocab import FLEET_REASONS
@@ -174,6 +175,30 @@ def test_a_shells_command_line_never_reaches_the_doing_line():      # Review Foc
         assert doing_line(S(**row)) == "background shell"
     shown = doing_line(S(substate="background-work", substate_detail="agent Use sk-ant-api03-LEAKLEAKLEAKLEAKLEAK"))
     assert shown.startswith("agent Use sk-a⟨masked") and "LEAKLEAK" not in shown
+
+# F3 of the whole-branch review (SEC-11): `{detail}` is sanitized again once its white space is joined, as a task is.
+SPLIT_CREDENTIALS = [
+    ("deploy --password\nhunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("deploy --password\r\nhunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("deploy --password\u00a0hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),      # a no-break space
+    ("deploy --password\u2028hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),      # a line separator
+    ("run token\n= abcdefgh12345678XYZ", "run token = abcd⟨masked 19⟩8XYZ"),
+    ("export API_KEY\n=abcdefgh12345678XYZ", "export API_KEY =abcd⟨masked 19⟩8XYZ")]
+
+@pytest.mark.parametrize("detail,line", SPLIT_CREDENTIALS)
+@pytest.mark.parametrize("row", [dict(remote="clio", status="running", substate="background-work"),
+                                 dict(status="running", substate="running"), dict(status="waiting")])
+def test_a_credential_split_across_white_space_in_a_detail_is_masked(row, detail, line):
+    got = doing_line(S(**row, substate_detail=detail))
+    assert got == line and sanitize(got) == got
+    assert not any(word in got for word in ("hunter2hunter2abc", "abcdefgh12345678XYZ"))
+
+def test_a_details_first_pass_stands_and_its_cut_counts_the_second_passes_mask():
+    token = "ghp_" + "A1b2C3d4" * 5
+    assert doing_line(S(substate_detail=f"audit\u200b {token}\x07 --password\nhunter2hunter2abc")) == (
+        "audit ghp_⟨masked 44⟩C3d4 --password hunt⟨masked 17⟩2abc")
+    long = "x" * 180 + " --password\nhunter2hunter2abc"               # 209 characters once joined, 211 once masked
+    assert doing_line(S(substate_detail=long)) == "x" * 180 + " --password hunt⟨ma…"
 
 def test_a_monitors_and_a_watchers_task_never_reach_the_doing_line_either():
     secret = "curl -H 'Authorization: Bearer LEAKLEAKLEAKLEAKLEAK' https://ci.example/poll"

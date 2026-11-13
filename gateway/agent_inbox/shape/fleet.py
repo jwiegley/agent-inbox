@@ -28,7 +28,7 @@ from agent_inbox.clock import ts, utc_hhmm
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.said import Said
 from agent_inbox.readers.scanstate import StateView
-from agent_inbox.sanitize import cut, sanitize
+from agent_inbox.sanitize import joined_line
 from agent_inbox.vocab import DOING, FLEET_REASONS, line
 
 DETAIL_MOST = 200  # CC-24: the most characters of a `substate_detail` that is served
@@ -110,8 +110,8 @@ def doing_line(session: Session) -> str | None:
     row gives both its step and its steps; then the elapsed time of whatever kind gives one. Else the line of the
     background kind when that is one of IDLE_WORK (substate `watching`, or a background-work detail that names a
     shell, a monitor or a watcher), so that nothing of such a detail is shown. Else `{detail}`: the row's
-    `substate_detail` sanitized, each run of white space made one space, cut at DETAIL_MOST; None when the row has
-    none, or nothing is left of it."""
+    `substate_detail` sanitized, each run of white space made one space, sanitized again as the one line it now is
+    (`sanitize.joined_line`; SEC-11) and cut at DETAIL_MOST; None when the row has none, or nothing is left of it."""
     work = session.background
     if work is not None:
         if work.kind in _TASK_KINDS:
@@ -126,7 +126,7 @@ def doing_line(session: Session) -> str | None:
     kind = background_kind(session)
     if kind in _KIND_LINE:
         return DOING[_KIND_LINE[kind]]
-    detail = cut(" ".join(sanitize(session.substate_detail or "").split()), DETAIL_MOST)
+    detail = joined_line(session.substate_detail or "", DETAIL_MOST)
     return DOING["detail"].format(detail=detail) if detail else None
 
 

@@ -65,6 +65,7 @@ import collections, hashlib, logging, os, signal, time, types
 from agent_inbox.readers import catalog as catalog_module, run as run_module
 from agent_inbox.readers.catalog import (BACKGROUND_KEYS, BACKGROUND_KINDS, ELAPSED, KEEP, TASK_MOST, Background,
                                          HostState, Session, parse_background, present)
+from agent_inbox.sanitize import sanitize
 
 T0 = 1794090000.0
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -396,6 +397,35 @@ def test_background_work_keeps_its_named_sub_keys_and_never_a_shells_task():
      Background("workflow", None, None, None, None, None, None))])
 def test_parse_background(given, kept):
     assert parse_background(given) == kept
+
+
+# The ruling on Task 2 (SEC-11): a task is sanitized again once its white space is joined, since a key word and its
+# value on two lines are a credential only when they stand on one. Each vector's second word group is the value.
+SPLIT_CREDENTIALS = [
+    ("deploy --password\nhunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("deploy --password\r\nhunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("deploy --password\u00a0hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),      # a no-break space
+    ("deploy --password\u2028hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),      # a line separator
+    ("deploy --password \n\t hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("run token\n= abcdefgh12345678XYZ", "run token = abcd⟨masked 19⟩8XYZ"),
+    ("export API_KEY\n=abcdefgh12345678XYZ", "export API_KEY =abcd⟨masked 19⟩8XYZ"),
+    ("curl -H 'Authorization: Bearer\nLEAKLEAKLEAKLEAKLEAK'", "curl -H 'Authorization: Bearer LEAK⟨masked 20⟩LEAK'")]
+
+
+@pytest.mark.parametrize("task,kept", SPLIT_CREDENTIALS)
+@pytest.mark.parametrize("kind", ["workflow", "agent"])
+def test_a_credential_split_across_white_space_in_a_task_is_masked(kind, task, kept):
+    got = parse_background({"kind": kind, "task": task}).task
+    assert got == kept and sanitize(got) == got
+    assert not any(word in got for word in ("hunter2hunter2abc", "abcdefgh12345678XYZ", "LEAKLEAKLEAKLEAKLEAK"))
+
+
+def test_a_tasks_first_pass_stands_and_its_cut_counts_the_second_passes_mask():
+    token = "ghp_" + "A1b2C3d4" * 5
+    assert parse_background({"kind": "agent", "task": f"audit\u200b {token}\x07 --password\nhunter2hunter2abc"}).task == (
+        "audit ghp_⟨masked 44⟩C3d4 --password hunt⟨masked 17⟩2abc")
+    long = "x" * 60 + " --password\nhunter2hunter2abc"                # 89 characters once joined, 91 once masked
+    assert parse_background({"kind": "agent", "task": long}).task == "x" * 60 + " --password hunt⟨ma…"
 
 
 def test_the_background_names_and_the_record_are_the_ones_the_contract_names():
