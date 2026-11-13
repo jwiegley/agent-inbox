@@ -2,9 +2,9 @@
 
 Each table holds the contracts' lines as they print them, with one change: a placeholder takes a Python name, so
 `{HH:MM}` is `{hhmm}`, `{device name}` is `{device}`, `{q-id}` is `{q_id}`, `{iPhone or Watch}` is `{via}` and
-`{secret or host}` is `{what}`. `line` fills a template and `error_body` makes a refusal's body. C11.5, the
-notification replacements, waits for slice 2. The fleet's reasons and doing lines are C3.8's and C11.9's, and C11.10's
-lines are the app's.
+`{secret, host or user}` is `{what}`. `line` fills a template and `error_body` makes a refusal's body. C11.5's
+replacements and C11.11's notification lines are here too. The fleet's reasons and doing lines are C3.8's and C11.9's,
+and C11.10's lines are the app's.
 """
 from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
 
@@ -15,6 +15,7 @@ REPLY_MOST = 2000
 # DEVICE_PENDING_APPROVE, and the row of `already_answered` has six, which are `_WINNER_LINES`.
 REFUSALS: dict[str, tuple[int, str]] = {
     "malformed": (400, "Malformed request."),
+    "ha_action": (400, "Notification answer refused: its action is not the inbox's."),
     "signature_missing": (401, "Request not signed."),
     "signature_malformed": (401, "Request signature malformed."),
     "signature_stale": (401, "Request refused: this device's clock is off by more than a minute."),
@@ -23,6 +24,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "unknown_key": (401, "Request refused: unknown key."),
     "signature_invalid": (401, "Request refused: bad signature."),
     "pair_code_invalid": (401, "Pairing code invalid or expired: run agent-inbox pair again."),
+    "ha_secret": (401, "Notification answer refused: wrong secret."),
     "device_pending": (403, "Confirm the code on hera."),
     "device_revoked": (403, "This device was revoked."),
     "roster_required": (403, "This needs the roster key (Face ID, Touch ID, Apple Watch or the login password)."),
@@ -30,11 +32,15 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "software_key_refused": (403, "This gateway takes Secure Enclave keys only."),
     "simulator_refused": (403, "Pair the Simulator with the development gateway."),
     "self_revoke": (403, "Revoke this device from another one, or at hera."),
+    "ha_source": (403, "Notification answer refused: not from Home Assistant's host."),
+    "ha_user": (403, "Notification answer refused: not your Home Assistant user."),
+    "ha_device": (403, "Notification answers are off: the iPhone is not an active device."),
     "not_found": (404, "Item not found."),
     "hold_not_found": (404, "Nothing to undo."),
     "not_a_steward": (404, "No such steward."),
     "session_not_listed": (404, "Session not listed."),
     "unknown_decision": (404, "No such decision."),
+    "unknown_tag": (404, "No item for that notification."),
     "already_answered": (409, "Already answered in the pane ({key})."),
     "item_changed": (409, "Item changed: look again."),
     "labels_differ": (409, "Labels differ: answer in the pane."),
@@ -47,6 +53,9 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "review_stale": (409, "The review changed: look again."),
     "not_home": (409, "Refresh needs the home Wi-Fi."),
     "refresh_running": (409, "A refresh is already running."),
+    "nonce_invalid": (409, "That button no longer works."),
+    "nonce_used": (409, "That button was already used."),
+    "nonce_expired": (409, "That button has expired."),
     "resync": (410, "Too far behind: reloading."),
     "too_large": (413, "Request too large."),
     "idempotency_mismatch": (422, "That answer was already sent with different content."),
@@ -226,8 +235,7 @@ SENDING_LINE = DELIVERY[("sending", None)]
 # names for such a reply.
 VIA_WORDS: dict[str, str] = {"iphone": "iPhone", "watch": "Watch"}
 
-# C11.8, the `ask` of each gateway notice, keyed by its check, with `host-<host>` as `host`. The four `ha-` checks are
-# slice 2's.
+# C11.8, the `ask` of each gateway notice, keyed by its check, with `host-<host>` as `host`.
 NOTICE_ASKS: dict[str, str] = {
     "scanner-silent": "Scanner has not completed a pass for 5 min",
     "host": "{host} unreachable 15 min with {n} open items",
@@ -245,6 +253,9 @@ NOTICE_ASKS: dict[str, str] = {
     "ha-refused": "Notification answer refused: {what}",
     "ha-unsent": "Gateway restarted with {n} unsent notifications",
 }
+# C11.8, C7.4: the three values of `ha-refused`'s `{what}`, a refusal for the secret, the host or the user, in the
+# order of the intake's checks.
+HA_REFUSED_WORDS: tuple[str, ...] = ("secret", "host", "user")
 
 # C11.6, the effect line of a steward control, keyed by the control's own word: `drop <name>` is `drop` and
 # `D-<n> undo` is `undo`.
@@ -259,6 +270,50 @@ CONTROL_EFFECTS: dict[str, str] = {
     "add": "add members to the topic",
     "channel": "change the steward's channel",
 }
+
+# C11.5, the lines the gateway composes as the body of a notification's replacement (C7.2). `withdrawn` is the line of
+# an item closed after its notification: `{reason}` is the item's `reason.text` as it stands and `{time}` its reason's
+# `at`. The lines C11.5 takes as they stand from elsewhere, a receipt's text, a delivery's line and a winner's line,
+# are not repeated here.
+REPLACEMENTS: dict[str, str] = {
+    "withdrawn": "{reason} · {time}",
+    "unconfirmed": "Unconfirmed: check the pane",
+    "changed": "Not sent: the question changed",
+    "not_sent": "Not sent",
+    "answered_in_pane": "Not sent: already answered in the pane ({key})",
+    "paused": "Not sent: answers paused on hera",
+}
+# C11.5's last row, the answer automation's own two lines, for when hera gave no answer and for when it refused
+# without a line of its own (C7.3). The gateway never composes them: only the Home Assistant package and the
+# development fleet's fake send them.
+AUTOMATION_LINES: tuple[str, str] = ("Not sent: hera did not answer", "Not sent: hera refused the answer")
+
+# C11.11, the lines of a notification the gateway posts (C7.2), in the table's row order, each row's lines in the
+# row's own order: the title's kind label; the title, with and without the asker's title, the second and the fourth
+# for a risky or protected item; an option of the body's options line, the second for the recommended one; the body's
+# default line; a Positron item's body; the body of an item that does not fit; an answer button, the third and the
+# fourth for the recommended option; the other buttons; the summary's title; and the summary's body, the first two
+# when all its items are on one host and none is Positron's.
+NOTIFICATION: dict[str, tuple[str, ...]] = {
+    "kind": ("POLL", "YES/NO", "CHAT", "NOTICE"),
+    "title": ("{kind} · {title} · {host}", "{kind} ! · {title} · {host}", "{kind} · {host}", "{kind} ! · {host}"),
+    "option": ("{key} {label}", "★{key} {label}"),
+    "default": ("Default by {by}: {default}", "Default: {default}", "Deadline {time}",
+                "No deadline. The session waits."),
+    "positron": ("Positron item",),
+    "unfit": ("Open it in the app to read it whole.",),
+    "answer": ("{key} {label}", "{key}", "{key} {label} ★", "{key} ★"),
+    "button": ("Later", "Open", "Reply", "Mark read", "Done for now"),
+    "summary_title": ("Agent inbox",),
+    "summary": ("{n} blocking items from {host}", "1 blocking item from {host}", "{n} blocking items",
+                "1 blocking item"),
+}
+# C11.11's first row by the item's kind: the `{kind}` of a notification's title.
+KIND_LABELS: dict[str, str] = {"poll": "POLL", "yesno": "YES/NO", "chat": "CHAT", "notice": "NOTICE"}
+
+# The causes of a breaker's trip, the `{cause}` of its notice (C11.8's `breaker`): the last, `ha-refused`, is the
+# notification answer intake's (C7.7).
+BREAKER_CAUSES: tuple[str, ...] = ("rate-minute", "rate-hour", "roster", "digest", "ha-refused")
 
 # C3.8: a fleet session's `status`, the nine values in the order of their precedence.
 FLEET_STATUSES: tuple[str, ...] = ("unreachable", "needs_you", "error", "limited", "paused", "stale", "working",

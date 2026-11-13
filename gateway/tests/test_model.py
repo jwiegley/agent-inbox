@@ -92,10 +92,10 @@ def test_canonical_json_refuses_text_that_is_not_utf8():
     with pytest.raises(UnicodeEncodeError):  # C0.4: no lone surrogates
         canonical_json({"ask": "half a pair \ud835"})
 
-def test_pipe_checks_are_the_eleven_slice_1_checks_of_c05():
+def test_pipe_checks_are_the_fifteen_checks_of_c05():
     assert ids.PIPE_CHECKS == ("scanner-silent", "host-<host>", "router-drift", "router-changed", "refresh-failed",
                                "build-unapproved", "reconcile", "answer-unsigned", "not-applied", "breaker",
-                               "roster-unseen")
+                               "roster-unseen", "ha-down", "ha-limit", "ha-refused", "ha-unsent")
     for check in ids.PIPE_CHECKS:  # each, with a host named, makes an id C0.5 accepts
         assert ids.ITEM_ID.fullmatch("pipe:" + check.replace("<host>", "andoria-08") + ":1"), check
 

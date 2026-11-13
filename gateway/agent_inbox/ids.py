@@ -41,9 +41,10 @@ OPTION_KEY = re.compile(r"[1-9][0-9]?|[A-Z]")  # a router card's number, or a st
 PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, QID, UUID4, DEVICE_ID, KEY_ID, NONCE, TAG, DECISION, COMMIT, OPTION_KEY)
 
 # The `<check>` of a `pipe:<check>:<episode>` notice (C0.5), in its order; `<host>` stands for the unreachable host's
-# name. From slice 2 there are four more: ha-down, ha-limit, ha-refused and ha-unsent.
+# name.
 PIPE_CHECKS = ("scanner-silent", "host-<host>", "router-drift", "router-changed", "refresh-failed", "build-unapproved",
-               "reconcile", "answer-unsigned", "not-applied", "breaker", "roster-unseen")
+               "reconcile", "answer-unsigned", "not-applied", "breaker", "roster-unseen", "ha-down", "ha-limit",
+               "ha-refused", "ha-unsent")
 
 
 def new_uuid() -> str:
