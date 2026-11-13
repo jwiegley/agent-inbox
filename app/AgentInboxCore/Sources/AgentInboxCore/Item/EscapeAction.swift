@@ -69,13 +69,17 @@ public struct HeldChatReturn: Equatable, Sendable {
     }
 
     /// Whether the Undo of the write to `target`, asked on the screen of the chat `chatId`, takes the screen back to the item
-    /// beneath it: only when that chat's screen was opened by a held Chat, `opened`, on `target` itself, and an item screen
-    /// still lies beneath the chat (`itemScreenBeneath`). The Undo of another write, to that item or any other, as a Reply
-    /// held on an earlier item under a chat opened unheld, leaves the screen as it is; so does the Undo of a pinned question's
-    /// held Chat in its own session's chat, which pushed nothing (`opened` `nil`).
+    /// beneath it: only when that chat's screen was opened by a held Chat, `opened`, on `target` itself, an item screen still
+    /// lies beneath the chat (`itemScreenBeneath`), and the Undo took effect or waits for the 202 or a sync (`outcome`
+    /// `undone` or `waiting`; M8). After `Too late to undo: already sent.`, or an Undo that undid nothing, the held Chat goes
+    /// ahead in the chat, which stays. The Undo of another write, to that item or any other, as a Reply held on an earlier
+    /// item under a chat opened unheld, leaves the screen as it is; so does the Undo of a pinned question's held Chat in its
+    /// own session's chat, which pushed nothing (`opened` `nil`).
     public static func returns(
-        _ opened: HeldChatReturn?, afterUndoOf target: String, on chatId: String, itemScreenBeneath: Bool
+        _ opened: HeldChatReturn?, afterUndoOf target: String, on chatId: String, itemScreenBeneath: Bool,
+        outcome: UndoOutcome
     ) -> Bool {
+        guard outcome == .undone || outcome == .waiting else { return false }
         guard let opened, itemScreenBeneath, target != chatId else { return false }
         return opened.itemId == target && opened.chatId == chatId
     }

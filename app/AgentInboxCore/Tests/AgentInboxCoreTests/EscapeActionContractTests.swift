@@ -98,17 +98,34 @@ import AgentInboxFixtures
     @Test func onlyTheUndoOfTheHeldChatThatOpenedTheChatReturnsToTheItem() {
         let a = "qna:2b3b5c56de32", b = "qna:4e7a1c9b0d2f", c = "chat:c3d4e5f6-1794010000"
         let opened = HeldChatReturn(itemId: b, chatId: c)
-        #expect(HeldChatReturn.returns(opened, afterUndoOf: b, on: c, itemScreenBeneath: true),
+        #expect(HeldChatReturn.returns(opened, afterUndoOf: b, on: c, itemScreenBeneath: true, outcome: .undone),
                 "the held Chat on the pass's later item, B, goes back to B")
-        #expect(!HeldChatReturn.returns(opened, afterUndoOf: a, on: c, itemScreenBeneath: true),
+        #expect(!HeldChatReturn.returns(opened, afterUndoOf: a, on: c, itemScreenBeneath: true, outcome: .undone),
                 "a write to the pass's first item, A, is not the held Chat that opened the chat")
-        #expect(!HeldChatReturn.returns(nil, afterUndoOf: a, on: c, itemScreenBeneath: true),
+        #expect(!HeldChatReturn.returns(nil, afterUndoOf: a, on: c, itemScreenBeneath: true, outcome: .undone),
                 "a Reply held on A under a chat opened unheld from B leaves the chat as it is")
-        #expect(!HeldChatReturn.returns(opened, afterUndoOf: b, on: "chat:0a1b2c3d-1794000000", itemScreenBeneath: true),
+        #expect(!HeldChatReturn.returns(
+            opened, afterUndoOf: b, on: "chat:0a1b2c3d-1794000000", itemScreenBeneath: true, outcome: .undone),
                 "another chat's screen was not opened by it")
-        #expect(!HeldChatReturn.returns(opened, afterUndoOf: b, on: c, itemScreenBeneath: false),
+        #expect(!HeldChatReturn.returns(opened, afterUndoOf: b, on: c, itemScreenBeneath: false, outcome: .undone),
                 "with no item screen beneath, the chat stays")
-        #expect(!HeldChatReturn.returns(nil, afterUndoOf: a, on: "chat:0a1b2c3d-1794000000", itemScreenBeneath: false),
+        #expect(!HeldChatReturn.returns(
+            nil, afterUndoOf: a, on: "chat:0a1b2c3d-1794000000", itemScreenBeneath: false, outcome: .undone),
                 "a pinned question's Chat about this in its own session's chat pushed nothing")
+    }
+
+    /// M8: the chat goes back to the item only after an Undo that took effect (`undone`) or was asked and waits for its 202 or
+    /// a sync (`waiting`); after `Too late to undo: already sent.`, or an Undo that undid nothing, the held Chat goes ahead in
+    /// the chat, which stays.
+    @Test func theChatGoesBackOnlyAfterAnUndoThatTookEffectOrWaits() {
+        let b = "qna:4e7a1c9b0d2f", c = "chat:c3d4e5f6-1794010000"
+        let opened = HeldChatReturn(itemId: b, chatId: c)
+        func returns(_ outcome: UndoOutcome) -> Bool {
+            HeldChatReturn.returns(opened, afterUndoOf: b, on: c, itemScreenBeneath: true, outcome: outcome)
+        }
+        #expect(returns(.undone))
+        #expect(returns(.waiting))
+        #expect(!returns(.refused(line: "Too late to undo: already sent.")))
+        #expect(!returns(.nothing))
     }
 }

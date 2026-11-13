@@ -592,16 +592,19 @@ struct ChatView: View {
         if case .item = path.dropLast().last { true } else { false }
     }
 
-    /// Undo on the strip, or Z, asked to undo the write to `target`: the Undo of the held Chat that opened this chat over the
-    /// item screen beneath it takes the screen back to that item, which the pager still shows, whichever item of the pass it
-    /// is (`HeldChatReturn`). Any other Undo leaves the screen as it is: one of another write, as a Reply held on an earlier
-    /// item under a chat opened unheld, and one of a pinned question's Chat about this in its own session's chat. The chat is
+    /// Undo on the strip, or Z, asked to undo the write to `target`, with `outcome`: the Undo of the held Chat that opened this
+    /// chat over the item screen beneath it takes the screen back to that item, which the pager still shows, whichever item of
+    /// the pass it is, once the Undo took effect or waits for its 202 or a sync (`HeldChatReturn`; M8). Any other Undo leaves
+    /// the screen as it is: one hera refused, as `Too late to undo: already sent.`, whose held Chat goes ahead here; one of
+    /// another write, as a Reply held on an earlier item under a chat opened unheld; and one of a pinned question's Chat
+    /// about this in its own session's chat. The chat is
     /// popped by `dismiss`, not by a write to `path`: in the iPad's detail column, whose stack is `path` past its first screen
     /// through a computed binding, a write that keeps the first screen left the chat on screen (iOS 26.4.1 Simulator), and the
     /// pop writes `path` back through that binding.
-    private func returnAfterUndo(_ target: String) {
+    private func returnAfterUndo(_ target: String, _ outcome: UndoOutcome) {
         guard path.last == .chat(chatId),
-              HeldChatReturn.returns(openedBy, afterUndoOf: target, on: chatId, itemScreenBeneath: itemScreenBeneath)
+              HeldChatReturn.returns(
+                openedBy, afterUndoOf: target, on: chatId, itemScreenBeneath: itemScreenBeneath, outcome: outcome)
         else { return }
         openedBy = nil
         dismiss()

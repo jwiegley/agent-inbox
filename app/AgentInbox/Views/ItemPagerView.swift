@@ -545,8 +545,8 @@ struct ItemPagerView: View {
 
     /// Undo on the strip, Z or ⌘Z, or a shake of the window, asked to undo the write to `target`, an item that opens on the
     /// item screen rather than a chat's: the pager goes back to it once the stream has it again, unless John moves first
-    /// (`ItemPager.returnTo`).
-    private func returnAfterUndo(_ target: String) {
+    /// (`ItemPager.returnTo`), which waits for the item whatever became of the Undo.
+    private func returnAfterUndo(_ target: String, _: UndoOutcome) {
         guard let item = app.items(ids: [target]).first, Destination.of(item) == .item(target) else { return }
         pager.returnTo(target)
     }

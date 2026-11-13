@@ -119,14 +119,16 @@ extension EnvironmentValues {
 
 extension InboxApp {
     /// Z and ⌘Z (§6.6, §11): John's latest write undone through `undo()`, never the flow's own, while the strip offers its
-    /// Undo; `nil` while it offers none. `undone` is told the strip's target once the Undo is asked, as the strip's own Undo
-    /// tells the item screen's pager, which goes back to the item.
-    func undoCommand(then undone: (@MainActor (_ target: String) -> Void)? = nil) -> (@MainActor () -> Void)? {
+    /// Undo; `nil` while it offers none. `undone` is told the strip's target and what became of the Undo once it is asked,
+    /// as the strip's own Undo tells the item screen's pager, which goes back to the item.
+    func undoCommand(
+        then undone: (@MainActor (_ target: String, _ outcome: UndoOutcome) -> Void)? = nil
+    ) -> (@MainActor () -> Void)? {
         guard let strip = flow?.strip, strip.undoable else { return nil }
         return {
             Task {
-                await self.undo()
-                undone?(strip.target)
+                let outcome = await self.undo()
+                undone?(strip.target, outcome)
             }
         }
     }
