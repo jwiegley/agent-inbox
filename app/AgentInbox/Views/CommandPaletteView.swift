@@ -69,7 +69,11 @@ struct CommandPaletteView: View {
         }
         .task { await conductors?.load() }
         .onAppear { typing = true }
-        .onChange(of: query) { highlighted = 0 }
+        .onChange(of: query) {
+            highlighted = 0
+            // A key typed into the field reaches no responder of the window's: its edit is presence (CC-16).
+            KeyActivity.noted()
+        }
     }
 
     /// The field the palette finds by, which takes Return, ↓ and ↑.

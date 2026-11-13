@@ -290,6 +290,8 @@ private struct KeyCatcher: UIViewRepresentable {
         }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            // A press is presence, whatever it does (CC-16).
+            KeyActivity.noted()
             let left = take(presses)
             if !left.isEmpty { super.pressesBegan(left, with: event) }
         }
@@ -316,6 +318,8 @@ extension UIWindow {
     /// implements the presses' methods on UIResponder alone, so that these override UIResponder's, as `motionEnded` does for
     /// the shake (`ShakeDetector`).
     override open func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // A press is presence, whatever it does, a field's typing included (CC-16).
+        KeyActivity.noted()
         let catcher = Typing.watch.isTyping(in: self) ? nil : KeyCatcher.CatcherView.catcher(in: self)
         let left = catcher?.take(presses) ?? presses
         if !left.isEmpty { super.pressesBegan(left, with: event) }
@@ -638,7 +642,7 @@ struct KeyCommands: Commands {
         let screen = item ?? stream, window = window, bare = key != nil && modifiers.isSubset(of: .shift)
         return Button {
             // A command is a key press, whether or not the screen takes it: presence (CC-16).
-            KeyActivity.noted?()
+            KeyActivity.noted()
             guard action == .escape || !KeyCommands.presenting, !(bare && Typing.watch.isTyping()) else { return }
             (screen?.command(action) ?? window?.command(action, screen))?()
         } label: {

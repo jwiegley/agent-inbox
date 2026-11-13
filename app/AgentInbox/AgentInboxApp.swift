@@ -168,7 +168,6 @@ private final class Running {
         AppPlatform.storeFixturePairing(in: app)
         #endif
         app.pairingFlow = PairingFlow(app: app, probe: AppPlatform.localNetworkProbe())
-        KeyActivity.noted = { [weak app] in app?.keyed() }
         self.app = app
         let lifecycle = Lifecycle(app: app)
         self.lifecycle = lifecycle

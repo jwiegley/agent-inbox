@@ -289,6 +289,7 @@ public final class InboxApp {
         settings = (try? store.meta(.settings, as: Settings.self)) ?? Settings()
         connection = .offline(lastSynced: (try? store.meta(.lastSyncAt, as: WireTime.self))?.date)
         judgeFullSwipe()
+        KeyActivity.app = self
     }
 
     isolated deinit {

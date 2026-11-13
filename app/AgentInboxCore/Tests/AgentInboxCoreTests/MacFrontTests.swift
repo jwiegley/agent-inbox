@@ -72,6 +72,22 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         ])
     }
 
+    /// A key press anywhere in the app reaches the app last made, which makes itself the keys' app as it is made
+    /// (`KeyActivity`): it restarts the filter's idle clock, as a touch does (§5.5, CC-16). Nothing waits between the making
+    /// and the press, so that no other app is made meanwhile.
+    @Test func aKeyPressReachesTheAppLastMade() throws {
+        let clock = TestClock()
+        let a = try InboxApp(platform: platform(fake { clock.now }, now: { clock.now }))
+        #expect(KeyActivity.app === a)
+        a.stream.filter = StreamFilter(kinds: [], host: "andoria-08", group: nil, steward: nil, topic: nil, riskyOnly: false)
+        clock.advance(300)
+        KeyActivity.noted()
+        a.stream.expireFilter(now: clock.now.addingTimeInterval(300))
+        #expect(a.stream.filter != nil)
+        a.stream.expireFilter(now: clock.now.addingTimeInterval(600))
+        #expect(a.stream.filter == nil)
+    }
+
     /// A key press in the app is a touch on any device with a hardware keyboard, an iPad's as a Mac's, and out of the front
     /// tells hera nothing (CC-16, §9.2).
     @Test func anIPadsKeyIsATouchAsAMacsIs() async throws {

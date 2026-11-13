@@ -80,6 +80,8 @@ struct HistoryView: View {
         .navigationTitle(Text(verbatim: Lines.history))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, isPresented: $searchPresented, prompt: Text(verbatim: Lines.search))
+        // A key typed into the field reaches no responder of the window's: its edit is presence (CC-16).
+        .onChange(of: query) { KeyActivity.noted() }
         .safeAreaBar(edge: .top) { header }
         .confirmationDialog(
             Text(verbatim: undoing.map { History.undoConfirmation($0.decision) } ?? ""),

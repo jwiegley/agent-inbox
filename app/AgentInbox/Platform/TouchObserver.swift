@@ -1,3 +1,4 @@
+import AgentInboxCore
 import SwiftUI
 import UIKit
 
@@ -13,13 +14,6 @@ final class Touches {
     var fingerHolder: String { "finger \(window)" }
     /// The holder the window's stream list, scrolled away from its top, holds the stream as.
     var scrollHolder: String { "scroll \(window)" }
-}
-
-/// Where a key press goes, from the window's `TouchObserver` or a command of the menu bar: to `InboxApp.keyed()`, which
-/// `Running` sets when it makes the model, so that a key in the app is presence as a touch is (CC-16, §11).
-@MainActor
-enum KeyActivity {
-    static var noted: (@MainActor () -> Void)?
 }
 
 /// A gesture recognizer on the whole window that never claims a touch or a press: it reports when the first touch goes down
@@ -132,7 +126,7 @@ private struct TouchObserverInstaller: UIViewRepresentable {
                     touches.isDown = isDown
                     if isDown { onDown() }
                 },
-                onPress: { KeyActivity.noted?() }))
+                onPress: { KeyActivity.noted() }))
         }
     }
 }

@@ -24,6 +24,8 @@ struct ComposerView: View {
             // The field is a line of text tall, its capsule 44 pt: a tap anywhere on the capsule puts John in the field (§15).
             .contentShape(.rect(cornerRadius: 22))
             .simultaneousGesture(TapGesture().onEnded { composing.wrappedValue = true })
+            // A key typed into the field reaches no responder of the window's: its edit is presence (CC-16).
+            .onChange(of: draft) { KeyActivity.noted() }
             .accessibilityIdentifier("composer")
             Button(action: send) {
                 Label {
