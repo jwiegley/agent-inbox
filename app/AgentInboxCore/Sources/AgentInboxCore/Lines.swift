@@ -63,9 +63,10 @@ public enum Lines {
         case .userPresence: nil
         }
     }
+
     /// A roster act whose `roster` key could not sign, so that nothing went: a keychain that cannot be read, Face ID locked
     /// out, or any other failure but John's own cancel of the prompt, which shows nothing, and a changed enrolment, which shows
-    /// `faceIDChanged` (ruling on F24, an appendix A row).
+    /// its guard's line, `rosterGuardChanged(_:mac:)` (ruling on F24, an appendix A row).
     public static let rosterCouldNotSign = "Not sent: this device could not sign the request."
 
     /// The health view's line. `days` is `BuildExpiry.daysLeft`, which rounds up, so the last day of a valid build is 1 and

@@ -14,7 +14,8 @@ public protocol LocalNetworkProbing: Sendable {
     func probe(_ endpoint: HostPort) async -> Bool
 }
 
-/// Pairs the device with the gateway whose QR code John scanned (§13.1, §13.3; C4.4, C4.6, C6; CC-29 to CC-32).
+/// Pairs the device with the gateway whose QR code John scanned, or whose link was opened or pasted on a Mac (§13.1, §13.3;
+/// C4.4, C4.6, C6; CC-29 to CC-32).
 ///
 /// `handle(_:)` takes the code's link: it parses it for the build's gateway, probes the LAN listener, takes keys hera has
 /// never enrolled, posts them, and checks hera's comparison code against its own. `awaitConfirmation()` then polls
@@ -77,15 +78,16 @@ public final class PairingFlow {
     ///
     /// The link is parsed for the build's gateway (C4.6): a Simulator build refuses a production code with
     /// `Lines.simulatorRefused`, a Mac's Debug build with `Lines.macDebugGivenProductionCode`, a device build and a Mac's
-    /// Release build a development one with `Lines.codeForTheDevelopmentGateway`, and a malformed
-    /// or expired code is `Lines.pairCodeInvalid`. Then the LAN listener is probed, which raises the Local Network prompt
-    /// (§13.1); the keys are taken (fresh ones, staged, once any key may have been enrolled: a stored pairing's, or keys the
-    /// keychain holds without one, as after a delete and reinstall; for a rekey the enrolled `sig` and a new `roster`); and
-    /// `PairBody` goes (CC-31), declaring the guard the `roster` key was made under (`roster_guard`, C6.2). A 202 whose
-    /// comparison code differs from the device's own is `Lines.pairingCodesDiffer`; a match stores that guard and its
-    /// enrolment now (`Platform.enrolmentState(of:)`: Face ID's, a Mac's Touch ID's or Apple Watch's) and shows the code. A refusal shows hera's line; no listener answering shows
-    /// `Lines.pairingCertificateMismatch` for a certificate the code does not pin, else `Lines.pairingHeraDidNotAnswer` when
-    /// the probe reached the LAN listener and `Lines.allowLocalNetwork` when it did not.
+    /// Release build a development one with `Lines.codeForTheDevelopmentGateway`, and a malformed or expired code is
+    /// `Lines.pairCodeInvalid`. Then the LAN listener is probed, which raises the Local Network prompt (§13.1); the keys are
+    /// taken (fresh ones, staged, once any key may have been enrolled: a stored pairing's, or keys the keychain holds
+    /// without one, as after a delete and reinstall; for a rekey the enrolled `sig` and a new `roster`); and `PairBody` goes
+    /// (CC-31), declaring the guard the `roster` key was made under (`roster_guard`, C6.2). A 202 whose comparison code
+    /// differs from the device's own is `Lines.pairingCodesDiffer`; a match stores that guard and its enrolment now
+    /// (`Platform.enrolmentState(of:)`: Face ID's, a Mac's Touch ID's or Apple Watch's) and shows the code. A refusal shows
+    /// hera's line; no listener answering shows `Lines.pairingCertificateMismatch` for a certificate the code does not pin,
+    /// else `Lines.pairingHeraDidNotAnswer` when the probe reached the LAN listener and `Lines.allowLocalNetwork` when it
+    /// did not.
     ///
     /// The link is parsed before an attempt in flight ends: one the build refuses, malformed or expired, leaves that attempt
     /// to go on, and shows its line only when no attempt runs (ruling on Task 31's links, Task 35b). Keys a revocation could
@@ -198,12 +200,13 @@ public final class PairingFlow {
     /// the 202's device id, and shows hera's line (`.waiting`) while it answers `device_pending`, or, for a rekey, which hera
     /// answers while the device's roster entry still holds its old `roster` key, `Lines.confirmTheCodeOnHera`.
     ///
-    /// Once hera takes the device, the pairing in force ends, unless it is the one kept next, as a rekey's is, a revocation of
-    /// it on its way or met as it ends running to its end first (`InboxApp.endPairingInForce(before:)`); then the key ring
-    /// commits the staged keys, retried every 2 s while it throws and never dropped then, since hera holds them (ruling 10b);
-    /// the pairing is stored with the `roster` key's guard and its enrolment, a pairing's known devices become hera's whole roster as that answer gives
-    /// it, the `faceid` alarm of the enrolment it replaced is acknowledged and the next is numbered on
-    /// (`InboxApp.faceIDEnrolmentReplaced()`); then `.paired`, and the app takes the pairing (`InboxApp.completePairing()`).
+    /// Once hera takes the device, the pairing in force ends, unless it is the one kept next, as a rekey's is, a revocation
+    /// of it on its way or met as it ends running to its end first (`InboxApp.endPairingInForce(before:)`); then the key
+    /// ring commits the staged keys, retried every 2 s while it throws and never dropped then, since hera holds them (ruling
+    /// 10b); the pairing is stored with the `roster` key's guard and its enrolment, a pairing's known devices become hera's
+    /// whole roster as that answer gives it, the `faceid` alarm of the enrolment it replaced is acknowledged and the next is
+    /// numbered on (`InboxApp.faceIDEnrolmentReplaced()`); then `.paired`, and the app takes the pairing
+    /// (`InboxApp.completePairing()`).
     ///
     /// A refusal ends it with hera's line, and an answer that cannot be read as `handle(_:)` says. A poll no listener
     /// answers is polled again 2 s on, since hera keeps the pending device or rekey for 10 minutes, so that a blip of the

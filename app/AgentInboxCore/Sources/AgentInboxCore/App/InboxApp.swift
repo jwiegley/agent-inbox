@@ -8,9 +8,10 @@ import os
 /// and the device are, and its clock. The app target's `AppPlatform` makes the app's; the tests and the fixture mode make their
 /// own.
 public struct Platform: Sendable {
-    /// Where `KeyRing` keeps the device's keys: the keychain on a device.
+    /// Where `KeyRing` keeps the device's keys: the keychain on a device, a Mac's login keychain under its build's service
+    /// (C4.4, C4.6).
     public let secrets: any SecretStore
-    /// Makes the keys: in the Secure Enclave on a device, in software in the Simulator (§13.3).
+    /// Makes the keys: in the Secure Enclave on a device and a Mac, in software in the Simulator (§13.3).
     public let keyFactory: any KeyFactory
     /// The transport to the two listeners a pairing names, pinned to its certificate (§13.1).
     public let transport: @Sendable (Pairing) -> any HTTPTransport
@@ -22,13 +23,15 @@ public struct Platform: Sendable {
     public let storeDirectory: URL?
     /// The commit and the profile's end that the build reports with every sync (C9.4).
     public let build: BuildReport
-    /// The device's name, its model identifier (`iPhone17,1`), its system version (`26.4`), and `ios`, `ipados` or
-    /// `simulator`, as pairing sends them (C6.2).
+    /// The device's name (a Mac's host name, `PlatformNames.deviceName`), its model identifier (`iPhone17,1`, `Mac16,10`),
+    /// its system version (`26.4`, a Mac's macOS version), and `ios`, `ipados`, `macos` or `simulator`, as pairing sends them
+    /// (C6.2).
     public let deviceName: String
     public let model: String
     public let os: String
     public let platformName: String
-    /// The gateway the build pairs with: `prod` on a device, `dev` in the Simulator (C4.6).
+    /// The gateway the build pairs with: `prod` on a device, `dev` in the Simulator, and a Mac's Debug build `dev` and its
+    /// Release build `prod` (C4.6).
     public let env: GatewayEnv
     /// Face ID's enrolment now, or a Mac's Touch ID's, `nil` while no face or finger is enrolled (§13.3).
     public let biometryState: @Sendable () -> Data?

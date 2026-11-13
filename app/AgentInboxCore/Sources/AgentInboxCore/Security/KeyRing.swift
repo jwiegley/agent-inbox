@@ -81,11 +81,11 @@ public struct DeviceKeys: Sendable {
 /// keys in place. A rekey after a Face ID change replaces only `roster` (C6.4).
 ///
 /// Each slot is one secret, under the account `sig` or `roster`: `{"storage", "persisted"}` as JSON, the factory's kind and
-/// the bytes it persisted, and for `roster` alone `"roster_guard"`, the guard the factory made it under (`KeyFactory.rosterGuard`,
-/// read once for each `roster` key made), which a record kept before the guard existed lacks and reads as `biometry`. A later
-/// pairing's fresh pair is staged in this ring, in memory, until it is committed or dropped,
-/// so the pairing that stages it commits it through the same ring, and a relaunch drops it. Each call runs alone, so
-/// concurrent callers never make two sets of keys.
+/// the bytes it persisted, and for `roster` alone `"roster_guard"`, the guard the factory made it under
+/// (`KeyFactory.rosterGuard`, read once for each `roster` key made), which a record kept before the guard existed lacks and
+/// reads as `biometry`. A later pairing's fresh pair is staged in this ring, in memory, until it is committed or dropped, so
+/// the pairing that stages it commits it through the same ring, and a relaunch drops it. Each call runs alone, so concurrent
+/// callers never make two sets of keys.
 public final class KeyRing: Sendable {
     private let store: any SecretStore
     private let factory: any KeyFactory
