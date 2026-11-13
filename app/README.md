@@ -190,7 +190,7 @@ hera has no Touch ID, and no companion is paired with it for LocalAuthentication
 
 ### Signing, the sandbox and the keychain
 
-The Mac build runs in the App Sandbox with the network client alone beside it (§11): `AgentInbox/AgentInbox-mac.entitlements` holds exactly `com.apple.security.app-sandbox` and `com.apple.security.network.client`, both `true`, and `project.yml` gives it to the Mac SDK alone (`CODE_SIGN_ENTITLEMENTS[sdk=macosx*]`), so the iOS build carries no entitlements file, as before. Xcode adds `com.apple.security.get-task-allow`, which lets a debugger attach, to every build but an archive; a Mac Release build leaves it out (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS[sdk=macosx*]: NO` on the Release configuration) and signs with the two alone, while a Debug build keeps it, and its `build-for-testing` adds Xcode's own exceptions for the test runner as well. The checks, from the repository's root, with a local signature:
+The Mac build runs in the App Sandbox with the network client alone beside it (§11): `AgentInbox/AgentInbox-mac.entitlements` holds exactly `com.apple.security.app-sandbox` and `com.apple.security.network.client`, both `true`, and `project.yml` gives it to the Mac SDK alone (`CODE_SIGN_ENTITLEMENTS[sdk=macosx*]`), so the iOS build carries no entitlements file, as before. Xcode adds `com.apple.security.get-task-allow`, which lets a debugger attach, to every build but an archive; a Mac Release build leaves it out (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS[sdk=macosx*]: NO` on the Release configuration) and signs with the two alone, under the hardened runtime (`ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES`), which is what keeps a debugger out of it, while a Debug build keeps it, and its `build-for-testing` adds Xcode's own exceptions for the test runner as well. The checks, from the repository's root, with a local signature:
 
 ```sh
 xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configuration Release \
@@ -198,6 +198,7 @@ xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configura
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
 codesign -d --entitlements - --xml app/build/mac-release/Build/Products/Release-maccatalyst/AgentInbox.app | plutil -p -
 # "com.apple.security.app-sandbox" => true and "com.apple.security.network.client" => true, nothing else
+codesign -d -v app/build/mac-release/Build/Products/Release-maccatalyst/AgentInbox.app 2>&1 | grep -c 'flags=.*runtime'   # 1
 xcodebuild -showBuildSettings -project app/AgentInbox.xcodeproj -scheme AgentInbox \
   -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.4.1' | grep -c 'CODE_SIGN_ENTITLEMENTS = .'   # 0
 ```

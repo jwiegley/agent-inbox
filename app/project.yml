@@ -60,6 +60,9 @@ targets:
         # The Mac build's App Sandbox, with the network client alone beside it (§11, MAC-9); the iOS build carries no
         # entitlements file, as before.
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": AgentInbox/AgentInbox-mac.entitlements
+        # The Mac build runs under the hardened runtime, which a Release build's missing `get-task-allow` relies on to keep
+        # debuggers out; set here rather than left to Xcode's default.
+        "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES
         CODE_SIGN_STYLE: Automatic
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
