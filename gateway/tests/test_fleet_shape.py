@@ -8,8 +8,9 @@ from agent_inbox.readers.catalog import Background, parse_session
 from agent_inbox.readers.said import RESPONSE_MOST, SAID_MOST, Said, kept_of, said_line
 from agent_inbox.readers.scanstate import PassResult, StateView
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.fleet import (DETAIL_MOST, Around, background_kind, busy, doing_line, halted, limit_at, location,
-                                     response_block, word_of)
+from agent_inbox.shape import fleet as fleet_shape
+from agent_inbox.shape.fleet import (DETAIL_MOST, IDLE_WORK, SHELL_WORD, Around, background_kind, busy, doing_line, halted,
+                                     limit_at, location, response_block, word_of)
 from agent_inbox.vocab import FLEET_REASONS
 
 ARES = "0a1b2c3d-1794000000"
@@ -57,6 +58,7 @@ def test_the_background_kind_is_r2s(row, kind):
     ("3 WATCHING · CI", "watching"), ("bash", "bash"), ("bash-completion setup", "tool"), ("agents gather", "tool"),
     ("12 shells", "bash"), ("1 shellfish", "tool"), ("shells 2", "tool"), ("Sleep 600", "shell"),
     ("sh -c ./run", "shell"),
+    ("watch -n5 make", "shell"), ("nohup bash -c ./run", "shell"), ("run in a shell", "shell"),   # each of SHELL_WORD's six
     ("watchdog reset", "tool"), ("details of the tail", "shell"), (" \n ", None)])
 def test_the_detail_is_read_stripped_and_case_folded_by_whole_words(detail, kind):
     assert background_kind(S(substate="background-work", substate_detail=detail)) == kind
@@ -166,7 +168,7 @@ def test_the_doing_line_is_c11_9s(row, line):
     assert doing_line(S(**row)) == line
     assert line is None or len(line) <= DETAIL_MOST == 200
 
-def test_a_shells_command_line_never_reaches_the_doing_line():      # Review Focus 4
+def test_a_detail_that_names_a_shell_never_reaches_the_doing_line():      # Review Focus 4
     secret = "export TOKEN=sk-ant-api03-LEAKLEAKLEAKLEAKLEAK && sh -c ./run"
     for row in ({"background_work": {"kind": "bash", "task": secret}},
                 {"substate": "background-work", "substate_detail": "bash " + secret},
@@ -175,6 +177,23 @@ def test_a_shells_command_line_never_reaches_the_doing_line():      # Review Foc
         assert doing_line(S(**row)) == "background shell"
     shown = doing_line(S(substate="background-work", substate_detail="agent Use sk-ant-api03-LEAKLEAKLEAKLEAKLEAK"))
     assert shown.startswith("agent Use sk-a⟨masked") and "LEAKLEAK" not in shown
+
+def test_a_remote_rows_command_line_that_names_no_shell_is_a_tools_detail_and_is_served_sanitized():
+    # The boundary, as the contracts have it (the ruling on Task 3): a remote's row carries no `background_work`, so
+    # a bare command line with none of C3.8's shell words reads kind `tool` and is C11.9's `{detail}`: served, with
+    # the sanitizer's masks and its cut. Its words that are no credential (a host, a database's name) show.
+    bare = "PGPASSWORD=hunter2hunter2abc psql -h db7.example.net ledger_prod -f migrate.sql"
+    remote = S("clio", status="running", substate="background-work", substate_detail=bare)
+    assert remote.background is None and SHELL_WORD.search(bare) is None
+    assert (background_kind(remote), busy(remote)) == ("tool", True)
+    assert word_of(remote, Around(), TZ)[:2] == ("working", "background_work")
+    assert doing_line(remote) == "PGPASSWORD=hunt⟨masked 17⟩2abc psql -h db7.example.net ledger_prod -f migrate.sql"
+    named = dataclasses.replace(remote, substate_detail=bare + " | tail -1")    # the same line once it names a shell
+    assert (background_kind(named), busy(named), doing_line(named)) == ("shell", False, "background shell")
+    assert word_of(named, Around(), TZ)[:2] == ("idle", "at_prompt_shell")
+
+def test_the_kinds_whose_line_is_the_kind_alone_are_those_that_leave_a_session_at_its_prompt():
+    assert set(fleet_shape._KIND_LINE) == set(fleet_shape._PROMPT_KINDS) == set(IDLE_WORK)
 
 # F3 of the whole-branch review (SEC-11): `{detail}` is sanitized again once its white space is joined, as a task is.
 SPLIT_CREDENTIALS = [

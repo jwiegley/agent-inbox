@@ -111,7 +111,9 @@ def doing_line(session: Session) -> str | None:
     background kind when that is one of IDLE_WORK (substate `watching`, or a background-work detail that names a
     shell, a monitor or a watcher), so that nothing of such a detail is shown. Else `{detail}`: the row's
     `substate_detail` sanitized, each run of white space made one space, sanitized again as the one line it now is
-    (`sanitize.joined_line`; SEC-11) and cut at DETAIL_MOST; None when the row has none, or nothing is left of it.
+    (`sanitize.joined_line`; SEC-11) and cut at DETAIL_MOST; None when the row has none, or nothing is left of it. A
+    remote's bare command line that names no shell is such a detail (C3.8 reads it as a tool's): it is served, with
+    the sanitizer's masks.
 
     No line passes DETAIL_MOST characters, whatever its parts' lengths: the line made of a row's background work is
     cut there too, after its task was sanitized."""
