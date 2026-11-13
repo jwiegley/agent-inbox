@@ -769,6 +769,7 @@ import AgentInboxFixtures
         switch block {
         case .paragraph(let text), .code(let text), .bullet(let text), .quote(let text), .heading(_, let text): utf8(text)
         case .rule: []
+        case .table(let header, let rows): utf8(([header] + rows).joined().joined())
         }
     }
 
@@ -815,6 +816,8 @@ import AgentInboxFixtures
                     kept += body.filter { $0 == "a" }.count
                 case .rule:
                     break
+                case .table(let header, let rows):
+                    kept += ([header] + rows).joined().joined().filter { $0 == "a" }.count
                 }
             }
             #expect(kept == text.filter { $0 == "a" }.count, "\(text.debugDescription)")
