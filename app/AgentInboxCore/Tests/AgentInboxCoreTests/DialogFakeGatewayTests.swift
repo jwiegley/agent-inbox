@@ -154,6 +154,61 @@ import AgentInboxFixtures
         }
     }
 
+    /// S1: an item that leaves open, refused, uncertain, held, sending and awaiting_confirmation takes a closed item's escapes,
+    /// as hera's `lifecycle.close` gives them (C1.2): no Reply, and its Chat its session's chat, unheld, so that the history's
+    /// Chat opens that chat.
+    @Test func aRepliedPollsChatIsItsSessionsChat() async throws {
+        let (fake, c, clock) = setup()
+        _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
+        advance(fake, clock, 3)
+        let answered = try #require(try await latest(c, poll))
+        #expect(answered.state == .answered && answered.escapes.reply == nil)
+        #expect(answered.escapes.chat == Escape(enabled: true, via: .conductor, reason: nil))
+        #expect(EscapeAction.chat(for: answered) == .openChat && History.actions(for: answered) == [.chat])
+        #expect(try await c.call(.chatFromItem(itemId: poll)) == ChatOpened(chatId: "chat:0a1b2c3d-1794000000", created: false))
+    }
+
+    /// S1: an answered permission dialog's No, then chat becomes its session's chat, here bound to a discussion.
+    @Test func anAnsweredDialogsNoThenChatIsItsSessionsChat() async throws {
+        let (fake, c, clock) = setup()
+        _ = try await c.call(.heldChat(itemId: permission, body: heldChat("Skip the slow ones.", digest: digest(permission))))
+        advance(fake, clock, 3)
+        let answered = try #require(try await latest(c, permission))
+        #expect(answered.state == .answered && answered.escapes.reply == nil)
+        #expect(answered.escapes.chat == Escape(enabled: true, via: .discussion, reason: nil))
+        #expect(EscapeAction.chat(for: answered) == .openChat)
+    }
+
+    /// S1: Mark read closes the item's escapes, and Mark unread gives back those it had (the amended fix).
+    @Test func markUnreadGivesBackTheEscapesTheItemHad() async throws {
+        let (fake, c, clock) = setup()
+        let before = try #require(try await latest(c, poll)).escapes
+        _ = try await c.call(.read(itemId: poll, body: ReadBody(read: true, reason: "read", holdMs: 3000)))
+        advance(fake, clock, 3)
+        let read = try #require(try await latest(c, poll))
+        #expect(read.state == .markedRead && read.escapes.reply == nil && read.escapes.chat?.via == .conductor)
+        _ = try await c.call(.read(itemId: poll, body: ReadBody(read: false, reason: nil, holdMs: 3000)))
+        advance(fake, clock, 3)
+        let unread = try #require(try await latest(c, poll))
+        #expect(unread.state == .open && unread.escapes == before)
+    }
+
+    /// S1: an item whose session the catalog cannot name leaves a closed item's Chat present and disabled.
+    @Test func aClosedItemWithNoSessionHasItsChatDisabled() async throws {
+        let (fake, c, clock) = setup()
+        // The poll with no session, with the digest that goes with it.
+        var moved = String(decoding: Fixtures.data("c17-poll-r6"), as: UTF8.self)
+            .replacingOccurrences(of: #""session_id": "0a1b2c3d-1794000000""#, with: #""session_id": null"#)
+        let movedDigest = try #require(DisplayDigest.compute(for: try WireCoding.decoder.decode(Item.self, from: Data(moved.utf8))))
+        moved = moved.replacingOccurrences(of: pollDigest, with: movedDigest)
+        fake.emit(#"{"seq": 1012, "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(moved)}"#)
+        _ = try await c.call(.reply(itemId: poll, body: reply("Both.", digest: movedDigest)))
+        advance(fake, clock, 3)
+        let answered = try #require(try await latest(c, poll))
+        #expect(answered.escapes.chat == Escape(enabled: false, via: nil, reason: "Needs the pane for now"))
+        #expect(History.actions(for: answered).isEmpty)
+    }
+
     @Test func aDraftMismatchPutsTheItemBackOpen() async throws {
         let (fake, c, clock) = setup()
         fake.nextTextOutcome(.draftMismatch)

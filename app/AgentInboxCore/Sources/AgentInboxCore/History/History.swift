@@ -127,8 +127,9 @@ public enum History {
 
     /// What the history offers on `item`, by its `state` (§5.4, C1.4):
     /// - `marked_read`, with reason `marked_read` or `noise`: Mark unread, which hera takes only for such an item;
-    /// - `answered`: Chat, to send a correction, where the item's chat escape is enabled, as the stream's row offers it (M8),
-    ///   and, when the answer led to a steward's decision (`answer.decision` and `asker.steward` are set), `D-n undo`, which
+    /// - `answered`: Chat, to send a correction, where the item's Chat opens a chat (`EscapeAction.chat(for:)` is `.openChat`
+    ///   or `.ownChat`), as the stream's row offers it (M8; the ruling on M7), never a held Chat on a menu or a dialog that is
+    ///   gone, and, when the answer led to a steward's decision (`answer.decision` and `asker.steward` are set), `D-n undo`, which
     ///   goes after `undoConfirmation(_:)`;
     /// - any other state: nothing. A `cleared` notice resolved itself (§8.3) and C1.4 gives it no way back to open, so Mark
     ///   unread would only fail with `Needs the pane for now.`; a state this build does not know is not guessed at.
@@ -137,7 +138,8 @@ public enum History {
         case .markedRead:
             return [.markUnread]
         case .answered:
-            var actions: [HistoryAction] = item.escapes.chat?.enabled == true ? [.chat] : []
+            let opensAChat = [.openChat, .ownChat].contains(EscapeAction.chat(for: item))
+            var actions: [HistoryAction] = opensAChat ? [.chat] : []
             if let decision = item.answer?.decision, let steward = item.asker.steward {
                 actions.append(.undoDecision(steward: steward, decision: decision))
             }

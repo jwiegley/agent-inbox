@@ -10,7 +10,9 @@ import Foundation
 /// and `GET /v1/stream` pushes.
 ///
 /// Time is the injected clock's, and it moves only when a test says so: a hold takes effect at the first `advance(to:)` that
-/// reaches its `due_at`. The counts and the health snapshot are the fixture's and do not follow the writes.
+/// reaches its `due_at`. The counts and the health snapshot are the fixture's and do not follow the writes. An item a write
+/// closes, answered, marked read or otherwise out of its run, takes a closed item's escapes, as hera's `lifecycle.close`
+/// gives them (C1.2), and Mark unread gives back those it had.
 ///
 /// What each request does:
 /// - `GET /v1/sync`: the log's events after `after`, at most `limit`, with `next`, `head` and `more`; the fixture's counts and
@@ -296,6 +298,8 @@ private struct Gateway {
 
     var holds: [String: HoldRecord] = [:]
     var holdOrder: [String] = []
+    /// The escapes each item had before it closed, by its id, which Mark unread gives back (`closing`).
+    var escapesBeforeClose: [String: JSONValue] = [:]
     var bindings: [String: Binding] = [:]
     var approvals = 0
     /// The name the pairing gave this device, by which a 409 `already_answered` names it (C11.1).
@@ -540,10 +544,52 @@ private struct Gateway {
         return newest.values.sorted().map { log[$0].data }
     }
 
-    /// Appends the item `id` as `change` makes it, with its next `rev` and the new event's `seq`.
+    /// Appends the item `id` as `change` makes it, with its next `rev` and the new event's `seq`, and the escapes its new
+    /// state gives it (`closing`).
     private mutating func changeItem(_ id: String, at: WireTime, _ change: (JSONValue) -> JSONValue) {
         guard let current = snapshot(id) else { return }
-        append("item", next(change(current), after: current), at: at)
+        let changed = closing(change(current), from: current)
+        append("item", next(changed, after: current), at: at)
+    }
+
+    /// C1.2's states in which an item keeps the escapes it has (hera's `lifecycle.ESCAPES_KEPT`).
+    private static let escapesKept: Set<String> = ["open", "refused", "uncertain", "held", "sending", "awaiting_confirmation"]
+
+    /// `changed`, the next version of `current`, with the escapes its state gives it (C1.2; S1). An item that leaves the
+    /// states that keep their escapes takes a closed item's, as hera's `lifecycle.close` gives them
+    /// (`escapes.closed_escapes`): no Reply, and its Chat, where it has one, its session's chat, unheld
+    /// (`sessionChatEscape`), so that the history's Chat never places a held Chat on a menu or a dialog that is gone. The
+    /// escapes it had are kept, and an item that comes back into those states, as Mark unread brings it back `open`, takes
+    /// them again (the ruling on S1). A chat keeps its own.
+    private mutating func closing(_ changed: JSONValue, from current: JSONValue) -> JSONValue {
+        guard changed["chat"]?.isNull != false, let id = changed["id"]?.stringValue else { return changed }
+        let kept = Self.escapesKept.contains(current["state"]?.stringValue ?? "")
+        let keeps = Self.escapesKept.contains(changed["state"]?.stringValue ?? "")
+        if kept, !keeps, let escapes = changed["escapes"] {
+            escapesBeforeClose[id] = current["escapes"]
+            var closed = escapes.setting("reply", .null)
+            if escapes["chat"]?.isNull == false {
+                closed = closed.setting("chat", sessionChatEscape(changed["asker"]?["session_id"]?.stringValue))
+            }
+            return changed.setting("escapes", closed)
+        }
+        if !kept, keeps, let escapes = escapesBeforeClose.removeValue(forKey: id) {
+            return changed.setting("escapes", escapes)
+        }
+        return changed
+    }
+
+    /// The Chat of an item that is its session's chat, unheld, by C1.2's order (hera's `escapes.session_chat_escape`): via
+    /// `discussion` while the session's stored chat holds a discussion binding, else via `conductor` while the fake's catalog
+    /// lists the session, else present and disabled with `Needs the pane for now`.
+    private func sessionChatEscape(_ session: String?) -> JSONValue {
+        let off = obj(["enabled": .bool(false), "via": .null, "reason": .string("Needs the pane for now")])
+        guard let session else { return off }
+        let chat = snapshot("chat:\(session)")?["chat"]
+        if chat?["route"]?.stringValue == "discussion", chat?["binding"]?.isNull == false {
+            return obj(["enabled": .bool(true), "via": .string("discussion"), "reason": .null])
+        }
+        return isListed(session) ? obj(["enabled": .bool(true), "via": .string("conductor"), "reason": .null]) : off
     }
 
     /// The newest copy of the message `messageId` of `chatId`, from the log or `chat-messages.json` (`messageList`).
