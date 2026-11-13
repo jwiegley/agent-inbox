@@ -4,10 +4,13 @@ import Foundation
 /// conditions: the platform pairing reports, the gateway the build pairs with, and on a Mac, whose Debug and Release builds
 /// share a bundle id, the keychain service and the store directory of each environment.
 public enum PlatformNames {
+    /// The Mac's platform name, `macos` (C6.2), which `Platform.isMac` reads.
+    public static let mac = "macos"
+
     /// `macos` for the Mac Catalyst build, `simulator` in the Simulator, else `ipados` on an iPad and `ios` on an iPhone, as
     /// pairing reports the platform (C6.2).
     public static func platformName(mac: Bool, simulator: Bool, pad: Bool) -> String {
-        if mac { return "macos" }
+        if mac { return Self.mac }
         if simulator { return "simulator" }
         return pad ? "ipados" : "ios"
     }
@@ -29,6 +32,34 @@ public enum PlatformNames {
     /// every other build.
     public static func storeDirectoryName(env: GatewayEnv, mac: Bool) -> String {
         mac && env == .dev ? "AgentInbox-dev" : "AgentInbox"
+    }
+
+    /// The name the device enrols under, as pairing sends it (C6.2): on a Mac its host's name, `hostName`, without its local
+    /// domain, or `Mac` when none can be read, since Catalyst reports the device's own name as `iPad`; elsewhere the name the
+    /// system gives, `systemName`.
+    public static func deviceName(mac: Bool, hostName: String?, systemName: String) -> String {
+        guard mac else { return systemName }
+        let host = (hostName ?? "").split(separator: ".", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        let name = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || name == "localhost" ? "Mac" : name
+    }
+
+    /// How long the app stays in front with no click or key press before its Positron text goes (§13.13, C1.6): 600 s on a
+    /// Mac, whose window stays in sight when John has gone; `nil` on an iPhone and an iPad, which never idle.
+    public static func idlePurgeAfter(mac: Bool) -> TimeInterval? {
+        mac ? 600 : nil
+    }
+
+    /// Whether the `roster` key's guard is chosen each time one is made, by what the device offers (`RosterGuardChoice`;
+    /// C4.4): on a Mac; an iPhone and an iPad make it under Face ID alone.
+    public static func rosterGuardIsChosen(mac: Bool) -> Bool {
+        mac
+    }
+
+    /// Whether the keys' keychain items are the data protection keychain's (C4.4): an iPhone's and an iPad's; a Mac's are
+    /// the login keychain's.
+    public static func dataProtectionKeychain(mac: Bool) -> Bool {
+        !mac
     }
 
     /// The OS version as pairing sends it (C6.2): major and minor, and the patch only when it is not 0, such as `26.2` or

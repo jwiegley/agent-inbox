@@ -333,7 +333,7 @@ public final class PairingFlow {
     private func line(refusing error: any Error) -> String {
         switch error as? PairingInviteError {
         case .wrongEnvironment(.prod):
-            app.platform.platformName == "macos" ? Lines.macDebugGivenProductionCode : Lines.simulatorRefused
+            app.platform.isMac ? Lines.macDebugGivenProductionCode : Lines.simulatorRefused
         case .wrongEnvironment(.dev): Lines.codeForTheDevelopmentGateway
         case .malformed, .expired, nil: Lines.pairCodeInvalid
         }

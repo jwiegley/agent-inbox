@@ -71,6 +71,11 @@ public struct Platform: Sendable {
         self.sleep = sleep
     }
 
+    /// Whether the platform is a Mac's, `macos` (`PlatformNames.mac`).
+    public var isMac: Bool {
+        platformName == PlatformNames.mac
+    }
+
     /// The enrolment that guards a `roster` key made under `rosterGuard` now, which pairing saves and each launch and
     /// foreground compares (§13.3, C4.4): `biometryState()` for Face ID or a Mac's Touch ID, `companionState()` for Apple
     /// Watch approval, and `nil` for the login password, whose change invalidates no key.
@@ -1304,7 +1309,7 @@ public final class InboxApp {
     /// The line for a change of the saved guard's enrolment: Face ID's, a Mac's Touch ID's or Apple Watch's
     /// (`Lines.rosterGuardChanged(_:mac:)`), and Face ID's for a guard with no enrolment, which never changes.
     private var rosterGuardChangedLine: String {
-        Lines.rosterGuardChanged(savedRosterGuard, mac: platform.platformName == "macos") ?? Lines.faceIDChanged
+        Lines.rosterGuardChanged(savedRosterGuard, mac: platform.isMac) ?? Lines.faceIDChanged
     }
 
     /// The epoch of the Face ID enrolment saved at pairing (`MetaKey.faceIDEpoch`), which numbers its `faceid` alarm; 0 when

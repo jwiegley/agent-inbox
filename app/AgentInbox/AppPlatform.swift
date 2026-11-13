@@ -26,13 +26,15 @@ enum AppPlatform {
         if let fixture { return fixturePlatform(fixture) }
         #endif
         return Platform(
-            secrets: KeychainSecretStore(service: PlatformNames.keychainService(env: env, mac: mac), dataProtection: !mac),
+            secrets: KeychainSecretStore(
+                service: PlatformNames.keychainService(env: env, mac: mac),
+                dataProtection: PlatformNames.dataProtectionKeychain(mac: mac)),
             keyFactory: keyFactory,
             transport: { PinnedTransport(lan: $0.lan, wg: $0.wg, pin: $0.pin) }, badge: AppBadge(),
             protector: CompleteFileProtector(),
             storeDirectory: URL.applicationSupportDirectory.appending(
                 path: PlatformNames.storeDirectoryName(env: env, mac: mac), directoryHint: .isDirectory),
-            build: BuildInfo.report(bundle: .main), deviceName: UIDevice.current.name, model: modelIdentifier,
+            build: BuildInfo.report(bundle: .main), deviceName: deviceName, model: modelIdentifier,
             os: osVersion, platformName: platformName, env: env, biometryState: biometryState,
             companionState: companionState, idlePurgeAfter: idlePurgeAfter, now: { Date() }, timeZone: .current,
             sleep: { try await Task.sleep(for: $0) })
@@ -55,21 +57,32 @@ enum AppPlatform {
 
     /// How long a Mac stays in front with no click or key press before its Positron text goes; an iPhone and an iPad never
     /// idle (§13.13, C1.6).
-    private static let idlePurgeAfter: TimeInterval? = mac ? 600 : nil
+    private static let idlePurgeAfter = PlatformNames.idlePurgeAfter(mac: mac)
+
+    /// The name the device enrols under (C6.2): a Mac's host name without its local domain, else the system's name for the
+    /// device.
+    private static var deviceName: String {
+        PlatformNames.deviceName(mac: mac, hostName: mac ? hostName : nil, systemName: UIDevice.current.name)
+    }
+
+    /// The host's name as the kernel keeps it, such as `hera.local`, `nil` when it cannot be read.
+    private static var hostName: String? {
+        var bytes = [CChar](repeating: 0, count: 256)
+        guard gethostname(&bytes, bytes.count) == 0 else { return nil }
+        return String(decoding: bytes.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+    }
 
     #if targetEnvironment(simulator)
     private static let simulator = true
     private static let keyFactory: any KeyFactory = SoftwareKeyFactory()
-    #elseif targetEnvironment(macCatalyst)
-    private static let simulator = false
-    /// A Mac's keys, whose `roster` key's guard is chosen each time one is made (C4.4): Touch ID, else Apple Watch approval
-    /// where the Mac offers it, else the login password, so that a launch made while the Watch was away fixes the weaker
-    /// guard for no key made later.
-    private static let keyFactory: any KeyFactory = SecureEnclaveKeyFactory(
-        choosingRosterGuard: { RosterGuardChoice.choose(canMake: RosterGuardChoice.canMake) })
     #else
     private static let simulator = false
-    private static let keyFactory: any KeyFactory = SecureEnclaveKeyFactory()
+    /// The keys in the Secure Enclave. A Mac's `roster` key's guard is chosen each time one is made (C4.4): Touch ID, else
+    /// Apple Watch approval where the Mac offers it, else the login password, so that a launch made while the Watch was away
+    /// fixes the weaker guard for no key made later; an iPhone's and an iPad's is Face ID's.
+    private static let keyFactory: any KeyFactory = PlatformNames.rosterGuardIsChosen(mac: mac)
+        ? SecureEnclaveKeyFactory(choosingRosterGuard: { RosterGuardChoice.choose(canMake: RosterGuardChoice.canMake) })
+        : SecureEnclaveKeyFactory()
     #endif
 
     #if DEBUG
@@ -153,7 +166,7 @@ enum AppPlatform {
         return Platform(
             secrets: MemorySecretStore(), keyFactory: SoftwareKeyFactory(), transport: { _ in gateway }, badge: AppBadge(),
             protector: protector, storeDirectory: storeDirectory, build: BuildInfo.report(bundle: .main),
-            deviceName: UIDevice.current.name, model: modelIdentifier, os: osVersion,
+            deviceName: deviceName, model: modelIdentifier, os: osVersion,
             platformName: platformName, env: env, biometryState: biometryState, idlePurgeAfter: idlePurgeAfter, now: { frozen },
             timeZone: TimeZone(identifier: "America/Los_Angeles")!, sleep: { try await Task.sleep(for: $0) })
     }
