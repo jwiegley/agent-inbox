@@ -261,13 +261,16 @@ public struct CommitInfo: Codable, Hashable, Sendable {
     }
 }
 
-/// A vendored file of the router copy and how it changed (C3.2 `files[]`).
+/// A vendored file of the router copy and how it changed (C3.2 `files[]`). hera lists each file that the approved copy or
+/// HEAD holds, so one of the two may lack it, as an optional copy file HEAD adds or drops: that side's hash is `nil`, and
+/// the diff is git's of a file added or deleted, which says so itself. No screen reads the hashes: the review shows the
+/// path and the diff as sent, for such a file as for any other, and what the phone may approve does not turn on them.
 public struct FileDiff: Codable, Hashable, Sendable {
     public var path: String
-    /// 64 hex.
-    public var approvedSha256: String
-    /// 64 hex.
-    public var headSha256: String
+    /// 64 hex; `nil` when the approved copy lacks the file.
+    public var approvedSha256: String?
+    /// 64 hex; `nil` when HEAD lacks the file.
+    public var headSha256: String?
     /// A unified diff, capped at 256 KiB by the gateway.
     public var diff: String
     public var diffTruncated: Bool
@@ -275,7 +278,7 @@ public struct FileDiff: Codable, Hashable, Sendable {
     public var diffAltered: Bool
 
     public init(
-        path: String, approvedSha256: String, headSha256: String, diff: String, diffTruncated: Bool, diffAltered: Bool = false
+        path: String, approvedSha256: String?, headSha256: String?, diff: String, diffTruncated: Bool, diffAltered: Bool = false
     ) {
         self.path = path
         self.approvedSha256 = approvedSha256

@@ -4,7 +4,9 @@ import SwiftUI
 /// What changed since the commit John last approved, for him to read and approve (§12.1, §14.3): the router copy's commits and
 /// its changed files, each with its diff, or the app repository's commits and its diff (`ReviewModel`). Each subject, path and
 /// diff shows as hera sent it, a diff in SF Mono and scrolling sideways so that no line is wrapped, with `Diff truncated at 256
-/// KiB` under one hera cut (C3.2).
+/// KiB` under one hera cut (C3.2). A file the approved copy or HEAD lacks, whose hash for that side is `null`, shows as a
+/// file added or deleted does, by its path and git's diff of it, which names `/dev/null` for the missing side; the hashes
+/// themselves are not shown.
 ///
 /// Approve, under them, is offered for the review's head (`ReviewModel.approvable`), the one commit hera takes from the phone,
 /// even when no listed commit is the head; it asks `Approve {first 7 of the head}?` and then approves it, signed with `sig`

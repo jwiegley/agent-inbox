@@ -816,8 +816,15 @@ import AgentInboxFixtures
         let listed = fleetFile?["conductors"] as? [[String: Any]] ?? []
         #expect(listed.count == 2 && listed.allSatisfy { $0.keys.contains("text_ok") })
         let router = try await c.call(.router())
-        #expect(router.commits.map(\.subject) == ["fix(discord): route contextual prose questions into source discussions"] &&
-                router.files.isEmpty)
+        #expect(router.commits.map(\.subject) == ["fix(discord): route contextual prose questions into source discussions"])
+        // The two optional copy files, each with `null` for the side that lacks it, and git's diff of a file added or
+        // deleted (C3.2).
+        #expect(router.files.map(\.path) == ["director/command_judge.py", "director/turn_reader.py"])
+        let sha256 = { (hash: String?) in hash?.count == 64 && hash?.allSatisfy { $0.isHexDigit && !$0.isUppercase } == true }
+        #expect(router.files[0].approvedSha256 == nil && sha256(router.files[0].headSha256) &&
+                router.files[0].diff.contains("\nnew file mode 100644\n") && router.files[0].diff.contains("\n--- /dev/null\n"))
+        #expect(router.files[1].headSha256 == nil && sha256(router.files[1].approvedSha256) &&
+                router.files[1].diff.contains("\ndeleted file mode 100644\n") && router.files[1].diff.contains("\n+++ /dev/null\n"))
         #expect(router.commits.allSatisfy { Ids.isCommit($0.commit) } &&
                 router.commits[0].at == WireTime(string: "2026-11-07T21:00:00.000Z"))
         let builds = try await c.call(.builds())
@@ -864,13 +871,16 @@ import AgentInboxFixtures
     }
 
     /// An approval changes what the review lists, as hera's does (M45): the head is now the approved commit, by this device,
-    /// and no commit or change is left.
+    /// and no commit or change is left, the files HEAD holds listed with nothing changed.
     @Test func anApprovalLeavesNothingToReview() async throws {
         let (_, c, _) = setup()
         let head = try #require(try await c.call(.router()).head)
         _ = try await c.call(.approveRouter(commit: head))
         let after = try await c.call(.router())
-        #expect(after.approved?.commit == head && after.head == head && after.commits.isEmpty && after.files.isEmpty)
+        #expect(after.approved?.commit == head && after.head == head && after.commits.isEmpty)
+        // Each file HEAD holds is the copy's now, with no change left; the one HEAD lacks is no file of either (C3.2).
+        #expect(after.files.map(\.path) == ["director/command_judge.py"] &&
+                after.files.allSatisfy { $0.diff.isEmpty && $0.approvedSha256 == $0.headSha256 && $0.headSha256 != nil })
         let builds = try await c.call(.builds())
         #expect(builds.approved?.commit != builds.head && !builds.commits.isEmpty)
     }

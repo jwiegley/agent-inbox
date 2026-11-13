@@ -313,7 +313,8 @@ private struct Gateway {
     /// The name the pairing gave this device, by which a 409 `already_answered` names it (C11.1).
     var deviceName = "iPhone"
     /// The two reviews as `GET /v1/router` and `GET /v1/builds` serve them now, by name: their files at first, then as each
-    /// approval leaves them (M45).
+    /// approval leaves them (M45). The router's lists two optional copy files, each of which one side lacks, with `null` for
+    /// that side's hash (C3.2): one HEAD adds, and one the approved copy holds that HEAD has dropped.
     var reviews: [String: JSONValue]
 
     /// Reads the fixture's manifest: its events, each the item of a file with the event's `seq` as its own (C1.1), and the
@@ -813,7 +814,7 @@ private struct Gateway {
     /// commit that is neither the review's head nor one it lists, 422 `unknown_commit`; a listed commit that is not the head,
     /// 409 `review_stale`; the head while a diff is altered, 422 `review_altered`; the approved commit again, 409
     /// `already_approved`. One it takes moves the review on as hera's does (M45): its head is approved, by this device, and it
-    /// lists no commit and no change since.
+    /// lists no commit and no change since, each file HEAD holds with the copy's hash now HEAD's and an empty diff.
     private mutating func approve(_ request: HTTPRequest, review name: String) throws(Refusal) -> Reply {
         guard let commit = try object(of: request)["commit"]?.stringValue, Ids.isCommit(commit) else { throw malformed }
         let unknownCommit = refusal(422, "unknown_commit", "Unknown commit.")
@@ -834,7 +835,9 @@ private struct Gateway {
             ]))
             .setting("commits", .array([]))
         if name == "router" {
-            moved = moved.setting("files", .array(files.map { file in
+            // The copy holds what HEAD holds: a file HEAD lacks is no file of either, and is listed no more (C3.2).
+            let held = files.filter { ($0["head_sha256"] ?? .null) != .null }
+            moved = moved.setting("files", .array(held.map { file in
                 file.setting("approved_sha256", file["head_sha256"] ?? .null).setting("diff", .string(""))
                     .setting("diff_truncated", .bool(false)).setting("diff_altered", .bool(false))
             }))
