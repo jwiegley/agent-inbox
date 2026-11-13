@@ -1,0 +1,225 @@
+"""inbox-declare as a program: its exits, its lines, --help, and a run with fake tmux and ps (contracts C8.12)."""
+import ast
+import io
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+import declare_fakes
+from declare_fakes import ARGV, NOW, PANES, SCRIPT, SESSION, TABLE
+
+d = declare_fakes.load()
+EXAMPLE = json.loads(declare_fakes.c812_blocks()[1])
+NOT_IN_TMUX = "inbox-declare: not in a tmux pane; nothing declared\n"
+NO_SPOOL = "inbox-declare: cannot write the spool; nothing declared\n"
+DEFAULT = Path(".local") / "state" / "agent-inbox" / "declarations"
+STAMP = "%Y-%m-%dT%H:%M:%S.%fZ"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="declare-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.spool = self.tmp / "spool"
+        self.calls = []
+
+    def ask(self, argv):
+        self.calls.append(argv)
+        return PANES if argv[0] == "tmux" else TABLE
+
+
+class MainTests(Base):
+    def main(self, argv, ask=None, env=None):
+        out, err = io.StringIO(), io.StringIO()
+        code = d.main(argv, env={"AGENT_INBOX_DECLARE_DIR": str(self.spool)} if env is None else env,
+                      home=self.tmp / "home", ppid=900, ask=ask or self.ask, now=NOW, stdout=out, stderr=err)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_exit_0_prints_the_id_and_nothing_else(self):
+        code, out, err = self.main(ARGV)
+        self.assertEqual((code, err), (0, ""))
+        self.assertRegex(out, r"\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\n\Z")
+        self.assertEqual(os.listdir(self.spool), [out.strip() + ".json"])
+        record = json.loads((self.spool / (out.strip() + ".json")).read_text(encoding="utf-8"))
+        self.assertEqual(record, {**EXAMPLE, "id": out.strip()})
+        self.assertEqual(os.listdir(self.tmp), ["spool"])   # nothing but its record
+
+    def test_exit_2_names_the_argument_before_tmux_is_asked(self):
+        for argv, line in ((ARGV + ["--deadline", "1h"], "inbox-declare: --deadline is given twice; nothing declared\n"),
+                           ([], "inbox-declare: --ask is required; nothing declared\n"),
+                           (["--ask", "two\nlines"], "inbox-declare: --ask must be one line of 1 to 500 characters, "
+                                                     "not white space alone; nothing declared\n")):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.main(argv), (2, "", line))
+        self.assertEqual((self.calls, os.listdir(self.tmp)), ([], []))
+
+    def test_exit_3_outside_a_pane(self):   # Review Focus 4
+        for ask in (lambda argv: None, lambda argv: PANES if argv[0] == "tmux" else None,
+                    lambda argv: "777 notes for john\n" if argv[0] == "tmux" else TABLE,
+                    lambda argv: "4242 one\n4242 two\n" if argv[0] == "tmux" else TABLE):
+            self.assertEqual(self.main(ARGV, ask=ask), (3, "", NOT_IN_TMUX))
+        self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_exit_4_and_nothing_written(self):   # Review Focus 5
+        blocker = self.tmp / "a-file"
+        blocker.write_text("x")
+        for env in ({"AGENT_INBOX_DECLARE_DIR": str(blocker / "declarations")}, {"AGENT_INBOX_DECLARE_DIR": "relative/spool"}):
+            self.assertEqual(self.main(ARGV, env=env), (4, "", NO_SPOOL))
+        with mock.patch.object(d.os, "replace", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.main(ARGV), (4, "", NO_SPOOL))
+        self.assertEqual((sorted(os.listdir(self.tmp)), os.listdir(self.spool)), (["a-file", "spool"], []))
+
+    def test_no_home_is_exit_4(self):   # the one call of main without a home: write_record is replaced, so nothing can be written
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(d.Path, "home", side_effect=RuntimeError("no home")), \
+                mock.patch.object(d, "write_record") as write:
+            code = d.main(ARGV, env={}, home=None, ppid=900, ask=self.ask, now=NOW, stdout=out, stderr=err)
+        self.assertEqual((code, out.getvalue(), err.getvalue()), (4, "", NO_SPOOL))
+        write.assert_not_called()
+
+    def test_the_default_spool_is_under_home(self):
+        code, out, _ = self.main(ARGV, env={})
+        spool = self.tmp / "home" / DEFAULT
+        self.assertEqual((code, os.listdir(spool)), (0, [out.strip() + ".json"]))
+        self.assertEqual([stat.S_IMODE(p.stat().st_mode) for p in (spool, spool.parent, spool.parent.parent, self.tmp / "home")],
+                         [0o700] * 4)
+
+    def test_help_asks_nothing_and_writes_nothing(self):
+        for argv in (["--help"], ARGV + ["--help"], ["--help", "stray"]):
+            self.assertEqual(self.main(argv), (0, d.HELP, ""))
+        self.assertEqual((self.calls, os.listdir(self.tmp)), ([], []))
+        self.assertIn(declare_fakes.c812_blocks()[0], d.HELP)   # the contracts' command line, its three lines whole
+        for word in ("--ask TEXT", "--option 'LETTER|LABEL[|CONSEQUENCE]'", "--recommended LETTER", "--blocking",
+                     "--deadline N(m|h)", "--default LETTER", "--protected", "--risky", "--time-sensitive", "--help",
+                     "Exit 2", "Exit 3", "Exit 4", "ask your question all the same"):
+            self.assertIn(word, d.HELP)
+        self.assertTrue(d.HELP.endswith("\n") and "\t" not in d.HELP and max(map(len, d.HELP.split("\n"))) <= 100)
+
+    def test_an_unexpected_failure_is_one_line_without_the_ask(self):
+        def broken(argv):
+            raise RuntimeError(ARGV[1])
+        self.assertEqual(self.main(ARGV, ask=broken), (1, "", "inbox-declare: failed unexpectedly\n"))
+
+    def test_the_ask_is_printed_nowhere(self):
+        for argv, ask in ((ARGV, None), (ARGV + ["stray"], None), (ARGV, lambda argv: None), (ARGV + ["--help"], None)):
+            _, out, err = self.main(argv, ask=ask)
+            for given in ("Push the ingest fix", "Push now", "CI starts", "nothing changes"):
+                self.assertNotIn(given, out + err)
+
+
+class ProgramTests(Base):
+    def run_tool(self, argv, *, panes=PANES, table=None, tmux_rc=0, ps_rc=0, env=None, python=sys.executable, tools=True):
+        bin_dir = self.tmp / "bin"
+        table = "%d 4242\n4242 1\n" % os.getpid() if table is None else table   # the tool's parent is this process
+        calls = declare_fakes.install(bin_dir, panes=panes, table=table, tmux_rc=tmux_rc, ps_rc=ps_rc)
+        if not tools:
+            (bin_dir / "tmux").unlink()
+        full = {"PATH": str(bin_dir), "HOME": str(self.tmp / "home"), "AGENT_INBOX_DECLARE_DIR": str(self.spool), **(env or {})}
+        done = subprocess.run([python, "-I", str(SCRIPT), *argv], env=full, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True)
+        return done, [json.loads(line) for line in calls.read_text().splitlines()]
+
+    def test_a_declaration_from_a_pane(self):
+        done, calls = self.run_tool(ARGV)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        record = json.loads((self.spool / (done.stdout.strip() + ".json")).read_text(encoding="utf-8"))
+        self.assertEqual({**record, "at": EXAMPLE["at"], "deadline": EXAMPLE["deadline"]}, {**EXAMPLE, "id": done.stdout.strip()})
+        self.assertEqual(record["tmux_session"], SESSION)
+        at, deadline = (datetime.strptime(record[key], STAMP) for key in ("at", "deadline"))
+        self.assertEqual(deadline - at, timedelta(hours=2))
+        self.assertEqual(calls, [{"tool": "tmux", "argv": ["list-panes", "-a", "-F", "#{pane_pid} #{session_name}"]},
+                                 {"tool": "ps", "argv": ["-A", "-o", "pid=", "-o", "ppid="]}])
+        self.assertEqual(stat.S_IMODE(self.spool.stat().st_mode), 0o700)
+
+    def test_exit_3_with_no_server_no_tmux_and_no_descent(self):   # Review Focus 4
+        done, calls = self.run_tool(ARGV, tmux_rc=1)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (3, "", NOT_IN_TMUX))
+        self.assertEqual([call["tool"] for call in calls], ["tmux"])
+        done, calls = self.run_tool(ARGV, tools=False)
+        self.assertEqual((done.returncode, done.stdout, done.stderr, calls), (3, "", NOT_IN_TMUX, []))
+        done, calls = self.run_tool(ARGV, ps_rc=1)   # a ps that the sandbox denies
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (3, "", NOT_IN_TMUX))
+        self.assertEqual([call["tool"] for call in calls], ["tmux", "ps"])
+        done, _ = self.run_tool(ARGV, table="%d 1\n4242 1\n" % os.getpid())
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (3, "", NOT_IN_TMUX))
+        self.assertFalse(self.spool.exists())
+
+    def test_exits_2_and_4_and_help(self):
+        done, calls = self.run_tool([])
+        self.assertEqual((done.returncode, done.stdout, done.stderr, calls),
+                         (2, "", "inbox-declare: --ask is required; nothing declared\n", []))
+        (self.tmp / "a-file").write_text("x")
+        done, _ = self.run_tool(ARGV, env={"AGENT_INBOX_DECLARE_DIR": str(self.tmp / "a-file" / "declarations")})
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (4, "", NO_SPOOL))
+        done, calls = self.run_tool(["--help"])
+        self.assertEqual((done.returncode, done.stdout, done.stderr, calls), (0, d.HELP, "", []))
+        self.assertFalse(self.spool.exists())
+
+    def test_the_default_spool_is_in_the_callers_home(self):
+        done, _ = self.run_tool(ARGV, env={"AGENT_INBOX_DECLARE_DIR": ""})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(os.listdir(self.tmp / "home" / DEFAULT), [done.stdout.strip() + ".json"])
+
+    def assert_wide_ask_is_kept(self, python):
+        done, _ = self.run_tool(["--ask", declare_fakes.WIDE_ASK], python=python)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        data = (self.spool / (done.stdout.strip() + ".json")).read_bytes()
+        self.assertIn(json.dumps(declare_fakes.WIDE_ASK, ensure_ascii=False).encode("utf-8"), data)
+        self.assertNotIn(b"\\u", data)
+
+    def test_text_beyond_ascii_through_the_program(self):   # Review Focus 1
+        self.assert_wide_ask_is_kept(sys.executable)
+
+    def test_it_runs_by_its_own_first_line(self):
+        self.assertEqual(SCRIPT.read_text(encoding="utf-8").split("\n")[0], "#!/usr/bin/env python3")
+        self.assertTrue(os.access(SCRIPT, os.X_OK))
+        bin_dir = self.tmp / "bin"
+        calls = declare_fakes.install(bin_dir, panes=PANES, table=TABLE)
+        (bin_dir / "python3").symlink_to(sys.executable)   # the one python3 that /usr/bin/env can find
+        env = {"PATH": str(bin_dir), "HOME": str(self.tmp / "home"), "AGENT_INBOX_DECLARE_DIR": str(self.spool)}
+        done = subprocess.run([str(SCRIPT), "--help"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout, done.stderr, calls.read_text()), (0, d.HELP, "", ""))
+        self.assertEqual(os.listdir(self.tmp), ["bin"])
+
+    def test_loading_the_file_runs_nothing(self):
+        out = io.StringIO()
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("ran a tool")), \
+                mock.patch.object(sys, "argv", ["inbox-declare", "--ask", "x"]), mock.patch.object(sys, "stdout", out):
+            module = declare_fakes.load()
+        self.assertEqual(out.getvalue(), "")
+        self.assertTrue(callable(module.build_record) and callable(module.write_record))
+
+    def test_the_source_is_the_standard_librarys_and_python_3_9s(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        tree = ast.parse(source, feature_version=(3, 9))
+        imported = {alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+        imported |= {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+        self.assertEqual(imported - set(sys.stdlib_module_names), set())
+        self.assertNotIn("argparse", imported)
+        self.assertEqual(sorted({c for c in source if not (c == "\n" or " " <= c <= "~")}), [])
+
+    def test_under_python_3_9_where_this_host_has_one(self):
+        old = "/usr/bin/python3"   # on a Mac with Xcode this is Xcode's own, 3.9.6 on hera; without Xcode it is a stub
+        if not (Path("/Applications/Xcode.app").exists() and Path(old).exists()):
+            self.skipTest("no Xcode python on this host")
+        version = subprocess.run([old, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()
+        if version != "3.9":
+            self.skipTest("this host's /usr/bin/python3 is %s" % version)
+        done, _ = self.run_tool(ARGV, python=old)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(os.listdir(self.spool), [done.stdout.strip() + ".json"])
+        self.assert_wide_ask_is_kept(old)   # Review Focus 1
+        self.assertEqual(self.run_tool(["--ask", "two\nlines"], python=old)[0].returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

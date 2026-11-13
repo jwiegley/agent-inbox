@@ -8,7 +8,8 @@ of them for the gateway to read.
 read_arguments checks the command line, each text by the record's bounds, and build_record makes
 the record from it. find_session says whose declaration it is: the tmux session of the first of the
 caller's ancestors that is a pane's process. spool_dir says where the records go, and write_record
-writes one there as the file <id>.json. Loading this file runs nothing.
+writes one there as the file <id>.json. main is the program: it does these in that order, prints the
+record's id, and gives each failure its exit status and its one line. Loading this file runs nothing.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import unicodedata
 import uuid
 from collections.abc import Mapping
@@ -156,6 +158,11 @@ def build_record(argv: list[str], tmux_session: str, now: datetime | float) -> d
     fields = read_arguments(argv)
     if fields is None:
         raise Refused("--help makes no record")
+    return _record(fields, tmux_session, now)
+
+
+def _record(fields: dict, tmux_session: str, now: datetime | float) -> dict:
+    """The record for read_arguments' fields, with a new id; build_record says what `now` is."""
     if isinstance(now, datetime):
         at_ms = (now - EPOCH) // timedelta(milliseconds=1)
     else:
@@ -317,3 +324,82 @@ def find_session(ppid: int, ask=ask_tool) -> str | None:
     if name is not None and 1 <= len(name) <= 128 and one_line(name):
         return name
     return None
+
+
+HELP = """\
+Declare the shape of the question you are about to ask John. Run it just before you ask, then end
+your reply with the ask, word for word.
+
+inbox-declare --ask TEXT [--option 'LETTER|LABEL[|CONSEQUENCE]']... [--recommended LETTER]
+              [--blocking] [--deadline N(m|h)] [--default LETTER]
+              [--protected] [--risky] [--time-sensitive]
+
+  --ask TEXT            required: the question, word for word as you are about to write it; one
+                        line of 1 to 500 characters
+  --option 'LETTER|LABEL[|CONSEQUENCE]'
+                        an option: give none, or 2 to 4 with the letters from A in order. LABEL
+                        is what John sees: one line of 1 to 80 characters, not beginning with !
+                        or /. CONSEQUENCE is what choosing it brings about: one line of 1 to 200
+                        characters
+  --recommended LETTER  the option you recommend
+  --blocking            other work waits on the answer
+  --deadline N(m|h)     when you will act alone, from now: N minutes or hours, from 1 minute to
+                        7 days
+  --default LETTER      the option you will then take; given only with --deadline
+  --protected           the answer authorizes a protected action: a push, publish, activation or
+                        switch, deletion, history rewrite, spending, scope change, or a touch on
+                        another session's files
+  --risky               the answer authorizes a risky action
+  --time-sensitive      the question is time-sensitive
+  --help                print this and exit
+
+With no --option, the question is one that John answers in his own words.
+
+It prints the declaration's id and exits 0. Exit 2: an argument is missing, repeated or out of
+its bounds. Exit 3: it was not run from a tmux pane. Exit 4: the spool could not be written. On
+exits 2, 3 and 4 nothing is declared: ask your question all the same.
+"""
+
+
+def main(argv=None, *, env=None, home=None, ppid=None, ask=ask_tool, now=None, stdout=None, stderr=None) -> int:
+    """Run the tool and return its exit status (C8.12).
+
+    0: the record is written, and stdout is its id; --help prints HELP, asks nothing and writes
+    nothing. 2: an argument is refused, and stderr names it. 3: the caller descends from no tmux
+    pane. 4: the spool could not be written. 1: a failure nobody foresaw, as one line and never a
+    traceback, which could carry an argument's text. Each None is the process's own: its arguments,
+    its environment, its home, its parent, its clock and its two streams. The arguments are checked
+    before tmux is asked, and the home is read only when the record is ready to be written.
+    """
+    stdout = sys.stdout if stdout is None else stdout
+    stderr = sys.stderr if stderr is None else stderr
+    try:
+        try:
+            fields = read_arguments(sys.argv[1:] if argv is None else argv)
+            if fields is None:
+                stdout.write(HELP)
+                return 0
+            tmux_session = find_session(os.getppid() if ppid is None else ppid, ask)
+            if tmux_session is None:
+                stderr.write("inbox-declare: not in a tmux pane; nothing declared\n")
+                return 3
+            record = _record(fields, tmux_session, datetime.now(timezone.utc) if now is None else now)
+            try:
+                if home is None:
+                    home = Path.home()   # RuntimeError when the account has no home to be found
+                write_record(record, spool_dir(os.environ if env is None else env, home))
+            except (OSError, RuntimeError):
+                stderr.write("inbox-declare: cannot write the spool; nothing declared\n")
+                return 4
+        except Refused as refused:
+            stderr.write("inbox-declare: %s; nothing declared\n" % refused)
+            return 2
+        stdout.write(record["id"] + "\n")
+        return 0
+    except Exception:
+        stderr.write("inbox-declare: failed unexpectedly\n")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

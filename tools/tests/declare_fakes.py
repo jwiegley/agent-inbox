@@ -1,9 +1,12 @@
 """What the tests of inbox-declare share (contracts C8.12): the loader, the contracts' blocks, the vectors.
 
 `load` gives the tool as a fresh module, and loading it runs nothing. `c812_blocks` reads the command
-line and the example record from the contracts themselves, so that no test copies them.
+line and the example record from the contracts themselves, so that no test copies them. `install`
+writes fake `tmux` and `ps` into a directory that a test makes the whole of `PATH`; each logs its call
+as a JSON line, and neither reaches a tmux server or the process table.
 """
 import re
+import sys
 from datetime import datetime, timezone
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -35,3 +38,36 @@ def c812_blocks():
     text = CONTRACTS.read_text(encoding="utf-8")
     section = text[text.index("### 8.12 Declared questions"):text.index("## 9. Refresh and builds")]
     return re.findall(r"^```[a-z]*\n(.*?)^```$", section, flags=re.S | re.M)
+
+
+# What each fake does, after the line that names TOOL, CALLS_FILE, TEXT and STATUS.
+_FAKE_BODY = r'''
+import json
+import sys
+
+with open(CALLS_FILE, "a", encoding="utf-8") as calls:
+    calls.write(json.dumps({"tool": TOOL, "argv": sys.argv[1:]}) + "\n")
+if STATUS == 0:
+    sys.stdout.buffer.write(TEXT.encode("utf-8"))
+else:
+    sys.stderr.write("no server running on /tmp/fake\n")
+sys.exit(STATUS)
+'''
+
+
+def install(bin_dir: Path, *, panes: str, table: str, tmux_rc: int = 0, ps_rc: int = 0) -> Path:
+    """Write executable fakes of tmux and ps into bin_dir, and return the file that logs their calls, made empty.
+
+    With status 0 a fake prints its text, panes for tmux and table for ps; with another it prints
+    nothing on stdout and tmux's "no server running" line on stderr.
+    """
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    calls = bin_dir / "calls.jsonl"
+    calls.write_text("", encoding="utf-8")
+    for tool, text, status in (("tmux", panes, tmux_rc), ("ps", table, ps_rc)):
+        program = bin_dir / tool
+        program.write_text(f"#!{sys.executable} -I\n"
+                           f"TOOL, CALLS_FILE, TEXT, STATUS = {tool!r}, {str(calls)!r}, {text!a}, {status!r}\n"
+                           + _FAKE_BODY, encoding="utf-8")
+        program.chmod(0o755)
+    return calls
