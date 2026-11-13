@@ -58,6 +58,14 @@ import AgentInboxFixtures
         await f.pasted("hello")
         #expect(f.step == .failed(line: "Not a pairing link."))
     }
+    /// Text that is no link, pasted while an attempt runs, leaves the attempt as it is.
+    @Test func pastedTextWhileAPairingRunsLeavesIt() async throws {
+        let f = try flow(FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) }), env: .dev, platformName: "macos")
+        await f.pasted(link("dev"))
+        let step = f.step, code = f.comparisonCode
+        await f.pasted("hello")
+        #expect(f.step == step && f.comparisonCode == code && code != nil)
+    }
     @Test func aPastedLinkPairsAsAnOpenedOneDoes() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
         let f = try flow(fake, env: .dev, platformName: "macos")
