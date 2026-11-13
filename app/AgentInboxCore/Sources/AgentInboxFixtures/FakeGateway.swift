@@ -52,17 +52,30 @@ import Foundation
 ///   the hold is due, the new message `sending`, then `sent` with `Sent; no reply matched yet`; an undo cancels it and
 ///   offers the original's Send again.
 /// - `POST /v1/chats` and `POST /v1/items/{id}/chat` with `{}`: the chat of any session the fake's catalog lists, which
-///   stands for hera's: the sessions the log's items that are no chat name, the fleet's conductors and the manifest's
-///   `sessions` (422 `chat_unavailable` for any other, a stored chat's included once nothing else lists its session, as
-///   hera's `session_chat` asks its catalog first). The stored chat is returned as it stands; one made is logged once, out of the
-///   stream (`done_for_now` with no reason, John's turn), and `created` is true then (C3.4). `{}` refuses an item whose
+///   stands for hera's: the sessions the log's items that are no chat name, the served fleet's sessions and conductors
+///   and the manifest's `sessions` (422 `chat_unavailable` for any other, a stored chat's included once nothing else lists
+///   its session, as hera's `session_chat` asks its catalog first). The stored chat is returned as it stands; one made is
+///   logged once, out of the stream (`done_for_now` with no reason, John's turn), its asker a conductor's or the fleet's
+///   row where the fleet lists the session, and `created` is true then (C3.4). `{}` refuses an item whose
 ///   Chat is null or disabled, 422 `chat_unavailable`, and one whose Chat is held (via `router-chat` or `no-then-chat`),
 ///   409 `item_changed`; a `chat:` item opens itself and a steward question its steward's chat, which, when this call
 ///   makes it, is the one chat made in the stream: `open` in its `rest` run, as hera's `_open_chat` stores `new_chat`
-///   (M24). Digest and `D-n undo` hold the steward's chat (M20), and a steward the fleet does not list is 404
+///   (M24). Digest and `D-n undo` hold the steward's chat (M20), and a steward the served fleet does not list is 404
 ///   `not_a_steward`.
-/// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), `/v1/fleet`, and `/v1/router` and `/v1/builds`, which start as
-///   their files: the router's head is a commit it does not list, one outside the six files, and the builds' diff is altered.
+/// - `GET /v1/fleet`: the snapshot served (C3.7), which starts as the file the manifest's optional `fleet` names, and as
+///   `fleet-slice1.json` for a manifest without one, so that every such manifest stands for a gateway before the dashboard:
+///   `{fleet_rev, at, conductors}` alone. `setFleet` replaces it, and `emitFleetFrame` sends its `fleet` frame.
+/// - `GET /v1/sessions?ids=`, `/v1/sessions/{id}` and `/v1/stewards/{name}`, the fleet's three reads (C3.7), while the
+///   snapshot served has `sessions`; without them each is 404 `not_found`, as an older gateway answers a path that is no
+///   route of its. The on-screen read: the asked sessions the fleet lists, in the request's order, each once, with `said`,
+///   `said_at` and `doing` from `fleet-reads.json` (all `null` for a session it lacks) and `as_of` now, or the row's own
+///   for a session whose host is not `reachable`; no `ids`, more than 50, or an id out of C0.5's form is 400 `malformed`.
+///   A session's detail: its row of the fleet, those four and its `last_response`, and `at` now; an id out of C0.5's form
+///   is 400 `malformed`, and one the fleet does not list 404 `session_not_listed`. A steward's detail: its Conductor of
+///   the fleet with the `members` and `decisions` of `fleet-reads.json`, and its `digest` only with `digest=1`; any other
+///   query is 400 `malformed`, and a name that is no steward of the fleet's 404 `not_a_steward`.
+/// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), and `/v1/router` and `/v1/builds`, which start as their
+///   files: the router's head is a commit it does not list, one outside the six files, and the builds' diff is altered.
 /// - `POST /v1/router/approve` and `/v1/builds/approve`: as hera judges the phone's (C3.5): the head alone, 409 `review_stale`
 ///   for another listed commit, 422 `unknown_commit` for any other, 422 `review_altered` while a diff is altered, 409
 ///   `already_approved`; one it takes moves the review on, as hera's does. The roster calls: 200. `POST /v1/presence`: 204.
@@ -101,6 +114,20 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
     /// event is a mistake in the test and stops it.
     public func emit(_ event: String) {
         lock.withLock { gateway.emit(event) }
+    }
+
+    /// Replaces the snapshot `GET /v1/fleet` serves with `json`, a whole snapshot as it travels (C3.7). The three reads, the
+    /// catalog and the conductors go on from it. It sends no frame: `emitFleetFrame` does. A snapshot that is no JSON is a
+    /// mistake in the test and stops it.
+    public func setFleet(_ json: String) {
+        lock.withLock { gateway.fleet = parse(Data(json.utf8)) }
+    }
+
+    /// Sends the `fleet` frame (C2.4) to every open stream: `event: fleet` with `{"fleet_rev", "at"}`, the served
+    /// snapshot's revision and the clock, its keys sorted as the fake writes every event's data, and no `id:`. It is no
+    /// event of the log, so no sync serves it.
+    public func emitFleetFrame() {
+        lock.withLock { gateway.emitFleetFrame() }
     }
 
     /// Sets what the router does with the next Reply or held Chat whose hold falls due; after it, `recorded` again.
@@ -303,6 +330,9 @@ private struct Gateway {
     let sessions: [JSONValue]
     /// The chats the manifest logs, whose messages `chat-messages.json` holds (`messageList`; M3).
     let manifestChats: Set<String>
+    /// The snapshot `GET /v1/fleet` serves (C3.7): the file the manifest's `fleet` names, `fleet-slice1.json` for a manifest
+    /// without one, until `setFleet` replaces it.
+    var fleet: JSONValue
 
     var holds: [String: HoldRecord] = [:]
     var holdOrder: [String] = []
@@ -319,8 +349,9 @@ private struct Gateway {
 
     /// Reads the fixture's manifest: its events, each the item of a file with the event's `seq` as its own (C1.1), and the
     /// context moved out of the snapshot (C2.1) and kept for the call that returns it; its `messages`, each a message of
-    /// `chat-messages.json` named by its id, logged as a `message` event at the message's `at` (C2.2; M46); and its optional
-    /// `sessions`, which the fake's catalog lists beside the sessions of its items and of the fleet's conductors.
+    /// `chat-messages.json` named by its id, logged as a `message` event at the message's `at` (C2.2; M46); its optional
+    /// `sessions`, which the fake's catalog lists beside the sessions of its items and of the fleet; and its optional
+    /// `fleet`, the name of the snapshot file it serves.
     init(fixture: String, now: @escaping @Sendable () -> Date) {
         self.now = now
         reviews = ["router": parse(Fixtures.data("router")), "builds": parse(Fixtures.data("builds"))]
@@ -354,6 +385,7 @@ private struct Gateway {
         health = manifest["health"] ?? .null
         sessions = manifest["sessions"]?.arrayValue ?? []
         manifestChats = chats
+        fleet = parse(Fixtures.data(manifest["fleet"]?.stringValue ?? "fleet-slice1"))
         let text = parse(Fixtures.data("positron-text"))
         positron = text["id"]?.stringValue.map {
             PositronText(id: $0, title: text["title"]?.stringValue ?? "", ask: text["ask"]?.stringValue ?? "",
@@ -464,8 +496,14 @@ private struct Gateway {
             if let ids = path("v1/items/*") { return try item(ids[0]) }
             if path("v1/history") != nil { return try history(query) }
             if let ids = path("v1/chats/*/messages") { return try messages(chat: ids[0], query) }
+            // The fleet's three reads are routes only of a gateway whose snapshot has `sessions` (C3.7 "An older gateway").
+            if fleet["sessions"]?.arrayValue != nil {
+                if path("v1/sessions") != nil { return try sessionsRead(query) }
+                if let ids = path("v1/sessions/*") { return try sessionDetail(ids[0]) }
+                if let ids = path("v1/stewards/*") { return try stewardDetail(ids[0], query: request.query) }
+            }
             if let ids = path("v1/sessions/*/pane") { return pane(session: ids[0]) }
-            if path("v1/fleet") != nil { return Reply(status: 200, body: Fixtures.data("fleet")) }
+            if path("v1/fleet") != nil { return reply(200, fleet) }
             if path("v1/router") != nil { return reply(200, reviews["router"] ?? .null) }
             if path("v1/builds") != nil { return reply(200, reviews["builds"] ?? .null) }
         case "POST":
@@ -515,6 +553,12 @@ private struct Gateway {
               let type = event["type"]?.stringValue, let data = event["data"]
         else { preconditionFailure("FakeGateway.emit: not an event whose seq follows the log's head \(head)") }
         add(LoggedEvent(seq: seq, at: at, type: type, data: data))
+    }
+
+    /// The `fleet` frame (C2.4, CC-52) to every open stream: the served snapshot's revision and the clock, and no `id:`.
+    func emitFleetFrame() {
+        let frame = obj(["fleet_rev": fleet["fleet_rev"] ?? .null, "at": stamp(currentTime)])
+        push(["event: fleet", "data: " + String(decoding: CanonicalJSON.encode(frame), as: UTF8.self), ""])
     }
 
     /// Takes effect every hold that is due by `time`, the earliest first.
@@ -791,6 +835,65 @@ private struct Gateway {
         lastPaneCapture = at
         return reply(200, obj(["session_id": .string(session), "text": pane["text"] ?? .string(""),
                                "captured_at": stamp(WireTime(date: at)), "lines": pane["lines"] ?? num(0)]))
+    }
+
+    // MARK: The fleet's reads
+
+    /// The served fleet's row of the session `id` (C3.7's Session); `nil` for one it does not list.
+    private func fleetSession(_ id: String) -> JSONValue? {
+        fleet["sessions"]?.arrayValue?.first { $0["id"]?.stringValue == id }
+    }
+
+    /// What the on-screen read and a session's detail say of the session of `row` (C3.7): `said`, `said_at`, `doing` and
+    /// `last_response` from `fleet-reads.json`, all `null` for a session it lacks, and `as_of`, now, or the row's own for
+    /// a session whose host is not `reachable`, which hera does not read and serves from its last listing.
+    private func sessionRead(_ row: JSONValue) -> (said: JSONValue, saidAt: JSONValue, doing: JSONValue,
+                                                   lastResponse: JSONValue, asOf: JSONValue) {
+        let read = parse(Fixtures.data("fleet-reads"))["sessions"]?[row["id"]?.stringValue ?? ""]
+        let host = fleet["hosts"]?.arrayValue?.first { $0["host"] == row["host"] }
+        let reachable = host?["reachable"]?.boolValue == true
+        return (read?["said"] ?? .null, read?["said_at"] ?? .null, read?["doing"] ?? .null, read?["last_response"] ?? .null,
+                reachable ? stamp(currentTime) : row["as_of"] ?? .null)
+    }
+
+    /// `GET /v1/sessions?ids=`, the on-screen read (C3.7, CC-53): the asked sessions the fleet lists, in the request's
+    /// order, each once, one it does not list left out. No `ids`, more than 50, or an id out of C0.5's form is 400
+    /// `malformed`.
+    private func sessionsRead(_ query: Query) throws(Refusal) -> Reply {
+        guard let ids = try one(query, "ids") else { throw malformed }
+        let wanted = ids.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard wanted.count <= 50, wanted.allSatisfy({ Ids.isItemId("chat:\($0)") }) else { throw malformed }
+        var seen: Set<String> = []
+        let rows = wanted.filter { seen.insert($0).inserted }.compactMap(fleetSession)
+        return reply(200, obj(["sessions": .array(rows.map { row in
+            let read = sessionRead(row)
+            return obj(["id": row["id"] ?? .null, "said": read.said, "said_at": read.saidAt, "doing": read.doing,
+                        "as_of": read.asOf])
+        }), "at": stamp(currentTime)]))
+    }
+
+    /// `GET /v1/sessions/{session_id}`, a session's detail (C3.7, CC-54): its row as the snapshot serves it, the on-screen
+    /// read's values and its last response. An id out of C0.5's form is 400 `malformed`; one the fleet does not list, 404
+    /// `session_not_listed`.
+    private func sessionDetail(_ id: String) throws(Refusal) -> Reply {
+        guard Ids.isItemId("chat:\(id)") else { throw malformed }
+        guard let row = fleetSession(id) else { throw refusal(404, "session_not_listed", "Session not listed.") }
+        let read = sessionRead(row)
+        return reply(200, obj(["session": row, "said": read.said, "said_at": read.saidAt, "doing": read.doing,
+                               "last_response": read.lastResponse, "as_of": read.asOf, "at": stamp(currentTime)]))
+    }
+
+    /// `GET /v1/stewards/{name}`, a steward's detail (C3.7, CC-55): its Conductor as the snapshot serves it, and the
+    /// `members` and `decisions` `fleet-reads.json` holds for it, none for a steward it lacks; its `digest` only when the
+    /// query is `digest=1`, else `null`. Any other query is 400 `malformed`; a name that is no steward of the fleet's, 404
+    /// `not_a_steward`.
+    private func stewardDetail(_ name: String, query: String) throws(Refusal) -> Reply {
+        guard query.isEmpty || query == "digest=1" else { throw malformed }
+        guard let conductor = steward(name) else { throw notASteward }
+        let read = parse(Fixtures.data("fleet-reads"))["stewards"]?[name]
+        return reply(200, obj(["conductor": conductor, "members": read?["members"] ?? .array([]),
+                               "decisions": read?["decisions"] ?? .array([]),
+                               "digest": query.isEmpty ? .null : read?["digest"] ?? .null]))
     }
 
     // MARK: Pairing, approvals and the roster
@@ -1607,18 +1710,26 @@ private struct Gateway {
     /// catalog does not list (`isListed`), asked first, as hera asks its catalog before it reads its store, so that a
     /// stored chat whose session is no longer listed is not opened either (R7); else the one the log holds, as it stands;
     /// else one made now and logged out of the stream (`logChat`), a conductor's or a steward's as its conductor, from the
-    /// fleet's row, and any other's from the asker of the newest item that names the session, or else from the manifest's
-    /// `sessions`.
+    /// fleet's Conductor; that of any other session the fleet lists with its row's title, host, tool, group and Positron
+    /// mark, a Positron session's title withheld, as every stored form of its chat is (C1.6); and any other's from the
+    /// asker of the newest item that names the session, or else from the manifest's `sessions`.
     private mutating func sessionChat(_ session: String) -> (id: String, created: Bool)? {
         guard isListed(session) else { return nil }
         let id = "chat:\(session)"
         if snapshot(id) != nil { return (id, false) }
-        if let conductor = Self.conductors.first(where: { $0["session_id"]?.stringValue == session }),
+        if let conductor = conductors.first(where: { $0["session_id"]?.stringValue == session }),
            let name = conductor["name"]?.stringValue {
             let steward = conductor["role"]?.stringValue == "steward"
             logConductorChat(
                 session: session, title: conductor["title"]?.stringValue ?? name, host: conductor["host"]?.stringValue ?? "hera",
                 conductor: name, steward: steward ? name : nil, topic: conductor["topic"]?.stringValue)
+        } else if let row = fleetSession(session) {
+            let positron = row["positron"] == .bool(true)
+            logChat(id, asker: obj([
+                "session_id": .string(session), "title": positron ? .null : row["title"] ?? .null, "tool": row["tool"] ?? .null,
+                "host": row["host"] ?? .null, "group": row["group"] ?? .null, "conductor": .null, "steward": .null,
+                "topic": .null,
+            ]), positron: positron)
         } else if let item = snapshots.last(where: { $0["asker"]?["session_id"]?.stringValue == session }),
                   let asker = item["asker"] {
             logChat(id, asker: asker, positron: item["positron"] == .bool(true))
@@ -1634,12 +1745,13 @@ private struct Gateway {
     }
 
     /// Whether the fake's catalog, which stands for hera's, lists the session `session`: a session an item of the log that
-    /// is no chat names as its asker's, a conductor's of the fleet, or one of the manifest's `sessions`. A chat names its
-    /// session without listing it, so that a chat whose session nothing else names is one hera no longer lists (the ruling
-    /// on Task 3's parked `resend_needs_pane`).
+    /// is no chat names as its asker's, a session or a conductor's of the served fleet, or one of the manifest's
+    /// `sessions`. A chat names its session without listing it, so that a chat whose session nothing else names is one
+    /// hera no longer lists (the ruling on Task 3's parked `resend_needs_pane`).
     private func isListed(_ session: String) -> Bool {
         snapshots.contains { $0["chat"]?.isNull != false && $0["asker"]?["session_id"]?.stringValue == session }
-            || Self.conductors.contains { $0["session_id"]?.stringValue == session }
+            || fleetSession(session) != nil
+            || conductors.contains { $0["session_id"]?.stringValue == session }
             || sessions.contains { $0["session_id"]?.stringValue == session }
     }
 
@@ -1652,9 +1764,18 @@ private struct Gateway {
         }
     }
 
-    /// The conductors of `fleet.json`, which stand for the conductor sessions of hera's catalog.
-    private static var conductors: [JSONValue] {
-        parse(Fixtures.data("fleet"))["conductors"]?.arrayValue ?? []
+    /// The conductors of the served fleet, which stand for the conductor sessions of hera's catalog.
+    private var conductors: [JSONValue] {
+        fleet["conductors"]?.arrayValue ?? []
+    }
+
+    /// The served fleet's Conductor of the steward `name`; `nil` for a name it does not list as a steward.
+    private func steward(_ name: String) -> JSONValue? {
+        conductors.first { $0["name"]?.stringValue == name && $0["role"]?.stringValue == "steward" }
+    }
+
+    private var notASteward: Refusal {
+        refusal(404, "not_a_steward", "No such steward.")
     }
 
     /// The conductor session of the steward `name`, as hera's `conductor_session` reads it from its catalog: the fleet's
@@ -1663,7 +1784,7 @@ private struct Gateway {
     private func stewardSession(_ name: String, asking question: JSONValue? = nil)
         -> (session: String, host: String, topic: String?)?
     {
-        if let conductor = Self.conductors.first(where: { $0["name"]?.stringValue == name }) {
+        if let conductor = conductors.first(where: { $0["name"]?.stringValue == name }) {
             return conductor["session_id"]?.stringValue.map {
                 ($0, conductor["host"]?.stringValue ?? "hera", conductor["topic"]?.stringValue)
             }
@@ -1678,9 +1799,7 @@ private struct Gateway {
     /// `chat:<session>` of the steward's conductor session. A name the fleet does not list as a steward is 404
     /// `not_a_steward`; one listed with no session, 422 `chat_unavailable`.
     private func stewardChat(_ name: String) throws(Refusal) -> String {
-        guard let conductor = Self.conductors.first(where: {
-            $0["name"]?.stringValue == name && $0["role"]?.stringValue == "steward"
-        }) else { throw refusal(404, "not_a_steward", "No such steward.") }
+        guard let conductor = steward(name) else { throw notASteward }
         guard let session = conductor["session_id"]?.stringValue else { throw chatUnavailable }
         return "chat:\(session)"
     }
@@ -1700,8 +1819,7 @@ private struct Gateway {
     private mutating func undoDecision(_ steward: String, _ decision: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
         let ms = try holdMs(body)
-        guard Self.conductors.contains(where: { $0["name"]?.stringValue == steward && $0["role"]?.stringValue == "steward" })
-        else { throw refusal(404, "not_a_steward", "No such steward.") }
+        guard self.steward(steward) != nil else { throw notASteward }
         guard decision.wholeMatch(of: /D-[1-9][0-9]{0,5}/) != nil else {
             throw refusal(404, "unknown_decision", "No such decision.")
         }
