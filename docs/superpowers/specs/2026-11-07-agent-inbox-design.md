@@ -865,54 +865,61 @@ Stopped  21 ›
 SESSIONS · ANDORIA-08 ···
 ```
 
+Sessions sit under their host, hera first. The director's and the stewards' sessions show under Stewards and conductors, not again under their host; a conductor that is neither shows among its host's sessions, marked as a conductor, and a chat with it goes by the direct route like any session's (§7.4; the coordinator's ruling of 2026-11-12). Archived sessions are hidden and counted in their host's line. Hosts carry their own marks, unreachable or mail paused, apart from the sessions' words. The dashboard is the app's second root beside the stream, and the whole of it is held in memory only (§13.13).
+
 ### 10.2 The status vocabulary
 
-agent-deck's words map only roughly onto John's, and its "waiting" mostly means idle: 12 of 15 waiting sessions sat at an empty prompt (r1 F28). The dashboard uses nine words of its own for sessions, and marks hosts apart from them. Each carries its reason in small text beside it, and colour never carries the meaning alone (the drafter's call: d1's vocabulary with d3's "Limited").
+agent-deck's words map only roughly onto John's, and its "waiting" mostly means idle: 12 of 15 waiting sessions sat at an empty prompt (r1 F28). The dashboard uses nine words of its own for sessions, and marks hosts apart from them. Each carries its reason in small text beside it, and colour never carries the meaning alone (the drafter's call: d1's vocabulary with d3's "Limited"). The gateway derives each session's word and its reason, a fixed line that quotes nothing a session wrote, and the app shows both as they stand. When more than one word applies, the first in the table's order wins: Unreachable, Needs you, Error, Limited, Paused, Stale, Working, Idle, Stopped. Unreachable comes first because every other value of the row is then as of the host's last listing (the coordinator's ruling of 2026-11-12; contracts C3.8 holds the rule and its lines).
 
 | Word | Meaning | Derived from |
 |---|---|---|
-| Needs you | Its work stops until John acts | an open item from this session; or `waiting` with substate `interactive-menu`, shown "menu open, not yet in the inbox" when no item exists; or a steward's STATUS with `waiting-john` above 0 |
-| Working | Doing its own work | `running` with substate `running`, or `background_work.kind` naming a tool, agent or workflow. A shell watcher, such as a steward's doorbell or tick, never counts (u1 Implications) |
-| Idle | Turn finished, nothing asked | `waiting` or `idle` with `idle-at-empty-prompt` and nothing open; or `running` or `watching` whose only background work is a shell watcher |
+| Unreachable | Its host did not answer | the latest listing of its host failed; the row keeps that host's last listing, greyed (§10.4) |
+| Needs you | Its work stops until John acts | an open poll, yes/no or chat from this session in the unread stream; or a steward's STATUS with `waiting-john` above 0; or substate `interactive-menu`, shown "menu open, not yet in the inbox" when no item exists. A notice never counts: a stall notice makes the session Stale |
+| Error | Broken | `error`, or substate `auth-401`, `account-blocked`, `process-exited`, `unknown-exit` or `model-unavailable` (u2 F13), in a session not stopped |
 | Limited | Waiting on a usage or model limit | substate `usage-limit` or `model-limit`, with the reset time when the scanner scheduled one |
-| Paused | Paused by John's recorded act | a steward's `pause`, once S4 records it (approved, my call; §17) |
+| Paused | Paused by John's recorded act | a steward's `pause`, once S4 records it (approved, my call; §17). Until S4 lands in the steward's text, a paused steward reads Idle or Stale |
 | Stale | Alive, but silent past its rhythm | a steward whose STATUS is older than two ticks; a running session with no pane progress for 30 minutes (an open stall notice) |
-| Error | Broken | `error`, or substate `auth-401`, `account-blocked`, `process-exited`, `unknown-exit` or `model-unavailable` (u2 F13) |
+| Working | Doing its own work | `running` with substate `running`, or background work that holds the turn: `background_work.kind` naming a workflow or an agent, or work of a kind agent-deck does not define |
+| Idle | Turn finished, nothing asked | `waiting` or `idle` at its prompt; or a session whose only background work is a shell, a monitor or a watcher, such as a steward's doorbell or tick or a test run in the background, whose reason still says what runs (u1 Implications) |
 | Stopped | Not running | `stopped`, in a collapsed group |
-| Unreachable | Its host did not answer | the latest listing of its host failed |
 
-agent-mail's pause file is per host and unsynced, and it stops only that host's sends and doorbells, so it says nothing about whether a session works. It shows as a mark on its host, "mail paused on hera", read from the `paused:` line of `agent-mail doctor` on hera, and on another host only by running `doctor` there over the scanner's ssh path. `doctor` exits 1 whenever it reports anything, which the gateway reads as findings, not failure (agent-mail README:124; P-F18).
+Working and Idle follow one rule, the one R2 gives a chat's readiness (contracts C8.4): a session that a chat can type into is never called Working (the coordinator's ruling of 2026-11-12). A remote's row carries no `background_work` and no `conductor_name` (agent-deck's `internal/session/ssh.go`), so a remote session's background work is read from the words its `substate_detail` begins with, which is weaker and follows agent-deck's version.
+
+agent-mail's pause file is per host and unsynced, and it stops only that host's sends and doorbells, so it says nothing about whether a session works. It shows as a mark on its host, "mail paused on hera", read from the `paused:` line of `agent-mail doctor` on hera alone: the gateway has no ssh path of its own to run `doctor` on another host, so other hosts show no mark. `doctor` exits 1 whenever it reports anything, which the gateway reads as findings, not failure (agent-mail README:124; P-F18).
 
 ### 10.3 The last thing said or did
 
 Each row shows one line, the newest of these (the drafter's call):
-- **said**: the first line of the session's last response, from `agent-deck session output --json --if-version`. The version check keeps polling cheap, and a JSON read leaves no "result read" record (u2 F14);
-- **doing**: `substate_detail` or `background_work`;
+- **said**: the first line of the session's last response, from `agent-deck session output --json --if-version`, read only for the rows on someone's screen (§10.7). The version check keeps polling cheap, and a JSON read leaves no "result read" record (u2 F14);
+- **doing**: `substate_detail` or `background_work`, sanitized and cut short; for a shell, a monitor or a watcher only its kind, never its task or command line (SEC-11);
 - **for a steward**: STATUS's `last-post`, or its newest DECISIONS.md line (the D-n, the q-id, the letter, and who decided);
 - **later, and only on John's word**: the newest send-log row from that sender. For now there is no mail data (my call; §17).
 
-The reader keeps only named fields of agent-deck's output and drops `command` and any environment, so they are never stored, synced or shown (SEC-11). The parser accepts all three timestamp forms seen in `last_activity_at` (u2 F13).
+The reader keeps only named fields of agent-deck's output and drops `command` and any environment, so they are never stored, synced or shown (SEC-11). Of `background_work` it keeps only its named sub-keys, and its task passes the sanitizer and a cap, as `substate_detail` does. The parser accepts all three timestamp forms seen in `last_activity_at` (u2 F13).
+
+The snapshot itself carries no said or doing line, for any session: the app asks for them for the rows it shows, and a session's detail serves them with its whole last response. So the snapshot changes only when something the rows show changes, and it holds no Positron session's words but its title (§13.13).
 
 ### 10.4 Staleness
 
-Every value shows its age. A value older than three refresh periods of its source turns grey and reads `as of 14:02`. The header line carries the feed's own health: hosts listed, hosts unreachable, the scanner's last pass (the drafter's call, d1).
+Every value shows its age. A value older than three refresh periods of its source turns grey and reads `as of 14:02`; the snapshot names each source's period and the time of its last good read, so that the app judges the age itself. The sessions of an unreachable host keep their last listing, each as of that listing and greyed. The header line carries the feed's own health: hosts listed, hosts unreachable, the scanner's last pass, mail paused on hera, and any of the dashboard's own readers that failed (the drafter's call, d1).
 
 ### 10.5 Conductors, stewards and topics
 
-- **Conductors** take only their names, and whether they are enabled, from `agent-deck conductor status --json`; each conductor's session, title, host and running state come from the session of hera's listing whose `conductor_name` is the conductor's (u2 F13).
-- **Stewards** add their STATUS fields (tick, open, active, waiting-john, last post, doorbell), the staleness rule, their open questions with answer bars inline, TOPIC.md's purpose and members, and DIGEST.md on demand.
-- **Topics and channels, without reading mail** (my call; J1 gap 8). `agent-mail channels`, run with no name, writes nothing and prints, within 8 KB of text, each channel's purpose, its posts in the last 7 days, its last post and its listed subscribers (u1 F8). Stewarded topics add their files. That covers John's "topics/channel (in agent-mail)" and each topic's last activity without opening a message or the send log. The per-topic counts of unread and unanswered mail (`steward-signals traffic --json`) read the send log, so they stay out with it (my call; §17).
+- **Conductors** take only their names, and whether they are enabled, from `agent-deck conductor status --json`; each conductor's session, title, host and running state come from the session of hera's listing whose `conductor_name` is the conductor's (u2 F13). The director and the stewards are listed as conductors; any other conductor is listed among the sessions, marked as one.
+- **Stewards** add their STATUS fields (tick, open, active, waiting-john, last post, doorbell), the staleness rule, Paused from S4's stamp, their open questions with answer bars inline, TOPIC.md's purpose and members, their newest decisions, and DIGEST.md on demand, its text read only when John asks for it and cut at 32 KB; the typed Digest of §10.6 stays beside it (the coordinator's ruling of 2026-11-12).
+- **Topics and channels, without reading mail** (my call; J1 gap 8). `agent-mail channels`, run with no name, writes nothing and prints, within 8 KB of text, each channel's purpose, its posts in the last 7 days, its last post and its listed subscribers (u1 F8). Stewarded topics add their files. Its text has no version, so a read whose form the gateway does not know raises a failed source in the health view and keeps the last good topics, rather than showing none. That covers John's "topics/channel (in agent-mail)" and each topic's last activity without opening a message or the send log. The per-topic counts of unread and unanswered mail (`steward-signals traffic --json`) read the send log, so they stay out with it (my call; §17).
 - **Never** `agent-mail pending NAME`, `steward-signals signals` or `probe`, because each of them writes (u1 F9).
 
 ### 10.6 What the dashboard lets John do
 
 My call (decisions.md, "Not yet asked of John"):
-- open a session's detail: its status word and reason, its open items with their answer bars, its whole last response, what it is doing, the pane and a composer;
+- open a session's detail: its status word and reason, its open items with their answer bars, its whole last response rendered as Markdown with its time, what it is doing, the pane and a composer;
+- open a steward's detail: its STATUS, Stale and Paused, its open questions with their answer bars, its purpose and members, its newest decisions, Digest, and DIGEST.md on demand;
 - Pane (§6.9);
-- Chat (§7.8);
+- Chat (§7.8), by the direct route for any session (§7.4);
 - for a steward, Digest: the app types `digest`, one of John's own words in the steward's grammar (u1 F3), and the digest arrives in the steward's chat.
 
-The first version offers no stop, restart, launch, pause or resume. A tap on a phone that stops an agent mid-task should come later if at all, and `director/POLICY.md` rule 5 reserves stop and restart to John's explicit word. The question is revisited after a month of use.
+The first version offers no stop, restart, launch, pause or resume. A tap on a phone that stops an agent mid-task should come later if at all, and `director/POLICY.md` rule 5 reserves stop and restart to John's explicit word. A steward shows Paused when its state says so, and John pauses or resumes it by typing `pause` or `resume` in its chat, behind the control's confirmation (§6.4). The coordinator's ruling of 2026-11-12 keeps this, listed for John as a decision he may reverse. The question is revisited after a month of use.
 
 ### 10.7 Refresh
 
@@ -920,10 +927,13 @@ The gateway reads, on hera (the drafter's call):
 - `agent-deck list --json` every 10 s at all times, from slice 1, since withdrawal and the missed-menu rows depend on it; a listing took 0.21 s on hera (P-F13). It covers hera only;
 - `agent-deck remote sessions <host> --json --with-errors` every 60 s, so remote sessions are seen at that pace;
 - `conductor status --json` every 30 s;
-- the steward files when their mtime changes;
-- `health --json` and `agent-mail doctor` every 5 minutes;
-- `state.json` when its mtime changes, and the attention journal after R3;
-- `session output --json --if-version` only for rows on someone's screen, at most once a minute per session.
+- the steward files when their mtime changes, checked with each of hera's listings;
+- `agent-mail channels` every 60 s; it writes nothing and costs one local process;
+- `agent-mail doctor` every 5 minutes, on hera only. agent-deck's `health --json` is not read: the header's hosts and scanner come from the listings and `state.json` (the coordinator's ruling of 2026-11-12);
+- `state.json` when its mtime changes, its usage-limit reset jobs and pane-progress watch included, and the attention journal after R3;
+- `session output --json --if-version` only for rows on someone's screen, at most once a minute per session. The app names the rows it shows by asking for their said lines, at most 50 at once, and that request is the only signal; at most four reads to remote hosts run at once, since each crosses ssh.
+
+The snapshot's revision moves only when something it shows changes, never with a session's activity time, which the app ages itself. A stream event carries only the new revision, and a device that shows the Fleet reads the snapshot again.
 
 Once the director turns on agent-deck's event bus (`[macapp] status_events = true`, u2 F11), status changes can arrive as events instead.
 
@@ -939,7 +949,7 @@ Three columns and keyboard-first operation are my call (decisions.md, "Not yet a
 | Content | The stream, or a Fleet table that sorts by status, host or last activity |
 | Detail | The item screen, a chat, or a session's detail |
 
-An inspector, toggled with ⌥⌘I, shows the selected item's session: its status, its last response and its pane. While the detail column shows that session's pane pushed over the item, the inspector draws no second pane of it, so that hera reads the session once every 2 s, not twice. The selection stays highlighted in every column. At narrow widths, in Slide Over or a small Stage Manager window, the view collapses into the phone's stack with the stream in front (`preferredCompactColumn`).
+An inspector, toggled with ⌥⌘I, shows the selected item's session: its status, its last response and its pane, the first two from the session's detail (§10.6). While the detail column shows that session's pane pushed over the item, the inspector draws no second pane of it, so that hera reads the session once every 2 s, not twice. The selection stays highlighted in every column. At narrow widths, in Slide Over or a small Stage Manager window, the view collapses into the phone's stack with the stream in front (`preferredCompactColumn`).
 
 **How it differs from the phone** (the drafter's call):
 - The stream and the item are on screen together. Answering moves the selection to the next item, and the detail follows. The pinned panel sits at the foot of the detail column.
@@ -1007,7 +1017,7 @@ The drafter's call (d1 §12.1, d3 §12.1):
 5. **Executors**: the router caller for cards, through the router copy (§12.1), the discussion submitter for chats, and the conductor sender for stewards. Each target session takes one answer at a time. The undo hold lives here, persisted (§6.6).
 6. **Notifier**, from slice 2: Home Assistant's webhook for interrupting items, with their tags, buttons and nonces, the withdrawals, the daily count, and the optional Bark path for health notices about Home Assistant itself (§9, §14.1).
 7. **API**: HTTPS on hera's LAN and WireGuard addresses (§13.1), plus server-sent events, and the answer intake for Home Assistant on the LAN address (§14.2).
-8. **Fleet collector**: §10.7.
+8. **Fleet collector**: §10.7. It builds one snapshot from agent-deck's listings and `conductor status`, the steward files, `state.json`, the store's open items, `agent-mail channels` and hera's `agent-mail doctor`; derives each session's status word and its reason (§10.2); keeps a revision that moves only when the snapshot's content does; and keeps the cache of last responses that the on-screen reads and the details are served from, each session read at most once a minute for the rows on screen.
 9. **Health and reconciliation**: §12.10.
 10. **Audit**: §12.9.
 11. **Command-line tools**, run by John in his own terminal: `agent-inbox pair` (which needs a factor no johnw process can produce, §13.3) and `pair --rekey`, `revoke`, `disable` and `enable`, `approve-router`, `approve-build`, which names the commit hera's refresh may install (§14.3), `audit verify`, and `noise`.
@@ -1031,7 +1041,7 @@ The changes are the drafter's call (d3 §4.9, with the judges' corrections). How
 | S1 | A steward question record, `questions/<q-id>.json` (its shape in d3 §4.9, with a `time_sensitive` flag the steward sets only when it states one), written in the same Bash call as STATUS. The pane line, its cap, the re-page, the grammar and the relays stay as they are | steward text | 3 | small | approved (my call; §17) |
 | S2 | An answer to a closed question gets one line naming its D-n, and nothing is relayed | steward text | before 1, with S3 (SEC-14) | small | given (John, answer 3) |
 | S3 | The relay label reads "pane, Discord or app, not distinguishable", with the answer clause of conductors spec decision 4. The text gains a version line, and at each fresh context the steward merges the version it read into steward-state.json as `text_version` (completeness critic 5) | steward text | before 1 (SEC-1) | a few lines | given (John, answer 3) |
-| S4 | `pause` and `resume` write `paused` into `steward-state.json` | steward text | 4 | small | approved (my call; §17) |
+| S4 | `pause` writes `paused`, the pause's UTC stamp, into `steward-state.json`, and `resume` removes it; the gateway shows Paused while the key holds a stamp, and nothing while it is absent | steward text | 4 | small | approved (my call; §17); the text lands on John's word |
 | S5 | The helper's self-test pins S1's keys | steward | 3 | small | with S1 |
 | F1a | The shape of a question, in the fleet's instructions (§4.4) | nix-config | end of 1 | text | given (John, answer 9) |
 | F1b | The sentence that names the declaration command | nix-config | 3 | text | given (John, answer 9) |
@@ -1095,8 +1105,11 @@ The drafter's call (d1, d2, d3, with P-F12 and P-F15). Everything is JSON over H
 | `GET /v1/builds` | The app's commits since the last one approved for install, with their diffs (§14.3) | → approved, head, commits, the diff and whether the sanitizer altered it |
 | `POST /v1/builds/approve` | Approve the review's head for hera's refresh to install, signed with `sig` on his unlocked phone (§14.3) | `commit` → 200 |
 | `POST /v1/refresh` | Ask hera to re-sign and reinstall this device's build, sent at home when 3 days or fewer remain (§14.3) | → 202 |
-| `GET /v1/fleet` | The dashboard's snapshot (slice 4) | → snapshot |
+| `GET /v1/fleet` | The dashboard's snapshot: hosts, sessions with their status words, conductors and stewards, topics, and each source's refresh period | → snapshot, under a revision |
+| `GET /v1/sessions?ids=` | The said and doing lines of the rows on screen; asking is the only signal of which rows are shown | → each session's said line, its time and its doing line |
+| `GET /v1/sessions/<id>` | A session's detail | → its row, its doing line and its whole last response |
 | `GET /v1/sessions/<id>/pane` | The read-only pane, masked | → text, `captured_at` |
+| `GET /v1/stewards/<name>` | A steward's detail, and its DIGEST.md on request | → its STATUS, members, newest decisions and digest |
 | `POST /v1/devices/<id>/revoke` | Revoke another enrolled device, `roster` | → 200 |
 | `POST /v1/breaker/reset` | Clear a tripped breaker from an enrolled device, `roster`; the kill switch stays terminal-only (UX-11) | → 200 |
 | `POST /v1/ha/answer` | An answer from a notification, sent by Home Assistant's `rest_command` with its secret in a header, on the LAN address only (§14.2) | `action`, `reply_text`, `action_data`, `user_id` → 202, or a refusal with its reason |
@@ -1107,7 +1120,7 @@ An answer's receipt moves through `accepted`, `held`, `sending`, then `recorded`
 ### 12.6 Sync
 
 The drafter's call (d2 §12.4):
-- **The event log.** An append-only `events` table with an integer `seq`. Every change to an item, read changes included, appends one event carrying the item's snapshot, its tag included, without its context; the context is fetched with the item, and each chat message is an event of its own (P-F15). A Positron item's snapshot also leaves out its title, ask and options, which the device fetches when it shows them (§13.13). The dashboard is a snapshot with its own stream events.
+- **The event log.** An append-only `events` table with an integer `seq`. Every change to an item, read changes included, appends one event carrying the item's snapshot, its tag included, without its context; the context is fetched with the item, and each chat message is an event of its own (P-F15). A Positron item's snapshot also leaves out its title, ask and options, which the device fetches when it shows them (§13.13). The dashboard is a snapshot outside the log, with its own stream event: a `fleet` event carries only the snapshot's new revision, and a device that shows the Fleet reads the snapshot again.
 - **Catch-up.** The device repeats `GET /v1/sync` until `next` equals `head`: on every open, on every return to the foreground, on reconnection and on pull to refresh. An Open link from a notification syncs first, then finds its item by the tag.
 - **Live.** While the app is in front, the same events arrive as server-sent events. A dropped stream reconnects with backoff, then syncs.
 - **Too old.** Events older than 30 days are compacted away, except the latest event of every item not yet closed. A cursor older than the oldest kept event gets `410 resync`, and the device fetches the open items and 30 days of history (`GET /v1/items?state=open`, `GET /v1/history`) and starts again from `head` (P-F15).
@@ -1241,7 +1254,7 @@ Its keys cannot be copied off the device. While it is locked, `sig` cannot sign 
 
 The drafter's call (d1, d2; r3 F17; SEC-17, UX-11). The limits count only operations that type into a session: answers, replies, chat messages and steward sends, from the app or from Home Assistant. Mark read, Done for now and a batch of reads are not typed and count once if at all. John's fastest paths take 5 to 7 s an item.
 - per device, 15 typed operations a minute, with bursts of 5, and 2 risky answers a minute; answers from Home Assistant count as the iPhone's. Protected answers, a third or more of today's questions, count only in the first limit;
-- pane and item reads paced per device, and requests per source address limited before authentication;
+- pane, item and dashboard reads paced per device, and requests per source address limited before authentication;
 - router refusals pause answers to that host or session, not every write;
 - a global breaker that stops every write and raises a time-sensitive notice after more than 30 typed operations in a minute, more than 300 in an hour, 3 failed `roster` checks or 3 digest mismatches within 10 minutes, or 3 answers from Home Assistant refused for their secret or their host within 10 minutes. For scale, John's heaviest day was 213 pages (u2 F10). An enrolled device clears it with `roster`, so a Face ID reset needs no trip to a keyboard;
 - notifications paced, and counted against Home Assistant's 500 a day (§9.2).
@@ -1276,7 +1289,7 @@ John chose the exposures his answers bring. Whoever holds his phone unlocked ans
 
 Positron sessions' text reaches John's devices only as he decided on 2026-11-07: "Positron text fetched on demand, never cached" (answer 11). Discord carries a card's question and options as the pane shows them, and the NEED lines (u2 F4); the app would add live panes, whole contexts, every session's last response and chats with any session (SEC-13). An item is Positron's when its session sits in agent-deck's Positron group or on a Positron-only host, and when the gateway cannot tell, it treats the item as Positron's (the drafter's call). For those items:
 - **Notifications** carry only the words "Positron item", the opaque tag, Later and Open, so neither Home Assistant's relay nor anyone else sees their text; Open loads the item over his network (§9.3, §14.1).
-- **The device** stores only the item's id, kind, host, age, state and marks. The asker's title, the ask, the options, the context, the pane, chat messages and the dashboard's "said" lines are fetched when they are shown, held in memory, and dropped when the app leaves the foreground. A Mac's app stays in the foreground while another app is in front, so it drops them when it goes to the background, when the screen locks, and after 10 minutes with no click or key press in it (§11). Nothing of them is written to the cache or the outbox: the store keeps a Positron chat's messages without their text or ask, whatever a page brings, as it keeps the item itself. The navigation title of a Positron item or chat is `Positron item` everywhere, on the item screen, the chat and a chat's own window, its text fetched or not, since iPadOS hands a window's title to App Exposé, the window switcher and the Window menu; the asker shows in the screen's content instead.
+- **The device** stores only the item's id, kind, host, age, state and marks. The asker's title, the ask, the options, the context, the pane, chat messages and the dashboard's "said" lines, doing lines and last responses are fetched when they are shown, held in memory, and dropped when the app leaves the foreground. The dashboard's snapshot names a Positron session by its title, marked as Positron's, and carries none of its words; the app holds the whole dashboard, its stream events and every session's and steward's detail in memory only, and drops them, every session's alike, whenever it drops a Positron item's text. A Positron session's detail is titled `Positron item`, as an item is. A Mac's app stays in the foreground while another app is in front, so it drops them when it goes to the background, when the screen locks, and after 10 minutes with no click or key press in it (§11). Nothing of them is written to the cache or the outbox: the store keeps a Positron chat's messages without their text or ask, whatever a page brings, as it keeps the item itself. The navigation title of a Positron item or chat is `Positron item` everywhere, on the item screen, the chat and a chat's own window, its text fetched or not, since iPadOS hands a window's title to App Exposé, the window switcher and the Window menu; the asker shows in the screen's content instead.
 - **Offline**, a Positron row reads `POLL · Positron item · hera · 12m`, takes no full swipe and no answer from its leading edge, which offers only Open (§5.6), and its item cannot be answered until hera is reachable (§9.5). Search reaches its text on hera (§12.5).
 
 Personal groups are cached as §13.7 describes. R2 keeps the app's own turns off Discord (§7.4).
@@ -1436,7 +1449,7 @@ R6, R7, R8 and R9; S1 and S5, approved (my call); F1b. They bring Reply and Chat
 
 ### 16.4 Slice 4: the dashboard (about a week)
 
-The status words, the last thing said or done, conductors, stewards, topics and channels, session detail, the pane, chats begun from the dashboard (R5's binding), `digest`, and S4, approved (my call).
+The status words, the last thing said or done, conductors, stewards, topics and channels, session and steward detail, the pane, chats begun from the dashboard by the direct route (§7.4), `digest` and DIGEST.md on demand, and S4, approved (my call), which shows Paused once its text lands on John's word. The development fleet reaches every status word, with a remote host that can be made unreachable and a stand-in for `agent-mail`, so that the dashboard is built and tested without the live fleet (§18).
 
 ### 16.5 Discord's end state
 
