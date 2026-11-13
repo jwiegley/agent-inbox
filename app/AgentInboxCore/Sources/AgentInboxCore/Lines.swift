@@ -38,6 +38,22 @@ public enum Lines {
     /// `faceIDChanged` on a Mac whose `roster` key Apple Watch approval guards (C4.4, C11.7).
     public static let appleWatchChanged = "Apple Watch changed: re-pair to approve or revoke devices"
 
+    /// A Mac's pairing stopped because its Touch ID, enrolled, could not be used to make the `roster` key now (C4.4, C11.7).
+    public static let touchIDUnavailable = "Touch ID is unavailable: open the lid or wake the keyboard, then pair again."
+
+    /// Beside the code of a rekey whose new `roster` key is under a weaker guard than the one it replaces (C4.4, C11.7): `The
+    /// new roster key is guarded by the login password, no longer by Apple Watch approval.`
+    public static func rosterGuardWeakened(_ rosterGuard: RosterGuard, was before: RosterGuard) -> String {
+        func name(_ rosterGuard: RosterGuard) -> String {
+            switch rosterGuard {
+            case .biometry: "Touch ID"
+            case .companion: "Apple Watch approval"
+            case .userPresence: "the login password"
+            }
+        }
+        return "The new roster key is guarded by \(name(rosterGuard)), no longer by \(name(before))."
+    }
+
     /// The line for a change of the enrolment that guards the `roster` key, for the alarm and the roster's line: Face ID's,
     /// on a Mac Touch ID's, Apple Watch's; none for the login password, whose change invalidates no key (C4.4, C11.7).
     public static func rosterGuardChanged(_ rosterGuard: RosterGuard, mac: Bool) -> String? {

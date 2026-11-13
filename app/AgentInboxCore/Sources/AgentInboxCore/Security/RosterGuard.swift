@@ -26,12 +26,19 @@ public enum RosterGuardChoice {
         }
     }
 
-    /// Whether LocalAuthentication offers `rosterGuard`'s policy here, each asked on a new `LAContext`. Apple Watch approval
-    /// is a Mac's alone (macOS and Mac Catalyst), and false elsewhere.
+    /// Whether LocalAuthentication offers `rosterGuard`'s policy here, each asked on a new `LAContext`. Touch ID or Face ID
+    /// enrolled is offered whatever its evaluation says now (`biometryOffered`). Apple Watch approval is a Mac's alone (macOS
+    /// and Mac Catalyst), and false elsewhere.
     public static func policyAvailable(_ rosterGuard: RosterGuard) -> Bool {
         switch rosterGuard {
         case .biometry:
-            return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+            var error: NSError?
+            var evaluationError: LAError.Code?
+            if !LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
+                evaluationError = error.flatMap { LAError.Code(rawValue: $0.code) } ?? .biometryNotAvailable
+            }
+            return biometryOffered(
+                enrolled: LAContext().domainState.biometry.stateHash != nil, evaluationError: evaluationError)
         case .companion:
             #if os(macOS) || targetEnvironment(macCatalyst)
             var error: NSError?
@@ -58,6 +65,19 @@ public enum RosterGuardChoice {
         paired || evaluationError == nil
     }
 
+    /// Whether Touch ID or Face ID is offered. Enrolled, a finger or a face in `LADomainState`'s biometry, it is offered
+    /// whatever the evaluation's error, `biometryLockout`, `biometryNotAvailable` or `biometryDisconnected`, as when the lid
+    /// is closed or the Touch ID keyboard asleep or away, so that a Mac with Touch ID never falls to a weaker guard for a
+    /// moment's unavailability; with none enrolled, only when the evaluation succeeds.
+    public static func biometryOffered(enrolled: Bool, evaluationError: LAError.Code?) -> Bool {
+        enrolled || evaluationError == nil
+    }
+
+    /// Whether `rosterGuard` is weaker than `other`: later in `order`.
+    public static func isWeaker(_ rosterGuard: RosterGuard, than other: RosterGuard) -> Bool {
+        (order.firstIndex(of: rosterGuard) ?? 0) > (order.firstIndex(of: other) ?? 0)
+    }
+
     /// Whether a `roster` key under `rosterGuard` can be made here: its policy is offered, and the Secure Enclave makes a
     /// throwaway key with its flags. The key is CryptoKit's, kept in no keychain, never used, and dropped at once.
     public static func canMake(_ rosterGuard: RosterGuard) -> Bool {
@@ -68,8 +88,16 @@ public enum RosterGuardChoice {
         return (try? SecureEnclave.P256.Signing.PrivateKey(accessControl: access)) != nil
     }
 
-    /// The first guard of `order` that `canMake` takes, else `.userPresence`.
-    public static func choose(canMake: (RosterGuard) -> Bool) -> RosterGuard {
-        order.first(where: canMake) ?? .userPresence
+    /// The first guard of `order` that is `offered` and that `canMake` takes, else `.userPresence`. Touch ID offered is
+    /// taken though its key cannot be made now: the `roster` key's making then fails (`TouchIDUnavailable`, from a factory
+    /// that chooses), and the pairing stops and says so, rather than fall to a weaker guard (C4.4).
+    public static func choose(offered: (RosterGuard) -> Bool, canMake: (RosterGuard) -> Bool) -> RosterGuard {
+        order.first { offered($0) && ($0 == .biometry || canMake($0)) } ?? .userPresence
     }
+}
+
+/// A `roster` key chosen to be under Touch ID, which is enrolled, could not be made now, as while the lid is closed or the
+/// Touch ID keyboard asleep or away: the pairing stops with `Lines.touchIDUnavailable` (C4.4, C11.7).
+public struct TouchIDUnavailable: Error, Equatable {
+    public init() {}
 }

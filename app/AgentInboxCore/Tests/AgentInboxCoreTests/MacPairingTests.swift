@@ -165,6 +165,47 @@ import AgentInboxFixtures
         _ = await roster.resetBreaker()
         #expect(fake.requests.contains { $0.path == "/v1/breaker/reset" })
     }
+    /// A Mac whose Touch ID is enrolled but out of reach, whose Secure Enclave cannot make a Touch ID key now, stops the
+    /// pairing and says so, and posts nothing.
+    @Test func touchIDOutOfReachStopsThePairing() async throws {
+        struct Unreachable: KeyFactory {
+            var storage: KeyStorageKind { .software }
+            func make(_ slot: KeySlot) throws -> (key: any SigningKey, persisted: Data) {
+                guard slot == .sig else { throw TouchIDUnavailable() }
+                return try SoftwareKeyFactory().make(slot)
+            }
+            func restore(_ slot: KeySlot, from persisted: Data) throws -> any SigningKey {
+                try SoftwareKeyFactory().restore(slot, from: persisted)
+            }
+        }
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: Unreachable())
+        await f.handle(URL(string: link("dev"))!)
+        #expect(f.step == .failed(line: Lines.touchIDUnavailable))
+        #expect(!fake.requests.contains { $0.path == "/v1/pair" })
+    }
+    /// A rekey under a weaker guard than the one it replaces names both beside the code, until the attempt ends; one under
+    /// the same guard names nothing.
+    @Test func aRekeyUnderAWeakerGuardSaysSo() async throws {
+        for (made, notice) in [(RosterGuard.userPresence, Optional(Lines.rosterGuardWeakened(.userPresence, was: .companion))),
+                               (.companion, nil)] {
+            let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+            let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: RecordingGuards([made]),
+                             companionState: { Data([8]) })
+            try f.app.store.setMeta(.pairing, Pairing(gateway: "hera", env: .dev, lan: HostPort(host: "127.0.0.1", port: 7445),
+                wg: HostPort(host: "127.0.0.1", port: 7445), pin: pin, deviceId: "7c1e2b9a40d3", name: "Mac", keysEnrolled: true))
+            try f.app.store.setMeta(.rosterGuard, RosterGuard.companion)
+            try f.app.store.setMeta(.faceIDState, Data([7]))
+            await f.app.launched()
+            #expect(f.guardNotice == nil)
+            await f.handle(URL(string: link("dev"))!)
+            guard case .confirm = f.step else { Issue.record("\(f.step)"); continue }
+            #expect(f.guardNotice == notice)
+            fake.script("GET", "/v1/sync", status: 403, json: #"{"error": {"code": "device_revoked", "reason": "This device was revoked.", "args": {}, "retry_after_s": null}}"#)
+            await f.awaitConfirmation()
+            #expect(f.guardNotice == nil)
+        }
+    }
     @Test func aPairingWithAnotherGatewayKeepsItsGuardThroughTheWipe() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
         let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: GuardedSoftware(rosterGuard: .companion),

@@ -48,6 +48,10 @@ public final class PairingFlow {
     /// The comparison code as the screen shows it, `239 620`, from the matching 202 until the attempt ends: it stays beside
     /// the waiting line, so that John can compare it with the terminal's until he confirms (C6.3).
     public private(set) var comparisonCode: String?
+    /// Beside the code, from a rekey's matching 202 until the attempt ends: the line that says its new `roster` key is under
+    /// a weaker guard than the one it replaces (`Lines.rosterGuardWeakened(_:was:)`), so that John sees it before he
+    /// confirms at hera; `nil` otherwise (C4.4).
+    public private(set) var guardNotice: String?
 
     @ObservationIgnored private let probe: any LocalNetworkProbing
     /// The attempt in flight, from a link that parses to `.paired` or a failure.
@@ -96,6 +100,7 @@ public final class PairingFlow {
         let attempt = Attempt(link: url)
         self.attempt = attempt
         comparisonCode = nil
+        guardNotice = nil
         show(.posting)
         attempt.probed = await probe.probe(invite.lan)
         guard self.attempt === attempt else { return }
@@ -111,6 +116,9 @@ public final class PairingFlow {
                 let enrolledBefore = leftOver || stored?.keysEnrolled == true || keychainHoldsKeys()
                 keys = try app.keys.keysForPairing(enrolledBefore: enrolledBefore)
             }
+        } catch is TouchIDUnavailable {
+            fail(Lines.touchIDUnavailable)
+            return
         } catch {
             fail(Lines.pairingKeysUnusable)
             return
@@ -149,6 +157,10 @@ public final class PairingFlow {
             rosterGuardBefore: rosterGuardBefore)
         let shown = ComparisonCode.display(expected)
         comparisonCode = shown
+        let replaced = rosterGuardBefore ?? .biometry
+        if rekeyOf != nil, RosterGuardChoice.isWeaker(keys.rosterGuard, than: replaced) {
+            guardNotice = Lines.rosterGuardWeakened(keys.rosterGuard, was: replaced)
+        }
         show(.confirm(code: shown))
     }
 
@@ -262,6 +274,7 @@ public final class PairingFlow {
         app.committingPairing = false
         self.attempt = nil
         comparisonCode = nil
+        guardNotice = nil
         show(.paired)
         if await !app.completePairing() { show(.failed(line: Lines.storeCouldNotOpen)) }
     }
@@ -289,6 +302,7 @@ public final class PairingFlow {
             app.keys.discardPairing()
         }
         comparisonCode = nil
+        guardNotice = nil
         show(.failed(line: line))
     }
 

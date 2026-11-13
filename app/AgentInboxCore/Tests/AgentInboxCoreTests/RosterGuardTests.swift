@@ -12,10 +12,42 @@ import Testing
         #expect(RosterGuard.userPresence.rawValue == "user-presence")
     }
     @Test func theChoiceTakesTheFirstGuardThatCanBeMade() {
-        #expect(RosterGuardChoice.choose { _ in true } == .biometry)
-        #expect(RosterGuardChoice.choose { $0 != .biometry } == .companion)
-        #expect(RosterGuardChoice.choose { $0 == .userPresence } == .userPresence)
-        #expect(RosterGuardChoice.choose { _ in false } == .userPresence)
+        let all: (RosterGuard) -> Bool = { _ in true }
+        #expect(RosterGuardChoice.choose(offered: all, canMake: all) == .biometry)
+        #expect(RosterGuardChoice.choose(offered: { $0 != .biometry }, canMake: all) == .companion)
+        #expect(RosterGuardChoice.choose(offered: { $0 == .userPresence }, canMake: all) == .userPresence)
+        #expect(RosterGuardChoice.choose(offered: { $0 != .biometry }, canMake: { $0 == .userPresence }) == .userPresence)
+        #expect(RosterGuardChoice.choose(offered: { $0 != .biometry }, canMake: { _ in false }) == .userPresence)
+    }
+    /// A Mac with Touch ID enrolled is offered it whatever the evaluation says at the moment, locked out, the lid closed or
+    /// the keyboard asleep or away, and keeps it though the Secure Enclave cannot make its key now: the key's making then
+    /// stops the pairing (`TouchIDUnavailable`) rather than fall to a weaker guard. A Mac with none enrolled still falls
+    /// through.
+    @Test func touchIDEnrolledIsNeverPassedOverForAWeakerGuard() {
+        for error in [LAError.Code.biometryLockout, .biometryNotAvailable, .biometryDisconnected] {
+            #expect(RosterGuardChoice.biometryOffered(enrolled: true, evaluationError: error))
+        }
+        #expect(RosterGuardChoice.biometryOffered(enrolled: true, evaluationError: nil))
+        #expect(!RosterGuardChoice.biometryOffered(enrolled: false, evaluationError: .biometryNotEnrolled))
+        #expect(!RosterGuardChoice.biometryOffered(enrolled: false, evaluationError: .biometryNotAvailable))
+        let lockedOut: (RosterGuard) -> Bool = {
+            $0 == .biometry ? RosterGuardChoice.biometryOffered(enrolled: true, evaluationError: .biometryLockout) : true
+        }
+        #expect(RosterGuardChoice.choose(offered: lockedOut, canMake: { $0 != .biometry }) == .biometry)
+        let none: (RosterGuard) -> Bool = {
+            $0 == .biometry ? RosterGuardChoice.biometryOffered(enrolled: false, evaluationError: .biometryNotAvailable) : true
+        }
+        #expect(RosterGuardChoice.choose(offered: none, canMake: { _ in true }) == .companion)
+        #expect(Lines.touchIDUnavailable == "Touch ID is unavailable: open the lid or wake the keyboard, then pair again.")
+    }
+    /// A rekey whose guard is weaker than the one it replaces says which, beside the code John confirms at hera.
+    @Test func aWeakerGuardIsNamed() {
+        #expect(Lines.rosterGuardWeakened(.userPresence, was: .companion)
+                == "The new roster key is guarded by the login password, no longer by Apple Watch approval.")
+        #expect(Lines.rosterGuardWeakened(.companion, was: .biometry)
+                == "The new roster key is guarded by Apple Watch approval, no longer by Touch ID.")
+        #expect(RosterGuardChoice.isWeaker(.userPresence, than: .companion) && RosterGuardChoice.isWeaker(.companion, than: .biometry))
+        #expect(!RosterGuardChoice.isWeaker(.biometry, than: .companion) && !RosterGuardChoice.isWeaker(.companion, than: .companion))
     }
     @Test func aPairedWatchIsOfferedWhetherOrNotItIsNear() {
         #expect(RosterGuardChoice.companionOffered(paired: true, evaluationError: .companionNotAvailable))  // off the wrist
@@ -104,7 +136,7 @@ import Testing
     @Test(.enabled(if: ProcessInfo.processInfo.environment["AI_SE_TESTS"] == "1"))
     func rosterGuardProbe() {
         var made: [RosterGuard: Bool] = [:]
-        let chosen = RosterGuardChoice.choose { g in
+        let chosen = RosterGuardChoice.choose(offered: RosterGuardChoice.policyAvailable) { g in
             let m = RosterGuardChoice.canMake(g)
             made[g] = m
             return m

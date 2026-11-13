@@ -81,7 +81,9 @@ enum AppPlatform {
     /// Apple Watch approval where the Mac offers it, else the login password, so that a launch made while the Watch was away
     /// fixes the weaker guard for no key made later; an iPhone's and an iPad's is Face ID's.
     private static let keyFactory: any KeyFactory = PlatformNames.rosterGuardIsChosen(mac: mac)
-        ? SecureEnclaveKeyFactory(choosingRosterGuard: { RosterGuardChoice.choose(canMake: RosterGuardChoice.canMake) })
+        ? SecureEnclaveKeyFactory(choosingRosterGuard: {
+            RosterGuardChoice.choose(offered: RosterGuardChoice.policyAvailable, canMake: RosterGuardChoice.canMake)
+        })
         : SecureEnclaveKeyFactory()
     #endif
 

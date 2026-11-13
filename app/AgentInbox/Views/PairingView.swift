@@ -112,14 +112,26 @@ struct PairingView: View {
             ProgressView()
         case .confirm(let code):
             codeLine(code)
+            guardNotice
         case .waiting(let line):
             if let code = flow.comparisonCode { codeLine(code) }
+            guardNotice
             Text(verbatim: line)
                 .font(.body)
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
         case .failed(let line):
             Text(verbatim: line)
+                .font(.body)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    /// A rekey's line that its new `roster` key is under a weaker guard (`PairingFlow.guardNotice`), beside the code.
+    @ViewBuilder
+    private var guardNotice: some View {
+        if let notice = flow.guardNotice {
+            Text(verbatim: notice)
                 .font(.body)
                 .multilineTextAlignment(.center)
         }

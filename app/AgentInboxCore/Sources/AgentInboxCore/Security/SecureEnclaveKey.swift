@@ -15,16 +15,21 @@ import Security
 public struct SecureEnclaveKeyFactory: KeyFactory {
     /// Gives the guard of the next `roster` key, asked each time one is made.
     private let choose: @Sendable () -> RosterGuard
+    /// Whether the guard is chosen, a Mac's, so that a Touch ID key it cannot make is `TouchIDUnavailable`.
+    private let chooses: Bool
 
     /// A factory whose every `roster` key is made under `rosterGuard`: Face ID's on an iPhone or an iPad.
     public init(rosterGuard: RosterGuard = .biometry) {
         choose = { rosterGuard }
+        chooses = false
     }
 
     /// A factory that chooses the guard each time a `roster` key is made, by `choose` (a Mac's
-    /// `RosterGuardChoice.choose(canMake:)`), so that a choice made while the Watch was away holds for that key alone.
+    /// `RosterGuardChoice.choose(offered:canMake:)`), so that a choice made while the Watch was away holds for that key
+    /// alone. A Touch ID key it chose and cannot make throws `TouchIDUnavailable`.
     public init(choosingRosterGuard choose: @escaping @Sendable () -> RosterGuard) {
         self.choose = choose
+        chooses = true
     }
 
     public var storage: KeyStorageKind { .secureEnclave }
@@ -43,7 +48,12 @@ public struct SecureEnclaveKeyFactory: KeyFactory {
         guard let access = SecAccessControlCreateWithFlags(
             nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, Self.flags(for: slot, rosterGuard: rosterGuard), &error)
         else { throw error!.takeRetainedValue() as Error }
-        let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
+        let key: SecureEnclave.P256.Signing.PrivateKey
+        do {
+            key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
+        } catch where chooses && slot == .roster && rosterGuard == .biometry {
+            throw TouchIDUnavailable()
+        }
         return (SecureEnclaveSigningKey(key: key, slot: slot), key.dataRepresentation)
     }
 
