@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from agent_inbox.sanitize import sanitize, mask_credentials, strip_ansi, outbound, looks_like_command
 from agent_inbox.sanitize import sanitize_visibly
+from agent_inbox.sanitize import cut, cut_bytes
 from agent_inbox.vocab import GatewayError, error_body
 
 FORBIDDEN = [0x00, 0x08, 0x0B, 0x0C, 0x0D, 0x1F, 0x7F, 0x85, 0x9F, 0x061C, 0x200B, 0x200D, 0x200F,
@@ -1195,3 +1196,37 @@ def test_a_credential_that_a_removed_code_point_splits_is_masked_as_sanitize_mas
 
 def test_a_lone_surrogate_in_a_review_is_a_replacement_character_as_sanitize_makes_it():
     assert sanitize_visibly(f"a{chr(0xD800)}b{ZWSP}c") == f"a{REPLACEMENT}b⟨U+200B⟩c"
+
+
+# The dashboard's caps (CC-24): a line cut to a number of characters, and a text cut to a number of UTF-8 bytes.
+
+def test_cut_and_cut_bytes():
+    assert (cut("abc", 3), cut("abcd", 3), cut("", 3)) == ("abc", "ab…", "")
+    assert cut_bytes("one\ntwo\n", 8) == ("one\ntwo\n", False)
+    assert cut_bytes("one\ntwo\nthree", 10) == ("one\ntwo\n", True)
+    assert cut_bytes("é" * 10, 7) == ("ééé", True)                   # no line end: the whole characters within it
+
+
+def test_cut_counts_characters_and_cut_bytes_the_bytes_of_utf_8():
+    assert cut("é" * 80, 80) == "é" * 80 and cut("é" * 81, 80) == "é" * 79 + "…"
+    assert len(cut("𝔸" * 300, 200)) == 200
+    assert cut_bytes("é" * 4, 8) == ("é" * 4, False) and cut_bytes("é" * 4 + "a", 8) == ("é" * 4, True)
+    assert cut_bytes("", 0) == ("", False) and cut_bytes("abc", 0) == ("", True)
+
+
+@pytest.mark.parametrize("text,most,kept", [
+    ("ab\ncd", 3, "ab\n"),             # the line end is the last byte within the cut: it is kept
+    ("ab\ncd", 2, "ab"),               # the line end is the first byte beyond it: no line end within
+    ("\nabc", 2, "\n"),                # a line end at the very start is one all the same
+    ("a\n" + "𝔸" * 3, 9, "a\n"),       # the last line end, though whole characters follow it within the cut
+    ("a𝔸b", 4, "a"), ("a𝔸b", 5, "a𝔸"),  # a character of four bytes is kept whole or not at all
+    ("日本語", 5, "日"), ("日本語", 6, "日本"), ("日本語", 2, "")])
+def test_cut_bytes_ends_at_the_last_line_end_or_else_at_a_whole_character(text, most, kept):
+    assert cut_bytes(text, most) == (kept, True)
+    assert len(kept.encode("utf-8")) <= most and text.startswith(kept)
+
+
+def test_cut_bytes_reads_a_text_the_sanitizer_has_not_seen():
+    # a lone surrogate, which UTF-8 cannot encode, counts as the three bytes of U+FFFD, which `sanitize` makes of it
+    assert cut_bytes("a\ud800b", 5) == ("a\ud800b", False)
+    assert cut_bytes("a\ud800b", 4) == ("a\ud800", True) and cut_bytes("a\ud800b", 3) == ("a", True)

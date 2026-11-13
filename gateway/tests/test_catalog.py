@@ -63,7 +63,8 @@ def test_run_json_parses_times_out_and_hides_text():
 # test there (the kill on a timeout, what the log holds, a failed call, the precedence between listings, the loop).
 import collections, hashlib, logging, os, signal, time, types
 from agent_inbox.readers import catalog as catalog_module, run as run_module
-from agent_inbox.readers.catalog import KEEP, HostState, Session, present
+from agent_inbox.readers.catalog import (BACKGROUND_KEYS, BACKGROUND_KINDS, ELAPSED, KEEP, TASK_MOST, Background,
+                                         HostState, Session, parse_background, present)
 
 T0 = 1794090000.0
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -292,14 +293,86 @@ def test_a_session_keeps_the_named_fields_and_times_only():
     assert first.last_activity_at == 1794021161.0 and first.viewer_activity == ()
 
 
-def test_no_field_outside_keep_is_read_and_a_viewer_gives_its_activity_only():
+BASH = {"kind": "bash", "source": "transcript", "pid": 4242, "command": "LEAK-command", "env": {"LEAK": "1"},
+        "task": "export TOKEN=sk-ant-api03-LEAKLEAKLEAKLEAKLEAK && agent-mail watch x --doorbell --parent 4242"}
+NO_WORK = (None,) * 6  # a Background's fields after its kind, when none of them is kept
+
+
+# Rewritten for ruling 13 (SEC-11): the test that asserted `background_work` is never read asserts exactly what is kept.
+def test_background_work_keeps_its_named_sub_keys_and_never_a_shells_task():
     others = ("command", "env", "environment", "extra_args", "path", "account", "profile", "model", "model_id",
-              "background_work", "created_at", "status_source", "skip_permissions", "parent_project_path")
+              "created_at", "status_source", "skip_permissions", "parent_project_path")
     viewer = {"name": "LEAK-name", "tty": "LEAK-tty", "user": "LEAK-user", "width": 137, "height": 43,
               "activity": "2026-11-06T19:14:47-08:00"}
-    row = {**ROWS[0], **{name: "LEAK-" + name for name in others}, "viewers": [viewer]}
+    work = ReadsByKeyOnly(BASH)
+    row = {**ROWS[0], **{name: "LEAK-" + name for name in others}, "viewers": [viewer], "background_work": work,
+           "archived": True, "exit_code": 137}
     session = parse_session(row, "hera", None)
-    assert "LEAK" not in repr(session) and session.viewer_activity == (1794021287.0,)
+    assert session.background == Background("bash", None, None, None, None, None, "transcript")
+    assert sorted(work.reads) == sorted(BACKGROUND_KEYS)            # each named sub-key once, and nothing else of it
+    assert (session.archived, session.exit_code, session.viewer_activity) == (True, 137, (1794021287.0,))
+    assert "LEAK" not in repr(session)
+
+
+@pytest.mark.parametrize("given,kept", [
+    (None, None), ({}, None), ("", None), ([], None),
+    ("yes", Background("unknown", None, None, None, None, None, None)),
+    (["sleep"], Background("unknown", None, None, None, None, None, None)),
+    ({"kind": "workflow", "task": "ledger-check", "step": 3, "steps": 5, "elapsed": "6m12s", "source": "pane"},
+     Background("workflow", None, "ledger-check", 3, 5, "6m12s", "pane")),
+    ({"kind": "workflow", "task": "audit  ghp_" + "A1b2C3d4" * 5 + "\nline two", "step": 0, "steps": 5},
+     Background("workflow", None, "audit ghp_⟨masked 44⟩C3d4 line two", 0, 5, None, None)),
+    ({"kind": "agent", "task": "x" * 200}, Background("agent", None, "x" * 79 + "…", None, None, None, None)),
+    ({"kind": "monitor", "count": 1, "task": "1 monitor", "source": "pane"},
+     Background("monitor", 1, None, None, None, None, "pane")),
+    ({"kind": "watcher", "task": "Wait for the build marker"}, Background("watcher", None, None, None, None, None, None)),
+    ({"kind": "teammate", "task": "1 shell"}, Background("unknown", None, None, None, None, None, None)),
+    ({"task": "tail -f x"}, Background("unknown", None, None, None, None, None, None)),
+    ({"kind": "workflow", "step": True, "steps": "5", "elapsed": "soon; rm -rf /", "source": "LEAK", "task": " "},
+     Background("workflow", None, None, None, None, None, None))])
+def test_parse_background(given, kept):
+    assert parse_background(given) == kept
+
+
+def test_the_background_names_and_the_record_are_the_ones_the_contract_names():
+    assert BACKGROUND_KEYS == ("kind", "count", "task", "step", "steps", "elapsed", "source")
+    assert BACKGROUND_KINDS == ("workflow", "agent", "bash", "monitor", "watcher") and TASK_MOST == 80
+    assert ELAPSED.pattern == r"[0-9]+[hms](?: ?[0-9]+[hms])*"
+    assert tuple(f.name for f in dataclasses.fields(Background)) == BACKGROUND_KEYS
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        parse_background({"kind": "agent"}).kind = "bash"
+
+
+@pytest.mark.parametrize("given,kept", [
+    # a count and a step are kept whatever the kind, when an int that is no bool and not negative
+    ({"kind": "bash", "count": 3, "step": 1, "steps": 2}, Background("bash", 3, None, 1, 2, None, None)),
+    ({"kind": "bash", "count": -1, "step": 2.0, "steps": None}, Background("bash", *NO_WORK)),
+    ({"kind": "teammate", "count": 2, "elapsed": "1h 2m 3s", "source": "pane+transcript"},
+     Background("unknown", 2, None, None, None, "1h 2m 3s", "pane+transcript")),
+    ({"kind": ["workflow"], "task": "x"}, Background("unknown", *NO_WORK)),  # a kind that is no text names none
+    # a task that is no text, or of which the sanitizer leaves nothing, is none; one of exactly the cap is whole
+    ({"kind": "agent", "task": ["Collect the details"]}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "task": "\u200b \x07"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "task": "y" * 80}, Background("agent", None, "y" * 80, None, None, None, None)),
+    ({"kind": "agent", "task": "\tfirst\r\nsecond \u2028 third  "},
+     Background("agent", None, "first second third", None, None, None, None)),
+    # an elapsed time is kept only in agent-deck's own form, the whole of it
+    ({"kind": "agent", "elapsed": "45s"}, Background("agent", None, None, None, None, "45s", None)),
+    ({"kind": "agent", "elapsed": "6m12s\n"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "elapsed": "6m 12s LEAK"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "elapsed": 372}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "source": ["pane"]}, Background("agent", *NO_WORK))])
+def test_a_background_sub_key_out_of_its_form_reads_as_no_value(given, kept):
+    assert parse_background(given) == kept
+
+
+def test_archived_and_exit_code_are_read_only_in_their_own_types():
+    got = [(s.archived, s.exit_code) for s in (parse_session({**ROWS[0], "archived": a, "exit_code": e}, "hera", None)
+                                               for a, e in ((True, 0), ("true", "1"), (None, True), (1, 2.5)))]
+    assert got == [(True, 0), (False, None), (False, None), (False, None)]
+    plain = parse_session(ROWS[0], "hera", None)  # a row that names none of the three
+    assert (plain.background, plain.archived, plain.exit_code) == (None, False, None)
+    assert parse_session({**ROWS[0], "exit_code": -1}, "hera", None).exit_code == -1  # a signal's, as Go reports it
 
 
 class ReadsByKeyOnly(dict):
@@ -340,11 +413,11 @@ def test_a_row_is_read_by_the_names_in_keep_and_a_viewer_by_its_activity_alone()
 def test_keep_and_the_session_fields_are_the_ones_the_contract_names():
     assert KEEP == ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
                     "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-                    "viewers", "parent_session_id")
+                    "viewers", "parent_session_id", "background_work", "archived", "exit_code")
     assert [f.name for f in dataclasses.fields(Session)] == [
         "id", "title", "host", "remote", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
         "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-        "viewer_activity", "parent_session_id"]
+        "viewer_activity", "parent_session_id", "background", "archived", "exit_code"]
     with pytest.raises(dataclasses.FrozenInstanceError):
         parse_session(ROWS[0], "hera", None).status = "stopped"
 
@@ -684,6 +757,59 @@ def test_conductor_status_gives_the_conductors_names_and_whether_they_are_enable
     replies[("conductor", "status")] = {"enabled": False, "conductors": [{"name": "director"}]}
     run(cat.refresh_conductors())
     assert (cat.conductors(), cat.conductors_enabled()) == (["director"], False)
+
+
+def test_by_host_lists_hera_first_then_each_remote_and_says_when_the_conductors_were_read(tmp_path):
+    replies = replies_for()
+    replies[("remote", "sessions", "clio")] = {"sessions": [], "errors": [{"name": "clio", "host": "clio", "error": "x"}]}
+    cat, clock = make_catalog(tmp_path, scripted(replies))  # as test_refresh_lists_hosts_and_marks_failures builds it
+    async def go():
+        await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
+    assert cat.by_host() == [] and cat.conductors_at() is None  # nothing has been read
+    run(go())
+    assert cat.conductors_at() == 1794090000.0
+    assert [(host, [s.id for s in rows]) for host, rows in cat.by_host()] == [
+        ("hera", ["0a1b2c3d-1794000000", "5e6f7a8b-1794003600"]),    # 9b8a7c6d is andoria-08's, whatever hera lists
+        ("andoria-08", ["9b8a7c6d-1794005000"]), ("clio", [])]
+    assert [(s.host, s.remote) for _, rows in cat.by_host() for s in rows] == [
+        ("hera", None), ("hera", None), ("andoria-08", "andoria-08")]
+    for failure in (FAILED, TIMED_OUT, {"daemon_running": False}):  # a read that fails leaves the earlier time
+        clock.advance(30)
+        replies[("conductor", "status")] = failure
+        run(cat.refresh_conductors())
+        assert cat.conductors_at() == T0
+    replies[("conductor", "status")] = {"enabled": False}  # agent-deck's word while no conductor is set up: a read
+    run(cat.refresh_conductors())
+    assert cat.conductors_at() == T0 + 90
+
+
+def test_by_host_keeps_each_listings_order_its_archived_sessions_and_any_other_host(tmp_path):
+    replies = replies_for()
+    late = {**ROWS[0], "id": "1a1a1a1a-1794000001", "title": "late", "archived": True}
+    early = {**ROWS[0], "id": "ffffffff-1794000002", "title": "early"}
+    replies[("list",)] = [ROWS[2], early, ROWS[1], late, ROWS[0]]  # agent-deck's order, which is not the ids'
+    replies[("remote", "list")] = [{"name": "clio"}, {"name": "andoria-08"}]
+    replies[("remote", "sessions", "clio")] = {"sessions": [{**ROWS[1], "id": "2b2b2b2b-1794000003"}, ROWS[1]],
+                                               "errors": []}
+    cat, _ = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    assert [(host, [s.id for s in rows]) for host, rows in cat.by_host()] == [  # hera not yet tried: no host of hosts()
+        ("clio", ["2b2b2b2b-1794000003"]), ("andoria-08", ["9b8a7c6d-1794005000"])]
+    run(cat.refresh_local())
+    listed = cat.by_host()
+    assert [(host, [s.id for s in rows]) for host, rows in listed] == [
+        ("hera", ["5e6f7a8b-1794003600", "ffffffff-1794000002", "1a1a1a1a-1794000001", "0a1b2c3d-1794000000"]),
+        ("clio", ["2b2b2b2b-1794000003"]),  # 9b8a7c6d, which both remotes list, is the later one's, as sessions() has it
+        ("andoria-08", ["9b8a7c6d-1794005000"])]
+    assert [s.archived for s in listed[0][1]] == [False, False, True, False]  # an archived session is in it
+    everyone = [s for _, rows in listed for s in rows]
+    assert {s.id: s for s in everyone} == cat.sessions() and len(everyone) == len(cat.sessions())
+    assert all(s.host == host for host, rows in listed for s in rows)
+    cat.set_hosts({**cat.hosts(), "andoria-t2": HostState(False, T0, None)})  # a host that is no remote of agent-deck's
+    assert [host for host, _ in cat.by_host()] == ["hera", "clio", "andoria-08", "andoria-t2"]
+    assert cat.by_host()[-1] == ("andoria-t2", [])
+    cat.by_host()[0][1].clear()  # what it hands out is a copy
+    assert len(cat.by_host()[0][1]) == 4
 
 
 def test_what_the_catalog_hands_out_is_a_copy(tmp_path):
