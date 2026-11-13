@@ -39,7 +39,7 @@ from zoneinfo import ZoneInfo
 
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, ensure_state_dir, replace_file
-from agent_inbox.devfleet import fake_cli, panes
+from agent_inbox.devfleet import fake_cli, panes, talkback
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
 from agent_inbox.readers.run import run_json
@@ -98,17 +98,20 @@ FLEET = (
 
 def write_fleet(cfg: Config) -> None:
     """The fleet's files, each written whole, and no tmux: first `<state>/tmux`, the directory of the fleet's tmux
-    server, so that fleet.json is never there without it, and the director directory the stores go in; then each
-    session's transcript, the steward's files, and fleet.json."""
+    server, so that fleet.json is never there without it, and the director directory the stores go in; then
+    `<state>/fleet/live` (`talkback.LIVE`), emptied of a past fleet's live state, so that each session reads its row's
+    own again; then each session's transcript, the steward's files, and fleet.json."""
     _development(cfg)
     ensure_state_dir(cfg)
     now = time.time()
     # each made in turn, parents first, so that every one is mode 0700: `mkdir(parents=True)` gives a parent it makes
     # the default mode
     for directory in (cfg.tmux_tmpdir, cfg.state_dir / "fleet", data_dir(cfg), _transcripts(cfg), stewards_dir(cfg),
-                      _steward_dir(cfg)):
+                      _steward_dir(cfg), cfg.state_dir / talkback.LIVE):
         directory.mkdir(mode=0o700, exist_ok=True)
         directory.chmod(0o700)
+    for live in (cfg.state_dir / talkback.LIVE).glob("*.json"):
+        live.unlink()
     for fixture in FLEET:
         _write(_transcript(cfg, fixture), "".join(json.dumps(record) + "\n" for record in _records(fixture, now)))
     for name, text in _steward_files(now).items():

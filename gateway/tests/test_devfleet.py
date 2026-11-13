@@ -735,3 +735,55 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
         fleet.down(cfg)
     (copy,) = cfg.router_copy_dir.iterdir()  # the copy keeps its six files, and no bytecode beside them
     assert sorted(path.name for path in (copy / "director").iterdir()) == sorted(COPY_FILES)
+
+
+# Task 11: the stand-in talks back. A send appends John's prompt and a scripted reply to the session's transcript, which
+# the conductor's own copy reads as the turn that answers it; a send to an open menu is refused before it types.
+
+from agent_inbox.devfleet.talkback import scripted_reply
+from agent_inbox.readers.transcripts import expected_identity
+
+
+def run_fake_cli(cfg, argv, stdin):
+    """The development fleet's agent-deck, the wrapper the gateway runs, with the fleet's TMUX_TMPDIR and TMUX
+    emptied, as the gateway's own calls give it (`launch.development_env`)."""
+    return subprocess.run([cfg.agent_deck, *argv], input=stdin, capture_output=True, text=True,
+                          env={**os.environ, **development_env(cfg)}, timeout=30)
+
+
+@pytest.mark.hera
+def test_a_send_writes_the_prompt_and_a_scripted_reply_that_the_copy_matches(tmp_path):
+    cfg = conductor_head_config(tmp_path)
+    try:
+        fleet.up(cfg)
+        with closing(open_store(cfg.store_path)) as db:
+            copy = current(db, cfg)
+        identity = expected_identity(fleet._launch(cfg, copy, "identity", {"where": "local/dev-prose",
+                                                                           "session": {"id": PROSE_ID}}), "claude")
+        def transcript(request):
+            return fleet._launch(cfg, copy, "transcript", {"identity": identity, "request": request})
+        taken = transcript({"op": "snapshot", "mode": "prompt"})
+        assert taken["outcome"] == "pending"
+        out = run_fake_cli(cfg, ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
+                                 "--require-input-prompt", "--", PROSE_ID], stdin="Append speed most.")
+        assert out.returncode == 0 and json.loads(out.stdout)["delivery"] == "submitted"
+        polled = transcript({"op": "poll", "state": taken["state"], "prompt": "Append speed most."})
+        assert (polled["outcome"], polled["content"]) == ("completed", scripted_reply("dev-prose", 0))
+        until_sync(lambda: "> Append speed most." in fleet.capture(cfg, "dev-prose"))
+    finally:
+        fleet.down(cfg)
+
+
+@pytest.mark.hera
+def test_a_send_to_an_open_menu_is_refused_before_typing(tmp_path):
+    cfg = conductor_head_config(tmp_path)
+    try:
+        fleet.up(cfg)
+        transcript = Path(listed(tmp_path, "dev-menu")["transcript_path"])
+        kept = transcript.read_bytes()
+        out = run_fake_cli(cfg, ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
+                                 "--require-input-prompt", "--", MENU_ID], stdin="hello")
+        assert out.returncode == 1 and json.loads(out.stdout)["delivery"] == "menu_open"
+        assert "hello" not in fleet.capture(cfg, "dev-menu") and transcript.read_bytes() == kept
+    finally:
+        fleet.down(cfg)

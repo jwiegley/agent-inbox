@@ -1,0 +1,214 @@
+# gateway/tests/test_talkback.py (no tmux)
+import io
+import json
+import subprocess
+from pathlib import Path
+
+from agent_inbox.config import load_config
+from agent_inbox.devfleet import fake_cli, fleet
+from agent_inbox.devfleet.fixture_steward import respond
+from agent_inbox.devfleet.talkback import (LIVE, SCRIPTED, append, assistant_record, last_uuid, live_substate,
+                                           read_live, scripted_reply, user_record, write_live)
+from agent_inbox.readers.stewards import StewardReader, parse_receipt, parse_status
+
+S = "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+NOW = 1794090010.0  # 2026-11-07T22:20:10Z
+MENU_ID, PROSE_ID, STEWARD_ID = (fixture.id for fixture in fleet.FLEET)
+DECISION = ("D-1 20261107T222010Z dev-1 A pin 24.11 | by: John, in my session (pane, Discord or app, not "
+            "distinguishable) | post: - | mail: -\n")
+
+
+def dev(tmp_path):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    fleet.write_fleet(cfg)
+    return cfg
+
+
+def steward_files(tmp_path):
+    """The fixture steward's files as `fleet.write_fleet` writes them, at NOW, in a directory of their own."""
+    d = tmp_path / "dev-steward"
+    d.mkdir()
+    for name, text in fleet._steward_files(NOW).items():
+        (d / name).write_text(text)
+    return d
+
+
+def answered(capsys, *argv):
+    code = fake_cli.main(list(argv))
+    out = capsys.readouterr().out
+    return code, json.loads(out) if out else None
+
+
+def records(path):
+    return [json.loads(line) for line in Path(path).read_text().splitlines()]
+
+
+def listed(tmp_path, title):
+    rows = json.loads((tmp_path / "fleet/fleet.json").read_text())["sessions"]
+    return next(row for row in rows if row["title"] == title)
+
+
+def typing_recorded(monkeypatch):
+    """The stand-in's tmux replaced by one that records each call and succeeds, so that a send types into no pane."""
+    calls = []
+    def tmux(state, *args):
+        calls.append(args)
+        return subprocess.CompletedProcess(["tmux", *args], 0, "", "")
+    monkeypatch.setattr(fake_cli, "_tmux", tmux)
+    return calls
+
+
+def send(capsys, monkeypatch, session_id, text):
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(text.encode())))
+    return answered(capsys, "session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait",
+                    "--require-input-prompt", "--", session_id)
+
+
+# The brief's three.
+
+def test_a_user_and_an_assistant_record_chain_and_end_the_turn(tmp_path):
+    t = tmp_path / "t.jsonl"; t.write_text(json.dumps({"type": "assistant", "uuid": "u0"}) + "\n")
+    user = user_record("Append speed most.", parent=last_uuid(t), session_uuid=S, now=NOW)
+    reply = assistant_record([{"type": "text", "text": "Noted."}], parent=user["uuid"], session_uuid=S, now=NOW)
+    append(t, [user, reply])
+    lines = [json.loads(line) for line in t.read_text().splitlines()]
+    assert lines[1]["parentUuid"] == "u0" and lines[1]["message"]["content"] == "Append speed most."
+    assert lines[2]["parentUuid"] == lines[1]["uuid"] and lines[2]["message"]["stop_reason"] == "end_turn"
+    assert lines[2]["message"]["id"].startswith("msg_") and lines[1]["sessionId"] == S
+    assert last_uuid(t) == lines[2]["uuid"] and lines[1]["timestamp"] == "2026-11-07T22:20:10.000Z"
+    assert (lines[1]["type"], lines[1]["message"]["role"], lines[2]["type"], lines[2]["message"]["role"]) == (
+        "user", "user", "assistant", "assistant")
+
+
+def test_the_fixture_steward_applies_once_and_writes_its_decision(tmp_path):
+    d = steward_files(tmp_path)  # fleet._steward_files written
+    assert respond(d, "dev-1 A", NOW) == "applied dev-1 A at 22:20Z"
+    assert (d / "DECISIONS.md").read_text() == DECISION
+    assert "| dev-1 |" not in (d / "LEDGER.md").read_text() and "waiting-john=0" in (d / "STATUS").read_text()
+    assert respond(d, "dev-1 B", NOW) == "closed dev-1 D-1, nothing applied"
+    assert (d / "DECISIONS.md").read_text() == DECISION  # nothing applied
+    steward = StewardReader(tmp_path).scan()["dev-steward"]  # the gateway's own reader agrees
+    assert steward.decisions[0].q_id == "dev-1" and steward.decisions[0].who_kind == "john"
+    assert (steward.decisions[0].letter, steward.decisions[0].option) == ("A", "pin 24.11")
+    assert steward.ledger.questions == ()
+    assert [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "active")]
+    assert (steward.status.waiting_john, steward.status.tick, steward.status.stamp) == (0, 15, NOW)
+
+
+def test_live_state_merges_into_list_show_and_output(tmp_path, capsys, monkeypatch):
+    dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    static = listed(tmp_path, "dev-menu")
+    code, before = answered(capsys, "session", "output", "--json", MENU_ID)
+    assert code == 0 and read_live(tmp_path, MENU_ID) == {}
+    assert live_substate(tmp_path, MENU_ID, static) == "interactive-menu"  # no live file yet: the row's own
+    write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt", status="waiting", response="RECORDED 2")
+    assert live_substate(tmp_path, MENU_ID, static) == "idle-at-empty-prompt"
+    code, rows = answered(capsys, "list", "--json")
+    (row,) = [row for row in rows if row["id"] == MENU_ID]
+    assert (row["substate"], row["status"]) == ("idle-at-empty-prompt", "waiting")
+    assert answered(capsys, "-p", "default", "session", "show", "--json", MENU_ID) == (0, row)
+    code, output = answered(capsys, "session", "output", "--json", MENU_ID)
+    assert output["content"] == "RECORDED 2" and output["content_version"] != before["content_version"]
+    assert output["content_version"] == fake_cli.content_version("RECORDED 2")
+    assert answered(capsys, "session", "output", "--json", "--if-version", output["content_version"], MENU_ID) == (
+        0, {"success": True, "unchanged": True, "content_version": output["content_version"]})
+    # a merge keeps what it does not name, and another session reads its own row still
+    write_live(tmp_path, MENU_ID, last_activity_at="2026-11-07T22:21:00Z")
+    assert read_live(tmp_path, MENU_ID) == {"substate": "idle-at-empty-prompt", "status": "waiting",
+                                            "response": "RECORDED 2", "last_activity_at": "2026-11-07T22:21:00Z"}
+    assert answered(capsys, "session", "show", "--json", PROSE_ID) == (0, listed(tmp_path, "dev-prose"))
+    live = tmp_path / LIVE / f"{MENU_ID}.json"
+    assert live.stat().st_mode & 0o777 == 0o600 and [path.name for path in live.parent.iterdir()] == [live.name]
+
+
+# Beyond the brief's three: the send without tmux, its menu refusal, its scripted replies and the steward's grammar.
+
+def test_a_send_to_an_open_menu_is_refused_before_anything_is_read_or_typed(tmp_path, capsys, monkeypatch):
+    dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    calls = typing_recorded(monkeypatch)
+    transcript = Path(listed(tmp_path, "dev-menu")["transcript_path"])
+    kept = transcript.read_bytes()
+    assert send(capsys, monkeypatch, MENU_ID, "hello") == (1, {
+        "success": False, "delivery": "menu_open", "error": "interactive menu open; no keys typed"})
+    assert calls == [] and transcript.read_bytes() == kept and read_live(tmp_path, MENU_ID) == {}
+    # once the live substate says the menu closed, the send goes
+    write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
+    code, reply = send(capsys, monkeypatch, MENU_ID, "hello")
+    assert code == 0 and reply["delivery"] == "submitted" and records(transcript)[-2]["message"]["content"] == "hello"
+
+
+def test_a_send_types_appends_the_prompt_and_its_scripted_reply_and_sets_the_live_response(tmp_path, capsys,
+                                                                                            monkeypatch):
+    dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    calls = typing_recorded(monkeypatch)
+    row = listed(tmp_path, "dev-prose")
+    before = records(row["transcript_path"])
+    code, reply = send(capsys, monkeypatch, PROSE_ID, "Append speed most.")
+    assert code == 0 and reply == {"success": True, "session_id": PROSE_ID, "session_title": "dev-prose",
+                                   "message": "Append speed most.", "tagged": False, "delivery": "submitted",
+                                   "submitted": True, "confirmation": "confirmed"}
+    target = row["tmux_session"]
+    assert calls == [("has-session", "-t", target), ("send-keys", "-t", target, "-l", "--", "Append speed most."),
+                     ("send-keys", "-t", target, "Enter")]
+    after = records(row["transcript_path"])
+    user, said = after[len(before):]
+    assert (user["parentUuid"], user["sessionId"], user["message"]["content"]) == (
+        before[-1]["uuid"], row["claude_session_id"], "Append speed most.")
+    assert said["parentUuid"] == user["uuid"] and said["message"]["stop_reason"] == "end_turn"
+    assert said["message"]["content"] == [{"type": "text", "text": scripted_reply("dev-prose", 0)}]
+    assert read_live(tmp_path, PROSE_ID) == {"response": scripted_reply("dev-prose", 0)}
+    assert answered(capsys, "session", "output", "--json", PROSE_ID)[1]["content"] == scripted_reply("dev-prose", 0)
+    # the next send takes the next line, and the second ends with a question, for the chips
+    send(capsys, monkeypatch, PROSE_ID, "And durability?")
+    assert records(row["transcript_path"])[-1]["message"]["content"][0]["text"] == scripted_reply("dev-prose", 1)
+    assert scripted_reply("dev-prose", 1) == SCRIPTED["dev-prose"][1] and SCRIPTED["dev-prose"][1].endswith("?")
+    assert scripted_reply("dev-prose", len(SCRIPTED["dev-prose"])) == SCRIPTED["dev-prose"][0]  # it goes round
+
+
+def test_a_send_to_the_steward_is_answered_in_its_grammar_and_applied(tmp_path, capsys, monkeypatch):
+    cfg = dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    typing_recorded(monkeypatch)
+    assert send(capsys, monkeypatch, STEWARD_ID, "dev-1 b")[0] == 0
+    said = records(listed(tmp_path, "conductor-dev-steward")["transcript_path"])[-1]["message"]["content"][0]["text"]
+    assert parse_receipt(said)[:3] == ("applied", "dev-1", "B")
+    steward = StewardReader(tmp_path / "fleet/conductor").scan()["dev-steward"]
+    assert [(d.n, d.q_id, d.letter, d.option) for d in steward.decisions] == [(1, "dev-1", "B", "follow unstable")]
+    assert read_live(tmp_path, STEWARD_ID)["response"] == said
+    assert cfg.state_dir / "fleet/conductor" == tmp_path / "fleet/conductor"
+
+
+def test_the_fixture_steward_s_other_answers(tmp_path):
+    d = steward_files(tmp_path)
+    kept = {name: (d / name).read_text() for name in ("LEDGER.md", "STATUS", "DECISIONS.md")}
+    assert respond(d, "dev-1 more", NOW) == ("dev-1: pinning 24.11 freezes the fixture lock; following unstable moves "
+                                             "it weekly.")
+    assert respond(d, "  DIGEST ", NOW) == "Digest: one item, dev-pin, waits on dev-1."
+    long = "Please hold everything until the fixture fleet's lock file has been checked twice over."
+    assert respond(d, long, NOW) == f"Noted: {long[:60]}."
+    assert respond(d, "dev-1 c", NOW) == "Noted: dev-1 c."  # no option C
+    assert {name: (d / name).read_text() for name in kept} == kept  # none of them writes
+    assert respond(d, "Dev-1 a, if the lock builds", NOW) == "applied dev-1 A at 22:20Z"  # a condition, any case
+    assert respond(d, "digest", NOW) == "Digest: one item, dev-pin, is settled by D-1."
+    assert parse_status((d / "STATUS").read_text()).waiting_john == 0
+
+
+def test_the_fixture_steward_drops_its_question(tmp_path):
+    d = steward_files(tmp_path)
+    assert respond(d, "dev-1 drop", NOW) == "dropped dev-1: dev-pin follows its default."
+    steward = StewardReader(tmp_path).scan()["dev-steward"]
+    assert steward.ledger.questions == () and steward.decisions == ()
+    assert [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "waiting-john")]
+
+
+def test_write_fleet_makes_the_live_directory_and_empties_it_of_a_past_fleet_s_state(tmp_path):
+    dev(tmp_path)
+    live = tmp_path / LIVE
+    assert live.is_dir() and live.stat().st_mode & 0o777 == 0o700 and list(live.iterdir()) == []
+    write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
+    fleet.write_fleet(load_config("dev", state_dir=tmp_path))  # a fleet written again starts at its menu
+    assert list(live.iterdir()) == [] and read_live(tmp_path, MENU_ID) == {}
